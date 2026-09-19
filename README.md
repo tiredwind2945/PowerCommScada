@@ -1,93 +1,339 @@
-# PowerCommScada
+# PowerCommSCADA
 
+面向电力集控与辅控场景的 SCADA 系统，基于 **PowerCommForward** 提供的数据采集、协议适配和命令执行能力，构建实时监控、告警、SOE、历史查询及远程控制等业务。
 
+> **当前状态：架构设计与开发规划。** 本文描述目标架构，不代表所列功能已经实现。目录结构、接口契约及技术选型均为建议方案，需在代码落地时同步更新。
 
-## Getting started
+## 1. 项目定位
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+**SCADA 独立建仓，采集能力复用，业务职责分离。**
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+`PowerCommSCADA` 负责监控业务，不重新实现 IEC 104、IEC 61850、Modbus 等协议栈，也不将告警、历史、画面等业务继续堆入 `PowerCommForward`。
 
-## Add your files
+| 项目 | 定位 | 主要职责 |
+| --- | --- | --- |
+| `PowerCommCore` | 协议通信库 | 协议解析与封装、协议连接管理、SCD / RCD / CSV 等文件解析 |
+| `PowerCommFoundation` | 共享基础库，按实际复用需要建设 | 通用日志、基础工具、必要的共享数据模型与接口 |
+| `PowerCommForward` | 可独立运行的采集 / 转发服务 | 通道管理、设备采集、点位映射、数据归一化、协议转发与命令执行 |
+| `PowerCommSCADA` | SCADA 产品仓库 | 业务后端、Web 前端、工程模型、实时数据、告警、SOE、历史与控制 |
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+独立仓库不等于独立开发全部能力，也不意味着必须采用微服务。首版建议采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。
 
+## 2. 总体架构
+
+![PowerComm SCADA 系统架构图](docs/images/architecture.png)
+
+概览图用于展示模块分层。具体运行边界、依赖方向和接口约定见下文；图中的 API、WebSocket、IPC / MQ 是接口或通信机制的候选，不表示需要全部部署。
+
+### 2.1 运行时结构
+
+```mermaid
+flowchart LR
+    DEV["现场设备<br/>IED / RTU / PLC / 网关"]
+    FW["PowerCommForward<br/>采集 / 归一化 / 转发 / 命令执行"]
+    HMI["Web SCADA / HMI<br/>集控 / 辅控工作站的浏览器"]
+
+    subgraph SCADA["PowerCommSCADA 后端进程"]
+        API["采集接入 / Web API"]
+        BIZ["实时数据 / 告警 / SOE<br/>历史 / 控制 / 工程 / 权限"]
+        RT["实时数据缓存<br/>最新值 / 质量 / 时间"]
+        API <--> BIZ
+        BIZ <--> RT
+    end
+
+    HIST[("历史 / 告警 / SOE / 审计存储")]
+    CFG[("工程 / 配置存储")]
+
+    DEV <-->|"IEC 104 / IEC 61850 / Modbus"| FW
+    FW <-->|"数据 / 事件 / 命令 / 回执"| API
+    HMI <-->|"查询 / 实时订阅 / 操作请求"| API
+    BIZ <--> HIST
+    BIZ <--> CFG
 ```
-cd existing_repo
-git remote add origin http://172.18.87.100:8090/epacs5000/powercommscada.git
-git branch -M main
-git push -uf origin main
+
+**上行链路：** 设备 → Forward → SCADA → HMI，传递遥信、遥测、SOE、质量信息、通信状态和命令结果。
+
+**下行链路：** HMI → SCADA 控制服务 → Forward → 设备，传递经过权限和条件校验的遥控、遥调等请求。
+
+浏览器不直接连接设备、不绕过后端执行控制，也不直接访问数据库。实时监控数据从后端实时数据服务获取，不必经过历史库才能展示。
+
+### 2.2 代码依赖
+
+```mermaid
+flowchart TB
+    FW["PowerCommForward"]
+    SCADA["PowerCommSCADA Server"]
+    CORE["PowerCommCore<br/>协议通信库"]
+    BASE["PowerCommFoundation<br/>共享基础库"]
+
+    FW -.->|"链接 / 调用"| CORE
+    FW -.->|"按需复用"| BASE
+    SCADA -.->|"同语言后端按需复用"| BASE
 ```
 
-## Integrate with your tools
+这里的虚线方向为 **依赖方 → 被依赖库**。`PowerCommCore` 和 `PowerCommFoundation` 是库，不是位于数据传输链路上的两个独立服务。
 
-* [Set up project integrations](http://172.18.87.100:8090/epacs5000/powercommscada/-/settings/integrations)
+`PowerCommCore` 不应反向依赖 SCADA 的工程、告警、权限等业务。协议原始数据到统一 `PointValue` 的转换放在 Forward 的适配层，避免协议库被上层业务模型绑定。
 
-## Collaborate with your team
+跨进程通信以版本化的数据契约为边界，不直接发送 C++ 对象的内存布局。SCADA 后端采用不同语言时，也可以通过接口契约接入，不必链接 C++ 基础库。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## 3. 模块职责
 
-## Test and Deploy
+### 3.1 PowerCommForward
 
-Use the built-in continuous integration in GitLab.
+| 模块 | 职责 |
+| --- | --- |
+| 通道管理 | 管理通道生命周期、连接状态、重连和运行参数 |
+| 设备采集 | 调用协议库获取数据、事件和设备状态 |
+| 点位映射 | 建立业务点位与协议地址之间的对应关系 |
+| 数据归一化 | 转换数据类型、质量信息与时间信息，保留必要的协议原始信息 |
+| 数据输出 | 向 SCADA 提供点值快照、变化数据、事件和通信状态 |
+| 命令执行 | 将内部命令转换为设备协议操作，并上报执行阶段及结果 |
+| 协议转发 | 按配置向其他系统输出数据；不与 SCADA 接入逻辑强绑定 |
+| 运行诊断 | 提供日志、队列状态、通信统计和故障信息 |
+| 配置加载 | 校验并加载通道、设备、点位映射及转发规则 |
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Forward 保持独立部署能力。只需要通信转发的现场，不依赖 SCADA 业务后端即可运行。
 
-***
+### 3.2 PowerCommSCADA Server
 
-# Editing this README
+以下“服务”首先是同一个后端进程内的业务模块，不要求分别部署。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+| 模块 | 职责 |
+| --- | --- |
+| 采集接入 | 管理采集节点、接收快照与增量、处理重连与节点状态 |
+| 实时数据 | 维护点位最新值、质量、时间及有效性，提供查询和订阅 |
+| 告警 | 按规则判定告警，管理触发、恢复、确认等状态 |
+| SOE | 保存和查询事件顺序记录，保留源时标及来源信息 |
+| 历史存储 | 按策略记录数据，支持时间范围查询和趋势展示 |
+| 控制 | 校验权限与操作条件，管理命令状态、超时、回执和审计 |
+| 工程配置 | 管理工程、站点、设备、点表、画面绑定和配置版本 |
+| 用户 / 权限 | 管理身份、角色、站点 / 设备权限和操作权限 |
+| Web API | 向前端提供统一的查询、订阅、配置及控制入口 |
 
-## Suggestions for a good README
+### 3.3 Web SCADA / HMI
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+前端规划包含实时监控、主接线图 / 辅控画面、告警列表、SOE 查询、趋势曲线、工程配置，以及授权后的遥控 / 遥调操作。
 
-## Name
-Choose a self-explaining name for your project.
+首版可采用固定监控页面和预置画面。图形组态编辑器、复杂图元库及报表设计器放到后续阶段，避免画面工具占据初期大部分开发工作。
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## 4. 数据与接口契约
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+### 4.1 点位身份与 PointValue
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+业务点位使用稳定标识，不直接将 IEC 104 的 IOA、IEC 61850 的对象引用或 Modbus 地址作为跨工程的唯一标识。
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+建议以 `projectId + siteId + pointId` 唯一定位业务点位，协议地址通过映射关联。点名、显示位置或协议地址调整时，不应无故生成新的业务点位身份。
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+| 字段 | 建议含义 |
+| --- | --- |
+| `projectId / siteId / pointId` | 业务点位身份 |
+| `sourceNodeId / channelId` | 采集节点和通道来源 |
+| `value / valueType` | 当前值及明确的数据类型 |
+| `quality` | 统一质量描述，保留必要的协议原始质量字段 |
+| `sourceTime` | 设备或协议提供的源时间；不存在时允许为空 |
+| `receiveTime` | 采集端接收时间；与源时间分开保存 |
+| `timeQuality` | 时间来源、有效性及可信度信息 |
+| `streamId / sequence` | 增量流身份及流内序号，用于连续性检测与恢复 |
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+`streamId` 需要能够区分流重新建立或节点重启后的新序列，不能假定一个永远递增的进程内计数器足以标识所有数据。
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+单位、量程、显示精度、告警阈值等相对静态的属性放入点位配置，不要求每条点值更新都重复携带。质量映射应有明确规则，不把各协议的全部质量含义简单压成一个布尔值。
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### 4.2 四类接口
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+| 接口类别 | 主要内容 |
+| --- | --- |
+| 配置 | 通道、点位映射、配置版本、发布结果 |
+| 实时数据 | 全量快照、变化数据、节点与通道状态 |
+| 事件 | SOE、设备事件、事件标识与恢复游标 |
+| 控制 | 命令请求、阶段回执、执行结果、超时与取消结果 |
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+接口载荷应带有 `schemaVersion` 等版本信息。具体采用 HTTP、WebSocket、其他长连接或消息中间件，应在评估部署环境后确定，首版不要求引入独立消息总线。
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+**交互约定：**
 
-## License
-For open source projects, say how it is licensed.
+- 首次接入通过“快照 + 与之对应的增量边界”建立状态；重连后按游标补发或重新同步，避免快照获取期间遗漏变化。
+- 最新值刷新可以在明确策略下合并；SOE、告警状态变化、控制回执不能直接套用“只保留最后一条”的处理方式。
+- 队列必须有容量、溢出策略和运行指标。需要断线恢复的事件，应设计持久化缓冲、去重和确认边界；实际可恢复范围受存储容量和保留策略限制。
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## 5. 控制链路与安全边界
+
+控制功能不等于把前端按钮直接连接到协议发送函数。建议采用以下处理链路：
+
+```text
+用户发起操作
+    ↓
+SCADA 服务端确认身份及目标点位权限
+    ↓
+检查数据有效性、操作条件与命令参数
+    ↓
+建立 commandId、有效期限与审计记录
+    ↓
+Forward 校验目标、配置版本和通道状态
+    ↓
+按目标设备协议执行控制交互
+    ↓
+上报阶段回执、最终结果及相关反馈
+    ↓
+SCADA 更新命令状态，HMI 显示操作结果
+```
+
+命令状态应至少区分 **受理、下发、设备响应、完成、失败、超时和结果未知**，具体状态机按协议及设备能力设计。接口返回成功、报文成功发送和设备实际动作完成，是不同层级的结果。
+
+每条命令应具备唯一 `commandId`、目标、参数、有效期限和由服务端确认的操作者身份。需要反馈校验的操作，还应关联对应的状态反馈点与完成条件。
+
+控制实施约束：
+
+- 首版以只读监视为主，控制功能默认关闭，先在模拟设备和经授权的隔离测试环境验证。
+- 断线重连后不自动重放已经过期或结果不确定的控制命令；不将普通数据的自动重试策略直接用于控制操作。
+- 操作权限在服务端校验，并按项目要求接入现场闭锁、联锁和控制许可条件；SCADA 校验不替代设备保护与现场安全机制。
+- 命令接入需要身份认证、目标授权和审计。浏览器、采集节点、数据库分别设置访问边界，不将设备控制接口直接暴露为公共访问入口。
+
+## 6. 数据存储与配置归属
+
+### 6.1 存储分工
+
+| 存储对象 | 内容 | 初期建议 |
+| --- | --- | --- |
+| 实时数据缓存 | 最新点值、质量、时间、通信状态 | 后端进程内维护；不是必须独立部署的数据库 |
+| 历史数据 | 按策略记录的点值序列 | 持久化存储，按规模确定实现 |
+| 告警 / SOE / 审计 | 告警状态记录、事件、用户操作和命令结果 | 持久化保存并支持检索 |
+| 工程 / 配置 | 站点、设备、点表、用户权限、规则和画面配置 | 版本化持久化管理 |
+
+这些是逻辑数据类别，不要求分别部署四套数据库。首版可共享一套适合项目规模的持久化存储，后续再根据写入量、查询需求与保留周期拆分。
+
+后端重启后，缓存中的旧值或持久化快照不能直接当作当前有效数据；重新同步前，应显示其恢复状态、来源时间及质量信息。
+
+### 6.2 配置归属
+
+SCADA 管理站点 / 设备等业务模型、画面绑定、告警规则、权限及其发布版本。Forward 管理实际运行的通道和协议参数、点位映射以及转发配置。
+
+对于涉及同一字段的配置，必须指定一个权威来源，不能让两端各自修改后静默覆盖：
+
+| 运行模式 | 配置处理方式 |
+| --- | --- |
+| Forward 独立运行 | 本地配置是该节点的权威来源 |
+| SCADA 托管节点 | 建议由 SCADA 发布受管配置，Forward 校验并保存已生效快照；本地修改需限制或经过显式协调 |
+
+配置发布应携带版本，Forward 回报实际生效版本及失败原因。凭据等敏感信息与普通工程配置分开管理，不写入仓库或明文运行日志。
+
+## 7. 建议仓库结构
+
+以下是目标结构，不表示这些文件已经创建。`PowerCommCore`、`PowerCommFoundation`、`PowerCommForward` 保持各自仓库，不将其源码复制进 SCADA 仓库维护。
+
+```text
+PowerCommSCADA/
+├── README.md
+├── server/                     # SCADA 后端
+│   ├── src/
+│   │   ├── app/                # 启动、生命周期、模块装配
+│   │   ├── ingress/            # Forward 节点接入、同步与恢复
+│   │   ├── realtime/           # 实时模型、缓存和订阅
+│   │   ├── alarm/              # 告警规则与状态管理
+│   │   ├── soe/                # 事件接收与查询
+│   │   ├── historian/          # 历史记录与查询
+│   │   ├── control/            # 命令状态机与审计
+│   │   ├── project/            # 工程模型与配置发布
+│   │   ├── auth/               # 身份与权限
+│   │   ├── api/                # Web API 与实时推送
+│   │   └── storage/            # 持久化访问与迁移
+│   └── tests/
+├── web/                        # Web SCADA / HMI
+├── contracts/                  # 数据模型、消息格式和接口版本
+├── config/                     # 脱敏示例配置
+├── deploy/                     # 后续部署脚本和服务配置
+├── tests/                      # 跨模块集成与端到端测试
+└── docs/
+    ├── images/
+    │   └── architecture.png
+    ├── architecture/           # 架构细节与设计决策
+    └── interfaces/             # 接口说明与交互时序
+```
+
+公共代码通过有版本的依赖接入；具体采用子模块、构建系统依赖或包管理方式，在工程初始化时确定。
+
+`PowerCommFoundation` 不作为所有公共代码的收纳仓库。只有确实需要跨项目复用的内容才提取进去；只服务于 Forward 的通道调度逻辑仍留在 Forward 内部。
+
+## 8. 部署方式
+
+### 8.1 首版单机
+
+```text
+一台部署主机
+├── PowerCommForward 进程
+├── PowerCommSCADA Server 进程
+├── Web 前端静态资源
+└── 配置与持久化数据
+
+工作站浏览器 → PowerCommSCADA Server
+```
+
+Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或反向代理提供；不强制要求 Nginx。缓存、告警、SOE、历史等模块先运行在同一个 SCADA 后端中。
+
+上图是初期逻辑部署方案，不预先锁定数据库是否需要独立服务进程。
+
+### 8.2 后续多站点接入
+
+```text
+站点 A：设备 ↔ Forward A ─┐
+站点 B：设备 ↔ Forward B ─┼─↔ SCADA Server ↔ 工作站浏览器
+站点 C：设备 ↔ Forward C ─┘
+```
+
+这是 **多个采集节点接入一个中心后端** 的扩展方式。实际跨站部署还需要明确网络访问边界、节点身份、时钟与质量处理、断线恢复及命令路由。
+
+双机热备、主备控制权、跨区域灾备等不属于首版默认能力，需要单独设计和测试，不能仅通过增加一个后端实例就视为已经实现。
+
+## 9. 开发阶段
+
+以下均为规划事项，未标记为已完成。
+
+### 阶段一：跑通只读监控闭环
+
+- [ ] 初始化独立 SCADA 仓库，确定工程 / 站点 / 设备 / 点位模型。
+- [ ] 定义 Forward 与 SCADA 的最小接口及版本约定。
+- [ ] 接入一个采集节点，先使用现有 IEC 104 能力或模拟数据验证。
+- [ ] 完成快照同步、变化更新、实时缓存与基础监控页面。
+- [ ] 完成基础身份认证、通道状态展示、重连处理和运行日志。
+
+### 阶段二：形成可用的监视系统
+
+- [ ] 实现工程配置、点表映射管理与版本发布。
+- [ ] 实现基础告警、SOE 保存与查询。
+- [ ] 实现历史记录、趋势查询及告警确认。
+- [ ] 补齐权限、运行诊断、备份恢复和长期运行测试。
+
+### 阶段三：增加受控操作与规模扩展
+
+- [ ] 实现完整命令状态机、权限与条件校验、回执及审计。
+- [ ] 在隔离测试环境验证遥控 / 遥调及异常场景。
+- [ ] 接入多个采集节点，完善断线恢复、去重和资源限制。
+- [ ] 按项目需要增加其他协议接入、组态画面编辑及更复杂部署能力。
+
+## 10. 测试重点
+
+| 测试类别 | 重点场景 |
+| --- | --- |
+| 数据模型 | 点位唯一性、类型转换、协议质量映射、源时间缺失与无效 |
+| 数据同步 | 首次快照、快照期间变化、重复消息、乱序、重连及节点重启 |
+| 告警与 SOE | 触发 / 恢复 / 确认、事件去重、时标保存、持久化失败 |
+| 控制 | 无权限、无效质量、过期命令、重复请求、设备拒绝、超时及结果未知 |
+| 配置 | 错误映射、版本不一致、发布失败、重启恢复和回滚 |
+| 存储与运行 | 磁盘空间不足、队列满、缓慢消费者、长时间运行和资源增长 |
+
+通过模拟设备和回放数据完成主要逻辑验证；真实设备测试只在授权范围内进行。性能目标需在确定点数、更新频率、事件峰值和保留周期后设定，不在当前阶段声明未经测量的吞吐量或实时性指标。
+
+## 11. 技术选型与启动说明
+
+现阶段确定复用既有 C / C++ 协议能力，并采用 Web 前端作为目标方向。SCADA 后端框架、前端框架、持久化实现和进程间通信方案暂不锁定，应结合团队能力与项目约束选型。
+
+当前文档包不包含可执行程序或工程源码。待代码初始化后，在本节补充经过验证的开发环境、依赖版本、构建命令、示例工程导入、启动步骤及服务端口。
+
+## 12. 范围与维护约定
+
+系统首版聚焦“可靠采集 → 统一数据 → 实时监视 → 告警 / 历史”，不同时追求完整图形组态、复杂联动、多主高可用和全部协议能力。
+
+集控与辅控共用采集、点位模型、告警、历史、权限等底座，但各自的设备模型、画面、规则和流程需要根据实际项目补充。仅列出通用模块，不等于已经覆盖所有现场业务。
+
+后续每次架构调整应同步更新职责边界、接口版本、配置归属和对应测试。项目许可证、依赖清单及可复用代码范围由维护者确认后补充。
