@@ -1,0 +1,48 @@
+#pragma once
+
+#include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/HealthService.h"
+
+#include <QObject>
+#include <QString>
+
+#include <memory>
+
+namespace powercommscada::transport {
+class IHttpTransport;
+}
+
+namespace powercommscada::app {
+
+/// 组合根：装配配置、传输与业务模块，并管理启动 / 停止顺序。
+///
+/// 需求约束（REQ-CPP-05）：所有依赖经此处注入，业务模块不自行查找全局对象，
+/// 也不引入可任意访问协议、SQL、页面的全局万能 Manager。
+class Application : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit Application(AppConfig config, QObject *parent = nullptr);
+    ~Application() override;
+
+    /// 注册路由并绑定监听。失败返回 false 并给出可读原因，调用方应非零退出。
+    bool start(QString *error);
+
+    /// 优雅停止（REQ-REL-01）：先停止接受新的外部请求，再释放业务模块资源。
+    /// 可重复调用；停止后需重新 start() 才能恢复服务。
+    void stop();
+
+    /// 实际监听端口；未运行时为 0。
+    quint16 listeningPort() const;
+
+private:
+    void registerRoutes();
+
+    AppConfig m_config;
+    HealthService m_health;
+    std::unique_ptr<transport::IHttpTransport> m_transport;
+    bool m_started = false;
+};
+
+}  // namespace powercommscada::app

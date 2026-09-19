@@ -1,0 +1,55 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 22,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/.build/${presetName}",
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "windows-msvc-qt6",
+      "displayName": "Windows / MSVC 2022 / Qt 6.10.0 (msvc2022_64)",
+      "description": "本机已验证配置。CMAKE_PREFIX_PATH 指向本机 Qt 安装，换机或接入 CI 时应改为 QT_ROOT 环境变量。",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "C:/Qt/6.10.0/msvc2022_64",
+        "POWERCOMMSCADA_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-msvc-qt6-debug",
+      "configurePreset": "windows-msvc-qt6",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-msvc-qt6-release",
+      "configurePreset": "windows-msvc-qt6",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-msvc-qt6-debug",
+      "configurePreset": "windows-msvc-qt6",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+
+namespace powercommscada::app {
+
+/// 服务端启动配置。
+///
+/// 这里只描述"进程如何启动"。工程、站点、设备、点表等业务配置属于
+/// server/project 管理的工程草稿与发布版本（需求文档 §5.3、§12），
+/// 不通过本文件下发。
+struct AppConfig
+{
+    /// 配置文件结构版本。取值不匹配时启动失败，不静默降级
+    /// （与 REQ-DB-04 对数据库适配的处理原则一致）。
+    static constexpr int kSupportedSchemaVersion = 1;
+
+    struct HttpSettings
+    {
+        /// 默认只监听回环地址。HTTP 入口未完成 TLS、请求限制与鉴权前不对外暴露
+        /// （需求文档 §3.2、§17）。
+        QString listenAddress = QStringLiteral("127.0.0.1");
+        quint16 port = 8080;
+    };
+
+    int schemaVersion = kSupportedSchemaVersion;
+    HttpSettings http;
+
+    /// 默认配置路径：可执行文件同目录下的 server.json。
+    static QString defaultPath();
+};
+
+/// 配置加载结果。加载失败时不返回"半成品配置"，调用方必须显式检查 ok()。
+struct AppConfigLoadResult
+{
+    AppConfig config;
+    QStringList errors;
+
+    bool ok() const { return errors.isEmpty(); }
+};
+
+/// 从 JSON 文件加载启动配置。
+///
+/// 文件不存在、JSON 非法、schemaVersion 缺失或不匹配、字段类型错误、
+/// 端口越界、监听地址无法解析，均记为错误。
+AppConfigLoadResult loadAppConfig(const QString &path);
+
+}  // namespace powercommscada::app

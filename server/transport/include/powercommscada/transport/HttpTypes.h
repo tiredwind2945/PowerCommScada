@@ -1,0 +1,46 @@
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QString>
+
+namespace powercommscada::transport {
+
+/// 传输无关的请求视图。
+///
+/// 业务处理器只接触这一个类型，不接触具体 HTTP 库的请求对象，
+/// 便于在入口组件替换时保持业务代码不变。
+struct HttpRequest
+{
+    /// 大写形式的方法名，例如 GET / POST。
+    QString method;
+    /// 不含查询串的路径，例如 /api/v1/health。
+    QString path;
+    /// 请求头，键统一转为小写。
+    QHash<QString, QString> headers;
+    QByteArray body;
+    /// 由传输层生成的请求标识，用于把用户可见错误与日志、审计关联。
+    QString requestId;
+};
+
+/// 传输无关的响应。默认按 JSON 返回，与 contracts/http/v1 的契约一致。
+struct HttpResponse
+{
+    int status = 200;
+    QByteArray contentType = QByteArrayLiteral("application/json; charset=utf-8");
+    QByteArray body;
+
+    static HttpResponse json(const QJsonObject &payload, int status = 200);
+};
+
+/// C-API-06 要求的统一业务错误载荷。
+///
+/// 面向用户的信息不得包含 SQL、口令、堆栈或内部路径；具体原因写入服务端日志，
+/// 由 requestId 关联。
+QJsonObject makeErrorPayload(const QString &code,
+                             const QString &message,
+                             const QString &requestId,
+                             const QString &resource);
+
+}  // namespace powercommscada::transport

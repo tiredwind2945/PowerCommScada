@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/health.schema.json",
+  "title": "PowerCommSCADA health 响应 (GET /api/v1/health)",
+  "description": "服务自身可自证的健康状态汇总。只反映本进程与已注册检查项，不代替对 Forward、数据库、资源存储等外部组件的真实探活。改动本文件必须同步 tests/unit/test_healthservice.cpp 的字段断言。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "service", "version", "startedAt", "uptimeSeconds", "checks"],
+  "properties": {
+    "status": {
+      "description": "整体状态。任一检查项非 ok 时取该项状态；全为 ok 时为 ok。",
+      "enum": ["ok", "degraded", "failed"]
+    },
+    "service": {
+      "description": "服务名，取自 QCoreApplication::applicationName()。",
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "description": "服务版本，取自 QCoreApplication::applicationVersion()。",
+      "type": "string",
+      "minLength": 1
+    },
+    "startedAt": {
+      "description": "进程启动时刻，UTC，ISO 8601 带毫秒并以 Z 结尾。",
+      "type": "string",
+      "format": "date-time"
+    },
+    "uptimeSeconds": {
+      "description": "自启动以来的秒数，不小于 0。",
+      "type": "integer",
+      "minimum": 0
+    },
+    "checks": {
+      "description": "已注册的健康检查项。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": ["ok", "degraded", "failed"]
+          },
+          "detail": {
+            "description": "面向运维的可读说明；不得包含凭据、SQL、堆栈或内部路径。",
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
