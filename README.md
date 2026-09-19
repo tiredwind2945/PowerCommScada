@@ -220,40 +220,47 @@ SCADA 管理站点 / 设备等业务模型、画面绑定、告警规则、权�
 
 ## 7. 建议仓库结构
 
-以下是目标结构，不表示这些文件已经创建。`PowerCommCore`、`PowerCommFoundation`、`PowerCommForward` 保持各自仓库，不将其源码复制进 SCADA 仓库维护。
+> **本节已按需求基线对齐。** 代码目录以 [`docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md`](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md) 第 18 节为准，两者不一致时以需求文档为准。
+
+`PowerCore`、`PowerForward` 保持各自仓库，不将其源码复制进 SCADA 仓库维护；本仓库通过 `server/integration/` 的适配器与版本化契约接入。
 
 ```text
 PowerCommSCADA/
 ├── README.md
-├── server/                     # SCADA 后端
-│   ├── src/
-│   │   ├── app/                # 启动、生命周期、模块装配
-│   │   ├── ingress/            # Forward 节点接入、同步与恢复
-│   │   ├── realtime/           # 实时模型、缓存和订阅
-│   │   ├── alarm/              # 告警规则与状态管理
-│   │   ├── soe/                # 事件接收与查询
-│   │   ├── historian/          # 历史记录与查询
-│   │   ├── control/            # 命令状态机与审计
-│   │   ├── project/            # 工程模型与配置发布
-│   │   ├── auth/               # 身份与权限
-│   │   ├── api/                # Web API 与实时推送
-│   │   └── storage/            # 持久化访问与迁移
-│   └── tests/
-├── web/                        # Web SCADA / HMI
-├── contracts/                  # 数据模型、消息格式和接口版本
-├── config/                     # 脱敏示例配置
-├── deploy/                     # 后续部署脚本和服务配置
-├── tests/                      # 跨模块集成与端到端测试
-└── docs/
-    ├── images/
-    │   └── architecture.png
-    ├── architecture/           # 架构细节与设计决策
-    └── interfaces/             # 接口说明与交互时序
+├── docs/
+│   ├── PowerCommSCADA_需求设计_完整合订版_v1.0.md
+│   ├── images/architecture.png
+│   ├── architecture/           # 架构细节与设计决策
+│   ├── interfaces/             # 接口说明与交互时序
+│   └── 标准规范/                # 外部规范原文
+├── contracts/                  # Web / Forward 契约、schema、错误码
+├── server/                     # SCADA 后端（C++17 / Qt6，QCoreApplication）
+│   ├── app/                    # 组合根、生命周期
+│   ├── identity/               # 认证、角色、数据范围、会话
+│   ├── project/                # 工程、版本、发布、工程包任务
+│   ├── realtime/               # 数据分区、实时状态、订阅
+│   ├── equipment/              # 设备、模板、点属性绑定
+│   ├── alarm/  event/  history/
+│   ├── control/  rules/
+│   ├── screens/                # 场景、资源、校验、发布
+│   ├── diagnostics/            # 受控诊断与任务
+│   ├── integration/forward/    # 纳管与内部协议适配
+│   ├── integration/powercore/  # 已有解析门面适配
+│   ├── transport/              # HTTP / WSS 实现适配
+│   └── persistence/
+│       ├── repositories/
+│       ├── adapters/mysql|kingbase|dameng/
+│       └── migrations/
+├── web/
+│   ├── shell/                  # 登录、工作区选择、公共布局、任务中心
+│   ├── workspaces/ops|engineering|diagnostics/
+│   └── features/               # 通道 / 点表 / 转发 / 图元等共享业务组件
+├── config/                     # 脱敏示例配置（本仓库补充，需求文档未单列）
+├── tests/                      # 单元、契约、集成、E2E、故障、性能
+└── packaging/                  # Windows / Linux 打包与部署检查
 ```
 
-公共代码通过有版本的依赖接入；具体采用子模块、构建系统依赖或包管理方式，在工程初始化时确定。
-
-`PowerCommFoundation` 不作为所有公共代码的收纳仓库。只有确实需要跨项目复用的内容才提取进去；只服务于 Forward 的通道调度逻辑仍留在 Forward 内部。
+公共代码通过有版本的依赖或包复用接入，禁止源码复制后分叉；`server/integration/` 是接入外部仓库的唯一位置。只服务于 Forward 的通道调度逻辑仍留在 Forward 内部，不提取进本仓库。
 
 ## 8. 部署方式
 

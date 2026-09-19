@@ -42,6 +42,7 @@ config/**/*.local.*
 # ---------- C / C++（Forward、Core、Foundation 及本仓库可能的原生组件） ----------
 # 构建输出
 build/
+.build/
 Build/
 out/
 bin/
