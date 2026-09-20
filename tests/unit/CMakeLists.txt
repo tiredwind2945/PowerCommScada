@@ -14,3 +14,20 @@ endfunction()
 
 powercommscada_add_unit_test(powercommscada_unit_appconfig test_appconfig.cpp)
 powercommscada_add_unit_test(powercommscada_unit_health test_healthservice.cpp)
+powercommscada_add_unit_test(powercommscada_unit_module_registry test_module_registry.cpp)
+target_link_libraries(powercommscada_unit_module_registry PRIVATE
+    powercommscada_persistence
+    powercommscada_identity
+    powercommscada_project
+    powercommscada_equipment
+    powercommscada_integration_powercore
+    powercommscada_integration_forward
+    powercommscada_realtime
+    powercommscada_alarm
+    powercommscada_event
+    powercommscada_history
+    powercommscada_control
+    powercommscada_rules
+    powercommscada_screens
+    powercommscada_diagnostics
+)

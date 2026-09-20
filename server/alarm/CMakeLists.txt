@@ -1,0 +1,1 @@
+powercommscada_add_module(powercommscada_alarm alarm)

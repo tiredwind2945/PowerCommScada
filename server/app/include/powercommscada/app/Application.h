@@ -2,6 +2,7 @@
 
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/HealthService.h"
+#include "powercommscada/app/ModuleRegistry.h"
 
 #include <QObject>
 #include <QString>
@@ -37,11 +38,15 @@ public:
     quint16 listeningPort() const;
 
 private:
+    bool registerModules(QString *error);
     void registerRoutes();
 
     AppConfig m_config;
     HealthService m_health;
+    ModuleRegistry m_modules;
     std::unique_ptr<transport::IHttpTransport> m_transport;
+    bool m_modulesRegistered = false;
+    bool m_routesRegistered = false;
     bool m_started = false;
 };
 
