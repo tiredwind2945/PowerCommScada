@@ -2,7 +2,7 @@
 
 面向电力集控与辅控场景的 SCADA 系统。目标采用 **C++17 / Qt6 Server + 统一 Web 三工作区 + 独立 Forward 进程**，复用 `PowerCommFramework` 协议与编排库，构建实时监控、告警、SOE、历史及受控操作。
 
-> **当前状态：后台骨架可配置、构建和启动。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和单元测试；当前唯一实现的 API 是回环监听的 `GET /api/v1/health`。14 个业务/基础模块仅完成可链接边界和组合根装配，尚无领域功能。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
+> **当前状态：后台骨架可配置、构建和启动。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和单元测试；当前唯一实现的 API 是回环监听的 `GET /api/v1/health`。Project 元数据已有首个内部领域/持久化切片，其余模块仍主要是可链接骨架，不能据此宣称业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
 
@@ -13,9 +13,9 @@
 | 项目 | 定位 | 主要职责 |
 | --- | --- | --- |
 | `PowerCommFramework/core` | 协议通信库，文档简称 PowerCore | 协议与文件解析按实际公共门面核验，不按扩展名声明支持 |
-| `PowerCommFramework/app` | 可链接运行编排库 | 已静态发现通道、映射、运行点值等能力；实际构建与行为待验证 |
-| `PowerCommFramework/foundation` | 按需复用的基础库 | 日志等已具备能力；不预设数据库/任务池等已交付 |
-| `powercommforwarder` | 独立 Forward 产品的建议建设位置 | 当前仅入口骨架与 Web 原型；需链接 app 库补齐服务化、管理与纳管 |
+| `PowerCommFramework/app` | 可链接运行编排库 | Qt6 Release 构建及模拟协议回归已通过；真实设备与长期运行待验证 |
+| `PowerCommFramework/foundation` | 按需复用的基础库 | Logging 裁剪构建已通过；完整组合受本机缺少 libsodium 阻塞，不预设数据库/任务池等已交付 |
+| `powercommforwarder` | 独立 Forward 产品的建议建设位置 | 入口骨架可构建并进入事件循环，但没有业务链接或测试；需链接 app 库补齐服务化、管理与纳管 |
 | `PowerCommSCADA` | SCADA 产品仓库 | 业务后端、Web 前端、工程模型、实时数据、告警、SOE、历史与控制 |
 
 独立仓库不等于独立开发全部能力，也不意味着必须采用微服务。首版建议采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。
@@ -307,14 +307,14 @@ Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或�
 
 | 阶段 | 出口 | 当前状态 |
 | --- | --- | --- |
-| M0 复用与基线 | 外部库真实构建/最小收发、技术基线、分模块前置门槛 | 静态审计已记录，运行验证待完成 |
-| M1 集成底座 | 统一登录、Forward 服务化/纳管、单库与真实只读链路 | 仅后台启动和 health 切片已完成 |
+| M0 复用与基线 | 外部库真实构建/最小收发、技术基线、分模块前置门槛 | Core/App 模拟回归完成；完整 Foundation、真实互操作与决策门待完成 |
+| M1 集成底座 | 统一登录、Forward 服务化/纳管、单库与真实只读链路 | health、身份纯领域及 D4/W7a 基础契约已完成；业务 API/实库/纳管待实现 |
 | M2 单机 SCADA | 三工作区、基本组态、告警/SOE/历史、受控操作、完整包与独立激活 | 待实现；控制默认关闭 |
-| M3 三数据库 | 实库 Repository 语义与全部九种迁移组合 | 待验证，不删除任一目标库 |
+| M3 三数据库 | 实库 Repository 语义与全部九种迁移组合 | 当前延后；MySQL 先行，KingbaseES/DM 只保留接口且不得宣称支持 |
 | M4 大容量 | 显式分区、声明负载与恢复测试 | 待验证，不包含自动主备承诺 |
 | HA 独立专项 | 冻结 RTO/RPO、仲裁与防双主后验收 | 未冻结，不宣称支持 |
 
-模块生命周期骨架已完成，但不改变上述 M1 状态。W-ENV 与早期开发并行准备；工程包参与器从首个持久化实体开始建设。详细顺序见 [实施计划](docs/architecture/实施评审与计划.md)。
+模块生命周期骨架已完成，但不改变上述 M1 状态。W-ENV 与早期开发并行准备；工程包参与器从首个持久化实体开始建设。评审结论见 [实施计划](docs/architecture/实施评审与计划.md)，可直接排期的纵向切片与阶段出口见 [渐进式实施方案](docs/architecture/渐进式实施方案.md)。
 
 ## 10. 测试重点
 
@@ -331,23 +331,24 @@ Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或�
 
 ## 11. 技术选型与启动说明
 
-C++17 / Qt6 / QCoreApplication 为服务端基线；Web 建议 TypeScript + Vue3，组件与渲染库待验证。三库目标为 MySQL / KingbaseES / DM，现场单部署选择一个主库。外部库复用版本、HTTP 入口与发布许可结论仍需按实施门槛确认。
+C++17 / Qt6 / QCoreApplication 为服务端基线；Web 建议 TypeScript + Vue3，组件与渲染库待验证。当前实施先闭环 MySQL；KingbaseES/DM 保留统一适配接口并延后，接口存在不代表支持。外部库复用版本、HTTP 入口与发布许可结论仍需按实施门槛确认。
 
-已记录的本机实测组合：Windows / MSVC 19.44 / Qt 6.10.0 msvc2022_64 / CMake 4.2.1。当前预设包含本机 Qt 路径，换机需调整 CMAKE_PREFIX_PATH。
+服务端要求 CMake 3.22+、MSVC 2022 与 Qt 6.5+。预设不再绑定某台机器的 Qt 安装目录，运行前通过 `QT_ROOT` 指向 `msvc2022_64` 套件。当前复验组合为 Windows / MSVC 19.44 / Qt 6.10.3 / CMake 3.24.2。
 
 ```powershell
+$env:QT_ROOT = 'C:\Qt\6.10.3\msvc2022_64' # 按本机安装位置调整
 cmake --preset windows-msvc-qt6
 cmake --build --preset windows-msvc-qt6-debug
 ctest --preset windows-msvc-qt6-debug
-$env:PATH = 'C:\Qt\6.10.0\msvc2022_64\bin;' + $env:PATH
+$env:PATH = "$env:QT_ROOT\bin;$env:PATH"
 & '.\.build\windows-msvc-qt6\server\app\Debug\powercommscada-server.exe' -c config/server.example.json
 ```
 
-示例仅监听 `127.0.0.1:8080`，健康检查为 `GET /api/v1/health`；报告中的 `module-lifecycle` 只证明模块依赖图已装配，不代表业务可用。尚未提供登录、Web 三工作区或工程导入能力。配置错误退出码 2，监听失败退出码 3，Ctrl+C 走受控停止。当前配置、构建与单元测试 3/3 已通过；外部 Framework/Forward 仍未构建验证。
+示例仅监听 `127.0.0.1:8080`，健康检查为 `GET /api/v1/health`；报告中的 `module-lifecycle` 只证明模块依赖图已装配，不代表业务可用。身份模块已具备权限字典、同绑定动作/范围判定和零/单/多工作区纯领域逻辑；MySQL 已具备方言、只读探针、迁移计划/执行器和可加载的 Release QMYSQL 插件。首个 Project 元数据切片已同步领域模型、MySQL 逻辑版本 1、Repository、工程包参与器及恢复/克隆往返测试，专用 MySQL 8.0.46 实库验证通过；尚未提供真实用户登录、会话、ProjectRevision、业务 API、完整包容器或 Web 工作区。Release 当前 8 项测试通过；外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
 
 ## 12. 范围与维护约定
 
-M2 首版覆盖单机业务闭环、基本画面编辑与受限规则，不包含任意脚本、复杂视频、专用门禁/锁控、自动主备和未经验证的协议能力。M3 三库仍为最终产品基线要求。
+M2 首版覆盖单机业务闭环、基本画面编辑与受限规则，不包含任意脚本、复杂视频、专用门禁/锁控、自动主备和未经验证的协议能力。当前迭代只实现 MySQL；原 M3 三库目标延后，除非后续重新启动该阶段，否则 KingbaseES/DM 始终标为未适配。
 
 集控与辅控共用采集、点位模型、告警、历史、权限等底座，但各自的设备模型、画面、规则和流程需要根据实际项目补充。仅列出通用模块，不等于已经覆盖所有现场业务。
 

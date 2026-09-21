@@ -52,12 +52,14 @@ contracts/
 | 契约 | 文件 | 实现 | 契约测试 |
 | --- | --- | --- | --- |
 | health 响应 | `http/v1/health.schema.json` | `server/app`（`HealthService`） | `tests/unit/test_healthservice.cpp` |
+| 通用错误载荷 | `http/v1/error.schema.json` | `server/transport`（基础字段；可重试与字段错误待业务路由使用） | 基础字段由 HTTP 集成测试覆盖 |
+| 登录请求 | `http/v1/auth-login-request.schema.json` | 待实现；当前仅冻结请求边界 | 待身份 API 增量 |
+| 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 工作区/授权纯领域判定已实现，HTTP/会话存储待实现 | `tests/unit/test_authorization.cpp` |
 
 ## 待冻结（阻塞后续增量）
 
-- `POST /auth/login` 与 `availableWorkspaces` 的响应形状（阻塞统一登录与工作区选择）。
-- 权限键字典与 `authzVersion` 表达方式（阻塞 `server/identity`）。
-- 通用错误载荷的完整字段集（`retryable`、字段级错误）。
+- `POST /auth/logout` 的响应与 Cookie 失效行为，以及认证失败/锁定/密码到期的公开错误语义。
+- 会话存储、Cookie 属性、密码哈希库和可配置期限（阻塞真实登录 API，不阻塞纯授权判定）。
 - 与 Forward 的内部协议首条握手与 `PointUpdateBatch` / `EventBatch` 结构（阻塞 `server/integration/forward`）。
 
 ## v1.1 需求修订的契约约束（待形成 schema）

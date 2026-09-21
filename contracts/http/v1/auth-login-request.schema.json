@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/auth-login-request.schema.json",
+  "title": "POST /api/v1/auth/login 请求",
+  "description": "创建新的人机会话。服务端不得记录 password；失败信息不得区分账号不存在与口令错误。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "username", "password"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "password": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "writeOnly": true
+    },
+    "returnPath": {
+      "description": "可选站内路径提示。服务端必须拒绝绝对 URL，并在认证和工作区选择后重新授权。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^/[^/].*$"
+    }
+  }
+}

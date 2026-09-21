@@ -1,0 +1,82 @@
+#include "powercommscada/identity/PermissionCatalog.h"
+
+#include <array>
+
+namespace powercommscada::identity {
+namespace {
+
+constexpr std::array kPermissionKeys = {
+    "workspace.ops.enter",
+    "workspace.engineering.enter",
+    "workspace.diagnostics.enter",
+    "point.read",
+    "screen.view",
+    "alarm.read",
+    "alarm.export",
+    "alarm.ack",
+    "alarm.shelve",
+    "event.read",
+    "event.export",
+    "history.read",
+    "history.export",
+    "control.request",
+    "control.approve",
+    "control.cancel",
+    "project.read",
+    "project.edit",
+    "channel.edit",
+    "point.edit",
+    "forwarding.edit",
+    "screen.edit",
+    "rule.edit",
+    "project.validate",
+    "project.publish",
+    "project.rollback",
+    "project.export",
+    "project.import",
+    "backup.full.export",
+    "backup.full.restore",
+    "iam.user.read",
+    "iam.user.manage",
+    "iam.role.manage",
+    "iam.import",
+    "iam.export",
+    "iam.system.manage",
+    "secret.use",
+    "secret.import",
+    "secret.export",
+    "diagnostics.read",
+    "logs.read",
+    "protocol.trace",
+    "network.test",
+    "channel.restart",
+    "protocol.interrogate",
+    "protocol.timeSync",
+    "simulation.manage",
+    "deployment.manage",
+    "project.activate",
+    "database.configure",
+    "audit.read",
+    "audit.export",
+};
+
+}  // namespace
+
+const QSet<QString> &PermissionCatalog::knownPermissions()
+{
+    static const QSet<QString> permissions = [] {
+        QSet<QString> result;
+        result.reserve(static_cast<qsizetype>(kPermissionKeys.size()));
+        for (const char *key : kPermissionKeys)
+            result.insert(QString::fromLatin1(key));
+        return result;
+    }();
+    return permissions;
+}
+
+bool PermissionCatalog::contains(QStringView permission)
+{
+    return knownPermissions().contains(permission.toString());
+}
+
+}  // namespace powercommscada::identity

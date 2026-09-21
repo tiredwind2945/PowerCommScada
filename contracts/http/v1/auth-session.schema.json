@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/auth-session.schema.json",
+  "title": "登录成功与 GET /api/v1/auth/me 响应",
+  "description": "会话标识只通过受保护 Cookie 传递，不进入 JSON。availableWorkspaces 的数量唯一决定无入口、直接进入或显示选择页。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "user", "authzVersion", "session", "availableWorkspaces"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userId", "username", "displayName"],
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "authzVersion": {
+      "description": "授权摘要版本，按十进制字符串编码；安全域变更时递增。客户端只能用于发现变化，不能据此自行授权。",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idleExpiresAt", "absoluteExpiresAt"],
+      "properties": {
+        "idleExpiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "absoluteExpiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "availableWorkspaces": {
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "entryPath", "icon", "displayOrder"],
+        "properties": {
+          "id": {
+            "enum": ["ops", "engineering", "diagnostics"]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "entryPath": {
+            "type": "string",
+            "pattern": "^/[^/].*$",
+            "maxLength": 512
+          },
+          "icon": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "displayOrder": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "minimumClientVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      }
+    }
+  }
+}

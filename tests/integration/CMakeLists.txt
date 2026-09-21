@@ -1,0 +1,54 @@
+# 应用级集成测试使用真实回环端口，验证组合根、HTTP 适配与模块生命周期。
+add_executable(powercommscada_integration_application
+    test_application.cpp
+)
+
+target_link_libraries(powercommscada_integration_application
+    PRIVATE
+        powercommscada_app
+        Qt6::Network
+        Qt6::Test
+)
+
+add_test(
+    NAME powercommscada_integration_application
+    COMMAND powercommscada_integration_application
+)
+
+get_target_property(_qt_core_location Qt6::Core LOCATION)
+get_filename_component(QT_BIN_DIR "${_qt_core_location}" DIRECTORY)
+set_tests_properties(powercommscada_integration_application PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}"
+    TIMEOUT 60
+    LABELS "integration;http"
+)
+
+add_executable(powercommscada_integration_mysql_probe
+    test_mysql_probe.cpp
+)
+target_link_libraries(powercommscada_integration_mysql_probe
+    PRIVATE
+        powercommscada_persistence_mysql
+        Qt6::Core
+)
+add_test(
+    NAME powercommscada_integration_mysql_probe
+    COMMAND powercommscada_integration_mysql_probe
+)
+
+set(_mysql_probe_environment "PATH=path_list_prepend:${QT_BIN_DIR}")
+if(POWERCOMMSCADA_MYSQL_RUNTIME_DIR)
+    list(APPEND _mysql_probe_environment
+        "PATH=path_list_prepend:${POWERCOMMSCADA_MYSQL_RUNTIME_DIR}")
+endif()
+if(POWERCOMMSCADA_QT_SQL_PLUGIN_PATH)
+    list(APPEND _mysql_probe_environment
+        "QT_PLUGIN_PATH=path_list_prepend:${POWERCOMMSCADA_QT_SQL_PLUGIN_PATH}")
+endif()
+
+set_tests_properties(powercommscada_integration_mysql_probe PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_mysql_probe_environment}"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 30
+    LABELS "integration;mysql;database"
+)

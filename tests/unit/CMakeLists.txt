@@ -14,6 +14,17 @@ endfunction()
 
 powercommscada_add_unit_test(powercommscada_unit_appconfig test_appconfig.cpp)
 powercommscada_add_unit_test(powercommscada_unit_health test_healthservice.cpp)
+powercommscada_add_unit_test(powercommscada_unit_authorization test_authorization.cpp)
+target_link_libraries(powercommscada_unit_authorization PRIVATE powercommscada_identity)
+powercommscada_add_unit_test(powercommscada_unit_persistence_contracts
+    test_persistence_contracts.cpp)
+target_link_libraries(powercommscada_unit_persistence_contracts PRIVATE
+    powercommscada_persistence
+    powercommscada_persistence_mysql)
+powercommscada_add_unit_test(powercommscada_unit_package_foundation
+    test_package_foundation.cpp)
+target_link_libraries(powercommscada_unit_package_foundation PRIVATE
+    powercommscada_project)
 powercommscada_add_unit_test(powercommscada_unit_module_registry test_module_registry.cpp)
 target_link_libraries(powercommscada_unit_module_registry PRIVATE
     powercommscada_persistence

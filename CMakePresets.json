@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 3,
   "cmakeMinimumRequired": {
     "major": 3,
     "minor": 22,
@@ -21,11 +21,11 @@
     },
     {
       "name": "windows-msvc-qt6",
-      "displayName": "Windows / MSVC 2022 / Qt 6.10.0 (msvc2022_64)",
-      "description": "本机已验证配置。CMAKE_PREFIX_PATH 指向本机 Qt 安装，换机或接入 CI 时应改为 QT_ROOT 环境变量。",
+      "displayName": "Windows / MSVC 2022 / Qt 6.5+ (msvc2022_64)",
+      "description": "使用 QT_ROOT 环境变量定位 Qt，例如 C:/Qt/6.10.3/msvc2022_64。",
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_PREFIX_PATH": "C:/Qt/6.10.0/msvc2022_64",
+        "Qt6_ROOT": "$penv{QT_ROOT}",
         "POWERCOMMSCADA_BUILD_TESTS": "ON"
       }
     }
