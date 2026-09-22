@@ -173,6 +173,7 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
     rejectUnknownFields(
         identity,
         {QStringLiteral("enabled"), QStringLiteral("mysql"),
+         QStringLiteral("bootstrapDefaultAdministrator"),
          QStringLiteral("passwordPepperSecretRefs"),
          QStringLiteral("allowedOrigins"),
          QStringLiteral("authenticationQueueCapacity"),
@@ -185,6 +186,16 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
         config->identity.enabled = enabled.toBool();
     else if (!enabled.isUndefined())
         errors->append(QStringLiteral("identity.enabled 必须是布尔值"));
+
+    const QJsonValue bootstrapDefaultAdministrator =
+        identity.value(QStringLiteral("bootstrapDefaultAdministrator"));
+    if (bootstrapDefaultAdministrator.isBool()) {
+        config->identity.bootstrapDefaultAdministrator =
+            bootstrapDefaultAdministrator.toBool();
+    } else if (!bootstrapDefaultAdministrator.isUndefined()) {
+        errors->append(QStringLiteral(
+            "identity.bootstrapDefaultAdministrator 必须是布尔值"));
+    }
 
     const QJsonValue mysqlValue = identity.value(QStringLiteral("mysql"));
     if (mysqlValue.isObject()) {

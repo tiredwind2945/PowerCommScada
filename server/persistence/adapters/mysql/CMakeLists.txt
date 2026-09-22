@@ -1,5 +1,6 @@
 add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlConnectionProbe.h
+    include/powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h
     include/powercommscada/persistence/mysql/MySqlDialect.h
     include/powercommscada/persistence/mysql/MySqlMigrationRunner.h
     include/powercommscada/persistence/mysql/MySqlMigrations.h
@@ -8,6 +9,7 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlProjectRepository.h
     include/powercommscada/persistence/mysql/MySqlSessionRepository.h
     src/MySqlConnectionProbe.cpp
+    src/MySqlDefaultAdministratorBootstrap.cpp
     src/MySqlDialect.cpp
     src/MySqlMigrationRunner.cpp
     src/MySqlMigrations.cpp

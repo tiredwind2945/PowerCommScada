@@ -40,6 +40,9 @@ struct AppConfig
         };
 
         bool enabled = false;
+        /// admin 不存在时创建 admin/admin123、默认工程和全权限角色。
+        /// 已存在 admin 时绝不重建或重置该账号。
+        bool bootstrapDefaultAdministrator = true;
         MySqlSettings mysql;
         /// 浏览器写请求允许的精确 Origin。生产使用 https；仅允许 http 回环地址用于本机开发。
         QStringList allowedOrigins;

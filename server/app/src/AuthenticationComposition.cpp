@@ -4,16 +4,20 @@
 #include "powercommscada/identity/LoginAttemptLimiter.h"
 #include "powercommscada/identity/PasswordVerificationExecutor.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
+#include "powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 
 #include <QUuid>
+#include <QLoggingCategory>
 
 #include <optional>
 #include <utility>
 
 namespace powercommscada::app {
 namespace {
+
+Q_LOGGING_CATEGORY(lcIdentityBootstrap, "scada.security.identity-bootstrap")
 
 using persistence::mysql::MySqlAuthorizationRepository;
 using persistence::mysql::MySqlIdentityRepository;
@@ -195,6 +199,51 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     ConfiguredPepperProvider peppers(secrets,
                                      settings.passwordPepperSecretRefs);
     identity::PasswordHasher hasher;
+    const auto existingDefaultAdministrator =
+        identities.value()->findForLogin(QStringLiteral("admin"));
+    if (!existingDefaultAdministrator) {
+        if (error) {
+            *error = QStringLiteral("无法检查默认管理员初始化条件（%1）")
+                         .arg(existingDefaultAdministrator.error().diagnosticCode);
+        }
+        return nullptr;
+    }
+    if (settings.bootstrapDefaultAdministrator
+        && !existingDefaultAdministrator.value().has_value()) {
+        QString bootstrapPassword = QStringLiteral("admin123");
+        ScopedStringWipe bootstrapPasswordWipe(bootstrapPassword);
+        identity::PasswordHashCreation bootstrapHash = hasher.create(
+            bootstrapPassword, peppers);
+        if (!bootstrapHash.succeeded()) {
+            if (error)
+                *error = QStringLiteral("默认管理员密码摘要初始化失败");
+            return nullptr;
+        }
+        const auto bootstrap =
+            persistence::mysql::MySqlDefaultAdministratorBootstrap::ensure(
+                connection, databasePassword, *bootstrapHash.record);
+        if (!bootstrap) {
+            if (error) {
+                *error = QStringLiteral("默认管理员初始化失败（%1）")
+                             .arg(bootstrap.error().diagnosticCode);
+            }
+            return nullptr;
+        }
+        if (bootstrap.value().created) {
+            qCWarning(lcIdentityBootstrap).noquote()
+                << QStringLiteral(
+                       "已创建缺失的默认管理员和待激活默认工程；"
+                       "请在受控环境完成首次登录并尽快替换默认凭据");
+        }
+        const auto verifiedAdministrator =
+            identities.value()->findForLogin(QStringLiteral("admin"));
+        if (!verifiedAdministrator
+            || !verifiedAdministrator.value().has_value()) {
+            if (error)
+                *error = QStringLiteral("默认管理员初始化后无法确认完整凭据");
+            return nullptr;
+        }
+    }
     QString dummyPassword =
         QUuid::createUuid().toString(QUuid::WithoutBraces)
         + QUuid::createUuid().toString(QUuid::WithoutBraces);

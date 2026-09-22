@@ -1,0 +1,27 @@
+#pragma once
+
+#include "powercommscada/transport/HttpTypes.h"
+
+#include <QByteArray>
+#include <QStringView>
+
+namespace powercommscada::app {
+
+/// 内置、无外部运行时依赖的首个 Web shell 垂直切片。
+/// 只负责登录、会话恢复、工作区分流和占位外壳；所有授权仍由服务端决定。
+class WebShellHttpApi final
+{
+public:
+    WebShellHttpApi();
+
+    transport::HttpResponse index() const;
+    transport::HttpResponse stylesheet() const;
+    transport::HttpResponse script() const;
+
+private:
+    static transport::HttpResponse resource(QStringView path,
+                                            QByteArray contentType,
+                                            bool document);
+};
+
+}  // namespace powercommscada::app

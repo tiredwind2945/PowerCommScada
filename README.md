@@ -2,7 +2,7 @@
 
 面向电力集控与辅控场景的 SCADA 系统。目标采用 **C++17 / Qt6 Server + 统一 Web 三工作区 + 独立 Forward 进程**，复用 `PowerCommFramework` 协议与编排库，构建实时监控、告警、SOE、历史及受控操作。
 
-> **当前状态：后台骨架可配置、构建和启动。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和单元测试；回环入口已实现 `GET /api/v1/health` 及启用 identity 时的 `POST /api/v1/auth/login`、`GET /api/v1/auth/me`、`POST /api/v1/auth/logout`。Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片；Web 登录页和其余模块仍主要是可链接骨架，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
+> **当前状态：身份登录纵向切片可运行，其余业务仍以骨架为主。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和自动化测试；回环入口已实现 `GET /api/v1/health` 及启用 identity 时的 `POST /api/v1/auth/login`、`GET /api/v1/auth/me`、`POST /api/v1/auth/logout`。服务端内置 `/login` Web 登录页、会话恢复、零/单/多工作区分流及退出；Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片。三个工作区当前只是受保护外壳，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
 
@@ -344,9 +344,11 @@ $env:PATH = "$env:QT_ROOT\bin;$env:PATH"
 & '.\.build\windows-msvc-qt6\server\app\Debug\powercommscada-server.exe' -c config/server.example.json
 ```
 
-身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。
+身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。当 `bootstrapDefaultAdministrator` 为 `true` 且库中不存在 `admin` 时，服务端以单事务创建 `admin/admin123`、待激活的默认工程、全权限角色和工程范围绑定；已有 `admin` 时绝不覆盖或重置。当前尚无改密 API，正式部署必须关闭该引导或在开放入口前用受控运维流程替换默认凭据。
 
-示例仅监听 `127.0.0.1:8080`。身份 HTTP 边界已严格解析 v1 JSON，登录和退出要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。专用 MySQL 8.0.46 测试库已经由真实 HTTP 完成登录 → me → 退出 → me=401。当前仍没有 Web 登录页、持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、ProjectRevision、ZIP64/磁盘暂存或 Web 工作区；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
+本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
+
+示例仅监听 `127.0.0.1:8080`。身份 HTTP 边界已严格解析 v1 JSON，登录和退出要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权及真实 HTTP 登录 → me → 退出 → me=401。当前仍没有持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、ProjectRevision、ZIP64/磁盘暂存或工作区业务页面；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
 
 ## 12. 范围与维护约定
 

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PowerComm SCADA</title>
+  <link rel="stylesheet" href="/assets/login.css">
+  <script src="/assets/login.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+
+  <header class="brand-bar">
+    <a class="brand" href="/login" aria-label="PowerComm SCADA 登录页">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>
+        <strong>PowerComm</strong>
+        <small>SCADA CONTROL PLATFORM</small>
+      </span>
+    </a>
+    <div class="system-state"><span></span> 本地安全接入</div>
+  </header>
+
+  <main>
+    <section id="login-view" class="login-layout" aria-labelledby="login-title">
+      <div class="hero-copy">
+        <p class="eyebrow">POWER SYSTEM OPERATIONS</p>
+        <h1>让每一次监视与控制，<br><em>清晰、可信、可追溯。</em></h1>
+        <p class="hero-description">统一进入运行监控、工程配置与调试维护工作区。所有操作都通过服务端鉴权并保留安全边界。</p>
+        <div class="signal-line" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      </div>
+
+      <div class="login-card">
+        <div class="card-heading">
+          <span class="card-kicker">IDENTITY ACCESS</span>
+          <h2 id="login-title">登录控制台</h2>
+          <p>使用系统账户继续</p>
+        </div>
+
+        <form id="login-form" novalidate>
+          <label for="username">用户名</label>
+          <div class="input-wrap">
+            <span class="input-icon" aria-hidden="true">ID</span>
+            <input id="username" name="username" type="text" value="admin"
+                   autocomplete="username" maxlength="128" required autofocus>
+          </div>
+
+          <label for="password">密码</label>
+          <div class="input-wrap">
+            <span class="input-icon" aria-hidden="true">••</span>
+            <input id="password" name="password" type="password"
+                   autocomplete="current-password" maxlength="1024" required>
+            <button id="toggle-password" class="text-button" type="button"
+                    aria-label="显示密码">显示</button>
+          </div>
+
+          <div id="login-message" class="message" role="alert" aria-live="polite"></div>
+          <button id="login-button" class="primary-button" type="submit">
+            <span>进入系统</span><b aria-hidden="true">→</b>
+          </button>
+        </form>
+
+        <div class="bootstrap-hint">
+          <span aria-hidden="true">i</span>
+          <p>数据库中没有 <code>admin</code> 时会创建初始账户，初始密码为 <code>admin123</code>。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="shell-view" class="shell-view" hidden aria-labelledby="shell-title">
+      <div class="shell-topline">
+        <div>
+          <p class="eyebrow">AUTHORIZED SESSION</p>
+          <h1 id="shell-title">选择工作区</h1>
+          <p id="welcome-copy" class="shell-copy"></p>
+        </div>
+        <button id="logout-button" class="secondary-button" type="button">退出登录</button>
+      </div>
+      <div id="workspace-list" class="workspace-grid"></div>
+      <div id="empty-workspaces" class="empty-state" hidden>
+        <span>00</span>
+        <h2>暂无可用工作区</h2>
+        <p>账户已通过认证，但当前没有生效的工作区授权，请联系系统管理员。</p>
+      </div>
+      <article id="workspace-panel" class="workspace-panel" hidden>
+        <button id="back-to-workspaces" class="back-button" type="button">← 返回工作区</button>
+        <p id="workspace-code" class="eyebrow"></p>
+        <h2 id="workspace-title"></h2>
+        <p>工作区外壳已接通，后续业务页面将按实施计划逐步挂载。服务端仍会对每个 API 和订阅逐次授权。</p>
+        <div class="placeholder-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+      </article>
+    </section>
+  </main>
+
+  <footer><span>PowerCommSCADA</span><span>统一身份 · 单向控制链路 · 全程审计</span></footer>
+</body>
+</html>

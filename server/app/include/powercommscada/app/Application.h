@@ -18,6 +18,7 @@ class BoundedAuthenticationWorker;
 namespace powercommscada::app {
 class ISecretProvider;
 class AuthenticationHttpApi;
+class WebShellHttpApi;
 }
 
 namespace powercommscada::app {
@@ -55,6 +56,7 @@ private:
     std::shared_ptr<const ISecretProvider> m_secrets;
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
+    std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
     bool m_started = false;

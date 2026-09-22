@@ -56,6 +56,29 @@ QJsonObject requestJson(QNetworkAccessManager *client, const QByteArray &method,
     return document.object();
 }
 
+QByteArray requestBytes(QNetworkAccessManager *client, const QUrl &url,
+                        int *statusCode, QByteArray *contentType = nullptr,
+                        QByteArray *contentSecurityPolicy = nullptr)
+{
+    QNetworkReply *reply = client->get(QNetworkRequest(url));
+    QSignalSpy finished(reply, &QNetworkReply::finished);
+    if (!reply->isFinished() && !finished.wait(5000)) {
+        QTest::qFail("等待 Web 资源响应超时", __FILE__, __LINE__);
+        reply->deleteLater();
+        return {};
+    }
+    *statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (contentType)
+        *contentType = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
+    if (contentSecurityPolicy) {
+        *contentSecurityPolicy = reply->rawHeader(
+            QByteArrayLiteral("Content-Security-Policy"));
+    }
+    const QByteArray body = reply->readAll();
+    reply->deleteLater();
+    return body;
+}
+
 bool containsHealthyCheck(const QJsonArray &checks, const QString &name)
 {
     for (const QJsonValue &value : checks) {
@@ -76,6 +99,7 @@ class TestApplication : public QObject
 
 private slots:
     void servesHealthAndStopsCleanly();
+    void servesEmbeddedWebLoginPage();
     void servesStableErrorPayloads();
     void exposesActualTcpPeerToApplicationRoutes();
     void servesAsynchronousRoutesWithoutBlocking();
@@ -116,6 +140,42 @@ void TestApplication::servesHealthAndStopsCleanly()
     // stop() 必须幂等，便于信号处理与析构清理安全地汇合。
     application.stop();
     QCOMPARE(application.listeningPort(), quint16{0});
+}
+
+void TestApplication::servesEmbeddedWebLoginPage()
+{
+    AppConfig config;
+    config.http.listenAddress = QStringLiteral("127.0.0.1");
+    config.http.port = 0;
+
+    Application application(config);
+    QString error;
+    QVERIFY2(application.start(&error), qPrintable(error));
+
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1")
+                                .arg(application.listeningPort());
+    QNetworkAccessManager client;
+    int statusCode = 0;
+    QByteArray contentType;
+    QByteArray contentSecurityPolicy;
+    const QByteArray html = requestBytes(
+        &client, QUrl(baseUrl + QStringLiteral("/login")), &statusCode,
+        &contentType, &contentSecurityPolicy);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/html")));
+    QVERIFY(html.contains(QByteArrayLiteral("id=\"login-form\"")));
+    QVERIFY(html.contains(QByteArrayLiteral("/assets/login.js")));
+    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("default-src 'self'")));
+    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
+
+    const QByteArray script = requestBytes(
+        &client, QUrl(baseUrl + QStringLiteral("/assets/login.js")),
+        &statusCode, &contentType);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
+    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/auth/login")));
+
+    application.stop();
 }
 
 void TestApplication::servesStableErrorPayloads()

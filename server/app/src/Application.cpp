@@ -2,6 +2,7 @@
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/SecretProvider.h"
+#include "powercommscada/app/WebShellHttpApi.h"
 
 #include "powercommscada/transport/IHttpTransport.h"
 #include "powercommscada/transport/QtHttpTransport.h"
@@ -37,6 +38,14 @@ const QString kHealthPath = QStringLiteral("/api/v1/health");
 const QString kLoginPath = QStringLiteral("/api/v1/auth/login");
 const QString kCurrentSessionPath = QStringLiteral("/api/v1/auth/me");
 const QString kLogoutPath = QStringLiteral("/api/v1/auth/logout");
+const QString kWebRootPath = QStringLiteral("/");
+const QString kLoginPagePath = QStringLiteral("/login");
+const QString kWorkspacePagePath = QStringLiteral("/workspaces");
+const QString kOpsPagePath = QStringLiteral("/ops");
+const QString kEngineeringPagePath = QStringLiteral("/engineering");
+const QString kDiagnosticsPagePath = QStringLiteral("/diagnostics");
+const QString kWebStylesPath = QStringLiteral("/assets/login.css");
+const QString kWebScriptPath = QStringLiteral("/assets/login.js");
 
 }  // namespace
 
@@ -155,6 +164,29 @@ bool Application::registerModules(QString *error)
 
 void Application::registerRoutes()
 {
+    m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
+    const std::array shellPaths = {
+        kWebRootPath, kLoginPagePath, kWorkspacePagePath, kOpsPagePath,
+        kEngineeringPagePath, kDiagnosticsPagePath,
+    };
+    for (const QString &path : shellPaths) {
+        m_transport->addRoute(
+            QStringLiteral("GET"), path,
+            [this](const transport::HttpRequest &) {
+                return m_webShellHttpApi->index();
+            });
+    }
+    m_transport->addRoute(
+        QStringLiteral("GET"), kWebStylesPath,
+        [this](const transport::HttpRequest &) {
+            return m_webShellHttpApi->stylesheet();
+        });
+    m_transport->addRoute(
+        QStringLiteral("GET"), kWebScriptPath,
+        [this](const transport::HttpRequest &) {
+            return m_webShellHttpApi->script();
+        });
+
     m_health.addCheck(QStringLiteral("module-lifecycle"), [this]() {
         if (m_modules.isStarted()) {
             return HealthCheckResult{

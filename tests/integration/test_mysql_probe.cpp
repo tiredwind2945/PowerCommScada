@@ -659,6 +659,47 @@ int main(int argc, char *argv[])
             qunsetenv(compositionPepperVariable.constData());
             return 1;
         }
+        auto defaultAdministratorLogin = authenticationWorker->submit(
+            AuthenticationRequest{
+                QStringLiteral("admin"), QStringLiteral("admin123"),
+                QStringLiteral("ip:127.0.0.4"), QStringLiteral("/workspaces"), {}});
+        if (!defaultAdministratorLogin.accepted()) {
+            qCritical() << "MySQL 身份组合根未接受默认管理员登录任务";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        defaultAdministratorLogin.result.waitForFinished();
+        const auto defaultAdministratorAuthentication =
+            defaultAdministratorLogin.result.result();
+        if (!defaultAdministratorAuthentication.succeeded()
+            || defaultAdministratorAuthentication.success->workspaceAccess.decision
+                   != powercommscada::identity::WorkspaceEntryDecision::Choose
+            || defaultAdministratorAuthentication.success->workspaceAccess
+                       .availableWorkspaces.size() != 3) {
+            qCritical() << "默认管理员未获得三个已登记工作区";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const QString defaultAdministratorToken =
+            defaultAdministratorAuthentication.success->issuedSession.rawToken;
+        auto defaultAdministratorLogout = authenticationWorker->submit(
+            powercommscada::identity::LogoutRequest{
+                defaultAdministratorToken, {}});
+        if (!defaultAdministratorLogout.accepted()) {
+            qCritical() << "默认管理员测试会话退出失败";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        defaultAdministratorLogout.result.waitForFinished();
+        if (!defaultAdministratorLogout.result.result().succeeded()) {
+            qCritical() << "默认管理员测试会话退出失败";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
         auto workerLogin = authenticationWorker->submit(AuthenticationRequest{
             authenticationIdentity.user.username,
             QStringLiteral("Integration-only-password!"),

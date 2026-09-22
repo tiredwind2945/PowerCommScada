@@ -50,6 +50,7 @@ private slots:
     void invalidListenAddressIsReported();
     void validConfigIsLoaded();
     void identityLoadsOnlySecretReferences();
+    void identityLoadsDefaultAdministratorBootstrapSwitch();
     void identityAllowsOnlyExplicitEmptyDatabasePassword();
     void identityRejectsInlineSecretsAndIncompleteConfiguration();
     void identityRejectsNonLoopbackHttpListener();
@@ -253,6 +254,34 @@ void TestAppConfig::identityLoadsOnlySecretReferences()
     QCOMPARE(result.config.identity.authenticationQueueCapacity, qsizetype{32});
     QCOMPARE(result.config.identity.allowedOrigins,
              QStringList{QStringLiteral("https://scada.example.com")});
+}
+
+void TestAppConfig::identityLoadsDefaultAdministratorBootstrapSwitch()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writeConfigFile(
+        dir, QByteArrayLiteral(R"({
+          "schemaVersion": 1,
+          "identity": {
+            "enabled": true,
+            "bootstrapDefaultAdministrator": false,
+            "allowedOrigins": ["http://127.0.0.1:8080"],
+            "mysql": {
+              "databaseName": "powercommscada",
+              "username": "scada",
+              "allowEmptyPassword": true
+            },
+            "passwordPepperSecretRefs": {
+              "identity.password.pepper.v1": "env:POWERCOMMSCADA_IDENTITY_PEPPER_V1"
+            }
+          }
+        })"));
+    QVERIFY(!path.isEmpty());
+
+    const AppConfigLoadResult result = loadAppConfig(path);
+    QVERIFY2(result.ok(), qPrintable(result.errors.join(QLatin1Char('\n'))));
+    QVERIFY(!result.config.identity.bootstrapDefaultAdministrator);
 }
 
 void TestAppConfig::identityRejectsInlineSecretsAndIncompleteConfiguration()

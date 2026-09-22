@@ -9,6 +9,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ModuleRegistry.h
     include/powercommscada/app/SecretProvider.h
     include/powercommscada/app/TrustedRequestSource.h
+    include/powercommscada/app/WebShellHttpApi.h
     src/AppConfig.cpp
     src/AuthenticationComposition.cpp
     src/AuthenticationHttpApi.cpp
@@ -18,6 +19,7 @@ add_library(powercommscada_app STATIC
     src/ModuleRegistry.cpp
     src/SecretProvider.cpp
     src/TrustedRequestSource.cpp
+    src/WebShellHttpApi.cpp
 )
 
 target_include_directories(powercommscada_app PUBLIC include)
@@ -53,4 +55,25 @@ target_link_libraries(powercommscada-server PRIVATE powercommscada_app)
 
 target_compile_definitions(powercommscada-server PRIVATE
     POWERCOMMSCADA_VERSION="${PROJECT_VERSION}"
+)
+
+set(_powercommscada_web_shell_index
+    "${PROJECT_SOURCE_DIR}/web/shell/index.html")
+set(_powercommscada_web_shell_styles
+    "${PROJECT_SOURCE_DIR}/web/shell/login.css")
+set(_powercommscada_web_shell_script
+    "${PROJECT_SOURCE_DIR}/web/shell/login.js")
+set_source_files_properties("${_powercommscada_web_shell_index}" PROPERTIES
+    QT_RESOURCE_ALIAS "index.html")
+set_source_files_properties("${_powercommscada_web_shell_styles}" PROPERTIES
+    QT_RESOURCE_ALIAS "login.css")
+set_source_files_properties("${_powercommscada_web_shell_script}" PROPERTIES
+    QT_RESOURCE_ALIAS "login.js")
+qt_add_resources(powercommscada_app
+    "powercommscada_web_shell"
+    PREFIX "/powercommscada/web/shell"
+    FILES
+        "${_powercommscada_web_shell_index}"
+        "${_powercommscada_web_shell_styles}"
+        "${_powercommscada_web_shell_script}"
 )
