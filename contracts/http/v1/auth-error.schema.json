@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/auth-error.schema.json",
+  "title": "认证 API 公开错误载荷",
+  "description": "认证内部诊断不得直接进入此载荷。HTTP 状态映射：400 AUTH_REQUEST_INVALID；401 AUTH_CREDENTIALS_INVALID/AUTH_SESSION_INVALID；403 AUTH_PASSWORD_CHANGE_REQUIRED/AUTH_ORIGIN_REJECTED/AUTH_CSRF_REJECTED；429 AUTH_RATE_LIMITED；503 AUTH_BUSY/AUTH_UNAVAILABLE。",
+  "allOf": [
+    {
+      "$ref": "error.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "AUTH_REQUEST_INVALID",
+            "AUTH_CREDENTIALS_INVALID",
+            "AUTH_SESSION_INVALID",
+            "AUTH_PASSWORD_CHANGE_REQUIRED",
+            "AUTH_ORIGIN_REJECTED",
+            "AUTH_CSRF_REJECTED",
+            "AUTH_RATE_LIMITED",
+            "AUTH_BUSY",
+            "AUTH_UNAVAILABLE"
+          ]
+        }
+      }
+    }
+  ]
+}

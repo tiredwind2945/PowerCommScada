@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/http/v1/auth-session.schema.json",
   "title": "登录成功与 GET /api/v1/auth/me 响应",
-  "description": "会话标识只通过受保护 Cookie 传递，不进入 JSON。availableWorkspaces 的数量唯一决定无入口、直接进入或显示选择页。",
+  "description": "会话标识只通过受保护 Cookie 传递，不进入 JSON。csrfToken 由高熵会话令牌单向派生，只用于写请求头校验。availableWorkspaces 的数量唯一决定无入口、直接进入或显示选择页。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "user", "authzVersion", "session", "availableWorkspaces"],
+  "required": ["schemaVersion", "user", "authzVersion", "session", "availableWorkspaces", "csrfToken"],
   "properties": {
     "schemaVersion": {
       "const": "1"
@@ -91,6 +91,11 @@
           }
         }
       }
+    },
+    "csrfToken": {
+      "description": "写请求通过 X-CSRF-Token 回传；不得作为登录会话或持久化到 localStorage。",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
     }
   }
 }

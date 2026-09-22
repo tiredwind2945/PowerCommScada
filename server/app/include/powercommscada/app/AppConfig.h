@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <QStringList>
 
@@ -24,8 +25,34 @@ struct AppConfig
         quint16 port = 8080;
     };
 
+    struct IdentitySettings
+    {
+        struct MySqlSettings
+        {
+            QString host = QStringLiteral("127.0.0.1");
+            quint16 port = 3306;
+            QString databaseName;
+            QString username;
+            QString passwordSecretRef;
+            bool allowEmptyPassword = false;
+            QString connectOptions = QStringLiteral(
+                "MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5");
+        };
+
+        bool enabled = false;
+        MySqlSettings mysql;
+        /// 浏览器写请求允许的精确 Origin。生产使用 https；仅允许 http 回环地址用于本机开发。
+        QStringList allowedOrigins;
+        /// 稳定 pepperRef -> 部署 SecretRef；键会写入摘要记录，值不会写入数据库。
+        QHash<QString, QString> passwordPepperSecretRefs;
+        qsizetype authenticationQueueCapacity = 64;
+        int passwordWorkerCount = 2;
+        qsizetype passwordMaximumInFlight = 8;
+    };
+
     int schemaVersion = kSupportedSchemaVersion;
     HttpSettings http;
+    IdentitySettings identity;
 
     /// 默认配置路径：可执行文件同目录下的 server.json。
     static QString defaultPath();

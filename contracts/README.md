@@ -8,6 +8,8 @@
 contracts/
 ├── http/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
+├── package/
+│   └── v1/         中立工程包 manifest 与记录 schema
 └── forward/        SCADA 与 Forward 之间的内部协议契约（尚未冻结）
 ```
 
@@ -53,18 +55,20 @@ contracts/
 | --- | --- | --- | --- |
 | health 响应 | `http/v1/health.schema.json` | `server/app`（`HealthService`） | `tests/unit/test_healthservice.cpp` |
 | 通用错误载荷 | `http/v1/error.schema.json` | `server/transport`（基础字段；可重试与字段错误待业务路由使用） | 基础字段由 HTTP 集成测试覆盖 |
-| 登录请求 | `http/v1/auth-login-request.schema.json` | 待实现；当前仅冻结请求边界 | 待身份 API 增量 |
-| 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 工作区/授权纯领域判定已实现，HTTP/会话存储待实现 | `tests/unit/test_authorization.cpp` |
+| 登录请求 | `http/v1/auth-login-request.schema.json` | `POST /api/v1/auth/login` 已注册；严格 JSON/Origin/Cookie 边界已实现 | `tests/unit/test_authentication_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
+| 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 登录与 `GET /api/v1/auth/me` 已实现；含工作区、期限、授权版本和 CSRF 令牌 | `tests/unit/test_authorization.cpp`、`tests/unit/test_session.cpp`、`tests/unit/test_authentication_service.cpp`、`tests/unit/test_session_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
+| 退出响应 | `http/v1/auth-logout-response.schema.json` | 幂等退出响应及 Cookie 失效语义 | `tests/unit/test_authentication_http_api.cpp` |
+| 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
+| 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
 
 ## 待冻结（阻塞后续增量）
 
-- `POST /auth/logout` 的响应与 Cookie 失效行为，以及认证失败/锁定/密码到期的公开错误语义。
-- 会话存储、Cookie 属性、密码哈希库和可配置期限（阻塞真实登录 API，不阻塞纯授权判定）。
+- 持久化/多实例共享失败限制、可查询的持久认证审计和期限配置入口（当前路由只允许回环单实例经同机 HTTPS 入口代理；进程内账号/来源双桶不能作为多实例最终方案）。
 - 与 Forward 的内部协议首条握手与 `PointUpdateBatch` / `EventBatch` 结构（阻塞 `server/integration/forward`）。
 
 ## v1.1 需求修订的契约约束（待形成 schema）
 
-下表是后续接口冻结必须满足的语义，不表示接口已经实现或线格式已经冻结。除 health 外，不新增已交付能力声明；对应流程见 [接口行为与状态边界](../docs/interfaces/接口行为与状态边界.md)。
+下表是后续接口冻结必须满足的语义，不表示接口已经实现或线格式已经冻结。已交付范围仅限上表登记的 health 与身份 HTTP 契约；对应流程见 [接口行为与状态边界](../docs/interfaces/接口行为与状态边界.md)。
 
 | 契约 | 必须表达的语义 | 冻结门槛 |
 | --- | --- | --- |

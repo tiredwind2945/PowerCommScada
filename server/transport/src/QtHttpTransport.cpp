@@ -3,12 +3,14 @@
 #include <QHostAddress>
 #include <QHttpHeaders>
 #include <QHttpServerResponder>
+#include <QFuture>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QMultiHash>
 #include <QTcpServer>
 #include <QUuid>
 
+#include <exception>
 #include <utility>
 
 Q_LOGGING_CATEGORY(lcTransport, "scada.transport")
@@ -70,10 +72,22 @@ HttpRequest QtHttpTransport::toRequestView(const QHttpServerRequest &request)
     view.method = methodName(request.method());
     view.path = request.url().path();
     view.body = request.body();
+    view.peerAddress = request.remoteAddress().toString().toLower();
 
     const QMultiHash<QByteArray, QByteArray> rawHeaders = request.headers().toMultiHash();
     for (auto it = rawHeaders.cbegin(); it != rawHeaders.cend(); ++it) {
-        view.headers.insert(QString::fromLatin1(it.key()).toLower(), QString::fromUtf8(it.value()));
+        const QString name = QString::fromLatin1(it.key()).toLower();
+        const QString value = QString::fromUtf8(it.value());
+        if (!view.headers.contains(name)) {
+            view.headers.insert(name, value);
+            continue;
+        }
+        // 安全敏感头不能被“最后一个覆盖”。Cookie 按 RFC 语义连接，其他重复头
+        // 用逗号显式保留歧义，业务校验会拒绝 Origin/CSRF 等重复值。
+        view.headers[name].append(
+            name == QStringLiteral("cookie") ? QStringLiteral("; ")
+                                              : QStringLiteral(","));
+        view.headers[name].append(value);
     }
 
     view.requestId = view.headers.value(QStringLiteral("x-request-id"));
@@ -96,7 +110,24 @@ QHttpServerResponse QtHttpTransport::makeErrorResponse(int status,
                                static_cast<QHttpServerResponse::StatusCode>(status));
 }
 
-QHttpServerResponse QtHttpTransport::dispatch(const HttpRequest &request)
+QHttpServerResponse QtHttpTransport::toQtResponse(HttpResponse response)
+{
+    QHttpServerResponse result(
+        std::move(response.contentType), std::move(response.body),
+        static_cast<QHttpServerResponse::StatusCode>(response.status));
+    QHttpHeaders headers = result.headers();
+    for (const auto &header : std::as_const(response.headers)) {
+        if (!headers.append(QString::fromLatin1(header.first),
+                            QString::fromLatin1(header.second))) {
+            qCWarning(lcTransport) << "忽略非法响应头名称或值";
+        }
+    }
+    result.setHeaders(std::move(headers));
+    return result;
+}
+
+QFuture<QHttpServerResponse> QtHttpTransport::dispatch(
+    const HttpRequest &request)
 {
     bool pathMatched = false;
 
@@ -109,25 +140,46 @@ QHttpServerResponse QtHttpTransport::dispatch(const HttpRequest &request)
         if (route.method != toMethod(request.method))
             continue;
 
-        if (!route.handler) {
+        if (!route.handler && !route.asyncHandler) {
             qCWarning(lcTransport) << "路由未绑定处理器：" << route.path;
-            return makeErrorResponse(500, QStringLiteral("INTERNAL_ERROR"),
-                                     QStringLiteral("服务内部错误"), request);
+            return QtFuture::makeReadyFuture(makeErrorResponse(
+                500, QStringLiteral("INTERNAL_ERROR"),
+                QStringLiteral("服务内部错误"), request));
         }
 
-        const HttpResponse response = route.handler(request);
-        return QHttpServerResponse(QByteArray(response.contentType),
-                                   QByteArray(response.body),
-                                   static_cast<QHttpServerResponse::StatusCode>(response.status));
+        try {
+            if (route.asyncHandler) {
+                QFuture<HttpResponse> response = route.asyncHandler(request);
+                // QFuture::then() 产生的合法待完成 continuation 在源任务结束前
+                // isValid() 可能为 false，不能把该状态误判成无效 future。
+                return response.then(QtFuture::Launch::Sync,
+                                     [](HttpResponse value) {
+                                         return toQtResponse(std::move(value));
+                                     });
+            }
+            return QtFuture::makeReadyFuture(toQtResponse(route.handler(request)));
+        } catch (const std::exception &) {
+            qCWarning(lcTransport) << "路由处理器抛出异常：" << route.path;
+            return QtFuture::makeReadyFuture(makeErrorResponse(
+                500, QStringLiteral("INTERNAL_ERROR"),
+                QStringLiteral("服务内部错误"), request));
+        } catch (...) {
+            qCWarning(lcTransport) << "路由处理器抛出未知异常：" << route.path;
+            return QtFuture::makeReadyFuture(makeErrorResponse(
+                500, QStringLiteral("INTERNAL_ERROR"),
+                QStringLiteral("服务内部错误"), request));
+        }
     }
 
     if (pathMatched) {
-        return makeErrorResponse(405, QStringLiteral("METHOD_NOT_ALLOWED"),
-                                 QStringLiteral("该资源不支持此请求方法"), request);
+        return QtFuture::makeReadyFuture(makeErrorResponse(
+            405, QStringLiteral("METHOD_NOT_ALLOWED"),
+            QStringLiteral("该资源不支持此请求方法"), request));
     }
 
-    return makeErrorResponse(404, QStringLiteral("NOT_FOUND"),
-                             QStringLiteral("请求的资源不存在"), request);
+    return QtFuture::makeReadyFuture(makeErrorResponse(
+        404, QStringLiteral("NOT_FOUND"),
+        QStringLiteral("请求的资源不存在"), request));
 }
 
 void QtHttpTransport::addRoute(const QString &method, const QString &path, Handler handler)
@@ -146,11 +198,36 @@ void QtHttpTransport::addRoute(const QString &method, const QString &path, Handl
         }
     }
 
-    m_routes.push_back(RouteEntry{parsedMethod, path, std::move(handler)});
+    m_routes.push_back(
+        RouteEntry{parsedMethod, path, std::move(handler), {}});
 
     if (pathAlreadyRegistered || !m_server)
         return;
 
+    registerPathInServer(*m_server, path);
+}
+
+void QtHttpTransport::addAsyncRoute(const QString &method, const QString &path,
+                                    AsyncHandler handler)
+{
+    const QHttpServerRequest::Method parsedMethod = toMethod(method);
+    if (parsedMethod == QHttpServerRequest::Method::Unknown) {
+        qCWarning(lcTransport) << "忽略无法识别的方法" << method << "路径" << path;
+        return;
+    }
+
+    bool pathAlreadyRegistered = false;
+    for (const RouteEntry &entry : m_routes) {
+        if (entry.path == path) {
+            pathAlreadyRegistered = true;
+            break;
+        }
+    }
+
+    m_routes.push_back(
+        RouteEntry{parsedMethod, path, {}, std::move(handler)});
+    if (pathAlreadyRegistered || !m_server)
+        return;
     registerPathInServer(*m_server, path);
 }
 

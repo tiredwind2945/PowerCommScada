@@ -1,4 +1,7 @@
 #include "powercommscada/app/Application.h"
+#include "powercommscada/app/AuthenticationComposition.h"
+#include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/SecretProvider.h"
 
 #include "powercommscada/transport/IHttpTransport.h"
 #include "powercommscada/transport/QtHttpTransport.h"
@@ -31,6 +34,9 @@ namespace {
 
 /// 所有业务接口统一挂在 /api/v1 之下（C-API-01）。
 const QString kHealthPath = QStringLiteral("/api/v1/health");
+const QString kLoginPath = QStringLiteral("/api/v1/auth/login");
+const QString kCurrentSessionPath = QStringLiteral("/api/v1/auth/me");
+const QString kLogoutPath = QStringLiteral("/api/v1/auth/logout");
 
 }  // namespace
 
@@ -39,10 +45,14 @@ Application::Application(AppConfig config, QObject *parent)
     , m_config(std::move(config))
     , m_health(QCoreApplication::applicationName(), QCoreApplication::applicationVersion())
     , m_transport(std::make_unique<transport::QtHttpTransport>())
+    , m_secrets(std::make_shared<EnvironmentSecretProvider>())
 {
 }
 
-Application::~Application() = default;
+Application::~Application()
+{
+    stop();
+}
 
 bool Application::start(QString *error)
 {
@@ -57,12 +67,27 @@ bool Application::start(QString *error)
     if (!m_modules.startAll(error))
         return false;
 
+    if (m_config.identity.enabled) {
+        if (!m_authentication) {
+            m_authentication = createMySqlAuthenticationWorker(
+                m_config.identity, m_secrets, error);
+        }
+        if (!m_authentication || !m_authentication->start(error)) {
+            if (m_authentication)
+                m_authentication->stop();
+            m_modules.stopAll();
+            return false;
+        }
+    }
+
     if (!m_routesRegistered) {
         registerRoutes();
         m_routesRegistered = true;
     }
 
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
+        if (m_authentication)
+            m_authentication->stop();
         m_modules.stopAll();
         return false;
     }
@@ -83,6 +108,14 @@ void Application::stop()
     // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
+    if (m_authentication) {
+        QString authenticationError;
+        if (!m_authentication->stop(&authenticationError)) {
+            qCWarning(lcApp).noquote()
+                << QStringLiteral("认证工作线程停止失败：%1")
+                       .arg(authenticationError);
+        }
+    }
     m_modules.stopAll();
     m_started = false;
     qCInfo(lcApp) << "服务端已停止";
@@ -142,6 +175,29 @@ void Application::registerRoutes()
                           [this](const transport::HttpRequest &) {
                               return transport::HttpResponse::json(m_health.buildReport());
                           });
+
+    if (m_config.identity.enabled && m_authentication) {
+        AuthenticationHttpPolicy policy;
+        for (const QString &origin : m_config.identity.allowedOrigins)
+            policy.allowedOrigins.insert(origin);
+        m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
+            *m_authentication, std::move(policy));
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kLoginPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->login(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kCurrentSessionPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->currentSession(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kLogoutPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->logout(request);
+            });
+    }
 }
 
 }  // namespace powercommscada::app

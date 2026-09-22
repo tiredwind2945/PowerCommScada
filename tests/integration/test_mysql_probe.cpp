@@ -1,31 +1,140 @@
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
+#include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
+#include "powercommscada/app/AuthenticationComposition.h"
+#include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/Application.h"
+#include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/project/Project.h"
+#include "powercommscada/identity/IdentityAccount.h"
+#include "powercommscada/identity/Authorization.h"
+#include "powercommscada/identity/AuthorizationModels.h"
+#include "powercommscada/identity/AuthenticationService.h"
+#include "powercommscada/identity/PasswordHasher.h"
+#include "powercommscada/identity/Session.h"
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QEventLoop>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QTimer>
+#include <QUrl>
 #include <QUuid>
+
+#include <memory>
 
 using powercommscada::persistence::mysql::MySqlConnectionProbe;
 using powercommscada::persistence::mysql::MySqlMigrationOptions;
+using powercommscada::persistence::mysql::MySqlAuthorizationRepository;
 using powercommscada::persistence::mysql::MySqlMigrationRunner;
 using powercommscada::persistence::mysql::MySqlProbeConfig;
+using powercommscada::persistence::mysql::MySqlIdentityRepository;
 using powercommscada::persistence::mysql::MySqlProjectRepository;
+using powercommscada::persistence::mysql::MySqlSessionRepository;
 using powercommscada::persistence::mysql::loadMySqlMigrations;
 using powercommscada::project::Project;
 using powercommscada::project::ProjectStatus;
+using powercommscada::identity::LoginIdentityRecord;
+using powercommscada::identity::AuthorizationEvaluator;
+using powercommscada::identity::ResourceContext;
+using powercommscada::identity::RoleDefinition;
+using powercommscada::identity::ScopeType;
+using powercommscada::identity::SubjectRoleScopeBinding;
+using powercommscada::identity::SubjectType;
+using powercommscada::identity::PasswordHasher;
+using powercommscada::identity::normalizeUsername;
+using powercommscada::identity::AuthenticationOutcome;
+using powercommscada::identity::AuthenticationRequest;
+using powercommscada::identity::AuthenticationService;
+using powercommscada::identity::BoundedPasswordVerificationExecutor;
+using powercommscada::identity::IPasswordPepperProvider;
+using powercommscada::identity::LoginAttemptLimiter;
+using powercommscada::identity::SessionState;
+using powercommscada::identity::SessionTokenService;
+using powercommscada::identity::WorkspaceDefinition;
+using powercommscada::app::AppConfig;
+using powercommscada::app::EnvironmentSecretProvider;
+using powercommscada::app::createMySqlAuthenticationWorker;
 
 namespace {
 
 constexpr int kSkipped = 77;
 
+class IntegrationPepperProvider final : public IPasswordPepperProvider
+{
+public:
+    std::optional<QByteArray> resolve(QStringView pepperRef) const override
+    {
+        if (pepperRef != QStringLiteral("identity.password.pepper.v1"))
+            return std::nullopt;
+        return QByteArrayLiteral("integration-test-pepper-not-for-production");
+    }
+};
+
+struct HttpResult
+{
+    int status = 0;
+    QByteArray body;
+    QList<QPair<QByteArray, QByteArray>> headers;
+    bool completed = false;
+};
+
+HttpResult sendHttp(QNetworkAccessManager *client, const QByteArray &method,
+                    const QUrl &url, const QByteArray &body = {},
+                    const QList<QPair<QByteArray, QByteArray>> &headers = {})
+{
+    QNetworkRequest request(url);
+    for (const auto &header : headers)
+        request.setRawHeader(header.first, header.second);
+    QNetworkReply *reply = client->sendCustomRequest(request, method, body);
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(10000);
+    loop.exec();
+
+    HttpResult result;
+    result.completed = reply->isFinished();
+    if (result.completed) {
+        result.status = reply->attribute(
+            QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        result.body = reply->readAll();
+        result.headers = reply->rawHeaderPairs();
+    } else {
+        reply->abort();
+    }
+    reply->deleteLater();
+    return result;
+}
+
+QByteArray cookieFromResponse(const HttpResult &response, QByteArrayView name)
+{
+    const QByteArray prefix = QByteArray(name.data(), name.size()) + '=';
+    for (const auto &header : response.headers) {
+        if (header.first.compare(QByteArrayLiteral("Set-Cookie"),
+                                 Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        const QByteArray pair = header.second.first(header.second.indexOf(';'));
+        if (pair.startsWith(prefix))
+            return pair;
+    }
+    return {};
+}
+
 bool requiredEnvironmentIsSet()
 {
     return qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_MYSQL_DATABASE")
-        && qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_MYSQL_USERNAME")
-        && qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
+        && qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_MYSQL_USERNAME");
 }
 
 }  // namespace
@@ -100,8 +209,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 1) {
-            qCritical() << "MySQL schema 未到达工程元数据逻辑版本 1";
+        if (migration.value().versionAfter != 4) {
+            qCritical() << "MySQL schema 未到达身份会话逻辑版本 4";
             return 1;
         }
 
@@ -155,7 +264,625 @@ int main(int argc, char *argv[])
             return 1;
         }
 
-        qInfo() << "MySQL migration and Project Repository semantics ok";
+        auto identityRepositoryResult = MySqlIdentityRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!identityRepositoryResult) {
+            qCritical().noquote()
+                << identityRepositoryResult.error().userMessage
+                << "(" << identityRepositoryResult.error().diagnosticCode << ")";
+            return 1;
+        }
+        std::unique_ptr<MySqlIdentityRepository> identityRepository =
+            identityRepositoryResult.takeValue();
+        const QString identitySuffix =
+            QUuid::createUuid().toString(QUuid::WithoutBraces).left(12);
+        LoginIdentityRecord identity;
+        identity.user.userId = QStringLiteral("identity-it-%1").arg(identitySuffix);
+        identity.user.username = QStringLiteral("ＥＰＡＣＳ-%1").arg(identitySuffix);
+        identity.user.normalizedUsername = normalizeUsername(identity.user.username);
+        identity.user.displayName = QStringLiteral("集成测试管理员");
+        identity.password.algorithm = PasswordHasher::algorithmId();
+        identity.password.formatVersion = PasswordHasher::formatVersion();
+        identity.password.iterations = 600000;
+        identity.password.salt = QByteArray(16, 's');
+        identity.password.derivedKey = QByteArray(32, 'h');
+        identity.password.pepperRef = QStringLiteral("identity.password.pepper.v1");
+
+        const auto createdIdentity = identityRepository->create(identity);
+        if (!createdIdentity || createdIdentity.value().user.rowVersion != 1
+            || !createdIdentity.value().user.createdAtUtc.isValid()) {
+            qCritical() << "MySQL Identity Repository 原子创建/时间语义验证失败";
+            return 1;
+        }
+        const auto loginLookup = identityRepository->findForLogin(
+            QStringLiteral(" epacs-%1 ").arg(identitySuffix.toUpper()));
+        if (!loginLookup || !loginLookup.value().has_value()
+            || loginLookup.value()->user.userId != identity.user.userId
+            || loginLookup.value()->password.derivedKey != identity.password.derivedKey) {
+            qCritical() << "MySQL Identity Repository 用户名规范化查询失败";
+            return 1;
+        }
+
+        LoginIdentityRecord conflicting = identity;
+        conflicting.user.userId =
+            QStringLiteral("identity-conflict-%1").arg(identitySuffix);
+        conflicting.user.username =
+            QStringLiteral("epacs-%1").arg(identitySuffix.toUpper());
+        conflicting.user.normalizedUsername = normalizeUsername(conflicting.user.username);
+        const auto duplicateIdentity = identityRepository->create(conflicting);
+        if (duplicateIdentity
+            || duplicateIdentity.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL Identity Repository 未拒绝规范化后的重复用户名";
+            return 1;
+        }
+        const auto rolledBack = identityRepository->findById(conflicting.user.userId);
+        if (!rolledBack || rolledBack.value().has_value()) {
+            qCritical() << "MySQL Identity Repository 冲突事务留下了孤立用户";
+            return 1;
+        }
+
+        auto authorizationRepositoryResult = MySqlAuthorizationRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!authorizationRepositoryResult) {
+            qCritical().noquote()
+                << authorizationRepositoryResult.error().userMessage
+                << "(" << authorizationRepositoryResult.error().diagnosticCode << ")";
+            return 1;
+        }
+        std::unique_ptr<MySqlAuthorizationRepository> authorizationRepository =
+            authorizationRepositoryResult.takeValue();
+
+        RoleDefinition controllerRole;
+        controllerRole.roleId = QStringLiteral("role-controller-%1").arg(identitySuffix);
+        controllerRole.name = QStringLiteral("集成测试控制角色");
+        controllerRole.permissions = {QStringLiteral("control.request")};
+        const auto createdControllerRole =
+            authorizationRepository->createRole(controllerRole);
+        if (!createdControllerRole
+            || createdControllerRole.value().permissions != controllerRole.permissions) {
+            qCritical() << "MySQL Authorization Repository 创建角色/权限失败";
+            return 1;
+        }
+
+        RoleDefinition viewerRole;
+        viewerRole.roleId = QStringLiteral("role-viewer-%1").arg(identitySuffix);
+        viewerRole.name = QStringLiteral("集成测试查看角色");
+        viewerRole.permissions = {QStringLiteral("point.read")};
+        if (!authorizationRepository->createRole(viewerRole)) {
+            qCritical() << "MySQL Authorization Repository 创建第二角色失败";
+            return 1;
+        }
+
+        SubjectRoleScopeBinding stationA;
+        stationA.bindingId = QStringLiteral("binding-a-%1").arg(identitySuffix);
+        stationA.subjectType = SubjectType::HumanUser;
+        stationA.subjectId = identity.user.userId;
+        stationA.roleId = controllerRole.roleId;
+        stationA.projectId = projectId;
+        stationA.scopeType = ScopeType::Station;
+        stationA.scopeId = QStringLiteral("station-a");
+        if (!authorizationRepository->createBinding(stationA)) {
+            qCritical() << "MySQL Authorization Repository 创建站 A 绑定失败";
+            return 1;
+        }
+
+        SubjectRoleScopeBinding stationB = stationA;
+        stationB.bindingId = QStringLiteral("binding-b-%1").arg(identitySuffix);
+        stationB.roleId = viewerRole.roleId;
+        stationB.scopeId = QStringLiteral("station-b");
+        if (!authorizationRepository->createBinding(stationB)) {
+            qCritical() << "MySQL Authorization Repository 创建站 B 绑定失败";
+            return 1;
+        }
+
+        const auto authorization =
+            authorizationRepository->loadForHumanUser(identity.user.userId);
+        if (!authorization || authorization.value().authzVersion != 3
+            || authorization.value().bindings.size() != 2) {
+            qCritical() << "MySQL Authorization Repository authzVersion/绑定读取失败";
+            return 1;
+        }
+        ResourceContext stationAResource;
+        stationAResource.projectId = projectId;
+        stationAResource.scopeIds.insert(ScopeType::Station,
+                                         QStringLiteral("station-a"));
+        ResourceContext stationBResource;
+        stationBResource.projectId = projectId;
+        stationBResource.scopeIds.insert(ScopeType::Station,
+                                         QStringLiteral("station-b"));
+        AuthorizationEvaluator evaluator;
+        const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
+        if (!evaluator.allows(identity.user.userId,
+                              authorization.value().bindings,
+                              QStringLiteral("control.request"),
+                              stationAResource, nowUtc)
+            || evaluator.allows(identity.user.userId,
+                                authorization.value().bindings,
+                                QStringLiteral("control.request"),
+                                stationBResource, nowUtc)) {
+            qCritical() << "MySQL 授权投影破坏了同一绑定动作与范围语义";
+            return 1;
+        }
+
+        SubjectRoleScopeBinding unsupportedSystem = stationA;
+        unsupportedSystem.bindingId =
+            QStringLiteral("binding-system-%1").arg(identitySuffix);
+        unsupportedSystem.subjectType = SubjectType::System;
+        unsupportedSystem.subjectId = QStringLiteral("system-001");
+        const auto systemResult =
+            authorizationRepository->createBinding(unsupportedSystem);
+        if (systemResult
+            || systemResult.error().diagnosticCode
+                   != QStringLiteral("SYSTEM_SUBJECT_NOT_IMPLEMENTED")) {
+            qCritical() << "系统主体未交付时仍可创建授权绑定";
+            return 1;
+        }
+
+        const auto refreshedIdentity =
+            identityRepository->findById(identity.user.userId);
+        if (!refreshedIdentity || !refreshedIdentity.value().has_value()
+            || refreshedIdentity.value()->user.authzVersion
+                   != authorization.value().authzVersion) {
+            qCritical() << "会话签发前未读取到最新 authzVersion";
+            return 1;
+        }
+        const SessionTokenService sessionService;
+        const QDateTime issuedAtUtc = QDateTime::currentDateTimeUtc();
+        const auto issued = sessionService.issue(
+            refreshedIdentity.value()->user, issuedAtUtc);
+        if (!issued || issued->rawToken.size() != 43
+            || issued->record.tokenHash.size() != 32) {
+            qCritical() << "会话令牌签发失败";
+            return 1;
+        }
+
+        auto sessionRepositoryResult = MySqlSessionRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!sessionRepositoryResult) {
+            qCritical().noquote()
+                << sessionRepositoryResult.error().userMessage
+                << "(" << sessionRepositoryResult.error().diagnosticCode << ")";
+            return 1;
+        }
+        std::unique_ptr<MySqlSessionRepository> sessionRepository =
+            sessionRepositoryResult.takeValue();
+        const auto createdSession = sessionRepository->create(issued->record);
+        if (!createdSession || createdSession.value().rowVersion != 1
+            || createdSession.value().tokenHash != issued->record.tokenHash) {
+            qCritical() << "MySQL Session Repository 创建会话失败";
+            return 1;
+        }
+        const auto sessionLookup =
+            sessionRepository->findByTokenHash(issued->record.tokenHash);
+        if (!sessionLookup || !sessionLookup.value().has_value()
+            || sessionLookup.value()->sessionId != issued->record.sessionId) {
+            qCritical() << "MySQL Session Repository 摘要查询失败";
+            return 1;
+        }
+
+        const QDateTime activityAtUtc = issuedAtUtc.addSecs(60);
+        const QDateTime renewedIdleUtc = sessionService.nextIdleExpiry(
+            sessionLookup.value().value(), activityAtUtc);
+        const auto renewed = sessionRepository->recordActivity(
+            issued->record.sessionId, 1, activityAtUtc, renewedIdleUtc);
+        if (!renewed || renewed.value().rowVersion != 2
+            || renewed.value().lastActivityAtUtc != activityAtUtc
+            || renewed.value().idleExpiresAtUtc != renewedIdleUtc) {
+            qCritical() << "MySQL Session Repository 活动续期失败";
+            return 1;
+        }
+        const auto staleActivity = sessionRepository->recordActivity(
+            issued->record.sessionId, 1, activityAtUtc.addSecs(1),
+            renewedIdleUtc.addSecs(1));
+        if (staleActivity
+            || staleActivity.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL Session Repository 未拒绝过期 rowVersion";
+            return 1;
+        }
+        if (sessionService.evaluate(renewed.value(),
+                                    refreshedIdentity.value()->user,
+                                    activityAtUtc.addSecs(1))
+            != SessionState::Active) {
+            qCritical() << "持久化会话无法通过服务端状态校验";
+            return 1;
+        }
+
+        const QDateTime revokedAtUtc = activityAtUtc.addSecs(2);
+        const auto revoked = sessionRepository->revokeByTokenHash(
+            issued->record.tokenHash, revokedAtUtc, QStringLiteral("logout"));
+        if (!revoked || !revoked.value().revokedAtUtc.isValid()
+            || revoked.value().revokeReason != QStringLiteral("logout")) {
+            qCritical() << "MySQL Session Repository 单会话撤销失败";
+            return 1;
+        }
+        const auto repeatedRevoke = sessionRepository->revokeByTokenHash(
+            issued->record.tokenHash, revokedAtUtc, QStringLiteral("logout"));
+        if (!repeatedRevoke
+            || repeatedRevoke.value().rowVersion != revoked.value().rowVersion) {
+            qCritical() << "MySQL Session Repository 撤销不幂等";
+            return 1;
+        }
+
+        const auto secondIssued = sessionService.issue(
+            refreshedIdentity.value()->user, issuedAtUtc.addSecs(3));
+        if (!secondIssued || !sessionRepository->create(secondIssued->record)) {
+            qCritical() << "MySQL Session Repository 创建第二会话失败";
+            return 1;
+        }
+        const auto revokedAll = sessionRepository->revokeAllForUser(
+            identity.user.userId, issuedAtUtc.addSecs(4),
+            QStringLiteral("security_change"));
+        if (!revokedAll || revokedAll.value() != 1) {
+            qCritical() << "MySQL Session Repository 批量撤销范围错误";
+            return 1;
+        }
+        const auto secondLookup = sessionRepository->findByTokenHash(
+            secondIssued->record.tokenHash);
+        if (!secondLookup || !secondLookup.value().has_value()
+            || sessionService.evaluate(secondLookup.value().value(),
+                                       refreshedIdentity.value()->user,
+                                       issuedAtUtc.addSecs(5))
+                   != SessionState::Revoked) {
+            qCritical() << "批量撤销后的会话仍可用";
+            return 1;
+        }
+
+        IntegrationPepperProvider integrationPeppers;
+        PasswordHasher integrationHasher;
+        const auto loginPassword = integrationHasher.create(
+            QStringLiteral("Integration-only-password!"), integrationPeppers);
+        const auto dummyPassword = integrationHasher.create(
+            QStringLiteral("Dummy-password-never-used!"), integrationPeppers);
+        if (!loginPassword.succeeded() || !dummyPassword.succeeded()) {
+            qCritical() << "集成测试密码摘要初始化失败";
+            return 1;
+        }
+
+        const QString authenticationSuffix =
+            QUuid::createUuid().toString(QUuid::WithoutBraces).left(12);
+        LoginIdentityRecord authenticationIdentity;
+        authenticationIdentity.user.userId =
+            QStringLiteral("authn-it-%1").arg(authenticationSuffix);
+        authenticationIdentity.user.username =
+            QStringLiteral("登录用户-%1").arg(authenticationSuffix);
+        authenticationIdentity.user.normalizedUsername =
+            normalizeUsername(authenticationIdentity.user.username);
+        authenticationIdentity.user.displayName = QStringLiteral("认证集成测试用户");
+        authenticationIdentity.password = *loginPassword.record;
+        const auto createdAuthenticationIdentity =
+            identityRepository->create(authenticationIdentity);
+        if (!createdAuthenticationIdentity) {
+            qCritical() << "认证编排测试用户创建失败";
+            return 1;
+        }
+
+        RoleDefinition loginRole;
+        loginRole.roleId =
+            QStringLiteral("role-login-%1").arg(authenticationSuffix);
+        loginRole.name = QStringLiteral("认证集成测试运行角色");
+        loginRole.permissions = {QStringLiteral("workspace.ops.enter")};
+        if (!authorizationRepository->createRole(loginRole)) {
+            qCritical() << "认证编排测试角色创建失败";
+            return 1;
+        }
+        SubjectRoleScopeBinding loginBinding;
+        loginBinding.bindingId =
+            QStringLiteral("binding-login-%1").arg(authenticationSuffix);
+        loginBinding.subjectType = SubjectType::HumanUser;
+        loginBinding.subjectId = authenticationIdentity.user.userId;
+        loginBinding.roleId = loginRole.roleId;
+        loginBinding.projectId = projectId;
+        loginBinding.scopeType = ScopeType::Project;
+        loginBinding.scopeId = projectId;
+        if (!authorizationRepository->createBinding(loginBinding)) {
+            qCritical() << "认证编排测试授权绑定创建失败";
+            return 1;
+        }
+
+        BoundedPasswordVerificationExecutor passwordExecutor(
+            integrationHasher, integrationPeppers, 1, 2);
+        LoginAttemptLimiter loginAttempts;
+        QVector<WorkspaceDefinition> registeredWorkspaces{
+            WorkspaceDefinition{
+                QStringLiteral("ops"), QStringLiteral("运行监控"),
+                QStringLiteral("workspace.ops.enter"), QStringLiteral("/ops"),
+                QStringLiteral("monitor"), 10, true},
+            WorkspaceDefinition{
+                QStringLiteral("engineering"), QStringLiteral("工程配置"),
+                QStringLiteral("workspace.engineering.enter"),
+                QStringLiteral("/engineering"), QStringLiteral("engineering"),
+                20, true},
+        };
+        AuthenticationService authenticationService(
+            *identityRepository, *authorizationRepository, *sessionRepository,
+            passwordExecutor, loginAttempts, *dummyPassword.record,
+            registeredWorkspaces, integrationHasher);
+        AuthenticationRequest loginRequest{
+            authenticationIdentity.user.username,
+            QStringLiteral("Integration-only-password!"),
+            QStringLiteral("ip:127.0.0.1"),
+            QStringLiteral("/ops/overview"),
+            QDateTime::currentDateTimeUtc(),
+        };
+        const auto authenticated =
+            authenticationService.authenticate(std::move(loginRequest));
+        if (!authenticated.succeeded()
+            || authenticated.success->workspaceAccess.decision
+                   != powercommscada::identity::WorkspaceEntryDecision::EnterSingle
+            || authenticated.success->issuedSession.rawToken.size() != 43) {
+            qCritical() << "MySQL 认证编排未成功签发唯一工作区会话";
+            return 1;
+        }
+        const auto persistedLoginSession = sessionRepository->findByTokenHash(
+            authenticated.success->issuedSession.record.tokenHash);
+        if (!persistedLoginSession || !persistedLoginSession.value().has_value()) {
+            qCritical() << "认证编排签发的会话未持久化";
+            return 1;
+        }
+
+        const QByteArray compositionPepperVariable = QByteArrayLiteral(
+            "POWERCOMMSCADA_TEST_IDENTITY_COMPOSITION_PEPPER");
+        if (!qputenv(compositionPepperVariable.constData(),
+                     QByteArrayLiteral(
+                         "integration-test-pepper-not-for-production"))) {
+            qCritical() << "无法设置认证组合根测试 pepper";
+            return 1;
+        }
+        AppConfig::IdentitySettings identitySettings;
+        identitySettings.enabled = true;
+        identitySettings.mysql.host = config.host;
+        identitySettings.mysql.port = config.port;
+        identitySettings.mysql.databaseName = config.databaseName;
+        identitySettings.mysql.username = config.username;
+        identitySettings.mysql.connectOptions = config.connectOptions;
+        if (qEnvironmentVariableIsSet(
+                "POWERCOMMSCADA_TEST_MYSQL_PASSWORD")) {
+            identitySettings.mysql.passwordSecretRef = QStringLiteral(
+                "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
+        } else {
+            identitySettings.mysql.allowEmptyPassword = true;
+        }
+        identitySettings.passwordPepperSecretRefs.insert(
+            QStringLiteral("identity.password.pepper.v1"),
+            QStringLiteral(
+                "env:POWERCOMMSCADA_TEST_IDENTITY_COMPOSITION_PEPPER"));
+        auto authenticationWorker = createMySqlAuthenticationWorker(
+            identitySettings,
+            std::make_shared<EnvironmentSecretProvider>());
+        QString authenticationWorkerError;
+        if (!authenticationWorker
+            || !authenticationWorker->start(&authenticationWorkerError)) {
+            qCritical().noquote()
+                << "MySQL 认证组合根启动失败：" << authenticationWorkerError;
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        auto workerLogin = authenticationWorker->submit(AuthenticationRequest{
+            authenticationIdentity.user.username,
+            QStringLiteral("Integration-only-password!"),
+            QStringLiteral("ip:127.0.0.3"),
+            QStringLiteral("/ops/overview"),
+            {},
+        });
+        if (!workerLogin.accepted()) {
+            qCritical() << "MySQL 认证组合根未接受登录任务";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        workerLogin.result.waitForFinished();
+        const auto workerAuthentication = workerLogin.result.result();
+        if (!workerAuthentication.succeeded()
+            || workerAuthentication.success->workspaceAccess.decision
+                   != powercommscada::identity::WorkspaceEntryDecision::EnterSingle) {
+            qCritical() << "MySQL 认证组合根未签发唯一工作区会话";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const QString workerRawToken =
+            workerAuthentication.success->issuedSession.rawToken;
+        auto workerCurrentSession = authenticationWorker->submit(
+            powercommscada::identity::CurrentSessionRequest{
+                workerRawToken, {}, true});
+        if (!workerCurrentSession.accepted()) {
+            qCritical() << "MySQL 身份组合根未接受会话读取任务";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        workerCurrentSession.result.waitForFinished();
+        const auto currentSession = workerCurrentSession.result.result();
+        if (!currentSession.succeeded()
+            || currentSession.success->user.userId
+                   != authenticationIdentity.user.userId
+            || currentSession.success->workspaceAccess.decision
+                   != powercommscada::identity::WorkspaceEntryDecision::EnterSingle) {
+            qCritical() << "MySQL 身份组合根会话读取/续期失败";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        auto workerLogout = authenticationWorker->submit(
+            powercommscada::identity::LogoutRequest{workerRawToken, {}});
+        if (!workerLogout.accepted()) {
+            qCritical() << "MySQL 身份组合根未接受退出任务";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        workerLogout.result.waitForFinished();
+        if (!workerLogout.result.result().succeeded()) {
+            qCritical() << "MySQL 身份组合根退出失败";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        auto afterLogout = authenticationWorker->submit(
+            powercommscada::identity::CurrentSessionRequest{
+                workerRawToken, {}, false});
+        if (!afterLogout.accepted()) {
+            qCritical() << "MySQL 身份组合根未接受退出后会话校验任务";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        afterLogout.result.waitForFinished();
+        if (afterLogout.result.result().outcome
+            != powercommscada::identity::CurrentSessionOutcome::InvalidSession) {
+            qCritical() << "MySQL 身份组合根退出后会话仍然有效";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        auto repeatedLogout = authenticationWorker->submit(
+            powercommscada::identity::LogoutRequest{workerRawToken, {}});
+        if (!repeatedLogout.accepted()) {
+            qCritical() << "MySQL 身份组合根未接受重复退出任务";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        repeatedLogout.result.waitForFinished();
+        if (!repeatedLogout.result.result().succeeded()) {
+            qCritical() << "MySQL 身份组合根重复退出不幂等";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        if (!authenticationWorker->stop(&authenticationWorkerError)) {
+            qCritical().noquote()
+                << "MySQL 认证组合根停止失败：" << authenticationWorkerError;
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        AppConfig httpApplicationConfig;
+        httpApplicationConfig.http.listenAddress = QStringLiteral("127.0.0.1");
+        httpApplicationConfig.http.port = 0;
+        httpApplicationConfig.identity = identitySettings;
+        httpApplicationConfig.identity.allowedOrigins = {
+            QStringLiteral("https://scada.example.com")};
+        powercommscada::app::Application httpApplication(httpApplicationConfig);
+        QString httpApplicationError;
+        if (!httpApplication.start(&httpApplicationError)) {
+            qCritical().noquote()
+                << "MySQL 认证 HTTP 应用启动失败：" << httpApplicationError;
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        QNetworkAccessManager httpClient;
+        const QUrl loginUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/auth/login")
+                                .arg(httpApplication.listeningPort()));
+        const QByteArray loginBody = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("username"), authenticationIdentity.user.username},
+            {QStringLiteral("password"),
+             QStringLiteral("Integration-only-password!")},
+            {QStringLiteral("returnPath"), QStringLiteral("/ops/overview")},
+        }).toJson(QJsonDocument::Compact);
+        const QList<QPair<QByteArray, QByteArray>> browserHeaders{
+            {QByteArrayLiteral("Origin"),
+             QByteArrayLiteral("https://scada.example.com")},
+            {QByteArrayLiteral("Content-Type"),
+             QByteArrayLiteral("application/json")},
+        };
+        const HttpResult httpLogin = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), loginUrl, loginBody,
+            browserHeaders);
+        const QByteArray sessionCookie = cookieFromResponse(
+            httpLogin,
+            powercommscada::app::AuthenticationHttpApi::sessionCookieName());
+        const QByteArray csrfValue = QJsonDocument::fromJson(httpLogin.body)
+                                         .object()
+                                         .value(QStringLiteral("csrfToken"))
+                                         .toString()
+                                         .toLatin1();
+        if (!httpLogin.completed || httpLogin.status != 200
+            || sessionCookie.isEmpty() || csrfValue.isEmpty()
+            || httpLogin.body.contains(sessionCookie.mid(sessionCookie.indexOf('=') + 1))) {
+            QStringList headerNames;
+            for (const auto &header : httpLogin.headers)
+                headerNames.push_back(QString::fromLatin1(header.first));
+            qCritical() << "MySQL 认证 HTTP 登录/Cookie 签发失败"
+                        << "completed=" << httpLogin.completed
+                        << "status=" << httpLogin.status
+                        << "headerCount=" << httpLogin.headers.size()
+                        << "hasSessionCookie=" << !sessionCookie.isEmpty()
+                        << "hasCsrfToken=" << !csrfValue.isEmpty()
+                        << "headerNames=" << headerNames
+                        << "code="
+                        << QJsonDocument::fromJson(httpLogin.body).object()
+                               .value(QStringLiteral("code")).toString();
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        const QByteArray cookieHeader = sessionCookie;
+        const QUrl meUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/auth/me")
+                             .arg(httpApplication.listeningPort()));
+        const HttpResult httpMe = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), meUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        if (!httpMe.completed || httpMe.status != 200) {
+            qCritical() << "MySQL 认证 HTTP 当前会话读取失败";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        const QUrl logoutUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/auth/logout")
+                                 .arg(httpApplication.listeningPort()));
+        const HttpResult httpLogout = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), logoutUrl, {},
+            {{QByteArrayLiteral("Origin"),
+              QByteArrayLiteral("https://scada.example.com")},
+             {QByteArrayLiteral("Cookie"), cookieHeader},
+             {QByteArrayLiteral("X-CSRF-Token"), csrfValue}});
+        if (!httpLogout.completed || httpLogout.status != 200) {
+            qCritical() << "MySQL 认证 HTTP 退出失败";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const HttpResult httpAfterLogout = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), meUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        if (!httpAfterLogout.completed || httpAfterLogout.status != 401) {
+            qCritical() << "MySQL 认证 HTTP 退出后会话仍然有效";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        httpApplication.stop();
+        qunsetenv(compositionPepperVariable.constData());
+
+        AuthenticationRequest wrongPasswordRequest{
+            authenticationIdentity.user.username,
+            QStringLiteral("incorrect-password"),
+            QStringLiteral("ip:127.0.0.2"),
+            {},
+            QDateTime::currentDateTimeUtc(),
+        };
+        const auto rejected = authenticationService.authenticate(
+            std::move(wrongPasswordRequest));
+        if (rejected.outcome != AuthenticationOutcome::InvalidCredentials
+            || rejected.success.has_value()) {
+            qCritical() << "MySQL 认证编排未统一拒绝错误密码";
+            return 1;
+        }
+
+        qInfo() << "MySQL migration, Project, Identity, Authorization, Session and Authentication orchestration semantics ok";
     } else {
         qInfo() << "未授权写入专用测试库，跳过 MySQL 迁移表与命名锁验证";
     }

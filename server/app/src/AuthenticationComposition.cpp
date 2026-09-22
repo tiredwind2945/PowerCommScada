@@ -1,0 +1,244 @@
+#include "powercommscada/app/AuthenticationComposition.h"
+
+#include "powercommscada/identity/AuthenticationService.h"
+#include "powercommscada/identity/LoginAttemptLimiter.h"
+#include "powercommscada/identity/PasswordVerificationExecutor.h"
+#include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
+#include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
+
+#include <QUuid>
+
+#include <optional>
+#include <utility>
+
+namespace powercommscada::app {
+namespace {
+
+using persistence::mysql::MySqlAuthorizationRepository;
+using persistence::mysql::MySqlIdentityRepository;
+using persistence::mysql::MySqlProbeConfig;
+using persistence::mysql::MySqlSessionRepository;
+
+void wipe(QString &value)
+{
+    value.detach();
+    for (QChar &character : value)
+        character = QChar{};
+    value.clear();
+}
+
+class ScopedStringWipe final
+{
+public:
+    explicit ScopedStringWipe(QString &value)
+        : m_value(value)
+    {
+    }
+    ~ScopedStringWipe() { wipe(m_value); }
+
+private:
+    QString &m_value;
+};
+
+class ConfiguredPepperProvider final
+    : public identity::IPasswordPepperProvider
+{
+public:
+    ConfiguredPepperProvider(
+        std::shared_ptr<const ISecretProvider> secrets,
+        QHash<QString, QString> mappings)
+        : m_secrets(std::move(secrets))
+        , m_mappings(std::move(mappings))
+    {
+    }
+
+    std::optional<QByteArray> resolve(QStringView pepperRef) const override
+    {
+        const auto mapping = m_mappings.constFind(pepperRef.toString());
+        if (mapping == m_mappings.cend() || !m_secrets)
+            return std::nullopt;
+        SecretResolution resolution = m_secrets->resolve(*mapping);
+        if (!resolution.succeeded() || resolution.value->isEmpty())
+            return std::nullopt;
+        return QByteArray(resolution.value->bytes().data(),
+                          resolution.value->bytes().size());
+    }
+
+private:
+    std::shared_ptr<const ISecretProvider> m_secrets;
+    QHash<QString, QString> m_mappings;
+};
+
+QVector<identity::WorkspaceDefinition> registeredWorkspaces()
+{
+    return {
+        {QStringLiteral("ops"), QStringLiteral("运行监控"),
+         QStringLiteral("workspace.ops.enter"), QStringLiteral("/ops"),
+         QStringLiteral("monitor"), 10, true},
+        {QStringLiteral("engineering"), QStringLiteral("工程配置"),
+         QStringLiteral("workspace.engineering.enter"),
+         QStringLiteral("/engineering"), QStringLiteral("engineering"),
+         20, true},
+        {QStringLiteral("diagnostics"), QStringLiteral("调试维护"),
+         QStringLiteral("workspace.diagnostics.enter"),
+         QStringLiteral("/diagnostics"), QStringLiteral("diagnostics"),
+         30, true},
+    };
+}
+
+class MySqlAuthenticationBackend final
+    : public identity::IIdentityBackend
+{
+public:
+    MySqlAuthenticationBackend(
+        std::unique_ptr<MySqlIdentityRepository> identities,
+        std::unique_ptr<MySqlAuthorizationRepository> authorizations,
+        std::unique_ptr<MySqlSessionRepository> sessions,
+        ConfiguredPepperProvider peppers,
+        identity::StoredPasswordHash dummyPasswordRecord,
+        const AppConfig::IdentitySettings &settings)
+        : m_identities(std::move(identities))
+        , m_authorizations(std::move(authorizations))
+        , m_sessions(std::move(sessions))
+        , m_peppers(std::move(peppers))
+        , m_passwords(m_hasher, m_peppers, settings.passwordWorkerCount,
+                      settings.passwordMaximumInFlight)
+        , m_service(*m_identities, *m_authorizations, *m_sessions,
+                    m_passwords, m_attempts, std::move(dummyPasswordRecord),
+                    registeredWorkspaces(), m_hasher)
+        , m_sessionService(*m_identities, *m_authorizations, *m_sessions,
+                           registeredWorkspaces())
+    {
+    }
+
+    identity::AuthenticationResult authenticate(
+        identity::AuthenticationRequest request) override
+    {
+        return m_service.authenticate(std::move(request));
+    }
+
+    identity::CurrentSessionResult currentSession(
+        identity::CurrentSessionRequest request) override
+    {
+        return m_sessionService.currentSession(std::move(request));
+    }
+
+    identity::LogoutResult logout(identity::LogoutRequest request) override
+    {
+        return m_sessionService.logout(std::move(request));
+    }
+
+private:
+    std::unique_ptr<MySqlIdentityRepository> m_identities;
+    std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
+    std::unique_ptr<MySqlSessionRepository> m_sessions;
+    ConfiguredPepperProvider m_peppers;
+    identity::PasswordHasher m_hasher;
+    identity::LoginAttemptLimiter m_attempts;
+    identity::BoundedPasswordVerificationExecutor m_passwords;
+    identity::AuthenticationService m_service;
+    identity::SessionService m_sessionService;
+};
+
+std::unique_ptr<identity::IIdentityBackend> connectBackend(
+    const AppConfig::IdentitySettings &settings,
+    const std::shared_ptr<const ISecretProvider> &secrets,
+    QString *error)
+{
+    QString databasePassword;
+    ScopedStringWipe passwordWipe(databasePassword);
+    if (!settings.mysql.allowEmptyPassword) {
+        SecretResolution password = secrets->resolve(
+            settings.mysql.passwordSecretRef);
+        if (!password.succeeded()) {
+            if (error)
+                *error = QStringLiteral("无法解析 MySQL 口令引用（%1）")
+                             .arg(password.diagnosticCode);
+            return nullptr;
+        }
+        databasePassword = QString::fromUtf8(password.value->bytes());
+    }
+
+    MySqlProbeConfig connection;
+    connection.host = settings.mysql.host;
+    connection.port = settings.mysql.port;
+    connection.databaseName = settings.mysql.databaseName;
+    connection.username = settings.mysql.username;
+    connection.connectOptions = settings.mysql.connectOptions;
+
+    auto identities = MySqlIdentityRepository::connect(connection,
+                                                        databasePassword);
+    if (!identities) {
+        if (error)
+            *error = QStringLiteral("MySQL 身份仓储初始化失败（%1）")
+                         .arg(identities.error().diagnosticCode);
+        return nullptr;
+    }
+    auto authorizations = MySqlAuthorizationRepository::connect(
+        connection, databasePassword);
+    if (!authorizations) {
+        if (error)
+            *error = QStringLiteral("MySQL 授权仓储初始化失败（%1）")
+                         .arg(authorizations.error().diagnosticCode);
+        return nullptr;
+    }
+    auto sessions = MySqlSessionRepository::connect(connection,
+                                                     databasePassword);
+    if (!sessions) {
+        if (error)
+            *error = QStringLiteral("MySQL 会话仓储初始化失败（%1）")
+                         .arg(sessions.error().diagnosticCode);
+        return nullptr;
+    }
+
+    ConfiguredPepperProvider peppers(secrets,
+                                     settings.passwordPepperSecretRefs);
+    identity::PasswordHasher hasher;
+    QString dummyPassword =
+        QUuid::createUuid().toString(QUuid::WithoutBraces)
+        + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    ScopedStringWipe dummyWipe(dummyPassword);
+    identity::PasswordHashCreation dummy = hasher.create(dummyPassword, peppers);
+    if (!dummy.succeeded()) {
+        if (error)
+            *error = QStringLiteral("认证虚拟摘要初始化失败");
+        return nullptr;
+    }
+
+    return std::make_unique<MySqlAuthenticationBackend>(
+        identities.takeValue(), authorizations.takeValue(),
+        sessions.takeValue(), std::move(peppers),
+        std::move(*dummy.record), settings);
+}
+
+}  // namespace
+
+std::unique_ptr<identity::BoundedAuthenticationWorker>
+createMySqlAuthenticationWorker(
+    const AppConfig::IdentitySettings &settings,
+    std::shared_ptr<const ISecretProvider> secrets,
+    QString *error)
+{
+    if (!settings.enabled) {
+        if (error)
+            *error = QStringLiteral("身份认证未启用");
+        return nullptr;
+    }
+    if (!secrets) {
+        if (error)
+            *error = QStringLiteral("未提供部署密钥提供器");
+        return nullptr;
+    }
+
+    identity::AuthenticationWorkerPolicy policy;
+    policy.maximumInFlightRequests =
+        settings.authenticationQueueCapacity;
+    return std::make_unique<identity::BoundedAuthenticationWorker>(
+        [settings, secrets = std::move(secrets)](QString *factoryError) {
+            return connectBackend(settings, secrets, factoryError);
+        },
+        policy);
+}
+
+}  // namespace powercommscada::app

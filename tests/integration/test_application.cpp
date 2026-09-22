@@ -1,4 +1,5 @@
 #include "powercommscada/app/Application.h"
+#include "powercommscada/transport/QtHttpTransport.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -6,9 +7,13 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPromise>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTimer>
 #include <QUrl>
+
+#include <memory>
 
 using powercommscada::app::AppConfig;
 using powercommscada::app::Application;
@@ -16,7 +21,8 @@ using powercommscada::app::Application;
 namespace {
 
 QJsonObject requestJson(QNetworkAccessManager *client, const QByteArray &method,
-                        const QUrl &url, int *statusCode)
+                        const QUrl &url, int *statusCode,
+                        QByteArray *asyncTestHeader = nullptr)
 {
     QNetworkReply *reply = client->sendCustomRequest(QNetworkRequest(url), method);
     QSignalSpy finished(reply, &QNetworkReply::finished);
@@ -28,6 +34,8 @@ QJsonObject requestJson(QNetworkAccessManager *client, const QByteArray &method,
     }
 
     *statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (asyncTestHeader)
+        *asyncTestHeader = reply->rawHeader(QByteArrayLiteral("X-Async-Test"));
     const QByteArray body = reply->readAll();
     const QNetworkReply::NetworkError networkError = reply->error();
     reply->deleteLater();
@@ -69,6 +77,8 @@ class TestApplication : public QObject
 private slots:
     void servesHealthAndStopsCleanly();
     void servesStableErrorPayloads();
+    void exposesActualTcpPeerToApplicationRoutes();
+    void servesAsynchronousRoutesWithoutBlocking();
 };
 
 void TestApplication::servesHealthAndStopsCleanly()
@@ -144,6 +154,70 @@ void TestApplication::servesStableErrorPayloads()
     QVERIFY(!methodNotAllowed.value(QStringLiteral("requestId")).toString().isEmpty());
 
     application.stop();
+}
+
+void TestApplication::exposesActualTcpPeerToApplicationRoutes()
+{
+    powercommscada::transport::QtHttpTransport transport;
+    transport.addRoute(
+        QStringLiteral("GET"), QStringLiteral("/peer"),
+        [](const powercommscada::transport::HttpRequest &request) {
+            return powercommscada::transport::HttpResponse::json(
+                QJsonObject{{QStringLiteral("peerAddress"), request.peerAddress}});
+        });
+    QString error;
+    QVERIFY2(transport.listen(QStringLiteral("127.0.0.1"), 0, &error),
+             qPrintable(error));
+
+    QNetworkAccessManager client;
+    int statusCode = 0;
+    const QJsonObject response = requestJson(
+        &client, QByteArrayLiteral("GET"),
+        QUrl(QStringLiteral("http://127.0.0.1:%1/peer")
+                 .arg(transport.boundPort())),
+        &statusCode);
+    QCOMPARE(statusCode, 200);
+    QCOMPARE(response.value(QStringLiteral("peerAddress")).toString(),
+             QStringLiteral("127.0.0.1"));
+    transport.stop();
+}
+
+void TestApplication::servesAsynchronousRoutesWithoutBlocking()
+{
+    powercommscada::transport::QtHttpTransport transport;
+    transport.addAsyncRoute(
+        QStringLiteral("POST"), QStringLiteral("/async"),
+        [](const powercommscada::transport::HttpRequest &request) {
+            auto promise = std::make_shared<
+                QPromise<powercommscada::transport::HttpResponse>>();
+            promise->start();
+            auto future = promise->future();
+            QTimer::singleShot(10, [promise, requestId = request.requestId] {
+                auto response = powercommscada::transport::HttpResponse::json(
+                    QJsonObject{{QStringLiteral("requestId"), requestId}});
+                response.headers.push_back(
+                    {QByteArrayLiteral("X-Async-Test"), QByteArrayLiteral("ok")});
+                promise->addResult(std::move(response));
+                promise->finish();
+            });
+            return future;
+        });
+    QString error;
+    QVERIFY2(transport.listen(QStringLiteral("127.0.0.1"), 0, &error),
+             qPrintable(error));
+
+    QNetworkAccessManager client;
+    int statusCode = 0;
+    QByteArray asyncHeader;
+    const QJsonObject response = requestJson(
+        &client, QByteArrayLiteral("POST"),
+        QUrl(QStringLiteral("http://127.0.0.1:%1/async")
+                 .arg(transport.boundPort())),
+        &statusCode, &asyncHeader);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(!response.value(QStringLiteral("requestId")).toString().isEmpty());
+    QCOMPARE(asyncHeader, QByteArrayLiteral("ok"));
+    transport.stop();
 }
 
 QTEST_GUILESS_MAIN(TestApplication)

@@ -1,14 +1,26 @@
 #include "powercommscada/project/PackageParticipantRegistry.h"
+#include "powercommscada/project/PackageImportWorkflow.h"
+#include "powercommscada/project/PackageManifest.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include "powercommscada/project/ReferenceRewriteMap.h"
 
 #include <QTest>
+#include <QCryptographicHash>
 
 #include <utility>
 
 using powercommscada::project::PackageCoverage;
 using powercommscada::project::PackageParticipantDescriptor;
 using powercommscada::project::PackageParticipantRegistry;
+using powercommscada::project::PackageEntry;
+using powercommscada::project::PackageImportState;
+using powercommscada::project::PackageImportWorkflow;
+using powercommscada::project::PackageLimits;
+using powercommscada::project::PackageManifest;
+using powercommscada::project::PackageManifestCodec;
+using powercommscada::project::PackageManifestValidator;
+using powercommscada::project::PackageModuleRequirement;
+using powercommscada::project::PackageValidationReport;
 using powercommscada::project::ReferenceRewriteMap;
 using powercommscada::project::Project;
 using powercommscada::project::ProjectPackageCodec;
@@ -28,6 +40,31 @@ PackageParticipantDescriptor participant(QString id, QStringList dependencies = 
     };
 }
 
+PackageManifest validManifest(const QByteArray &content)
+{
+    PackageManifest manifest;
+    manifest.packageId = QStringLiteral("package-001");
+    manifest.packageType = PackageCoverage::FullProject;
+    manifest.producerVersion = QStringLiteral("0.1.0");
+    manifest.sourceDeploymentId = QStringLiteral("deployment-a");
+    manifest.sourceIdentityDomainId = QStringLiteral("identity-a");
+    manifest.projectId = QStringLiteral("project-a");
+    manifest.projectRevisionId = QStringLiteral("revision-a");
+    manifest.authzVersion = QStringLiteral("17");
+    manifest.exportBoundaryUtc = QDateTime::fromString(
+        QStringLiteral("2026-09-21T12:00:00.000Z"), Qt::ISODateWithMs);
+    manifest.modules.push_back(PackageModuleRequirement{
+        QStringLiteral("project.metadata"), 1, true});
+    manifest.entries.push_back(PackageEntry{
+        QStringLiteral("project/projects.ndjson"),
+        QStringLiteral("project.metadata"),
+        1,
+        static_cast<quint64>(content.size()),
+        QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex(),
+    });
+    return manifest;
+}
+
 }  // namespace
 
 class TestPackageFoundation : public QObject
@@ -42,6 +79,9 @@ private slots:
     void rejectsAmbiguousReferenceMappings();
     void projectPackageBackupRoundTripsExactly();
     void projectPackageImportAndCloneNeverActivate();
+    void manifestRoundTripsAndVerifiesContent();
+    void manifestRejectsUnsafePathsQuotasAndRequiredModules();
+    void importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates();
 };
 
 void TestPackageFoundation::ordersParticipantsByDependency()
@@ -216,6 +256,110 @@ void TestPackageFoundation::projectPackageImportAndCloneNeverActivate()
     QVERIFY(!ProjectPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
                                          missingRevision, &cloned, &error));
     QVERIFY(error.contains(QStringLiteral("修订")));
+}
+
+void TestPackageFoundation::manifestRoundTripsAndVerifiesContent()
+{
+    const QByteArray content = QByteArrayLiteral("{\"projectId\":\"project-a\"}\n");
+    const PackageManifest source = validManifest(content);
+    const QByteArray json = PackageManifestCodec::encode(source);
+
+    PackageManifest decoded;
+    QString error;
+    QVERIFY2(PackageManifestCodec::decode(json, {}, &decoded, &error),
+             qPrintable(error));
+    QCOMPARE(decoded.packageId, source.packageId);
+    QCOMPARE(decoded.entries.size(), qsizetype{1});
+    QCOMPARE(decoded.entries.front().recordCount, quint64{1});
+
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    const auto report = PackageManifestValidator::validate(decoded, registry);
+    QVERIFY2(report.isValid(), qPrintable(report.errors.join(QStringLiteral("; "))));
+    QCOMPARE(report.totalBytes, static_cast<quint64>(content.size()));
+    QCOMPARE(report.totalRecords, quint64{1});
+    QVERIFY2(PackageManifestValidator::verifyEntryContent(
+                 decoded.entries.front(), content, &error),
+             qPrintable(error));
+    QVERIFY(!PackageManifestValidator::verifyEntryContent(
+        decoded.entries.front(), QByteArrayLiteral("tampered"), &error));
+    QVERIFY(error.contains(QStringLiteral("字节数"))
+            || error.contains(QStringLiteral("摘要")));
+}
+
+void TestPackageFoundation::manifestRejectsUnsafePathsQuotasAndRequiredModules()
+{
+    const QByteArray content = QByteArrayLiteral("payload");
+    PackageManifest manifest = validManifest(content);
+    manifest.entries.push_back(PackageEntry{
+        QStringLiteral("PROJECT/PROJECTS.NDJSON"),
+        QStringLiteral("unknown.required"),
+        999,
+        999,
+        QByteArray(64, '0'),
+    });
+    manifest.entries.push_back(PackageEntry{
+        QStringLiteral("../assets/escape.bin"),
+        QStringLiteral("project.metadata"),
+        0,
+        1,
+        QByteArray(64, '0'),
+    });
+    manifest.modules.push_back(
+        PackageModuleRequirement{QStringLiteral("unknown.required"), 1, true});
+
+    PackageLimits limits;
+    limits.maximumEntryBytes = 100;
+    limits.maximumTotalRecords = 10;
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    const auto report = PackageManifestValidator::validate(manifest, registry, limits);
+    QVERIFY(!report.isValid());
+    QVERIFY(report.errors.join(QStringLiteral("; ")).contains(QStringLiteral("不安全")));
+    QVERIFY(report.errors.join(QStringLiteral("; ")).contains(QStringLiteral("大小写冲突")));
+    QVERIFY(report.errors.join(QStringLiteral("; ")).contains(QStringLiteral("必需模块")));
+    QVERIFY(report.errors.join(QStringLiteral("; ")).contains(QStringLiteral("上限")));
+}
+
+void TestPackageFoundation::importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates()
+{
+    const QByteArray content = QByteArrayLiteral("payload");
+    PackageManifest manifest = validManifest(content);
+    manifest.modules.push_back(
+        PackageModuleRequirement{QStringLiteral("future.optional"), 9, false});
+
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    const auto report = PackageManifestValidator::validate(manifest, registry);
+    QVERIFY(report.isValid());
+    QCOMPARE(report.optionalParticipantsRequiringConfirmation,
+             QStringList{QStringLiteral("future.optional")});
+
+    PackageImportWorkflow workflow(QStringLiteral("import-job-1"), manifest.packageId);
+    QString error;
+    QVERIFY(!workflow.acceptValidation(report, {}, &error));
+    QCOMPARE(workflow.state(), PackageImportState::Uploaded);
+    QVERIFY(error.contains(QStringLiteral("明确确认")));
+    QVERIFY(workflow.acceptValidation(
+        report, QSet<QString>{QStringLiteral("future.optional")}, &error));
+    QCOMPARE(workflow.state(), PackageImportState::Validated);
+
+    const QByteArray stagedDigest =
+        QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex();
+    QVERIFY(workflow.markStaged(stagedDigest, &error));
+    QCOMPARE(workflow.state(), PackageImportState::Staged);
+    QVERIFY(workflow.beginCommit(&error));
+    QCOMPARE(workflow.state(), PackageImportState::Committing);
+    QVERIFY(!workflow.cancel(&error));
+    QVERIFY(workflow.finishCommit(&error));
+    QCOMPARE(workflow.state(), PackageImportState::DataImportedPendingActivation);
+    QVERIFY(!workflow.cancel(&error));
+
+    PackageValidationReport rejectedReport;
+    rejectedReport.errors.push_back(QStringLiteral("bad package"));
+    PackageImportWorkflow rejected(QStringLiteral("import-job-2"), manifest.packageId);
+    QVERIFY(!rejected.acceptValidation(rejectedReport, {}, &error));
+    QCOMPARE(rejected.state(), PackageImportState::Rejected);
 }
 
 QTEST_APPLESS_MAIN(TestPackageFoundation)

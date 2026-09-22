@@ -1,0 +1,397 @@
+#include "powercommscada/identity/AuthenticationWorker.h"
+
+#include <QDateTime>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QPromise>
+#include <QThread>
+#include <QWaitCondition>
+
+#include <deque>
+#include <exception>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+namespace powercommscada::identity {
+namespace {
+
+void wipe(QString &value)
+{
+    value.detach();
+    for (QChar &character : value)
+        character = QChar{};
+    value.clear();
+}
+
+AuthenticationResult unavailable(AuthenticationDiagnostic diagnostic)
+{
+    return AuthenticationResult{AuthenticationOutcome::ServiceUnavailable,
+                                diagnostic, std::nullopt};
+}
+
+CurrentSessionResult unavailable(CurrentSessionDiagnostic diagnostic)
+{
+    return {CurrentSessionOutcome::ServiceUnavailable, diagnostic, std::nullopt};
+}
+
+LogoutResult unavailable(LogoutDiagnostic diagnostic)
+{
+    return {LogoutOutcome::ServiceUnavailable, diagnostic};
+}
+
+}  // namespace
+
+class BoundedAuthenticationWorker::Impl final : public QThread
+{
+public:
+    enum class State
+    {
+        Stopped,
+        Starting,
+        Running,
+        Stopping,
+        Failed,
+    };
+
+    struct AuthenticationPending
+    {
+        AuthenticationRequest request;
+        std::shared_ptr<QPromise<AuthenticationResult>> completion;
+    };
+
+    struct CurrentSessionPending
+    {
+        CurrentSessionRequest request;
+        std::shared_ptr<QPromise<CurrentSessionResult>> completion;
+    };
+
+    struct LogoutPending
+    {
+        LogoutRequest request;
+        std::shared_ptr<QPromise<LogoutResult>> completion;
+    };
+
+    using Pending = std::variant<AuthenticationPending, CurrentSessionPending,
+                                 LogoutPending>;
+
+    Impl(AuthenticationBackendFactory backendFactory,
+         AuthenticationWorkerPolicy workerPolicy)
+        : factory(std::move(backendFactory))
+        , policy(workerPolicy)
+    {
+    }
+
+    bool policyIsValid() const
+    {
+        return factory && policy.maximumInFlightRequests > 0
+               && policy.maximumInFlightRequests <= 100000
+               && policy.initializationTimeoutMilliseconds > 0
+               && policy.initializationTimeoutMilliseconds <= 60 * 1000
+               && policy.shutdownTimeoutMilliseconds > 0
+               && policy.shutdownTimeoutMilliseconds <= 60 * 1000;
+    }
+
+    void run() override
+    {
+        QString factoryError;
+        std::unique_ptr<IIdentityBackend> backend;
+        try {
+            backend = factory(&factoryError);
+        } catch (const std::exception &) {
+            factoryError = QStringLiteral("认证后端初始化异常");
+        } catch (...) {
+            factoryError = QStringLiteral("认证后端初始化异常");
+        }
+
+        {
+            QMutexLocker locker(&mutex);
+            if (!backend) {
+                initializationError = factoryError.isEmpty()
+                    ? QStringLiteral("认证后端初始化失败")
+                    : factoryError;
+                state = State::Failed;
+                initialized.wakeAll();
+                return;
+            }
+            if (state == State::Stopping) {
+                initialized.wakeAll();
+                return;
+            }
+            state = State::Running;
+            initialized.wakeAll();
+        }
+
+        for (;;) {
+            Pending current;
+            bool hasCurrent = false;
+            std::deque<Pending> rejected;
+            {
+                QMutexLocker locker(&mutex);
+                while (state == State::Running && pending.empty())
+                    workAvailable.wait(&mutex);
+                if (state != State::Running) {
+                    rejected.swap(pending);
+                    inFlight -= static_cast<qsizetype>(rejected.size());
+                } else {
+                    current = std::move(pending.front());
+                    pending.pop_front();
+                    hasCurrent = true;
+                }
+            }
+
+            for (Pending &item : rejected) {
+                std::visit([](auto &operation) {
+                    using Operation = std::decay_t<decltype(operation)>;
+                    if constexpr (std::is_same_v<Operation,
+                                                 AuthenticationPending>) {
+                        wipe(operation.request.password);
+                        operation.completion->addResult(unavailable(
+                            AuthenticationDiagnostic::AuthenticationWorkerUnavailable));
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        CurrentSessionPending>) {
+                        wipe(operation.request.rawToken);
+                        operation.completion->addResult(unavailable(
+                            CurrentSessionDiagnostic::IdentityWorkerUnavailable));
+                    } else {
+                        wipe(operation.request.rawToken);
+                        operation.completion->addResult(unavailable(
+                            LogoutDiagnostic::IdentityWorkerUnavailable));
+                    }
+                    operation.completion->finish();
+                }, item);
+            }
+            if (!hasCurrent)
+                break;
+
+            std::visit([&backend](auto &operation) {
+                using Operation = std::decay_t<decltype(operation)>;
+                operation.request.nowUtc = QDateTime::currentDateTimeUtc();
+                try {
+                    if constexpr (std::is_same_v<Operation,
+                                                 AuthenticationPending>) {
+                        operation.completion->addResult(
+                            backend->authenticate(std::move(operation.request)));
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        CurrentSessionPending>) {
+                        operation.completion->addResult(
+                            backend->currentSession(std::move(operation.request)));
+                    } else {
+                        operation.completion->addResult(
+                            backend->logout(std::move(operation.request)));
+                    }
+                } catch (const std::exception &) {
+                    if constexpr (std::is_same_v<Operation,
+                                                 AuthenticationPending>) {
+                        operation.completion->addResult(unavailable(
+                            AuthenticationDiagnostic::AuthenticationWorkerExecutionFailed));
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        CurrentSessionPending>) {
+                        operation.completion->addResult(unavailable(
+                            CurrentSessionDiagnostic::IdentityWorkerExecutionFailed));
+                    } else {
+                        operation.completion->addResult(unavailable(
+                            LogoutDiagnostic::IdentityWorkerExecutionFailed));
+                    }
+                } catch (...) {
+                    if constexpr (std::is_same_v<Operation,
+                                                 AuthenticationPending>) {
+                        operation.completion->addResult(unavailable(
+                            AuthenticationDiagnostic::AuthenticationWorkerExecutionFailed));
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        CurrentSessionPending>) {
+                        operation.completion->addResult(unavailable(
+                            CurrentSessionDiagnostic::IdentityWorkerExecutionFailed));
+                    } else {
+                        operation.completion->addResult(unavailable(
+                            LogoutDiagnostic::IdentityWorkerExecutionFailed));
+                    }
+                }
+                operation.completion->finish();
+            }, current);
+            {
+                QMutexLocker locker(&mutex);
+                --inFlight;
+            }
+        }
+
+        backend.reset();
+        QMutexLocker locker(&mutex);
+        if (state == State::Stopping)
+            state = State::Stopped;
+    }
+
+    State stateSnapshot() const
+    {
+        QMutexLocker locker(&mutex);
+        return state;
+    }
+
+    AuthenticationBackendFactory factory;
+    AuthenticationWorkerPolicy policy;
+    mutable QMutex mutex;
+    QWaitCondition initialized;
+    QWaitCondition workAvailable;
+    std::deque<Pending> pending;
+    qsizetype inFlight = 0;
+    State state = State::Stopped;
+    QString initializationError;
+};
+
+BoundedAuthenticationWorker::BoundedAuthenticationWorker(
+    AuthenticationBackendFactory factory, AuthenticationWorkerPolicy policy)
+    : m_impl(std::make_unique<Impl>(std::move(factory), policy))
+{
+}
+
+BoundedAuthenticationWorker::~BoundedAuthenticationWorker()
+{
+    if (!m_impl)
+        return;
+    if (!stop(nullptr) && m_impl->QThread::isRunning())
+        m_impl->wait();
+}
+
+bool BoundedAuthenticationWorker::start(QString *error)
+{
+    if (!m_impl->policyIsValid()) {
+        if (error)
+            *error = QStringLiteral("认证工作线程配置无效");
+        return false;
+    }
+
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Stopped) {
+        if (error)
+            *error = QStringLiteral("认证工作线程状态不允许启动");
+        return false;
+    }
+    m_impl->state = Impl::State::Starting;
+    m_impl->initializationError.clear();
+    m_impl->QThread::start();
+    if (!m_impl->initialized.wait(
+            &m_impl->mutex,
+            m_impl->policy.initializationTimeoutMilliseconds)) {
+        m_impl->state = Impl::State::Stopping;
+        m_impl->workAvailable.wakeAll();
+        if (error)
+            *error = QStringLiteral("认证后端初始化超时");
+        return false;
+    }
+    if (m_impl->state != Impl::State::Running) {
+        if (error)
+            *error = m_impl->initializationError;
+        return false;
+    }
+    return true;
+}
+
+AuthenticationSubmission BoundedAuthenticationWorker::submit(
+    AuthenticationRequest request)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state == Impl::State::Stopping) {
+        wipe(request.password);
+        return {AuthenticationSubmitStatus::ShuttingDown, {}};
+    }
+    if (m_impl->state != Impl::State::Running) {
+        wipe(request.password);
+        return {AuthenticationSubmitStatus::NotRunning, {}};
+    }
+    if (m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        wipe(request.password);
+        return {AuthenticationSubmitStatus::CapacityExceeded, {}};
+    }
+
+    auto completion = std::make_shared<QPromise<AuthenticationResult>>();
+    completion->start();
+    QFuture<AuthenticationResult> result = completion->future();
+    ++m_impl->inFlight;
+    m_impl->pending.push_back(Impl::AuthenticationPending{
+        std::move(request), std::move(completion)});
+    m_impl->workAvailable.wakeOne();
+    return {AuthenticationSubmitStatus::Accepted, std::move(result)};
+}
+
+CurrentSessionSubmission BoundedAuthenticationWorker::submit(
+    CurrentSessionRequest request)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state == Impl::State::Stopping) {
+        wipe(request.rawToken);
+        return {AuthenticationSubmitStatus::ShuttingDown, {}};
+    }
+    if (m_impl->state != Impl::State::Running) {
+        wipe(request.rawToken);
+        return {AuthenticationSubmitStatus::NotRunning, {}};
+    }
+    if (m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        wipe(request.rawToken);
+        return {AuthenticationSubmitStatus::CapacityExceeded, {}};
+    }
+
+    auto completion = std::make_shared<QPromise<CurrentSessionResult>>();
+    completion->start();
+    QFuture<CurrentSessionResult> result = completion->future();
+    ++m_impl->inFlight;
+    m_impl->pending.push_back(Impl::CurrentSessionPending{
+        std::move(request), std::move(completion)});
+    m_impl->workAvailable.wakeOne();
+    return {AuthenticationSubmitStatus::Accepted, std::move(result)};
+}
+
+LogoutSubmission BoundedAuthenticationWorker::submit(LogoutRequest request)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state == Impl::State::Stopping) {
+        wipe(request.rawToken);
+        return {AuthenticationSubmitStatus::ShuttingDown, {}};
+    }
+    if (m_impl->state != Impl::State::Running) {
+        wipe(request.rawToken);
+        return {AuthenticationSubmitStatus::NotRunning, {}};
+    }
+    if (m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        wipe(request.rawToken);
+        return {AuthenticationSubmitStatus::CapacityExceeded, {}};
+    }
+
+    auto completion = std::make_shared<QPromise<LogoutResult>>();
+    completion->start();
+    QFuture<LogoutResult> result = completion->future();
+    ++m_impl->inFlight;
+    m_impl->pending.push_back(Impl::LogoutPending{
+        std::move(request), std::move(completion)});
+    m_impl->workAvailable.wakeOne();
+    return {AuthenticationSubmitStatus::Accepted, std::move(result)};
+}
+
+bool BoundedAuthenticationWorker::stop(QString *error)
+{
+    {
+        QMutexLocker locker(&m_impl->mutex);
+        if (m_impl->state == Impl::State::Stopped
+            && !m_impl->QThread::isRunning()) {
+            return true;
+        }
+        if (m_impl->state != Impl::State::Failed)
+            m_impl->state = Impl::State::Stopping;
+        m_impl->workAvailable.wakeAll();
+        m_impl->initialized.wakeAll();
+    }
+    if (!m_impl->wait(m_impl->policy.shutdownTimeoutMilliseconds)) {
+        if (error)
+            *error = QStringLiteral("认证工作线程停止超时");
+        return false;
+    }
+    QMutexLocker locker(&m_impl->mutex);
+    m_impl->state = Impl::State::Stopped;
+    return true;
+}
+
+bool BoundedAuthenticationWorker::isRunning() const
+{
+    return m_impl && m_impl->stateSnapshot() == Impl::State::Running;
+}
+
+}  // namespace powercommscada::identity

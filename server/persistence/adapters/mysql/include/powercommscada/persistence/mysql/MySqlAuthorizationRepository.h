@@ -1,0 +1,38 @@
+#pragma once
+
+#include "powercommscada/identity/IAuthorizationRepository.h"
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+
+#include <memory>
+
+namespace powercommscada::persistence::mysql {
+
+class MySqlAuthorizationRepository final : public identity::IAuthorizationRepository
+{
+public:
+    ~MySqlAuthorizationRepository() override;
+
+    MySqlAuthorizationRepository(const MySqlAuthorizationRepository &) = delete;
+    MySqlAuthorizationRepository &operator=(const MySqlAuthorizationRepository &) = delete;
+
+    static DbResult<std::unique_ptr<MySqlAuthorizationRepository>> connect(
+        const MySqlProbeConfig &config, QStringView password);
+
+    DbResult<identity::RoleDefinition> createRole(
+        const identity::RoleDefinition &role) override;
+    DbResult<identity::SubjectRoleScopeBinding> createBinding(
+        const identity::SubjectRoleScopeBinding &binding) override;
+    DbResult<identity::AuthorizationSnapshot> loadForHumanUser(
+        QStringView userId) override;
+
+private:
+    class Impl;
+    explicit MySqlAuthorizationRepository(std::unique_ptr<Impl> impl);
+
+    DbResult<identity::RoleDefinition> findRole(QStringView roleId);
+    DbResult<identity::SubjectRoleScopeBinding> findBinding(QStringView bindingId);
+
+    std::unique_ptr<Impl> m_impl;
+};
+
+}  // namespace powercommscada::persistence::mysql

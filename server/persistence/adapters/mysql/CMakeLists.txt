@@ -3,26 +3,63 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlDialect.h
     include/powercommscada/persistence/mysql/MySqlMigrationRunner.h
     include/powercommscada/persistence/mysql/MySqlMigrations.h
+    include/powercommscada/persistence/mysql/MySqlAuthorizationRepository.h
+    include/powercommscada/persistence/mysql/MySqlIdentityRepository.h
     include/powercommscada/persistence/mysql/MySqlProjectRepository.h
+    include/powercommscada/persistence/mysql/MySqlSessionRepository.h
     src/MySqlConnectionProbe.cpp
     src/MySqlDialect.cpp
     src/MySqlMigrationRunner.cpp
     src/MySqlMigrations.cpp
+    src/MySqlAuthorizationRepository.cpp
+    src/MySqlIdentityRepository.cpp
     src/MySqlProjectRepository.cpp
+    src/MySqlSessionRepository.cpp
 )
 
 target_include_directories(powercommscada_persistence_mysql PUBLIC include)
 target_link_libraries(powercommscada_persistence_mysql
-    PUBLIC powercommscada_persistence powercommscada_project
+    PUBLIC powercommscada_persistence powercommscada_identity powercommscada_project
     PRIVATE Qt6::Sql
 )
 
 set(_powercommscada_mysql_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0001_project.sql")
+set(_powercommscada_mysql_identity_users_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0002_01_identity_users.sql")
+set(_powercommscada_mysql_identity_credentials_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0002_02_identity_credentials.sql")
+set(_powercommscada_mysql_identity_roles_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0003_01_identity_roles.sql")
+set(_powercommscada_mysql_identity_role_permissions_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0003_02_identity_role_permissions.sql")
+set(_powercommscada_mysql_identity_scope_bindings_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0003_03_identity_scope_bindings.sql")
+set(_powercommscada_mysql_identity_sessions_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0004_identity_sessions.sql")
 set_source_files_properties("${_powercommscada_mysql_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0001_project.sql")
+set_source_files_properties("${_powercommscada_mysql_identity_users_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0002_01_identity_users.sql")
+set_source_files_properties("${_powercommscada_mysql_identity_credentials_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0002_02_identity_credentials.sql")
+set_source_files_properties("${_powercommscada_mysql_identity_roles_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0003_01_identity_roles.sql")
+set_source_files_properties("${_powercommscada_mysql_identity_role_permissions_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0003_02_identity_role_permissions.sql")
+set_source_files_properties("${_powercommscada_mysql_identity_scope_bindings_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0003_03_identity_scope_bindings.sql")
+set_source_files_properties("${_powercommscada_mysql_identity_sessions_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0004_identity_sessions.sql")
 qt_add_resources(powercommscada_persistence_mysql
     "powercommscada_mysql_migrations"
     PREFIX "/powercommscada/migrations/mysql"
-    FILES "${_powercommscada_mysql_migration}"
+    FILES
+        "${_powercommscada_mysql_migration}"
+        "${_powercommscada_mysql_identity_users_migration}"
+        "${_powercommscada_mysql_identity_credentials_migration}"
+        "${_powercommscada_mysql_identity_roles_migration}"
+        "${_powercommscada_mysql_identity_role_permissions_migration}"
+        "${_powercommscada_mysql_identity_scope_bindings_migration}"
+        "${_powercommscada_mysql_identity_sessions_migration}"
 )

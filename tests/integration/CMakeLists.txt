@@ -6,6 +6,7 @@ add_executable(powercommscada_integration_application
 target_link_libraries(powercommscada_integration_application
     PRIVATE
         powercommscada_app
+        powercommscada_transport_qthttp
         Qt6::Network
         Qt6::Test
 )
@@ -28,8 +29,10 @@ add_executable(powercommscada_integration_mysql_probe
 )
 target_link_libraries(powercommscada_integration_mysql_probe
     PRIVATE
+        powercommscada_app
         powercommscada_persistence_mysql
         Qt6::Core
+        Qt6::Network
 )
 add_test(
     NAME powercommscada_integration_mysql_probe

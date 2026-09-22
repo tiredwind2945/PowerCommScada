@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "http": {
+    "listenAddress": "127.0.0.1",
+    "port": 8080
+  },
+  "identity": {
+    "enabled": true,
+    "allowedOrigins": [
+      "http://127.0.0.1:8080"
+    ],
+    "mysql": {
+      "host": "127.0.0.1",
+      "port": 3306,
+      "databaseName": "powercommscada",
+      "username": "powercommscada_app",
+      "passwordSecretRef": "env:POWERCOMMSCADA_MYSQL_PASSWORD"
+    },
+    "passwordPepperSecretRefs": {
+      "identity.password.pepper.v1": "env:POWERCOMMSCADA_IDENTITY_PEPPER_V1"
+    },
+    "authenticationQueueCapacity": 64,
+    "passwordWorkerCount": 2,
+    "passwordMaximumInFlight": 8
+  }
+}

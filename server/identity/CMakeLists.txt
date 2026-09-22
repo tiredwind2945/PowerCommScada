@@ -2,9 +2,35 @@ powercommscada_add_module(powercommscada_identity identity)
 
 target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/Authorization.h
+    include/powercommscada/identity/AuthorizationModels.h
+    include/powercommscada/identity/AuthenticationService.h
+    include/powercommscada/identity/AuthenticationWorker.h
+    include/powercommscada/identity/IdentityBackend.h
+    include/powercommscada/identity/IAuthorizationRepository.h
+    include/powercommscada/identity/IIdentityRepository.h
+    include/powercommscada/identity/ISessionRepository.h
+    include/powercommscada/identity/IdentityAccount.h
+    include/powercommscada/identity/LoginAttemptLimiter.h
+    include/powercommscada/identity/PasswordHasher.h
+    include/powercommscada/identity/PasswordVerificationExecutor.h
+    include/powercommscada/identity/Session.h
+    include/powercommscada/identity/SessionService.h
     include/powercommscada/identity/PermissionCatalog.h
     include/powercommscada/identity/WorkspaceAccess.h
     src/Authorization.cpp
+    src/AuthorizationModels.cpp
+    src/AuthenticationService.cpp
+    src/AuthenticationWorker.cpp
+    src/IdentityAccount.cpp
+    src/LoginAttemptLimiter.cpp
+    src/PasswordHasher.cpp
+    src/PasswordVerificationExecutor.cpp
+    src/Session.cpp
+    src/SessionService.cpp
     src/PermissionCatalog.cpp
     src/WorkspaceAccess.cpp
 )
+
+target_link_libraries(powercommscada_identity
+    PUBLIC powercommscada_persistence
+    PRIVATE Qt6::Network)

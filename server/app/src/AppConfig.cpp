@@ -1,19 +1,49 @@
 #include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/SecretProvider.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QRegularExpression>
+#include <QSet>
+#include <QUrl>
 
 namespace powercommscada::app {
 namespace {
 
 constexpr int kMinPort = 1;
 constexpr int kMaxPort = 65535;
+
+QString normalizedAllowedOrigin(QStringView value)
+{
+    const QUrl url(value.trimmed().toString(), QUrl::StrictMode);
+    if (!url.isValid() || url.scheme().isEmpty() || url.host().isEmpty()
+        || !url.userInfo().isEmpty() || !url.query().isEmpty()
+        || !url.fragment().isEmpty()
+        || (!url.path().isEmpty() && url.path() != QStringLiteral("/"))) {
+        return {};
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme != QStringLiteral("https") && scheme != QStringLiteral("http"))
+        return {};
+    if (scheme == QStringLiteral("http")) {
+        QHostAddress address;
+        if (!address.setAddress(url.host()) || !address.isLoopback())
+            return {};
+    }
+    QUrl normalized;
+    normalized.setScheme(scheme);
+    normalized.setHost(url.host().toLower());
+    if (url.port() != -1)
+        normalized.setPort(url.port());
+    return normalized.toString(QUrl::FullyEncoded | QUrl::StripTrailingSlash);
+}
 
 void readSchemaVersion(const QJsonObject &root, AppConfig *config, QStringList *errors)
 {
@@ -80,6 +110,242 @@ void readHttpSettings(const QJsonObject &root, AppConfig *config, QStringList *e
     }
 }
 
+void rejectUnknownFields(const QJsonObject &object, const QSet<QString> &allowed,
+                         QStringView path, QStringList *errors)
+{
+    for (auto iterator = object.constBegin(); iterator != object.constEnd(); ++iterator) {
+        if (!allowed.contains(iterator.key())) {
+            errors->append(QStringLiteral("%1 包含不支持的字段：%2")
+                               .arg(path.toString(), iterator.key()));
+        }
+    }
+}
+
+void readOptionalString(const QJsonObject &object, QStringView key,
+                        QStringView path, QString *target, QStringList *errors)
+{
+    const QJsonValue value = object.value(key.toString());
+    if (value.isUndefined())
+        return;
+    if (!value.isString()) {
+        errors->append(QStringLiteral("%1.%2 必须是字符串")
+                           .arg(path.toString(), key.toString()));
+        return;
+    }
+    *target = value.toString().trimmed();
+}
+
+void readBoundedInteger(const QJsonObject &object, QStringView key,
+                        QStringView path, int minimum, int maximum,
+                        int *target, QStringList *errors)
+{
+    const QJsonValue value = object.value(key.toString());
+    if (value.isUndefined())
+        return;
+    if (!value.isDouble() || value.toDouble() != value.toInt()) {
+        errors->append(QStringLiteral("%1.%2 必须是整数")
+                           .arg(path.toString(), key.toString()));
+        return;
+    }
+    const int parsed = value.toInt();
+    if (parsed < minimum || parsed > maximum) {
+        errors->append(QStringLiteral("%1.%2 超出范围 %3-%4")
+                           .arg(path.toString(), key.toString())
+                           .arg(minimum)
+                           .arg(maximum));
+        return;
+    }
+    *target = parsed;
+}
+
+void readIdentitySettings(const QJsonObject &root, AppConfig *config,
+                          QStringList *errors)
+{
+    const QJsonValue value = root.value(QStringLiteral("identity"));
+    if (value.isUndefined())
+        return;
+    if (!value.isObject()) {
+        errors->append(QStringLiteral("identity 必须是对象"));
+        return;
+    }
+
+    const QJsonObject identity = value.toObject();
+    rejectUnknownFields(
+        identity,
+        {QStringLiteral("enabled"), QStringLiteral("mysql"),
+         QStringLiteral("passwordPepperSecretRefs"),
+         QStringLiteral("allowedOrigins"),
+         QStringLiteral("authenticationQueueCapacity"),
+         QStringLiteral("passwordWorkerCount"),
+         QStringLiteral("passwordMaximumInFlight")},
+        QStringLiteral("identity"), errors);
+
+    const QJsonValue enabled = identity.value(QStringLiteral("enabled"));
+    if (enabled.isBool())
+        config->identity.enabled = enabled.toBool();
+    else if (!enabled.isUndefined())
+        errors->append(QStringLiteral("identity.enabled 必须是布尔值"));
+
+    const QJsonValue mysqlValue = identity.value(QStringLiteral("mysql"));
+    if (mysqlValue.isObject()) {
+        const QJsonObject mysql = mysqlValue.toObject();
+        if (mysql.contains(QStringLiteral("password"))) {
+            errors->append(QStringLiteral(
+                "identity.mysql 不得包含明文 password，只允许 passwordSecretRef"));
+        }
+        rejectUnknownFields(
+            mysql,
+            {QStringLiteral("host"), QStringLiteral("port"),
+             QStringLiteral("databaseName"), QStringLiteral("username"),
+             QStringLiteral("passwordSecretRef"),
+             QStringLiteral("allowEmptyPassword"),
+             QStringLiteral("connectOptions")},
+            QStringLiteral("identity.mysql"), errors);
+        readOptionalString(mysql, QStringLiteral("host"),
+                           QStringLiteral("identity.mysql"),
+                           &config->identity.mysql.host, errors);
+        readOptionalString(mysql, QStringLiteral("databaseName"),
+                           QStringLiteral("identity.mysql"),
+                           &config->identity.mysql.databaseName, errors);
+        readOptionalString(mysql, QStringLiteral("username"),
+                           QStringLiteral("identity.mysql"),
+                           &config->identity.mysql.username, errors);
+        readOptionalString(mysql, QStringLiteral("passwordSecretRef"),
+                           QStringLiteral("identity.mysql"),
+                           &config->identity.mysql.passwordSecretRef, errors);
+        const QJsonValue allowEmptyPassword =
+            mysql.value(QStringLiteral("allowEmptyPassword"));
+        if (allowEmptyPassword.isBool()) {
+            config->identity.mysql.allowEmptyPassword =
+                allowEmptyPassword.toBool();
+        } else if (!allowEmptyPassword.isUndefined()) {
+            errors->append(QStringLiteral(
+                "identity.mysql.allowEmptyPassword 必须是布尔值"));
+        }
+        readOptionalString(mysql, QStringLiteral("connectOptions"),
+                           QStringLiteral("identity.mysql"),
+                           &config->identity.mysql.connectOptions, errors);
+        int port = config->identity.mysql.port;
+        readBoundedInteger(mysql, QStringLiteral("port"),
+                           QStringLiteral("identity.mysql"), 1, 65535,
+                           &port, errors);
+        config->identity.mysql.port = static_cast<quint16>(port);
+    } else if (!mysqlValue.isUndefined()) {
+        errors->append(QStringLiteral("identity.mysql 必须是对象"));
+    }
+
+    const QJsonValue pepperRefs =
+        identity.value(QStringLiteral("passwordPepperSecretRefs"));
+    if (pepperRefs.isObject()) {
+        static const QRegularExpression logicalRefPattern(
+            QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"));
+        const QJsonObject mappings = pepperRefs.toObject();
+        for (auto iterator = mappings.constBegin(); iterator != mappings.constEnd();
+             ++iterator) {
+            if (!logicalRefPattern.match(iterator.key()).hasMatch()
+                || !iterator.value().isString()
+                || !EnvironmentSecretProvider::isValidReference(
+                    iterator.value().toString())) {
+                errors->append(QStringLiteral(
+                    "identity.passwordPepperSecretRefs 包含无效引用：%1")
+                                   .arg(iterator.key()));
+                continue;
+            }
+            config->identity.passwordPepperSecretRefs.insert(
+                iterator.key(), iterator.value().toString());
+        }
+    } else if (!pepperRefs.isUndefined()) {
+        errors->append(QStringLiteral(
+            "identity.passwordPepperSecretRefs 必须是对象"));
+    }
+
+    const QJsonValue allowedOrigins =
+        identity.value(QStringLiteral("allowedOrigins"));
+    if (allowedOrigins.isArray()) {
+        const QJsonArray origins = allowedOrigins.toArray();
+        if (origins.size() > 32) {
+            errors->append(QStringLiteral(
+                "identity.allowedOrigins 最多允许 32 项"));
+        }
+        QSet<QString> uniqueOrigins;
+        for (const QJsonValue &originValue : origins) {
+            const QString normalized = originValue.isString()
+                ? normalizedAllowedOrigin(originValue.toString()) : QString{};
+            if (normalized.isEmpty()) {
+                errors->append(QStringLiteral(
+                    "identity.allowedOrigins 包含无效 Origin"));
+                continue;
+            }
+            if (uniqueOrigins.contains(normalized)) {
+                errors->append(QStringLiteral(
+                    "identity.allowedOrigins 包含重复 Origin：%1")
+                                   .arg(normalized));
+                continue;
+            }
+            uniqueOrigins.insert(normalized);
+            config->identity.allowedOrigins.push_back(normalized);
+        }
+    } else if (!allowedOrigins.isUndefined()) {
+        errors->append(QStringLiteral("identity.allowedOrigins 必须是数组"));
+    }
+
+    int authenticationCapacity =
+        static_cast<int>(config->identity.authenticationQueueCapacity);
+    readBoundedInteger(identity, QStringLiteral("authenticationQueueCapacity"),
+                       QStringLiteral("identity"), 1, 100000,
+                       &authenticationCapacity, errors);
+    config->identity.authenticationQueueCapacity = authenticationCapacity;
+    readBoundedInteger(identity, QStringLiteral("passwordWorkerCount"),
+                       QStringLiteral("identity"), 1, 64,
+                       &config->identity.passwordWorkerCount, errors);
+    int passwordCapacity =
+        static_cast<int>(config->identity.passwordMaximumInFlight);
+    readBoundedInteger(identity, QStringLiteral("passwordMaximumInFlight"),
+                       QStringLiteral("identity"), 1, 100000,
+                       &passwordCapacity, errors);
+    config->identity.passwordMaximumInFlight = passwordCapacity;
+
+    if (!config->identity.enabled)
+        return;
+    QHostAddress listenAddress;
+    if (!listenAddress.setAddress(config->http.listenAddress)
+        || !listenAddress.isLoopback()) {
+        errors->append(QStringLiteral(
+            "启用 identity 时 HTTP 入口必须监听回环地址并由同机 HTTPS 入口代理"));
+    }
+    if (config->identity.allowedOrigins.isEmpty()) {
+        errors->append(QStringLiteral(
+            "启用 identity 时必须配置 identity.allowedOrigins"));
+    }
+    if (!mysqlValue.isObject())
+        errors->append(QStringLiteral("启用 identity 时必须配置 identity.mysql"));
+    if (config->identity.mysql.host.isEmpty()
+        || config->identity.mysql.databaseName.isEmpty()
+        || config->identity.mysql.username.isEmpty()) {
+        errors->append(QStringLiteral("identity.mysql 连接参数不完整"));
+    }
+    const bool validPasswordRef = EnvironmentSecretProvider::isValidReference(
+        config->identity.mysql.passwordSecretRef);
+    if (config->identity.mysql.allowEmptyPassword && validPasswordRef) {
+        errors->append(QStringLiteral(
+            "identity.mysql.allowEmptyPassword 与 passwordSecretRef 只能选择一个"));
+    } else if (!config->identity.mysql.allowEmptyPassword && !validPasswordRef) {
+        errors->append(QStringLiteral(
+            "identity.mysql.passwordSecretRef 必须是有效的 env: 引用，或显式启用 allowEmptyPassword"));
+    }
+    const QString defaultPepperRef =
+        QStringLiteral("identity.password.pepper.v1");
+    if (!config->identity.passwordPepperSecretRefs.contains(defaultPepperRef)) {
+        errors->append(QStringLiteral(
+            "identity.passwordPepperSecretRefs 缺少 identity.password.pepper.v1"));
+    }
+    if (config->identity.passwordMaximumInFlight
+        < config->identity.passwordWorkerCount) {
+        errors->append(QStringLiteral(
+            "identity.passwordMaximumInFlight 不能小于 passwordWorkerCount"));
+    }
+}
+
 }  // namespace
 
 QString AppConfig::defaultPath()
@@ -119,6 +385,7 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     const QJsonObject root = document.object();
     readSchemaVersion(root, &result.config, &result.errors);
     readHttpSettings(root, &result.config, &result.errors);
+    readIdentitySettings(root, &result.config, &result.errors);
 
     if (!result.errors.isEmpty())
         result.config = AppConfig{};  // 失败不返回部分生效的配置

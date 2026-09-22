@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/auth-logout-response.schema.json",
+  "title": "POST /api/v1/auth/logout 响应",
+  "description": "退出操作幂等。服务端同时发送会话 Cookie 的失效响应头。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "loggedOut"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "loggedOut": {
+      "const": true
+    }
+  }
+}

@@ -9,38 +9,99 @@ void initializePowerCommScadaMySqlMigrationResources()
 }
 
 namespace powercommscada::persistence::mysql {
+namespace {
 
-DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
+DbResult<QString> loadStatement(QStringView resourceName)
 {
-    initializePowerCommScadaMySqlMigrationResources();
-    QFile projectMigration(
-        QStringLiteral(":/powercommscada/migrations/mysql/0001_project.sql"));
-    if (!projectMigration.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return DbResult<QVector<MigrationDefinition>>::failure(DbError{
+    QFile resource(resourceName.toString());
+    if (!resource.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return DbResult<QString>::failure(DbError{
             DbErrorCode::Internal,
-            QStringLiteral("无法读取内置 MySQL 迁移 0001_project.sql"),
+            QStringLiteral("无法读取内置 MySQL 迁移 %1").arg(resourceName),
             QStringLiteral("MYSQL_MIGRATION_RESOURCE_MISSING"),
             false,
         });
     }
-
-    const QString statement = QString::fromUtf8(projectMigration.readAll()).trimmed();
+    const QString statement = QString::fromUtf8(resource.readAll()).trimmed();
     if (statement.isEmpty()) {
-        return DbResult<QVector<MigrationDefinition>>::failure(DbError{
+        return DbResult<QString>::failure(DbError{
             DbErrorCode::Internal,
-            QStringLiteral("内置 MySQL 迁移内容为空"),
+            QStringLiteral("内置 MySQL 迁移内容为空：%1").arg(resourceName),
             QStringLiteral("MYSQL_MIGRATION_RESOURCE_EMPTY"),
             false,
         });
     }
+    return DbResult<QString>::success(statement);
+}
+
+}  // namespace
+
+DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
+{
+    initializePowerCommScadaMySqlMigrationResources();
+    const auto project = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0001_project.sql"));
+    if (!project)
+        return DbResult<QVector<MigrationDefinition>>::failure(project.error());
+    const auto identityUsers = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0002_01_identity_users.sql"));
+    if (!identityUsers)
+        return DbResult<QVector<MigrationDefinition>>::failure(identityUsers.error());
+    const auto identityCredentials = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0002_02_identity_credentials.sql"));
+    if (!identityCredentials)
+        return DbResult<QVector<MigrationDefinition>>::failure(identityCredentials.error());
+    const auto identityRoles = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0003_01_identity_roles.sql"));
+    if (!identityRoles)
+        return DbResult<QVector<MigrationDefinition>>::failure(identityRoles.error());
+    const auto identityRolePermissions = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0003_02_identity_role_permissions.sql"));
+    if (!identityRolePermissions)
+        return DbResult<QVector<MigrationDefinition>>::failure(
+            identityRolePermissions.error());
+    const auto identityScopeBindings = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0003_03_identity_scope_bindings.sql"));
+    if (!identityScopeBindings)
+        return DbResult<QVector<MigrationDefinition>>::failure(
+            identityScopeBindings.error());
+    const auto identitySessions = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0004_identity_sessions.sql"));
+    if (!identitySessions)
+        return DbResult<QVector<MigrationDefinition>>::failure(identitySessions.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
         1,
         QStringLiteral("0001-project-metadata"),
         MigrationPhase::Expand,
-        {statement},
+        {project.value()},
         QStringLiteral("保留已创建的 projects 表，核对结构后重试；若确认从未写入业务数据，可人工删除空表"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        2,
+        QStringLiteral("0002-identity-user-credentials"),
+        MigrationPhase::Expand,
+        {identityUsers.value(), identityCredentials.value()},
+        QStringLiteral("保留已创建的身份表；核对两个表、外键和迁移运行审计后再重试，禁止只删除其中一个已承载数据的表"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        3,
+        QStringLiteral("0003-identity-authorization"),
+        MigrationPhase::Expand,
+        {identityRoles.value(), identityRolePermissions.value(),
+         identityScopeBindings.value()},
+        QStringLiteral("保留已创建的角色、权限和绑定表；按失败步骤核对外键与数据后重试，禁止删除已有授权记录来伪造成功"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        4,
+        QStringLiteral("0004-identity-sessions"),
+        MigrationPhase::Expand,
+        {identitySessions.value()},
+        QStringLiteral("保留已创建的会话表并核对迁移记录；会话不可从工程包恢复，结构失败时不得改存原始令牌"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

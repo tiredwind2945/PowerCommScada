@@ -1,0 +1,19 @@
+#pragma once
+
+#include "powercommscada/identity/AuthenticationService.h"
+#include "powercommscada/identity/SessionService.h"
+
+namespace powercommscada::identity {
+
+/// 身份工作线程中的统一同步后端。实现负责让所持 Repository 的完整生命周期
+/// 都留在同一线程中。
+class IIdentityBackend
+{
+public:
+    virtual ~IIdentityBackend() = default;
+    virtual AuthenticationResult authenticate(AuthenticationRequest request) = 0;
+    virtual CurrentSessionResult currentSession(CurrentSessionRequest request) = 0;
+    virtual LogoutResult logout(LogoutRequest request) = 0;
+};
+
+}  // namespace powercommscada::identity

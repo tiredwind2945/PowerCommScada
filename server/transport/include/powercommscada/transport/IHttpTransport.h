@@ -2,6 +2,7 @@
 
 #include "powercommscada/transport/HttpTypes.h"
 
+#include <QFuture>
 #include <QString>
 #include <functional>
 
@@ -23,6 +24,9 @@ public:
     /// 处理器必须自行完成鉴权与数据范围过滤（REQ-AUTH-07）：传输层不做授权判断，
     /// 前端隐藏菜单也不构成授权。
     using Handler = std::function<HttpResponse(const HttpRequest &)>;
+    /// 异步处理器必须返回最终会完成的 future；不得在入口线程等待数据库或密码任务。
+    using AsyncHandler =
+        std::function<QFuture<HttpResponse>(const HttpRequest &)>;
 
     virtual ~IHttpTransport() = default;
 
@@ -37,6 +41,8 @@ public:
 
     /// 注册路由。method 使用大写方法名（GET / POST / PUT / PATCH / DELETE）。
     virtual void addRoute(const QString &method, const QString &path, Handler handler) = 0;
+    virtual void addAsyncRoute(const QString &method, const QString &path,
+                               AsyncHandler handler) = 0;
 };
 
 }  // namespace powercommscada::transport

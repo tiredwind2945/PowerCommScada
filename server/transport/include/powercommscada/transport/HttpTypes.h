@@ -3,7 +3,9 @@
 #include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
+#include <QPair>
 #include <QString>
+#include <QVector>
 
 namespace powercommscada::transport {
 
@@ -22,6 +24,8 @@ struct HttpRequest
     QByteArray body;
     /// 由传输层生成的请求标识，用于把用户可见错误与日志、审计关联。
     QString requestId;
+    /// 实际 TCP 对端 IP 的规范字符串；转发头仍保留在 headers，不能替代该值。
+    QString peerAddress;
 };
 
 /// 传输无关的响应。默认按 JSON 返回，与 contracts/http/v1 的契约一致。
@@ -30,6 +34,8 @@ struct HttpResponse
     int status = 200;
     QByteArray contentType = QByteArrayLiteral("application/json; charset=utf-8");
     QByteArray body;
+    /// 允许同名响应头（例如多个 Set-Cookie）；名称和值必须是合法 HTTP 字节。
+    QVector<QPair<QByteArray, QByteArray>> headers;
 
     static HttpResponse json(const QJsonObject &payload, int status = 200);
 };

@@ -34,6 +34,8 @@ public:
     void stop() override;
     quint16 boundPort() const override;
     void addRoute(const QString &method, const QString &path, Handler handler) override;
+    void addAsyncRoute(const QString &method, const QString &path,
+                       AsyncHandler handler) override;
 
 private:
     struct RouteEntry
@@ -41,6 +43,7 @@ private:
         QHttpServerRequest::Method method = QHttpServerRequest::Method::Unknown;
         QString path;
         Handler handler;
+        AsyncHandler asyncHandler;
     };
 
     /// 把大写方法名映射为 Qt 枚举；无法识别时返回 Unknown。
@@ -49,7 +52,9 @@ private:
     static HttpRequest toRequestView(const QHttpServerRequest &request);
 
     /// 统一的方法匹配与错误应答：路径匹配但方法不符返回 405，无匹配路径返回 404。
-    QHttpServerResponse dispatch(const HttpRequest &request);
+    QFuture<QHttpServerResponse> dispatch(const HttpRequest &request);
+
+    static QHttpServerResponse toQtResponse(HttpResponse response);
 
     static QHttpServerResponse makeErrorResponse(int status,
                                                  const QString &code,

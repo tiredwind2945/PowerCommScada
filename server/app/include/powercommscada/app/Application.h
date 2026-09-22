@@ -12,6 +12,13 @@
 namespace powercommscada::transport {
 class IHttpTransport;
 }
+namespace powercommscada::identity {
+class BoundedAuthenticationWorker;
+}
+namespace powercommscada::app {
+class ISecretProvider;
+class AuthenticationHttpApi;
+}
 
 namespace powercommscada::app {
 
@@ -45,6 +52,9 @@ private:
     HealthService m_health;
     ModuleRegistry m_modules;
     std::unique_ptr<transport::IHttpTransport> m_transport;
+    std::shared_ptr<const ISecretProvider> m_secrets;
+    std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
+    std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
     bool m_started = false;
