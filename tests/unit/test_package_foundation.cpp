@@ -2,6 +2,8 @@
 #include "powercommscada/project/PackageImportWorkflow.h"
 #include "powercommscada/project/PackageManifest.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
+#include "powercommscada/project/ProjectRevisionPackageCodec.h"
+#include "powercommscada/project/LogicalPointPackageCodec.h"
 #include "powercommscada/project/ReferenceRewriteMap.h"
 
 #include <QTest>
@@ -25,6 +27,9 @@ using powercommscada::project::ReferenceRewriteMap;
 using powercommscada::project::Project;
 using powercommscada::project::ProjectPackageCodec;
 using powercommscada::project::ProjectPackageImportMode;
+using powercommscada::project::ProjectRevision;
+using powercommscada::project::ProjectRevisionPackageCodec;
+using powercommscada::project::ProjectRevisionStatus;
 using powercommscada::project::ProjectStatus;
 
 namespace {
@@ -79,6 +84,8 @@ private slots:
     void rejectsAmbiguousReferenceMappings();
     void projectPackageBackupRoundTripsExactly();
     void projectPackageImportAndCloneNeverActivate();
+    void projectRevisionPackageRoundTripsAndImportStaysDraft();
+    void logicalPointPackageRoundTripsAndRewritesReferences();
     void manifestRoundTripsAndVerifiesContent();
     void manifestRejectsUnsafePathsQuotasAndRequiredModules();
     void importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates();
@@ -256,6 +263,115 @@ void TestPackageFoundation::projectPackageImportAndCloneNeverActivate()
     QVERIFY(!ProjectPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
                                          missingRevision, &cloned, &error));
     QVERIFY(error.contains(QStringLiteral("修订")));
+}
+
+void TestPackageFoundation::projectRevisionPackageRoundTripsAndImportStaysDraft()
+{
+    const QDateTime now = QDateTime::fromString(
+        QStringLiteral("2026-09-23T10:20:30.123Z"), Qt::ISODateWithMs);
+    ProjectRevision source;
+    source.revisionId = QStringLiteral("revision-source");
+    source.projectId = QStringLiteral("project-source");
+    source.basedOnRevisionId = QStringLiteral("revision-base");
+    source.revisionNumber = 7;
+    source.status = ProjectRevisionStatus::Published;
+    source.changeNote = QStringLiteral("模拟工程第七版");
+    source.rowVersion = 3;
+    source.createdAtUtc = now;
+    source.updatedAtUtc = now.addSecs(60);
+    const QByteArray payload = ProjectRevisionPackageCodec::encode(source);
+
+    ProjectRevision restored;
+    QString error;
+    QVERIFY2(ProjectRevisionPackageCodec::decode(
+                 payload, ProjectPackageImportMode::BackupRestore, {},
+                 &restored, &error), qPrintable(error));
+    QVERIFY(restored == source);
+
+    ProjectRevision imported;
+    QVERIFY2(ProjectRevisionPackageCodec::decode(
+                 payload, ProjectPackageImportMode::ProjectImport, {},
+                 &imported, &error), qPrintable(error));
+    QCOMPARE(imported.status, ProjectRevisionStatus::Draft);
+    QCOMPARE(imported.rowVersion, quint64{1});
+    QCOMPARE(imported.revisionId, source.revisionId);
+
+    ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(QStringLiteral("project"), source.projectId,
+                         QStringLiteral("project-clone")));
+    QVERIFY(rewrites.add(QStringLiteral("projectRevision"), source.revisionId,
+                         QStringLiteral("revision-clone")));
+    QVERIFY(rewrites.add(QStringLiteral("projectRevision"), source.basedOnRevisionId,
+                         QStringLiteral("revision-base-clone")));
+    ProjectRevision cloned;
+    QVERIFY2(ProjectRevisionPackageCodec::decode(
+                 payload, ProjectPackageImportMode::Clone, rewrites,
+                 &cloned, &error), qPrintable(error));
+    QCOMPARE(cloned.projectId, QStringLiteral("project-clone"));
+    QCOMPARE(cloned.revisionId, QStringLiteral("revision-clone"));
+    QCOMPARE(cloned.basedOnRevisionId, QStringLiteral("revision-base-clone"));
+    QCOMPARE(cloned.status, ProjectRevisionStatus::Draft);
+
+    ReferenceRewriteMap incomplete;
+    QVERIFY(incomplete.add(QStringLiteral("project"), source.projectId,
+                           QStringLiteral("project-clone")));
+    QVERIFY(incomplete.add(QStringLiteral("projectRevision"), source.revisionId,
+                           QStringLiteral("revision-clone")));
+    QVERIFY(!ProjectRevisionPackageCodec::decode(
+        payload, ProjectPackageImportMode::Clone, incomplete, &cloned, &error));
+    QVERIFY(error.contains(QStringLiteral("基线")));
+
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
+    QVector<PackageParticipantDescriptor> order;
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &order));
+    QCOMPARE(order.size(), qsizetype{2});
+    QCOMPARE(order.front().participantId, QStringLiteral("project.metadata"));
+    QCOMPARE(order.back().participantId, QStringLiteral("project.revisions"));
+}
+
+void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
+{
+    using namespace powercommscada::project;
+    LogicalPoint source;
+    source.projectId = QStringLiteral("project-a");
+    source.revisionId = QStringLiteral("revision-a");
+    source.pointId = QStringLiteral("point-a");
+    source.type = LogicalPointType::DoublePoint;
+    source.name = QStringLiteral("断路器位置");
+    source.rowVersion = 3;
+    source.createdAtUtc = QDateTime::fromString(QStringLiteral("2026-09-21T12:00:00.000Z"), Qt::ISODateWithMs);
+    source.updatedAtUtc = source.createdAtUtc;
+    const QByteArray payload = LogicalPointPackageCodec::encode(source);
+    LogicalPoint restored;
+    QString error;
+    QVERIFY2(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::BackupRestore,
+                                              {}, &restored, &error), qPrintable(error));
+    QCOMPARE(restored, source);
+    QVERIFY(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::ProjectImport,
+                                             {}, &restored, &error));
+    QCOMPARE(restored.rowVersion, quint64{1});
+    QCOMPARE(restored.type, LogicalPointType::DoublePoint);
+    ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(QStringLiteral("project"), source.projectId, QStringLiteral("project-b")));
+    QVERIFY(rewrites.add(QStringLiteral("projectRevision"), source.revisionId, QStringLiteral("revision-b")));
+    QVERIFY(rewrites.add(QStringLiteral("logicalPoint"), source.pointId, QStringLiteral("point-b")));
+    QVERIFY(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
+                                             rewrites, &restored, &error));
+    QCOMPARE(restored.projectId, QStringLiteral("project-b"));
+    QCOMPARE(restored.revisionId, QStringLiteral("revision-b"));
+    QCOMPARE(restored.pointId, QStringLiteral("point-b"));
+    ReferenceRewriteMap missing;
+    QVERIFY(!LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
+                                              missing, &restored, &error));
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
+    QVERIFY(registry.add(LogicalPointPackageCodec::descriptor()));
+    QVector<PackageParticipantDescriptor> ordered;
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
+    QCOMPARE(ordered.back().participantId, QStringLiteral("project.logicalPoints"));
 }
 
 void TestPackageFoundation::manifestRoundTripsAndVerifiesContent()

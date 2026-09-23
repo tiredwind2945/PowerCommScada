@@ -4,6 +4,8 @@
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
+#include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
@@ -37,6 +39,8 @@ using powercommscada::persistence::mysql::MySqlMigrationRunner;
 using powercommscada::persistence::mysql::MySqlProbeConfig;
 using powercommscada::persistence::mysql::MySqlIdentityRepository;
 using powercommscada::persistence::mysql::MySqlProjectRepository;
+using powercommscada::persistence::mysql::MySqlProjectRevisionRepository;
+using powercommscada::persistence::mysql::MySqlLogicalPointRepository;
 using powercommscada::persistence::mysql::MySqlSessionRepository;
 using powercommscada::persistence::mysql::loadMySqlMigrations;
 using powercommscada::project::Project;
@@ -209,8 +213,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 4) {
-            qCritical() << "MySQL schema 未到达身份会话逻辑版本 4";
+        if (migration.value().versionAfter != 6) {
+            qCritical() << "MySQL schema 未到达逻辑点逻辑版本 6";
             return 1;
         }
 
@@ -261,6 +265,150 @@ int main(int argc, char *argv[])
         const auto missing = repository->findById(QStringLiteral("missing-project"));
         if (!missing || missing.value().has_value()) {
             qCritical() << "MySQL Project Repository 未正确返回不存在记录";
+            return 1;
+        }
+
+        auto revisionRepositoryResult = MySqlProjectRevisionRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!revisionRepositoryResult) {
+            qCritical() << "MySQL 工程修订仓储连接失败"
+                        << revisionRepositoryResult.error().diagnosticCode;
+            return 1;
+        }
+        auto revisions = revisionRepositoryResult.takeValue();
+        powercommscada::project::ProjectRevision firstDraft;
+        firstDraft.revisionId = QStringLiteral("revision-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        firstDraft.projectId = projectId;
+        firstDraft.changeNote = QStringLiteral("首次草稿");
+        const auto firstRevision = revisions->createDraft(firstDraft, 2);
+        const auto projectAfterDraft = repository->findById(projectId);
+        if (!firstRevision || firstRevision.value().revisionNumber != 1
+            || firstRevision.value().status
+                   != powercommscada::project::ProjectRevisionStatus::Draft
+            || !projectAfterDraft || !projectAfterDraft.value()
+            || projectAfterDraft.value()->rowVersion != 3
+            || !projectAfterDraft.value()->activeRevisionId.isEmpty()) {
+            qCritical() << "MySQL 草稿创建错误或修改了活动修订";
+            return 1;
+        }
+        const auto staleDraft = revisions->createDraft(firstDraft, 2);
+        if (staleDraft || staleDraft.error().code
+                              != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 草稿创建未拒绝过期工程版本";
+            return 1;
+        }
+        const auto updatedNote = revisions->updateDraftNote(
+            firstDraft.revisionId, 1, QStringLiteral("修订说明已更新"));
+        const auto staleNote = revisions->updateDraftNote(
+            firstDraft.revisionId, 1, QStringLiteral("过期说明"));
+        if (!updatedNote || updatedNote.value().rowVersion != 2
+            || staleNote || staleNote.error().code
+                                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 草稿说明乐观版本校验失败";
+            return 1;
+        }
+        powercommscada::project::ProjectRevision secondDraft;
+        secondDraft.revisionId = QStringLiteral("revision-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        secondDraft.projectId = projectId;
+        secondDraft.basedOnRevisionId = firstDraft.revisionId;
+        secondDraft.changeNote = QStringLiteral("第二版草稿");
+        const auto secondRevision = revisions->createDraft(secondDraft, 3);
+        const auto latestRevision = revisions->latestForProject(projectId);
+        const auto projectAfterSecondDraft = repository->findById(projectId);
+        if (!secondRevision || secondRevision.value().revisionNumber != 2
+            || !latestRevision || !latestRevision.value()
+            || latestRevision.value()->revisionId != secondDraft.revisionId
+            || !projectAfterSecondDraft || !projectAfterSecondDraft.value()
+            || projectAfterSecondDraft.value()->rowVersion != 4
+            || !projectAfterSecondDraft.value()->activeRevisionId.isEmpty()) {
+            qCritical() << "MySQL 修订序号/基线/活动版本边界失败";
+            return 1;
+        }
+        Project otherProject;
+        otherProject.projectId = QStringLiteral("other-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        otherProject.name = QStringLiteral("其他工程");
+        if (!repository->create(otherProject)) {
+            qCritical() << "无法创建跨工程基线测试项目";
+            return 1;
+        }
+        powercommscada::project::ProjectRevision crossProject = secondDraft;
+        crossProject.revisionId = QStringLiteral("revision-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        crossProject.projectId = otherProject.projectId;
+        const auto rejectedBase = revisions->createDraft(crossProject, 1);
+        if (rejectedBase || rejectedBase.error().code
+                                != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 允许跨工程引用基线修订";
+            return 1;
+        }
+
+        auto pointRepositoryResult = MySqlLogicalPointRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!pointRepositoryResult) {
+            qCritical() << "MySQL 逻辑点仓储连接失败"
+                        << pointRepositoryResult.error().diagnosticCode;
+            return 1;
+        }
+        auto points = pointRepositoryResult.takeValue();
+        powercommscada::project::LogicalPoint point;
+        point.projectId = projectId;
+        point.revisionId = firstDraft.revisionId;
+        point.pointId = QStringLiteral("point-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        point.type = powercommscada::project::LogicalPointType::DoublePoint;
+        point.name = QStringLiteral("断路器位置");
+        const auto createdPoint = points->createInDraft(point, 2);
+        const auto revisionAfterPoint = revisions->findById(firstDraft.revisionId);
+        if (!createdPoint || createdPoint.value().rowVersion != 1
+            || createdPoint.value().type != powercommscada::project::LogicalPointType::DoublePoint
+            || !revisionAfterPoint || !revisionAfterPoint.value()
+            || revisionAfterPoint.value()->rowVersion != 3) {
+            qCritical() << "MySQL 草稿逻辑点创建/修订版本递增失败"
+                        << (createdPoint ? QStringLiteral("created")
+                                         : createdPoint.error().diagnosticCode)
+                        << (revisionAfterPoint && revisionAfterPoint.value()
+                                ? revisionAfterPoint.value()->rowVersion : 0);
+            return 1;
+        }
+        const auto stalePointCreate = points->createInDraft(point, 2);
+        if (stalePointCreate || stalePointCreate.error().code
+                                    != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 逻辑点创建未拒绝过期修订版本";
+            return 1;
+        }
+        point.name = QStringLiteral("重命名的断路器位置");
+        const auto updatedPoint = points->updateInDraft(point, 3, 1);
+        const auto stalePointUpdate = points->updateInDraft(point, 3, 1);
+        if (!updatedPoint || updatedPoint.value().rowVersion != 2
+            || updatedPoint.value().name != point.name || stalePointUpdate
+            || stalePointUpdate.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 逻辑点修改/并发冲突失败";
+            return 1;
+        }
+        auto wrongProjectPoint = point;
+        wrongProjectPoint.projectId = otherProject.projectId;
+        wrongProjectPoint.pointId += QStringLiteral("-other");
+        const auto wrongProject = points->createInDraft(wrongProjectPoint, 4);
+        if (wrongProject || wrongProject.error().code
+                                != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 逻辑点允许跨工程修订引用";
+            return 1;
+        }
+        const auto sameLogicalIdNewRevision = points->createInDraft(
+            [&point, &secondDraft] {
+                auto copy = point;
+                copy.revisionId = secondDraft.revisionId;
+                return copy;
+            }(), 1);
+        const auto projectAfterPointEdits = repository->findById(projectId);
+        if (!sameLogicalIdNewRevision || !projectAfterPointEdits
+            || !projectAfterPointEdits.value()
+            || !projectAfterPointEdits.value()->activeRevisionId.isEmpty()) {
+            qCritical() << "逻辑点跨修订稳定身份或活动版本隔离失败";
             return 1;
         }
 
@@ -562,7 +710,8 @@ int main(int argc, char *argv[])
         loginRole.roleId =
             QStringLiteral("role-login-%1").arg(authenticationSuffix);
         loginRole.name = QStringLiteral("认证集成测试运行角色");
-        loginRole.permissions = {QStringLiteral("workspace.ops.enter")};
+        loginRole.permissions = {QStringLiteral("workspace.ops.enter"),
+                                 QStringLiteral("identity.password.change_self")};
         if (!authorizationRepository->createRole(loginRole)) {
             qCritical() << "认证编排测试角色创建失败";
             return 1;
@@ -901,6 +1050,159 @@ int main(int argc, char *argv[])
             {{QByteArrayLiteral("Cookie"), cookieHeader}});
         if (!httpAfterLogout.completed || httpAfterLogout.status != 401) {
             qCritical() << "MySQL 认证 HTTP 退出后会话仍然有效";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        const HttpResult changeLogin = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), loginUrl, loginBody,
+            browserHeaders);
+        const QByteArray changeCookie = cookieFromResponse(
+            changeLogin,
+            powercommscada::app::AuthenticationHttpApi::sessionCookieName());
+        const QByteArray changeCsrf = QJsonDocument::fromJson(changeLogin.body)
+                                          .object()
+                                          .value(QStringLiteral("csrfToken"))
+                                          .toString().toLatin1();
+        if (changeLogin.status != 200 || changeCookie.isEmpty()
+            || changeCsrf.isEmpty()) {
+            qCritical() << "改密前重新登录失败";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const HttpResult parallelLogin = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), loginUrl, loginBody,
+            browserHeaders);
+        const QByteArray parallelCookie = cookieFromResponse(
+            parallelLogin,
+            powercommscada::app::AuthenticationHttpApi::sessionCookieName());
+        if (parallelLogin.status != 200 || parallelCookie.isEmpty()) {
+            qCritical() << "无法创建改密前第二会话";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const QUrl changeUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/auth/password")
+                                 .arg(httpApplication.listeningPort()));
+        const QByteArray changeBody = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("currentPassword"),
+             QStringLiteral("Integration-only-password!")},
+            {QStringLiteral("newPassword"),
+             QStringLiteral("Integration-new-password!")},
+        }).toJson(QJsonDocument::Compact);
+        const QList<QPair<QByteArray, QByteArray>> changeHeaders{
+            {QByteArrayLiteral("Origin"),
+             QByteArrayLiteral("https://scada.example.com")},
+            {QByteArrayLiteral("Content-Type"),
+             QByteArrayLiteral("application/json")},
+            {QByteArrayLiteral("Cookie"), changeCookie},
+            {QByteArrayLiteral("X-CSRF-Token"), changeCsrf},
+        };
+        auto missingCsrfHeaders = changeHeaders;
+        missingCsrfHeaders.removeLast();
+        const HttpResult noCsrf = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), changeUrl, changeBody,
+            missingCsrfHeaders);
+        const QByteArray wrongBody = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("currentPassword"), QStringLiteral("wrong-password")},
+            {QStringLiteral("newPassword"),
+             QStringLiteral("Integration-new-password!")},
+        }).toJson(QJsonDocument::Compact);
+        const HttpResult wrongCurrent = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), changeUrl, wrongBody,
+            changeHeaders);
+        const HttpResult changed = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), changeUrl, changeBody,
+            changeHeaders);
+        const HttpResult oldSession = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), meUrl, {},
+            {{QByteArrayLiteral("Cookie"), changeCookie}});
+        const HttpResult parallelOldSession = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), meUrl, {},
+            {{QByteArrayLiteral("Cookie"), parallelCookie}});
+        if (noCsrf.status != 403 || wrongCurrent.status != 403
+            || changed.status != 200 || oldSession.status != 401
+            || parallelOldSession.status != 401) {
+            qCritical() << "改密 HTTP/CSRF/旧会话失效语义失败"
+                        << noCsrf.status << wrongCurrent.status
+                        << changed.status << oldSession.status
+                        << parallelOldSession.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const HttpResult oldPasswordLogin = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), loginUrl, loginBody,
+            browserHeaders);
+        const QByteArray newLoginBody = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("username"), authenticationIdentity.user.username},
+            {QStringLiteral("password"),
+             QStringLiteral("Integration-new-password!")},
+        }).toJson(QJsonDocument::Compact);
+        const HttpResult newPasswordLogin = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), loginUrl, newLoginBody,
+            browserHeaders);
+        if (oldPasswordLogin.status != 401 || newPasswordLogin.status != 200) {
+            qCritical() << "改密后新旧密码登录语义失败"
+                        << oldPasswordLogin.status << newPasswordLogin.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        LoginIdentityRecord unprivilegedIdentity;
+        unprivilegedIdentity.user.userId =
+            QStringLiteral("no-change-it-%1").arg(authenticationSuffix);
+        unprivilegedIdentity.user.username =
+            QStringLiteral("只读用户-%1").arg(authenticationSuffix);
+        unprivilegedIdentity.user.normalizedUsername =
+            normalizeUsername(unprivilegedIdentity.user.username);
+        unprivilegedIdentity.user.displayName = QStringLiteral("改密越权测试用户");
+        unprivilegedIdentity.password = *loginPassword.record;
+        SubjectRoleScopeBinding unprivilegedBinding = loginBinding;
+        unprivilegedBinding.bindingId =
+            QStringLiteral("no-change-binding-%1").arg(authenticationSuffix);
+        unprivilegedBinding.subjectId = unprivilegedIdentity.user.userId;
+        unprivilegedBinding.roleId = viewerRole.roleId;
+        if (!identityRepository->create(unprivilegedIdentity)
+            || !authorizationRepository->createBinding(unprivilegedBinding)) {
+            qCritical() << "无法创建改密越权测试主体";
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const QByteArray unprivilegedLoginBody = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("username"), unprivilegedIdentity.user.username},
+            {QStringLiteral("password"),
+             QStringLiteral("Integration-only-password!")},
+        }).toJson(QJsonDocument::Compact);
+        const HttpResult unprivilegedLogin = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), loginUrl,
+            unprivilegedLoginBody, browserHeaders);
+        const QByteArray unprivilegedCookie = cookieFromResponse(
+            unprivilegedLogin,
+            powercommscada::app::AuthenticationHttpApi::sessionCookieName());
+        const QByteArray unprivilegedCsrf = QJsonDocument::fromJson(
+            unprivilegedLogin.body).object()
+                                        .value(QStringLiteral("csrfToken"))
+                                        .toString().toLatin1();
+        auto unprivilegedHeaders = changeHeaders;
+        unprivilegedHeaders[2].second = unprivilegedCookie;
+        unprivilegedHeaders[3].second = unprivilegedCsrf;
+        const HttpResult deniedChange = sendHttp(
+            &httpClient, QByteArrayLiteral("POST"), changeUrl, changeBody,
+            unprivilegedHeaders);
+        if (unprivilegedLogin.status != 200 || unprivilegedCookie.isEmpty()
+            || deniedChange.status != 403) {
+            qCritical() << "未授权账号能够调用改密接口"
+                        << unprivilegedLogin.status << deniedChange.status;
             httpApplication.stop();
             qunsetenv(compositionPepperVariable.constData());
             return 1;

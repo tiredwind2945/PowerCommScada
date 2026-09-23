@@ -69,6 +69,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0004_identity_sessions.sql"));
     if (!identitySessions)
         return DbResult<QVector<MigrationDefinition>>::failure(identitySessions.error());
+    const auto projectRevisions = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0005_project_revisions.sql"));
+    if (!projectRevisions)
+        return DbResult<QVector<MigrationDefinition>>::failure(projectRevisions.error());
+    const auto logicalPoints = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0006_logical_points.sql"));
+    if (!logicalPoints)
+        return DbResult<QVector<MigrationDefinition>>::failure(logicalPoints.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -102,6 +110,22 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {identitySessions.value()},
         QStringLiteral("保留已创建的会话表并核对迁移记录；会话不可从工程包恢复，结构失败时不得改存原始令牌"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        5,
+        QStringLiteral("0005-project-revisions"),
+        MigrationPhase::Expand,
+        {projectRevisions.value()},
+        QStringLiteral("保留工程修订表并核对工程外键、版本唯一约束和迁移审计后重试；不得删除已有草稿"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        6,
+        QStringLiteral("0006-logical-points"),
+        MigrationPhase::Expand,
+        {logicalPoints.value()},
+        QStringLiteral("保留逻辑点表并核对修订外键和迁移审计后重试；不得删除已有草稿点位"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

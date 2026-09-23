@@ -1,0 +1,41 @@
+#pragma once
+
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include "powercommscada/project/IProjectRevisionRepository.h"
+
+#include <memory>
+
+namespace powercommscada::persistence::mysql {
+
+class MySqlProjectRevisionRepository final
+    : public project::IProjectRevisionRepository
+{
+public:
+    ~MySqlProjectRevisionRepository() override;
+    MySqlProjectRevisionRepository(const MySqlProjectRevisionRepository &) = delete;
+    MySqlProjectRevisionRepository &operator=(
+        const MySqlProjectRevisionRepository &) = delete;
+
+    static DbResult<std::unique_ptr<MySqlProjectRevisionRepository>> connect(
+        const MySqlProbeConfig &config, QStringView password);
+
+    DbResult<project::ProjectRevision> createDraft(
+        const project::ProjectRevision &candidate,
+        quint64 expectedProjectRowVersion) override;
+    DbResult<std::optional<project::ProjectRevision>> findById(
+        QStringView revisionId) override;
+    DbResult<std::optional<project::ProjectRevision>> latestForProject(
+        QStringView projectId) override;
+    DbResult<project::ProjectRevision> updateDraftNote(
+        QStringView revisionId, quint64 expectedRowVersion,
+        QStringView changeNote) override;
+
+private:
+    class Impl;
+    explicit MySqlProjectRevisionRepository(std::unique_ptr<Impl> impl);
+    DbResult<std::optional<project::ProjectRevision>> findOne(
+        QStringView column, QStringView value, bool latest);
+    std::unique_ptr<Impl> m_impl;
+};
+
+}  // namespace powercommscada::persistence::mysql

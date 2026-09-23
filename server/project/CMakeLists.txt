@@ -2,12 +2,18 @@ powercommscada_add_module(powercommscada_project project)
 
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IProjectRepository.h
+    include/powercommscada/project/IProjectRevisionRepository.h
+    include/powercommscada/project/ILogicalPointRepository.h
+    include/powercommscada/project/LogicalPoint.h
+    include/powercommscada/project/LogicalPointPackageCodec.h
     include/powercommscada/project/AuthorizationPackageCodec.h
     include/powercommscada/project/IdentityPackageCodec.h
     include/powercommscada/project/PackageImportWorkflow.h
     include/powercommscada/project/PackageManifest.h
     include/powercommscada/project/PackageParticipantRegistry.h
     include/powercommscada/project/Project.h
+    include/powercommscada/project/ProjectRevision.h
+    include/powercommscada/project/ProjectRevisionPackageCodec.h
     include/powercommscada/project/ProjectPackageCodec.h
     include/powercommscada/project/ReferenceRewriteMap.h
     src/PackageParticipantRegistry.cpp
@@ -16,6 +22,10 @@ target_sources(powercommscada_project PRIVATE
     src/PackageImportWorkflow.cpp
     src/PackageManifest.cpp
     src/Project.cpp
+    src/ProjectRevision.cpp
+    src/LogicalPoint.cpp
+    src/LogicalPointPackageCodec.cpp
+    src/ProjectRevisionPackageCodec.cpp
     src/ProjectPackageCodec.cpp
     src/ReferenceRewriteMap.cpp
 )

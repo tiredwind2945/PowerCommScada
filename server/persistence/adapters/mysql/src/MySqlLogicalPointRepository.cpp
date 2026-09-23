@@ -1,0 +1,313 @@
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+
+#include "powercommscada/persistence/ThreadBoundResource.h"
+
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTimeZone>
+#include <QUuid>
+
+namespace powercommscada::persistence::mysql {
+namespace {
+
+DbError error(DbErrorCode code, QString message, QString diagnostic)
+{
+    return {code, std::move(message), std::move(diagnostic), false};
+}
+
+DbError sqlError(QString message, const QSqlError &source, QString fallback)
+{
+    bool numeric = false;
+    const int code = source.nativeErrorCode().toInt(&numeric);
+    if (numeric && code == 1062)
+        return error(DbErrorCode::Conflict, std::move(message), QStringLiteral("QMYSQL:1062"));
+    if (numeric && (code == 1205 || code == 1213))
+        return {DbErrorCode::Timeout, std::move(message),
+                QStringLiteral("QMYSQL:%1").arg(code), true};
+    if (source.type() == QSqlError::ConnectionError)
+        return {DbErrorCode::Unavailable, std::move(message),
+                source.nativeErrorCode().isEmpty()
+                    ? std::move(fallback)
+                    : QStringLiteral("QMYSQL:%1").arg(source.nativeErrorCode()), true};
+    return error(DbErrorCode::Internal, std::move(message),
+                 source.nativeErrorCode().isEmpty()
+                     ? std::move(fallback)
+                     : QStringLiteral("QMYSQL:%1").arg(source.nativeErrorCode()));
+}
+
+QDateTime utcDateTime(const QVariant &value)
+{
+    QDateTime result = value.toDateTime();
+    result.setTimeZone(QTimeZone::UTC);
+    return result;
+}
+
+}  // namespace
+
+class MySqlLogicalPointRepository::Impl
+{
+public:
+    explicit Impl(QString name) : connectionName(std::move(name)) {}
+    ~Impl()
+    {
+        database.close();
+        database = QSqlDatabase();
+        QSqlDatabase::removeDatabase(connectionName);
+    }
+    ThreadBoundResource owner;
+    QString connectionName;
+    QSqlDatabase database;
+};
+
+MySqlLogicalPointRepository::MySqlLogicalPointRepository(std::unique_ptr<Impl> impl)
+    : m_impl(std::move(impl)) {}
+MySqlLogicalPointRepository::~MySqlLogicalPointRepository() = default;
+
+DbResult<std::unique_ptr<MySqlLogicalPointRepository>>
+MySqlLogicalPointRepository::connect(const MySqlProbeConfig &config,
+                                     QStringView password)
+{
+    if (!MySqlConnectionProbe::isDriverAvailable())
+        return DbResult<std::unique_ptr<MySqlLogicalPointRepository>>::failure(error(
+            DbErrorCode::Unavailable, QStringLiteral("Qt QMYSQL 驱动不可用"),
+            QStringLiteral("QMYSQL_DRIVER_MISSING")));
+    if (config.host.trimmed().isEmpty() || config.port == 0
+        || config.databaseName.trimmed().isEmpty()
+        || config.username.trimmed().isEmpty())
+        return DbResult<std::unique_ptr<MySqlLogicalPointRepository>>::failure(error(
+            DbErrorCode::InvalidData, QStringLiteral("MySQL 逻辑点连接参数不完整"),
+            QStringLiteral("MYSQL_POINT_CONFIG_INCOMPLETE")));
+    const QString name = QStringLiteral("powercommscada-point-%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    auto impl = std::make_unique<Impl>(name);
+    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database.setHostName(config.host);
+    impl->database.setPort(config.port);
+    impl->database.setDatabaseName(config.databaseName);
+    impl->database.setConnectOptions(config.connectOptions);
+    if (!impl->database.open(config.username, password.toString()))
+        return DbResult<std::unique_ptr<MySqlLogicalPointRepository>>::failure(sqlError(
+            QStringLiteral("无法连接 MySQL 逻辑点仓储"), impl->database.lastError(),
+            QStringLiteral("MYSQL_POINT_CONNECT_FAILED")));
+    QSqlQuery timezone(impl->database);
+    if (!timezone.exec(QStringLiteral("SET time_zone = '+00:00'")))
+        return DbResult<std::unique_ptr<MySqlLogicalPointRepository>>::failure(sqlError(
+            QStringLiteral("无法设置 MySQL 逻辑点仓储 UTC 时区"), timezone.lastError(),
+            QStringLiteral("MYSQL_POINT_TIMEZONE_FAILED")));
+    return DbResult<std::unique_ptr<MySqlLogicalPointRepository>>::success(
+        std::unique_ptr<MySqlLogicalPointRepository>(
+            new MySqlLogicalPointRepository(std::move(impl))));
+}
+
+DbResult<void> MySqlLogicalPointRepository::lockDraft(
+    const project::LogicalPoint &point, quint64 expectedRevisionRowVersion)
+{
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT project_id, revision_status, row_version FROM project_revisions "
+        "WHERE revision_id=? FOR UPDATE"));
+    query.addBindValue(point.revisionId);
+    if (!query.exec())
+        return DbResult<void>::failure(sqlError(QStringLiteral("无法锁定草稿修订"),
+                                                query.lastError(),
+                                                QStringLiteral("MYSQL_POINT_REVISION_LOCK_FAILED")));
+    if (!query.next())
+        return DbResult<void>::failure(error(DbErrorCode::NotFound,
+            QStringLiteral("工程修订不存在"), QStringLiteral("PROJECT_REVISION_NOT_FOUND")));
+    if (query.value(0).toString() != point.projectId)
+        return DbResult<void>::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("逻辑点工程与修订不一致"), QStringLiteral("POINT_PROJECT_MISMATCH")));
+    if (query.value(1).toString() != QStringLiteral("draft"))
+        return DbResult<void>::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("已发布修订不可编辑"), QStringLiteral("REVISION_NOT_DRAFT")));
+    if (query.value(2).toULongLong() != expectedRevisionRowVersion)
+        return DbResult<void>::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("草稿修订版本已变化"), QStringLiteral("REVISION_ROW_VERSION_CONFLICT")));
+    return DbResult<void>::success();
+}
+
+DbResult<void> MySqlLogicalPointRepository::bumpRevision(
+    QStringView revisionId, quint64 expectedRevisionRowVersion)
+{
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "UPDATE project_revisions SET row_version=row_version+1, "
+        "updated_at=UTC_TIMESTAMP(6) WHERE revision_id=? AND row_version=? "
+        "AND revision_status='draft'"));
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(QVariant::fromValue(expectedRevisionRowVersion));
+    if (!query.exec())
+        return DbResult<void>::failure(sqlError(QStringLiteral("无法更新草稿修订版本"),
+                                                query.lastError(),
+                                                QStringLiteral("MYSQL_POINT_REVISION_BUMP_FAILED")));
+    if (query.numRowsAffected() != 1)
+        return DbResult<void>::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("草稿修订版本已变化"), QStringLiteral("REVISION_ROW_VERSION_CONFLICT")));
+    return DbResult<void>::success();
+}
+
+DbResult<project::LogicalPoint> MySqlLogicalPointRepository::finishWrite(
+    QStringView revisionId, QStringView pointId)
+{
+    if (!m_impl->database.commit()) {
+        const QSqlError source = m_impl->database.lastError();
+        const bool unknown = source.type() == QSqlError::ConnectionError;
+        if (!unknown) m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(error(
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("逻辑点提交结果未知，请按修订和点位 ID 查证")
+                    : QStringLiteral("无法提交逻辑点事务"),
+            QStringLiteral("MYSQL_POINT_COMMIT_FAILED")));
+    }
+    const auto stored = find(revisionId, pointId);
+    if (!stored) return DbResult<project::LogicalPoint>::failure(stored.error());
+    if (!stored.value()) return DbResult<project::LogicalPoint>::failure(error(
+        DbErrorCode::CommitResultUnknown, QStringLiteral("提交后无法确认逻辑点结果"),
+        QStringLiteral("MYSQL_POINT_RESULT_UNKNOWN")));
+    return DbResult<project::LogicalPoint>::success(*stored.value());
+}
+
+DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
+    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion)
+{
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return DbResult<project::LogicalPoint>::failure(thread.error());
+    project::LogicalPoint point = candidate;
+    point.name = point.name.trimmed();
+    point.unit = point.unit.trimmed();
+    if (point.unit.isNull()) point.unit = QStringLiteral("");
+    point.rowVersion = 1;
+    point.createdAtUtc = {};
+    point.updatedAtUtc = {};
+    QString validation;
+    if (!expectedRevisionRowVersion || !project::validateLogicalPoint(point, &validation))
+        return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("逻辑点参数无效：%1").arg(validation),
+            QStringLiteral("POINT_CREATE_INVALID")));
+    if (!m_impl->database.transaction())
+        return DbResult<project::LogicalPoint>::failure(sqlError(
+            QStringLiteral("无法开始逻辑点事务"), m_impl->database.lastError(),
+            QStringLiteral("MYSQL_POINT_BEGIN_FAILED")));
+    const auto locked = lockDraft(point, expectedRevisionRowVersion);
+    if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
+        "unit, row_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, "
+        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+    query.addBindValue(point.revisionId);
+    query.addBindValue(point.pointId);
+    query.addBindValue(project::logicalPointTypeName(point.type));
+    query.addBindValue(point.name);
+    query.addBindValue(point.unit);
+    if (!query.exec()) {
+        const DbError failure = sqlError(QStringLiteral("无法创建逻辑点"), query.lastError(),
+                                         QStringLiteral("MYSQL_POINT_INSERT_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(failure);
+    }
+    query.finish();
+    const auto bumped = bumpRevision(point.revisionId, expectedRevisionRowVersion);
+    if (!bumped) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(bumped.error()); }
+    return finishWrite(point.revisionId, point.pointId);
+}
+
+DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find(
+    QStringView revisionId, QStringView pointId)
+{
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return DbResult<std::optional<project::LogicalPoint>>::failure(thread.error());
+    if (revisionId.isEmpty() || revisionId.size() > 64 || pointId.isEmpty() || pointId.size() > 64)
+        return DbResult<std::optional<project::LogicalPoint>>::failure(error(
+            DbErrorCode::InvalidData, QStringLiteral("逻辑点查询参数无效"),
+            QStringLiteral("POINT_QUERY_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
+        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at "
+        "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
+        "WHERE p.revision_id=? AND p.point_id=?"));
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(pointId.toString());
+    if (!query.exec()) return DbResult<std::optional<project::LogicalPoint>>::failure(sqlError(
+        QStringLiteral("无法读取逻辑点"), query.lastError(), QStringLiteral("MYSQL_POINT_READ_FAILED")));
+    if (!query.next()) return DbResult<std::optional<project::LogicalPoint>>::success(std::nullopt);
+    project::LogicalPoint point;
+    point.projectId = query.value(0).toString();
+    point.revisionId = query.value(1).toString();
+    point.pointId = query.value(2).toString();
+    if (!project::parseLogicalPointType(query.value(3).toString(), &point.type))
+        return DbResult<std::optional<project::LogicalPoint>>::failure(error(
+            DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点类型未知"),
+            QStringLiteral("MYSQL_POINT_TYPE_UNKNOWN")));
+    point.name = query.value(4).toString();
+    point.unit = query.value(5).toString();
+    point.rowVersion = query.value(6).toULongLong();
+    point.createdAtUtc = utcDateTime(query.value(7));
+    point.updatedAtUtc = utcDateTime(query.value(8));
+    QString validation;
+    if (!project::validateLogicalPoint(point, &validation))
+        return DbResult<std::optional<project::LogicalPoint>>::failure(error(
+            DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点记录无效：%1").arg(validation),
+            QStringLiteral("MYSQL_POINT_RECORD_INVALID")));
+    return DbResult<std::optional<project::LogicalPoint>>::success(point);
+}
+
+DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
+    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion,
+    quint64 expectedPointRowVersion)
+{
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return DbResult<project::LogicalPoint>::failure(thread.error());
+    project::LogicalPoint point = candidate;
+    point.name = point.name.trimmed();
+    point.unit = point.unit.trimmed();
+    if (point.unit.isNull()) point.unit = QStringLiteral("");
+    QString validation;
+    if (!expectedRevisionRowVersion || !expectedPointRowVersion
+        || !project::validateLogicalPoint(point, &validation))
+        return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("逻辑点修改参数无效：%1").arg(validation),
+            QStringLiteral("POINT_UPDATE_INVALID")));
+    if (!m_impl->database.transaction())
+        return DbResult<project::LogicalPoint>::failure(sqlError(
+            QStringLiteral("无法开始逻辑点修改事务"), m_impl->database.lastError(),
+            QStringLiteral("MYSQL_POINT_UPDATE_BEGIN_FAILED")));
+    const auto locked = lockDraft(point, expectedRevisionRowVersion);
+    if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "UPDATE logical_points SET point_type=?, point_name=?, unit=?, "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE revision_id=? AND point_id=? AND row_version=?"));
+    query.addBindValue(project::logicalPointTypeName(point.type));
+    query.addBindValue(point.name);
+    query.addBindValue(point.unit);
+    query.addBindValue(point.revisionId);
+    query.addBindValue(point.pointId);
+    query.addBindValue(QVariant::fromValue(expectedPointRowVersion));
+    if (!query.exec()) {
+        const DbError failure = sqlError(QStringLiteral("无法修改逻辑点"), query.lastError(),
+                                         QStringLiteral("MYSQL_POINT_UPDATE_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(failure);
+    }
+    if (query.numRowsAffected() != 1) {
+        query.finish();
+        m_impl->database.rollback();
+        const auto existing = find(point.revisionId, point.pointId);
+        if (!existing) return DbResult<project::LogicalPoint>::failure(existing.error());
+        return DbResult<project::LogicalPoint>::failure(error(
+            existing.value() ? DbErrorCode::Conflict : DbErrorCode::NotFound,
+            existing.value() ? QStringLiteral("逻辑点版本已变化") : QStringLiteral("逻辑点不存在"),
+            existing.value() ? QStringLiteral("POINT_ROW_VERSION_CONFLICT")
+                             : QStringLiteral("POINT_NOT_FOUND")));
+    }
+    query.finish();
+    const auto bumped = bumpRevision(point.revisionId, expectedRevisionRowVersion);
+    if (!bumped) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(bumped.error()); }
+    return finishWrite(point.revisionId, point.pointId);
+}
+
+}  // namespace powercommscada::persistence::mysql

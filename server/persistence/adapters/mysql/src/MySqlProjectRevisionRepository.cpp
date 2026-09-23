@@ -1,0 +1,431 @@
+#include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
+
+#include "powercommscada/persistence/ThreadBoundResource.h"
+
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTimeZone>
+#include <QUuid>
+
+#include <limits>
+
+namespace powercommscada::persistence::mysql {
+namespace {
+
+DbError sqlError(QString message, const QSqlError &error, QString fallback)
+{
+    bool numeric = false;
+    const int code = error.nativeErrorCode().toInt(&numeric);
+    DbErrorCode category = DbErrorCode::Internal;
+    bool retryable = false;
+    if (numeric && code == 1062)
+        category = DbErrorCode::Conflict;
+    else if (numeric && (code == 1044 || code == 1045 || code == 1142))
+        category = DbErrorCode::PermissionDenied;
+    else if (numeric && (code == 1205 || code == 1213)) {
+        category = DbErrorCode::Timeout;
+        retryable = true;
+    } else if (error.type() == QSqlError::ConnectionError) {
+        category = DbErrorCode::Unavailable;
+        retryable = true;
+    }
+    return {category, std::move(message),
+            error.nativeErrorCode().isEmpty()
+                ? std::move(fallback)
+                : QStringLiteral("QMYSQL:%1").arg(error.nativeErrorCode()),
+            retryable};
+}
+
+DbError simpleError(DbErrorCode code, QString message, QString diagnostic)
+{
+    return {code, std::move(message), std::move(diagnostic), false};
+}
+
+QDateTime utcDateTime(const QVariant &value)
+{
+    QDateTime result = value.toDateTime();
+    result.setTimeZone(QTimeZone::UTC);
+    return result;
+}
+
+DbResult<project::ProjectRevision> decode(const QSqlQuery &query)
+{
+    project::ProjectRevision revision;
+    revision.revisionId = query.value(0).toString();
+    revision.projectId = query.value(1).toString();
+    revision.basedOnRevisionId = query.value(2).toString();
+    revision.revisionNumber = query.value(3).toULongLong();
+    if (!project::parseProjectRevisionStatus(query.value(4).toString(),
+                                             &revision.status)) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::InvalidData, QStringLiteral("工程修订状态未知"),
+            QStringLiteral("MYSQL_REVISION_STATUS_UNKNOWN")));
+    }
+    revision.changeNote = query.value(5).toString();
+    revision.rowVersion = query.value(6).toULongLong();
+    revision.createdAtUtc = utcDateTime(query.value(7));
+    revision.updatedAtUtc = utcDateTime(query.value(8));
+    QString validation;
+    if (!revision.createdAtUtc.isValid() || !revision.updatedAtUtc.isValid()
+        || !project::validateProjectRevision(revision, &validation)) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::InvalidData,
+            QStringLiteral("数据库工程修订记录无效：%1").arg(validation),
+            QStringLiteral("MYSQL_REVISION_RECORD_INVALID")));
+    }
+    return DbResult<project::ProjectRevision>::success(std::move(revision));
+}
+
+const QString kSelectRevision = QStringLiteral(
+    "SELECT revision_id, project_id, based_on_revision_id, revision_number, "
+    "revision_status, change_note, row_version, created_at, updated_at "
+    "FROM project_revisions ");
+
+}  // namespace
+
+class MySqlProjectRevisionRepository::Impl
+{
+public:
+    explicit Impl(QString name) : connectionName(std::move(name)) {}
+    ~Impl()
+    {
+        database.close();
+        database = QSqlDatabase();
+        QSqlDatabase::removeDatabase(connectionName);
+    }
+    DbResult<void> verifyThread() const
+    {
+        return owner.verifyAccess(QStringLiteral("mysql-project-revision-repository"));
+    }
+
+    ThreadBoundResource owner;
+    QString connectionName;
+    QSqlDatabase database;
+};
+
+MySqlProjectRevisionRepository::MySqlProjectRevisionRepository(
+    std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
+MySqlProjectRevisionRepository::~MySqlProjectRevisionRepository() = default;
+
+DbResult<std::unique_ptr<MySqlProjectRevisionRepository>>
+MySqlProjectRevisionRepository::connect(const MySqlProbeConfig &config,
+                                        QStringView password)
+{
+    if (!MySqlConnectionProbe::isDriverAvailable()) {
+        return DbResult<std::unique_ptr<MySqlProjectRevisionRepository>>::failure(
+            simpleError(DbErrorCode::Unavailable,
+                        QStringLiteral("Qt QMYSQL 驱动不可用"),
+                        QStringLiteral("QMYSQL_DRIVER_MISSING")));
+    }
+    if (config.host.trimmed().isEmpty() || config.port == 0
+        || config.databaseName.trimmed().isEmpty()
+        || config.username.trimmed().isEmpty()) {
+        return DbResult<std::unique_ptr<MySqlProjectRevisionRepository>>::failure(
+            simpleError(DbErrorCode::InvalidData,
+                        QStringLiteral("MySQL 修订仓储连接参数不完整"),
+                        QStringLiteral("MYSQL_REVISION_CONFIG_INCOMPLETE")));
+    }
+    const QString name = QStringLiteral("powercommscada-revision-%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    auto impl = std::make_unique<Impl>(name);
+    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database.setHostName(config.host);
+    impl->database.setPort(config.port);
+    impl->database.setDatabaseName(config.databaseName);
+    impl->database.setConnectOptions(config.connectOptions);
+    if (!impl->database.open(config.username, password.toString())) {
+        return DbResult<std::unique_ptr<MySqlProjectRevisionRepository>>::failure(
+            sqlError(QStringLiteral("无法连接 MySQL 修订仓储"),
+                     impl->database.lastError(),
+                     QStringLiteral("MYSQL_REVISION_CONNECT_FAILED")));
+    }
+    QSqlQuery timezone(impl->database);
+    if (!timezone.exec(QStringLiteral("SET time_zone = '+00:00'"))) {
+        return DbResult<std::unique_ptr<MySqlProjectRevisionRepository>>::failure(
+            sqlError(QStringLiteral("无法将 MySQL 修订仓储设置为 UTC"),
+                     timezone.lastError(),
+                     QStringLiteral("MYSQL_REVISION_TIMEZONE_FAILED")));
+    }
+    return DbResult<std::unique_ptr<MySqlProjectRevisionRepository>>::success(
+        std::unique_ptr<MySqlProjectRevisionRepository>(
+            new MySqlProjectRevisionRepository(std::move(impl))));
+}
+
+DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
+    const project::ProjectRevision &candidate,
+    quint64 expectedProjectRowVersion)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread)
+        return DbResult<project::ProjectRevision>::failure(thread.error());
+    project::ProjectRevision draft = candidate;
+    draft.status = project::ProjectRevisionStatus::Draft;
+    draft.revisionNumber = 1;
+    draft.rowVersion = 1;
+    draft.changeNote = draft.changeNote.trimmed();
+    draft.createdAtUtc = {};
+    draft.updatedAtUtc = {};
+    QString validation;
+    if (expectedProjectRowVersion == 0
+        || candidate.status != project::ProjectRevisionStatus::Draft
+        || !project::validateProjectRevision(draft, &validation)) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::InvalidData,
+            QStringLiteral("草稿参数无效：%1").arg(validation),
+            QStringLiteral("PROJECT_REVISION_DRAFT_INVALID")));
+    }
+    if (!m_impl->database.transaction()) {
+        return DbResult<project::ProjectRevision>::failure(sqlError(
+            QStringLiteral("无法开始草稿事务"), m_impl->database.lastError(),
+            QStringLiteral("MYSQL_REVISION_BEGIN_FAILED")));
+    }
+    QSqlQuery project(m_impl->database);
+    project.prepare(QStringLiteral(
+        "SELECT row_version FROM projects WHERE project_id=? FOR UPDATE"));
+    project.addBindValue(draft.projectId);
+    if (!project.exec()) {
+        const DbError error = sqlError(QStringLiteral("无法锁定工程"),
+                                       project.lastError(),
+                                       QStringLiteral("MYSQL_REVISION_PROJECT_LOCK_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(error);
+    }
+    if (!project.next()) {
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::NotFound, QStringLiteral("工程不存在"),
+            QStringLiteral("PROJECT_NOT_FOUND")));
+    }
+    const quint64 actualProjectVersion = project.value(0).toULongLong();
+    project.finish();
+    if (actualProjectVersion != expectedProjectRowVersion) {
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::Conflict, QStringLiteral("工程版本已变化"),
+            QStringLiteral("PROJECT_ROW_VERSION_CONFLICT")));
+    }
+    if (!draft.basedOnRevisionId.isEmpty()) {
+        QSqlQuery base(m_impl->database);
+        base.prepare(QStringLiteral(
+            "SELECT project_id FROM project_revisions WHERE revision_id=?"));
+        base.addBindValue(draft.basedOnRevisionId);
+        if (!base.exec()) {
+            const DbError error = sqlError(QStringLiteral("无法读取基线修订"),
+                                           base.lastError(),
+                                           QStringLiteral("MYSQL_REVISION_BASE_READ_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(error);
+        }
+        const bool validBase = base.next()
+            && base.value(0).toString() == draft.projectId;
+        base.finish();
+        if (!validBase) {
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(simpleError(
+                DbErrorCode::InvalidData, QStringLiteral("基线修订不属于该工程"),
+                QStringLiteral("PROJECT_REVISION_BASE_INVALID")));
+        }
+    }
+    QSqlQuery latest(m_impl->database);
+    latest.prepare(QStringLiteral(
+        "SELECT COALESCE(MAX(revision_number), 0) FROM project_revisions "
+        "WHERE project_id=?"));
+    latest.addBindValue(draft.projectId);
+    if (!latest.exec() || !latest.next()) {
+        const DbError error = sqlError(QStringLiteral("无法分配修订版本号"),
+                                       latest.lastError(),
+                                       QStringLiteral("MYSQL_REVISION_NUMBER_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(error);
+    }
+    const quint64 previous = latest.value(0).toULongLong();
+    latest.finish();
+    if (previous == std::numeric_limits<quint64>::max()) {
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::CapacityExceeded, QStringLiteral("修订版本号已耗尽"),
+            QStringLiteral("PROJECT_REVISION_NUMBER_EXHAUSTED")));
+    }
+    draft.revisionNumber = previous + 1;
+    QSqlQuery insert(m_impl->database);
+    insert.prepare(QStringLiteral(
+        "INSERT INTO project_revisions (revision_id, project_id, "
+        "based_on_revision_id, revision_number, revision_status, change_note, "
+        "row_version, created_at, updated_at) VALUES (?, ?, NULLIF(?, ''), "
+        "?, 'draft', ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+    insert.addBindValue(draft.revisionId);
+    insert.addBindValue(draft.projectId);
+    insert.addBindValue(draft.basedOnRevisionId);
+    insert.addBindValue(QVariant::fromValue(draft.revisionNumber));
+    insert.addBindValue(draft.changeNote);
+    if (!insert.exec()) {
+        const DbError error = sqlError(QStringLiteral("无法创建草稿修订"),
+                                       insert.lastError(),
+                                       QStringLiteral("MYSQL_REVISION_CREATE_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(error);
+    }
+    QSqlQuery bump(m_impl->database);
+    bump.prepare(QStringLiteral(
+        "UPDATE projects SET row_version=row_version+1, "
+        "updated_at=UTC_TIMESTAMP(6) WHERE project_id=? AND row_version=?"));
+    bump.addBindValue(draft.projectId);
+    bump.addBindValue(QVariant::fromValue(expectedProjectRowVersion));
+    if (!bump.exec() || bump.numRowsAffected() != 1) {
+        const DbError error = bump.lastError().isValid()
+            ? sqlError(QStringLiteral("无法更新工程版本"), bump.lastError(),
+                       QStringLiteral("MYSQL_REVISION_PROJECT_BUMP_FAILED"))
+            : simpleError(DbErrorCode::Conflict,
+                          QStringLiteral("工程版本已变化"),
+                          QStringLiteral("PROJECT_ROW_VERSION_CONFLICT"));
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(error);
+    }
+    if (!m_impl->database.commit()) {
+        const QSqlError error = m_impl->database.lastError();
+        const bool unknown = error.type() == QSqlError::ConnectionError;
+        if (!unknown)
+            m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("草稿提交结果未知，请按 revisionId 查证")
+                    : QStringLiteral("无法提交草稿事务"),
+            QStringLiteral("MYSQL_REVISION_COMMIT_FAILED")));
+    }
+    const auto stored = findById(draft.revisionId);
+    if (!stored)
+        return DbResult<project::ProjectRevision>::failure(stored.error());
+    if (!stored.value()) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::CommitResultUnknown,
+            QStringLiteral("草稿提交后无法确认结果"),
+            QStringLiteral("MYSQL_REVISION_RESULT_UNKNOWN")));
+    }
+    return DbResult<project::ProjectRevision>::success(*stored.value());
+}
+
+DbResult<std::optional<project::ProjectRevision>>
+MySqlProjectRevisionRepository::findById(QStringView revisionId)
+{
+    return findOne(QStringLiteral("revision_id"), revisionId, false);
+}
+
+DbResult<std::optional<project::ProjectRevision>>
+MySqlProjectRevisionRepository::latestForProject(QStringView projectId)
+{
+    return findOne(QStringLiteral("project_id"), projectId, true);
+}
+
+DbResult<std::optional<project::ProjectRevision>>
+MySqlProjectRevisionRepository::findOne(QStringView column, QStringView value,
+                                        bool latest)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread)
+        return DbResult<std::optional<project::ProjectRevision>>::failure(
+            thread.error());
+    if ((column != QStringLiteral("revision_id")
+         && column != QStringLiteral("project_id"))
+        || value.isEmpty() || value.size() > 64) {
+        return DbResult<std::optional<project::ProjectRevision>>::failure(
+            simpleError(DbErrorCode::InvalidData,
+                        QStringLiteral("工程修订查询参数无效"),
+                        QStringLiteral("PROJECT_REVISION_QUERY_INVALID")));
+    }
+    QSqlQuery query(m_impl->database);
+    query.prepare(kSelectRevision + QStringLiteral("WHERE %1=? ").arg(column)
+                  + (latest
+                         ? QStringLiteral("ORDER BY revision_number DESC LIMIT 1")
+                         : QStringLiteral("LIMIT 1")));
+    query.addBindValue(value.toString());
+    if (!query.exec()) {
+        return DbResult<std::optional<project::ProjectRevision>>::failure(
+            sqlError(QStringLiteral("无法读取工程修订"), query.lastError(),
+                     QStringLiteral("MYSQL_REVISION_READ_FAILED")));
+    }
+    if (!query.next()) {
+        return DbResult<std::optional<project::ProjectRevision>>::success(
+            std::nullopt);
+    }
+    auto decoded = decode(query);
+    if (!decoded) {
+        return DbResult<std::optional<project::ProjectRevision>>::failure(
+            decoded.error());
+    }
+    return DbResult<std::optional<project::ProjectRevision>>::success(
+        decoded.takeValue());
+}
+
+DbResult<project::ProjectRevision>
+MySqlProjectRevisionRepository::updateDraftNote(
+    QStringView revisionId, quint64 expectedRowVersion, QStringView changeNote)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread)
+        return DbResult<project::ProjectRevision>::failure(thread.error());
+    const QString note = changeNote.toString().trimmed();
+    if (revisionId.isEmpty() || revisionId.size() > 64
+        || expectedRowVersion == 0 || note.size() > 500) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::InvalidData, QStringLiteral("草稿修改参数无效"),
+            QStringLiteral("PROJECT_REVISION_UPDATE_INVALID")));
+    }
+    if (!m_impl->database.transaction()) {
+        return DbResult<project::ProjectRevision>::failure(sqlError(
+            QStringLiteral("无法开始草稿更新事务"), m_impl->database.lastError(),
+            QStringLiteral("MYSQL_REVISION_UPDATE_BEGIN_FAILED")));
+    }
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "UPDATE project_revisions SET change_note=?, "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE revision_id=? AND row_version=? AND revision_status='draft'"));
+    query.addBindValue(note);
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(QVariant::fromValue(expectedRowVersion));
+    if (!query.exec()) {
+        const DbError error = sqlError(
+            QStringLiteral("无法修改草稿说明"), query.lastError(),
+            QStringLiteral("MYSQL_REVISION_UPDATE_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(error);
+    }
+    if (query.numRowsAffected() != 1) {
+        query.finish();
+        m_impl->database.rollback();
+        const auto existing = findById(revisionId);
+        if (!existing)
+            return DbResult<project::ProjectRevision>::failure(existing.error());
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            existing.value() ? DbErrorCode::Conflict : DbErrorCode::NotFound,
+            existing.value() ? QStringLiteral("草稿已被修改或已发布")
+                             : QStringLiteral("草稿不存在"),
+            existing.value() ? QStringLiteral("PROJECT_REVISION_CONFLICT")
+                             : QStringLiteral("PROJECT_REVISION_NOT_FOUND")));
+    }
+    query.finish();
+    if (!m_impl->database.commit()) {
+        const QSqlError error = m_impl->database.lastError();
+        const bool unknown = error.type() == QSqlError::ConnectionError;
+        if (!unknown)
+            m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("草稿更新结果未知，请按 revisionId 查证")
+                    : QStringLiteral("无法提交草稿更新事务"),
+            QStringLiteral("MYSQL_REVISION_UPDATE_COMMIT_FAILED")));
+    }
+    const auto updated = findById(revisionId);
+    if (!updated)
+        return DbResult<project::ProjectRevision>::failure(updated.error());
+    if (!updated.value()) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::CommitResultUnknown,
+            QStringLiteral("草稿更新后无法确认结果"),
+            QStringLiteral("MYSQL_REVISION_UPDATE_RESULT_UNKNOWN")));
+    }
+    return DbResult<project::ProjectRevision>::success(*updated.value());
+}
+
+}  // namespace powercommscada::persistence::mysql

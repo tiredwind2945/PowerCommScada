@@ -58,8 +58,11 @@ contracts/
 | 登录请求 | `http/v1/auth-login-request.schema.json` | `POST /api/v1/auth/login` 已注册；严格 JSON/Origin/Cookie 边界已实现 | `tests/unit/test_authentication_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 登录与 `GET /api/v1/auth/me` 已实现；含工作区、期限、授权版本和 CSRF 令牌 | `tests/unit/test_authorization.cpp`、`tests/unit/test_session.cpp`、`tests/unit/test_authentication_service.cpp`、`tests/unit/test_session_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 退出响应 | `http/v1/auth-logout-response.schema.json` | 幂等退出响应及 Cookie 失效语义 | `tests/unit/test_authentication_http_api.cpp` |
+| 自助改密 | `http/v1/auth-password-change-request.schema.json`、`http/v1/auth-password-change-response.schema.json` | `POST /api/v1/auth/password`；当前会话、同源、CSRF、旧密码与 `identity.password.change_self` 或 `iam.user.manage` 授权；成功后所有会话失效 | `tests/integration/test_mysql_probe.cpp` |
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
+| 工程修订记录 v1 | `package/v1/project-revision.schema.json` | `project.revisions` 参与器已实现记录级导出、恢复、克隆引用重写与导入转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 逻辑点记录 v1 | `package/v1/logical-point.schema.json` | `project.logicalPoints` 依赖修订，保留点位类型语义；记录级往返和克隆引用重写已实现，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
 ## 待冻结（阻塞后续增量）
 
