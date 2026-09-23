@@ -77,6 +77,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0006_logical_points.sql"));
     if (!logicalPoints)
         return DbResult<QVector<MigrationDefinition>>::failure(logicalPoints.error());
+    const auto channels = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0007_project_channels.sql"));
+    if (!channels)
+        return DbResult<QVector<MigrationDefinition>>::failure(channels.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -126,6 +130,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {logicalPoints.value()},
         QStringLiteral("保留逻辑点表并核对修订外键和迁移审计后重试；不得删除已有草稿点位"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        7,
+        QStringLiteral("0007-project-channels"),
+        MigrationPhase::Expand,
+        {channels.value()},
+        QStringLiteral("保留通道公共元数据表并核对修订外键与迁移审计；不得删除已有草稿通道"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

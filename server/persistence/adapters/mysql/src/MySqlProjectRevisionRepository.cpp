@@ -154,7 +154,8 @@ MySqlProjectRevisionRepository::connect(const MySqlProbeConfig &config,
 
 DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     const project::ProjectRevision &candidate,
-    quint64 expectedProjectRowVersion)
+    quint64 expectedProjectRowVersion,
+    quint64 expectedBaseRowVersion)
 {
     const auto thread = m_impl->verifyThread();
     if (!thread)
@@ -168,6 +169,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     draft.updatedAtUtc = {};
     QString validation;
     if (expectedProjectRowVersion == 0
+        || (draft.basedOnRevisionId.isEmpty() != (expectedBaseRowVersion == 0))
         || candidate.status != project::ProjectRevisionStatus::Draft
         || !project::validateProjectRevision(draft, &validation)) {
         return DbResult<project::ProjectRevision>::failure(simpleError(
@@ -208,7 +210,8 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     if (!draft.basedOnRevisionId.isEmpty()) {
         QSqlQuery base(m_impl->database);
         base.prepare(QStringLiteral(
-            "SELECT project_id FROM project_revisions WHERE revision_id=?"));
+            "SELECT project_id, row_version FROM project_revisions "
+            "WHERE revision_id=? FOR UPDATE"));
         base.addBindValue(draft.basedOnRevisionId);
         if (!base.exec()) {
             const DbError error = sqlError(QStringLiteral("无法读取基线修订"),
@@ -217,14 +220,23 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             m_impl->database.rollback();
             return DbResult<project::ProjectRevision>::failure(error);
         }
-        const bool validBase = base.next()
+        const bool foundBase = base.next();
+        const bool validBase = foundBase
             && base.value(0).toString() == draft.projectId;
+        const quint64 actualBaseVersion = foundBase
+            ? base.value(1).toULongLong() : 0;
         base.finish();
         if (!validBase) {
             m_impl->database.rollback();
             return DbResult<project::ProjectRevision>::failure(simpleError(
                 DbErrorCode::InvalidData, QStringLiteral("基线修订不属于该工程"),
                 QStringLiteral("PROJECT_REVISION_BASE_INVALID")));
+        }
+        if (actualBaseVersion != expectedBaseRowVersion) {
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(simpleError(
+                DbErrorCode::Conflict, QStringLiteral("基线修订版本已变化"),
+                QStringLiteral("PROJECT_REVISION_BASE_VERSION_CONFLICT")));
         }
     }
     QSqlQuery latest(m_impl->database);
@@ -265,6 +277,43 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
                                        QStringLiteral("MYSQL_REVISION_CREATE_FAILED"));
         m_impl->database.rollback();
         return DbResult<project::ProjectRevision>::failure(error);
+    }
+    insert.finish();
+    if (!draft.basedOnRevisionId.isEmpty()) {
+        QSqlQuery copyChannels(m_impl->database);
+        copyChannels.prepare(QStringLiteral(
+            "INSERT INTO project_channels (revision_id, channel_id, node_id, "
+            "channel_role, protocol_id, enabled, row_version, created_at, updated_at) "
+            "SELECT ?, channel_id, node_id, channel_role, protocol_id, enabled, 1, "
+            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) "
+            "FROM project_channels WHERE revision_id=?"));
+        copyChannels.addBindValue(draft.revisionId);
+        copyChannels.addBindValue(draft.basedOnRevisionId);
+        if (!copyChannels.exec()) {
+            const DbError error = sqlError(
+                QStringLiteral("无法复制基线通道"), copyChannels.lastError(),
+                QStringLiteral("MYSQL_REVISION_CHANNEL_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(error);
+        }
+        copyChannels.finish();
+        QSqlQuery copyPoints(m_impl->database);
+        copyPoints.prepare(QStringLiteral(
+            "INSERT INTO logical_points (revision_id, point_id, point_type, "
+            "point_name, unit, row_version, created_at, updated_at) "
+            "SELECT ?, point_id, point_type, point_name, unit, 1, "
+            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) "
+            "FROM logical_points WHERE revision_id=?"));
+        copyPoints.addBindValue(draft.revisionId);
+        copyPoints.addBindValue(draft.basedOnRevisionId);
+        if (!copyPoints.exec()) {
+            const DbError error = sqlError(
+                QStringLiteral("无法复制基线逻辑点"), copyPoints.lastError(),
+                QStringLiteral("MYSQL_REVISION_POINT_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(error);
+        }
+        copyPoints.finish();
     }
     QSqlQuery bump(m_impl->database);
     bump.prepare(QStringLiteral(

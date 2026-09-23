@@ -9,6 +9,7 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlProjectRepository.h
     include/powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h
     include/powercommscada/persistence/mysql/MySqlLogicalPointRepository.h
+    include/powercommscada/persistence/mysql/MySqlChannelRepository.h
     include/powercommscada/persistence/mysql/MySqlSessionRepository.h
     src/MySqlConnectionProbe.cpp
     src/MySqlDefaultAdministratorBootstrap.cpp
@@ -20,6 +21,7 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlProjectRepository.cpp
     src/MySqlProjectRevisionRepository.cpp
     src/MySqlLogicalPointRepository.cpp
+    src/MySqlChannelRepository.cpp
     src/MySqlSessionRepository.cpp
 )
 
@@ -47,6 +49,8 @@ set(_powercommscada_mysql_project_revisions_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0005_project_revisions.sql")
 set(_powercommscada_mysql_logical_points_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0006_logical_points.sql")
+set(_powercommscada_mysql_channels_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0007_project_channels.sql")
 set_source_files_properties("${_powercommscada_mysql_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0001_project.sql")
 set_source_files_properties("${_powercommscada_mysql_identity_users_migration}" PROPERTIES
@@ -65,6 +69,8 @@ set_source_files_properties("${_powercommscada_mysql_project_revisions_migration
     QT_RESOURCE_ALIAS "0005_project_revisions.sql")
 set_source_files_properties("${_powercommscada_mysql_logical_points_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0006_logical_points.sql")
+set_source_files_properties("${_powercommscada_mysql_channels_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0007_project_channels.sql")
 qt_add_resources(powercommscada_persistence_mysql
     "powercommscada_mysql_migrations"
     PREFIX "/powercommscada/migrations/mysql"
@@ -78,4 +84,5 @@ qt_add_resources(powercommscada_persistence_mysql
         "${_powercommscada_mysql_identity_sessions_migration}"
         "${_powercommscada_mysql_project_revisions_migration}"
         "${_powercommscada_mysql_logical_points_migration}"
+        "${_powercommscada_mysql_channels_migration}"
 )

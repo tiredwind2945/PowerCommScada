@@ -4,6 +4,7 @@
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
+#include "powercommscada/project/ChannelPackageCodec.h"
 #include "powercommscada/project/ReferenceRewriteMap.h"
 
 #include <QTest>
@@ -86,6 +87,7 @@ private slots:
     void projectPackageImportAndCloneNeverActivate();
     void projectRevisionPackageRoundTripsAndImportStaysDraft();
     void logicalPointPackageRoundTripsAndRewritesReferences();
+    void channelPackageDisablesImportedPhysicalBindings();
     void manifestRoundTripsAndVerifiesContent();
     void manifestRejectsUnsafePathsQuotasAndRequiredModules();
     void importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates();
@@ -372,6 +374,53 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
     QCOMPARE(ordered.back().participantId, QStringLiteral("project.logicalPoints"));
+}
+
+void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()
+{
+    using namespace powercommscada::project;
+    Channel source;
+    source.projectId = QStringLiteral("project-a");
+    source.revisionId = QStringLiteral("revision-a");
+    source.channelId = QStringLiteral("channel-a");
+    source.nodeId = QStringLiteral("node-physical-a");
+    source.role = ChannelRole::Bidirectional;
+    source.protocolId = QStringLiteral("iec104");
+    source.enabled = true;
+    source.rowVersion = 3;
+    source.createdAtUtc = QDateTime::fromString(QStringLiteral("2026-09-21T12:00:00.000Z"), Qt::ISODateWithMs);
+    source.updatedAtUtc = source.createdAtUtc;
+    const QByteArray payload = ChannelPackageCodec::encode(source);
+    Channel restored;
+    QString error;
+    QVERIFY2(ChannelPackageCodec::decode(payload, ProjectPackageImportMode::BackupRestore,
+                                         {}, &restored, &error), qPrintable(error));
+    QCOMPARE(restored, source);
+    QVERIFY(ChannelPackageCodec::decode(payload, ProjectPackageImportMode::ProjectImport,
+                                        {}, &restored, &error));
+    QVERIFY(!restored.enabled);
+    QCOMPARE(restored.nodeId, QStringLiteral("unassigned"));
+    QCOMPARE(restored.rowVersion, quint64{1});
+    ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(QStringLiteral("project"), source.projectId, QStringLiteral("project-b")));
+    QVERIFY(rewrites.add(QStringLiteral("projectRevision"), source.revisionId, QStringLiteral("revision-b")));
+    QVERIFY(rewrites.add(QStringLiteral("channel"), source.channelId, QStringLiteral("channel-b")));
+    QVERIFY(ChannelPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
+                                        rewrites, &restored, &error));
+    QCOMPARE(restored.projectId, QStringLiteral("project-b"));
+    QCOMPARE(restored.revisionId, QStringLiteral("revision-b"));
+    QCOMPARE(restored.channelId, QStringLiteral("channel-b"));
+    QVERIFY(!restored.enabled);
+    QCOMPARE(restored.nodeId, QStringLiteral("unassigned"));
+    QVERIFY(!ChannelPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
+                                         {}, &restored, &error));
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
+    QVERIFY(registry.add(ChannelPackageCodec::descriptor()));
+    QVector<PackageParticipantDescriptor> ordered;
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
+    QCOMPARE(ordered.back().participantId, QStringLiteral("project.channels"));
 }
 
 void TestPackageFoundation::manifestRoundTripsAndVerifiesContent()

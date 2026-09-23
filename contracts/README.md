@@ -63,6 +63,7 @@ contracts/
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
 | 工程修订记录 v1 | `package/v1/project-revision.schema.json` | `project.revisions` 参与器已实现记录级导出、恢复、克隆引用重写与导入转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 逻辑点记录 v1 | `package/v1/logical-point.schema.json` | `project.logicalPoints` 依赖修订，保留点位类型语义；记录级往返和克隆引用重写已实现，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 通道公共元数据记录 v1 | `package/v1/channel.schema.json` | `project.channels` 依赖修订；导入/克隆清除物理节点分配并禁用，协议专有配置和机密不在此记录中 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
 ## 待冻结（阻塞后续增量）
 

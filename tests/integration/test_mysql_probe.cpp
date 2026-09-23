@@ -6,6 +6,7 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
@@ -41,6 +42,7 @@ using powercommscada::persistence::mysql::MySqlIdentityRepository;
 using powercommscada::persistence::mysql::MySqlProjectRepository;
 using powercommscada::persistence::mysql::MySqlProjectRevisionRepository;
 using powercommscada::persistence::mysql::MySqlLogicalPointRepository;
+using powercommscada::persistence::mysql::MySqlChannelRepository;
 using powercommscada::persistence::mysql::MySqlSessionRepository;
 using powercommscada::persistence::mysql::loadMySqlMigrations;
 using powercommscada::project::Project;
@@ -213,8 +215,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 6) {
-            qCritical() << "MySQL schema 未到达逻辑点逻辑版本 6";
+        if (migration.value().versionAfter != 7) {
+            qCritical() << "MySQL schema 未到达通道逻辑版本 7";
             return 1;
         }
 
@@ -281,7 +283,7 @@ int main(int argc, char *argv[])
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         firstDraft.projectId = projectId;
         firstDraft.changeNote = QStringLiteral("首次草稿");
-        const auto firstRevision = revisions->createDraft(firstDraft, 2);
+        const auto firstRevision = revisions->createDraft(firstDraft, 2, 0);
         const auto projectAfterDraft = repository->findById(projectId);
         if (!firstRevision || firstRevision.value().revisionNumber != 1
             || firstRevision.value().status
@@ -292,7 +294,7 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 草稿创建错误或修改了活动修订";
             return 1;
         }
-        const auto staleDraft = revisions->createDraft(firstDraft, 2);
+        const auto staleDraft = revisions->createDraft(firstDraft, 2, 0);
         if (staleDraft || staleDraft.error().code
                               != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 草稿创建未拒绝过期工程版本";
@@ -314,7 +316,7 @@ int main(int argc, char *argv[])
         secondDraft.projectId = projectId;
         secondDraft.basedOnRevisionId = firstDraft.revisionId;
         secondDraft.changeNote = QStringLiteral("第二版草稿");
-        const auto secondRevision = revisions->createDraft(secondDraft, 3);
+        const auto secondRevision = revisions->createDraft(secondDraft, 3, 2);
         const auto latestRevision = revisions->latestForProject(projectId);
         const auto projectAfterSecondDraft = repository->findById(projectId);
         if (!secondRevision || secondRevision.value().revisionNumber != 2
@@ -338,7 +340,7 @@ int main(int argc, char *argv[])
         crossProject.revisionId = QStringLiteral("revision-it-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         crossProject.projectId = otherProject.projectId;
-        const auto rejectedBase = revisions->createDraft(crossProject, 1);
+        const auto rejectedBase = revisions->createDraft(crossProject, 1, 1);
         if (rejectedBase || rejectedBase.error().code
                                 != powercommscada::persistence::DbErrorCode::InvalidData) {
             qCritical() << "MySQL 允许跨工程引用基线修订";
@@ -409,6 +411,100 @@ int main(int argc, char *argv[])
             || !projectAfterPointEdits.value()
             || !projectAfterPointEdits.value()->activeRevisionId.isEmpty()) {
             qCritical() << "逻辑点跨修订稳定身份或活动版本隔离失败";
+            return 1;
+        }
+        auto channelRepositoryResult = MySqlChannelRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!channelRepositoryResult) {
+            qCritical() << "MySQL 通道仓储连接失败"
+                        << channelRepositoryResult.error().diagnosticCode;
+            return 1;
+        }
+        auto channels = channelRepositoryResult.takeValue();
+        powercommscada::project::Channel channel;
+        channel.projectId = projectId;
+        channel.revisionId = firstDraft.revisionId;
+        channel.channelId = QStringLiteral("channel-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        channel.nodeId = QStringLiteral("node-simulated");
+        channel.role = powercommscada::project::ChannelRole::Acquisition;
+        channel.protocolId = QStringLiteral("iec104");
+        const auto createdChannel = channels->createInDraft(channel, 4);
+        const auto staleChannelCreate = channels->createInDraft(channel, 4);
+        if (!createdChannel || createdChannel.value().rowVersion != 1
+            || staleChannelCreate || staleChannelCreate.error().code
+                    != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 草稿通道创建/修订版本冲突失败"
+                        << (createdChannel ? QStringLiteral("created")
+                                           : createdChannel.error().diagnosticCode);
+            return 1;
+        }
+        channel.role = powercommscada::project::ChannelRole::Bidirectional;
+        const auto updatedChannel = channels->updateInDraft(channel, 5, 1);
+        const auto staleChannelUpdate = channels->updateInDraft(channel, 5, 1);
+        if (!updatedChannel || updatedChannel.value().rowVersion != 2
+            || updatedChannel.value().role != channel.role || staleChannelUpdate
+            || staleChannelUpdate.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 草稿通道修改/并发冲突失败";
+            return 1;
+        }
+        auto wrongProjectChannel = channel;
+        wrongProjectChannel.projectId = otherProject.projectId;
+        wrongProjectChannel.channelId += QStringLiteral("-other");
+        const auto rejectedChannel = channels->createInDraft(wrongProjectChannel, 6);
+        if (rejectedChannel || rejectedChannel.error().code
+                                   != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 通道允许跨工程修订引用";
+            return 1;
+        }
+        powercommscada::project::ProjectRevision inheritedDraft;
+        inheritedDraft.revisionId = QStringLiteral("revision-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        inheritedDraft.projectId = projectId;
+        inheritedDraft.basedOnRevisionId = firstDraft.revisionId;
+        inheritedDraft.changeNote = QStringLiteral("从已有点位的修订继承");
+        const auto inheritedRevision = revisions->createDraft(inheritedDraft, 4, 6);
+        const auto inheritedPoint = points->find(inheritedDraft.revisionId, point.pointId);
+        const auto inheritedChannel = channels->find(inheritedDraft.revisionId, channel.channelId);
+        if (!inheritedRevision || inheritedRevision.value().revisionNumber != 3
+            || !inheritedPoint || !inheritedPoint.value()
+            || inheritedPoint.value()->name != point.name
+            || inheritedPoint.value()->type != point.type
+            || inheritedPoint.value()->rowVersion != 1
+            || !inheritedChannel || !inheritedChannel.value()
+            || inheritedChannel.value()->role != channel.role
+            || inheritedChannel.value()->rowVersion != 1) {
+            qCritical() << "新草稿未继承基线通道/逻辑点快照";
+            return 1;
+        }
+        auto branchPoint = *inheritedPoint.value();
+        branchPoint.name = QStringLiteral("分支草稿中的名称");
+        const auto changedBranch = points->updateInDraft(branchPoint, 1, 1);
+        auto branchChannel = *inheritedChannel.value();
+        branchChannel.nodeId = QStringLiteral("node-branch");
+        const auto changedBranchChannel = channels->updateInDraft(branchChannel, 2, 1);
+        const auto unchangedBase = points->find(firstDraft.revisionId, point.pointId);
+        const auto unchangedBaseChannel = channels->find(firstDraft.revisionId, channel.channelId);
+        const auto staleBaseDraft = revisions->createDraft(
+            powercommscada::project::ProjectRevision{
+                QStringLiteral("revision-it-%1").arg(
+                    QUuid::createUuid().toString(QUuid::WithoutBraces)),
+                projectId, firstDraft.revisionId, 0,
+                powercommscada::project::ProjectRevisionStatus::Draft,
+                QStringLiteral("过期基线")}, 5, 5);
+        const auto projectAfterInheritedDraft = repository->findById(projectId);
+        if (!changedBranch || !changedBranchChannel
+            || !unchangedBase || !unchangedBase.value()
+            || unchangedBase.value()->name != point.name
+            || !unchangedBaseChannel || !unchangedBaseChannel.value()
+            || unchangedBaseChannel.value()->nodeId != channel.nodeId
+            || staleBaseDraft || staleBaseDraft.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict
+            || !projectAfterInheritedDraft || !projectAfterInheritedDraft.value()
+            || projectAfterInheritedDraft.value()->rowVersion != 5
+            || !projectAfterInheritedDraft.value()->activeRevisionId.isEmpty()) {
+            qCritical() << "基线点位隔离、基线版本冲突或活动版本边界失败";
             return 1;
         }
 

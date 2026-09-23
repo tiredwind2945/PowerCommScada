@@ -4,6 +4,9 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IProjectRepository.h
     include/powercommscada/project/IProjectRevisionRepository.h
     include/powercommscada/project/ILogicalPointRepository.h
+    include/powercommscada/project/IChannelRepository.h
+    include/powercommscada/project/Channel.h
+    include/powercommscada/project/ChannelPackageCodec.h
     include/powercommscada/project/LogicalPoint.h
     include/powercommscada/project/LogicalPointPackageCodec.h
     include/powercommscada/project/AuthorizationPackageCodec.h
@@ -24,6 +27,8 @@ target_sources(powercommscada_project PRIVATE
     src/Project.cpp
     src/ProjectRevision.cpp
     src/LogicalPoint.cpp
+    src/Channel.cpp
+    src/ChannelPackageCodec.cpp
     src/LogicalPointPackageCodec.cpp
     src/ProjectRevisionPackageCodec.cpp
     src/ProjectPackageCodec.cpp

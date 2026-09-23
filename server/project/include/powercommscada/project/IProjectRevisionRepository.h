@@ -12,10 +12,12 @@ class IProjectRevisionRepository
 public:
     virtual ~IProjectRevisionRepository() = default;
 
-    /// 在工程版本匹配时创建草稿并分配工程内单调递增版本号；不改变 activeRevisionId。
+    /// 在工程/基线版本匹配时创建草稿并复制基线内容；不改变 activeRevisionId。
+    /// 无基线时 expectedBaseRowVersion 必须为 0。
     virtual persistence::DbResult<ProjectRevision> createDraft(
         const ProjectRevision &candidate,
-        quint64 expectedProjectRowVersion) = 0;
+        quint64 expectedProjectRowVersion,
+        quint64 expectedBaseRowVersion) = 0;
     virtual persistence::DbResult<std::optional<ProjectRevision>> findById(
         QStringView revisionId) = 0;
     virtual persistence::DbResult<std::optional<ProjectRevision>> latestForProject(

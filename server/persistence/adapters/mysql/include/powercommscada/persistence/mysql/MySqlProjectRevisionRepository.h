@@ -21,7 +21,8 @@ public:
 
     DbResult<project::ProjectRevision> createDraft(
         const project::ProjectRevision &candidate,
-        quint64 expectedProjectRowVersion) override;
+        quint64 expectedProjectRowVersion,
+        quint64 expectedBaseRowVersion) override;
     DbResult<std::optional<project::ProjectRevision>> findById(
         QStringView revisionId) override;
     DbResult<std::optional<project::ProjectRevision>> latestForProject(
