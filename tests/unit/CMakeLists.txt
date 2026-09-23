@@ -80,3 +80,8 @@ powercommscada_add_unit_test(powercommscada_unit_forward_point_batch
     test_forward_point_batch.cpp)
 target_link_libraries(powercommscada_unit_forward_point_batch PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_sequence_gate
+    test_forward_sequence_gate.cpp)
+target_link_libraries(powercommscada_unit_forward_sequence_gate PRIVATE
+    powercommscada_integration_forward)
