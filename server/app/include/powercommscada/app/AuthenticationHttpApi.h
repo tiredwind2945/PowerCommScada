@@ -36,6 +36,8 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> listUsers(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> listProjects(
+        const transport::HttpRequest &request);
 
     static QByteArray sessionCookieName();
 

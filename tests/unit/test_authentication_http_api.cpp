@@ -122,6 +122,22 @@ public:
                 {m_state->user}, {}};
     }
 
+    identity::ProjectDirectoryResult listProjects(
+        identity::ProjectDirectoryRequest request) override
+    {
+        if (!m_state->loggedIn || request.rawToken != m_state->issued.rawToken)
+            return {identity::ProjectDirectoryOutcome::InvalidSession, {}, {}};
+        if (!m_state->allowUserLookup)
+            return {identity::ProjectDirectoryOutcome::Forbidden, {}, {}};
+        if (!request.afterProjectId.isEmpty())
+            return {identity::ProjectDirectoryOutcome::Success, {}, {}};
+        identity::AuthorizedProjectSummary project;
+        project.projectId = QStringLiteral("project-1");
+        project.name = QStringLiteral("测试工程");
+        project.status = QStringLiteral("pending_activation");
+        return {identity::ProjectDirectoryOutcome::Success, {project}, {}};
+    }
+
 private:
     std::shared_ptr<BackendState> m_state;
 };
@@ -286,9 +302,21 @@ void TestAuthenticationHttpApi::userLookupRequiresSessionAndExactQuery()
     QCOMPARE(waitFor(api.listUsers(directory)).status, 400);
     directory.query = QStringLiteral("projectId=project-1");
 
+    auto projects = request(QStringLiteral("GET"),
+                            QStringLiteral("/api/v1/projects"));
+    QCOMPARE(waitFor(api.listProjects(projects)).status, 401);
+    projects.headers = lookup.headers;
+    QCOMPARE(waitFor(api.listProjects(projects)).status, 200);
+    projects.query = QStringLiteral("limit=101");
+    QCOMPARE(waitFor(api.listProjects(projects)).status, 400);
+    projects.query = QStringLiteral("limit=1&limit=2");
+    QCOMPARE(waitFor(api.listProjects(projects)).status, 400);
+    projects.query.clear();
+
     backendState->allowUserLookup = false;
     QCOMPARE(waitFor(api.lookupUser(lookup)).status, 403);
     QCOMPARE(waitFor(api.listUsers(directory)).status, 403);
+    QCOMPARE(waitFor(api.listProjects(projects)).status, 403);
     backendState->allowUserLookup = true;
     lookup.query = QStringLiteral("projectId=other-project&userId=user-001");
     QCOMPARE(waitFor(api.lookupUser(lookup)).status, 404);

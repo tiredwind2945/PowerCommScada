@@ -40,6 +40,7 @@ const QString kCurrentSessionPath = QStringLiteral("/api/v1/auth/me");
 const QString kLogoutPath = QStringLiteral("/api/v1/auth/logout");
 const QString kPasswordChangePath = QStringLiteral("/api/v1/auth/password");
 const QString kUserLookupPath = QStringLiteral("/api/v1/iam/users");
+const QString kProjectDirectoryPath = QStringLiteral("/api/v1/projects");
 const QString kWebRootPath = QStringLiteral("/");
 const QString kLoginPagePath = QStringLiteral("/login");
 const QString kWorkspacePagePath = QStringLiteral("/workspaces");
@@ -245,6 +246,11 @@ void Application::registerRoutes()
                         return m_authenticationHttpApi->lookupUser(request);
                 }
                 return m_authenticationHttpApi->listUsers(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kProjectDirectoryPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->listProjects(request);
             });
     }
 }

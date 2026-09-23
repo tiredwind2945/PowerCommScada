@@ -1,6 +1,5 @@
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
-#include <QJsonArray>
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -25,12 +24,14 @@
 #include <QDebug>
 #include <QEventLoop>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTimer>
 #include <QUrl>
 #include <QUuid>
+#include <QSet>
 
 #include <memory>
 
@@ -809,7 +810,8 @@ int main(int argc, char *argv[])
         loginRole.name = QStringLiteral("认证集成测试运行角色");
         loginRole.permissions = {QStringLiteral("workspace.ops.enter"),
                                  QStringLiteral("identity.password.change_self"),
-                                 QStringLiteral("iam.user.read")};
+                                 QStringLiteral("iam.user.read"),
+                                 QStringLiteral("project.read")};
         if (!authorizationRepository->createRole(loginRole)) {
             qCritical() << "认证编排测试角色创建失败";
             return 1;
@@ -825,6 +827,22 @@ int main(int argc, char *argv[])
         loginBinding.scopeId = projectId;
         if (!authorizationRepository->createBinding(loginBinding)) {
             qCritical() << "认证编排测试授权绑定创建失败";
+            return 1;
+        }
+        RoleDefinition secondProjectReadRole;
+        secondProjectReadRole.roleId =
+            QStringLiteral("role-project-read-%1").arg(authenticationSuffix);
+        secondProjectReadRole.name = QStringLiteral("认证测试第二工程只读角色");
+        secondProjectReadRole.permissions = {QStringLiteral("project.read")};
+        SubjectRoleScopeBinding secondProjectReadBinding = loginBinding;
+        secondProjectReadBinding.bindingId =
+            QStringLiteral("binding-project-read-%1").arg(authenticationSuffix);
+        secondProjectReadBinding.roleId = secondProjectReadRole.roleId;
+        secondProjectReadBinding.projectId = otherProject.projectId;
+        secondProjectReadBinding.scopeId = otherProject.projectId;
+        if (!authorizationRepository->createRole(secondProjectReadRole)
+            || !authorizationRepository->createBinding(secondProjectReadBinding)) {
+            qCritical() << "认证测试第二工程只读绑定创建失败";
             return 1;
         }
 
@@ -1128,6 +1146,56 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        const QUrl projectsUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/projects?limit=1")
+            .arg(httpApplication.listeningPort()));
+        const HttpResult firstProjects = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), projectsUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        const QJsonObject firstProjectsPayload =
+            QJsonDocument::fromJson(firstProjects.body).object();
+        const QJsonArray firstProjectRows = firstProjectsPayload
+            .value(QStringLiteral("projects")).toArray();
+        const QString firstProjectId = firstProjectRows.isEmpty()
+            ? QString() : firstProjectRows.first().toObject()
+                              .value(QStringLiteral("projectId")).toString();
+        const QString nextProjectCursor = firstProjectsPayload
+            .value(QStringLiteral("nextAfterProjectId")).toString();
+        if (!firstProjects.completed || firstProjects.status != 200
+            || firstProjectRows.size() != 1 || firstProjectId.isEmpty()
+            || nextProjectCursor != firstProjectId
+            || firstProjects.body.contains("derivedKey")) {
+            qCritical() << "MySQL 授权工程目录首分页失败"
+                        << firstProjects.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const QUrl nextProjectsUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/projects?limit=1&afterProjectId=%2")
+            .arg(httpApplication.listeningPort())
+            .arg(nextProjectCursor));
+        const HttpResult nextProjects = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), nextProjectsUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        const QJsonArray secondProjectRows = QJsonDocument::fromJson(
+            nextProjects.body).object().value(QStringLiteral("projects")).toArray();
+        const QString secondProjectId = secondProjectRows.isEmpty()
+            ? QString() : secondProjectRows.first().toObject()
+                              .value(QStringLiteral("projectId")).toString();
+        if (!nextProjects.completed || nextProjects.status != 200
+            || secondProjectRows.size() != 1
+            || QSet<QString>{firstProjectId, secondProjectId}
+                   != QSet<QString>{projectId, otherProject.projectId}
+            || !QJsonDocument::fromJson(nextProjects.body).object()
+                    .value(QStringLiteral("nextAfterProjectId")).isNull()) {
+            qCritical() << "MySQL 授权工程目录游标分页失败"
+                        << nextProjects.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
         const QUrl userLookupUrl(QStringLiteral(
             "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2&userId=%3")
             .arg(httpApplication.listeningPort())
@@ -1399,6 +1467,9 @@ int main(int argc, char *argv[])
         const HttpResult deniedUserDirectory = sendHttp(
             &httpClient, QByteArrayLiteral("GET"), userDirectoryUrl, {},
             {{QByteArrayLiteral("Cookie"), unprivilegedCookie}});
+        const HttpResult deniedProjects = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), projectsUrl, {},
+            {{QByteArrayLiteral("Cookie"), unprivilegedCookie}});
         const QByteArray unprivilegedCsrf = QJsonDocument::fromJson(
             unprivilegedLogin.body).object()
                                         .value(QStringLiteral("csrfToken"))
@@ -1412,10 +1483,12 @@ int main(int argc, char *argv[])
         if (unprivilegedLogin.status != 200 || unprivilegedCookie.isEmpty()
             || deniedUserLookup.status != 403
             || deniedUserDirectory.status != 403
+            || deniedProjects.status != 403
             || deniedChange.status != 403) {
             qCritical() << "未授权账号能够调用用户查询或改密接口"
                         << unprivilegedLogin.status << deniedUserLookup.status
-                        << deniedUserDirectory.status << deniedChange.status;
+                        << deniedUserDirectory.status << deniedProjects.status
+                        << deniedChange.status;
             httpApplication.stop();
             qunsetenv(compositionPepperVariable.constData());
             return 1;

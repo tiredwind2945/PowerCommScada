@@ -4,10 +4,18 @@ const API = Object.freeze({
   login: "/api/v1/auth/login",
   me: "/api/v1/auth/me",
   logout: "/api/v1/auth/logout",
-  password: "/api/v1/auth/password"
+  password: "/api/v1/auth/password",
+  projects: "/api/v1/projects",
+  users: "/api/v1/iam/users"
 });
 
-const state = { session: null, csrfToken: "" };
+function emptyEngineering() {
+  return { projects: [], projectCursor: null, selectedProjectId: "",
+    users: [], userCursor: null, loaded: false,
+    loadingProjects: false, loadingUsers: false, message: "" };
+}
+
+const state = { session: null, csrfToken: "", engineering: emptyEngineering(), epoch: 0 };
 const loginView = document.querySelector("#login-view");
 const shellView = document.querySelector("#shell-view");
 const loginForm = document.querySelector("#login-form");
@@ -55,6 +63,16 @@ async function restoreSession() {
 function acceptSession(payload) {
   state.session = payload;
   state.csrfToken = typeof payload.csrfToken === "string" ? payload.csrfToken : "";
+  state.engineering = emptyEngineering();
+  state.epoch += 1;
+}
+
+function expireSession() {
+  state.session = null;
+  state.csrfToken = "";
+  state.engineering = emptyEngineering();
+  state.epoch += 1;
+  navigate("/login", true);
 }
 
 function internalWorkspacePath(path) {
@@ -123,6 +141,146 @@ function renderWorkspaceCards(items) {
   });
 }
 
+function renderEngineering() {
+  const data = state.engineering;
+  const select = document.querySelector("#project-select");
+  select.replaceChildren();
+  for (const project of data.projects) {
+    const option = document.createElement("option");
+    option.value = project.projectId;
+    option.textContent = `${project.name} (${project.projectId})`;
+    select.append(option);
+  }
+  select.value = data.selectedProjectId;
+  select.disabled = data.projects.length === 0 || data.loadingProjects;
+  document.querySelector("#project-directory-message").textContent = data.message;
+  const moreProjects = document.querySelector("#load-more-projects");
+  moreProjects.hidden = !data.projectCursor && (data.loaded || data.loadingProjects);
+  moreProjects.disabled = data.loadingProjects;
+  moreProjects.textContent = data.projectCursor ? "加载更多工程" : "重试加载工程";
+
+  const rows = document.querySelector("#project-users");
+  rows.replaceChildren();
+  for (const user of data.users) {
+    const row = document.createElement("tr");
+    for (const value of [user.username, user.displayName,
+      user.enabled ? "启用" : "停用", user.userId]) {
+      const cell = document.createElement("td");
+      cell.textContent = value || "—";
+      row.append(cell);
+    }
+    rows.append(row);
+  }
+  if (!data.users.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "muted";
+    cell.textContent = data.loadingUsers ? "正在读取用户…"
+      : data.selectedProjectId ? "当前没有可显示的用户" : "请先选择工程";
+    row.append(cell);
+    rows.append(row);
+  }
+  document.querySelector("#reload-project-users").disabled =
+    !data.selectedProjectId || data.loadingUsers;
+  const moreUsers = document.querySelector("#load-more-users");
+  moreUsers.hidden = !data.userCursor;
+  moreUsers.disabled = data.loadingUsers;
+}
+
+async function loadProjects(append = false) {
+  const data = state.engineering;
+  if (data.loadingProjects) return;
+  const epoch = state.epoch;
+  data.loadingProjects = true;
+  data.message = "正在读取授权工程…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({ limit: "20" });
+    if (append && data.projectCursor)
+      params.set("afterProjectId", data.projectCursor);
+    const response = await fetch(`${API.projects}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.loaded = response.status === 403;
+      data.message = publicError(payload, "工程目录读取失败，请重试");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || !Array.isArray(payload.projects))
+      throw new Error("invalid project directory");
+    const known = new Set(append ? data.projects.map(item => item.projectId) : []);
+    const projects = append ? data.projects.slice() : [];
+    for (const project of payload.projects) {
+      if (project && typeof project.projectId === "string"
+          && typeof project.name === "string" && !known.has(project.projectId)) {
+        projects.push(project);
+        known.add(project.projectId);
+      }
+    }
+    data.projects = projects;
+    data.projectCursor = typeof payload.nextAfterProjectId === "string"
+      ? payload.nextAfterProjectId : null;
+    data.loaded = true;
+    if (!projects.some(item => item.projectId === data.selectedProjectId))
+      data.selectedProjectId = projects.length ? projects[0].projectId : "";
+    data.message = projects.length ? "" : "当前没有可读取的工程";
+    if (data.selectedProjectId && !append) void loadUsers(false);
+  } catch (_) {
+    if (epoch === state.epoch) data.message = "无法连接工程目录，请重试";
+  } finally {
+    if (epoch === state.epoch) {
+      data.loadingProjects = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function loadUsers(append = false) {
+  const data = state.engineering;
+  if (data.loadingUsers || !data.selectedProjectId) return;
+  const epoch = state.epoch;
+  const projectId = data.selectedProjectId;
+  data.loadingUsers = true;
+  if (!append) { data.users = []; data.userCursor = null; }
+  data.message = "正在读取工程用户…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({ projectId, limit: "20" });
+    if (append && data.userCursor)
+      params.set("afterUserId", data.userCursor);
+    const response = await fetch(`${API.users}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.message = response.status === 403 ? "没有读取此工程用户的权限"
+        : publicError(payload, "用户目录读取失败，请重试");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || !Array.isArray(payload.users)) throw new Error("invalid user directory");
+    data.users = append ? data.users.concat(payload.users) : payload.users;
+    data.userCursor = typeof payload.nextAfterUserId === "string"
+      ? payload.nextAfterUserId : null;
+    data.message = data.users.length ? "" : "此工程当前没有可显示的用户";
+  } catch (_) {
+    if (epoch === state.epoch && projectId === data.selectedProjectId)
+      data.message = "无法连接用户目录，请重试";
+  } finally {
+    if (epoch === state.epoch) {
+      data.loadingUsers = false;
+      renderEngineering();
+      if (projectId !== data.selectedProjectId) void loadUsers(false);
+    }
+  }
+}
+
 function renderRoute() {
   if (!state.session) {
     if (window.location.pathname !== "/login")
@@ -154,6 +312,14 @@ function renderRoute() {
     document.querySelector("#shell-title").textContent = "工作区";
     document.querySelector("#workspace-code").textContent = active.id.toUpperCase();
     document.querySelector("#workspace-title").textContent = active.name;
+    const engineering = active.id === "engineering";
+    document.querySelector("#workspace-placeholder").hidden = engineering;
+    document.querySelector("#engineering-panel").hidden = !engineering;
+    if (engineering) {
+      renderEngineering();
+      if (!state.engineering.loaded && !state.engineering.loadingProjects)
+        void loadProjects(false);
+    }
     return;
   }
 
@@ -217,11 +383,23 @@ document.querySelector("#logout-button").addEventListener("click", async () => {
       headers: state.csrfToken ? { "X-CSRF-Token": state.csrfToken } : {}
     });
   } finally {
-    state.session = null;
-    state.csrfToken = "";
-    navigate("/login", true);
+    expireSession();
   }
 });
+
+document.querySelector("#project-select").addEventListener("change", event => {
+  state.engineering.selectedProjectId = event.currentTarget.value;
+  state.engineering.users = [];
+  state.engineering.userCursor = null;
+  renderEngineering();
+  void loadUsers(false);
+});
+document.querySelector("#load-more-projects").addEventListener("click", () =>
+  void loadProjects(Boolean(state.engineering.projectCursor)));
+document.querySelector("#reload-project-users").addEventListener("click", () =>
+  void loadUsers(false));
+document.querySelector("#load-more-users").addEventListener("click", () =>
+  void loadUsers(true));
 
 document.querySelector("#back-to-workspaces").addEventListener("click", () => navigate("/workspaces"));
 document.querySelector("#back-from-password").addEventListener("click", () => navigate("/workspaces"));
@@ -256,15 +434,11 @@ passwordForm.addEventListener("submit", async event => {
     if (!response.ok) {
       message.textContent = publicError(payload, "修改失败，请稍后重试");
       if (response.status === 401) {
-        state.session = null;
-        state.csrfToken = "";
-        navigate("/login", true);
+        expireSession();
       }
       return;
     }
-    state.session = null;
-    state.csrfToken = "";
-    navigate("/login", true);
+    expireSession();
     setMessage("密码已修改，请用新密码重新登录", true);
   } catch (_) {
     message.textContent = "无法连接服务端，请稍后重试";

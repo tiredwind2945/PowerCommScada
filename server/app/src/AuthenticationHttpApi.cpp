@@ -110,6 +110,21 @@ QJsonObject userDirectoryJson(const identity::UserAccount &user)
     };
 }
 
+QJsonObject projectDirectoryJson(
+    const identity::AuthorizedProjectSummary &project)
+{
+    return QJsonObject{
+        {QStringLiteral("projectId"), project.projectId},
+        {QStringLiteral("name"), project.name},
+        {QStringLiteral("status"), project.status},
+        {QStringLiteral("activeRevisionId"),
+         project.activeRevisionId.isEmpty()
+             ? QJsonValue(QJsonValue::Null)
+             : QJsonValue(project.activeRevisionId)},
+        {QStringLiteral("rowVersion"), QString::number(project.rowVersion)},
+    };
+}
+
 QJsonObject sessionJson(const identity::UserAccount &user,
                         const identity::AuthorizationSnapshot &authorization,
                         const identity::SessionRecord &session,
@@ -395,6 +410,47 @@ std::optional<UserDirectoryQuery> parseUserDirectoryQuery(
     if (!idPattern.match(result.projectId).hasMatch()
         || (sawAfter && !idPattern.match(result.afterUserId).hasMatch())
         || result.limit > 100) return std::nullopt;
+    return result;
+}
+
+struct ProjectDirectoryQuery
+{
+    QString afterProjectId;
+    int limit = 20;
+};
+
+std::optional<ProjectDirectoryQuery> parseProjectDirectoryQuery(
+    const transport::HttpRequest &request)
+{
+    if (!request.body.isEmpty() || request.query.size() > 100)
+        return std::nullopt;
+    ProjectDirectoryQuery result;
+    if (request.query.isEmpty()) return result;
+    const QStringList fields = request.query.split(u'&', Qt::KeepEmptyParts);
+    if (fields.size() > 2) return std::nullopt;
+    bool sawLimit = false;
+    bool sawAfter = false;
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    static const QRegularExpression limitPattern(
+        QStringLiteral("^[1-9][0-9]{0,2}$"));
+    for (const QString &field : fields) {
+        if (field.startsWith(QStringLiteral("limit=")) && !sawLimit) {
+            const QString value = field.mid(6);
+            if (!limitPattern.match(value).hasMatch()) return std::nullopt;
+            result.limit = value.toInt();
+            sawLimit = true;
+        } else if (field.startsWith(QStringLiteral("afterProjectId="))
+                   && !sawAfter) {
+            result.afterProjectId = field.mid(15);
+            sawAfter = true;
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (result.limit > 100
+        || (sawAfter && !idPattern.match(result.afterProjectId).hasMatch()))
+        return std::nullopt;
     return result;
 }
 
@@ -846,6 +902,80 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::listUsers(
                 return publicError(context, 404,
                                    QStringLiteral("IAM_USER_NOT_FOUND"),
                                    QStringLiteral("该工程中没有此用户"));
+            case Outcome::ServiceUnavailable:
+                return unavailableResponse(context, false);
+            }
+            return unavailableResponse(context, false);
+        });
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::listProjects(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    const auto query = parseProjectDirectoryQuery(request);
+    if (!query) {
+        return ready(publicError(context, 400,
+                                 QStringLiteral("PROJECT_QUERY_INVALID"),
+                                 QStringLiteral("工程目录参数无效")));
+    }
+    CookieResult session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401,
+                                    QStringLiteral("AUTH_SESSION_INVALID"),
+                                    QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    identity::ProjectDirectoryRequest list;
+    list.rawToken = QString::fromLatin1(session.value);
+    list.afterProjectId = query->afterProjectId;
+    list.limit = query->limit;
+    wipe(session.value);
+    auto submission = m_worker.submit(std::move(list));
+    if (!submission.accepted()) {
+        return ready(unavailableResponse(
+            context, submission.status
+                         == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    }
+    return submission.result.then(
+        QtFuture::Launch::Sync,
+        [context](identity::ProjectDirectoryResult result) {
+            using Outcome = identity::ProjectDirectoryOutcome;
+            switch (result.outcome) {
+            case Outcome::Success: {
+                if (result.projects.size() > 100)
+                    return unavailableResponse(context, false);
+                QJsonArray projects;
+                for (const auto &project : result.projects)
+                    projects.append(projectDirectoryJson(project));
+                auto response = transport::HttpResponse::json(QJsonObject{
+                    {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                    {QStringLiteral("projects"), projects},
+                    {QStringLiteral("nextAfterProjectId"),
+                     result.nextAfterProjectId.isEmpty()
+                         ? QJsonValue(QJsonValue::Null)
+                         : QJsonValue(result.nextAfterProjectId)},
+                });
+                disableCaching(&response);
+                return response;
+            }
+            case Outcome::InvalidRequest:
+                return publicError(context, 400,
+                                   QStringLiteral("PROJECT_QUERY_INVALID"),
+                                   QStringLiteral("工程目录参数无效"));
+            case Outcome::InvalidSession: {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return response;
+            }
+            case Outcome::Forbidden:
+                return publicError(context, 403,
+                                   QStringLiteral("PROJECT_ACCESS_DENIED"),
+                                   QStringLiteral("无权读取工程目录"));
             case Outcome::ServiceUnavailable:
                 return unavailableResponse(context, false);
             }

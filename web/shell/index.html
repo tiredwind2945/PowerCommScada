@@ -91,8 +91,27 @@
         <button id="back-to-workspaces" class="back-button" type="button">← 返回工作区</button>
         <p id="workspace-code" class="eyebrow"></p>
         <h2 id="workspace-title"></h2>
-        <p>工作区外壳已接通，后续业务页面将按实施计划逐步挂载。服务端仍会对每个 API 和订阅逐次授权。</p>
-        <div class="placeholder-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div id="workspace-placeholder">
+          <p>工作区外壳已接通，后续业务页面将按实施计划逐步挂载。服务端仍会对每个 API 和订阅逐次授权。</p>
+          <div class="placeholder-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>
+        <section id="engineering-panel" class="engineering-panel" hidden aria-label="工程用户目录">
+          <p>选择已授权工程，查看该工程的账号目录。服务端会对每次查询重新校验权限。</p>
+          <div class="directory-controls">
+            <label for="project-select">工程</label>
+            <select id="project-select" aria-label="选择工程"></select>
+            <button id="reload-project-users" class="secondary-button" type="button">刷新用户</button>
+            <button id="load-more-projects" class="secondary-button" type="button" hidden>加载更多工程</button>
+          </div>
+          <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
+          <div class="directory-table-wrap">
+            <table class="directory-table">
+              <thead><tr><th scope="col">用户名</th><th scope="col">显示名称</th><th scope="col">状态</th><th scope="col">用户 ID</th></tr></thead>
+              <tbody id="project-users"></tbody>
+            </table>
+          </div>
+          <button id="load-more-users" class="secondary-button" type="button" hidden>加载更多用户</button>
+        </section>
       </article>
       <section id="password-panel" class="workspace-panel password-panel" hidden aria-labelledby="password-title">
         <button id="back-from-password" class="back-button" type="button">← 返回工作区</button>

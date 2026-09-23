@@ -32,6 +32,20 @@ public:
             QStringLiteral("授权仓储不支持用户目录查询"),
             QStringLiteral("AUTHORIZATION_USER_DIRECTORY_UNSUPPORTED"), false});
     }
+    /// 同一条有效工程级绑定同时授予 project.read 时才列出工程。
+    virtual persistence::DbResult<QVector<AuthorizedProjectSummary>>
+    listProjectsForUser(QStringView userId, QStringView afterProjectId,
+                        int maximumRows, const QDateTime &nowUtc)
+    {
+        Q_UNUSED(userId);
+        Q_UNUSED(afterProjectId);
+        Q_UNUSED(maximumRows);
+        Q_UNUSED(nowUtc);
+        return persistence::DbResult<QVector<AuthorizedProjectSummary>>::failure({
+            persistence::DbErrorCode::Unavailable,
+            QStringLiteral("授权仓储不支持工程目录查询"),
+            QStringLiteral("AUTHORIZATION_PROJECT_DIRECTORY_UNSUPPORTED"), false});
+    }
 };
 
 }  // namespace powercommscada::identity

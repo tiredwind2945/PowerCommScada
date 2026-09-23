@@ -27,6 +27,9 @@ public:
     DbResult<QVector<identity::UserAccount>> listUsersForProject(
         QStringView projectId, QStringView afterUserId, int maximumRows,
         const QDateTime &nowUtc) override;
+    DbResult<QVector<identity::AuthorizedProjectSummary>> listProjectsForUser(
+        QStringView userId, QStringView afterProjectId, int maximumRows,
+        const QDateTime &nowUtc) override;
 
 private:
     class Impl;

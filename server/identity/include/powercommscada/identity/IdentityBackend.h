@@ -4,6 +4,7 @@
 #include "powercommscada/identity/SessionService.h"
 #include "powercommscada/identity/PasswordChangeService.h"
 #include "powercommscada/identity/UserLookupService.h"
+#include "powercommscada/identity/ProjectDirectoryService.h"
 
 namespace powercommscada::identity {
 
@@ -30,6 +31,11 @@ public:
     {
         Q_UNUSED(request);
         return {UserLookupOutcome::ServiceUnavailable, {}, {}};
+    }
+    virtual ProjectDirectoryResult listProjects(ProjectDirectoryRequest request)
+    {
+        Q_UNUSED(request);
+        return {ProjectDirectoryOutcome::ServiceUnavailable, {}, {}};
     }
 };
 

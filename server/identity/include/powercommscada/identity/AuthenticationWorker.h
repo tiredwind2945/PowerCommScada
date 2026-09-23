@@ -88,6 +88,16 @@ struct UserDirectorySubmission
     }
 };
 
+struct ProjectDirectorySubmission
+{
+    AuthenticationSubmitStatus status = AuthenticationSubmitStatus::NotRunning;
+    QFuture<ProjectDirectoryResult> result;
+    bool accepted() const
+    {
+        return status == AuthenticationSubmitStatus::Accepted && result.isValid();
+    }
+};
+
 /// 必须在调用线程中创建完整后端对象。该对象应拥有或间接拥有认证所需的
 /// Repository/数据库连接，使它们的创建、使用和销毁都发生在认证线程。
 using AuthenticationBackendFactory =
@@ -113,6 +123,7 @@ public:
     PasswordChangeSubmission submit(PasswordChangeRequest request);
     UserLookupSubmission submit(UserLookupRequest request);
     UserDirectorySubmission submit(UserDirectoryRequest request);
+    ProjectDirectorySubmission submit(ProjectDirectoryRequest request);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
 

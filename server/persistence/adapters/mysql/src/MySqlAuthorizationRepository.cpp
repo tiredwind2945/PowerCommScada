@@ -499,6 +499,77 @@ MySqlAuthorizationRepository::listUsersForProject(
     return DbResult<QVector<identity::UserAccount>>::success(std::move(users));
 }
 
+DbResult<QVector<identity::AuthorizedProjectSummary>>
+MySqlAuthorizationRepository::listProjectsForUser(
+    QStringView userId, QStringView afterProjectId, int maximumRows,
+    const QDateTime &nowUtc)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread) {
+        return DbResult<QVector<identity::AuthorizedProjectSummary>>::failure(
+            thread.error());
+    }
+    if (!stableId(userId)
+        || (!afterProjectId.isEmpty() && !stableId(afterProjectId))
+        || maximumRows < 1 || maximumRows > 101 || !nowUtc.isValid()
+        || nowUtc.timeSpec() != Qt::UTC) {
+        return DbResult<QVector<identity::AuthorizedProjectSummary>>::failure(
+            fixedError(DbErrorCode::InvalidData,
+                       QStringLiteral("工程目录参数无效"),
+                       QStringLiteral("AUTHORIZATION_PROJECT_DIRECTORY_INVALID")));
+    }
+
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT DISTINCT p.project_id, p.name, p.project_status, "
+        "p.active_revision_id, p.row_version "
+        "FROM projects p "
+        "JOIN iam_subject_role_scope_bindings b "
+        "ON b.project_id=p.project_id AND b.subject_type='human_user' "
+        "JOIN iam_roles r ON r.role_id=b.role_id "
+        "JOIN iam_role_permissions rp ON rp.role_id=r.role_id "
+        "WHERE b.subject_id=? AND b.enabled=1 AND r.enabled=1 "
+        "AND b.scope_type='project' AND b.scope_id=p.project_id "
+        "AND rp.permission_key='project.read' "
+        "AND (b.valid_from IS NULL OR b.valid_from<=?) "
+        "AND (b.valid_until IS NULL OR b.valid_until>?) "
+        "AND p.project_id>? ORDER BY p.project_id LIMIT ?"));
+    query.addBindValue(userId.toString());
+    query.addBindValue(nowUtc);
+    query.addBindValue(nowUtc);
+    query.addBindValue(afterProjectId.isEmpty() ? QStringLiteral("")
+                                             : afterProjectId.toString());
+    query.addBindValue(maximumRows);
+    if (!query.exec()) {
+        return DbResult<QVector<identity::AuthorizedProjectSummary>>::failure(
+            sqlError(QStringLiteral("无法读取授权工程目录"), query.lastError(),
+                     QStringLiteral("MYSQL_PROJECT_DIRECTORY_READ_FAILED")));
+    }
+
+    QVector<identity::AuthorizedProjectSummary> projects;
+    while (query.next()) {
+        identity::AuthorizedProjectSummary entry;
+        entry.projectId = query.value(0).toString();
+        entry.name = query.value(1).toString();
+        entry.status = query.value(2).toString();
+        entry.activeRevisionId = query.value(3).toString();
+        entry.rowVersion = query.value(4).toULongLong();
+        if (!stableId(entry.projectId) || entry.name.trimmed().isEmpty()
+            || (entry.status != QStringLiteral("pending_activation")
+                && entry.status != QStringLiteral("active")
+                && entry.status != QStringLiteral("disabled"))
+            || entry.rowVersion == 0) {
+            return DbResult<QVector<identity::AuthorizedProjectSummary>>::failure(
+                fixedError(DbErrorCode::InvalidData,
+                           QStringLiteral("工程目录记录无效"),
+                           QStringLiteral("MYSQL_PROJECT_DIRECTORY_RECORD_INVALID")));
+        }
+        projects.push_back(std::move(entry));
+    }
+    return DbResult<QVector<identity::AuthorizedProjectSummary>>::success(
+        std::move(projects));
+}
+
 DbResult<identity::RoleDefinition>
 MySqlAuthorizationRepository::findRole(QStringView roleId)
 {

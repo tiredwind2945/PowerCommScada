@@ -55,6 +55,11 @@ UserDirectoryResult userDirectoryUnavailable()
     return {UserLookupOutcome::ServiceUnavailable, {}, {}};
 }
 
+ProjectDirectoryResult projectDirectoryUnavailable()
+{
+    return {ProjectDirectoryOutcome::ServiceUnavailable, {}, {}};
+}
+
 }  // namespace
 
 class BoundedAuthenticationWorker::Impl final : public QThread
@@ -105,9 +110,16 @@ public:
         std::shared_ptr<QPromise<UserDirectoryResult>> completion;
     };
 
+    struct ProjectDirectoryPending
+    {
+        ProjectDirectoryRequest request;
+        std::shared_ptr<QPromise<ProjectDirectoryResult>> completion;
+    };
+
     using Pending = std::variant<AuthenticationPending, CurrentSessionPending,
                                  LogoutPending, PasswordChangePending,
-                                 UserLookupPending, UserDirectoryPending>;
+                                 UserLookupPending, UserDirectoryPending,
+                                 ProjectDirectoryPending>;
 
     Impl(AuthenticationBackendFactory backendFactory,
          AuthenticationWorkerPolicy workerPolicy)
@@ -201,9 +213,13 @@ public:
                                                         UserLookupPending>) {
                         wipe(operation.request.rawToken);
                         operation.completion->addResult(userLookupUnavailable());
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        UserDirectoryPending>) {
                         wipe(operation.request.rawToken);
                         operation.completion->addResult(userDirectoryUnavailable());
+                    } else {
+                        wipe(operation.request.rawToken);
+                        operation.completion->addResult(projectDirectoryUnavailable());
                     }
                     operation.completion->finish();
                 }, item);
@@ -234,9 +250,13 @@ public:
                                                         UserLookupPending>) {
                         operation.completion->addResult(
                             backend->lookupUser(std::move(operation.request)));
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        UserDirectoryPending>) {
                         operation.completion->addResult(
                             backend->listUsers(std::move(operation.request)));
+                    } else {
+                        operation.completion->addResult(
+                            backend->listProjects(std::move(operation.request)));
                     }
                 } catch (const std::exception &) {
                     if constexpr (std::is_same_v<Operation,
@@ -256,8 +276,11 @@ public:
                     } else if constexpr (std::is_same_v<Operation,
                                                         UserLookupPending>) {
                         operation.completion->addResult(userLookupUnavailable());
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        UserDirectoryPending>) {
                         operation.completion->addResult(userDirectoryUnavailable());
+                    } else {
+                        operation.completion->addResult(projectDirectoryUnavailable());
                     }
                 } catch (...) {
                     if constexpr (std::is_same_v<Operation,
@@ -277,8 +300,11 @@ public:
                     } else if constexpr (std::is_same_v<Operation,
                                                         UserLookupPending>) {
                         operation.completion->addResult(userLookupUnavailable());
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation,
+                                                        UserDirectoryPending>) {
                         operation.completion->addResult(userDirectoryUnavailable());
+                    } else {
+                        operation.completion->addResult(projectDirectoryUnavailable());
                     }
                 }
                 operation.completion->finish();
@@ -508,6 +534,30 @@ UserDirectorySubmission BoundedAuthenticationWorker::submit(
     QFuture<UserDirectoryResult> result = completion->future();
     ++m_impl->inFlight;
     m_impl->pending.push_back(Impl::UserDirectoryPending{
+        std::move(request), std::move(completion)});
+    m_impl->workAvailable.wakeOne();
+    return {AuthenticationSubmitStatus::Accepted, std::move(result)};
+}
+
+ProjectDirectorySubmission BoundedAuthenticationWorker::submit(
+    ProjectDirectoryRequest request)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        const auto status = m_impl->state == Impl::State::Stopping
+            ? AuthenticationSubmitStatus::ShuttingDown
+            : m_impl->state != Impl::State::Running
+                ? AuthenticationSubmitStatus::NotRunning
+                : AuthenticationSubmitStatus::CapacityExceeded;
+        wipe(request.rawToken);
+        return {status, {}};
+    }
+    auto completion = std::make_shared<QPromise<ProjectDirectoryResult>>();
+    completion->start();
+    QFuture<ProjectDirectoryResult> result = completion->future();
+    ++m_impl->inFlight;
+    m_impl->pending.push_back(Impl::ProjectDirectoryPending{
         std::move(request), std::move(completion)});
     m_impl->workAvailable.wakeOne();
     return {AuthenticationSubmitStatus::Accepted, std::move(result)};

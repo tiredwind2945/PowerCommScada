@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/project-directory-query.schema.json",
+  "title": "GET /api/v1/projects 查询参数",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+    "afterProjectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

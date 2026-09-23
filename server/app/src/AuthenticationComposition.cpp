@@ -115,6 +115,7 @@ public:
                            registeredWorkspaces())
         , m_passwordChange(*m_identities, m_sessionService, m_passwords)
         , m_userLookup(*m_identities, *m_authorizations, m_sessionService)
+        , m_projectDirectory(*m_authorizations, m_sessionService)
     {
     }
 
@@ -153,6 +154,12 @@ public:
         return m_userLookup.list(std::move(request));
     }
 
+    identity::ProjectDirectoryResult listProjects(
+        identity::ProjectDirectoryRequest request) override
+    {
+        return m_projectDirectory.list(std::move(request));
+    }
+
 private:
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
@@ -165,6 +172,7 @@ private:
     identity::SessionService m_sessionService;
     identity::PasswordChangeService m_passwordChange;
     identity::UserLookupService m_userLookup;
+    identity::ProjectDirectoryService m_projectDirectory;
 };
 
 std::unique_ptr<identity::IIdentityBackend> connectBackend(

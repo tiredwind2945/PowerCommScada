@@ -53,6 +53,16 @@ struct AuthorizationSnapshot
     QVector<RoleBinding> bindings;
 };
 
+/// 已授权工程目录的公开读模型；不承载授权本身。
+struct AuthorizedProjectSummary
+{
+    QString projectId;
+    QString name;
+    QString status;
+    QString activeRevisionId;
+    quint64 rowVersion = 1;
+};
+
 QString subjectTypeName(SubjectType type);
 bool parseSubjectType(QStringView value, SubjectType *type);
 QString scopeTypeName(ScopeType type);

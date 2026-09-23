@@ -164,6 +164,7 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QCOMPARE(statusCode, 200);
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/html")));
     QVERIFY(html.contains(QByteArrayLiteral("id=\"login-form\"")));
+    QVERIFY(html.contains(QByteArrayLiteral("id=\"engineering-panel\"")));
     QVERIFY(html.contains(QByteArrayLiteral("/assets/login.js")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("default-src 'self'")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
@@ -174,6 +175,8 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QCOMPARE(statusCode, 200);
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/auth/login")));
+    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/projects")));
+    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/iam/users")));
 
     application.stop();
 }
