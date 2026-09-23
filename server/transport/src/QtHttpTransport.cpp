@@ -71,6 +71,7 @@ HttpRequest QtHttpTransport::toRequestView(const QHttpServerRequest &request)
     HttpRequest view;
     view.method = methodName(request.method());
     view.path = request.url().path();
+    view.query = request.url().query(QUrl::FullyEncoded);
     view.body = request.body();
     view.peerAddress = request.remoteAddress().toString().toLower();
 

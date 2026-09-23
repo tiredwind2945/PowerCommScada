@@ -10,7 +10,7 @@ contracts/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
 ├── package/
 │   └── v1/         中立工程包 manifest 与记录 schema
-└── forward/        SCADA 与 Forward 之间的内部协议契约（尚未冻结）
+└── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
 
 版本以路径或 `schemaVersion` 字段表达。破坏性变更升版本，兼容性变更走新增可选字段。
@@ -59,6 +59,7 @@ contracts/
 | 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 登录与 `GET /api/v1/auth/me` 已实现；含工作区、期限、授权版本和 CSRF 令牌 | `tests/unit/test_authorization.cpp`、`tests/unit/test_session.cpp`、`tests/unit/test_authentication_service.cpp`、`tests/unit/test_session_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 退出响应 | `http/v1/auth-logout-response.schema.json` | 幂等退出响应及 Cookie 失效语义 | `tests/unit/test_authentication_http_api.cpp` |
 | 自助改密 | `http/v1/auth-password-change-request.schema.json`、`http/v1/auth-password-change-response.schema.json` | `POST /api/v1/auth/password`；当前会话、同源、CSRF、旧密码与 `identity.password.change_self` 或 `iam.user.manage` 授权；成功后所有会话失效 | `tests/integration/test_mysql_probe.cpp` |
+| 工程范围用户查询 | `http/v1/iam-user-lookup-query.schema.json`、`http/v1/iam-user-lookup-response.schema.json` | `GET /api/v1/iam/users?projectId=…&userId=…`；同一有效项目范围绑定需有 `iam.user.read`，目标用户也须在该工程有有效绑定；不返回密码摘要 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
 | 工程修订记录 v1 | `package/v1/project-revision.schema.json` | `project.revisions` 参与器已实现记录级导出、恢复、克隆引用重写与导入转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
@@ -68,7 +69,18 @@ contracts/
 ## 待冻结（阻塞后续增量）
 
 - 持久化/多实例共享失败限制、可查询的持久认证审计和期限配置入口（当前路由只允许回环单实例经同机 HTTPS 入口代理；进程内账号/来源双桶不能作为多实例最终方案）。
-- 与 Forward 的内部协议首条握手与 `PointUpdateBatch` / `EventBatch` 结构（阻塞 `server/integration/forward`）。
+- Forward 内部协议的握手、机器身份、快照/增量边界、`EventBatch`、持久确认与恢复契约（阻塞真实纳管）。
+
+### D3 进行中：点值批次草案
+
+`forward/v1/point-update-batch.schema.json` 已定义 `PointUpdateBatch` 的只读增量形状；
+`server/integration/forward` 已有严格解码器和 `tests/unit/test_forward_point_batch.cpp`。
+批次最多 1024 条、载荷最多 1 MiB，序号在同一批次内严格递增。`streamId`
+在节点重启或序号重置时必须更换；每条更新分别携带 `sourceGeneration`、
+`sequence`、类型化值、统一/原始质量、可空源时间和独立的接收时间。
+64 位整数和时间秒数使用十进制字符串。解码只验证结构和数值范围；
+节点机器身份、工程归属、已发布配置版本、跨批次游标和旧来源代次拦截
+仍须由后续纳管会话完成。**这不是 D3 关闭或 Forward 联调完成的声明。**
 
 ## v1.1 需求修订的契约约束（待形成 schema）
 

@@ -3,6 +3,7 @@
 #include "powercommscada/identity/AuthenticationService.h"
 #include "powercommscada/identity/SessionService.h"
 #include "powercommscada/identity/PasswordChangeService.h"
+#include "powercommscada/identity/UserLookupService.h"
 
 namespace powercommscada::identity {
 
@@ -19,6 +20,11 @@ public:
     {
         Q_UNUSED(request);
         return {PasswordChangeOutcome::ServiceUnavailable};
+    }
+    virtual UserLookupResult lookupUser(UserLookupRequest request)
+    {
+        Q_UNUSED(request);
+        return {UserLookupOutcome::ServiceUnavailable, std::nullopt};
     }
 };
 

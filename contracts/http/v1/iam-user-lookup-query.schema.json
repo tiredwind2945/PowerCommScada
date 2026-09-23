@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/iam-user-lookup-query.schema.json",
+  "title": "GET /api/v1/iam/users 查询参数",
+  "description": "只查询指定工程中有当前有效绑定的一名用户。查询参数不代表授权。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "userId"],
+  "properties": {
+    "projectId": {"$ref": "#/$defs/id"},
+    "userId": {"$ref": "#/$defs/id"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

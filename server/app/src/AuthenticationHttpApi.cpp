@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLoggingCategory>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <utility>
@@ -314,6 +315,33 @@ std::optional<identity::PasswordChangeRequest> parsePasswordChangeRequest(
         object.value(QStringLiteral("newPassword")).toString(), {}};
 }
 
+std::optional<QPair<QString, QString>> parseUserLookupQuery(
+    const transport::HttpRequest &request)
+{
+    if (!request.body.isEmpty() || request.query.isEmpty()
+        || request.query.size() > 160) return std::nullopt;
+    const QStringList fields = request.query.split(u'&', Qt::KeepEmptyParts);
+    if (fields.size() != 2) return std::nullopt;
+    QString projectId;
+    QString userId;
+    for (const QString &field : fields) {
+        if (field.startsWith(QStringLiteral("projectId="))
+            && projectId.isEmpty()) {
+            projectId = field.mid(10);
+        } else if (field.startsWith(QStringLiteral("userId="))
+                   && userId.isEmpty()) {
+            userId = field.mid(7);
+        } else {
+            return std::nullopt;
+        }
+    }
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    if (!idPattern.match(projectId).hasMatch()
+        || !idPattern.match(userId).hasMatch()) return std::nullopt;
+    return QPair<QString, QString>{projectId, userId};
+}
+
 }  // namespace
 
 AuthenticationHttpApi::AuthenticationHttpApi(
@@ -614,6 +642,86 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::changePassword(
                                    QStringLiteral("账号状态已变化，请重新登录后重试"));
             case Outcome::ServiceBusy:
                 return unavailableResponse(context, true);
+            case Outcome::ServiceUnavailable:
+                return unavailableResponse(context, false);
+            }
+            return unavailableResponse(context, false);
+        });
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::lookupUser(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    const auto query = parseUserLookupQuery(request);
+    if (!query) {
+        return ready(publicError(context, 400, QStringLiteral("IAM_QUERY_INVALID"),
+                                 QStringLiteral("用户查询参数无效")));
+    }
+    CookieResult session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401,
+                                    QStringLiteral("AUTH_SESSION_INVALID"),
+                                    QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    identity::UserLookupRequest lookup;
+    lookup.rawToken = QString::fromLatin1(session.value);
+    lookup.projectId = query->first;
+    lookup.userId = query->second;
+    wipe(session.value);
+    auto submission = m_worker.submit(std::move(lookup));
+    if (!submission.accepted()) {
+        return ready(unavailableResponse(
+            context, submission.status
+                         == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    }
+    return submission.result.then(
+        QtFuture::Launch::Sync,
+        [context, projectId = query->first](identity::UserLookupResult result) {
+            using Outcome = identity::UserLookupOutcome;
+            switch (result.outcome) {
+            case Outcome::Success: {
+                if (!result.user)
+                    return unavailableResponse(context, false);
+                const identity::UserAccount &user = *result.user;
+                auto response = transport::HttpResponse::json(QJsonObject{
+                    {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                    {QStringLiteral("projectId"), projectId},
+                    {QStringLiteral("user"), QJsonObject{
+                        {QStringLiteral("userId"), user.userId},
+                        {QStringLiteral("username"), user.username},
+                        {QStringLiteral("displayName"), user.displayName},
+                        {QStringLiteral("enabled"), user.enabled},
+                        {QStringLiteral("passwordChangeRequired"),
+                         user.passwordChangeRequired},
+                        {QStringLiteral("authzVersion"),
+                         QString::number(user.authzVersion)},
+                        {QStringLiteral("rowVersion"),
+                         QString::number(user.rowVersion)}}}});
+                disableCaching(&response);
+                return response;
+            }
+            case Outcome::InvalidRequest:
+                return publicError(context, 400, QStringLiteral("IAM_QUERY_INVALID"),
+                                   QStringLiteral("用户查询参数无效"));
+            case Outcome::InvalidSession: {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return response;
+            }
+            case Outcome::Forbidden:
+                return publicError(context, 403,
+                                   QStringLiteral("IAM_ACCESS_DENIED"),
+                                   QStringLiteral("无权读取该工程用户"));
+            case Outcome::NotFound:
+                return publicError(context, 404,
+                                   QStringLiteral("IAM_USER_NOT_FOUND"),
+                                   QStringLiteral("该工程中没有此用户"));
             case Outcome::ServiceUnavailable:
                 return unavailableResponse(context, false);
             }

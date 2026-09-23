@@ -32,6 +32,8 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> changePassword(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> lookupUser(
+        const transport::HttpRequest &request);
 
     static QByteArray sessionCookieName();
 

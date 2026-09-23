@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/iam-user-lookup-response.schema.json",
+  "title": "GET /api/v1/iam/users 成功响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "user"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "user": {
+      "type": "object", "additionalProperties": false,
+      "required": ["userId", "username", "displayName", "enabled", "passwordChangeRequired", "authzVersion", "rowVersion"],
+      "properties": {
+        "userId": {"type": "string", "minLength": 1},
+        "username": {"type": "string", "minLength": 1},
+        "displayName": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "passwordChangeRequired": {"type": "boolean"},
+        "authzVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+      }
+    }
+  }
+}

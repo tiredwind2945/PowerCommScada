@@ -17,6 +17,7 @@ struct BackendState
     identity::IssuedSession issued;
     QString sourceKey;
     bool loggedIn = false;
+    bool allowUserLookup = true;
 };
 
 identity::WorkspaceDefinition workspace()
@@ -90,6 +91,19 @@ public:
             m_state->loggedIn = false;
         return {identity::LogoutOutcome::Success,
                 identity::LogoutDiagnostic::None};
+    }
+
+    identity::UserLookupResult lookupUser(
+        identity::UserLookupRequest request) override
+    {
+        if (!m_state->loggedIn || request.rawToken != m_state->issued.rawToken)
+            return {identity::UserLookupOutcome::InvalidSession, std::nullopt};
+        if (!m_state->allowUserLookup)
+            return {identity::UserLookupOutcome::Forbidden, std::nullopt};
+        if (request.projectId != QStringLiteral("project-1")
+            || request.userId != m_state->user.userId)
+            return {identity::UserLookupOutcome::NotFound, std::nullopt};
+        return {identity::UserLookupOutcome::Success, m_state->user};
     }
 
 private:
@@ -171,6 +185,7 @@ class TestAuthenticationHttpApi : public QObject
 private slots:
     void rejectsUntrustedOriginAndMalformedLogin();
     void completesCookieSessionAndCsrfProtectedLogout();
+    void userLookupRequiresSessionAndExactQuery();
 };
 
 void TestAuthenticationHttpApi::rejectsUntrustedOriginAndMalformedLogin()
@@ -201,6 +216,51 @@ void TestAuthenticationHttpApi::rejectsUntrustedOriginAndMalformedLogin()
     QCOMPARE(QJsonDocument::fromJson(malformedResponse.body).object()
                  .value(QStringLiteral("code")).toString(),
              QStringLiteral("AUTH_REQUEST_INVALID"));
+    QVERIFY(worker.stop());
+}
+
+void TestAuthenticationHttpApi::userLookupRequiresSessionAndExactQuery()
+{
+    const auto backendState = state();
+    identity::BoundedAuthenticationWorker worker(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    QVERIFY(worker.start());
+    app::AuthenticationHttpApi api(worker, {});
+    auto lookup = request(QStringLiteral("GET"),
+                          QStringLiteral("/api/v1/iam/users"));
+    lookup.query = QStringLiteral("projectId=project-1&userId=user-001");
+    QCOMPARE(waitFor(api.lookupUser(lookup)).status, 401);
+
+    lookup.query = QStringLiteral("projectId=project-1&userId=user-001&admin=true");
+    QCOMPARE(waitFor(api.lookupUser(lookup)).status, 400);
+    lookup.query = QStringLiteral("projectId=project-1&userId=user-001");
+    backendState->loggedIn = true;
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued.has_value());
+    backendState->issued = *issued;
+    lookup.headers.insert(QStringLiteral("cookie"),
+                          QString::fromLatin1(
+                              app::AuthenticationHttpApi::sessionCookieName()
+                              + '=' + issued->rawToken.toLatin1()));
+    auto allowed = waitFor(api.lookupUser(lookup));
+    QCOMPARE(allowed.status, 200);
+    const auto payload = QJsonDocument::fromJson(allowed.body).object();
+    QCOMPARE(payload.value(QStringLiteral("projectId")).toString(),
+             QStringLiteral("project-1"));
+    QCOMPARE(payload.value(QStringLiteral("user")).toObject()
+                 .value(QStringLiteral("userId")).toString(),
+             QStringLiteral("user-001"));
+    QVERIFY(!allowed.body.contains("derivedKey"));
+    QVERIFY(!allowed.body.contains(issued->rawToken.toLatin1()));
+
+    backendState->allowUserLookup = false;
+    QCOMPARE(waitFor(api.lookupUser(lookup)).status, 403);
+    backendState->allowUserLookup = true;
+    lookup.query = QStringLiteral("projectId=other-project&userId=user-001");
+    QCOMPARE(waitFor(api.lookupUser(lookup)).status, 404);
     QVERIFY(worker.stop());
 }
 

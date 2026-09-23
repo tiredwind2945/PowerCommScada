@@ -39,6 +39,7 @@ const QString kLoginPath = QStringLiteral("/api/v1/auth/login");
 const QString kCurrentSessionPath = QStringLiteral("/api/v1/auth/me");
 const QString kLogoutPath = QStringLiteral("/api/v1/auth/logout");
 const QString kPasswordChangePath = QStringLiteral("/api/v1/auth/password");
+const QString kUserLookupPath = QStringLiteral("/api/v1/iam/users");
 const QString kWebRootPath = QStringLiteral("/");
 const QString kLoginPagePath = QStringLiteral("/login");
 const QString kWorkspacePagePath = QStringLiteral("/workspaces");
@@ -234,6 +235,11 @@ void Application::registerRoutes()
             QStringLiteral("POST"), kPasswordChangePath,
             [this](const transport::HttpRequest &request) {
                 return m_authenticationHttpApi->changePassword(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kUserLookupPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->lookupUser(request);
             });
     }
 }

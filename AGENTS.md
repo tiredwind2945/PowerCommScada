@@ -123,12 +123,12 @@ ctest --preset windows-msvc-qt6-debug      # 测试
 powercommscada-server -c config/server.example.json   # 默认读 <可执行文件目录>/server.json
 ```
 
-启动失败会以可读原因退出：配置错误退出码 2，监听失败退出码 3。停止用 Ctrl+C / SIGTERM，走优雅停止路径。当前仅监听回环地址，`GET /api/v1/health` 是唯一已实现接口。
+启动失败会以可读原因退出：配置错误退出码 2，监听失败退出码 3。停止用 Ctrl+C / SIGTERM，走优雅停止路径。当前仅监听回环地址；已实现 health、身份登录/会话/改密与工程范围单用户只读查询接口，具体边界见 `contracts/README.md`。
 
 ## 9. 当前状态
 
-仓库已有可运行后台骨架：CMake 工程、传输契约层与 Qt 实现层、组合根、启动配置、健康检查，以及 14 个模块的可链接工厂与依赖/生命周期注册；单元测试 3/3 通过。除 health 外没有业务 API，模块工厂返回 `ModuleMaturity::Skeleton`，**不得描述为相应业务能力已具备**。Web 目录当前只有职责说明，未冻结或创建前端工具链。
+仓库已有可运行后台骨架：CMake 工程、传输契约层与 Qt 实现层、组合根、启动配置、健康检查，以及 14 个模块的可链接工厂与依赖/生命周期注册。已有 MySQL Project/Identity/Authorization/Session 等仓储切片、身份 HTTP API 与内置 Web 登录/工作区占位外壳；身份、工程和 Forward 仍未形成完整业务闭环，模块工厂保持 `ModuleMaturity::Skeleton`，**不得描述为相应业务能力已具备**。测试数量及实测平台以当次 CTest 和实施记录为准。
 
-尚未核对：`PowerCommFramework` 的实际构建结果与 public API 行为（当前只有静态审计结论）、Forward 的实际运行能力。除 contracts 已登记的 health 外，业务接口与状态机仍待形成并冻结契约。
+`PowerCommFramework` 的已验证构建/模拟回归范围见 `docs/architecture/P0-W0b验证记录.md`；真实设备互操作和 Forward 服务能力仍待验证。已登记契约见 `contracts/README.md`；Forward 握手、恢复和其余业务接口仍待形成并冻结。
 
 按模块关闭前置门槛：`D1` 复用/独立 Forward 服务 ADR（优先在既有转发仓库链接 app）、`D2` 技术与发布许可、`D3` 数据/事件恢复契约、`D4` 持久化语义；W7a 包参与器从首个实体同步建设。无关骨架验证无需等待全部门槛关闭。详见需求 §21 与实施计划第 5 节；大容量和高可用分别验收。

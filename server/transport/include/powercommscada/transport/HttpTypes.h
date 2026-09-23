@@ -19,6 +19,8 @@ struct HttpRequest
     QString method;
     /// 不含查询串的路径，例如 /api/v1/health。
     QString path;
+    /// 保留百分号编码的查询串，不含前导 ?；业务边界自行校验允许字段。
+    QString query;
     /// 请求头，键统一转为小写。
     QHash<QString, QString> headers;
     QByteArray body;

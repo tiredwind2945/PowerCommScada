@@ -18,6 +18,7 @@ target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/SessionService.h
     include/powercommscada/identity/PermissionCatalog.h
     include/powercommscada/identity/WorkspaceAccess.h
+    include/powercommscada/identity/UserLookupService.h
     src/Authorization.cpp
     src/AuthorizationModels.cpp
     src/AuthenticationService.cpp
@@ -31,6 +32,7 @@ target_sources(powercommscada_identity PRIVATE
     src/SessionService.cpp
     src/PermissionCatalog.cpp
     src/WorkspaceAccess.cpp
+    src/UserLookupService.cpp
 )
 
 target_link_libraries(powercommscada_identity

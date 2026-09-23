@@ -114,6 +114,7 @@ public:
         , m_sessionService(*m_identities, *m_authorizations, *m_sessions,
                            registeredWorkspaces())
         , m_passwordChange(*m_identities, m_sessionService, m_passwords)
+        , m_userLookup(*m_identities, *m_authorizations, m_sessionService)
     {
     }
 
@@ -140,6 +141,12 @@ public:
         return m_passwordChange.change(std::move(request));
     }
 
+    identity::UserLookupResult lookupUser(
+        identity::UserLookupRequest request) override
+    {
+        return m_userLookup.lookup(std::move(request));
+    }
+
 private:
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
@@ -151,6 +158,7 @@ private:
     identity::AuthenticationService m_service;
     identity::SessionService m_sessionService;
     identity::PasswordChangeService m_passwordChange;
+    identity::UserLookupService m_userLookup;
 };
 
 std::unique_ptr<identity::IIdentityBackend> connectBackend(

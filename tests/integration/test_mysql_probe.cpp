@@ -807,7 +807,8 @@ int main(int argc, char *argv[])
             QStringLiteral("role-login-%1").arg(authenticationSuffix);
         loginRole.name = QStringLiteral("认证集成测试运行角色");
         loginRole.permissions = {QStringLiteral("workspace.ops.enter"),
-                                 QStringLiteral("identity.password.change_self")};
+                                 QStringLiteral("identity.password.change_self"),
+                                 QStringLiteral("iam.user.read")};
         if (!authorizationRepository->createRole(loginRole)) {
             qCritical() << "认证编排测试角色创建失败";
             return 1;
@@ -1126,6 +1127,51 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        const QUrl userLookupUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2&userId=%3")
+            .arg(httpApplication.listeningPort())
+            .arg(projectId, authenticationIdentity.user.userId));
+        const HttpResult userLookup = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), userLookupUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        const QJsonObject userLookupPayload =
+            QJsonDocument::fromJson(userLookup.body).object();
+        if (!userLookup.completed || userLookup.status != 200
+            || userLookupPayload.value(QStringLiteral("projectId")).toString()
+                   != projectId
+            || userLookupPayload.value(QStringLiteral("user")).toObject()
+                   .value(QStringLiteral("userId")).toString()
+                   != authenticationIdentity.user.userId
+            || userLookup.body.contains("derivedKey")) {
+            qCritical() << "MySQL 授权用户查询失败" << userLookup.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
+        const QUrl crossProjectLookupUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2&userId=%3")
+            .arg(httpApplication.listeningPort())
+            .arg(otherProject.projectId, authenticationIdentity.user.userId));
+        const HttpResult crossProjectLookup = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), crossProjectLookupUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        const QUrl missingUserLookupUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2&userId=missing-user")
+            .arg(httpApplication.listeningPort())
+            .arg(projectId));
+        const HttpResult missingUserLookup = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), missingUserLookupUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        if (!crossProjectLookup.completed || crossProjectLookup.status != 403
+            || !missingUserLookup.completed || missingUserLookup.status != 404) {
+            qCritical() << "MySQL 用户查询工程范围或不存在目标判定失败"
+                        << crossProjectLookup.status << missingUserLookup.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
         const QUrl logoutUrl(QStringLiteral(
             "http://127.0.0.1:%1/api/v1/auth/logout")
                                  .arg(httpApplication.listeningPort()));
@@ -1285,6 +1331,9 @@ int main(int argc, char *argv[])
         const QByteArray unprivilegedCookie = cookieFromResponse(
             unprivilegedLogin,
             powercommscada::app::AuthenticationHttpApi::sessionCookieName());
+        const HttpResult deniedUserLookup = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), userLookupUrl, {},
+            {{QByteArrayLiteral("Cookie"), unprivilegedCookie}});
         const QByteArray unprivilegedCsrf = QJsonDocument::fromJson(
             unprivilegedLogin.body).object()
                                         .value(QStringLiteral("csrfToken"))
@@ -1296,9 +1345,11 @@ int main(int argc, char *argv[])
             &httpClient, QByteArrayLiteral("POST"), changeUrl, changeBody,
             unprivilegedHeaders);
         if (unprivilegedLogin.status != 200 || unprivilegedCookie.isEmpty()
+            || deniedUserLookup.status != 403
             || deniedChange.status != 403) {
-            qCritical() << "未授权账号能够调用改密接口"
-                        << unprivilegedLogin.status << deniedChange.status;
+            qCritical() << "未授权账号能够调用用户查询或改密接口"
+                        << unprivilegedLogin.status << deniedUserLookup.status
+                        << deniedChange.status;
             httpApplication.stop();
             qunsetenv(compositionPepperVariable.constData());
             return 1;
