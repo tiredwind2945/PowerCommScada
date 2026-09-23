@@ -85,3 +85,8 @@ powercommscada_add_unit_test(powercommscada_unit_forward_sequence_gate
     test_forward_sequence_gate.cpp)
 target_link_libraries(powercommscada_unit_forward_sequence_gate PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_snapshot_cursor
+    test_forward_snapshot_cursor.cpp)
+target_link_libraries(powercommscada_unit_forward_snapshot_cursor PRIVATE
+    powercommscada_integration_forward)
