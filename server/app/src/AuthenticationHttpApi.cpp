@@ -97,6 +97,19 @@ QJsonObject workspaceJson(const identity::WorkspaceDefinition &workspace)
     };
 }
 
+QJsonObject userDirectoryJson(const identity::UserAccount &user)
+{
+    return QJsonObject{
+        {QStringLiteral("userId"), user.userId},
+        {QStringLiteral("username"), user.username},
+        {QStringLiteral("displayName"), user.displayName},
+        {QStringLiteral("enabled"), user.enabled},
+        {QStringLiteral("passwordChangeRequired"), user.passwordChangeRequired},
+        {QStringLiteral("authzVersion"), QString::number(user.authzVersion)},
+        {QStringLiteral("rowVersion"), QString::number(user.rowVersion)},
+    };
+}
+
 QJsonObject sessionJson(const identity::UserAccount &user,
                         const identity::AuthorizationSnapshot &authorization,
                         const identity::SessionRecord &session,
@@ -340,6 +353,49 @@ std::optional<QPair<QString, QString>> parseUserLookupQuery(
     if (!idPattern.match(projectId).hasMatch()
         || !idPattern.match(userId).hasMatch()) return std::nullopt;
     return QPair<QString, QString>{projectId, userId};
+}
+
+struct UserDirectoryQuery
+{
+    QString projectId;
+    QString afterUserId;
+    int limit = 20;
+};
+
+std::optional<UserDirectoryQuery> parseUserDirectoryQuery(
+    const transport::HttpRequest &request)
+{
+    if (!request.body.isEmpty() || request.query.isEmpty()
+        || request.query.size() > 180) return std::nullopt;
+    const QStringList fields = request.query.split(u'&', Qt::KeepEmptyParts);
+    if (fields.size() < 1 || fields.size() > 3) return std::nullopt;
+    UserDirectoryQuery result;
+    bool sawLimit = false;
+    bool sawAfter = false;
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    static const QRegularExpression limitPattern(QStringLiteral("^[1-9][0-9]{0,2}$"));
+    for (const QString &field : fields) {
+        if (field.startsWith(QStringLiteral("projectId="))
+            && result.projectId.isEmpty()) {
+            result.projectId = field.mid(10);
+        } else if (field.startsWith(QStringLiteral("limit=")) && !sawLimit) {
+            const QString value = field.mid(6);
+            if (!limitPattern.match(value).hasMatch()) return std::nullopt;
+            result.limit = value.toInt();
+            sawLimit = true;
+        } else if (field.startsWith(QStringLiteral("afterUserId="))
+                   && !sawAfter) {
+            result.afterUserId = field.mid(12);
+            sawAfter = true;
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (!idPattern.match(result.projectId).hasMatch()
+        || (sawAfter && !idPattern.match(result.afterUserId).hasMatch())
+        || result.limit > 100) return std::nullopt;
+    return result;
 }
 
 }  // namespace
@@ -690,23 +746,91 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::lookupUser(
                 auto response = transport::HttpResponse::json(QJsonObject{
                     {QStringLiteral("schemaVersion"), QStringLiteral("1")},
                     {QStringLiteral("projectId"), projectId},
-                    {QStringLiteral("user"), QJsonObject{
-                        {QStringLiteral("userId"), user.userId},
-                        {QStringLiteral("username"), user.username},
-                        {QStringLiteral("displayName"), user.displayName},
-                        {QStringLiteral("enabled"), user.enabled},
-                        {QStringLiteral("passwordChangeRequired"),
-                         user.passwordChangeRequired},
-                        {QStringLiteral("authzVersion"),
-                         QString::number(user.authzVersion)},
-                        {QStringLiteral("rowVersion"),
-                         QString::number(user.rowVersion)}}}});
+                    {QStringLiteral("user"), userDirectoryJson(user)}});
                 disableCaching(&response);
                 return response;
             }
             case Outcome::InvalidRequest:
                 return publicError(context, 400, QStringLiteral("IAM_QUERY_INVALID"),
                                    QStringLiteral("用户查询参数无效"));
+            case Outcome::InvalidSession: {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return response;
+            }
+            case Outcome::Forbidden:
+                return publicError(context, 403,
+                                   QStringLiteral("IAM_ACCESS_DENIED"),
+                                   QStringLiteral("无权读取该工程用户"));
+            case Outcome::NotFound:
+                return publicError(context, 404,
+                                   QStringLiteral("IAM_USER_NOT_FOUND"),
+                                   QStringLiteral("该工程中没有此用户"));
+            case Outcome::ServiceUnavailable:
+                return unavailableResponse(context, false);
+            }
+            return unavailableResponse(context, false);
+        });
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::listUsers(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    const auto query = parseUserDirectoryQuery(request);
+    if (!query) {
+        return ready(publicError(context, 400, QStringLiteral("IAM_QUERY_INVALID"),
+                                 QStringLiteral("用户目录参数无效")));
+    }
+    CookieResult session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401,
+                                    QStringLiteral("AUTH_SESSION_INVALID"),
+                                    QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    identity::UserDirectoryRequest list;
+    list.rawToken = QString::fromLatin1(session.value);
+    list.projectId = query->projectId;
+    list.afterUserId = query->afterUserId;
+    list.limit = query->limit;
+    wipe(session.value);
+    auto submission = m_worker.submit(std::move(list));
+    if (!submission.accepted()) {
+        return ready(unavailableResponse(
+            context, submission.status
+                         == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    }
+    return submission.result.then(
+        QtFuture::Launch::Sync,
+        [context, projectId = query->projectId](identity::UserDirectoryResult result) {
+            using Outcome = identity::UserLookupOutcome;
+            switch (result.outcome) {
+            case Outcome::Success: {
+                if (result.users.size() > 100)
+                    return unavailableResponse(context, false);
+                QJsonArray users;
+                for (const auto &user : result.users)
+                    users.append(userDirectoryJson(user));
+                QJsonValue next = result.nextAfterUserId.isEmpty()
+                    ? QJsonValue(QJsonValue::Null)
+                    : QJsonValue(result.nextAfterUserId);
+                auto response = transport::HttpResponse::json(QJsonObject{
+                    {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                    {QStringLiteral("projectId"), projectId},
+                    {QStringLiteral("users"), users},
+                    {QStringLiteral("nextAfterUserId"), next},
+                });
+                disableCaching(&response);
+                return response;
+            }
+            case Outcome::InvalidRequest:
+                return publicError(context, 400, QStringLiteral("IAM_QUERY_INVALID"),
+                                   QStringLiteral("用户目录参数无效"));
             case Outcome::InvalidSession: {
                 auto response = publicError(context, 401,
                     QStringLiteral("AUTH_SESSION_INVALID"),

@@ -26,6 +26,11 @@ public:
         Q_UNUSED(request);
         return {UserLookupOutcome::ServiceUnavailable, std::nullopt};
     }
+    virtual UserDirectoryResult listUsers(UserDirectoryRequest request)
+    {
+        Q_UNUSED(request);
+        return {UserLookupOutcome::ServiceUnavailable, {}, {}};
+    }
 };
 
 }  // namespace powercommscada::identity

@@ -8,6 +8,9 @@
   "properties": {
     "schemaVersion": {"const": "1"},
     "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "user": {"$ref": "#/$defs/user"}
+  },
+  "$defs": {
     "user": {
       "type": "object", "additionalProperties": false,
       "required": ["userId", "username", "displayName", "enabled", "passwordChangeRequired", "authzVersion", "rowVersion"],

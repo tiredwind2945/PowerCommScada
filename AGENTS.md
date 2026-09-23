@@ -123,7 +123,7 @@ ctest --preset windows-msvc-qt6-debug      # 测试
 powercommscada-server -c config/server.example.json   # 默认读 <可执行文件目录>/server.json
 ```
 
-启动失败会以可读原因退出：配置错误退出码 2，监听失败退出码 3。停止用 Ctrl+C / SIGTERM，走优雅停止路径。当前仅监听回环地址；已实现 health、身份登录/会话/改密与工程范围单用户只读查询接口，具体边界见 `contracts/README.md`。
+启动失败会以可读原因退出：配置错误退出码 2，监听失败退出码 3。停止用 Ctrl+C / SIGTERM，走优雅停止路径。当前仅监听回环地址；已实现 health、身份登录/会话/改密与工程范围单用户查询和分页目录接口，具体边界见 `contracts/README.md`。
 
 ## 9. 当前状态
 

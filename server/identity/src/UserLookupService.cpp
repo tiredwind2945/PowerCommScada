@@ -80,4 +80,45 @@ UserLookupResult UserLookupService::lookup(UserLookupRequest request)
     return {UserLookupOutcome::Success, target.value()->user};
 }
 
+UserDirectoryResult UserLookupService::list(UserDirectoryRequest request)
+{
+    struct TokenWipe final {
+        QString &token;
+        ~TokenWipe() { wipe(token); }
+    } tokenWipe{request.rawToken};
+    if (!stableId(request.projectId)
+        || (!request.afterUserId.isEmpty() && !stableId(request.afterUserId))
+        || request.limit < 1 || request.limit > 100
+        || !request.nowUtc.isValid() || request.nowUtc.timeSpec() != Qt::UTC) {
+        return {UserLookupOutcome::InvalidRequest, {}, {}};
+    }
+
+    CurrentSessionResult current = m_sessions.currentSession(
+        CurrentSessionRequest{request.rawToken, request.nowUtc, true});
+    if (current.outcome == CurrentSessionOutcome::InvalidSession)
+        return {UserLookupOutcome::InvalidSession, {}, {}};
+    if (!current.succeeded())
+        return {UserLookupOutcome::ServiceUnavailable, {}, {}};
+    ResourceContext resource;
+    resource.projectId = request.projectId;
+    if (!m_evaluator.allows(current.success->user.userId,
+                            current.success->authorization.bindings,
+                            u"iam.user.read", resource, request.nowUtc)) {
+        return {UserLookupOutcome::Forbidden, {}, {}};
+    }
+
+    auto page = m_authorizations.listUsersForProject(
+        request.projectId, request.afterUserId, request.limit + 1,
+        request.nowUtc);
+    if (!page)
+        return {UserLookupOutcome::ServiceUnavailable, {}, {}};
+    QVector<UserAccount> users = page.takeValue();
+    QString nextAfterUserId;
+    if (users.size() > request.limit) {
+        users.resize(request.limit);
+        nextAfterUserId = users.constLast().userId;
+    }
+    return {UserLookupOutcome::Success, std::move(users), nextAfterUserId};
+}
+
 }  // namespace powercommscada::identity

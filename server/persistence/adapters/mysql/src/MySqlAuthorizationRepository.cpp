@@ -440,6 +440,65 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
     return DbResult<identity::AuthorizationSnapshot>::success(std::move(snapshot));
 }
 
+DbResult<QVector<identity::UserAccount>>
+MySqlAuthorizationRepository::listUsersForProject(
+    QStringView projectId, QStringView afterUserId, int maximumRows,
+    const QDateTime &nowUtc)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread)
+        return DbResult<QVector<identity::UserAccount>>::failure(thread.error());
+    if (!stableId(projectId) || (!afterUserId.isEmpty() && !stableId(afterUserId))
+        || maximumRows < 1 || maximumRows > 101 || !nowUtc.isValid()
+        || nowUtc.timeSpec() != Qt::UTC) {
+        return DbResult<QVector<identity::UserAccount>>::failure(fixedError(
+            DbErrorCode::InvalidData, QStringLiteral("用户目录参数无效"),
+            QStringLiteral("AUTHORIZATION_USER_DIRECTORY_INVALID")));
+    }
+
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT DISTINCT u.user_id, u.username, u.username_normalized, "
+        "u.display_name, u.enabled, u.password_change_required, "
+        "u.authz_version, u.row_version, u.created_at, u.updated_at "
+        "FROM iam_users u "
+        "JOIN iam_subject_role_scope_bindings b "
+        "ON b.subject_type='human_user' AND b.subject_id=u.user_id "
+        "JOIN iam_roles r ON r.role_id=b.role_id "
+        "WHERE b.project_id=? AND b.enabled=1 AND r.enabled=1 "
+        "AND (b.valid_from IS NULL OR b.valid_from<=?) "
+        "AND (b.valid_until IS NULL OR b.valid_until>?) "
+        "AND u.user_id>? ORDER BY u.user_id LIMIT ?"));
+    query.addBindValue(projectId.toString());
+    query.addBindValue(nowUtc);
+    query.addBindValue(nowUtc);
+    query.addBindValue(afterUserId.isEmpty() ? QStringLiteral("")
+                                         : afterUserId.toString());
+    query.addBindValue(maximumRows);
+    if (!query.exec()) {
+        return DbResult<QVector<identity::UserAccount>>::failure(sqlError(
+            QStringLiteral("无法读取工程用户目录"), query.lastError(),
+            QStringLiteral("MYSQL_USER_DIRECTORY_READ_FAILED")));
+    }
+
+    QVector<identity::UserAccount> users;
+    while (query.next()) {
+        identity::UserAccount user;
+        user.userId = query.value(0).toString();
+        user.username = query.value(1).toString();
+        user.normalizedUsername = query.value(2).toString();
+        user.displayName = query.value(3).toString();
+        user.enabled = query.value(4).toInt() == 1;
+        user.passwordChangeRequired = query.value(5).toInt() == 1;
+        user.authzVersion = query.value(6).toULongLong();
+        user.rowVersion = query.value(7).toULongLong();
+        user.createdAtUtc = optionalUtcDateTime(query.value(8));
+        user.updatedAtUtc = optionalUtcDateTime(query.value(9));
+        users.push_back(std::move(user));
+    }
+    return DbResult<QVector<identity::UserAccount>>::success(std::move(users));
+}
+
 DbResult<identity::RoleDefinition>
 MySqlAuthorizationRepository::findRole(QStringView roleId)
 {

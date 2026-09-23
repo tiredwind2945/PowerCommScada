@@ -239,7 +239,12 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kUserLookupPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->lookupUser(request);
+                const QStringList fields = request.query.split(u'&');
+                for (const QString &field : fields) {
+                    if (field.startsWith(QStringLiteral("userId=")))
+                        return m_authenticationHttpApi->lookupUser(request);
+                }
+                return m_authenticationHttpApi->listUsers(request);
             });
     }
 }

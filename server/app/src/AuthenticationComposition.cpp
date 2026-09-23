@@ -147,6 +147,12 @@ public:
         return m_userLookup.lookup(std::move(request));
     }
 
+    identity::UserDirectoryResult listUsers(
+        identity::UserDirectoryRequest request) override
+    {
+        return m_userLookup.list(std::move(request));
+    }
+
 private:
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;

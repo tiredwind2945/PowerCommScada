@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/iam-user-directory-response.schema.json",
+  "title": "GET /api/v1/iam/users 用户目录成功响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "users", "nextAfterUserId"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "users": {
+      "type": "array", "maxItems": 100,
+      "items": {"$ref": "iam-user-lookup-response.schema.json#/$defs/user"}
+    },
+    "nextAfterUserId": {
+      "oneOf": [
+        {"type": "null"},
+        {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+      ]
+    }
+  }
+}

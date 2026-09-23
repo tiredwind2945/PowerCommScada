@@ -1,5 +1,6 @@
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
+#include <QJsonArray>
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -1172,6 +1173,67 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        const QUrl userDirectoryUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2&limit=1")
+            .arg(httpApplication.listeningPort())
+            .arg(projectId));
+        const HttpResult userDirectory = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), userDirectoryUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        const QJsonObject directoryPayload =
+            QJsonDocument::fromJson(userDirectory.body).object();
+        const QJsonArray directoryUsers =
+            directoryPayload.value(QStringLiteral("users")).toArray();
+        const QString firstDirectoryId = directoryUsers.isEmpty()
+            ? QString() : directoryUsers.first().toObject()
+                              .value(QStringLiteral("userId")).toString();
+        if (!userDirectory.completed || userDirectory.status != 200
+            || directoryUsers.size() != 1 || firstDirectoryId.isEmpty()
+            || userDirectory.body.contains("derivedKey")) {
+            qCritical() << "MySQL 用户目录首分页失败" << userDirectory.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const QString nextDirectoryCursor = directoryPayload
+            .value(QStringLiteral("nextAfterUserId")).toString();
+        if (!nextDirectoryCursor.isEmpty()) {
+            const QUrl nextDirectoryUrl(QStringLiteral(
+                "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2&limit=1&afterUserId=%3")
+                .arg(httpApplication.listeningPort())
+                .arg(projectId, nextDirectoryCursor));
+            const HttpResult nextDirectory = sendHttp(
+                &httpClient, QByteArrayLiteral("GET"), nextDirectoryUrl, {},
+                {{QByteArrayLiteral("Cookie"), cookieHeader}});
+            const QJsonArray nextUsers = QJsonDocument::fromJson(nextDirectory.body)
+                .object().value(QStringLiteral("users")).toArray();
+            if (!nextDirectory.completed || nextDirectory.status != 200
+                || nextDirectoryCursor != firstDirectoryId
+                || nextUsers.size() != 1
+                || nextUsers.first().toObject()
+                       .value(QStringLiteral("userId")).toString()
+                       <= firstDirectoryId) {
+                qCritical() << "MySQL 用户目录键集分页失败" << nextDirectory.status;
+                httpApplication.stop();
+                qunsetenv(compositionPepperVariable.constData());
+                return 1;
+            }
+        }
+        const QUrl crossProjectDirectoryUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/iam/users?projectId=%2")
+            .arg(httpApplication.listeningPort())
+            .arg(otherProject.projectId));
+        const HttpResult crossProjectDirectory = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), crossProjectDirectoryUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        if (!crossProjectDirectory.completed || crossProjectDirectory.status != 403) {
+            qCritical() << "跨工程用户目录未被拒绝"
+                        << crossProjectDirectory.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
         const QUrl logoutUrl(QStringLiteral(
             "http://127.0.0.1:%1/api/v1/auth/logout")
                                  .arg(httpApplication.listeningPort()));
@@ -1334,6 +1396,9 @@ int main(int argc, char *argv[])
         const HttpResult deniedUserLookup = sendHttp(
             &httpClient, QByteArrayLiteral("GET"), userLookupUrl, {},
             {{QByteArrayLiteral("Cookie"), unprivilegedCookie}});
+        const HttpResult deniedUserDirectory = sendHttp(
+            &httpClient, QByteArrayLiteral("GET"), userDirectoryUrl, {},
+            {{QByteArrayLiteral("Cookie"), unprivilegedCookie}});
         const QByteArray unprivilegedCsrf = QJsonDocument::fromJson(
             unprivilegedLogin.body).object()
                                         .value(QStringLiteral("csrfToken"))
@@ -1346,10 +1411,11 @@ int main(int argc, char *argv[])
             unprivilegedHeaders);
         if (unprivilegedLogin.status != 200 || unprivilegedCookie.isEmpty()
             || deniedUserLookup.status != 403
+            || deniedUserDirectory.status != 403
             || deniedChange.status != 403) {
             qCritical() << "未授权账号能够调用用户查询或改密接口"
                         << unprivilegedLogin.status << deniedUserLookup.status
-                        << deniedChange.status;
+                        << deniedUserDirectory.status << deniedChange.status;
             httpApplication.stop();
             qunsetenv(compositionPepperVariable.constData());
             return 1;

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/iam-user-directory-query.schema.json",
+  "title": "GET /api/v1/iam/users 用户目录查询参数",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId"],
+  "properties": {
+    "projectId": {"$ref": "#/$defs/id"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+    "afterUserId": {"$ref": "#/$defs/id"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

@@ -1,4 +1,5 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
+#include <QJsonArray>
 
 #include <QJsonDocument>
 #include <QTest>
@@ -104,6 +105,21 @@ public:
             || request.userId != m_state->user.userId)
             return {identity::UserLookupOutcome::NotFound, std::nullopt};
         return {identity::UserLookupOutcome::Success, m_state->user};
+    }
+
+    identity::UserDirectoryResult listUsers(
+        identity::UserDirectoryRequest request) override
+    {
+        if (!m_state->loggedIn || request.rawToken != m_state->issued.rawToken)
+            return {identity::UserLookupOutcome::InvalidSession, {}, {}};
+        if (!m_state->allowUserLookup)
+            return {identity::UserLookupOutcome::Forbidden, {}, {}};
+        if (request.projectId != QStringLiteral("project-1"))
+            return {identity::UserLookupOutcome::Forbidden, {}, {}};
+        if (!request.afterUserId.isEmpty())
+            return {identity::UserLookupOutcome::Success, {}, {}};
+        return {identity::UserLookupOutcome::Success,
+                {m_state->user}, {}};
     }
 
 private:
@@ -256,8 +272,23 @@ void TestAuthenticationHttpApi::userLookupRequiresSessionAndExactQuery()
     QVERIFY(!allowed.body.contains("derivedKey"));
     QVERIFY(!allowed.body.contains(issued->rawToken.toLatin1()));
 
+    auto directory = lookup;
+    directory.query = QStringLiteral("projectId=project-1&limit=1");
+    auto listed = waitFor(api.listUsers(directory));
+    QCOMPARE(listed.status, 200);
+    const auto listedPayload = QJsonDocument::fromJson(listed.body).object();
+    QCOMPARE(listedPayload.value(QStringLiteral("users")).toArray().size(), 1);
+    QVERIFY(listedPayload.value(QStringLiteral("nextAfterUserId")).isNull());
+    QVERIFY(!listed.body.contains("derivedKey"));
+    directory.query = QStringLiteral("projectId=project-1&limit=101");
+    QCOMPARE(waitFor(api.listUsers(directory)).status, 400);
+    directory.query = QStringLiteral("projectId=project-1&projectId=project-1");
+    QCOMPARE(waitFor(api.listUsers(directory)).status, 400);
+    directory.query = QStringLiteral("projectId=project-1");
+
     backendState->allowUserLookup = false;
     QCOMPARE(waitFor(api.lookupUser(lookup)).status, 403);
+    QCOMPARE(waitFor(api.listUsers(directory)).status, 403);
     backendState->allowUserLookup = true;
     lookup.query = QStringLiteral("projectId=other-project&userId=user-001");
     QCOMPARE(waitFor(api.lookupUser(lookup)).status, 404);
