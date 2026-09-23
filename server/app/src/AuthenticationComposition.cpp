@@ -113,6 +113,7 @@ public:
                     registeredWorkspaces(), m_hasher)
         , m_sessionService(*m_identities, *m_authorizations, *m_sessions,
                            registeredWorkspaces())
+        , m_passwordChange(*m_identities, m_sessionService, m_passwords)
     {
     }
 
@@ -133,6 +134,12 @@ public:
         return m_sessionService.logout(std::move(request));
     }
 
+    identity::PasswordChangeResult changePassword(
+        identity::PasswordChangeRequest request) override
+    {
+        return m_passwordChange.change(std::move(request));
+    }
+
 private:
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
@@ -143,6 +150,7 @@ private:
     identity::BoundedPasswordVerificationExecutor m_passwords;
     identity::AuthenticationService m_service;
     identity::SessionService m_sessionService;
+    identity::PasswordChangeService m_passwordChange;
 };
 
 std::unique_ptr<identity::IIdentityBackend> connectBackend(

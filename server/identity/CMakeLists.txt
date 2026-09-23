@@ -12,6 +12,7 @@ target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/IdentityAccount.h
     include/powercommscada/identity/LoginAttemptLimiter.h
     include/powercommscada/identity/PasswordHasher.h
+    include/powercommscada/identity/PasswordChangeService.h
     include/powercommscada/identity/PasswordVerificationExecutor.h
     include/powercommscada/identity/Session.h
     include/powercommscada/identity/SessionService.h
@@ -24,6 +25,7 @@ target_sources(powercommscada_identity PRIVATE
     src/IdentityAccount.cpp
     src/LoginAttemptLimiter.cpp
     src/PasswordHasher.cpp
+    src/PasswordChangeService.cpp
     src/PasswordVerificationExecutor.cpp
     src/Session.cpp
     src/SessionService.cpp

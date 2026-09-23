@@ -37,6 +37,7 @@ constexpr std::array kPermissionKeys = {
     "backup.full.export",
     "backup.full.restore",
     "iam.user.read",
+    "identity.password.change_self",
     "iam.user.manage",
     "iam.role.manage",
     "iam.import",

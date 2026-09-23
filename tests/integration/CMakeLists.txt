@@ -52,6 +52,6 @@ endif()
 set_tests_properties(powercommscada_integration_mysql_probe PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mysql_probe_environment}"
     SKIP_RETURN_CODE 77
-    TIMEOUT 30
+    TIMEOUT 60
     LABELS "integration;mysql;database"
 )

@@ -226,6 +226,7 @@ code { color: #c9f9e9; font-family: "Cascadia Code", Consolas, monospace; }
 .shell-topline { display: flex; justify-content: space-between; align-items: end; gap: 30px; margin-bottom: 48px; }
 .shell-topline h1 { font-size: clamp(36px, 4vw, 56px); }
 .shell-copy { margin: 16px 0 0; color: var(--muted); }
+.session-actions { display: flex; gap: 10px; }
 .secondary-button { padding: 11px 18px; border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 28, 29, 0.72); color: #cbdad6; }
 .secondary-button:hover, .back-button:hover { border-color: rgba(87, 227, 181, 0.6); color: var(--accent); }
 
@@ -247,6 +248,11 @@ code { color: #c9f9e9; font-family: "Cascadia Code", Consolas, monospace; }
 .back-button { margin-bottom: 50px; padding: 8px 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--muted); }
 .placeholder-grid { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 12px; margin-top: 36px; }
 .placeholder-grid i { height: 110px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(110deg, rgba(87, 227, 181, 0.04), rgba(87, 227, 181, 0.11), rgba(87, 227, 181, 0.04)); }
+.password-panel { max-width: 560px; margin: 0 auto; }
+.password-panel form { display: grid; gap: 10px; margin-top: 26px; }
+.password-panel label { font-size: 13px; color: var(--muted); }
+.password-panel input { width: 100%; height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(3, 12, 13, 0.58); color: var(--text); font: inherit; }
+.password-panel input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 footer { width: min(1180px, calc(100% - 48px)); min-height: 78px; display: flex; justify-content: space-between; align-items: center; margin: 0 auto; border-top: 1px solid var(--line); color: #627a75; font-size: 10px; letter-spacing: 0.12em; }
 
@@ -270,6 +276,7 @@ footer { width: min(1180px, calc(100% - 48px)); min-height: 78px; display: flex;
   .login-card { padding: 28px 22px; border-radius: 17px; }
   .shell-topline { align-items: start; flex-direction: column; }
   .shell-topline .secondary-button { align-self: stretch; }
+  .session-actions { width: 100%; flex-wrap: wrap; }
   .empty-state, .workspace-panel { padding: 30px 22px; }
   footer { align-items: start; flex-direction: column; justify-content: center; gap: 8px; line-height: 1.5; }
 }

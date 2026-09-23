@@ -3,7 +3,8 @@
 const API = Object.freeze({
   login: "/api/v1/auth/login",
   me: "/api/v1/auth/me",
-  logout: "/api/v1/auth/logout"
+  logout: "/api/v1/auth/logout",
+  password: "/api/v1/auth/password"
 });
 
 const state = { session: null, csrfToken: "" };
@@ -17,6 +18,8 @@ const passwordInput = document.querySelector("#password");
 const workspaceList = document.querySelector("#workspace-list");
 const emptyWorkspaces = document.querySelector("#empty-workspaces");
 const workspacePanel = document.querySelector("#workspace-panel");
+const passwordPanel = document.querySelector("#password-panel");
+const passwordForm = document.querySelector("#password-form");
 
 function setMessage(message, success = false) {
   loginMessage.textContent = message;
@@ -59,7 +62,7 @@ function internalWorkspacePath(path) {
 }
 
 function navigate(path, replace = false) {
-  if (!internalWorkspacePath(path) && path !== "/login" && path !== "/workspaces")
+  if (!internalWorkspacePath(path) && path !== "/login" && path !== "/workspaces" && path !== "/password")
     path = "/workspaces";
   window.history[replace ? "replaceState" : "pushState"]({}, "", path);
   renderRoute();
@@ -130,11 +133,19 @@ function renderRoute() {
 
   loginView.hidden = true;
   shellView.hidden = false;
+  passwordPanel.hidden = window.location.pathname !== "/password";
   const user = state.session.user || {};
   document.querySelector("#welcome-copy").textContent =
     `${user.displayName || user.username || "用户"}，请选择本次工作的入口。`;
 
   const items = workspaces();
+  if (window.location.pathname === "/password") {
+    workspaceList.hidden = true;
+    emptyWorkspaces.hidden = true;
+    workspacePanel.hidden = true;
+    document.querySelector("#shell-title").textContent = "账户安全";
+    return;
+  }
   const active = items.find(item => item.entryPath === window.location.pathname);
   if (active) {
     workspaceList.hidden = true;
@@ -213,6 +224,54 @@ document.querySelector("#logout-button").addEventListener("click", async () => {
 });
 
 document.querySelector("#back-to-workspaces").addEventListener("click", () => navigate("/workspaces"));
+document.querySelector("#back-from-password").addEventListener("click", () => navigate("/workspaces"));
+document.querySelector("#change-password-button").addEventListener("click", () => navigate("/password"));
+passwordForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const current = document.querySelector("#current-password");
+  const next = document.querySelector("#new-password");
+  const confirm = document.querySelector("#confirm-password");
+  const message = document.querySelector("#password-message");
+  const button = document.querySelector("#save-password-button");
+  if (next.value !== confirm.value) {
+    message.textContent = "两次输入的新密码不一致";
+    return;
+  }
+  if (next.value.length < 12 || next.value === current.value) {
+    message.textContent = "新密码至少需要 12 个字符，且不能与旧密码相同";
+    return;
+  }
+  button.disabled = true;
+  message.textContent = "";
+  try {
+    const response = await fetch(API.password, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ schemaVersion: "1", currentPassword: current.value, newPassword: next.value })
+    });
+    current.value = "";
+    next.value = "";
+    confirm.value = "";
+    const payload = await responseJson(response);
+    if (!response.ok) {
+      message.textContent = publicError(payload, "修改失败，请稍后重试");
+      if (response.status === 401) {
+        state.session = null;
+        state.csrfToken = "";
+        navigate("/login", true);
+      }
+      return;
+    }
+    state.session = null;
+    state.csrfToken = "";
+    navigate("/login", true);
+    setMessage("密码已修改，请用新密码重新登录", true);
+  } catch (_) {
+    message.textContent = "无法连接服务端，请稍后重试";
+  } finally {
+    button.disabled = false;
+  }
+});
 window.addEventListener("popstate", renderRoute);
 
 (async function boot() {

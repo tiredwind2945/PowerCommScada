@@ -76,7 +76,10 @@
           <h1 id="shell-title">选择工作区</h1>
           <p id="welcome-copy" class="shell-copy"></p>
         </div>
-        <button id="logout-button" class="secondary-button" type="button">退出登录</button>
+        <div class="session-actions">
+          <button id="change-password-button" class="secondary-button" type="button">修改密码</button>
+          <button id="logout-button" class="secondary-button" type="button">退出登录</button>
+        </div>
       </div>
       <div id="workspace-list" class="workspace-grid"></div>
       <div id="empty-workspaces" class="empty-state" hidden>
@@ -91,6 +94,21 @@
         <p>工作区外壳已接通，后续业务页面将按实施计划逐步挂载。服务端仍会对每个 API 和订阅逐次授权。</p>
         <div class="placeholder-grid" aria-hidden="true"><i></i><i></i><i></i></div>
       </article>
+      <section id="password-panel" class="workspace-panel password-panel" hidden aria-labelledby="password-title">
+        <button id="back-from-password" class="back-button" type="button">← 返回工作区</button>
+        <h2 id="password-title">修改密码</h2>
+        <p>新密码至少 12 个字符。修改成功后，所有设备上的登录会话都会失效。</p>
+        <form id="password-form" autocomplete="off">
+          <label for="current-password">当前密码</label>
+          <input id="current-password" type="password" autocomplete="current-password" maxlength="1024" required>
+          <label for="new-password">新密码</label>
+          <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+          <label for="confirm-password">确认新密码</label>
+          <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+          <p id="password-message" class="message" role="alert" aria-live="polite"></p>
+          <button id="save-password-button" class="primary-button" type="submit"><span>保存新密码</span><b aria-hidden="true">→</b></button>
+        </form>
+      </section>
     </section>
   </main>
 

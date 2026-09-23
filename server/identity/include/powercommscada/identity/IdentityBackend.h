@@ -2,6 +2,7 @@
 
 #include "powercommscada/identity/AuthenticationService.h"
 #include "powercommscada/identity/SessionService.h"
+#include "powercommscada/identity/PasswordChangeService.h"
 
 namespace powercommscada::identity {
 
@@ -14,6 +15,11 @@ public:
     virtual AuthenticationResult authenticate(AuthenticationRequest request) = 0;
     virtual CurrentSessionResult currentSession(CurrentSessionRequest request) = 0;
     virtual LogoutResult logout(LogoutRequest request) = 0;
+    virtual PasswordChangeResult changePassword(PasswordChangeRequest request)
+    {
+        Q_UNUSED(request);
+        return {PasswordChangeOutcome::ServiceUnavailable};
+    }
 };
 
 }  // namespace powercommscada::identity

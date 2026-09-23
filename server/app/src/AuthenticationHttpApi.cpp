@@ -284,6 +284,36 @@ transport::HttpResponse successfulLogout()
     return response;
 }
 
+std::optional<identity::PasswordChangeRequest> parsePasswordChangeRequest(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes,
+    QString rawToken)
+{
+    if (!contentTypeIsJson(request) || request.body.isEmpty()
+        || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(request.body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        return std::nullopt;
+    const QJsonObject object = document.object();
+    static const QSet<QString> allowed{
+        QStringLiteral("schemaVersion"), QStringLiteral("currentPassword"),
+        QStringLiteral("newPassword")};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+        if (!allowed.contains(it.key()))
+            return std::nullopt;
+    }
+    if (object.value(QStringLiteral("schemaVersion")).toString()
+            != QStringLiteral("1")
+        || !object.value(QStringLiteral("currentPassword")).isString()
+        || !object.value(QStringLiteral("newPassword")).isString())
+        return std::nullopt;
+    return identity::PasswordChangeRequest{
+        std::move(rawToken),
+        object.value(QStringLiteral("currentPassword")).toString(),
+        object.value(QStringLiteral("newPassword")).toString(), {}};
+}
+
 }  // namespace
 
 AuthenticationHttpApi::AuthenticationHttpApi(
@@ -496,6 +526,98 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::logout(
                 << QStringLiteral("logout requestId=%1 outcome=success")
                        .arg(context.requestId);
             return successfulLogout();
+        });
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::changePassword(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    if (!originAllowed(request)) {
+        return ready(publicError(context, 403,
+                                 QStringLiteral("AUTH_ORIGIN_REJECTED"),
+                                 QStringLiteral("请求来源不受信任")));
+    }
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    CookieResult session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+                                    QStringLiteral("AUTH_SESSION_INVALID"),
+                                    QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+                                 QStringLiteral("AUTH_CSRF_REJECTED"),
+                                 QStringLiteral("请求安全校验失败")));
+    }
+    QString rawToken = QString::fromLatin1(session.value);
+    wipe(session.value);
+    auto parsed = parsePasswordChangeRequest(request, m_policy.maximumLoginBodyBytes,
+                                             std::move(rawToken));
+    if (!parsed) {
+        return ready(publicError(context, 400,
+                                 QStringLiteral("AUTH_REQUEST_INVALID"),
+                                 QStringLiteral("改密请求无效")));
+    }
+    auto submission = m_worker.submit(std::move(*parsed));
+    if (!submission.accepted()) {
+        return ready(unavailableResponse(
+            context, submission.status
+                         == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    }
+    return submission.result.then(
+        QtFuture::Launch::Sync,
+        [context](identity::PasswordChangeResult result) {
+            using Outcome = identity::PasswordChangeOutcome;
+            switch (result.outcome) {
+            case Outcome::Success: {
+                qCInfo(lcAuthenticationAudit).noquote()
+                    << QStringLiteral("password_change requestId=%1 outcome=success")
+                           .arg(context.requestId);
+                auto response = transport::HttpResponse::json(QJsonObject{
+                    {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                    {QStringLiteral("passwordChanged"), true}});
+                addClearedCookies(&response);
+                disableCaching(&response);
+                return response;
+            }
+            case Outcome::InvalidRequest:
+                return publicError(context, 400, QStringLiteral("AUTH_REQUEST_INVALID"),
+                                   QStringLiteral("新密码至少需要 12 个字符，且不能与旧密码相同"));
+            case Outcome::InvalidSession: {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return response;
+            }
+            case Outcome::Forbidden:
+                return publicError(context, 403, QStringLiteral("AUTH_FORBIDDEN"),
+                                   QStringLiteral("当前账号无权执行改密"));
+            case Outcome::InvalidCurrentPassword:
+                return publicError(context, 403,
+                                   QStringLiteral("AUTH_CURRENT_PASSWORD_INVALID"),
+                                   QStringLiteral("当前密码错误"));
+            case Outcome::Conflict:
+                return publicError(context, 409, QStringLiteral("AUTH_STATE_CONFLICT"),
+                                   QStringLiteral("账号状态已变化，请重新登录后重试"));
+            case Outcome::ServiceBusy:
+                return unavailableResponse(context, true);
+            case Outcome::ServiceUnavailable:
+                return unavailableResponse(context, false);
+            }
+            return unavailableResponse(context, false);
         });
 }
 

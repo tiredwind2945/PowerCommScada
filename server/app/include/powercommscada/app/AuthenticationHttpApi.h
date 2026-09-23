@@ -30,6 +30,8 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> logout(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> changePassword(
+        const transport::HttpRequest &request);
 
     static QByteArray sessionCookieName();
 

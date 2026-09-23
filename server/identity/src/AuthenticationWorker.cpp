@@ -40,6 +40,11 @@ LogoutResult unavailable(LogoutDiagnostic diagnostic)
     return {LogoutOutcome::ServiceUnavailable, diagnostic};
 }
 
+PasswordChangeResult passwordChangeUnavailable()
+{
+    return {PasswordChangeOutcome::ServiceUnavailable};
+}
+
 }  // namespace
 
 class BoundedAuthenticationWorker::Impl final : public QThread
@@ -72,8 +77,14 @@ public:
         std::shared_ptr<QPromise<LogoutResult>> completion;
     };
 
+    struct PasswordChangePending
+    {
+        PasswordChangeRequest request;
+        std::shared_ptr<QPromise<PasswordChangeResult>> completion;
+    };
+
     using Pending = std::variant<AuthenticationPending, CurrentSessionPending,
-                                 LogoutPending>;
+                                 LogoutPending, PasswordChangePending>;
 
     Impl(AuthenticationBackendFactory backendFactory,
          AuthenticationWorkerPolicy workerPolicy)
@@ -153,10 +164,15 @@ public:
                         wipe(operation.request.rawToken);
                         operation.completion->addResult(unavailable(
                             CurrentSessionDiagnostic::IdentityWorkerUnavailable));
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation, LogoutPending>) {
                         wipe(operation.request.rawToken);
                         operation.completion->addResult(unavailable(
                             LogoutDiagnostic::IdentityWorkerUnavailable));
+                    } else {
+                        wipe(operation.request.rawToken);
+                        wipe(operation.request.currentPassword);
+                        wipe(operation.request.newPassword);
+                        operation.completion->addResult(passwordChangeUnavailable());
                     }
                     operation.completion->finish();
                 }, item);
@@ -176,9 +192,12 @@ public:
                                                         CurrentSessionPending>) {
                         operation.completion->addResult(
                             backend->currentSession(std::move(operation.request)));
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation, LogoutPending>) {
                         operation.completion->addResult(
                             backend->logout(std::move(operation.request)));
+                    } else {
+                        operation.completion->addResult(
+                            backend->changePassword(std::move(operation.request)));
                     }
                 } catch (const std::exception &) {
                     if constexpr (std::is_same_v<Operation,
@@ -189,9 +208,11 @@ public:
                                                         CurrentSessionPending>) {
                         operation.completion->addResult(unavailable(
                             CurrentSessionDiagnostic::IdentityWorkerExecutionFailed));
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation, LogoutPending>) {
                         operation.completion->addResult(unavailable(
                             LogoutDiagnostic::IdentityWorkerExecutionFailed));
+                    } else {
+                        operation.completion->addResult(passwordChangeUnavailable());
                     }
                 } catch (...) {
                     if constexpr (std::is_same_v<Operation,
@@ -202,9 +223,11 @@ public:
                                                         CurrentSessionPending>) {
                         operation.completion->addResult(unavailable(
                             CurrentSessionDiagnostic::IdentityWorkerExecutionFailed));
-                    } else {
+                    } else if constexpr (std::is_same_v<Operation, LogoutPending>) {
                         operation.completion->addResult(unavailable(
                             LogoutDiagnostic::IdentityWorkerExecutionFailed));
+                    } else {
+                        operation.completion->addResult(passwordChangeUnavailable());
                     }
                 }
                 operation.completion->finish();
@@ -361,6 +384,32 @@ LogoutSubmission BoundedAuthenticationWorker::submit(LogoutRequest request)
     QFuture<LogoutResult> result = completion->future();
     ++m_impl->inFlight;
     m_impl->pending.push_back(Impl::LogoutPending{
+        std::move(request), std::move(completion)});
+    m_impl->workAvailable.wakeOne();
+    return {AuthenticationSubmitStatus::Accepted, std::move(result)};
+}
+
+PasswordChangeSubmission BoundedAuthenticationWorker::submit(
+    PasswordChangeRequest request)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        const auto status = m_impl->state == Impl::State::Stopping
+            ? AuthenticationSubmitStatus::ShuttingDown
+            : m_impl->state != Impl::State::Running
+                ? AuthenticationSubmitStatus::NotRunning
+                : AuthenticationSubmitStatus::CapacityExceeded;
+        wipe(request.rawToken);
+        wipe(request.currentPassword);
+        wipe(request.newPassword);
+        return {status, {}};
+    }
+    auto completion = std::make_shared<QPromise<PasswordChangeResult>>();
+    completion->start();
+    QFuture<PasswordChangeResult> result = completion->future();
+    ++m_impl->inFlight;
+    m_impl->pending.push_back(Impl::PasswordChangePending{
         std::move(request), std::move(completion)});
     m_impl->workAvailable.wakeOne();
     return {AuthenticationSubmitStatus::Accepted, std::move(result)};

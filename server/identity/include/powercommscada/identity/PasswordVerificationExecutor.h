@@ -30,6 +30,13 @@ struct PasswordVerificationSubmission
     }
 };
 
+struct PasswordHashSubmission
+{
+    PasswordVerificationSubmitStatus status = PasswordVerificationSubmitStatus::InvalidConfiguration;
+    std::future<PasswordHashCreation> result;
+    bool accepted() const { return status == PasswordVerificationSubmitStatus::Accepted && result.valid(); }
+};
+
 class IPasswordVerificationExecutor
 {
 public:
@@ -37,6 +44,11 @@ public:
 
     virtual PasswordVerificationSubmission submit(
         QString password, StoredPasswordHash record) = 0;
+    virtual PasswordHashSubmission submitCreate(QString password)
+    {
+        Q_UNUSED(password);
+        return {};
+    }
 };
 
 /// 固定工作线程数并限制“运行中+排队中”总量。peppers 必须比执行器存活更久，
@@ -57,6 +69,7 @@ public:
 
     PasswordVerificationSubmission submit(
         QString password, StoredPasswordHash record) override;
+    PasswordHashSubmission submitCreate(QString password) override;
 
 private:
     class Impl;

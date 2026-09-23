@@ -331,4 +331,92 @@ MySqlIdentityRepository::findOne(QStringView column, const QString &value)
         decoded.takeValue());
 }
 
+DbResult<void> MySqlIdentityRepository::changePassword(
+    QStringView userId, quint64 expectedRowVersion,
+    const identity::StoredPasswordHash &password, const QDateTime &nowUtc)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread)
+        return DbResult<void>::failure(thread.error());
+    if (userId.isEmpty() || expectedRowVersion == 0
+        || !nowUtc.isValid() || nowUtc.timeSpec() != Qt::UTC
+        || !identity::PasswordHasher{}.supports(password)) {
+        return DbResult<void>::failure(validationError(
+            QStringLiteral("改密参数无效"),
+            QStringLiteral("IDENTITY_PASSWORD_CHANGE_INVALID")));
+    }
+    if (!m_impl->database.transaction()) {
+        return DbResult<void>::failure(sqlError(
+            QStringLiteral("无法开始改密事务"), m_impl->database.lastError(),
+            QStringLiteral("MYSQL_PASSWORD_CHANGE_BEGIN_FAILED")));
+    }
+    QSqlQuery user(m_impl->database);
+    user.prepare(QStringLiteral(
+        "UPDATE iam_users SET authz_version=authz_version+1, "
+        "row_version=row_version+1, password_change_required=0, "
+        "updated_at=UTC_TIMESTAMP(6) WHERE user_id=? AND row_version=? AND enabled=1"));
+    user.addBindValue(userId.toString());
+    user.addBindValue(QVariant::fromValue(expectedRowVersion));
+    if (!user.exec()) {
+        const DbError error = sqlError(QStringLiteral("无法更新用户版本"),
+                                       user.lastError(),
+                                       QStringLiteral("MYSQL_PASSWORD_USER_UPDATE_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<void>::failure(error);
+    }
+    if (user.numRowsAffected() != 1) {
+        m_impl->database.rollback();
+        return DbResult<void>::failure(DbError{
+            DbErrorCode::Conflict, QStringLiteral("用户状态已变化，请重试"),
+            QStringLiteral("IDENTITY_PASSWORD_VERSION_CONFLICT"), false});
+    }
+    QSqlQuery credential(m_impl->database);
+    credential.prepare(QStringLiteral(
+        "UPDATE iam_password_credentials SET algorithm=?, format_version=?, "
+        "iterations=?, salt=?, derived_key=?, pepper_ref=?, "
+        "updated_at=UTC_TIMESTAMP(6) WHERE user_id=?"));
+    credential.addBindValue(password.algorithm);
+    credential.addBindValue(password.formatVersion);
+    credential.addBindValue(password.iterations);
+    credential.addBindValue(password.salt);
+    credential.addBindValue(password.derivedKey);
+    credential.addBindValue(password.pepperRef);
+    credential.addBindValue(userId.toString());
+    if (!credential.exec() || credential.numRowsAffected() != 1) {
+        const DbError error = credential.lastError().isValid()
+            ? sqlError(QStringLiteral("无法更新密码摘要"), credential.lastError(),
+                       QStringLiteral("MYSQL_PASSWORD_CREDENTIAL_UPDATE_FAILED"))
+            : DbError{DbErrorCode::InvalidData,
+                      QStringLiteral("密码凭据不存在"),
+                      QStringLiteral("MYSQL_PASSWORD_CREDENTIAL_MISSING"), false};
+        m_impl->database.rollback();
+        return DbResult<void>::failure(error);
+    }
+    QSqlQuery sessions(m_impl->database);
+    sessions.prepare(QStringLiteral(
+        "UPDATE iam_sessions SET revoked_at=?, revoke_reason='password_changed', "
+        "row_version=row_version+1 WHERE user_id=? AND revoked_at IS NULL"));
+    sessions.addBindValue(nowUtc);
+    sessions.addBindValue(userId.toString());
+    if (!sessions.exec()) {
+        const DbError error = sqlError(QStringLiteral("无法撤销用户会话"),
+                                       sessions.lastError(),
+                                       QStringLiteral("MYSQL_PASSWORD_SESSIONS_REVOKE_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<void>::failure(error);
+    }
+    if (!m_impl->database.commit()) {
+        const QSqlError error = m_impl->database.lastError();
+        const bool unknown = error.type() == QSqlError::ConnectionError;
+        if (!unknown)
+            m_impl->database.rollback();
+        return DbResult<void>::failure(DbError{
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("改密提交结果未知，请重新登录核查")
+                    : QStringLiteral("无法提交改密事务"),
+            QStringLiteral("MYSQL_PASSWORD_CHANGE_COMMIT_FAILED"), false});
+    }
+    return DbResult<void>::success();
+}
+
 }  // namespace powercommscada::persistence::mysql

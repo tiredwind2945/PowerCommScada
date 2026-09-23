@@ -24,6 +24,9 @@ public:
         QStringView username) override;
     DbResult<std::optional<identity::LoginIdentityRecord>> findById(
         QStringView userId) override;
+    DbResult<void> changePassword(QStringView userId, quint64 expectedRowVersion,
+                                  const identity::StoredPasswordHash &password,
+                                  const QDateTime &nowUtc) override;
 
 private:
     class Impl;

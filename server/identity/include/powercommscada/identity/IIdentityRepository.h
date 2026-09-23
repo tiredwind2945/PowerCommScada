@@ -19,6 +19,20 @@ public:
         QStringView username) = 0;
     virtual persistence::DbResult<std::optional<LoginIdentityRecord>> findById(
         QStringView userId) = 0;
+    /// 原子更新摘要与授权版本，并撤销该用户全部会话；rowVersion 防止并发覆盖。
+    virtual persistence::DbResult<void> changePassword(
+        QStringView userId, quint64 expectedRowVersion,
+        const StoredPasswordHash &password, const QDateTime &nowUtc)
+    {
+        Q_UNUSED(userId);
+        Q_UNUSED(expectedRowVersion);
+        Q_UNUSED(password);
+        Q_UNUSED(nowUtc);
+        return persistence::DbResult<void>::failure({
+            persistence::DbErrorCode::Unavailable,
+            QStringLiteral("身份仓储不支持改密"),
+            QStringLiteral("IDENTITY_PASSWORD_CHANGE_UNSUPPORTED"), false});
+    }
 };
 
 }  // namespace powercommscada::identity

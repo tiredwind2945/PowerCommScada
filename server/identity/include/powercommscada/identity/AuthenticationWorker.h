@@ -58,6 +58,16 @@ struct LogoutSubmission
     }
 };
 
+struct PasswordChangeSubmission
+{
+    AuthenticationSubmitStatus status = AuthenticationSubmitStatus::NotRunning;
+    QFuture<PasswordChangeResult> result;
+    bool accepted() const
+    {
+        return status == AuthenticationSubmitStatus::Accepted && result.isValid();
+    }
+};
+
 /// 必须在调用线程中创建完整后端对象。该对象应拥有或间接拥有认证所需的
 /// Repository/数据库连接，使它们的创建、使用和销毁都发生在认证线程。
 using AuthenticationBackendFactory =
@@ -80,6 +90,7 @@ public:
     AuthenticationSubmission submit(AuthenticationRequest request);
     CurrentSessionSubmission submit(CurrentSessionRequest request);
     LogoutSubmission submit(LogoutRequest request);
+    PasswordChangeSubmission submit(PasswordChangeRequest request);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
 
