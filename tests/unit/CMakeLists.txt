@@ -75,3 +75,8 @@ target_link_libraries(powercommscada_unit_module_registry PRIVATE
     powercommscada_screens
     powercommscada_diagnostics
 )
+
+powercommscada_add_unit_test(powercommscada_unit_forward_point_batch
+    test_forward_point_batch.cpp)
+target_link_libraries(powercommscada_unit_forward_point_batch PRIVATE
+    powercommscada_integration_forward)
