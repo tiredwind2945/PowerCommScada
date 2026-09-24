@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/config-result.schema.json",
+  "title": "Forward → SCADA ConfigResult v1 (draft)",
+  "description": "节点本地准备或激活结果；actualRevision 是节点确认的实际运行版本，准备成功也不改变它。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "sessionEpoch", "publicationId", "targetRevision", "phase", "actualRevision", "errorCode"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "ConfigResult"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "publicationId": {"$ref": "#/$defs/id"},
+    "targetRevision": {"$ref": "#/$defs/id"},
+    "phase": {"enum": ["prepared", "applied", "rejected", "failed", "actualUnknown"]},
+    "actualRevision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+    "errorCode": {"oneOf": [{"type": "null"}, {"enum": ["INVALID_CONFIG", "REVISION_CONFLICT", "STALE_SESSION", "NOT_PREPARED", "ACTIVATION_FAILED", "UNSUPPORTED_OPERATION", "ACTUAL_UNKNOWN"]}]}
+  },
+  "allOf": [
+    {"if": {"properties": {"phase": {"const": "applied"}}}, "then": {"properties": {"actualRevision": {"$ref": "#/$defs/id"}, "errorCode": {"type": "null"}}}},
+    {"if": {"properties": {"phase": {"const": "prepared"}}}, "then": {"properties": {"errorCode": {"type": "null"}}}},
+    {"if": {"properties": {"phase": {"enum": ["rejected", "failed", "actualUnknown"]}}}, "then": {"properties": {"errorCode": {"type": "string"}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+  }
+}

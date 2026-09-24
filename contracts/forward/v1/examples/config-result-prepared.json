@@ -1,0 +1,14 @@
+{
+  "protocolVersion": "1",
+  "schemaVersion": 1,
+  "messageType": "ConfigResult",
+  "projectId": "project-a",
+  "nodeId": "node-1",
+  "instanceId": "instance-1",
+  "sessionEpoch": "7",
+  "publicationId": "publication-1",
+  "targetRevision": "revision-4",
+  "phase": "prepared",
+  "actualRevision": null,
+  "errorCode": null
+}

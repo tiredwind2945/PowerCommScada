@@ -93,6 +93,19 @@ contracts/
 JSON 结构核对同一组示例，并覆盖版本、长度、工程顺序及实例不匹配。
 此互验只证明线格式兼容，不构成传输层认证、实际会话或配置下发成功。
 
+`forward/v1/prepare-config.schema.json`、`activate-config.schema.json`、
+`config-result.schema.json` 是配置准备、激活与节点实际版本回执的 v1 **草案**。
+准备消息以内联 Base64 承载最多 8 MiB 的 Framework/app schemaVersion 6
+运行模型原始 UTF-8 字节，并用长度与 SHA-256 校验，不包含外部资源或机密；
+`initiatedBy` 仅用于审计关联，不提供授权；`changeScope=fullNodeRuntime` 限定
+首次激活范围，`requiredCapabilities` 必须由可信会话能力逐项满足。
+激活只引用同一会话、发布 ID、修订和摘要。`ConfigResult` 将目标修订与
+`actualRevision` 分开；`prepared` 不推进实际版本，`applied` 必须明确报告
+目标版本，超时/失联只能报告 `actualUnknown`。四份共用示例仅验证线格式，
+其中 `{}` 模型不是可运行工程。Forward 当前仅在内存中验证并支持单工程首次
+激活；SCADA 的请求编码与回执解码已有纯适配，但发布任务、认证传输、
+资源准备、持久快照、运行中替换和重启后版本证明尚未实现。
+
 `forward/v1/point-update-batch.schema.json` 已定义 `PointUpdateBatch` 的只读增量形状；
 `server/integration/forward` 已有严格解码器和 `tests/unit/test_forward_point_batch.cpp`。
 批次最多 1024 条、载荷最多 1 MiB，序号在同一批次内严格递增。`streamId`

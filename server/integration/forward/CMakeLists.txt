@@ -10,6 +10,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/PointSnapshotCursor.h
     include/powercommscada/integration/forward/ForwardHello.h
     include/powercommscada/integration/forward/ForwardSessionGuard.h
+    include/powercommscada/integration/forward/ConfigPublication.h
     include/powercommscada/integration/forward/PointResume.h
     include/powercommscada/integration/forward/EventBatch.h
     include/powercommscada/integration/forward/DataAck.h
@@ -25,6 +26,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/PointSnapshotCursor.cpp
     src/ForwardHello.cpp
     src/ForwardSessionGuard.cpp
+    src/ConfigPublication.cpp
     src/PointResume.cpp
     src/EventBatch.cpp
     src/DataAck.cpp

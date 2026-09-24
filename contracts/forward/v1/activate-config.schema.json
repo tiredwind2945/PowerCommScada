@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/activate-config.schema.json",
+  "title": "SCADA → Forward ActivateConfig v1 (draft)",
+  "description": "只激活同一认证会话中已准备的发布任务；不能凭消息自称身份或跳过再次授权。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "sessionEpoch", "publicationId", "configRevision", "modelSha256"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "ActivateConfig"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "publicationId": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"},
+    "modelSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+  }
+}

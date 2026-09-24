@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/prepare-config.schema.json",
+  "title": "SCADA → Forward PrepareConfig v1 (draft)",
+  "description": "单个无外部资源运行子集的有界准备请求。只预检和暂存，不改变当前运行；机器认证与授权来自传输会话，不来自消息字段。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "sessionEpoch", "publicationId", "configRevision", "expectedActualRevision", "initiatedBy", "changeScope", "requiredCapabilities", "modelSchemaVersion", "modelBytes", "modelSha256", "projectModelBase64"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "PrepareConfig"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "publicationId": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"},
+    "expectedActualRevision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+    "initiatedBy": {"$ref": "#/$defs/id", "description": "审计关联；不构成授权"},
+    "changeScope": {"const": "fullNodeRuntime"},
+    "requiredCapabilities": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "modelSchemaVersion": {"const": 6},
+    "modelBytes": {"type": "integer", "minimum": 1, "maximum": 8388608},
+    "modelSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "projectModelBase64": {"type": "string", "maxLength": 11184812, "pattern": "^[A-Za-z0-9+/]*={0,2}$"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+  }
+}

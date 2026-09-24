@@ -1,0 +1,12 @@
+{
+  "protocolVersion": "1",
+  "schemaVersion": 1,
+  "messageType": "ActivateConfig",
+  "projectId": "project-a",
+  "nodeId": "node-1",
+  "instanceId": "instance-1",
+  "sessionEpoch": "7",
+  "publicationId": "publication-1",
+  "configRevision": "revision-4",
+  "modelSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+}
