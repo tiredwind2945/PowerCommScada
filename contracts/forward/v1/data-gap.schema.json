@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/data-gap.schema.json",
+  "title": "Forward → SCADA DataGap v1",
+  "description": "当前点值流无法按所请求游标连续补发；接收方应隔离旧状态并重新建立快照边界。此消息不补造缺失事件。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "sessionEpoch", "requestedNextSequence", "reason", "resnapshotRequired"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "DataGap"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"},
+    "streamId": {"$ref": "#/$defs/id"},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "requestedNextSequence": {"$ref": "#/$defs/unsigned64"},
+    "reason": {"enum": ["contextChanged", "retentionExpired", "futureCursor", "retentionNotContiguous"]},
+    "resnapshotRequired": {"const": true}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "unsigned64": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/resume-from.schema.json",
+  "title": "SCADA → Forward ResumeFrom v1",
+  "description": "在已认证纳管会话中请求点值流从 nextSequence 继续。接收方必须仍持有可信快照/连续性检查点；仅有此请求不能证明可恢复。v1 点值流的分区由 streamId 标识。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "sessionEpoch", "nextSequence"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "ResumeFrom"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"},
+    "streamId": {"$ref": "#/$defs/id"},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "nextSequence": {"$ref": "#/$defs/unsigned64"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "unsigned64": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}
+  }
+}

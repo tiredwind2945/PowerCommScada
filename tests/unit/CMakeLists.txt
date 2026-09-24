@@ -100,3 +100,8 @@ powercommscada_add_unit_test(powercommscada_unit_forward_session_guard
     test_forward_session_guard.cpp)
 target_link_libraries(powercommscada_unit_forward_session_guard PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_resume
+    test_forward_resume.cpp)
+target_link_libraries(powercommscada_unit_forward_resume PRIVATE
+    powercommscada_integration_forward)
