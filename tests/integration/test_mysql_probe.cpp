@@ -7,6 +7,8 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
+#include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
@@ -46,6 +48,8 @@ using powercommscada::persistence::mysql::MySqlProjectRepository;
 using powercommscada::persistence::mysql::MySqlProjectRevisionRepository;
 using powercommscada::persistence::mysql::MySqlLogicalPointRepository;
 using powercommscada::persistence::mysql::MySqlChannelRepository;
+using powercommscada::persistence::mysql::MySqlNodeRuntimeArtifactRepository;
+using powercommscada::persistence::mysql::MySqlPublicationTaskRepository;
 using powercommscada::persistence::mysql::MySqlSessionRepository;
 using powercommscada::persistence::mysql::loadMySqlMigrations;
 using powercommscada::project::Project;
@@ -218,8 +222,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 10) {
-            qCritical() << "MySQL schema 未到达逻辑点输入绑定版本 10";
+        if (migration.value().versionAfter != 12) {
+            qCritical() << "MySQL schema 未到达发布任务版本 12";
             return 1;
         }
 
@@ -683,6 +687,14 @@ int main(int argc, char *argv[])
         const auto nodeTwoModel = modelService.buildForNode(
             inheritedDraft.revisionId, beforeSecondNode + 2,
             secondChannel.nodeId);
+        auto artifactRepositoryResult = MySqlNodeRuntimeArtifactRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!artifactRepositoryResult) {
+            qCritical() << "MySQL 节点工件仓储连接失败"
+                        << artifactRepositoryResult.error().diagnosticCode;
+            return 1;
+        }
+        auto artifacts = artifactRepositoryResult.takeValue();
         const auto revisionAfterNodeModels = revisions->findById(
             inheritedDraft.revisionId);
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
@@ -704,6 +716,82 @@ int main(int argc, char *argv[])
             || staleNodeModel || staleNodeModel.error().code
                                      != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 节点范围模型或来源版本隔离失败";
+            return 1;
+        }
+        const auto savedOne = artifacts->saveFromDraft(nodeOneModel.value(), 0);
+        const auto duplicateOne = artifacts->saveFromDraft(nodeOneModel.value(), 0);
+        const auto savedTwo = artifacts->saveFromDraft(nodeTwoModel.value(), 0);
+        const auto updatedOne = artifacts->saveFromDraft(nodeOneModel.value(), 1);
+        const auto staleOne = artifacts->saveFromDraft(nodeOneModel.value(), 1);
+        const auto readOne = artifacts->find(
+            inheritedDraft.revisionId, branchChannel.nodeId);
+        if (!savedOne || savedOne.value().rowVersion != 1
+            || !savedOne.value().currentFor(beforeSecondNode + 2)
+            || duplicateOne || duplicateOne.error().code
+                                   != powercommscada::persistence::DbErrorCode::Conflict
+            || !savedTwo || savedTwo.value().nodeId != secondChannel.nodeId
+            || !updatedOne || updatedOne.value().rowVersion != 2
+            || staleOne || staleOne.error().code
+                               != powercommscada::persistence::DbErrorCode::Conflict
+            || !readOne || !readOne.value()
+            || readOne.value()->modelSha256 != nodeOneModel.value().modelSha256) {
+            qCritical() << "MySQL 节点工件保存、幂等冲突或读取失败";
+            return 1;
+        }
+        auto taskRepositoryResult = MySqlPublicationTaskRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!taskRepositoryResult) {
+            qCritical() << "MySQL 发布任务仓储连接失败"
+                        << taskRepositoryResult.error().diagnosticCode;
+            return 1;
+        }
+        auto tasks = taskRepositoryResult.takeValue();
+        const QString taskId = QStringLiteral("publication-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto pending = tasks->createPending(
+            taskId, *readOne.value(), QStringLiteral("user-it"), {}, false);
+        const auto duplicateTask = tasks->createPending(
+            taskId, *readOne.value(), QStringLiteral("user-it"), {}, false);
+        const auto loadedTask = tasks->find(taskId);
+        if (!pending || pending.value().status !=
+                            powercommscada::project::PublicationTaskStatus::PendingAuthorization
+            || pending.value().rowVersion != 1
+            || duplicateTask || duplicateTask.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || !loadedTask || !loadedTask.value()
+            || !(*loadedTask.value() == pending.value())) {
+            qCritical() << "MySQL 待授权发布任务保存或读取失败"
+                        << "create" << (pending ? QStringLiteral("ok") : pending.error().diagnosticCode)
+                        << "duplicate" << (duplicateTask ? QStringLiteral("ok") : duplicateTask.error().diagnosticCode)
+                        << "load" << (loadedTask ? QStringLiteral("ok") : loadedTask.error().diagnosticCode);
+            return 1;
+        }
+        const auto changedAfterArtifact = revisions->updateDraftNote(
+            inheritedDraft.revisionId, beforeSecondNode + 2,
+            QStringLiteral("节点工件生成后草稿变化"));
+        const auto rejectedStaleArtifact = artifacts->saveFromDraft(
+            nodeOneModel.value(), 2);
+        if (!changedAfterArtifact
+            || readOne.value()->currentFor(changedAfterArtifact.value().rowVersion)
+            || rejectedStaleArtifact || rejectedStaleArtifact.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 节点工件未按草稿版本失效";
+            return 1;
+        }
+        const auto staleTask = tasks->createPending(
+            QStringLiteral("publication-stale-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)),
+            *readOne.value(), QStringLiteral("user-it"), {}, false);
+        const auto expired = tasks->expire(taskId, 1);
+        const auto staleExpire = tasks->expire(taskId, 1);
+        if (staleTask || staleTask.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || !expired || expired.value().status
+                != powercommscada::project::PublicationTaskStatus::Expired
+            || expired.value().rowVersion != 2
+            || staleExpire || staleExpire.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 发布任务来源或过期版本边界失败";
             return 1;
         }
 #else

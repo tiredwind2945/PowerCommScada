@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v1/publication-task.schema.json",
+  "title": "Publication task backup record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType", "schemaVersion", "publicationId", "projectId",
+    "revisionId", "nodeId", "initiatedBy", "expectedActualRevision",
+    "sourceRowVersion", "artifactRowVersion", "modelSha256",
+    "activationRequired", "status", "rowVersion", "createdAt", "updatedAt"
+  ],
+  "properties": {
+    "recordType": {"const": "publicationTask"},
+    "schemaVersion": {"const": 1},
+    "publicationId": {"$ref": "#/$defs/id"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "initiatedBy": {"$ref": "#/$defs/id"},
+    "expectedActualRevision": {
+      "anyOf": [{"const": ""}, {"$ref": "#/$defs/id"}]
+    },
+    "sourceRowVersion": {"$ref": "#/$defs/version"},
+    "artifactRowVersion": {"$ref": "#/$defs/version"},
+    "modelSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "activationRequired": {"type": "boolean"},
+    "status": {"enum": ["pending_authorization", "expired"]},
+    "rowVersion": {"$ref": "#/$defs/version"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+  }
+}

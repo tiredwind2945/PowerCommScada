@@ -5,6 +5,8 @@
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
 #include "powercommscada/project/ChannelPackageCodec.h"
+#include "powercommscada/project/NodeRuntimeArtifactPackageCodec.h"
+#include "powercommscada/project/PublicationTaskPackageCodec.h"
 #include "powercommscada/project/ReferenceRewriteMap.h"
 
 #include <QTest>
@@ -91,6 +93,8 @@ private slots:
     void projectRevisionPackageRoundTripsAndImportStaysDraft();
     void logicalPointPackageRoundTripsAndRewritesReferences();
     void channelPackageDisablesImportedPhysicalBindings();
+    void nodeRuntimeArtifactBackupRoundTripsAndImportDropsBytes();
+    void publicationTaskBackupRoundTripsAndImportDropsRecord();
     void manifestRoundTripsAndVerifiesContent();
     void manifestRejectsUnsafePathsQuotasAndRequiredModules();
     void importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates();
@@ -447,6 +451,113 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QCOMPARE(ordered.back().participantId, QStringLiteral("project.logicalPoints"));
     QCOMPARE(ordered.at(ordered.size() - 2).participantId,
              QStringLiteral("project.channels"));
+}
+
+void TestPackageFoundation::nodeRuntimeArtifactBackupRoundTripsAndImportDropsBytes()
+{
+    using namespace powercommscada::project;
+    NodeRuntimeArtifact source;
+    source.projectId = QStringLiteral("project-a");
+    source.revisionId = QStringLiteral("revision-a");
+    source.nodeId = QStringLiteral("node-a");
+    source.sourceRowVersion = 7;
+    source.modelJson = QByteArrayLiteral("{\"schemaVersion\":6,\"channels\":[]}");
+    source.modelSha256 = QCryptographicHash::hash(
+        source.modelJson, QCryptographicHash::Sha256).toHex();
+    source.rowVersion = 2;
+    source.createdAtUtc = QDateTime::fromString(
+        QStringLiteral("2026-09-24T12:00:00.000Z"), Qt::ISODateWithMs);
+    source.updatedAtUtc = source.createdAtUtc;
+    const QByteArray payload = NodeRuntimeArtifactPackageCodec::encode(source);
+    QVERIFY(!payload.isEmpty());
+    std::optional<NodeRuntimeArtifact> restored;
+    QString error;
+    QVERIFY2(NodeRuntimeArtifactPackageCodec::decode(
+        payload, ProjectPackageImportMode::BackupRestore, &restored, &error),
+        qPrintable(error));
+    QVERIFY(restored.has_value());
+    QCOMPARE(*restored, source);
+    QCOMPARE(restored->currentFor(7), true);
+    QCOMPARE(restored->currentFor(8), false);
+    QJsonObject tampered = QJsonDocument::fromJson(payload).object();
+    tampered.insert(QStringLiteral("modelSha256"), QString(64, QLatin1Char('0')));
+    QVERIFY(!NodeRuntimeArtifactPackageCodec::decode(
+        QJsonDocument(tampered).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, &restored, &error));
+    QVERIFY(NodeRuntimeArtifactPackageCodec::decode(
+        payload, ProjectPackageImportMode::ProjectImport, &restored, &error));
+    QVERIFY(!restored.has_value());
+    QVERIFY(NodeRuntimeArtifactPackageCodec::decode(
+        payload, ProjectPackageImportMode::Clone, &restored, &error));
+    QVERIFY(!restored.has_value());
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
+    QVERIFY(registry.add(ChannelPackageCodec::descriptor()));
+    QVERIFY(registry.add(LogicalPointPackageCodec::descriptor()));
+    QVERIFY(registry.add(NodeRuntimeArtifactPackageCodec::descriptor()));
+    QVector<PackageParticipantDescriptor> ordered;
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
+    QCOMPARE(ordered.back().participantId,
+             QStringLiteral("project.nodeRuntimeArtifacts"));
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered));
+    QCOMPARE(ordered.size(), qsizetype{4});
+}
+
+void TestPackageFoundation::publicationTaskBackupRoundTripsAndImportDropsRecord()
+{
+    using namespace powercommscada::project;
+    PublicationTask source;
+    source.publicationId = QStringLiteral("publication-a");
+    source.projectId = QStringLiteral("project-a");
+    source.revisionId = QStringLiteral("revision-a");
+    source.nodeId = QStringLiteral("node-a");
+    source.initiatedBy = QStringLiteral("user-a");
+    source.sourceRowVersion = 7;
+    source.artifactRowVersion = 2;
+    source.modelSha256 = QByteArray(64, 'a');
+    source.rowVersion = 1;
+    source.createdAtUtc = QDateTime::fromString(
+        QStringLiteral("2026-09-24T12:00:00.000Z"), Qt::ISODateWithMs);
+    source.updatedAtUtc = source.createdAtUtc;
+    const QByteArray payload = PublicationTaskPackageCodec::encode(source);
+    QVERIFY(!payload.isEmpty());
+    std::optional<PublicationTask> restored;
+    QString error;
+    QVERIFY2(PublicationTaskPackageCodec::decode(
+        payload, ProjectPackageImportMode::BackupRestore, &restored, &error),
+        qPrintable(error));
+    QVERIFY(restored.has_value());
+    QCOMPARE(*restored, source);
+    QJsonObject tampered = QJsonDocument::fromJson(payload).object();
+    tampered.insert(QStringLiteral("expectedActualRevision"), 7);
+    QVERIFY(!PublicationTaskPackageCodec::decode(
+        QJsonDocument(tampered).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, &restored, &error));
+    tampered = QJsonDocument::fromJson(payload).object();
+    tampered.insert(QStringLiteral("status"), QStringLiteral("authorized"));
+    QVERIFY(!PublicationTaskPackageCodec::decode(
+        QJsonDocument(tampered).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, &restored, &error));
+    QVERIFY(PublicationTaskPackageCodec::decode(
+        payload, ProjectPackageImportMode::ProjectImport, &restored, &error));
+    QVERIFY(!restored.has_value());
+    QVERIFY(PublicationTaskPackageCodec::decode(
+        payload, ProjectPackageImportMode::Clone, &restored, &error));
+    QVERIFY(!restored.has_value());
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
+    QVERIFY(registry.add(ChannelPackageCodec::descriptor()));
+    QVERIFY(registry.add(LogicalPointPackageCodec::descriptor()));
+    QVERIFY(registry.add(NodeRuntimeArtifactPackageCodec::descriptor()));
+    QVERIFY(registry.add(PublicationTaskPackageCodec::descriptor()));
+    QVector<PackageParticipantDescriptor> ordered;
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
+    QCOMPARE(ordered.back().participantId,
+             QStringLiteral("project.publicationTasks"));
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered));
+    QCOMPARE(ordered.size(), qsizetype{4});
 }
 
 void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()

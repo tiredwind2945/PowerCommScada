@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v1/node-runtime-artifact.schema.json",
+  "title": "NodeRuntimeArtifact backup record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType", "schemaVersion", "projectId", "revisionId", "nodeId",
+    "sourceRowVersion", "modelBase64", "modelSha256", "rowVersion",
+    "createdAt", "updatedAt"
+  ],
+  "properties": {
+    "recordType": {"const": "nodeRuntimeArtifact"},
+    "schemaVersion": {"const": 1},
+    "projectId": {"$ref": "#/$defs/id"},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "sourceRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "modelBase64": {"type": "string", "contentEncoding": "base64"},
+    "modelSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

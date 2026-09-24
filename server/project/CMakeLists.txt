@@ -18,6 +18,12 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ProjectRevision.h
     include/powercommscada/project/ForwardPublicationWorkflow.h
     include/powercommscada/project/DraftRuntimeModelService.h
+    include/powercommscada/project/NodeRuntimeArtifact.h
+    include/powercommscada/project/INodeRuntimeArtifactRepository.h
+    include/powercommscada/project/NodeRuntimeArtifactPackageCodec.h
+    include/powercommscada/project/PublicationTask.h
+    include/powercommscada/project/IPublicationTaskRepository.h
+    include/powercommscada/project/PublicationTaskPackageCodec.h
     include/powercommscada/project/ProjectRevisionPackageCodec.h
     include/powercommscada/project/ProjectPackageCodec.h
     include/powercommscada/project/ReferenceRewriteMap.h
@@ -30,6 +36,10 @@ target_sources(powercommscada_project PRIVATE
     src/ProjectRevision.cpp
     src/ForwardPublicationWorkflow.cpp
     src/DraftRuntimeModelService.cpp
+    src/NodeRuntimeArtifact.cpp
+    src/NodeRuntimeArtifactPackageCodec.cpp
+    src/PublicationTask.cpp
+    src/PublicationTaskPackageCodec.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp

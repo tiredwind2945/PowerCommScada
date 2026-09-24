@@ -9,7 +9,7 @@ contracts/
 ├── http/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
 ├── package/
-│   ├── v1/         中立工程包 manifest 与旧版记录 schema
+│   ├── v1/         中立工程包 manifest、旧版记录、节点工件与发布任务备份 schema
 │   └── v2/         工程修订、通道、逻辑点记录 v2 schema
 ├── project/v1/     草稿协议参数与输入绑定 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
@@ -67,6 +67,8 @@ contracts/
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
 | 工程修订记录 v1/v2 | `package/v1/project-revision.schema.json`、`package/v2/project-revision.schema.json` | v2 可携带按草稿行版本绑定的 Framework/app schemaVersion 6 派生工件及 SHA-256；内部单节点生成使用一致性快照与版本条件保存，多节点按节点生成只读结果且不写入此字段；解码兼容 v1，完整备份保留工件，导入与克隆清除工件并转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/unit/test_forward_runtime_model_validator.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 节点运行工件备份 v1 | `package/v1/node-runtime-artifact.schema.json` | `project.nodeRuntimeArtifacts` 仅参加完整备份，校验后保留模型字节、摘要和来源版本；普通工程导入与克隆丢弃该派生记录，需重新生成；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 发布任务备份 v1 | `package/v1/publication-task.schema.json` | `project.publicationTasks` 仅参加完整备份；当前任务仅有待授权和过期状态，引用节点工件的版本与摘要，不构成发布许可；导入与克隆校验后丢弃，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 逻辑点记录 v1/v2 | `package/v1/logical-point.schema.json`、`package/v2/logical-point.schema.json` | v2 可带最多 16 条 `project/v1/iec104-input-binding.schema.json` IEC 104 输入绑定；解码兼容 v1，完整备份保留，导入/克隆停用并在克隆时重写绑定和通道 ID，脱敏模板清除绑定；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 通道记录 v1/v2 | `package/v1/channel.schema.json`、`package/v2/channel.schema.json` | v2 可带 `project/v1/iec104-client-settings.schema.json` 类型化参数；解码兼容 v1，完整备份保留，导入/克隆清除物理节点与协议参数并禁用，脱敏模板导出也清除；其余协议与机密未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
@@ -102,7 +104,7 @@ JSON 结构核对同一组示例，并覆盖版本、长度、工程顺序及实
 约束。回环测试覆盖证书缺失、未登记证书、身份冒用、超限帧及准备/激活回执。
 SCADA 主进程已有默认关闭的 TLS 监听和部署指纹登记准入，Forward 主进程已有
 主动连接，两进程已在回环环境完成握手；业务登记仓储、进程重启代次持久化、
-授权发布任务仍未实现，因此不能视为真实纳管链路已交付。
+待授权发布任务只有内部持久记录；授权、节点能力核验和派发尚未实现，因此不能视为真实纳管链路已交付。
 
 `forward/v1/prepare-config.schema.json`、`activate-config.schema.json`、
 `config-result.schema.json` 是配置准备、激活与节点实际版本回执的 v1 **草案**。

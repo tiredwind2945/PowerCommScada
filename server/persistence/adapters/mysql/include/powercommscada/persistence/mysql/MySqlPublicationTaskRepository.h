@@ -1,0 +1,34 @@
+#pragma once
+
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include "powercommscada/project/IPublicationTaskRepository.h"
+
+#include <memory>
+
+namespace powercommscada::persistence::mysql {
+
+class MySqlPublicationTaskRepository final : public project::IPublicationTaskRepository
+{
+public:
+    ~MySqlPublicationTaskRepository() override;
+    MySqlPublicationTaskRepository(const MySqlPublicationTaskRepository &) = delete;
+    MySqlPublicationTaskRepository &operator=(const MySqlPublicationTaskRepository &) = delete;
+
+    static DbResult<std::unique_ptr<MySqlPublicationTaskRepository>> connect(
+        const MySqlProbeConfig &config, QStringView password);
+    DbResult<project::PublicationTask> createPending(
+        QStringView publicationId, const project::NodeRuntimeArtifact &artifact,
+        QStringView initiatedBy, QStringView expectedActualRevision,
+        bool activationRequired) override;
+    DbResult<std::optional<project::PublicationTask>> find(
+        QStringView publicationId) override;
+    DbResult<project::PublicationTask> expire(
+        QStringView publicationId, quint64 expectedTaskRowVersion) override;
+
+private:
+    class Impl;
+    explicit MySqlPublicationTaskRepository(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace powercommscada::persistence::mysql

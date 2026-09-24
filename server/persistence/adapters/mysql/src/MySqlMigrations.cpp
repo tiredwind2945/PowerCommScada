@@ -93,6 +93,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0010_logical_point_iec104_inputs.sql"));
     if (!pointInputs)
         return DbResult<QVector<MigrationDefinition>>::failure(pointInputs.error());
+    const auto nodeRuntime = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0011_node_runtime_artifacts.sql"));
+    if (!nodeRuntime)
+        return DbResult<QVector<MigrationDefinition>>::failure(nodeRuntime.error());
+    const auto publicationTasks = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0012_publication_tasks.sql"));
+    if (!publicationTasks)
+        return DbResult<QVector<MigrationDefinition>>::failure(publicationTasks.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -174,6 +182,22 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {pointInputs.value()},
         QStringLiteral("保留逻辑点与现有值，核对输入绑定列和迁移审计后重试；不得删除已有草稿点位"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        11,
+        QStringLiteral("0011-node-runtime-artifacts"),
+        MigrationPhase::Expand,
+        {nodeRuntime.value()},
+        QStringLiteral("保留工程修订及已建节点工件，核对新表和迁移审计后重试；不得清空已有运行模型"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        12,
+        QStringLiteral("0012-publication-tasks"),
+        MigrationPhase::Expand,
+        {publicationTasks.value()},
+        QStringLiteral("保留节点工件与已建发布任务，核对新表和迁移审计后重试；不得伪造任务授权"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

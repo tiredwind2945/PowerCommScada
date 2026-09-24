@@ -1,0 +1,287 @@
+#include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
+
+#include "powercommscada/persistence/ThreadBoundResource.h"
+
+#include <QRegularExpression>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTimeZone>
+#include <QUuid>
+
+#include <limits>
+
+namespace powercommscada::persistence::mysql {
+namespace {
+DbError error(DbErrorCode code, QString message, QString diagnostic)
+{
+    return {code, std::move(message), std::move(diagnostic), false};
+}
+
+DbError sqlError(QString message, const QSqlError &source, QString fallback)
+{
+    bool numeric = false;
+    const int code = source.nativeErrorCode().toInt(&numeric);
+    if (numeric && code == 1062)
+        return error(DbErrorCode::Conflict, std::move(message), QStringLiteral("QMYSQL:1062"));
+    if (numeric && (code == 1044 || code == 1045 || code == 1142))
+        return error(DbErrorCode::PermissionDenied, std::move(message),
+                     QStringLiteral("QMYSQL:%1").arg(code));
+    if (numeric && (code == 1205 || code == 1213))
+        return {DbErrorCode::Timeout, std::move(message),
+                QStringLiteral("QMYSQL:%1").arg(code), true};
+    if (source.type() == QSqlError::ConnectionError)
+        return {DbErrorCode::Unavailable, std::move(message),
+                source.nativeErrorCode().isEmpty()
+                    ? std::move(fallback)
+                    : QStringLiteral("QMYSQL:%1").arg(source.nativeErrorCode()), true};
+    return error(DbErrorCode::Internal, std::move(message),
+                 source.nativeErrorCode().isEmpty()
+                     ? std::move(fallback)
+                     : QStringLiteral("QMYSQL:%1").arg(source.nativeErrorCode()));
+}
+
+bool validId(QStringView value)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    return pattern.match(value.toString()).hasMatch();
+}
+
+QDateTime utcDateTime(const QVariant &value)
+{
+    QDateTime result = value.toDateTime();
+    result.setTimeZone(QTimeZone::UTC);
+    return result;
+}
+
+} // namespace
+
+class MySqlPublicationTaskRepository::Impl
+{
+public:
+    explicit Impl(QString name) : connectionName(std::move(name)) {}
+    ~Impl()
+    {
+        database.close();
+        database = QSqlDatabase();
+        QSqlDatabase::removeDatabase(connectionName);
+    }
+    ThreadBoundResource owner;
+    QString connectionName;
+    QSqlDatabase database;
+};
+
+MySqlPublicationTaskRepository::MySqlPublicationTaskRepository(
+    std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
+MySqlPublicationTaskRepository::~MySqlPublicationTaskRepository() = default;
+
+DbResult<std::unique_ptr<MySqlPublicationTaskRepository>>
+MySqlPublicationTaskRepository::connect(const MySqlProbeConfig &config,
+                                        QStringView password)
+{
+    using Result = DbResult<std::unique_ptr<MySqlPublicationTaskRepository>>;
+    if (!MySqlConnectionProbe::isDriverAvailable())
+        return Result::failure(error(DbErrorCode::Unavailable,
+            QStringLiteral("Qt QMYSQL 驱动不可用"), QStringLiteral("QMYSQL_DRIVER_MISSING")));
+    if (config.host.trimmed().isEmpty() || config.port == 0
+        || config.databaseName.trimmed().isEmpty()
+        || config.username.trimmed().isEmpty())
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("MySQL 发布任务仓储连接参数不完整"),
+            QStringLiteral("MYSQL_PUBLICATION_TASK_CONFIG_INCOMPLETE")));
+    const QString name = QStringLiteral("powercommscada-publication-task-%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    auto impl = std::make_unique<Impl>(name);
+    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database.setHostName(config.host);
+    impl->database.setPort(config.port);
+    impl->database.setDatabaseName(config.databaseName);
+    impl->database.setConnectOptions(config.connectOptions);
+    if (!impl->database.open(config.username, password.toString()))
+        return Result::failure(sqlError(QStringLiteral("无法连接 MySQL 发布任务仓储"),
+            impl->database.lastError(), QStringLiteral("MYSQL_PUBLICATION_TASK_CONNECT_FAILED")));
+    QSqlQuery timezone(impl->database);
+    if (!timezone.exec(QStringLiteral("SET time_zone = '+00:00'")))
+        return Result::failure(sqlError(QStringLiteral("无法设置发布任务仓储 UTC 时区"),
+            timezone.lastError(), QStringLiteral("MYSQL_PUBLICATION_TASK_TIMEZONE_FAILED")));
+    return Result::success(std::unique_ptr<MySqlPublicationTaskRepository>(
+        new MySqlPublicationTaskRepository(std::move(impl))));
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending(
+    QStringView publicationId, const project::NodeRuntimeArtifact &artifact,
+    QStringView initiatedBy, QStringView expectedActualRevision,
+    bool activationRequired)
+{
+    using Result = DbResult<project::PublicationTask>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(publicationId) || !validId(initiatedBy)
+        || (!expectedActualRevision.isEmpty() && !validId(expectedActualRevision))
+        || !project::validateNodeRuntimeArtifact(artifact))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务参数或节点工件无效"),
+            QStringLiteral("PUBLICATION_TASK_INPUT_INVALID")));
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始发布任务事务"),
+            m_impl->database.lastError(), QStringLiteral("PUBLICATION_TASK_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(failure));
+    };
+    QSqlQuery revision(m_impl->database);
+    revision.prepare(QStringLiteral(
+        "SELECT project_id, revision_status, row_version FROM project_revisions "
+        "WHERE revision_id=? FOR UPDATE"));
+    revision.addBindValue(artifact.revisionId);
+    if (!revision.exec())
+        return fail(sqlError(QStringLiteral("无法锁定发布来源修订"), revision.lastError(),
+            QStringLiteral("PUBLICATION_TASK_REVISION_READ_FAILED")));
+    if (!revision.next())
+        return fail(error(DbErrorCode::NotFound, QStringLiteral("发布来源修订不存在"),
+            QStringLiteral("PUBLICATION_TASK_REVISION_NOT_FOUND")));
+    if (revision.value(0).toString() != artifact.projectId
+        || revision.value(1).toString() != QStringLiteral("draft")
+        || revision.value(2).toULongLong() != artifact.sourceRowVersion)
+        return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("发布来源草稿已变化"),
+            QStringLiteral("PUBLICATION_TASK_SOURCE_CONFLICT")));
+    revision.finish();
+    QSqlQuery storedArtifact(m_impl->database);
+    storedArtifact.prepare(QStringLiteral(
+        "SELECT source_row_version, model_sha256, row_version "
+        "FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? FOR UPDATE"));
+    storedArtifact.addBindValue(artifact.revisionId);
+    storedArtifact.addBindValue(artifact.nodeId);
+    if (!storedArtifact.exec())
+        return fail(sqlError(QStringLiteral("无法锁定节点工件"), storedArtifact.lastError(),
+            QStringLiteral("PUBLICATION_TASK_ARTIFACT_READ_FAILED")));
+    if (!storedArtifact.next()
+        || storedArtifact.value(0).toULongLong() != artifact.sourceRowVersion
+        || storedArtifact.value(1).toString().toLatin1() != artifact.modelSha256
+        || storedArtifact.value(2).toULongLong() != artifact.rowVersion)
+        return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("节点工件已变化或不存在"),
+            QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
+    storedArtifact.finish();
+    QSqlQuery insert(m_impl->database);
+    insert.prepare(QStringLiteral(
+        "INSERT INTO project_publication_tasks "
+        "(publication_id, project_id, revision_id, node_id, initiated_by, "
+        "expected_actual_revision, source_row_version, artifact_row_version, "
+        "model_sha256, activation_required, task_status, row_version, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, COALESCE(?, ''), ?, ?, ?, ?, 'pending_authorization', 1, "
+        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+    insert.addBindValue(publicationId.toString());
+    insert.addBindValue(artifact.projectId);
+    insert.addBindValue(artifact.revisionId);
+    insert.addBindValue(artifact.nodeId);
+    insert.addBindValue(initiatedBy.toString());
+    insert.addBindValue(expectedActualRevision.toString());
+    insert.addBindValue(QVariant::fromValue(artifact.sourceRowVersion));
+    insert.addBindValue(QVariant::fromValue(artifact.rowVersion));
+    insert.addBindValue(QString::fromLatin1(artifact.modelSha256));
+    insert.addBindValue(activationRequired);
+    if (!insert.exec())
+        return fail(sqlError(QStringLiteral("无法保存发布任务"), insert.lastError(),
+            QStringLiteral("PUBLICATION_TASK_INSERT_FAILED")));
+    insert.finish();
+    if (!m_impl->database.commit()) {
+        const QSqlError source = m_impl->database.lastError();
+        const bool unknown = source.type() == QSqlError::ConnectionError;
+        if (!unknown) m_impl->database.rollback();
+        return Result::failure(error(
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("发布任务提交结果未知，请按任务 ID 查证")
+                    : QStringLiteral("无法提交发布任务事务"),
+            QStringLiteral("PUBLICATION_TASK_COMMIT_FAILED")));
+    }
+    const auto stored = find(publicationId);
+    if (!stored) return Result::failure(stored.error());
+    if (!stored.value())
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("提交后无法确认发布任务"),
+            QStringLiteral("PUBLICATION_TASK_RESULT_UNKNOWN")));
+    return Result::success(*stored.value());
+}
+
+DbResult<std::optional<project::PublicationTask>>
+MySqlPublicationTaskRepository::find(QStringView publicationId)
+{
+    using Result = DbResult<std::optional<project::PublicationTask>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(publicationId))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务 ID 无效"), QStringLiteral("PUBLICATION_TASK_QUERY_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT publication_id, project_id, revision_id, node_id, initiated_by, "
+        "expected_actual_revision, source_row_version, artifact_row_version, "
+        "model_sha256, activation_required, task_status, row_version, created_at, updated_at "
+        "FROM project_publication_tasks WHERE publication_id=?"));
+    query.addBindValue(publicationId.toString());
+    if (!query.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取发布任务"),
+            query.lastError(), QStringLiteral("PUBLICATION_TASK_READ_FAILED")));
+    if (!query.next()) return Result::success(std::nullopt);
+    project::PublicationTask task;
+    task.publicationId = query.value(0).toString();
+    task.projectId = query.value(1).toString();
+    task.revisionId = query.value(2).toString();
+    task.nodeId = query.value(3).toString();
+    task.initiatedBy = query.value(4).toString();
+    task.expectedActualRevision = query.value(5).toString();
+    task.sourceRowVersion = query.value(6).toULongLong();
+    task.artifactRowVersion = query.value(7).toULongLong();
+    task.modelSha256 = query.value(8).toString().toLatin1();
+    task.activationRequired = query.value(9).toBool();
+    if (!project::parsePublicationTaskStatus(query.value(10).toString(), &task.status))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务状态无效"), QStringLiteral("PUBLICATION_TASK_STATUS_INVALID")));
+    task.rowVersion = query.value(11).toULongLong();
+    task.createdAtUtc = utcDateTime(query.value(12));
+    task.updatedAtUtc = utcDateTime(query.value(13));
+    if (!project::validatePublicationTask(task))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务记录无效"), QStringLiteral("PUBLICATION_TASK_RECORD_INVALID")));
+    return Result::success(std::move(task));
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::expire(
+    QStringView publicationId, quint64 expectedTaskRowVersion)
+{
+    using Result = DbResult<project::PublicationTask>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(publicationId) || expectedTaskRowVersion == 0
+        || expectedTaskRowVersion == std::numeric_limits<quint64>::max())
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务过期参数无效"),
+            QStringLiteral("PUBLICATION_TASK_EXPIRE_INPUT_INVALID")));
+    QSqlQuery update(m_impl->database);
+    update.prepare(QStringLiteral(
+        "UPDATE project_publication_tasks SET task_status='expired', "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE publication_id=? AND task_status='pending_authorization' AND row_version=?"));
+    update.addBindValue(publicationId.toString());
+    update.addBindValue(QVariant::fromValue(expectedTaskRowVersion));
+    if (!update.exec())
+        return Result::failure(sqlError(QStringLiteral("无法使发布任务过期"),
+            update.lastError(), QStringLiteral("PUBLICATION_TASK_EXPIRE_FAILED")));
+    if (update.numRowsAffected() != 1)
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("发布任务状态或行版本已变化"),
+            QStringLiteral("PUBLICATION_TASK_EXPIRE_CONFLICT")));
+    update.finish();
+    const auto stored = find(publicationId);
+    if (!stored) return Result::failure(stored.error());
+    if (!stored.value())
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("更新后无法确认发布任务"),
+            QStringLiteral("PUBLICATION_TASK_EXPIRE_RESULT_UNKNOWN")));
+    return Result::success(*stored.value());
+}
+
+} // namespace powercommscada::persistence::mysql
