@@ -130,3 +130,8 @@ powercommscada_add_unit_test(powercommscada_unit_realtime_partition
     test_realtime_partition.cpp)
 target_link_libraries(powercommscada_unit_realtime_partition PRIVATE
     powercommscada_realtime)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_point_apply
+    test_forward_point_apply.cpp)
+target_link_libraries(powercommscada_unit_forward_point_apply PRIVATE
+    powercommscada_integration_forward)

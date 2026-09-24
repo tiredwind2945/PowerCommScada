@@ -5,6 +5,7 @@
 #include <QWriteLocker>
 
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace powercommscada::realtime {
@@ -83,6 +84,7 @@ bool PointPartitionStore::installSnapshot(PointPartitionSnapshot candidate,
                                           QString *error)
 {
     if (!validIdentity(candidate.identity) || !stableId(candidate.snapshotId)
+        || candidate.sessionEpoch == 0 || candidate.sequenceExhausted
         || candidate.points.size() > MaximumPoints
         || candidate.sourceGenerations.size() > MaximumSourceBindings
         || candidate.availability != PartitionAvailability::Current)
@@ -104,9 +106,61 @@ bool PointPartitionStore::installSnapshot(PointPartitionSnapshot candidate,
     QWriteLocker lock(&m_lock);
     if (m_snapshot && !sameStream(m_snapshot->identity, replacement->identity))
         return fail(u"不能将其他点值流覆盖本分区", error);
+    if (m_snapshot && m_snapshot->sequenceExhausted)
+        return fail(u"序号耗尽后必须更换点值流", error);
     if (m_snapshot && replacement->nextSequence < m_snapshot->nextSequence)
         return fail(u"快照增量边界不能回退", error);
     m_snapshot = std::move(replacement);
+    if (error) error->clear();
+    return true;
+}
+
+bool PointPartitionStore::applyUpdates(PointPartitionBatch batch,
+                                        QString *error)
+{
+    if (!validIdentity(batch.identity) || batch.sessionEpoch == 0
+        || batch.updates.isEmpty() || batch.updates.size() > 1024)
+        return fail(u"实时增量批次身份或容量无效", error);
+    QWriteLocker lock(&m_lock);
+    if (!m_snapshot || m_snapshot->availability != PartitionAvailability::Current
+        || m_snapshot->sequenceExhausted
+        || !sameStream(m_snapshot->identity, batch.identity)
+        || m_snapshot->sessionEpoch != batch.sessionEpoch)
+        return fail(u"实时分区未就绪或会话/流不匹配", error);
+
+    PointPartitionSnapshot candidate = *m_snapshot;
+    quint64 expected = candidate.nextSequence;
+    bool exhausted = false;
+    for (PointPartitionUpdate &update : batch.updates) {
+        const PointState &input = update.point;
+        if (exhausted || update.sequence != expected || !validPoint(input))
+            return fail(u"实时增量序号或点值无效", error);
+        const auto existing = candidate.points.constFind(input.pointId);
+        if (existing == candidate.points.cend()
+            || existing->bindingId != input.bindingId
+            || existing->channelId != input.channelId
+            || !candidate.sourceGenerations.contains(input.bindingId))
+            return fail(u"实时增量点位归属无效", error);
+        const quint64 currentGeneration = candidate.sourceGenerations.value(input.bindingId);
+        if (input.sourceGeneration < currentGeneration)
+            return fail(u"实时增量来源代次回退", error);
+        if (input.sourceGeneration > currentGeneration) {
+            candidate.sourceGenerations.insert(input.bindingId, input.sourceGeneration);
+            for (auto it = candidate.points.begin(); it != candidate.points.end(); ++it)
+                if (it->bindingId == input.bindingId
+                    && it->sourceGeneration < input.sourceGeneration)
+                    it->quality.freshness = Freshness::Stale;
+        }
+        const QString pointId = input.pointId;
+        candidate.points.insert(pointId, std::move(update.point));
+        if (expected == std::numeric_limits<quint64>::max())
+            exhausted = true;
+        else
+            ++expected;
+    }
+    candidate.nextSequence = expected;
+    candidate.sequenceExhausted = exhausted;
+    m_snapshot = std::make_shared<const PointPartitionSnapshot>(std::move(candidate));
     if (error) error->clear();
     return true;
 }

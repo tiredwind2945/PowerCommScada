@@ -29,6 +29,7 @@ bool PointSnapshotInstaller::install(
                           image.identity.instanceId, image.identity.configRevision,
                           image.identity.streamId};
     candidate.snapshotId = image.snapshotId;
+    candidate.sessionEpoch = image.sessionEpoch;
     candidate.nextSequence = image.nextSequence;
     candidate.sourceGenerations = std::move(image.sourceGenerations);
     candidate.points.reserve(image.points.size());
