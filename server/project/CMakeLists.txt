@@ -17,6 +17,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/Project.h
     include/powercommscada/project/ProjectRevision.h
     include/powercommscada/project/ForwardPublicationWorkflow.h
+    include/powercommscada/project/DraftRuntimeModelService.h
     include/powercommscada/project/ProjectRevisionPackageCodec.h
     include/powercommscada/project/ProjectPackageCodec.h
     include/powercommscada/project/ReferenceRewriteMap.h
@@ -28,6 +29,7 @@ target_sources(powercommscada_project PRIVATE
     src/Project.cpp
     src/ProjectRevision.cpp
     src/ForwardPublicationWorkflow.cpp
+    src/DraftRuntimeModelService.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp

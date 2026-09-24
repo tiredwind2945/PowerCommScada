@@ -2,10 +2,19 @@
 
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/project/ProjectRevision.h"
+#include "powercommscada/project/Channel.h"
+#include "powercommscada/project/LogicalPoint.h"
 
 #include <optional>
 
 namespace powercommscada::project {
+
+struct DraftRuntimeModelSource
+{
+    ProjectRevision revision;
+    QVector<Channel> channels;
+    QVector<LogicalPoint> points;
+};
 
 class IProjectRevisionRepository
 {
@@ -22,6 +31,9 @@ public:
         QStringView revisionId) = 0;
     virtual persistence::DbResult<std::optional<ProjectRevision>> latestForProject(
         QStringView projectId) = 0;
+    /// 单个一致性快照；按固定上限读取完整草稿，超限拒绝，不截断。
+    virtual persistence::DbResult<DraftRuntimeModelSource> loadDraftRuntimeModelSource(
+        QStringView revisionId) = 0;
     virtual persistence::DbResult<ProjectRevision> updateDraftNote(
         QStringView revisionId, quint64 expectedRowVersion,
         QStringView changeNote) = 0;

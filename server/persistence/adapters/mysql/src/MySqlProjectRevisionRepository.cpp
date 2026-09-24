@@ -98,6 +98,9 @@ const QString kSelectRevision = QStringLiteral(
     "forward_runtime_source_row_version "
     "FROM project_revisions ");
 
+constexpr qsizetype maximumModelChannels = 256;
+constexpr qsizetype maximumModelPoints = 4096;
+
 }  // namespace
 
 class MySqlProjectRevisionRepository::Impl
@@ -384,6 +387,142 @@ DbResult<std::optional<project::ProjectRevision>>
 MySqlProjectRevisionRepository::latestForProject(QStringView projectId)
 {
     return findOne(QStringLiteral("project_id"), projectId, true);
+}
+
+DbResult<project::DraftRuntimeModelSource>
+MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revisionId)
+{
+    using Result = DbResult<project::DraftRuntimeModelSource>;
+    const auto thread = m_impl->verifyThread();
+    if (!thread) return Result::failure(thread.error());
+    if (revisionId.isEmpty() || revisionId.size() > 64)
+        return Result::failure(simpleError(DbErrorCode::InvalidData,
+            QStringLiteral("草稿修订查询参数无效"),
+            QStringLiteral("MODEL_SOURCE_QUERY_INVALID")));
+    QSqlQuery isolation(m_impl->database);
+    if (!isolation.exec(QStringLiteral(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")))
+        return Result::failure(sqlError(QStringLiteral("无法设置草稿快照隔离级别"),
+            isolation.lastError(), QStringLiteral("MODEL_SOURCE_ISOLATION_FAILED")));
+    isolation.finish();
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始草稿快照事务"),
+            m_impl->database.lastError(), QStringLiteral("MODEL_SOURCE_BEGIN_FAILED")));
+    const auto fail = [this](DbError error) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(error));
+    };
+    project::DraftRuntimeModelSource source;
+    {
+        QSqlQuery revision(m_impl->database);
+        revision.prepare(kSelectRevision + QStringLiteral("WHERE revision_id=? LIMIT 1"));
+        revision.addBindValue(revisionId.toString());
+        if (!revision.exec())
+            return fail(sqlError(QStringLiteral("无法读取草稿修订"),
+                revision.lastError(), QStringLiteral("MODEL_SOURCE_REVISION_READ_FAILED")));
+        if (!revision.next())
+            return fail(simpleError(DbErrorCode::NotFound,
+                QStringLiteral("草稿修订不存在"), QStringLiteral("MODEL_SOURCE_NOT_FOUND")));
+        auto decoded = decode(revision);
+        if (!decoded) return fail(decoded.error());
+        source.revision = decoded.takeValue();
+        if (source.revision.status != project::ProjectRevisionStatus::Draft)
+            return fail(simpleError(DbErrorCode::Conflict,
+                QStringLiteral("修订不是草稿"), QStringLiteral("MODEL_SOURCE_NOT_DRAFT")));
+    }
+    {
+        QSqlQuery channels(m_impl->database);
+        channels.prepare(QStringLiteral(
+            "SELECT channel_id, node_id, channel_role, protocol_id, enabled, "
+            "row_version, created_at, updated_at, protocol_config "
+            "FROM project_channels WHERE revision_id=? ORDER BY channel_id LIMIT 257"));
+        channels.addBindValue(revisionId.toString());
+        if (!channels.exec())
+            return fail(sqlError(QStringLiteral("无法读取草稿通道"),
+                channels.lastError(), QStringLiteral("MODEL_SOURCE_CHANNEL_READ_FAILED")));
+        while (channels.next()) {
+            if (source.channels.size() >= maximumModelChannels)
+                return fail(simpleError(DbErrorCode::CapacityExceeded,
+                    QStringLiteral("草稿通道超过运行模型生成上限"),
+                    QStringLiteral("MODEL_SOURCE_CHANNEL_LIMIT")));
+            project::Channel channel;
+            channel.projectId = source.revision.projectId;
+            channel.revisionId = source.revision.revisionId;
+            channel.channelId = channels.value(0).toString();
+            channel.nodeId = channels.value(1).toString();
+            if (!project::parseChannelRole(channels.value(2).toString(), &channel.role))
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("草稿通道角色无效"),
+                    QStringLiteral("MODEL_SOURCE_CHANNEL_ROLE_INVALID")));
+            channel.protocolId = channels.value(3).toString();
+            channel.enabled = channels.value(4).toInt() != 0;
+            channel.rowVersion = channels.value(5).toULongLong();
+            channel.createdAtUtc = utcDateTime(channels.value(6));
+            channel.updatedAtUtc = utcDateTime(channels.value(7));
+            if (!channels.value(8).isNull()) {
+                project::Iec104ClientSettings settings;
+                if (!project::decodeIec104ClientSettings(
+                        channels.value(8).toString().toUtf8(), &settings))
+                    return fail(simpleError(DbErrorCode::InvalidData,
+                        QStringLiteral("草稿通道协议参数无效"),
+                        QStringLiteral("MODEL_SOURCE_CHANNEL_CONFIG_INVALID")));
+                channel.iec104Client = std::move(settings);
+            }
+            if (!project::validateChannel(channel))
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("草稿通道记录无效"),
+                    QStringLiteral("MODEL_SOURCE_CHANNEL_INVALID")));
+            source.channels.append(std::move(channel));
+        }
+    }
+    {
+        QSqlQuery points(m_impl->database);
+        points.prepare(QStringLiteral(
+            "SELECT point_id, point_type, point_name, unit, row_version, "
+            "created_at, updated_at, iec104_inputs FROM logical_points "
+            "WHERE revision_id=? ORDER BY point_id LIMIT 4097"));
+        points.addBindValue(revisionId.toString());
+        if (!points.exec())
+            return fail(sqlError(QStringLiteral("无法读取草稿逻辑点"),
+                points.lastError(), QStringLiteral("MODEL_SOURCE_POINT_READ_FAILED")));
+        while (points.next()) {
+            if (source.points.size() >= maximumModelPoints)
+                return fail(simpleError(DbErrorCode::CapacityExceeded,
+                    QStringLiteral("草稿逻辑点超过运行模型生成上限"),
+                    QStringLiteral("MODEL_SOURCE_POINT_LIMIT")));
+            project::LogicalPoint point;
+            point.projectId = source.revision.projectId;
+            point.revisionId = source.revision.revisionId;
+            point.pointId = points.value(0).toString();
+            if (!project::parseLogicalPointType(points.value(1).toString(), &point.type))
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("草稿逻辑点类型无效"),
+                    QStringLiteral("MODEL_SOURCE_POINT_TYPE_INVALID")));
+            point.name = points.value(2).toString();
+            point.unit = points.value(3).toString();
+            point.rowVersion = points.value(4).toULongLong();
+            point.createdAtUtc = utcDateTime(points.value(5));
+            point.updatedAtUtc = utcDateTime(points.value(6));
+            if (!points.value(7).isNull()
+                && !project::decodeIec104InputBindings(
+                    points.value(7).toString().toUtf8(), &point.iec104Inputs))
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("草稿逻辑点输入绑定无效"),
+                    QStringLiteral("MODEL_SOURCE_POINT_BINDINGS_INVALID")));
+            if (!project::validateLogicalPoint(point))
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("草稿逻辑点记录无效"),
+                    QStringLiteral("MODEL_SOURCE_POINT_INVALID")));
+            source.points.append(std::move(point));
+        }
+    }
+    if (!m_impl->database.commit()) {
+        const QSqlError error = m_impl->database.lastError();
+        m_impl->database.rollback();
+        return Result::failure(sqlError(QStringLiteral("无法结束草稿快照事务"),
+            error, QStringLiteral("MODEL_SOURCE_COMMIT_FAILED")));
+    }
+    return Result::success(std::move(source));
 }
 
 DbResult<std::optional<project::ProjectRevision>>

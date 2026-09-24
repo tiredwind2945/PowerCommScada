@@ -12,6 +12,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/ForwardSessionGuard.h
     include/powercommscada/integration/forward/ConfigPublication.h
     include/powercommscada/integration/forward/RuntimeModelValidator.h
+    include/powercommscada/integration/forward/RuntimeModelBuilder.h
     include/powercommscada/integration/forward/ForwardTlsSession.h
     include/powercommscada/integration/forward/PointResume.h
     include/powercommscada/integration/forward/EventBatch.h
@@ -30,6 +31,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/ForwardSessionGuard.cpp
     src/ConfigPublication.cpp
     src/RuntimeModelValidator.cpp
+    src/RuntimeModelBuilder.cpp
     src/ForwardTlsSession.cpp
     src/PointResume.cpp
     src/EventBatch.cpp

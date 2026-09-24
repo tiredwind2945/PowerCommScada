@@ -1,4 +1,5 @@
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 
 #include <QTest>
 
@@ -7,12 +8,14 @@
 #endif
 
 using powercommscada::integration::forward_::FrameworkAppRuntimeModelValidator;
+using powercommscada::integration::forward_::FrameworkAppRuntimeModelBuilder;
 
 class TestForwardRuntimeModelValidator : public QObject
 {
     Q_OBJECT
 private slots:
     void rejectsWhenUnavailableOrInvalid();
+    void buildsInputOnlyModelAndRejectsSourceConflicts();
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     void validatesCanonicalModelWithFramework();
 #endif
@@ -27,6 +30,55 @@ void TestForwardRuntimeModelValidator::rejectsWhenUnavailableOrInvalid()
     QCOMPARE(invalid.diagnosticCode, QStringLiteral("FRAMEWORK_MODEL_DECODE_FAILED"));
 #else
     QCOMPARE(invalid.diagnosticCode, QStringLiteral("FRAMEWORK_APP_VALIDATOR_UNAVAILABLE"));
+#endif
+}
+
+void TestForwardRuntimeModelValidator::buildsInputOnlyModelAndRejectsSourceConflicts()
+{
+    using namespace powercommscada::integration::forward_;
+    RuntimeModelSource source;
+    RuntimeIec104ChannelSource channel;
+    channel.channelId = QStringLiteral("channel-1");
+    channel.nodeId = QStringLiteral("node-1");
+    channel.name = QStringLiteral("IEC104 输入");
+    channel.protocolId = QStringLiteral("iec104");
+    channel.acquisitionRole = true;
+    channel.enabled = true;
+    channel.configured = true;
+    channel.remoteAddress = QStringLiteral("127.0.0.1");
+    channel.stationTimeZone = QStringLiteral("UTC");
+    source.channels.append(channel);
+    RuntimePointSource point;
+    point.pointId = QStringLiteral("point-1");
+    point.name = QStringLiteral("状态点");
+    point.type = RuntimePointType::SinglePoint;
+    point.inputs.append({QStringLiteral("binding-1"), channel.channelId, 10, 1, true});
+    source.points.append(point);
+    const FrameworkAppRuntimeModelBuilder builder;
+    const auto built = builder.build(source);
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    QVERIFY2(built.valid(), qPrintable(built.diagnosticCode));
+    QVERIFY(FrameworkAppRuntimeModelValidator{}.validate(built.modelJson).valid);
+    point.pointId = QStringLiteral("point-2");
+    point.inputs[0].bindingId = QStringLiteral("binding-2");
+    source.points.append(point);
+    QCOMPARE(builder.build(source).diagnosticCode,
+             QStringLiteral("MODEL_INPUT_ADDRESS_CONFLICT"));
+    source.points[1].inputs[0].ioa = 11;
+    source.points[0].inputs.append({QStringLiteral("binding-3"),
+        channel.channelId, 12, 1, true});
+    QCOMPARE(builder.build(source).diagnosticCode,
+             QStringLiteral("MODEL_POINT_MULTIPLE_WRITERS"));
+    source.points[0].inputs.removeLast();
+    auto otherNode = channel;
+    otherNode.channelId = QStringLiteral("channel-2");
+    otherNode.nodeId = QStringLiteral("node-2");
+    source.channels.append(otherNode);
+    QCOMPARE(builder.build(source).diagnosticCode,
+             QStringLiteral("MODEL_MULTIPLE_NODES_UNSUPPORTED"));
+#else
+    QCOMPARE(built.diagnosticCode,
+             QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE"));
 #endif
 }
 

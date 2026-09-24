@@ -1,0 +1,137 @@
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include "powercommscada/integration/forward/RuntimeModelValidator.h"
+
+#include <QHash>
+#include <QSet>
+
+#include <optional>
+#include <utility>
+
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+#include <powercomm/app/model/projectmodel.h>
+#include <powercomm/app/model/projectmodeljsoncodec.h>
+#endif
+
+namespace powercommscada::integration::forward_ {
+
+RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
+    const RuntimeModelSource &source) const
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    using namespace PowerComm::App;
+    if (source.channels.size() > 256 || source.points.size() > 4096)
+        return {{}, QStringLiteral("MODEL_SOURCE_LIMIT_EXCEEDED")};
+    ProjectModel model;
+    QHash<QString, const RuntimeIec104ChannelSource *> channels;
+    QSet<QString> pointIds;
+    QSet<QString> bindingIds;
+    QSet<QString> sourceAddresses;
+    QString assignedNode;
+    for (const auto &sourceChannel : source.channels) {
+        if (sourceChannel.channelId.isEmpty()
+            || channels.contains(sourceChannel.channelId))
+            return {{}, QStringLiteral("MODEL_CHANNEL_ID_INVALID")};
+        channels.insert(sourceChannel.channelId, &sourceChannel);
+        if (!sourceChannel.enabled) continue;
+        if (sourceChannel.nodeId.isEmpty()
+            || sourceChannel.nodeId == QStringLiteral("unassigned"))
+            return {{}, QStringLiteral("MODEL_NODE_UNASSIGNED")};
+        if (!assignedNode.isEmpty() && assignedNode != sourceChannel.nodeId)
+            return {{}, QStringLiteral("MODEL_MULTIPLE_NODES_UNSUPPORTED")};
+        assignedNode = sourceChannel.nodeId;
+        if (sourceChannel.protocolId != QStringLiteral("iec104")
+            || !sourceChannel.acquisitionRole || !sourceChannel.configured)
+            return {{}, QStringLiteral("MODEL_CHANNEL_UNSUPPORTED")};
+        ChannelDefinition channel;
+        channel.id = {sourceChannel.channelId};
+        channel.name = sourceChannel.name;
+        channel.enabled = true;
+        channel.protocol = ProtocolKind::Iec104;
+        channel.role = ChannelRole::Client;
+        Iec104ClientConfig config;
+        config.remoteAddress = sourceChannel.remoteAddress;
+        config.port = sourceChannel.port;
+        config.localAddress = sourceChannel.localAddress;
+        config.commonAddress = sourceChannel.commonAddress;
+        config.stationTimeZone = sourceChannel.stationTimeZone;
+        config.autoReconnect = sourceChannel.autoReconnect;
+        config.reconnectIntervalMs = sourceChannel.reconnectIntervalMs;
+        config.automaticGeneralInterrogation =
+            sourceChannel.automaticGeneralInterrogation;
+        channel.config = config;
+        model.channels.append(std::move(channel));
+    }
+    for (const auto &sourcePoint : source.points) {
+        if (sourcePoint.pointId.isEmpty() || pointIds.contains(sourcePoint.pointId))
+            return {{}, QStringLiteral("MODEL_POINT_ID_INVALID")};
+        pointIds.insert(sourcePoint.pointId);
+        int enabledCount = 0;
+        std::optional<ValueType> valueType;
+        std::optional<PointKind> kind;
+        for (const auto &input : sourcePoint.inputs) {
+            if (!input.enabled) continue;
+            ++enabledCount;
+            if (enabledCount > 1)
+                return {{}, QStringLiteral("MODEL_POINT_MULTIPLE_WRITERS")};
+            const auto *channel = channels.value(input.channelId, nullptr);
+            if (!channel || !channel->enabled || !channel->acquisitionRole
+                || !channel->configured || channel->protocolId != QStringLiteral("iec104"))
+                return {{}, QStringLiteral("MODEL_INPUT_CHANNEL_INVALID")};
+            if (input.bindingId.isEmpty() || bindingIds.contains(input.bindingId))
+                return {{}, QStringLiteral("MODEL_BINDING_ID_INVALID")};
+            bindingIds.insert(input.bindingId);
+            const auto inputKind = pointKindForIec104(input.typeId);
+            const auto inputValue = valueTypeForIec104(input.typeId);
+            if (!inputKind || !inputValue || input.ioa > 0xffffff
+                || (sourcePoint.type == RuntimePointType::SinglePoint
+                    && (*inputKind != PointKind::Status
+                        || *inputValue != ValueType::Boolean))
+                || (sourcePoint.type == RuntimePointType::DoublePoint
+                    && (*inputKind != PointKind::Status
+                        || *inputValue != ValueType::Integer))
+                || (sourcePoint.type == RuntimePointType::Analog
+                    && *inputKind != PointKind::Measurement)
+                || sourcePoint.type == RuntimePointType::Unsupported)
+                return {{}, QStringLiteral("MODEL_INPUT_TYPE_INVALID")};
+            const QString address = QStringLiteral("%1/%2/%3/%4")
+                .arg(input.channelId).arg(channel->commonAddress)
+                .arg(input.ioa).arg(input.typeId);
+            if (sourceAddresses.contains(address))
+                return {{}, QStringLiteral("MODEL_INPUT_ADDRESS_CONFLICT")};
+            sourceAddresses.insert(address);
+            if (isIec104Cp56Type(input.typeId)
+                && channel->stationTimeZone.isEmpty())
+                return {{}, QStringLiteral("MODEL_INPUT_TIMEZONE_REQUIRED")};
+            kind = inputKind;
+            valueType = inputValue;
+            PointBinding binding;
+            binding.id = {input.bindingId};
+            binding.pointId = {sourcePoint.pointId};
+            binding.channelId = {input.channelId};
+            binding.mode = BindingMode::DataInput;
+            binding.address = Iec104Address{input.ioa, input.typeId};
+            model.bindings.append(std::move(binding));
+        }
+        if (enabledCount == 0) continue;
+        PointDefinition point;
+        point.id = {sourcePoint.pointId};
+        point.name = sourcePoint.name;
+        point.kind = *kind;
+        point.valueType = *valueType;
+        point.unit = sourcePoint.unit;
+        model.points.append(std::move(point));
+    }
+    const auto encoded = ProjectModelJsonCodec::encode(model);
+    if (!encoded || encoded.value().size() > 8 * 1024 * 1024)
+        return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
+    const FrameworkAppRuntimeModelValidator validator;
+    const auto validation = validator.validate(encoded.value());
+    if (!validation.valid) return {{}, validation.diagnosticCode};
+    return {encoded.value(), {}};
+#else
+    Q_UNUSED(source)
+    return {{}, QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE")};
+#endif
+}
+
+} // namespace powercommscada::integration::forward_

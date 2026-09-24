@@ -13,6 +13,7 @@
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/project/Project.h"
+#include "powercommscada/project/DraftRuntimeModelService.h"
 #include "powercommscada/identity/IdentityAccount.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/identity/AuthorizationModels.h"
@@ -610,6 +611,43 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 输入绑定允许引用纯转发通道";
             return 1;
         }
+        const auto sourceSnapshot = revisions->loadDraftRuntimeModelSource(
+            inheritedDraft.revisionId);
+        if (!sourceSnapshot || sourceSnapshot.value().revision.rowVersion != 7
+            || sourceSnapshot.value().channels.size() != 1
+            || sourceSnapshot.value().points.size() != 1
+            || sourceSnapshot.value().points.first().iec104Inputs.size() != 1) {
+            qCritical() << "MySQL 草稿运行模型来源快照不完整";
+            return 1;
+        }
+        branchChannel.role = powercommscada::project::ChannelRole::Acquisition;
+        branchChannel.enabled = true;
+        const auto readyChannel = channels->updateInDraft(branchChannel, 7, 3);
+        if (!readyChannel) {
+            qCritical() << "MySQL 无法准备 IEC 104 输入通道";
+            return 1;
+        }
+        const powercommscada::integration::forward_::FrameworkAppRuntimeModelBuilder builder;
+        powercommscada::project::DraftRuntimeModelService modelService(*revisions, builder);
+        const auto generated = modelService.generate(inheritedDraft.revisionId, 8);
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+        const auto staleGenerated = modelService.generate(inheritedDraft.revisionId, 8);
+        if (!generated || !generated.value().hasCurrentForwardRuntimeArtifact()
+            || generated.value().rowVersion != 9 || staleGenerated
+            || staleGenerated.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 草稿运行模型生成或版本冲突失败"
+                        << (generated ? QStringLiteral("generated")
+                                      : generated.error().diagnosticCode);
+            return 1;
+        }
+#else
+        if (generated || generated.error().diagnosticCode
+                             != QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE")) {
+            qCritical() << "未链接 Framework/app 时运行模型生成未关闭";
+            return 1;
+        }
+#endif
 
         auto identityRepositoryResult = MySqlIdentityRepository::connect(
             config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));

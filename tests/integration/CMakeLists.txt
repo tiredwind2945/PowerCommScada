@@ -36,6 +36,10 @@ target_link_libraries(powercommscada_integration_mysql_probe
         Qt6::Core
         Qt6::Network
 )
+if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    target_compile_definitions(powercommscada_integration_mysql_probe PRIVATE
+        POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+endif()
 add_test(
     NAME powercommscada_integration_mysql_probe
     COMMAND powercommscada_integration_mysql_probe
