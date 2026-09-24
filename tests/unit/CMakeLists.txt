@@ -110,3 +110,8 @@ powercommscada_add_unit_test(powercommscada_unit_forward_event_batch
     test_forward_event_batch.cpp)
 target_link_libraries(powercommscada_unit_forward_event_batch PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_data_ack
+    test_forward_data_ack.cpp)
+target_link_libraries(powercommscada_unit_forward_data_ack PRIVATE
+    powercommscada_integration_forward)

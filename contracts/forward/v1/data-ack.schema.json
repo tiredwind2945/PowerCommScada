@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/data-ack.schema.json",
+  "title": "SCADA → Forward DataAck v1",
+  "description": "在已认证会话中声明同一流从已建立检查点到 nextSequence 的连续确认水位。received 只表示接收；locallyPersisted 须在可恢复输入和去重记录提交后产生；targetCommitted 逐项列出已提交的业务消费者。此消息本身不证明持久提交。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "streamKind", "sessionEpoch", "nextSequence", "level", "checkpointId", "committedConsumers"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "DataAck"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"},
+    "streamId": {"$ref": "#/$defs/id"},
+    "streamKind": {"enum": ["point", "event"]},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "nextSequence": {"$ref": "#/$defs/unsigned64"},
+    "level": {"enum": ["received", "locallyPersisted", "targetCommitted"]},
+    "checkpointId": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+    "committedConsumers": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+  },
+  "allOf": [
+    {"if": {"properties": {"level": {"const": "received"}}},
+     "then": {"properties": {"checkpointId": {"type": "null"}, "committedConsumers": {"maxItems": 0}}}},
+    {"if": {"properties": {"level": {"const": "locallyPersisted"}}},
+     "then": {"properties": {"checkpointId": {"$ref": "#/$defs/id"}, "committedConsumers": {"maxItems": 0}}}},
+    {"if": {"properties": {"level": {"const": "targetCommitted"}}},
+     "then": {"properties": {"checkpointId": {"$ref": "#/$defs/id"}, "committedConsumers": {"minItems": 1}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "unsigned64": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}
+  }
+}

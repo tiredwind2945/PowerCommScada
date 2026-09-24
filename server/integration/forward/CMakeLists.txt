@@ -8,6 +8,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/ForwardSessionGuard.h
     include/powercommscada/integration/forward/PointResume.h
     include/powercommscada/integration/forward/EventBatch.h
+    include/powercommscada/integration/forward/DataAck.h
     src/ForwardWireFields_p.h
     src/ForwardWireFields.cpp
     src/PointUpdateBatch.cpp
@@ -17,4 +18,5 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/ForwardSessionGuard.cpp
     src/PointResume.cpp
     src/EventBatch.cpp
+    src/DataAck.cpp
 )
