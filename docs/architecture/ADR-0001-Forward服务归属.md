@@ -4,7 +4,7 @@
 
 ## 背景与决定
 
-`powercommforwarder` 当前只有 `QCoreApplication` 入口，没有采集/转发服务；
+ADR 制定时 `powercommforwarder` 只有 `QCoreApplication` 入口，没有采集/转发服务；
 `powercommframework/app` 已有 `ProjectRuntime`、`ChannelManager`、
 `PointRuntimeStore` 和协议 Endpoint。SCADA 停止时原始采集与转发必须继续。
 
@@ -13,12 +13,12 @@
 `server/integration/forward` 适配和纳管状态；不复制外部源码，也不在 SCADA
 进程里建立第二条设备连接。
 
-本次核对的**开发基线**：Forward `c328ddf5308067da8f9b4a6a906cb91dd630bd37`，
-Framework `ea62b89c1352d9505d89179fa6ce2f76222acc50`。这是本地源码
-基线记录，不构成发布版本冻结。Forward 当前 CMake 的默认
-`POWERCOMMCORE_SOURCE_DIR=../powercommcore` 与实际同级仓库
-`powercommframework` 不一致；实施 W3a 时修正为显式 Framework 依赖，
-并把两仓固定修订、Qt profile 和契约测试写入可复现构建记录。
+ADR 制定时的**开发基线**：Forward `c328ddf5308067da8f9b4a6a906cb91dd630bd37`，
+Framework `ea62b89c1352d9505d89179fa6ce2f76222acc50`，不构成发布版本冻结。
+当时 Forward CMake 的默认 `POWERCOMMCORE_SOURCE_DIR=../powercommcore`
+与实际同级仓库 `powercommframework` 不一致。2026-09-24 的 W3a 首个切片已改为
+`POWERCOMMFRAMEWORK_SOURCE_DIR`，链接 Framework/core+app，使用 Framework
+`ac90f0f` 和 Qt 6.10.0/Linux 构建。仍需固定跨仓发布版本、Qt profile 和契约测试。
 
 ## 边界
 
@@ -41,3 +41,10 @@ Framework `ea62b89c1352d9505d89179fa6ce2f76222acc50`。这是本地源码
 
 未解决：具名产品/发布负责人、正式版本号和许可结论登记为 D2 待办；
 D3 的事件、持久确认和快照内容尚未冻结。
+
+## 实施记录（2026-09-24）
+
+Forward 仓库 `f7e70d5` 已有显式本地 schemaVersion 6 工程装载、预检、`ProjectRuntime`
+启动与 SIGTERM 停止；模拟端点与独立进程生命周期测试通过。这是 W3a 的运行时装配切片，
+没有纳管握手、版本化配置持久化、北向点值流、恢复和管理 API。
+独立采集转发及 SCADA 停止后链路继续的跨进程验收尚未完成，不能据此关闭 W3a/W3b。

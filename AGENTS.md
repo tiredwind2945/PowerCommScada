@@ -14,7 +14,7 @@
 
 ## 2. 硬性边界（不要突破）
 
-- **不复制外部仓库源码。** 可复用能力来自同级仓库 `PowerCommFramework`：`core`（协议通信库，需求文档称 `PowerCore`）、`foundation`（基础库）、`app`（采集 / 转发运行编排层，已补入 v1.1）。文档所称 `PowerForward` 对应的 `powercommforwarder` 目前只有入口骨架与前端演示原型，**不具备可用采集/转发后端能力**，不得当作已交付能力引用。接入一律通过版本化契约与适配器，唯一落点是 `server/integration/`；禁止粘贴源码后分叉维护，禁止为配合新命名重写协议栈。
+- **不复制外部仓库源码。** 可复用能力来自同级仓库 `PowerCommFramework`：`core`（协议通信库，需求文档称 `PowerCore`）、`foundation`（基础库）、`app`（采集 / 转发运行编排层，已补入 v1.1）。文档所称 `PowerForward` 对应的 `powercommforwarder` 已有显式本地工程启动的运行时装配切片与前端演示原型，**仍不具备可用的纳管采集/转发服务能力**，不得当作已交付能力引用。接入一律通过版本化契约与适配器，唯一落点是 `server/integration/`；禁止粘贴源码后分叉维护，禁止为配合新命名重写协议栈。
 - **不重复采集。** 同一采集来源由唯一 Forward 节点负责；SCADA 不因需要显示而再连一次设备。
 - **浏览器不直连设备、不绕过服务端执行控制、不直接访问数据库。** 所有路径必须经过 `server/transport` 与业务模块；Web 不持有数据库账号，菜单隐藏不构成授权。
 - **控制链路单向收敛：** `transport → control → integration/forward`。命令携带 `commandId`、`projectId`、目标绑定、类型化参数、`configRevision`、`sourceGeneration`、`deadline` 与授权上下文；客户端提交的 `approved=true` 之类字段**不构成授权**。上级平台经转发通道发来的遥控同样必须进入该路径。
@@ -129,6 +129,6 @@ powercommscada-server -c config/server.example.json   # 默认读 <可执行文�
 
 仓库已有可运行后台骨架：CMake 工程、传输契约层与 Qt 实现层、组合根、启动配置、健康检查，以及 14 个模块的可链接工厂与依赖/生命周期注册。已有 MySQL Project/Identity/Authorization/Session 等仓储切片、身份 HTTP API、内置 Web 登录及工程工作区只读目录；运行监控与调试维护仍为占位外壳。身份、工程和 Forward 仍未形成完整业务闭环，模块工厂保持 `ModuleMaturity::Skeleton`，**不得描述为相应业务能力已具备**。测试数量及实测平台以当次 CTest 和实施记录为准。
 
-`PowerCommFramework` 的已验证构建/模拟回归范围见 `docs/architecture/P0-W0b验证记录.md`；真实设备互操作和 Forward 服务能力仍待验证。已登记契约见 `contracts/README.md`；Forward 握手声明/响应、点值/事件批次、快照游标/有界内容、内存暂存、单流安装与增量整批应用及恢复/确认边界仍为草案，事件跨批序号仅有纯检查点判定，实际会话、真实纳管安装、可执行恢复和其余业务接口待形成并冻结。
+`PowerCommFramework` 的已验证构建/模拟回归范围见 `docs/architecture/P0-W0b验证记录.md`；真实设备互操作和 Forward 服务能力验收仍待完成。同级 Forward 仓库已有本地工程预检和运行时启动/停止切片，但无纳管 API。已登记契约见 `contracts/README.md`；Forward 握手声明/响应、点值/事件批次、快照游标/有界内容、内存暂存、单流安装与增量整批应用及恢复/确认边界仍为草案，事件跨批序号仅有纯检查点判定，实际会话、真实纳管安装、可执行恢复和其余业务接口待形成并冻结。
 
 按模块关闭前置门槛：`D1` 复用/独立 Forward 服务 ADR（优先在既有转发仓库链接 app）、`D2` 技术与发布许可、`D3` 数据/事件恢复契约、`D4` 持久化语义；W7a 包参与器从首个实体同步建设。无关骨架验证无需等待全部门槛关闭。详见需求 §21 与实施计划第 5 节；大容量和高可用分别验收。
