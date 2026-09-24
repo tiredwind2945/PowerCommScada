@@ -2,6 +2,7 @@
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 #include <QHash>
+#include <QHostAddress>
 #include <QSet>
 
 #include <optional>
@@ -15,7 +16,7 @@
 namespace powercommscada::integration::forward_ {
 
 RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
-    const RuntimeModelSource &source) const
+    const RuntimeModelSource &source, QStringView targetNodeId) const
 {
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     using namespace PowerComm::App;
@@ -26,7 +27,9 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     QSet<QString> pointIds;
     QSet<QString> bindingIds;
     QSet<QString> sourceAddresses;
+    QSet<QString> acquiredEndpoints;
     QString assignedNode;
+    qsizetype selectedChannels = 0;
     for (const auto &sourceChannel : source.channels) {
         if (sourceChannel.channelId.isEmpty()
             || channels.contains(sourceChannel.channelId))
@@ -36,9 +39,21 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         if (sourceChannel.nodeId.isEmpty()
             || sourceChannel.nodeId == QStringLiteral("unassigned"))
             return {{}, QStringLiteral("MODEL_NODE_UNASSIGNED")};
-        if (!assignedNode.isEmpty() && assignedNode != sourceChannel.nodeId)
+        if (targetNodeId.isEmpty()
+            && !assignedNode.isEmpty() && assignedNode != sourceChannel.nodeId)
             return {{}, QStringLiteral("MODEL_MULTIPLE_NODES_UNSUPPORTED")};
         assignedNode = sourceChannel.nodeId;
+        if (sourceChannel.protocolId == QStringLiteral("iec104")
+            && sourceChannel.configured) {
+            const QString endpoint = QStringLiteral("%1/%2/%3")
+                .arg(QHostAddress(sourceChannel.remoteAddress).toString())
+                .arg(sourceChannel.port).arg(sourceChannel.commonAddress);
+            if (acquiredEndpoints.contains(endpoint))
+                return {{}, QStringLiteral("MODEL_DUPLICATE_ACQUISITION")};
+            acquiredEndpoints.insert(endpoint);
+        }
+        if (!targetNodeId.isEmpty() && sourceChannel.nodeId != targetNodeId)
+            continue;
         if (sourceChannel.protocolId != QStringLiteral("iec104")
             || !sourceChannel.acquisitionRole || !sourceChannel.configured)
             return {{}, QStringLiteral("MODEL_CHANNEL_UNSUPPORTED")};
@@ -60,12 +75,16 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
             sourceChannel.automaticGeneralInterrogation;
         channel.config = config;
         model.channels.append(std::move(channel));
+        ++selectedChannels;
     }
+    if (!targetNodeId.isEmpty() && selectedChannels == 0)
+        return {{}, QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
     for (const auto &sourcePoint : source.points) {
         if (sourcePoint.pointId.isEmpty() || pointIds.contains(sourcePoint.pointId))
             return {{}, QStringLiteral("MODEL_POINT_ID_INVALID")};
         pointIds.insert(sourcePoint.pointId);
         int enabledCount = 0;
+        int selectedCount = 0;
         std::optional<ValueType> valueType;
         std::optional<PointKind> kind;
         for (const auto &input : sourcePoint.inputs) {
@@ -110,9 +129,12 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
             binding.channelId = {input.channelId};
             binding.mode = BindingMode::DataInput;
             binding.address = Iec104Address{input.ioa, input.typeId};
-            model.bindings.append(std::move(binding));
+            if (targetNodeId.isEmpty() || channel->nodeId == targetNodeId) {
+                model.bindings.append(std::move(binding));
+                ++selectedCount;
+            }
         }
-        if (enabledCount == 0) continue;
+        if (selectedCount == 0) continue;
         PointDefinition point;
         point.id = {sourcePoint.pointId};
         point.name = sourcePoint.name;
@@ -130,6 +152,7 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     return {encoded.value(), {}};
 #else
     Q_UNUSED(source)
+    Q_UNUSED(targetNodeId)
     return {{}, QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE")};
 #endif
 }

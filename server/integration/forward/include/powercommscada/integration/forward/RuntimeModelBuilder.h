@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringView>
 #include <QVector>
 
 namespace powercommscada::integration::forward_ {
@@ -64,7 +65,10 @@ struct RuntimeModelBuildResult
 class FrameworkAppRuntimeModelBuilder final
 {
 public:
-    RuntimeModelBuildResult build(const RuntimeModelSource &source) const;
+    // targetNodeId selects one node after validating source ownership across
+    // the full revision. An empty target retains the single-node draft path.
+    RuntimeModelBuildResult build(const RuntimeModelSource &source,
+                                  QStringView targetNodeId = {}) const;
 };
 
 } // namespace powercommscada::integration::forward_

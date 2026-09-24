@@ -5,6 +5,16 @@
 
 namespace powercommscada::project {
 
+struct NodeDraftRuntimeModel
+{
+    QString projectId;
+    QString revisionId;
+    QString nodeId;
+    quint64 sourceRowVersion = 0;
+    QByteArray modelJson;
+    QByteArray modelSha256;
+};
+
 // Generates and stores a draft artifact only. It never changes the active
 // revision or sends a publication message to a Forward node.
 class DraftRuntimeModelService final
@@ -17,6 +27,11 @@ public:
 
     persistence::DbResult<ProjectRevision> generate(
         QStringView revisionId, quint64 expectedRevisionRowVersion);
+    // Internal read-only preparation for a specific node. The current
+    // revision-wide artifact column cannot store multiple node models.
+    persistence::DbResult<NodeDraftRuntimeModel> buildForNode(
+        QStringView revisionId, quint64 expectedRevisionRowVersion,
+        QStringView nodeId);
 
 private:
     IProjectRevisionRepository &m_revisions;

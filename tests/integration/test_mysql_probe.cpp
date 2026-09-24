@@ -648,6 +648,76 @@ int main(int argc, char *argv[])
             return 1;
         }
 #endif
+        const quint64 beforeSecondNode =
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+            9;
+#else
+            8;
+#endif
+        auto secondChannel = branchChannel;
+        secondChannel.channelId = QStringLiteral("channel-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        secondChannel.nodeId = QStringLiteral("node-branch-other");
+        secondChannel.iec104Client->remoteAddress = QStringLiteral("192.0.2.12");
+        const auto createdSecondChannel = channels->createInDraft(
+            secondChannel, beforeSecondNode);
+        auto secondPoint = branchPoint;
+        secondPoint.pointId = QStringLiteral("point-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        secondPoint.type = powercommscada::project::LogicalPointType::SinglePoint;
+        secondPoint.name = QStringLiteral("其他节点状态点");
+        secondPoint.iec104Inputs.clear();
+        secondPoint.iec104Inputs.append({
+            QStringLiteral("binding-it-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)),
+            secondChannel.channelId, 513, 1, true});
+        const auto createdSecondPoint = points->createInDraft(
+            secondPoint, beforeSecondNode + 1);
+        if (!createdSecondChannel || !createdSecondPoint) {
+            qCritical() << "MySQL 多节点草稿来源准备失败";
+            return 1;
+        }
+        const auto nodeOneModel = modelService.buildForNode(
+            inheritedDraft.revisionId, beforeSecondNode + 2,
+            branchChannel.nodeId);
+        const auto nodeTwoModel = modelService.buildForNode(
+            inheritedDraft.revisionId, beforeSecondNode + 2,
+            secondChannel.nodeId);
+        const auto revisionAfterNodeModels = revisions->findById(
+            inheritedDraft.revisionId);
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+        const auto staleNodeModel = modelService.buildForNode(
+            inheritedDraft.revisionId, beforeSecondNode + 1,
+            secondChannel.nodeId);
+        if (!nodeOneModel || !nodeTwoModel
+            || nodeOneModel.value().sourceRowVersion != beforeSecondNode + 2
+            || nodeTwoModel.value().sourceRowVersion != beforeSecondNode + 2
+            || nodeOneModel.value().modelSha256.size() != 64
+            || nodeTwoModel.value().modelSha256.size() != 64
+            || nodeOneModel.value().modelJson.contains(
+                secondChannel.channelId.toUtf8())
+            || nodeTwoModel.value().modelJson.contains(
+                branchChannel.channelId.toUtf8())
+            || !revisionAfterNodeModels || !revisionAfterNodeModels.value()
+            || revisionAfterNodeModels.value()->rowVersion != beforeSecondNode + 2
+            || revisionAfterNodeModels.value()->hasCurrentForwardRuntimeArtifact()
+            || staleNodeModel || staleNodeModel.error().code
+                                     != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 节点范围模型或来源版本隔离失败";
+            return 1;
+        }
+#else
+        if (nodeOneModel || nodeTwoModel
+            || !revisionAfterNodeModels || !revisionAfterNodeModels.value()
+            || revisionAfterNodeModels.value()->rowVersion != beforeSecondNode + 2
+            || nodeOneModel.error().diagnosticCode
+                   != QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE")
+            || nodeTwoModel.error().diagnosticCode
+                   != QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE")) {
+            qCritical() << "未链接 Framework/app 时节点模型生成未关闭";
+            return 1;
+        }
+#endif
 
         auto identityRepositoryResult = MySqlIdentityRepository::connect(
             config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));

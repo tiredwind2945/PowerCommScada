@@ -2,6 +2,9 @@
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 
 #include <QTest>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodeljsoncodec.h>
@@ -73,9 +76,31 @@ void TestForwardRuntimeModelValidator::buildsInputOnlyModelAndRejectsSourceConfl
     auto otherNode = channel;
     otherNode.channelId = QStringLiteral("channel-2");
     otherNode.nodeId = QStringLiteral("node-2");
+    otherNode.remoteAddress = QStringLiteral("127.0.0.2");
     source.channels.append(otherNode);
     QCOMPARE(builder.build(source).diagnosticCode,
              QStringLiteral("MODEL_MULTIPLE_NODES_UNSUPPORTED"));
+    source.points[1].inputs[0].channelId = otherNode.channelId;
+    const auto nodeOne = builder.build(source, QStringLiteral("node-1"));
+    const auto nodeTwo = builder.build(source, QStringLiteral("node-2"));
+    QVERIFY2(nodeOne.valid(), qPrintable(nodeOne.diagnosticCode));
+    QVERIFY2(nodeTwo.valid(), qPrintable(nodeTwo.diagnosticCode));
+    const auto nodeOneJson = QJsonDocument::fromJson(nodeOne.modelJson).object();
+    const auto nodeTwoJson = QJsonDocument::fromJson(nodeTwo.modelJson).object();
+    QCOMPARE(nodeOneJson.value(QStringLiteral("channels")).toArray().size(), 1);
+    QCOMPARE(nodeOneJson.value(QStringLiteral("points")).toArray().size(), 1);
+    QCOMPARE(nodeTwoJson.value(QStringLiteral("channels")).toArray().size(), 1);
+    QCOMPARE(nodeTwoJson.value(QStringLiteral("points")).toArray().size(), 1);
+    QVERIFY(!nodeOne.modelJson.contains(QByteArrayLiteral("channel-2")));
+    QVERIFY(!nodeTwo.modelJson.contains(QByteArrayLiteral("channel-1")));
+    source.points[0].inputs.append({QStringLiteral("binding-3"),
+        otherNode.channelId, 12, 1, true});
+    QCOMPARE(builder.build(source, QStringLiteral("node-1")).diagnosticCode,
+             QStringLiteral("MODEL_POINT_MULTIPLE_WRITERS"));
+    source.points[0].inputs.removeLast();
+    source.channels[1].remoteAddress = channel.remoteAddress;
+    QCOMPARE(builder.build(source, QStringLiteral("node-1")).diagnosticCode,
+             QStringLiteral("MODEL_DUPLICATE_ACQUISITION"));
 #else
     QCOMPARE(built.diagnosticCode,
              QStringLiteral("FRAMEWORK_APP_BUILDER_UNAVAILABLE"));
