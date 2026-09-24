@@ -1,4 +1,5 @@
 #include "powercommscada/integration/forward/PointSnapshotTransfer.h"
+#include "powercommscada/integration/forward/PointSnapshotStaging.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -117,6 +118,10 @@ private slots:
     void rejectsMalformedAndOversizedMessages();
     void acceptsEmptySnapshot();
     void acceptsAdaptiveChunkSizeAndRejectsBindingConflict();
+    void stagesWholeImageOnlyAfterVerification();
+    void discardsStagingOnOwnershipAndSessionChange();
+    void discardsStagingOnDigestFailure();
+    void stagesEmptySnapshot();
 };
 
 void TestForwardSnapshotTransfer::completesOnlyAfterExactChunksAndCursor()
@@ -263,6 +268,129 @@ void TestForwardSnapshotTransfer::acceptsAdaptiveChunkSizeAndRejectsBindingConfl
     tinyWelcome.maxBatchBytes = 1;
     QVERIFY(!verifier.begin(bytes(beginObject), tinyWelcome,
                             {QStringLiteral("point-1"), QStringLiteral("point-2")}));
+}
+
+void TestForwardSnapshotTransfer::stagesWholeImageOnlyAfterVerification()
+{
+    PointSnapshotStaging staging;
+    const QHash<QString, TrustedSnapshotBinding> ownership{
+        {QStringLiteral("point-1"), {QStringLiteral("binding-1"), QStringLiteral("channel-1")}},
+        {QStringLiteral("point-2"), {QStringLiteral("binding-2"), QStringLiteral("channel-1")}}};
+    const QByteArray first = bytes(chunk(0, {point(QStringLiteral("point-1"),
+                                                  QStringLiteral("binding-1"))}));
+    const QByteArray second = bytes(chunk(1, {point(QStringLiteral("point-2"),
+                                                   QStringLiteral("binding-2"))}));
+    PointSnapshotImage image;
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"))),
+                          welcome(), ownership));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QVERIFY(staging.acceptChunk(first, welcome()));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QVERIFY(staging.acceptChunk(second, welcome()));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QVERIFY(staging.finish(bytes(end(digest({first, second}))), cursor(), welcome()));
+    QVERIFY(staging.isComplete());
+    QVERIFY(staging.takeCompleted(welcome(), &image));
+    QVERIFY(!staging.isComplete());
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QCOMPARE(image.points.size(), 2);
+    QVERIFY(image.points.contains(QStringLiteral("point-1")));
+    QVERIFY(image.points.contains(QStringLiteral("point-2")));
+    QCOMPARE(image.points.value(QStringLiteral("point-1")).receivedTime.seconds, qint64{123});
+    QVERIFY(!image.points.value(QStringLiteral("point-1")).sourceTime.has_value());
+    QCOMPARE(image.sourceGenerations.value(QStringLiteral("binding-2")), quint64{3});
+    QCOMPARE(image.nextSequence, quint64{42});
+    PointBatchSequenceGate gate;
+    QCOMPARE(gate.nextSequence(), quint64{0});
+    QVERIFY(gate.establishFromSnapshot(image.identity, image.nextSequence,
+                                       image.sourceGenerations));
+    QCOMPARE(gate.nextSequence(), quint64{42});
+}
+
+void TestForwardSnapshotTransfer::discardsStagingOnOwnershipAndSessionChange()
+{
+    PointSnapshotStaging staging;
+    const QHash<QString, TrustedSnapshotBinding> ownership{
+        {QStringLiteral("point-1"), {QStringLiteral("binding-1"), QStringLiteral("channel-1")}},
+        {QStringLiteral("point-2"), {QStringLiteral("binding-2"), QStringLiteral("channel-1")}}};
+    const QByteArray first = bytes(chunk(0, {point(QStringLiteral("point-1"),
+                                                  QStringLiteral("binding-1"))}));
+    const QByteArray wrongBinding = bytes(chunk(1, {point(QStringLiteral("point-2"),
+                                                         QStringLiteral("other-binding"))}));
+    auto channelPoint = point(QStringLiteral("point-2"), QStringLiteral("binding-2"));
+    channelPoint.insert(QStringLiteral("channelId"), QStringLiteral("channel-2"));
+    const QByteArray wrongChannel = bytes(chunk(1, {channelPoint}));
+    PointSnapshotImage image;
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"))),
+                          welcome(), ownership));
+    QVERIFY(staging.acceptChunk(first, welcome()));
+    QVERIFY(!staging.acceptChunk(wrongBinding, welcome()));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"))),
+                          welcome(), ownership));
+    QVERIFY(staging.acceptChunk(first, welcome()));
+    auto changed = welcome();
+    changed.sessionEpoch = 2;
+    QVERIFY(!staging.acceptChunk(wrongChannel, changed));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"))),
+                          welcome(), ownership));
+    QVERIFY(staging.acceptChunk(first, welcome()));
+    QVERIFY(!staging.acceptChunk(wrongChannel, welcome()));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+
+    QHash<QString, TrustedSnapshotBinding> contradictory = ownership;
+    contradictory[QStringLiteral("point-2")] = {QStringLiteral("binding-1"),
+                                                  QStringLiteral("channel-2")};
+    QVERIFY(!staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"))),
+                           welcome(), contradictory));
+}
+
+void TestForwardSnapshotTransfer::discardsStagingOnDigestFailure()
+{
+    PointSnapshotStaging staging;
+    const QHash<QString, TrustedSnapshotBinding> ownership{
+        {QStringLiteral("point-1"), {QStringLiteral("binding-1"), QStringLiteral("channel-1")}}};
+    const QByteArray only = bytes(chunk(0, {point(QStringLiteral("point-1"),
+                                                 QStringLiteral("binding-1"))}));
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"), 1, 1)),
+                          welcome(), ownership));
+    QVERIFY(staging.acceptChunk(only, welcome()));
+    auto oneCursor = cursor();
+    oneCursor.sourceGenerations.remove(QStringLiteral("binding-2"));
+    QVERIFY(!staging.finish(bytes(end(QByteArray(64, '0'), 1, 1)),
+                            oneCursor, welcome()));
+    PointSnapshotImage image;
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"), 1, 1)),
+                          welcome(), ownership));
+    QVERIFY(staging.acceptChunk(only, welcome()));
+    QVERIFY(staging.finish(bytes(end(digest({only}), 1, 1)), oneCursor, welcome()));
+    QVERIFY(staging.takeCompleted(welcome(), &image));
+    QCOMPARE(image.points.size(), 1);
+
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"), 1, 1)),
+                          welcome(), ownership));
+    QVERIFY(staging.acceptChunk(only, welcome()));
+    QVERIFY(staging.finish(bytes(end(digest({only}), 1, 1)), oneCursor, welcome()));
+    auto changed = welcome();
+    changed.sessionEpoch = 2;
+    QVERIFY(!staging.takeCompleted(changed, &image));
+    QVERIFY(!staging.takeCompleted(welcome(), &image));
+}
+
+void TestForwardSnapshotTransfer::stagesEmptySnapshot()
+{
+    PointSnapshotStaging staging;
+    QVERIFY(staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"), 0, 0)),
+                          welcome(), {}));
+    auto emptyCursor = cursor();
+    emptyCursor.sourceGenerations.clear();
+    QVERIFY(staging.finish(bytes(end(digest({}), 0, 0)), emptyCursor, welcome()));
+    PointSnapshotImage image;
+    QVERIFY(staging.takeCompleted(welcome(), &image));
+    QVERIFY(image.points.isEmpty());
+    QCOMPARE(image.nextSequence, quint64{42});
 }
 
 QTEST_MAIN(TestForwardSnapshotTransfer)
