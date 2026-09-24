@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
 #include "powercommscada/app/ForwardPublicationDispatch.h"
+#include "powercommscada/app/ForwardPublicationResultRecorder.h"
 #include "powercommscada/project/PublicationPreparationGate.h"
 
 #include <QCryptographicHash>
@@ -15,9 +16,11 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QtEndian>
 
 #include <algorithm>
+#include <atomic>
 
 using namespace powercommscada::integration::forward_;
 using powercommscada::transport::QtTlsFrameServer;
@@ -132,6 +135,93 @@ class AcceptModel final : public IRuntimeModelValidator
 public:
     RuntimeModelValidation validate(QByteArrayView) const override
     { return {true, {}}; }
+};
+
+struct RecorderActivity
+{
+    std::atomic<quintptr> transitionThread{0};
+    std::atomic<quintptr> commitThread{0};
+};
+
+class FakePublicationTasks final
+    : public powercommscada::project::IPublicationTaskRepository
+{
+public:
+    FakePublicationTasks(powercommscada::project::PublicationTask task,
+                         std::shared_ptr<RecorderActivity> activity)
+        : current(std::move(task)), activity(std::move(activity)) {}
+
+    powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
+    createPending(QStringView,
+                  const powercommscada::project::NodeRuntimeArtifact &,
+                  QStringView, QStringView, bool) override
+    { return failure(); }
+    powercommscada::persistence::DbResult<
+        std::optional<powercommscada::project::PublicationTask>>
+    find(QStringView) override
+    {
+        return powercommscada::persistence::DbResult<
+            std::optional<powercommscada::project::PublicationTask>>::failure(
+                failure().error());
+    }
+    powercommscada::persistence::DbResult<
+        powercommscada::project::CurrentPublicationSource>
+    loadCurrentSource(QStringView,
+        powercommscada::project::PublicationTaskStatus) override
+    {
+        return powercommscada::persistence::DbResult<
+            powercommscada::project::CurrentPublicationSource>::failure(
+                failure().error());
+    }
+    powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
+    expire(QStringView, quint64) override
+    { return failure(); }
+    powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
+    transition(QStringView id,
+               powercommscada::project::PublicationTaskStatus expected,
+               powercommscada::project::PublicationTaskStatus next,
+               quint64 expectedVersion) override
+    {
+        activity->transitionThread = reinterpret_cast<quintptr>(
+            QThread::currentThreadId());
+        if (id != current.publicationId || current.status != expected
+            || current.rowVersion != expectedVersion
+            || !powercommscada::project::canTransitionPublicationTask(expected, next))
+            return failure();
+        current.status = next;
+        ++current.rowVersion;
+        return powercommscada::persistence::DbResult<
+            powercommscada::project::PublicationTask>::success(current);
+    }
+    powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
+    commitAppliedSingleNode(QStringView id, quint64 expectedTaskVersion,
+                            quint64 expectedProjectVersion,
+                            QStringView actualRevision) override
+    {
+        activity->commitThread = reinterpret_cast<quintptr>(
+            QThread::currentThreadId());
+        if (id != current.publicationId || expectedTaskVersion != current.rowVersion
+            || expectedProjectVersion != 2 || actualRevision != current.revisionId
+            || current.status
+                != powercommscada::project::PublicationTaskStatus::NodeAppliedPendingCommit)
+            return failure();
+        current.status = powercommscada::project::PublicationTaskStatus::Completed;
+        ++current.rowVersion;
+        return powercommscada::persistence::DbResult<
+            powercommscada::project::PublicationTask>::success(current);
+    }
+
+private:
+    static powercommscada::persistence::DbResult<
+        powercommscada::project::PublicationTask> failure()
+    {
+        return powercommscada::persistence::DbResult<
+            powercommscada::project::PublicationTask>::failure(
+                {powercommscada::persistence::DbErrorCode::Conflict,
+                 QStringLiteral("fake conflict"), QStringLiteral("FAKE_CONFLICT"), false});
+    }
+    powercommscada::project::PublicationTask current;
+    std::shared_ptr<RecorderActivity> activity;
 };
 
 } // namespace
@@ -270,6 +360,36 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     auto wrongReservation = reserved;
     wrongReservation.rowVersion = 3;
     QVERIFY(!dispatch.sendPrepare(authorized, wrongReservation, session));
+    auto recorderActivity = std::make_shared<RecorderActivity>();
+    powercommscada::project::BoundedPublicationPreparationWorker worker(
+        [reserved, recorderActivity](QString *)
+            -> std::unique_ptr<powercommscada::project::IPublicationTaskRepository> {
+            return std::make_unique<FakePublicationTasks>(
+                reserved, recorderActivity);
+        });
+    QVERIFY(worker.start());
+    powercommscada::app::ForwardPublicationResultRecorder recorder(
+        dispatch, worker, reserved, 2);
+    int preparedCount = 0;
+    int terminalCount = 0;
+    int uncertainCount = 0;
+    powercommscada::project::PublicationTask preparedTask;
+    powercommscada::project::PublicationTask terminalTask;
+    QObject::connect(&recorder,
+        &powercommscada::app::ForwardPublicationResultRecorder::prepared,
+        &recorder, [&](const auto &task) {
+            ++preparedCount;
+            preparedTask = task;
+        });
+    QObject::connect(&recorder,
+        &powercommscada::app::ForwardPublicationResultRecorder::terminal,
+        &recorder, [&](const auto &task) {
+            ++terminalCount;
+            terminalTask = task;
+        });
+    QObject::connect(&recorder,
+        &powercommscada::app::ForwardPublicationResultRecorder::persistenceUncertain,
+        &recorder, [&](const QString &) { ++uncertainCount; });
     QVERIFY(dispatch.sendPrepare(authorized, reserved, session));
     QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &received)).object()
                  .value(QStringLiteral("messageType")),
@@ -281,6 +401,19 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     QCOMPARE(lastPhase, ForwardConfigPhase::Prepared);
     QCOMPARE(dispatch.state(),
              powercommscada::project::ForwardPublicationState::AwaitingReauthorization);
+    QTRY_COMPARE_WITH_TIMEOUT(preparedCount, 1, 5000);
+    QCOMPARE(preparedTask.status,
+             powercommscada::project::PublicationTaskStatus::Prepared);
+    QCOMPARE(preparedTask.rowVersion, quint64{3});
+    auto activating = worker.submitTransition(
+        preparedTask.publicationId,
+        powercommscada::project::PublicationTaskStatus::Prepared,
+        powercommscada::project::PublicationTaskStatus::Activating,
+        preparedTask.rowVersion);
+    QVERIFY(activating.accepted());
+    activating.result.waitForFinished();
+    QVERIFY(activating.result.result());
+    QVERIFY(recorder.adoptActivatingTask(activating.result.result().value()));
     authorized.taskStatus =
         powercommscada::project::PublicationTaskStatus::Activating;
     authorized.taskRowVersion = 4;
@@ -296,8 +429,17 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     client.write(frame(applied));
     QTRY_COMPARE_WITH_TIMEOUT(resultCount, 2, 5000);
     QCOMPARE(lastPhase, ForwardConfigPhase::Applied);
+    QTRY_COMPARE_WITH_TIMEOUT(terminalCount, 1, 5000);
+    QCOMPARE(terminalTask.status,
+             powercommscada::project::PublicationTaskStatus::Completed);
+    QCOMPARE(terminalTask.rowVersion, quint64{6});
     QCOMPARE(dispatch.state(),
-             powercommscada::project::ForwardPublicationState::NodeAppliedPendingCommit);
+             powercommscada::project::ForwardPublicationState::Completed);
+    QCOMPARE(uncertainCount, 0);
+    const quintptr tlsThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
+    QVERIFY(recorderActivity->transitionThread != tlsThread);
+    QCOMPARE(recorderActivity->commitThread.load(),
+             recorderActivity->transitionThread.load());
 
     QByteArray oversized(4, Qt::Uninitialized);
     qToBigEndian<quint32>(4097, reinterpret_cast<uchar *>(oversized.data()));
@@ -305,7 +447,8 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     QTRY_VERIFY_WITH_TIMEOUT(client.state() == QAbstractSocket::UnconnectedState, 5000);
     QVERIFY(!session);
     QCOMPARE(dispatch.state(),
-             powercommscada::project::ForwardPublicationState::ActualUnknown);
+             powercommscada::project::ForwardPublicationState::Completed);
+    QVERIFY(worker.stop());
 }
 
 void TestForwardTlsSession::rejectsWrongClaimAndUnknownCertificate()

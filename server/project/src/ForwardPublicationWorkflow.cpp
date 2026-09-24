@@ -139,7 +139,9 @@ bool ForwardPublicationWorkflow::reauthorizeAndActivate(
 
 bool ForwardPublicationWorkflow::recordCommitOutcome(bool committed)
 {
-    if (m_state != ForwardPublicationState::NodeAppliedPendingCommit) return false;
+    if (m_state != ForwardPublicationState::NodeAppliedPendingCommit
+        && !(m_state == ForwardPublicationState::ActualUnknown
+             && !m_actualRevision.isEmpty())) return false;
     m_state = committed ? ForwardPublicationState::Completed
                         : ForwardPublicationState::ActualUnknown;
     return true;

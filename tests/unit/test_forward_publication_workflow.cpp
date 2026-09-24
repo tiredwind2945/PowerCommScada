@@ -149,6 +149,19 @@ void TestForwardPublicationWorkflow::separatesNodeAppliedFromDurableCompletion()
                                      QStringLiteral("revision-4"))));
     QVERIFY(uncertain.recordCommitOutcome(false));
     QCOMPARE(uncertain.state(), ForwardPublicationState::ActualUnknown);
+
+    ForwardPublicationWorkflow disconnectedDuringCommit(validator);
+    QVERIFY(disconnectedDuringCommit.begin(source(), session(), authorization(), &prepare));
+    QVERIFY(disconnectedDuringCommit.receive(
+        result(prepare.context, ForwardConfigPhase::Prepared)));
+    QVERIFY(disconnectedDuringCommit.reauthorizeAndActivate(
+        source(), session(), authorization(), &activate));
+    QVERIFY(disconnectedDuringCommit.receive(result(
+        activate, ForwardConfigPhase::Applied, QStringLiteral("revision-4"))));
+    disconnectedDuringCommit.sessionClosed();
+    QCOMPARE(disconnectedDuringCommit.state(), ForwardPublicationState::ActualUnknown);
+    QVERIFY(disconnectedDuringCommit.recordCommitOutcome(true));
+    QCOMPARE(disconnectedDuringCommit.state(), ForwardPublicationState::Completed);
 }
 
 void TestForwardPublicationWorkflow::treatsDisconnectAfterActivationAsUnknown()
