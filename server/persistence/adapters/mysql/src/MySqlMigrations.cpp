@@ -81,6 +81,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0007_project_channels.sql"));
     if (!channels)
         return DbResult<QVector<MigrationDefinition>>::failure(channels.error());
+    const auto forwardRuntime = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0008_revision_forward_runtime.sql"));
+    if (!forwardRuntime)
+        return DbResult<QVector<MigrationDefinition>>::failure(forwardRuntime.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -138,6 +142,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {channels.value()},
         QStringLiteral("保留通道公共元数据表并核对修订外键与迁移审计；不得删除已有草稿通道"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        8,
+        QStringLiteral("0008-revision-forward-runtime-artifact"),
+        MigrationPhase::Expand,
+        {forwardRuntime.value()},
+        QStringLiteral("保留工程修订与现有工件数据，核对新增列及迁移审计后重试；不得删除已有草稿"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

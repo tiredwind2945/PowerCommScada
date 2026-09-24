@@ -25,6 +25,10 @@ public:
     virtual persistence::DbResult<ProjectRevision> updateDraftNote(
         QStringView revisionId, quint64 expectedRowVersion,
         QStringView changeNote) = 0;
+    /// 保存与当前草稿行版本绑定的派生运行工件；不发布、不修改 activeRevisionId。
+    virtual persistence::DbResult<ProjectRevision> saveDraftForwardRuntimeModel(
+        QStringView revisionId, quint64 expectedRowVersion,
+        QByteArrayView modelJson) = 0;
 };
 
 }  // namespace powercommscada::project

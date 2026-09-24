@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
 #include <QSqlDatabase>
+#include <QCryptographicHash>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTimeZone>
@@ -66,6 +67,19 @@ DbResult<project::ProjectRevision> decode(const QSqlQuery &query)
     revision.rowVersion = query.value(6).toULongLong();
     revision.createdAtUtc = utcDateTime(query.value(7));
     revision.updatedAtUtc = utcDateTime(query.value(8));
+    const bool hasModel = !query.value(9).isNull();
+    const bool hasDigest = !query.value(10).isNull();
+    const bool hasSourceVersion = !query.value(11).isNull();
+    if (hasModel != hasDigest || hasModel != hasSourceVersion) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::InvalidData, QStringLiteral("运行工件字段不完整"),
+            QStringLiteral("FORWARD_RUNTIME_ARTIFACT_INCOMPLETE")));
+    }
+    if (hasModel) {
+        revision.forwardRuntimeModelJson = query.value(9).toByteArray();
+        revision.forwardRuntimeModelSha256 = query.value(10).toByteArray();
+        revision.forwardRuntimeSourceRowVersion = query.value(11).toULongLong();
+    }
     QString validation;
     if (!revision.createdAtUtc.isValid() || !revision.updatedAtUtc.isValid()
         || !project::validateProjectRevision(revision, &validation)) {
@@ -79,7 +93,9 @@ DbResult<project::ProjectRevision> decode(const QSqlQuery &query)
 
 const QString kSelectRevision = QStringLiteral(
     "SELECT revision_id, project_id, based_on_revision_id, revision_number, "
-    "revision_status, change_note, row_version, created_at, updated_at "
+    "revision_status, change_note, row_version, created_at, updated_at, "
+    "forward_runtime_model, forward_runtime_sha256, "
+    "forward_runtime_source_row_version "
     "FROM project_revisions ");
 
 }  // namespace
@@ -164,6 +180,9 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     draft.status = project::ProjectRevisionStatus::Draft;
     draft.revisionNumber = 1;
     draft.rowVersion = 1;
+    draft.forwardRuntimeModelJson.clear();
+    draft.forwardRuntimeModelSha256.clear();
+    draft.forwardRuntimeSourceRowVersion = 0;
     draft.changeNote = draft.changeNote.trimmed();
     draft.createdAtUtc = {};
     draft.updatedAtUtc = {};
@@ -475,6 +494,71 @@ MySqlProjectRevisionRepository::updateDraftNote(
             QStringLiteral("MYSQL_REVISION_UPDATE_RESULT_UNKNOWN")));
     }
     return DbResult<project::ProjectRevision>::success(*updated.value());
+}
+
+DbResult<project::ProjectRevision>
+MySqlProjectRevisionRepository::saveDraftForwardRuntimeModel(
+    QStringView revisionId, quint64 expectedRowVersion, QByteArrayView modelJson)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread) return DbResult<project::ProjectRevision>::failure(thread.error());
+    const QByteArray digest = QCryptographicHash::hash(
+        modelJson.toByteArray(), QCryptographicHash::Sha256).toHex();
+    if (revisionId.isEmpty() || revisionId.size() > 64
+        || expectedRowVersion == 0
+        || expectedRowVersion == std::numeric_limits<quint64>::max()
+        || !project::validateForwardRuntimeModelArtifact(modelJson, digest)) {
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::InvalidData, QStringLiteral("运行工件参数无效"),
+            QStringLiteral("FORWARD_RUNTIME_ARTIFACT_INVALID")));
+    }
+    if (!m_impl->database.transaction()) {
+        return DbResult<project::ProjectRevision>::failure(sqlError(
+            QStringLiteral("无法开始运行工件事务"), m_impl->database.lastError(),
+            QStringLiteral("FORWARD_RUNTIME_BEGIN_FAILED")));
+    }
+    QSqlQuery update(m_impl->database);
+    update.prepare(QStringLiteral(
+        "UPDATE project_revisions SET forward_runtime_model=?, "
+        "forward_runtime_sha256=?, forward_runtime_source_row_version=?, "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE revision_id=? AND row_version=? AND revision_status='draft'"));
+    update.addBindValue(modelJson.toByteArray());
+    update.addBindValue(QString::fromLatin1(digest));
+    update.addBindValue(QVariant::fromValue(expectedRowVersion + 1));
+    update.addBindValue(revisionId.toString());
+    update.addBindValue(QVariant::fromValue(expectedRowVersion));
+    if (!update.exec()) {
+        const DbError failure = sqlError(QStringLiteral("无法保存运行工件"),
+                                         update.lastError(),
+                                         QStringLiteral("FORWARD_RUNTIME_WRITE_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(failure);
+    }
+    if (update.numRowsAffected() != 1) {
+        update.finish();
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            DbErrorCode::Conflict, QStringLiteral("草稿修订已变化或不可编辑"),
+            QStringLiteral("FORWARD_RUNTIME_REVISION_CONFLICT")));
+    }
+    update.finish();
+    if (!m_impl->database.commit()) {
+        const QSqlError source = m_impl->database.lastError();
+        const bool unknown = source.type() == QSqlError::ConnectionError;
+        if (!unknown) m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("运行工件提交结果未知，请按修订 ID 查证")
+                    : QStringLiteral("无法提交运行工件事务"),
+            QStringLiteral("FORWARD_RUNTIME_COMMIT_FAILED")));
+    }
+    const auto stored = findById(revisionId);
+    if (!stored) return DbResult<project::ProjectRevision>::failure(stored.error());
+    if (!stored.value()) return DbResult<project::ProjectRevision>::failure(simpleError(
+        DbErrorCode::CommitResultUnknown, QStringLiteral("运行工件结果无法确认"),
+        QStringLiteral("FORWARD_RUNTIME_RESULT_UNKNOWN")));
+    return DbResult<project::ProjectRevision>::success(*stored.value());
 }
 
 }  // namespace powercommscada::persistence::mysql

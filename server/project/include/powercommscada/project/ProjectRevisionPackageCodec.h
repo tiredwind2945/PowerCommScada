@@ -8,7 +8,7 @@ namespace powercommscada::project {
 class ProjectRevisionPackageCodec
 {
 public:
-    static constexpr quint32 SchemaVersion = 1;
+    static constexpr quint32 SchemaVersion = 2;
 
     static PackageParticipantDescriptor descriptor();
     static QByteArray encode(const ProjectRevision &revision);

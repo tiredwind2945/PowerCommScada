@@ -9,6 +9,8 @@
 
 #include <QTest>
 #include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <utility>
 
@@ -279,6 +281,12 @@ void TestPackageFoundation::projectRevisionPackageRoundTripsAndImportStaysDraft(
     source.status = ProjectRevisionStatus::Published;
     source.changeNote = QStringLiteral("模拟工程第七版");
     source.rowVersion = 3;
+    source.forwardRuntimeModelJson = QByteArrayLiteral(
+        "{\"schemaVersion\":6,\"channels\":[]}");
+    source.forwardRuntimeModelSha256 = QCryptographicHash::hash(
+        source.forwardRuntimeModelJson, QCryptographicHash::Sha256).toHex();
+    source.forwardRuntimeSourceRowVersion = 3;
+    QVERIFY(source.hasCurrentForwardRuntimeArtifact());
     source.createdAtUtc = now;
     source.updatedAtUtc = now.addSecs(60);
     const QByteArray payload = ProjectRevisionPackageCodec::encode(source);
@@ -290,12 +298,35 @@ void TestPackageFoundation::projectRevisionPackageRoundTripsAndImportStaysDraft(
                  &restored, &error), qPrintable(error));
     QVERIFY(restored == source);
 
+    QJsonObject legacy = QJsonDocument::fromJson(payload).object();
+    legacy.insert(QStringLiteral("schemaVersion"), 1);
+    legacy.remove(QStringLiteral("forwardRuntimeModelBase64"));
+    legacy.remove(QStringLiteral("forwardRuntimeModelSha256"));
+    legacy.remove(QStringLiteral("forwardRuntimeSourceRowVersion"));
+    ProjectRevision legacyRestored;
+    QVERIFY2(ProjectRevisionPackageCodec::decode(
+                 QJsonDocument(legacy).toJson(QJsonDocument::Compact),
+                 ProjectPackageImportMode::BackupRestore, {},
+                 &legacyRestored, &error), qPrintable(error));
+    QVERIFY(legacyRestored.forwardRuntimeModelJson.isEmpty());
+    QCOMPARE(legacyRestored.rowVersion, source.rowVersion);
+
+    QJsonObject tampered = QJsonDocument::fromJson(payload).object();
+    tampered.insert(QStringLiteral("forwardRuntimeModelSha256"),
+                    QString(64, QLatin1Char('0')));
+    QVERIFY(!ProjectRevisionPackageCodec::decode(
+        QJsonDocument(tampered).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, {}, &restored, &error));
+    QVERIFY(error.contains(QStringLiteral("来源记录无效")));
+
     ProjectRevision imported;
     QVERIFY2(ProjectRevisionPackageCodec::decode(
                  payload, ProjectPackageImportMode::ProjectImport, {},
                  &imported, &error), qPrintable(error));
     QCOMPARE(imported.status, ProjectRevisionStatus::Draft);
     QCOMPARE(imported.rowVersion, quint64{1});
+    QVERIFY(imported.forwardRuntimeModelJson.isEmpty());
+    QVERIFY(!imported.hasCurrentForwardRuntimeArtifact());
     QCOMPARE(imported.revisionId, source.revisionId);
 
     ReferenceRewriteMap rewrites;
@@ -313,6 +344,7 @@ void TestPackageFoundation::projectRevisionPackageRoundTripsAndImportStaysDraft(
     QCOMPARE(cloned.revisionId, QStringLiteral("revision-clone"));
     QCOMPARE(cloned.basedOnRevisionId, QStringLiteral("revision-base-clone"));
     QCOMPARE(cloned.status, ProjectRevisionStatus::Draft);
+    QVERIFY(cloned.forwardRuntimeModelJson.isEmpty());
 
     ReferenceRewriteMap incomplete;
     QVERIFY(incomplete.add(QStringLiteral("project"), source.projectId,

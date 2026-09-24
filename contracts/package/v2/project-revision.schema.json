@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v2/project-revision.schema.json",
+  "title": "ProjectRevision 记录 v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType", "schemaVersion", "revisionId", "projectId",
+    "basedOnRevisionId", "revisionNumber", "status", "changeNote",
+    "rowVersion", "forwardRuntimeModelBase64", "forwardRuntimeModelSha256",
+    "forwardRuntimeSourceRowVersion", "createdAt", "updatedAt"
+  ],
+  "properties": {
+    "recordType": {"const": "projectRevision"},
+    "schemaVersion": {"const": 2},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "basedOnRevisionId": {"anyOf": [{"const": ""}, {"$ref": "#/$defs/id"}]},
+    "revisionNumber": {"$ref": "#/$defs/positiveInteger"},
+    "status": {"enum": ["draft", "published"]},
+    "changeNote": {"type": "string", "maxLength": 500},
+    "rowVersion": {"$ref": "#/$defs/positiveInteger"},
+    "forwardRuntimeModelBase64": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "string", "contentEncoding": "base64", "maxLength": 11184812}
+      ]
+    },
+    "forwardRuntimeModelSha256": {
+      "anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]
+    },
+    "forwardRuntimeSourceRowVersion": {"$ref": "#/$defs/nonnegativeInteger"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positiveInteger": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "nonnegativeInteger": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}
+  }
+}

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QDateTime>
+#include <QByteArray>
+#include <QByteArrayView>
 #include <QString>
 #include <QStringView>
 
@@ -21,11 +23,18 @@ struct ProjectRevision
     ProjectRevisionStatus status = ProjectRevisionStatus::Draft;
     QString changeNote;
     quint64 rowVersion = 1;
+    QByteArray forwardRuntimeModelJson;
+    QByteArray forwardRuntimeModelSha256;
+    quint64 forwardRuntimeSourceRowVersion = 0;
     QDateTime createdAtUtc;
     QDateTime updatedAtUtc;
 
     bool operator==(const ProjectRevision &other) const;
+    bool hasCurrentForwardRuntimeArtifact() const;
 };
+
+bool validateForwardRuntimeModelArtifact(QByteArrayView modelJson,
+                                         QByteArrayView sha256);
 
 QString projectRevisionStatusName(ProjectRevisionStatus status);
 bool parseProjectRevisionStatus(QStringView text, ProjectRevisionStatus *status);

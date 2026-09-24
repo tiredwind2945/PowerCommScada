@@ -217,8 +217,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 7) {
-            qCritical() << "MySQL schema 未到达通道逻辑版本 7";
+        if (migration.value().versionAfter != 8) {
+            qCritical() << "MySQL schema 未到达运行工件逻辑版本 8";
             return 1;
         }
 
@@ -507,6 +507,31 @@ int main(int argc, char *argv[])
             || projectAfterInheritedDraft.value()->rowVersion != 5
             || !projectAfterInheritedDraft.value()->activeRevisionId.isEmpty()) {
             qCritical() << "基线点位隔离、基线版本冲突或活动版本边界失败";
+            return 1;
+        }
+        const QByteArray runtimeModel = QByteArrayLiteral(
+            "{\"schemaVersion\":6,\"channels\":[]}");
+        const auto savedRuntime = revisions->saveDraftForwardRuntimeModel(
+            inheritedDraft.revisionId, 3, runtimeModel);
+        const auto staleRuntime = revisions->saveDraftForwardRuntimeModel(
+            inheritedDraft.revisionId, 3, runtimeModel);
+        const auto invalidRuntime = revisions->saveDraftForwardRuntimeModel(
+            inheritedDraft.revisionId, 4, QByteArrayLiteral("{\"schemaVersion\":5}"));
+        if (!savedRuntime || savedRuntime.value().rowVersion != 4
+            || !savedRuntime.value().hasCurrentForwardRuntimeArtifact()
+            || savedRuntime.value().forwardRuntimeModelJson != runtimeModel
+            || staleRuntime || staleRuntime.error().code
+                   != powercommscada::persistence::DbErrorCode::Conflict
+            || invalidRuntime || invalidRuntime.error().code
+                   != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 草稿运行工件保存、摘要或版本冲突失败";
+            return 1;
+        }
+        const auto invalidatedRuntime = revisions->updateDraftNote(
+            inheritedDraft.revisionId, 4, QStringLiteral("修改说明使工件过期"));
+        if (!invalidatedRuntime || invalidatedRuntime.value().rowVersion != 5
+            || invalidatedRuntime.value().hasCurrentForwardRuntimeArtifact()) {
+            qCritical() << "MySQL 草稿改动后运行工件未失效";
             return 1;
         }
 

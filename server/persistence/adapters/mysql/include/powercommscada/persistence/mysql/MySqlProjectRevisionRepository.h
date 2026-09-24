@@ -30,6 +30,9 @@ public:
     DbResult<project::ProjectRevision> updateDraftNote(
         QStringView revisionId, quint64 expectedRowVersion,
         QStringView changeNote) override;
+    DbResult<project::ProjectRevision> saveDraftForwardRuntimeModel(
+        QStringView revisionId, quint64 expectedRowVersion,
+        QByteArrayView modelJson) override;
 
 private:
     class Impl;

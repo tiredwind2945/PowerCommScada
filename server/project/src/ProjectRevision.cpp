@@ -1,6 +1,9 @@
 #include "powercommscada/project/ProjectRevision.h"
 
 #include <QRegularExpression>
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 namespace powercommscada::project {
 
@@ -10,8 +13,32 @@ bool ProjectRevision::operator==(const ProjectRevision &other) const
         && basedOnRevisionId == other.basedOnRevisionId
         && revisionNumber == other.revisionNumber && status == other.status
         && changeNote == other.changeNote && rowVersion == other.rowVersion
+        && forwardRuntimeModelJson == other.forwardRuntimeModelJson
+        && forwardRuntimeModelSha256 == other.forwardRuntimeModelSha256
+        && forwardRuntimeSourceRowVersion == other.forwardRuntimeSourceRowVersion
         && createdAtUtc == other.createdAtUtc
         && updatedAtUtc == other.updatedAtUtc;
+}
+
+bool ProjectRevision::hasCurrentForwardRuntimeArtifact() const
+{
+    return !forwardRuntimeModelJson.isEmpty()
+        && forwardRuntimeSourceRowVersion == rowVersion
+        && validateForwardRuntimeModelArtifact(
+            forwardRuntimeModelJson, forwardRuntimeModelSha256);
+}
+
+bool validateForwardRuntimeModelArtifact(QByteArrayView modelJson,
+                                         QByteArrayView sha256)
+{
+    if (modelJson.isEmpty() || modelJson.size() > 8 * 1024 * 1024
+        || sha256.size() != 64
+        || QCryptographicHash::hash(modelJson.toByteArray(),
+                                    QCryptographicHash::Sha256).toHex() != sha256)
+        return false;
+    const QJsonDocument document = QJsonDocument::fromJson(modelJson.toByteArray());
+    return document.isObject()
+        && document.object().value(QStringLiteral("schemaVersion")).toInt() == 6;
 }
 
 QString projectRevisionStatusName(ProjectRevisionStatus status)
@@ -55,6 +82,14 @@ bool validateProjectRevision(const ProjectRevision &revision, QString *error)
     }
     if (revision.revisionNumber == 0 || revision.rowVersion == 0
         || revision.changeNote.size() > 500
+        || (revision.forwardRuntimeModelJson.isEmpty()
+            ? (!revision.forwardRuntimeModelSha256.isEmpty()
+               || revision.forwardRuntimeSourceRowVersion != 0)
+            : (revision.forwardRuntimeSourceRowVersion == 0
+               || revision.forwardRuntimeSourceRowVersion > revision.rowVersion
+               || !validateForwardRuntimeModelArtifact(
+                   revision.forwardRuntimeModelJson,
+                   revision.forwardRuntimeModelSha256)))
         || (revision.createdAtUtc.isValid() != revision.updatedAtUtc.isValid())
         || (revision.createdAtUtc.isValid()
             && (revision.createdAtUtc.timeSpec() != Qt::UTC

@@ -42,6 +42,16 @@ QByteArray ProjectRevisionPackageCodec::encode(const ProjectRevision &revision)
         {QStringLiteral("status"), projectRevisionStatusName(revision.status)},
         {QStringLiteral("changeNote"), revision.changeNote},
         {QStringLiteral("rowVersion"), QString::number(revision.rowVersion)},
+        {QStringLiteral("forwardRuntimeModelBase64"),
+         revision.forwardRuntimeModelJson.isEmpty()
+             ? QJsonValue(QJsonValue::Null)
+             : QJsonValue(QString::fromLatin1(revision.forwardRuntimeModelJson.toBase64()))},
+        {QStringLiteral("forwardRuntimeModelSha256"),
+         revision.forwardRuntimeModelSha256.isEmpty()
+             ? QJsonValue(QJsonValue::Null)
+             : QJsonValue(QString::fromLatin1(revision.forwardRuntimeModelSha256))},
+        {QStringLiteral("forwardRuntimeSourceRowVersion"),
+         QString::number(revision.forwardRuntimeSourceRowVersion)},
         {QStringLiteral("createdAt"), utcText(revision.createdAtUtc)},
         {QStringLiteral("updatedAt"), utcText(revision.updatedAtUtc)},
     };
@@ -55,6 +65,8 @@ bool ProjectRevisionPackageCodec::decode(
 {
     if (!revision)
         return fail(QStringLiteral("工程修订解码输出不能为空"), error);
+    if (payload.isEmpty() || payload.size() > 12 * 1024 * 1024)
+        return fail(QStringLiteral("工程修订包记录超限"), error);
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(
         payload.toByteArray(), &parseError);
@@ -67,17 +79,25 @@ bool ProjectRevisionPackageCodec::decode(
         QStringLiteral("basedOnRevisionId"), QStringLiteral("revisionNumber"),
         QStringLiteral("status"), QStringLiteral("changeNote"),
         QStringLiteral("rowVersion"), QStringLiteral("createdAt"),
-        QStringLiteral("updatedAt")};
+        QStringLiteral("updatedAt"),
+        QStringLiteral("forwardRuntimeModelBase64"),
+        QStringLiteral("forwardRuntimeModelSha256"),
+        QStringLiteral("forwardRuntimeSourceRowVersion")};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
         if (!keys.contains(it.key()))
             return fail(QStringLiteral("工程修订记录含未知字段"), error);
     }
+    const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
     if (object.value(QStringLiteral("recordType")).toString()
             != QStringLiteral("projectRevision")
-        || object.value(QStringLiteral("schemaVersion")).toInt()
-               != SchemaVersion) {
+        || (schemaVersion != 1 && schemaVersion != SchemaVersion)) {
         return fail(QStringLiteral("工程修订类型或版本不受支持"), error);
     }
+    if (schemaVersion == 1
+        && (object.contains(QStringLiteral("forwardRuntimeModelBase64"))
+            || object.contains(QStringLiteral("forwardRuntimeModelSha256"))
+            || object.contains(QStringLiteral("forwardRuntimeSourceRowVersion"))))
+        return fail(QStringLiteral("旧版工程修订记录含新版字段"), error);
     bool numberOk = false;
     bool rowOk = false;
     ProjectRevision result;
@@ -89,6 +109,24 @@ bool ProjectRevisionPackageCodec::decode(
         .toString().toULongLong(&numberOk);
     result.rowVersion = object.value(QStringLiteral("rowVersion"))
         .toString().toULongLong(&rowOk);
+    if (schemaVersion == SchemaVersion) {
+        const QJsonValue model = object.value(QStringLiteral("forwardRuntimeModelBase64"));
+        const QJsonValue digest = object.value(QStringLiteral("forwardRuntimeModelSha256"));
+        bool sourceOk = false;
+        result.forwardRuntimeSourceRowVersion = object.value(
+            QStringLiteral("forwardRuntimeSourceRowVersion"))
+            .toString().toULongLong(&sourceOk);
+        if (!sourceOk || (!model.isNull() && !model.isString())
+            || (!digest.isNull() && !digest.isString()))
+            return fail(QStringLiteral("工程修订运行工件字段无效"), error);
+        if (model.isString()) {
+            const QByteArray encoded = model.toString().toLatin1();
+            result.forwardRuntimeModelJson = QByteArray::fromBase64(encoded);
+            result.forwardRuntimeModelSha256 = digest.toString().toLatin1();
+            if (result.forwardRuntimeModelJson.toBase64() != encoded)
+                return fail(QStringLiteral("工程修订运行工件 Base64 无效"), error);
+        }
+    }
     result.changeNote = object.value(QStringLiteral("changeNote")).toString();
     result.createdAtUtc = QDateTime::fromString(
         object.value(QStringLiteral("createdAt")).toString(), Qt::ISODateWithMs);
@@ -100,6 +138,9 @@ bool ProjectRevisionPackageCodec::decode(
         || !result.createdAtUtc.isValid() || !result.updatedAtUtc.isValid()) {
         return fail(QStringLiteral("工程修订版本、状态或时间无效"), error);
     }
+    QString sourceValidation;
+    if (!validateProjectRevision(result, &sourceValidation))
+        return fail(QStringLiteral("工程修订来源记录无效：%1").arg(sourceValidation), error);
     if (mode == ProjectPackageImportMode::Clone) {
         const QString projectId = rewrites.rewrite(
             QStringLiteral("project"), result.projectId);
@@ -120,6 +161,9 @@ bool ProjectRevisionPackageCodec::decode(
     if (mode != ProjectPackageImportMode::BackupRestore) {
         result.status = ProjectRevisionStatus::Draft;
         result.rowVersion = 1;
+        result.forwardRuntimeModelJson.clear();
+        result.forwardRuntimeModelSha256.clear();
+        result.forwardRuntimeSourceRowVersion = 0;
     }
     QString validation;
     if (!validateProjectRevision(result, &validation))

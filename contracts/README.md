@@ -9,7 +9,8 @@ contracts/
 ├── http/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
 ├── package/
-│   └── v1/         中立工程包 manifest 与记录 schema
+│   ├── v1/         中立工程包 manifest 与旧版记录 schema
+│   └── v2/         工程修订记录 v2 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
 
@@ -64,7 +65,7 @@ contracts/
 | 授权工程目录 | `http/v1/project-directory-query.schema.json`、`http/v1/project-directory-response.schema.json` | `GET /api/v1/projects?limit=…&afterProjectId=…`；逐次会话复核，仅列出同一有效工程级绑定具有 `project.read` 的工程，按 projectId 键集分页，默认 20/最多 100 条 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
-| 工程修订记录 v1 | `package/v1/project-revision.schema.json` | `project.revisions` 参与器已实现记录级导出、恢复、克隆引用重写与导入转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 工程修订记录 v1/v2 | `package/v1/project-revision.schema.json`、`package/v2/project-revision.schema.json` | v2 可携带按草稿行版本绑定的 Framework/app schemaVersion 6 派生工件及 SHA-256；解码兼容 v1，完整备份保留工件，导入与克隆清除工件并转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 逻辑点记录 v1 | `package/v1/logical-point.schema.json` | `project.logicalPoints` 依赖修订，保留点位类型语义；记录级往返和克隆引用重写已实现，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 通道公共元数据记录 v1 | `package/v1/channel.schema.json` | `project.channels` 依赖修订；导入/克隆清除物理节点分配并禁用，协议专有配置和机密不在此记录中 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
