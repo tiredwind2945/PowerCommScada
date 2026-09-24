@@ -20,7 +20,8 @@ ForwardHello hello()
     result.mode = ForwardMode::Managed;
     result.appliedConfigRevision = QStringLiteral("old-revision");
     result.capabilities = {QStringLiteral("pointUpdateBatch"),
-                           QStringLiteral("pointSnapshotCursor")};
+                           QStringLiteral("pointSnapshotCursor"),
+                           QStringLiteral("eventBatch")};
     result.maxBatchBytes = 4096;
     result.supportedValueKinds = {QStringLiteral("doublePoint")};
     result.sourceProtocols = {QStringLiteral("modbusTcp")};
@@ -66,6 +67,17 @@ PointUpdateBatch batch()
     return result;
 }
 
+EventBatch eventBatch()
+{
+    EventBatch result;
+    result.projectId = QStringLiteral("project-a");
+    result.nodeId = QStringLiteral("node-1");
+    result.instanceId = QStringLiteral("instance-1");
+    result.configRevision = QStringLiteral("revision-4");
+    result.streamId = QStringLiteral("event-stream-1");
+    return result;
+}
+
 }  // namespace
 
 class TestForwardSessionGuard : public QObject
@@ -75,6 +87,7 @@ class TestForwardSessionGuard : public QObject
 private slots:
     void bindsGrantToTrustedScopeAndConfig();
     void rejectsUnknownOrStaleDataContext();
+    void requiresDeclaredMessageCapability();
     void refusesInvalidAdmissionAndSessionEpoch();
     void encodesBoundedDeterministicWelcome();
 };
@@ -85,6 +98,7 @@ void TestForwardSessionGuard::bindsGrantToTrustedScopeAndConfig()
     QVERIFY(!guard.welcome());
     QVERIFY(!guard.allowsSnapshotCursor(cursor()));
     QVERIFY(!guard.allowsPointBatch(batch(), 100));
+    QVERIFY(!guard.allowsEventBatch(eventBatch(), 100));
     QVERIFY(open(&guard));
     const ForwardWelcome *grant = guard.welcome();
     QVERIFY(grant);
@@ -97,9 +111,11 @@ void TestForwardSessionGuard::bindsGrantToTrustedScopeAndConfig()
     QVERIFY(grant->expectedConfigRevisions.value(QStringLiteral("project-b")).isEmpty());
     QVERIFY(guard.allowsSnapshotCursor(cursor()));
     QVERIFY(guard.allowsPointBatch(batch(), 4096));
+    QVERIFY(guard.allowsEventBatch(eventBatch(), 4096));
     guard.clear();
     QVERIFY(!guard.welcome());
     QVERIFY(!guard.allowsPointBatch(batch(), 100));
+    QVERIFY(!guard.allowsEventBatch(eventBatch(), 100));
 }
 
 void TestForwardSessionGuard::rejectsUnknownOrStaleDataContext()
@@ -131,6 +147,47 @@ void TestForwardSessionGuard::rejectsUnknownOrStaleDataContext()
     pointBatch = batch();
     QVERIFY(!guard.allowsPointBatch(pointBatch, 0));
     QVERIFY(!guard.allowsPointBatch(pointBatch, 4097));
+
+    auto events = eventBatch();
+    events.configRevision = QStringLiteral("old-revision");
+    QVERIFY(!guard.allowsEventBatch(events, 100));
+    events = eventBatch();
+    events.projectId = QStringLiteral("project-b");
+    QVERIFY(!guard.allowsEventBatch(events, 100));
+    events = eventBatch();
+    events.instanceId = QStringLiteral("instance-old");
+    QVERIFY(!guard.allowsEventBatch(events, 100));
+    events = eventBatch();
+    QVERIFY(!guard.allowsEventBatch(events, 0));
+    QVERIFY(!guard.allowsEventBatch(events, 4097));
+}
+
+void TestForwardSessionGuard::requiresDeclaredMessageCapability()
+{
+    ForwardSessionGuard guard;
+    auto declaration = hello();
+    declaration.capabilities.remove(QStringLiteral("eventBatch"));
+    QVERIFY(guard.open(declaration, u"machine-1", registration(),
+                       {QStringLiteral("pointUpdateBatch")},
+                       {QStringLiteral("doublePoint")},
+                       {QStringLiteral("modbusTcp")},
+                       {{QStringLiteral("project-a"),
+                         QStringLiteral("revision-4")}}, 7));
+    QVERIFY(guard.allowsPointBatch(batch(), 100));
+    QVERIFY(!guard.allowsEventBatch(eventBatch(), 100));
+
+    declaration = hello();
+    declaration.capabilities.remove(QStringLiteral("pointUpdateBatch"));
+    declaration.capabilities.remove(QStringLiteral("pointSnapshotCursor"));
+    QVERIFY(guard.open(declaration, u"machine-1", registration(),
+                       {QStringLiteral("eventBatch")},
+                       {QStringLiteral("doublePoint")},
+                       {QStringLiteral("modbusTcp")},
+                       {{QStringLiteral("project-a"),
+                         QStringLiteral("revision-4")}}, 8));
+    QVERIFY(guard.allowsEventBatch(eventBatch(), 100));
+    QVERIFY(!guard.allowsPointBatch(batch(), 100));
+    QVERIFY(!guard.allowsSnapshotCursor(cursor()));
 }
 
 void TestForwardSessionGuard::refusesInvalidAdmissionAndSessionEpoch()

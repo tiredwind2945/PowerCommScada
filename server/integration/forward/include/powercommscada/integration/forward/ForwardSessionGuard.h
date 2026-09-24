@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/integration/forward/ForwardHello.h"
+#include "powercommscada/integration/forward/EventBatch.h"
 #include "powercommscada/integration/forward/PointSnapshotCursor.h"
 #include "powercommscada/integration/forward/PointUpdateBatch.h"
 
@@ -49,12 +50,15 @@ public:
     bool allowsSnapshotCursor(const PointSnapshotCursor &cursor) const;
     bool allowsPointBatch(const PointUpdateBatch &batch,
                           qsizetype encodedPayloadBytes) const;
+    bool allowsEventBatch(const EventBatch &batch,
+                          qsizetype encodedPayloadBytes) const;
     void clear();
 
 private:
     bool matchesContext(const PointStreamIdentity &identity) const;
 
     ForwardWelcome m_welcome;
+    QSet<QString> m_capabilities;
     bool m_open = false;
 };
 

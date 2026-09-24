@@ -111,6 +111,7 @@ bool ForwardSessionGuard::open(
     }
     if (!validWelcome(candidate)) return false;
     m_welcome = std::move(candidate);
+    m_capabilities = hello.capabilities;
     m_open = true;
     return true;
 }
@@ -137,7 +138,8 @@ bool ForwardSessionGuard::matchesContext(
 bool ForwardSessionGuard::allowsSnapshotCursor(
     const PointSnapshotCursor &cursor) const
 {
-    return matchesContext(cursor.identity) && stableId(cursor.snapshotId);
+    return m_capabilities.contains(QStringLiteral("pointSnapshotCursor"))
+        && matchesContext(cursor.identity) && stableId(cursor.snapshotId);
 }
 
 bool ForwardSessionGuard::allowsPointBatch(
@@ -147,13 +149,27 @@ bool ForwardSessionGuard::allowsPointBatch(
         || encodedPayloadBytes > m_welcome.maxBatchBytes) {
         return false;
     }
-    return matchesContext({batch.projectId, batch.nodeId, batch.instanceId,
+    return m_capabilities.contains(QStringLiteral("pointUpdateBatch"))
+        && matchesContext({batch.projectId, batch.nodeId, batch.instanceId,
+                           batch.configRevision, batch.streamId});
+}
+
+bool ForwardSessionGuard::allowsEventBatch(
+    const EventBatch &batch, qsizetype encodedPayloadBytes) const
+{
+    if (encodedPayloadBytes < 1
+        || encodedPayloadBytes > m_welcome.maxBatchBytes) {
+        return false;
+    }
+    return m_capabilities.contains(QStringLiteral("eventBatch"))
+        && matchesContext({batch.projectId, batch.nodeId, batch.instanceId,
                            batch.configRevision, batch.streamId});
 }
 
 void ForwardSessionGuard::clear()
 {
     m_welcome = {};
+    m_capabilities.clear();
     m_open = false;
 }
 

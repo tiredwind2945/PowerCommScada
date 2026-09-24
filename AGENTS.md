@@ -129,6 +129,6 @@ powercommscada-server -c config/server.example.json   # 默认读 <可执行文�
 
 仓库已有可运行后台骨架：CMake 工程、传输契约层与 Qt 实现层、组合根、启动配置、健康检查，以及 14 个模块的可链接工厂与依赖/生命周期注册。已有 MySQL Project/Identity/Authorization/Session 等仓储切片、身份 HTTP API、内置 Web 登录及工程工作区只读目录；运行监控与调试维护仍为占位外壳。身份、工程和 Forward 仍未形成完整业务闭环，模块工厂保持 `ModuleMaturity::Skeleton`，**不得描述为相应业务能力已具备**。测试数量及实测平台以当次 CTest 和实施记录为准。
 
-`PowerCommFramework` 的已验证构建/模拟回归范围见 `docs/architecture/P0-W0b验证记录.md`；真实设备互操作和 Forward 服务能力仍待验证。已登记契约见 `contracts/README.md`；Forward 握手声明/响应、点值批次、快照游标及点值恢复边界仍为草案，实际会话、可执行恢复和其余业务接口待形成并冻结。
+`PowerCommFramework` 的已验证构建/模拟回归范围见 `docs/architecture/P0-W0b验证记录.md`；真实设备互操作和 Forward 服务能力仍待验证。已登记契约见 `contracts/README.md`；Forward 握手声明/响应、点值/事件批次、快照游标及点值恢复边界仍为草案，实际会话、可执行恢复和其余业务接口待形成并冻结。
 
 按模块关闭前置门槛：`D1` 复用/独立 Forward 服务 ADR（优先在既有转发仓库链接 app）、`D2` 技术与发布许可、`D3` 数据/事件恢复契约、`D4` 持久化语义；W7a 包参与器从首个实体同步建设。无关骨架验证无需等待全部门槛关闭。详见需求 §21 与实施计划第 5 节；大容量和高可用分别验收。
