@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/point-snapshot-chunk.schema.json",
+  "title": "Forward → SCADA PointSnapshotChunk v1",
+  "description": "单个点值流分区的快照分块。chunkIndex 从 0 连续，每块 1～256 点，总块数最多 256；点值保留来源语义、质量和独立时标。分块仅进入暂存区。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "configRevision",
+    "streamId",
+    "snapshotId",
+    "chunkIndex",
+    "points"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "const": "PointSnapshotChunk"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "streamId": {
+      "$ref": "#/$defs/id"
+    },
+    "snapshotId": {
+      "$ref": "#/$defs/id"
+    },
+    "chunkIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "points": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/point"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "unsigned64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "signed64": {
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]*)$"
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "$ref": "#/$defs/signed64"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "sourceTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos",
+        "precision",
+        "trust"
+      ],
+      "properties": {
+        "seconds": {
+          "$ref": "#/$defs/signed64"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "precision": {
+          "enum": [
+            "second",
+            "millisecond",
+            "microsecond",
+            "nanosecond",
+            "unknown"
+          ]
+        },
+        "trust": {
+          "enum": [
+            "trusted",
+            "untrusted"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "precision": {
+                "const": "second"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "nanos": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "precision": {
+                "const": "millisecond"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "nanos": {
+                "multipleOf": 1000000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "precision": {
+                "const": "microsecond"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "nanos": {
+                "multipleOf": 1000
+              }
+            }
+          }
+        }
+      ]
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "validity",
+        "freshness",
+        "test",
+        "substituted",
+        "raw"
+      ],
+      "properties": {
+        "validity": {
+          "enum": [
+            "good",
+            "suspect",
+            "bad"
+          ]
+        },
+        "freshness": {
+          "enum": [
+            "fresh",
+            "stale",
+            "unknown"
+          ]
+        },
+        "test": {
+          "type": "boolean"
+        },
+        "substituted": {
+          "type": "boolean"
+        },
+        "raw": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "protocol",
+                "bits"
+              ],
+              "properties": {
+                "protocol": {
+                  "$ref": "#/$defs/id"
+                },
+                "bits": {
+                  "$ref": "#/$defs/unsigned64"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "value": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "singlePoint"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "doublePoint"
+            },
+            "value": {
+              "enum": [
+                "intermediate",
+                "off",
+                "on",
+                "indeterminate"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "int64"
+            },
+            "value": {
+              "$ref": "#/$defs/signed64"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "uint64"
+            },
+            "value": {
+              "$ref": "#/$defs/unsigned64"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "float64"
+            },
+            "value": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "coefficient",
+            "scale"
+          ],
+          "properties": {
+            "kind": {
+              "const": "decimal"
+            },
+            "coefficient": {
+              "$ref": "#/$defs/signed64"
+            },
+            "scale": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "code"
+          ],
+          "properties": {
+            "kind": {
+              "const": "enumeration"
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        }
+      ]
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "bindingId",
+        "channelId",
+        "sourceGeneration",
+        "value",
+        "quality",
+        "sourceTime",
+        "receivedTime"
+      ],
+      "properties": {
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/unsigned64"
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "quality": {
+          "$ref": "#/$defs/quality"
+        },
+        "sourceTime": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/sourceTime"
+            }
+          ]
+        },
+        "receivedTime": {
+          "$ref": "#/$defs/time"
+        }
+      }
+    }
+  }
+}

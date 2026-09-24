@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/begin-point-snapshot.schema.json",
+  "title": "Forward → SCADA BeginPointSnapshot v1",
+  "description": "固定单个点值流分区的快照范围与增量边界。pointCount 最多 4096，每块 1～256 点，chunkCount 最多 256；空快照为 0 块。可信配置还须提供期望点 ID 集合。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "snapshotId", "pointCount", "chunkCount", "nextSequence"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "BeginPointSnapshot"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"},
+    "streamId": {"$ref": "#/$defs/id"},
+    "snapshotId": {"$ref": "#/$defs/id"},
+    "pointCount": {"type": "integer", "minimum": 0, "maximum": 4096},
+    "chunkCount": {"type": "integer", "minimum": 0, "maximum": 256},
+    "nextSequence": {"$ref": "#/$defs/unsigned64"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "unsigned64": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}
+  }
+}
