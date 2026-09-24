@@ -10,6 +10,7 @@
 #include <QTest>
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 
 #include <utility>
@@ -374,6 +375,8 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     source.pointId = QStringLiteral("point-a");
     source.type = LogicalPointType::DoublePoint;
     source.name = QStringLiteral("断路器位置");
+    source.iec104Inputs.append({
+        QStringLiteral("binding-a"), QStringLiteral("channel-a"), 512, 3, true});
     source.rowVersion = 3;
     source.createdAtUtc = QDateTime::fromString(QStringLiteral("2026-09-21T12:00:00.000Z"), Qt::ISODateWithMs);
     source.updatedAtUtc = source.createdAtUtc;
@@ -383,29 +386,67 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QVERIFY2(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::BackupRestore,
                                               {}, &restored, &error), qPrintable(error));
     QCOMPARE(restored, source);
+    QJsonObject legacyPoint = QJsonDocument::fromJson(payload).object();
+    legacyPoint.insert(QStringLiteral("schemaVersion"), 1);
+    legacyPoint.remove(QStringLiteral("iec104Inputs"));
+    LogicalPoint legacyRestored;
+    QVERIFY2(LogicalPointPackageCodec::decode(
+                 QJsonDocument(legacyPoint).toJson(QJsonDocument::Compact),
+                 ProjectPackageImportMode::BackupRestore, {},
+                 &legacyRestored, &error), qPrintable(error));
+    QVERIFY(legacyRestored.iec104Inputs.isEmpty());
+    QJsonObject invalidPoint = QJsonDocument::fromJson(payload).object();
+    QJsonArray invalidInputs = invalidPoint.value(
+        QStringLiteral("iec104Inputs")).toArray();
+    QJsonObject invalidInput = invalidInputs.at(0).toObject();
+    invalidInput.insert(QStringLiteral("typeId"), 1);
+    invalidInputs.replace(0, invalidInput);
+    invalidPoint.insert(QStringLiteral("iec104Inputs"), invalidInputs);
+    QVERIFY(!LogicalPointPackageCodec::decode(
+        QJsonDocument(invalidPoint).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, {}, &restored, &error));
     QVERIFY(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::ProjectImport,
                                              {}, &restored, &error));
     QCOMPARE(restored.rowVersion, quint64{1});
     QCOMPARE(restored.type, LogicalPointType::DoublePoint);
+    QCOMPARE(restored.iec104Inputs.size(), qsizetype{1});
+    QVERIFY(!restored.iec104Inputs.first().enabled);
     ReferenceRewriteMap rewrites;
     QVERIFY(rewrites.add(QStringLiteral("project"), source.projectId, QStringLiteral("project-b")));
     QVERIFY(rewrites.add(QStringLiteral("projectRevision"), source.revisionId, QStringLiteral("revision-b")));
     QVERIFY(rewrites.add(QStringLiteral("logicalPoint"), source.pointId, QStringLiteral("point-b")));
+    QVERIFY(rewrites.add(QStringLiteral("channel"), QStringLiteral("channel-a"),
+                         QStringLiteral("channel-b")));
+    QVERIFY(rewrites.add(QStringLiteral("sourceBinding"), QStringLiteral("binding-a"),
+                         QStringLiteral("binding-b")));
     QVERIFY(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
                                              rewrites, &restored, &error));
     QCOMPARE(restored.projectId, QStringLiteral("project-b"));
     QCOMPARE(restored.revisionId, QStringLiteral("revision-b"));
     QCOMPARE(restored.pointId, QStringLiteral("point-b"));
+    QCOMPARE(restored.iec104Inputs.first().channelId, QStringLiteral("channel-b"));
+    QCOMPARE(restored.iec104Inputs.first().bindingId, QStringLiteral("binding-b"));
+    QVERIFY(!restored.iec104Inputs.first().enabled);
     ReferenceRewriteMap missing;
     QVERIFY(!LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
                                               missing, &restored, &error));
+    const QByteArray sanitized = LogicalPointPackageCodec::encode(
+        source, PackageCoverage::SanitizedTemplate);
+    QVERIFY(!sanitized.contains(QByteArrayLiteral("channel-a")));
+    QVERIFY2(LogicalPointPackageCodec::decode(
+                 sanitized, ProjectPackageImportMode::BackupRestore, {},
+                 &restored, &error), qPrintable(error));
+    QVERIFY(restored.iec104Inputs.isEmpty());
     PackageParticipantRegistry registry;
     QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
     QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
+    QVERIFY(registry.add(ChannelPackageCodec::descriptor()));
     QVERIFY(registry.add(LogicalPointPackageCodec::descriptor()));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
     QCOMPARE(ordered.back().participantId, QStringLiteral("project.logicalPoints"));
+    QCOMPARE(ordered.at(ordered.size() - 2).participantId,
+             QStringLiteral("project.channels"));
 }
 
 void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()

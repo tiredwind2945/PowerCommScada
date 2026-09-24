@@ -1,6 +1,7 @@
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
+#include "powercommscada/project/Channel.h"
 
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -147,6 +148,49 @@ DbResult<void> MySqlLogicalPointRepository::bumpRevision(
     return DbResult<void>::success();
 }
 
+DbResult<void> MySqlLogicalPointRepository::validateInputChannels(
+    const project::LogicalPoint &point)
+{
+    for (const auto &binding : point.iec104Inputs) {
+        QSqlQuery query(m_impl->database);
+        query.prepare(QStringLiteral(
+            "SELECT channel_role, protocol_id, protocol_config FROM project_channels "
+            "WHERE revision_id=? AND channel_id=?"));
+        query.addBindValue(point.revisionId);
+        query.addBindValue(binding.channelId);
+        if (!query.exec())
+            return DbResult<void>::failure(sqlError(
+                QStringLiteral("无法读取输入绑定通道"), query.lastError(),
+                QStringLiteral("MYSQL_POINT_BINDING_CHANNEL_READ_FAILED")));
+        if (!query.next()
+            || query.value(0).toString() == QStringLiteral("forward")
+            || query.value(1).toString() != QStringLiteral("iec104"))
+            return DbResult<void>::failure(error(
+                DbErrorCode::InvalidData, QStringLiteral("输入绑定通道不存在或协议不匹配"),
+                QStringLiteral("POINT_BINDING_CHANNEL_INVALID")));
+        if (binding.enabled) {
+            if (query.value(2).isNull())
+                return DbResult<void>::failure(error(
+                    DbErrorCode::InvalidData, QStringLiteral("启用的输入绑定缺少通道协议参数"),
+                    QStringLiteral("POINT_BINDING_CHANNEL_UNCONFIGURED")));
+            project::Iec104ClientSettings settings;
+            if (!project::decodeIec104ClientSettings(
+                    query.value(2).toString().toUtf8(), &settings))
+                return DbResult<void>::failure(error(
+                    DbErrorCode::InvalidData, QStringLiteral("输入绑定通道协议参数无效"),
+                    QStringLiteral("POINT_BINDING_CHANNEL_CONFIG_INVALID")));
+            if ((binding.typeId == 30 || binding.typeId == 31
+                 || binding.typeId == 34 || binding.typeId == 35
+                 || binding.typeId == 36)
+                && settings.stationTimeZone.isEmpty())
+                return DbResult<void>::failure(error(
+                    DbErrorCode::InvalidData, QStringLiteral("CP56 输入绑定要求通道时区"),
+                    QStringLiteral("POINT_BINDING_TIMEZONE_REQUIRED")));
+        }
+    }
+    return DbResult<void>::success();
+}
+
 DbResult<project::LogicalPoint> MySqlLogicalPointRepository::finishWrite(
     QStringView revisionId, QStringView pointId)
 {
@@ -191,16 +235,20 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
             QStringLiteral("MYSQL_POINT_BEGIN_FAILED")));
     const auto locked = lockDraft(point, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
+    const auto inputs = validateInputChannels(point);
+    if (!inputs) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(inputs.error()); }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
-        "unit, row_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, "
-        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+        "unit, row_version, created_at, updated_at, iec104_inputs) VALUES (?, ?, ?, ?, ?, 1, "
+        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?)"));
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(project::logicalPointTypeName(point.type));
     query.addBindValue(point.name);
     query.addBindValue(point.unit);
+    query.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings(
+        point.iec104Inputs)));
     if (!query.exec()) {
         const DbError failure = sqlError(QStringLiteral("无法创建逻辑点"), query.lastError(),
                                          QStringLiteral("MYSQL_POINT_INSERT_FAILED"));
@@ -225,7 +273,8 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
-        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at "
+        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
+        "p.iec104_inputs "
         "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE p.revision_id=? AND p.point_id=?"));
     query.addBindValue(revisionId.toString());
@@ -246,6 +295,13 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
     point.rowVersion = query.value(6).toULongLong();
     point.createdAtUtc = utcDateTime(query.value(7));
     point.updatedAtUtc = utcDateTime(query.value(8));
+    if (!query.value(9).isNull()) {
+        if (!project::decodeIec104InputBindings(
+                query.value(9).toString().toUtf8(), &point.iec104Inputs))
+            return DbResult<std::optional<project::LogicalPoint>>::failure(error(
+                DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点输入绑定无效"),
+                QStringLiteral("MYSQL_POINT_BINDINGS_INVALID")));
+    }
     QString validation;
     if (!project::validateLogicalPoint(point, &validation))
         return DbResult<std::optional<project::LogicalPoint>>::failure(error(
@@ -276,14 +332,18 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
             QStringLiteral("MYSQL_POINT_UPDATE_BEGIN_FAILED")));
     const auto locked = lockDraft(point, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
+    const auto inputs = validateInputChannels(point);
+    if (!inputs) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(inputs.error()); }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
-        "UPDATE logical_points SET point_type=?, point_name=?, unit=?, "
+        "UPDATE logical_points SET point_type=?, point_name=?, unit=?, iec104_inputs=?, "
         "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
         "WHERE revision_id=? AND point_id=? AND row_version=?"));
     query.addBindValue(project::logicalPointTypeName(point.type));
     query.addBindValue(point.name);
     query.addBindValue(point.unit);
+    query.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings(
+        point.iec104Inputs)));
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(QVariant::fromValue(expectedPointRowVersion));

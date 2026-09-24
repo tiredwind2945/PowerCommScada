@@ -320,9 +320,9 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         QSqlQuery copyPoints(m_impl->database);
         copyPoints.prepare(QStringLiteral(
             "INSERT INTO logical_points (revision_id, point_id, point_type, "
-            "point_name, unit, row_version, created_at, updated_at) "
+            "point_name, unit, row_version, created_at, updated_at, iec104_inputs) "
             "SELECT ?, point_id, point_type, point_name, unit, 1, "
-            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) "
+            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), iec104_inputs "
             "FROM logical_points WHERE revision_id=?"));
         copyPoints.addBindValue(draft.revisionId);
         copyPoints.addBindValue(draft.basedOnRevisionId);

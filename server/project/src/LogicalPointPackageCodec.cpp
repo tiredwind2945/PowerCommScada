@@ -1,6 +1,7 @@
 #include "powercommscada/project/LogicalPointPackageCodec.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
 
@@ -16,25 +17,35 @@ bool fail(QString message, QString *error)
 PackageParticipantDescriptor LogicalPointPackageCodec::descriptor()
 {
     return {QStringLiteral("project.logicalPoints"), QStringLiteral("project"),
-            SchemaVersion, {QStringLiteral("project.revisions")},
+            SchemaVersion, {QStringLiteral("project.revisions"),
+                            QStringLiteral("project.channels")},
             {PackageCoverage::FullProject, PackageCoverage::FullBackup,
              PackageCoverage::SanitizedTemplate}};
 }
 
-QByteArray LogicalPointPackageCodec::encode(const LogicalPoint &point)
+QByteArray LogicalPointPackageCodec::encode(const LogicalPoint &point,
+                                            PackageCoverage coverage)
 {
+    LogicalPoint record = point;
+    if (coverage == PackageCoverage::SanitizedTemplate) {
+        record.iec104Inputs.clear();
+        record.rowVersion = 1;
+    }
+    if (!validateLogicalPoint(record)) return {};
     return QJsonDocument(QJsonObject{
         {QStringLiteral("recordType"), QStringLiteral("logicalPoint")},
         {QStringLiteral("schemaVersion"), static_cast<int>(SchemaVersion)},
-        {QStringLiteral("projectId"), point.projectId},
-        {QStringLiteral("revisionId"), point.revisionId},
-        {QStringLiteral("pointId"), point.pointId},
-        {QStringLiteral("type"), logicalPointTypeName(point.type)},
-        {QStringLiteral("name"), point.name},
-        {QStringLiteral("unit"), point.unit.isNull() ? QStringLiteral("") : point.unit},
-        {QStringLiteral("rowVersion"), QString::number(point.rowVersion)},
-        {QStringLiteral("createdAt"), point.createdAtUtc.toUTC().toString(Qt::ISODateWithMs)},
-        {QStringLiteral("updatedAt"), point.updatedAtUtc.toUTC().toString(Qt::ISODateWithMs)},
+        {QStringLiteral("projectId"), record.projectId},
+        {QStringLiteral("revisionId"), record.revisionId},
+        {QStringLiteral("pointId"), record.pointId},
+        {QStringLiteral("type"), logicalPointTypeName(record.type)},
+        {QStringLiteral("name"), record.name},
+        {QStringLiteral("unit"), record.unit.isNull() ? QStringLiteral("") : record.unit},
+        {QStringLiteral("iec104Inputs"),
+         QJsonDocument::fromJson(encodeIec104InputBindings(record.iec104Inputs)).array()},
+        {QStringLiteral("rowVersion"), QString::number(record.rowVersion)},
+        {QStringLiteral("createdAt"), record.createdAtUtc.toUTC().toString(Qt::ISODateWithMs)},
+        {QStringLiteral("updatedAt"), record.updatedAtUtc.toUTC().toString(Qt::ISODateWithMs)},
     }).toJson(QJsonDocument::Compact);
 }
 
@@ -44,6 +55,8 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
                                       LogicalPoint *point, QString *error)
 {
     if (!point) return fail(QStringLiteral("逻辑点解码输出不能为空"), error);
+    if (payload.isEmpty() || payload.size() > 32 * 1024)
+        return fail(QStringLiteral("逻辑点记录超限"), error);
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload.toByteArray(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -54,12 +67,17 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
         QStringLiteral("projectId"), QStringLiteral("revisionId"),
         QStringLiteral("pointId"), QStringLiteral("type"),
         QStringLiteral("name"), QStringLiteral("unit"),
+        QStringLiteral("iec104Inputs"),
         QStringLiteral("rowVersion"), QStringLiteral("createdAt"),
         QStringLiteral("updatedAt")};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!keys.contains(it.key())) return fail(QStringLiteral("逻辑点记录含未知字段"), error);
+    const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
     if (object.value(QStringLiteral("recordType")).toString() != QStringLiteral("logicalPoint")
-        || object.value(QStringLiteral("schemaVersion")).toInt() != SchemaVersion)
+        || (schemaVersion != 1 && schemaVersion != SchemaVersion)
+        || (schemaVersion == 1 && object.contains(QStringLiteral("iec104Inputs")))
+        || (schemaVersion == SchemaVersion
+            && !object.value(QStringLiteral("iec104Inputs")).isArray()))
         return fail(QStringLiteral("逻辑点类型或版本不受支持"), error);
     LogicalPoint result;
     result.projectId = object.value(QStringLiteral("projectId")).toString();
@@ -67,6 +85,12 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
     result.pointId = object.value(QStringLiteral("pointId")).toString();
     result.name = object.value(QStringLiteral("name")).toString();
     result.unit = object.value(QStringLiteral("unit")).toString();
+    if (schemaVersion == SchemaVersion
+        && !decodeIec104InputBindings(
+            QJsonDocument(object.value(QStringLiteral("iec104Inputs")).toArray())
+                .toJson(QJsonDocument::Compact),
+            &result.iec104Inputs, error))
+        return false;
     bool versionOk = false;
     result.rowVersion = object.value(QStringLiteral("rowVersion"))
         .toString().toULongLong(&versionOk);
@@ -77,6 +101,9 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
     if (!versionOk || !result.createdAtUtc.isValid() || !result.updatedAtUtc.isValid()
         || !parseLogicalPointType(object.value(QStringLiteral("type")).toString(), &result.type))
         return fail(QStringLiteral("逻辑点版本、时间或类型无效"), error);
+    QString validation;
+    if (!validateLogicalPoint(result, &validation))
+        return fail(QStringLiteral("逻辑点来源记录无效：%1").arg(validation), error);
     if (mode == ProjectPackageImportMode::Clone) {
         const QString projectId = rewrites.rewrite(QStringLiteral("project"), result.projectId);
         const QString revisionId = rewrites.rewrite(QStringLiteral("projectRevision"), result.revisionId);
@@ -86,9 +113,21 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
         result.projectId = projectId;
         result.revisionId = revisionId;
         result.pointId = pointId;
+        for (auto &binding : result.iec104Inputs) {
+            const QString bindingId = rewrites.rewrite(
+                QStringLiteral("sourceBinding"), binding.bindingId);
+            const QString channelId = rewrites.rewrite(
+                QStringLiteral("channel"), binding.channelId);
+            if (bindingId.isEmpty() || channelId.isEmpty())
+                return fail(QStringLiteral("克隆来源绑定缺少绑定或通道 ID 重写"), error);
+            binding.bindingId = bindingId;
+            binding.channelId = channelId;
+        }
     }
-    if (mode != ProjectPackageImportMode::BackupRestore) result.rowVersion = 1;
-    QString validation;
+    if (mode != ProjectPackageImportMode::BackupRestore) {
+        result.rowVersion = 1;
+        for (auto &binding : result.iec104Inputs) binding.enabled = false;
+    }
     if (!validateLogicalPoint(result, &validation))
         return fail(QStringLiteral("逻辑点校验失败：%1").arg(validation), error);
     *point = std::move(result);

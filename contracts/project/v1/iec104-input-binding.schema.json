@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/v1/iec104-input-binding.schema.json",
+  "title": "IEC 104 数据输入绑定",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bindingId", "channelId", "ioa", "typeId", "enabled"],
+  "properties": {
+    "bindingId": {"$ref": "#/$defs/id"},
+    "channelId": {"$ref": "#/$defs/id"},
+    "ioa": {"type": "integer", "minimum": 0, "maximum": 16777215},
+    "typeId": {
+      "enum": [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 21, 30, 31, 34, 35, 36]
+    },
+    "enabled": {"type": "boolean"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

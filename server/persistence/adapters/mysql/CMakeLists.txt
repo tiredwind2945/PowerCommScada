@@ -55,6 +55,8 @@ set(_powercommscada_mysql_forward_runtime_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0008_revision_forward_runtime.sql")
 set(_powercommscada_mysql_channel_config_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0009_channel_protocol_config.sql")
+set(_powercommscada_mysql_point_inputs_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0010_logical_point_iec104_inputs.sql")
 set_source_files_properties("${_powercommscada_mysql_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0001_project.sql")
 set_source_files_properties("${_powercommscada_mysql_identity_users_migration}" PROPERTIES
@@ -79,6 +81,8 @@ set_source_files_properties("${_powercommscada_mysql_forward_runtime_migration}"
     QT_RESOURCE_ALIAS "0008_revision_forward_runtime.sql")
 set_source_files_properties("${_powercommscada_mysql_channel_config_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0009_channel_protocol_config.sql")
+set_source_files_properties("${_powercommscada_mysql_point_inputs_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0010_logical_point_iec104_inputs.sql")
 qt_add_resources(powercommscada_persistence_mysql
     "powercommscada_mysql_migrations"
     PREFIX "/powercommscada/migrations/mysql"
@@ -95,4 +99,5 @@ qt_add_resources(powercommscada_persistence_mysql
         "${_powercommscada_mysql_channels_migration}"
         "${_powercommscada_mysql_forward_runtime_migration}"
         "${_powercommscada_mysql_channel_config_migration}"
+        "${_powercommscada_mysql_point_inputs_migration}"
 )

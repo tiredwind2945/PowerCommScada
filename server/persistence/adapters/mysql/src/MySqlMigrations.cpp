@@ -89,6 +89,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0009_channel_protocol_config.sql"));
     if (!channelConfig)
         return DbResult<QVector<MigrationDefinition>>::failure(channelConfig.error());
+    const auto pointInputs = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0010_logical_point_iec104_inputs.sql"));
+    if (!pointInputs)
+        return DbResult<QVector<MigrationDefinition>>::failure(pointInputs.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -162,6 +166,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {channelConfig.value()},
         QStringLiteral("保留通道表及现有数据，核对协议参数列和迁移审计后重试；不得删除已有草稿通道"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        10,
+        QStringLiteral("0010-logical-point-iec104-inputs"),
+        MigrationPhase::Expand,
+        {pointInputs.value()},
+        QStringLiteral("保留逻辑点与现有值，核对输入绑定列和迁移审计后重试；不得删除已有草稿点位"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

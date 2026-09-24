@@ -10,8 +10,8 @@ contracts/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
 ├── package/
 │   ├── v1/         中立工程包 manifest 与旧版记录 schema
-│   └── v2/         工程修订、通道记录 v2 schema
-├── project/v1/     草稿协议参数 schema
+│   └── v2/         工程修订、通道、逻辑点记录 v2 schema
+├── project/v1/     草稿协议参数与输入绑定 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
 
@@ -67,7 +67,7 @@ contracts/
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
 | 工程修订记录 v1/v2 | `package/v1/project-revision.schema.json`、`package/v2/project-revision.schema.json` | v2 可携带按草稿行版本绑定的 Framework/app schemaVersion 6 派生工件及 SHA-256；解码兼容 v1，完整备份保留工件，导入与克隆清除工件并转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
-| 逻辑点记录 v1 | `package/v1/logical-point.schema.json` | `project.logicalPoints` 依赖修订，保留点位类型语义；记录级往返和克隆引用重写已实现，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 逻辑点记录 v1/v2 | `package/v1/logical-point.schema.json`、`package/v2/logical-point.schema.json` | v2 可带最多 16 条 `project/v1/iec104-input-binding.schema.json` IEC 104 输入绑定；解码兼容 v1，完整备份保留，导入/克隆停用并在克隆时重写绑定和通道 ID，脱敏模板清除绑定；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 通道记录 v1/v2 | `package/v1/channel.schema.json`、`package/v2/channel.schema.json` | v2 可带 `project/v1/iec104-client-settings.schema.json` 类型化参数；解码兼容 v1，完整备份保留，导入/克隆清除物理节点与协议参数并禁用，脱敏模板导出也清除；其余协议与机密未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
 ## 待冻结（阻塞后续增量）

@@ -32,6 +32,7 @@ private:
     explicit MySqlLogicalPointRepository(std::unique_ptr<Impl> impl);
     DbResult<void> lockDraft(const project::LogicalPoint &point,
                              quint64 expectedRevisionRowVersion);
+    DbResult<void> validateInputChannels(const project::LogicalPoint &point);
     DbResult<void> bumpRevision(QStringView revisionId,
                                 quint64 expectedRevisionRowVersion);
     DbResult<project::LogicalPoint> finishWrite(QStringView revisionId,

@@ -217,8 +217,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 9) {
-            qCritical() << "MySQL schema 未到达通道协议参数逻辑版本 9";
+        if (migration.value().versionAfter != 10) {
+            qCritical() << "MySQL schema 未到达逻辑点输入绑定版本 10";
             return 1;
         }
 
@@ -551,6 +551,63 @@ int main(int argc, char *argv[])
         if (!invalidatedRuntime || invalidatedRuntime.value().rowVersion != 5
             || invalidatedRuntime.value().hasCurrentForwardRuntimeArtifact()) {
             qCritical() << "MySQL 草稿改动后运行工件未失效";
+            return 1;
+        }
+        powercommscada::project::Iec104InputBinding input;
+        input.bindingId = QStringLiteral("binding-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        input.channelId = channel.channelId;
+        input.ioa = 512;
+        input.typeId = 3;
+        input.enabled = true;
+        branchPoint.iec104Inputs.append(input);
+        auto missingChannelPoint = branchPoint;
+        missingChannelPoint.iec104Inputs.first().channelId =
+            QStringLiteral("missing-channel");
+        const auto rejectedInput = points->updateInDraft(
+            missingChannelPoint, 5, 2);
+        const auto storedInput = points->updateInDraft(branchPoint, 5, 2);
+        const auto staleInput = points->updateInDraft(branchPoint, 5, 2);
+        const auto originalPoint = points->find(firstDraft.revisionId, point.pointId);
+        if (rejectedInput || rejectedInput.error().code
+                                 != powercommscada::persistence::DbErrorCode::InvalidData
+            || !storedInput || storedInput.value().iec104Inputs.size() != 1
+            || storedInput.value().iec104Inputs.first() != input
+            || staleInput || staleInput.error().code
+                                 != powercommscada::persistence::DbErrorCode::Conflict
+            || !originalPoint || !originalPoint.value()
+            || !originalPoint.value()->iec104Inputs.isEmpty()) {
+            qCritical() << "MySQL IEC 104 输入绑定引用、草稿写入或基线隔离失败";
+            return 1;
+        }
+        powercommscada::project::ProjectRevision inputChild;
+        inputChild.revisionId = QStringLiteral("revision-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        inputChild.projectId = projectId;
+        inputChild.basedOnRevisionId = inheritedDraft.revisionId;
+        inputChild.changeNote = QStringLiteral("验证输入绑定继承");
+        const auto copiedInputRevision = revisions->createDraft(inputChild, 5, 6);
+        const auto copiedInputPoint = points->find(inputChild.revisionId, point.pointId);
+        if (!copiedInputRevision || !copiedInputPoint || !copiedInputPoint.value()
+            || copiedInputPoint.value()->rowVersion != 1
+            || copiedInputPoint.value()->iec104Inputs.size() != 1
+            || copiedInputPoint.value()->iec104Inputs.first() != input) {
+            qCritical() << "MySQL 派生草稿未继承 IEC 104 输入绑定"
+                        << (copiedInputRevision ? QStringLiteral("revision-ok")
+                                                : copiedInputRevision.error().diagnosticCode)
+                        << (copiedInputPoint
+                                ? QStringLiteral("point-read-ok")
+                                : copiedInputPoint.error().diagnosticCode);
+            return 1;
+        }
+        branchChannel.role = powercommscada::project::ChannelRole::Forward;
+        const auto forwardOnlyChannel = channels->updateInDraft(branchChannel, 6, 2);
+        const auto rejectedForwardInput = points->updateInDraft(
+            storedInput.value(), 7, 3);
+        if (!forwardOnlyChannel || rejectedForwardInput
+            || rejectedForwardInput.error().code
+                   != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 输入绑定允许引用纯转发通道";
             return 1;
         }
 

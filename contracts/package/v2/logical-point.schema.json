@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v2/logical-point.schema.json",
+  "title": "LogicalPoint 记录 v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType", "schemaVersion", "projectId", "revisionId", "pointId",
+    "type", "name", "unit", "iec104Inputs", "rowVersion", "createdAt", "updatedAt"
+  ],
+  "properties": {
+    "recordType": {"const": "logicalPoint"},
+    "schemaVersion": {"const": 2},
+    "projectId": {"$ref": "#/$defs/id"},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "pointId": {"$ref": "#/$defs/id"},
+    "type": {
+      "enum": ["single_point", "double_point", "analog", "counter", "enumeration", "text"]
+    },
+    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+    "unit": {"type": "string", "maxLength": 32},
+    "iec104Inputs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {"$ref": "../../project/v1/iec104-input-binding.schema.json"}
+    },
+    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}
