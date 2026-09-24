@@ -1,0 +1,69 @@
+#pragma once
+
+#include "powercommscada/app/ForwardPublicationResultRecorder.h"
+#include "powercommscada/identity/AuthenticationWorker.h"
+
+#include <QObject>
+#include <QPointer>
+
+#include <memory>
+
+namespace powercommscada::app {
+
+// One existing PendingAuthorization task, one admitted node session. All
+// identity and repository work is asynchronous; every node send uses a new
+// current-session evaluation and current publication-source read. The owner
+// retains this object until terminal/blocked; interrupted jobs need durable
+// restart reconciliation before this can be exposed as a production API.
+class ForwardPublicationCoordinator final : public QObject
+{
+    Q_OBJECT
+public:
+    ForwardPublicationCoordinator(
+        identity::BoundedAuthenticationWorker &identity,
+        project::BoundedPublicationPreparationWorker &publications,
+        const integration::forward_::IRuntimeModelValidator &validator,
+        QObject *parent = nullptr);
+    ~ForwardPublicationCoordinator() override;
+
+    bool begin(QString publicationId, QString rawSessionToken,
+               integration::forward_::ForwardTlsSession *session);
+
+signals:
+    void terminal(const project::PublicationTask &task);
+    void blocked(QString diagnosticCode);
+
+private:
+    enum class Phase {
+        Idle, PendingCheck, ReservingPrepare, PreparingCheck, WaitingPrepared,
+        PreparedCheck, ReservingActivate, ActivatingCheck, WaitingApplied,
+        Finished,
+    };
+    void check(Phase phase);
+    void authorize(Phase phase, identity::CurrentSessionResult current);
+    void onAuthorized(Phase phase,
+                      persistence::DbResult<project::AuthorizedPublicationSource> result);
+    void reservePrepare(const project::AuthorizedPublicationSource &source);
+    void reserveActivate(const project::AuthorizedPublicationSource &source);
+    void onPrepareReserved(persistence::DbResult<project::PublicationTask> result);
+    void onActivateReserved(persistence::DbResult<project::PublicationTask> result);
+    void sendPrepare(const project::AuthorizedPublicationSource &source);
+    void sendActivate(const project::AuthorizedPublicationSource &source);
+    void fail(QString diagnosticCode);
+    void failReserved(QString diagnosticCode);
+    void finish(const project::PublicationTask &task);
+    void clearToken();
+
+    identity::BoundedAuthenticationWorker &m_identity;
+    project::BoundedPublicationPreparationWorker &m_publications;
+    const integration::forward_::IRuntimeModelValidator &m_validator;
+    QPointer<integration::forward_::ForwardTlsSession> m_session;
+    std::unique_ptr<ForwardPublicationDispatch> m_dispatch;
+    std::unique_ptr<ForwardPublicationResultRecorder> m_recorder;
+    project::PublicationTask m_reserved;
+    QString m_publicationId;
+    QString m_rawSessionToken;
+    Phase m_phase = Phase::Idle;
+};
+
+} // namespace powercommscada::app

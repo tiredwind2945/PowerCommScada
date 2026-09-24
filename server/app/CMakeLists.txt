@@ -6,6 +6,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/AuthenticationHttpMapping.h
     include/powercommscada/app/ForwardIngress.h
     include/powercommscada/app/ForwardPublicationDispatch.h
+    include/powercommscada/app/ForwardPublicationCoordinator.h
     include/powercommscada/app/ForwardPublicationResultRecorder.h
     include/powercommscada/app/PublicationComposition.h
     include/powercommscada/app/Application.h
@@ -20,6 +21,7 @@ add_library(powercommscada_app STATIC
     src/AuthenticationHttpMapping.cpp
     src/ForwardIngress.cpp
     src/ForwardPublicationDispatch.cpp
+    src/ForwardPublicationCoordinator.cpp
     src/ForwardPublicationResultRecorder.cpp
     src/PublicationComposition.cpp
     src/Application.cpp
