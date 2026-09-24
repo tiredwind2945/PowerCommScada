@@ -102,9 +102,11 @@ JSON 结构核对同一组示例，并覆盖版本、长度、工程顺序及实
 激活只引用同一会话、发布 ID、修订和摘要。`ConfigResult` 将目标修订与
 `actualRevision` 分开；`prepared` 不推进实际版本，`applied` 必须明确报告
 目标版本，超时/失联只能报告 `actualUnknown`。四份共用示例仅验证线格式，
-其中 `{}` 模型不是可运行工程。Forward 当前仅在内存中验证并支持单工程首次
-激活；SCADA 的请求编码与回执解码已有纯适配，但发布任务、认证传输、
-资源准备、持久快照、运行中替换和重启后版本证明尚未实现。
+其中 `{}` 模型不是可运行工程。Forward 当前支持单工程首次激活及显式本地
+已应用快照路径；进入 Running 且快照提交成功后才回报 `applied`，重启时重新
+校验并运行后才恢复内存实际版本。SCADA 的请求编码与回执解码已有纯适配，
+但发布任务、认证传输、资源准备、运行中替换、跨节点生效证明及回执入库
+尚未实现；本地快照摘要不构成机器认证或断电级持久性证明。
 
 `forward/v1/point-update-batch.schema.json` 已定义 `PointUpdateBatch` 的只读增量形状；
 `server/integration/forward` 已有严格解码器和 `tests/unit/test_forward_point_batch.cpp`。
