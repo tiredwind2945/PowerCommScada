@@ -141,7 +141,7 @@ CurrentSessionResult SessionService::evaluateRecord(
         success.user.userId, success.authorization.bindings,
         m_registeredWorkspaces, nowUtc);
     return {CurrentSessionOutcome::Success, CurrentSessionDiagnostic::None,
-            std::move(success)};
+            std::move(success), nowUtc};
 }
 
 LogoutResult SessionService::logout(LogoutRequest request)

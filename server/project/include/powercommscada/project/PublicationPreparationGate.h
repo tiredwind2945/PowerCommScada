@@ -12,8 +12,8 @@ struct AuthorizedPublicationSource
     identity::AuthorizationSnapshot authorization;
 };
 
-// Called after SessionService.currentSession on the identity worker and again
-// immediately before each send. It creates no durable authorization grant.
+// Preflight after SessionService.currentSession. It creates no durable grant;
+// dispatch must independently re-read authorization and source before send.
 class PublicationPreparationGate final
 {
 public:

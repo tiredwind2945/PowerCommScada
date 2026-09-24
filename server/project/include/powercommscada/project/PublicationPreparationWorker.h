@@ -1,0 +1,79 @@
+#pragma once
+
+#include "powercommscada/project/PublicationPreparationGate.h"
+
+#include <QFuture>
+
+#include <functional>
+#include <memory>
+
+namespace powercommscada::project {
+
+struct PublicationPreparationPolicy
+{
+    qsizetype maximumInFlightRequests = 32;
+    unsigned long initializationTimeoutMilliseconds = 30000;
+    unsigned long shutdownTimeoutMilliseconds = 30000;
+};
+
+struct PublicationPreparationWorkerMetrics
+{
+    qsizetype inFlight = 0;
+    qsizetype queued = 0;
+    quint64 processed = 0;
+    quint64 rejectedCapacity = 0;
+    quint64 rejectedShutdown = 0;
+};
+
+enum class PublicationPreparationSubmitStatus
+{
+    Accepted,
+    CapacityExceeded,
+    NotRunning,
+    ShuttingDown,
+};
+
+struct PublicationPreparationSubmission
+{
+    PublicationPreparationSubmitStatus status =
+        PublicationPreparationSubmitStatus::NotRunning;
+    QFuture<persistence::DbResult<AuthorizedPublicationSource>> result;
+
+    bool accepted() const
+    {
+        return status == PublicationPreparationSubmitStatus::Accepted
+            && result.isValid();
+    }
+};
+
+using PublicationTaskRepositoryFactory =
+    std::function<std::unique_ptr<IPublicationTaskRepository>(QString *error)>;
+
+// Owns the repository and its database connection on one bounded worker thread.
+// No network send occurs here; callers must recheck auth/source before dispatch.
+class BoundedPublicationPreparationWorker final
+{
+public:
+    explicit BoundedPublicationPreparationWorker(
+        PublicationTaskRepositoryFactory factory,
+        PublicationPreparationPolicy policy = {});
+    ~BoundedPublicationPreparationWorker();
+    BoundedPublicationPreparationWorker(const BoundedPublicationPreparationWorker &) = delete;
+    BoundedPublicationPreparationWorker &operator=(
+        const BoundedPublicationPreparationWorker &) = delete;
+
+    bool start(QString *error = nullptr);
+    PublicationPreparationSubmission submit(
+        QString publicationId, identity::CurrentSessionResult session,
+        integration::forward_::ForwardWelcome admittedSession,
+        QSet<QString> admittedCapabilities);
+    bool stop(QString *error = nullptr);
+    bool isRunning() const;
+    PublicationPreparationWorkerMetrics metrics() const;
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace powercommscada::project

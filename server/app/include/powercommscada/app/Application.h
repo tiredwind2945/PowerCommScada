@@ -15,6 +15,9 @@ class IHttpTransport;
 namespace powercommscada::identity {
 class BoundedAuthenticationWorker;
 }
+namespace powercommscada::project {
+class BoundedPublicationPreparationWorker;
+}
 namespace powercommscada::app {
 class ISecretProvider;
 class AuthenticationHttpApi;
@@ -57,6 +60,7 @@ private:
     std::unique_ptr<transport::IHttpTransport> m_transport;
     std::shared_ptr<const ISecretProvider> m_secrets;
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
+    std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     std::unique_ptr<ForwardIngress> m_forwardIngress;

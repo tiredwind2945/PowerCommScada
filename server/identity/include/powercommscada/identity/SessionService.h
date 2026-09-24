@@ -56,6 +56,8 @@ struct CurrentSessionResult
     CurrentSessionOutcome outcome = CurrentSessionOutcome::ServiceUnavailable;
     CurrentSessionDiagnostic diagnostic = CurrentSessionDiagnostic::None;
     std::optional<CurrentSessionSuccess> success;
+    // Set only by SessionService on successful server-side evaluation.
+    QDateTime evaluatedAtUtc;
 
     bool succeeded() const
     {

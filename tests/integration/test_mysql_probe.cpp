@@ -16,6 +16,7 @@
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/project/Project.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
+#include "powercommscada/project/PublicationPreparationWorker.h"
 #include "powercommscada/identity/IdentityAccount.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/identity/AuthorizationModels.h"
@@ -778,6 +779,75 @@ int main(int argc, char *argv[])
                         << "create" << (pending ? QStringLiteral("ok") : pending.error().diagnosticCode)
                         << "duplicate" << (duplicateTask ? QStringLiteral("ok") : duplicateTask.error().diagnosticCode)
                         << "load" << (loadedTask ? QStringLiteral("ok") : loadedTask.error().diagnosticCode);
+            return 1;
+        }
+        powercommscada::project::BoundedPublicationPreparationWorker publicationWorker(
+            [config](QString *factoryError)
+                -> std::unique_ptr<powercommscada::project::IPublicationTaskRepository> {
+                auto connected = MySqlPublicationTaskRepository::connect(
+                    config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+                if (!connected) {
+                    if (factoryError) *factoryError = connected.error().diagnosticCode;
+                    return nullptr;
+                }
+                return connected.takeValue();
+            });
+        QString publicationWorkerError;
+        if (!publicationWorker.start(&publicationWorkerError)) {
+            qCritical() << "MySQL 发布准备工作线程启动失败" << publicationWorkerError;
+            return 1;
+        }
+        powercommscada::identity::UserAccount publicationUser;
+        publicationUser.userId = QStringLiteral("user-it");
+        publicationUser.username = QStringLiteral("publication-operator");
+        publicationUser.normalizedUsername = publicationUser.username;
+        publicationUser.displayName = QStringLiteral("Publication Operator");
+        publicationUser.authzVersion = 1;
+        const QDateTime publicationNow = QDateTime::currentDateTimeUtc();
+        const auto publicationSession = SessionTokenService{}.issue(
+            publicationUser, publicationNow);
+        if (!publicationSession) {
+            qCritical() << "发布准备测试会话创建失败";
+            return 1;
+        }
+        powercommscada::identity::CurrentSessionSuccess publicationCurrent;
+        publicationCurrent.user = publicationUser;
+        publicationCurrent.session = publicationSession->record;
+        publicationCurrent.authorization.authzVersion = 1;
+        powercommscada::identity::RoleBinding publishBinding;
+        publishBinding.subjectId = publicationUser.userId;
+        publishBinding.roleId = QStringLiteral("publisher-it");
+        publishBinding.projectId = projectId;
+        publishBinding.scopeType = ScopeType::Project;
+        publishBinding.scopeId = projectId;
+        publishBinding.permissions = {QStringLiteral("project.publish"),
+                                      QStringLiteral("project.activate")};
+        publicationCurrent.authorization.bindings.append(publishBinding);
+        powercommscada::identity::CurrentSessionResult publicationIdentityResult{
+            powercommscada::identity::CurrentSessionOutcome::Success,
+            powercommscada::identity::CurrentSessionDiagnostic::None,
+            std::move(publicationCurrent), publicationNow};
+        powercommscada::integration::forward_::ForwardWelcome publicationWelcome;
+        publicationWelcome.nodeId = branchChannel.nodeId;
+        publicationWelcome.instanceId = QStringLiteral("instance-it");
+        publicationWelcome.sessionEpoch = 1;
+        publicationWelcome.maxBatchBytes = 4096;
+        publicationWelcome.expectedConfigRevisions.insert(projectId,
+            inheritedDraft.revisionId);
+        auto publicationPreparation = publicationWorker.submit(
+            taskId, std::move(publicationIdentityResult), publicationWelcome,
+            {QStringLiteral("configFirstApply")});
+        if (!publicationPreparation.accepted()) {
+            qCritical() << "MySQL 发布准备工作线程未接纳任务";
+            return 1;
+        }
+        publicationPreparation.result.waitForFinished();
+        const auto preparedSource = publicationPreparation.result.result();
+        if (!preparedSource
+            || preparedSource.value().publication.projectModelJson
+                != readOne.value()->modelJson
+            || !publicationWorker.stop(&publicationWorkerError)) {
+            qCritical() << "MySQL 发布准备工作线程未读取当前工件";
             return 1;
         }
         const auto changedAfterArtifact = revisions->updateDraftNote(

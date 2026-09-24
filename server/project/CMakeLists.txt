@@ -24,6 +24,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/PublicationTask.h
     include/powercommscada/project/IPublicationTaskRepository.h
     include/powercommscada/project/PublicationPreparationGate.h
+    include/powercommscada/project/PublicationPreparationWorker.h
     include/powercommscada/project/PublicationTaskPackageCodec.h
     include/powercommscada/project/ProjectRevisionPackageCodec.h
     include/powercommscada/project/ProjectPackageCodec.h
@@ -41,6 +42,7 @@ target_sources(powercommscada_project PRIVATE
     src/NodeRuntimeArtifactPackageCodec.cpp
     src/PublicationTask.cpp
     src/PublicationPreparationGate.cpp
+    src/PublicationPreparationWorker.cpp
     src/PublicationTaskPackageCodec.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp

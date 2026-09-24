@@ -62,6 +62,10 @@ powercommscada_add_unit_test(powercommscada_unit_publication_preparation_gate
     test_publication_preparation_gate.cpp)
 target_link_libraries(powercommscada_unit_publication_preparation_gate PRIVATE
     powercommscada_project powercommscada_identity)
+powercommscada_add_unit_test(powercommscada_unit_publication_preparation_worker
+    test_publication_preparation_worker.cpp)
+target_link_libraries(powercommscada_unit_publication_preparation_worker PRIVATE
+    powercommscada_project powercommscada_identity)
 powercommscada_add_unit_test(powercommscada_unit_module_registry test_module_registry.cpp)
 target_link_libraries(powercommscada_unit_module_registry PRIVATE
     powercommscada_persistence

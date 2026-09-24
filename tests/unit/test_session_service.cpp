@@ -193,6 +193,7 @@ void TestSessionService::returnsCurrentContextAndRenewsActivity()
     auto result = fixture.service.currentSession(
         {fixture.issued.rawToken, kNow, true});
     QVERIFY(result.succeeded());
+    QCOMPARE(result.evaluatedAtUtc, kNow);
     QCOMPARE(result.success->user.userId, QStringLiteral("user-001"));
     QCOMPARE(result.success->session.lastActivityAtUtc, kNow);
     QCOMPARE(result.success->session.rowVersion, quint64{2});

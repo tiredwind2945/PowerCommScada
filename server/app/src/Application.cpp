@@ -3,6 +3,7 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/app/PublicationComposition.h"
 #include "powercommscada/app/WebShellHttpApi.h"
 
 #include "powercommscada/transport/IHttpTransport.h"
@@ -91,6 +92,16 @@ bool Application::start(QString *error)
             m_modules.stopAll();
             return false;
         }
+        if (!m_publicationPreparation) {
+            m_publicationPreparation = createMySqlPublicationPreparationWorker(
+                m_config.identity, m_secrets, error);
+        }
+        if (!m_publicationPreparation || !m_publicationPreparation->start(error)) {
+            if (m_publicationPreparation) m_publicationPreparation->stop();
+            m_authentication->stop();
+            m_modules.stopAll();
+            return false;
+        }
     }
 
     if (!m_routesRegistered) {
@@ -102,6 +113,7 @@ bool Application::start(QString *error)
         if (!m_forwardIngress)
             m_forwardIngress = std::make_unique<ForwardIngress>();
         if (!m_forwardIngress->start(m_config.forwardIngress, error)) {
+            if (m_publicationPreparation) m_publicationPreparation->stop();
             if (m_authentication) m_authentication->stop();
             m_modules.stopAll();
             return false;
@@ -110,6 +122,7 @@ bool Application::start(QString *error)
 
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
         if (m_forwardIngress) m_forwardIngress->stop();
+        if (m_publicationPreparation) m_publicationPreparation->stop();
         if (m_authentication)
             m_authentication->stop();
         m_modules.stopAll();
@@ -133,6 +146,14 @@ void Application::stop()
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
     if (m_forwardIngress) m_forwardIngress->stop();
+    if (m_publicationPreparation) {
+        QString publicationError;
+        if (!m_publicationPreparation->stop(&publicationError)) {
+            qCWarning(lcApp).noquote()
+                << QStringLiteral("发布准备工作线程停止失败：%1")
+                       .arg(publicationError);
+        }
+    }
     if (m_authentication) {
         QString authenticationError;
         if (!m_authentication->stop(&authenticationError)) {

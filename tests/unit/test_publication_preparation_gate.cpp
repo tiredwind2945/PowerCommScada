@@ -89,7 +89,7 @@ identity::CurrentSessionResult session()
                            QStringLiteral("project.activate")};
     success.authorization.bindings.append(binding);
     return {identity::CurrentSessionOutcome::Success,
-            identity::CurrentSessionDiagnostic::None, std::move(success)};
+            identity::CurrentSessionDiagnostic::None, std::move(success), now};
 }
 
 integration::forward_::ForwardWelcome nodeSession()
@@ -153,6 +153,11 @@ void TestPublicationPreparationGate::rejectsChangedSessionAndPermissions()
     auto invalid = session();
     invalid.success->session.revokedAtUtc = now.addSecs(-1);
     QVERIFY(!gate.authorize(QStringLiteral("publication-1"), invalid,
+                            nodeSession(), capabilities, now));
+    QCOMPARE(tasks.reads, 0);
+    auto oldEvaluation = session();
+    oldEvaluation.evaluatedAtUtc = now.addSecs(-3);
+    QVERIFY(!gate.authorize(QStringLiteral("publication-1"), oldEvaluation,
                             nodeSession(), capabilities, now));
     QCOMPARE(tasks.reads, 0);
     auto wrongUser = session();

@@ -5,6 +5,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/AuthenticationHttpApi.h
     include/powercommscada/app/AuthenticationHttpMapping.h
     include/powercommscada/app/ForwardIngress.h
+    include/powercommscada/app/PublicationComposition.h
     include/powercommscada/app/Application.h
     include/powercommscada/app/HealthService.h
     include/powercommscada/app/ModuleRegistry.h
@@ -16,6 +17,7 @@ add_library(powercommscada_app STATIC
     src/AuthenticationHttpApi.cpp
     src/AuthenticationHttpMapping.cpp
     src/ForwardIngress.cpp
+    src/PublicationComposition.cpp
     src/Application.cpp
     src/HealthService.cpp
     src/ModuleRegistry.cpp

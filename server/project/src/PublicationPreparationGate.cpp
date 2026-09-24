@@ -29,7 +29,11 @@ PublicationPreparationGate::authorize(
 {
     using Result = persistence::DbResult<AuthorizedPublicationSource>;
     if (!currentSession.succeeded() || !nowUtc.isValid()
-        || nowUtc.timeSpec() != Qt::UTC)
+        || nowUtc.timeSpec() != Qt::UTC
+        || !currentSession.evaluatedAtUtc.isValid()
+        || currentSession.evaluatedAtUtc.timeSpec() != Qt::UTC
+        || currentSession.evaluatedAtUtc > nowUtc
+        || currentSession.evaluatedAtUtc.msecsTo(nowUtc) > 2000)
         return Result::failure(denied(QStringLiteral("PUBLICATION_SESSION_INVALID")));
     const auto &current = *currentSession.success;
     if (identity::SessionTokenService{}.evaluate(
