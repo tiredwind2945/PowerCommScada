@@ -115,3 +115,8 @@ powercommscada_add_unit_test(powercommscada_unit_forward_data_ack
     test_forward_data_ack.cpp)
 target_link_libraries(powercommscada_unit_forward_data_ack PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_event_sequence_gate
+    test_forward_event_sequence_gate.cpp)
+target_link_libraries(powercommscada_unit_forward_event_sequence_gate PRIVATE
+    powercommscada_integration_forward)
