@@ -114,6 +114,16 @@ powercommscada_add_unit_test(powercommscada_unit_forward_publication_workflow
     test_forward_publication_workflow.cpp)
 target_link_libraries(powercommscada_unit_forward_publication_workflow PRIVATE
     powercommscada_project)
+powercommscada_add_unit_test(powercommscada_unit_forward_runtime_model_validator
+    test_forward_runtime_model_validator.cpp)
+target_link_libraries(powercommscada_unit_forward_runtime_model_validator PRIVATE
+    powercommscada_integration_forward)
+if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    target_link_libraries(powercommscada_unit_forward_runtime_model_validator PRIVATE
+        PowerComm::App)
+    target_compile_definitions(powercommscada_unit_forward_runtime_model_validator PRIVATE
+        POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+endif()
 target_compile_definitions(powercommscada_unit_forward_config_publication PRIVATE
     FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 

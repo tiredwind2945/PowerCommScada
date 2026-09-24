@@ -7,6 +7,14 @@ using namespace powercommscada::integration::forward_;
 
 namespace {
 
+class StubModelValidator final : public IRuntimeModelValidator
+{
+public:
+    bool accept = true;
+    RuntimeModelValidation validate(QByteArrayView) const override
+    { return {accept, accept ? QString() : QStringLiteral("MODEL_REJECTED")}; }
+};
+
 TrustedForwardPublication source()
 {
     TrustedForwardPublication result;
@@ -67,11 +75,13 @@ private slots:
     void separatesNodeAppliedFromDurableCompletion();
     void treatsDisconnectAfterActivationAsUnknown();
     void rechecksSameBindingAuthorization();
+    void rejectsUnvalidatedModel();
 };
 
 void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
 {
-    ForwardPublicationWorkflow workflow;
+    StubModelValidator validator;
+    ForwardPublicationWorkflow workflow(validator);
     PrepareForwardConfig prepare;
     auto welcome = session();
     welcome.expectedConfigRevisions.insert(QStringLiteral("project-a"), {});
@@ -108,7 +118,8 @@ void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
 
 void TestForwardPublicationWorkflow::separatesNodeAppliedFromDurableCompletion()
 {
-    ForwardPublicationWorkflow workflow;
+    StubModelValidator validator;
+    ForwardPublicationWorkflow workflow(validator);
     PrepareForwardConfig prepare;
     QVERIFY(workflow.begin(source(), session(), authorization(), &prepare));
     QVERIFY(workflow.receive(result(prepare.context, ForwardConfigPhase::Prepared)));
@@ -122,7 +133,7 @@ void TestForwardPublicationWorkflow::separatesNodeAppliedFromDurableCompletion()
     QCOMPARE(workflow.state(), ForwardPublicationState::Completed);
     QVERIFY(!workflow.recordCommitOutcome(true));
 
-    ForwardPublicationWorkflow uncertain;
+    ForwardPublicationWorkflow uncertain(validator);
     QVERIFY(uncertain.begin(source(), session(), authorization(), &prepare));
     QVERIFY(uncertain.receive(result(prepare.context, ForwardConfigPhase::Prepared)));
     QVERIFY(uncertain.reauthorizeAndActivate(source(), session(), authorization(), &activate));
@@ -134,7 +145,8 @@ void TestForwardPublicationWorkflow::separatesNodeAppliedFromDurableCompletion()
 
 void TestForwardPublicationWorkflow::treatsDisconnectAfterActivationAsUnknown()
 {
-    ForwardPublicationWorkflow workflow;
+    StubModelValidator validator;
+    ForwardPublicationWorkflow workflow(validator);
     PrepareForwardConfig prepare;
     QVERIFY(workflow.begin(source(), session(), authorization(), &prepare));
     QVERIFY(workflow.receive(result(prepare.context, ForwardConfigPhase::Prepared)));
@@ -145,7 +157,7 @@ void TestForwardPublicationWorkflow::treatsDisconnectAfterActivationAsUnknown()
     QVERIFY(!workflow.receive(result(activate, ForwardConfigPhase::Applied,
                                      QStringLiteral("revision-4"))));
 
-    ForwardPublicationWorkflow mismatch;
+    ForwardPublicationWorkflow mismatch(validator);
     QVERIFY(mismatch.begin(source(), session(), authorization(), &prepare));
     QVERIFY(mismatch.receive(result(prepare.context, ForwardConfigPhase::Prepared)));
     QVERIFY(mismatch.reauthorizeAndActivate(source(), session(), authorization(), &activate));
@@ -153,7 +165,7 @@ void TestForwardPublicationWorkflow::treatsDisconnectAfterActivationAsUnknown()
                                     QStringLiteral("revision-other"))));
     QCOMPARE(mismatch.state(), ForwardPublicationState::ActualUnknown);
 
-    ForwardPublicationWorkflow activationFailed;
+    ForwardPublicationWorkflow activationFailed(validator);
     QVERIFY(activationFailed.begin(source(), session(), authorization(), &prepare));
     QVERIFY(activationFailed.receive(result(prepare.context, ForwardConfigPhase::Prepared)));
     QVERIFY(activationFailed.reauthorizeAndActivate(source(), session(), authorization(), &activate));
@@ -165,7 +177,8 @@ void TestForwardPublicationWorkflow::rechecksSameBindingAuthorization()
 {
     auto activation = source();
     activation.activationRequired = true;
-    ForwardPublicationWorkflow denied;
+    StubModelValidator validator;
+    ForwardPublicationWorkflow denied(validator);
     PrepareForwardConfig prepare;
     QVERIFY(!denied.begin(activation, session(), authorization(true, false),
                           &prepare));
@@ -186,6 +199,16 @@ void TestForwardPublicationWorkflow::rechecksSameBindingAuthorization()
     renewed.authzVersion = 4;
     QVERIFY(denied.reauthorizeAndActivate(activation, session(), renewed,
                                           &activate));
+}
+
+void TestForwardPublicationWorkflow::rejectsUnvalidatedModel()
+{
+    StubModelValidator validator;
+    validator.accept = false;
+    ForwardPublicationWorkflow workflow(validator);
+    PrepareForwardConfig prepare;
+    QVERIFY(!workflow.begin(source(), session(), authorization(), &prepare));
+    QCOMPARE(workflow.state(), ForwardPublicationState::Idle);
 }
 
 QTEST_APPLESS_MAIN(TestForwardPublicationWorkflow)

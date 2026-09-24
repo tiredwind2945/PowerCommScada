@@ -2,6 +2,7 @@
 
 #include "powercommscada/integration/forward/ConfigPublication.h"
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
+#include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "powercommscada/identity/AuthorizationModels.h"
 
 #include <QSet>
@@ -46,6 +47,9 @@ enum class ForwardPublicationState
 class ForwardPublicationWorkflow final
 {
 public:
+    explicit ForwardPublicationWorkflow(
+        const integration::forward_::IRuntimeModelValidator &validator)
+        : m_validator(validator) {}
     bool begin(const TrustedForwardPublication &source,
                const integration::forward_::ForwardWelcome &session,
                const identity::AuthorizationSnapshot &authorization,
@@ -66,6 +70,7 @@ public:
     QString actualRevision() const { return m_actualRevision; }
 
 private:
+    const integration::forward_::IRuntimeModelValidator &m_validator;
     TrustedForwardPublication m_source;
     integration::forward_::ForwardConfigContext m_context;
     ForwardPublicationState m_state = ForwardPublicationState::Idle;

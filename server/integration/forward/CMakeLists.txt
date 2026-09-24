@@ -11,6 +11,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/ForwardHello.h
     include/powercommscada/integration/forward/ForwardSessionGuard.h
     include/powercommscada/integration/forward/ConfigPublication.h
+    include/powercommscada/integration/forward/RuntimeModelValidator.h
     include/powercommscada/integration/forward/ForwardTlsSession.h
     include/powercommscada/integration/forward/PointResume.h
     include/powercommscada/integration/forward/EventBatch.h
@@ -28,6 +29,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/ForwardHello.cpp
     src/ForwardSessionGuard.cpp
     src/ConfigPublication.cpp
+    src/RuntimeModelValidator.cpp
     src/ForwardTlsSession.cpp
     src/PointResume.cpp
     src/EventBatch.cpp
@@ -38,3 +40,9 @@ target_sources(powercommscada_integration_forward PRIVATE
 
 target_link_libraries(powercommscada_integration_forward PUBLIC
     powercommscada_realtime powercommscada_transport_qttlsframe)
+
+if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    target_link_libraries(powercommscada_integration_forward PRIVATE PowerComm::App)
+    target_compile_definitions(powercommscada_integration_forward PRIVATE
+        POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+endif()

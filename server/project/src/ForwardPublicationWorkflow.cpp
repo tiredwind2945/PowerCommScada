@@ -61,6 +61,7 @@ bool ForwardPublicationWorkflow::begin(
         || authorization.authzVersion == 0
         || source.nodeId != session.nodeId
         || !authorized(source, authorization)
+        || !m_validator.validate(source.projectModelJson).valid
         || session.expectedConfigRevisions.value(source.projectId)
                != source.revisionId
         || !session.expectedConfigRevisions.contains(source.projectId))
