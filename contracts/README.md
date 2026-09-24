@@ -88,6 +88,11 @@ contracts/
 点值。实际网络会话、会话代次分配与回收、心跳、机器凭据生命周期和正式接管
 流程仍待实现。
 
+`forward/v1/examples/forward-hello.json` 与 `forward-welcome.json` 是两仓共用的
+正例：Forward 编码声明、解码响应；SCADA 解码声明、编码响应。两端测试按
+JSON 结构核对同一组示例，并覆盖版本、长度、工程顺序及实例不匹配。
+此互验只证明线格式兼容，不构成传输层认证、实际会话或配置下发成功。
+
 `forward/v1/point-update-batch.schema.json` 已定义 `PointUpdateBatch` 的只读增量形状；
 `server/integration/forward` 已有严格解码器和 `tests/unit/test_forward_point_batch.cpp`。
 批次最多 1024 条、载荷最多 1 MiB，序号在同一批次内严格递增。`streamId`

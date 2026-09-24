@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -85,12 +86,24 @@ class TestForwardSessionGuard : public QObject
     Q_OBJECT
 
 private slots:
+    void writesCrossRepositoryContractExample();
     void bindsGrantToTrustedScopeAndConfig();
     void rejectsUnknownOrStaleDataContext();
     void requiresDeclaredMessageCapability();
     void refusesInvalidAdmissionAndSessionEpoch();
     void encodesBoundedDeterministicWelcome();
 };
+
+void TestForwardSessionGuard::writesCrossRepositoryContractExample()
+{
+    QFile file(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-welcome.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    ForwardSessionGuard guard;
+    QVERIFY(open(&guard));
+    QByteArray encoded;
+    QVERIFY(ForwardWelcomeCodec::encode(*guard.welcome(), &encoded));
+    QCOMPARE(QJsonDocument::fromJson(encoded), QJsonDocument::fromJson(file.readAll()));
+}
 
 void TestForwardSessionGuard::bindsGrantToTrustedScopeAndConfig()
 {

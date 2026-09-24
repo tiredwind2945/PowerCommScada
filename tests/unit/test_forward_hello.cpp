@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/ForwardHello.h"
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -59,11 +60,24 @@ class TestForwardHello : public QObject
     Q_OBJECT
 
 private slots:
+    void readsCrossRepositoryContractExample();
     void decodesAndNegotiatesRegisteredScope();
     void rejectsMalformedHandshake();
     void requiresAuthenticatedRegisteredManagedNode();
     void requiresDeclaredCapabilities();
 };
+
+void TestForwardHello::readsCrossRepositoryContractExample()
+{
+    QFile file(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-hello.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    ForwardHello hello;
+    QVERIFY(ForwardHelloCodec::decode(file.readAll(), &hello));
+    QCOMPARE(hello.nodeId, QStringLiteral("node-1"));
+    QCOMPARE(hello.mode, ForwardMode::Managed);
+    QCOMPARE(hello.appliedConfigRevision, QStringLiteral("revision-3"));
+    QVERIFY(hello.capabilities.contains(QStringLiteral("pointUpdateBatch")));
+}
 
 void TestForwardHello::decodesAndNegotiatesRegisteredScope()
 {
