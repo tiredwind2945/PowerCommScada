@@ -16,6 +16,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/PackageParticipantRegistry.h
     include/powercommscada/project/Project.h
     include/powercommscada/project/ProjectRevision.h
+    include/powercommscada/project/ForwardPublicationWorkflow.h
     include/powercommscada/project/ProjectRevisionPackageCodec.h
     include/powercommscada/project/ProjectPackageCodec.h
     include/powercommscada/project/ReferenceRewriteMap.h
@@ -26,6 +27,7 @@ target_sources(powercommscada_project PRIVATE
     src/PackageManifest.cpp
     src/Project.cpp
     src/ProjectRevision.cpp
+    src/ForwardPublicationWorkflow.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp
@@ -36,4 +38,5 @@ target_sources(powercommscada_project PRIVATE
 )
 
 target_link_libraries(powercommscada_project
-    PUBLIC powercommscada_persistence powercommscada_identity)
+    PUBLIC powercommscada_persistence powercommscada_identity
+           powercommscada_integration_forward)

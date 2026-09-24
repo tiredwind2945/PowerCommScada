@@ -1,0 +1,162 @@
+#include "powercommscada/project/ForwardPublicationWorkflow.h"
+#include "powercommscada/identity/Authorization.h"
+
+#include <QCryptographicHash>
+
+namespace powercommscada::project {
+namespace {
+
+using namespace integration::forward_;
+
+bool sameSource(const TrustedForwardPublication &left,
+                const TrustedForwardPublication &right)
+{
+    return left.publicationId == right.publicationId
+        && left.projectId == right.projectId
+        && left.nodeId == right.nodeId
+        && left.revisionId == right.revisionId
+        && left.initiatedBy == right.initiatedBy
+        && left.expectedActualRevision == right.expectedActualRevision
+        && left.projectModelJson == right.projectModelJson
+        && left.requiredCapabilities == right.requiredCapabilities
+        && left.activationRequired == right.activationRequired
+        && left.projectRowVersion == right.projectRowVersion
+        && left.revisionRowVersion == right.revisionRowVersion;
+}
+
+bool authorized(const TrustedForwardPublication &source,
+                const identity::AuthorizationSnapshot &snapshot)
+{
+    identity::ResourceContext resource;
+    resource.projectId = source.projectId;
+    const identity::AuthorizationEvaluator evaluator;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    return evaluator.allows(source.initiatedBy, snapshot.bindings,
+                            QStringLiteral("project.publish"), resource, now)
+        && (!source.activationRequired
+            || evaluator.allows(source.initiatedBy, snapshot.bindings,
+                                QStringLiteral("project.activate"), resource, now));
+}
+
+bool sameContext(const ForwardConfigContext &left,
+                 const ForwardConfigContext &right)
+{
+    return left.projectId == right.projectId && left.nodeId == right.nodeId
+        && left.instanceId == right.instanceId
+        && left.sessionEpoch == right.sessionEpoch
+        && left.publicationId == right.publicationId
+        && left.configRevision == right.configRevision
+        && left.modelSha256 == right.modelSha256;
+}
+
+} // namespace
+
+bool ForwardPublicationWorkflow::begin(
+    const TrustedForwardPublication &source, const ForwardWelcome &session,
+    const identity::AuthorizationSnapshot &authorization,
+    PrepareForwardConfig *prepare)
+{
+    if (m_state != ForwardPublicationState::Idle || !prepare
+        || source.projectRowVersion == 0 || source.revisionRowVersion == 0
+        || authorization.authzVersion == 0
+        || source.nodeId != session.nodeId
+        || !authorized(source, authorization)
+        || session.expectedConfigRevisions.value(source.projectId)
+               != source.revisionId
+        || !session.expectedConfigRevisions.contains(source.projectId))
+        return false;
+    PrepareForwardConfig candidate;
+    candidate.context = {
+        source.projectId, source.nodeId, session.instanceId,
+        session.sessionEpoch, source.publicationId, source.revisionId,
+        QCryptographicHash::hash(source.projectModelJson,
+                                 QCryptographicHash::Sha256).toHex()};
+    candidate.expectedActualRevision = source.expectedActualRevision;
+    candidate.initiatedBy = source.initiatedBy;
+    candidate.projectModelJson = source.projectModelJson;
+    candidate.requiredCapabilities = source.requiredCapabilities;
+    QByteArray encoded;
+    if (!ForwardConfigCodec::encodePrepare(candidate, &encoded)) return false;
+    m_source = source;
+    m_context = candidate.context;
+    m_authzVersion = authorization.authzVersion;
+    m_state = ForwardPublicationState::Preparing;
+    *prepare = std::move(candidate);
+    return true;
+}
+
+bool ForwardPublicationWorkflow::receive(const ForwardConfigResult &result)
+{
+    if ((m_state != ForwardPublicationState::Preparing
+         && m_state != ForwardPublicationState::Activating)
+        || !sameContext(result.context, m_context)) return false;
+    if (result.phase == ForwardConfigPhase::ActualUnknown) {
+        m_state = ForwardPublicationState::ActualUnknown;
+        return true;
+    }
+    if (m_state == ForwardPublicationState::Preparing) {
+        if (result.phase == ForwardConfigPhase::Prepared
+            && result.actualRevision == m_source.expectedActualRevision)
+            m_state = ForwardPublicationState::AwaitingReauthorization;
+        else if (result.phase == ForwardConfigPhase::Rejected)
+            m_state = ForwardPublicationState::Rejected;
+        else
+            m_state = ForwardPublicationState::Failed;
+        return true;
+    }
+    if (result.phase == ForwardConfigPhase::Applied
+        && result.actualRevision == m_context.configRevision) {
+        m_actualRevision = result.actualRevision;
+        m_state = ForwardPublicationState::NodeAppliedPendingCommit;
+    } else
+        m_state = ForwardPublicationState::ActualUnknown;
+    return true;
+}
+
+bool ForwardPublicationWorkflow::reauthorizeAndActivate(
+    const TrustedForwardPublication &freshSource,
+    const ForwardWelcome &currentSession,
+    const identity::AuthorizationSnapshot &freshAuthorization,
+    ForwardConfigContext *activate)
+{
+    if (m_state != ForwardPublicationState::AwaitingReauthorization
+        || !activate || !sameSource(m_source, freshSource)
+        || freshAuthorization.authzVersion < m_authzVersion
+        || !authorized(freshSource, freshAuthorization)
+        || currentSession.nodeId != m_context.nodeId
+        || currentSession.instanceId != m_context.instanceId
+        || currentSession.sessionEpoch != m_context.sessionEpoch
+        || currentSession.expectedConfigRevisions.value(m_context.projectId)
+               != m_context.configRevision)
+        return false;
+    QByteArray encoded;
+    if (!ForwardConfigCodec::encodeActivate(m_context, &encoded)) return false;
+    *activate = m_context;
+    m_state = ForwardPublicationState::Activating;
+    return true;
+}
+
+bool ForwardPublicationWorkflow::recordCommitOutcome(bool committed)
+{
+    if (m_state != ForwardPublicationState::NodeAppliedPendingCommit) return false;
+    m_state = committed ? ForwardPublicationState::Completed
+                        : ForwardPublicationState::ActualUnknown;
+    return true;
+}
+
+void ForwardPublicationWorkflow::sessionClosed()
+{
+    if (m_state == ForwardPublicationState::Activating
+        || m_state == ForwardPublicationState::NodeAppliedPendingCommit)
+        m_state = ForwardPublicationState::ActualUnknown;
+    else if (m_state == ForwardPublicationState::Preparing
+             || m_state == ForwardPublicationState::AwaitingReauthorization)
+        m_state = ForwardPublicationState::Failed;
+}
+
+void ForwardPublicationWorkflow::timedOut()
+{
+    sessionClosed();
+}
+
+} // namespace powercommscada::project

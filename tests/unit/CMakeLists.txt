@@ -109,6 +109,11 @@ powercommscada_add_unit_test(powercommscada_unit_forward_config_publication
     test_forward_config_publication.cpp)
 target_link_libraries(powercommscada_unit_forward_config_publication PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_publication_workflow
+    test_forward_publication_workflow.cpp)
+target_link_libraries(powercommscada_unit_forward_publication_workflow PRIVATE
+    powercommscada_project)
 target_compile_definitions(powercommscada_unit_forward_config_publication PRIVATE
     FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 
