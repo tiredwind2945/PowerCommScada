@@ -112,6 +112,13 @@ target_link_libraries(powercommscada_unit_forward_config_publication PRIVATE
 target_compile_definitions(powercommscada_unit_forward_config_publication PRIVATE
     FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 
+powercommscada_add_unit_test(powercommscada_unit_forward_tls_session
+    test_forward_tls_session.cpp)
+target_link_libraries(powercommscada_unit_forward_tls_session PRIVATE
+    powercommscada_integration_forward powercommscada_transport_qttlsframe)
+target_compile_definitions(powercommscada_unit_forward_tls_session PRIVATE
+    FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
+
 powercommscada_add_unit_test(powercommscada_unit_forward_resume
     test_forward_resume.cpp)
 target_link_libraries(powercommscada_unit_forward_resume PRIVATE

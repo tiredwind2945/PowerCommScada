@@ -93,6 +93,14 @@ contracts/
 JSON 结构核对同一组示例，并覆盖版本、长度、工程顺序及实例不匹配。
 此互验只证明线格式兼容，不构成传输层认证、实际会话或配置下发成功。
 
+`forward/v1/tls-framing.md` 定义长度前缀和双向 TLS 1.3 的会话草案。SCADA 侧
+已有可独立测试的 Qt TLS 入站适配：客户端叶证书 SHA-256 指纹只映射可信
+节点登记，Hello 自报身份仍须与登记一致；首帧限制 16 KiB，准入成功后
+仅接受 4 KiB 的 `ConfigResult`，配置请求在当前会话内受工程、修订和发布 ID
+约束。回环测试覆盖证书缺失、未登记证书、身份冒用、超限帧及准备/激活回执。
+该适配尚未装配到服务进程，Forward 主动连接、登记仓储、进程重启代次
+持久化和发布任务仍未实现，因此不能视为真实纳管链路已交付。
+
 `forward/v1/prepare-config.schema.json`、`activate-config.schema.json`、
 `config-result.schema.json` 是配置准备、激活与节点实际版本回执的 v1 **草案**。
 准备消息以内联 Base64 承载最多 8 MiB 的 Framework/app schemaVersion 6

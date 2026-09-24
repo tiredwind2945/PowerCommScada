@@ -20,3 +20,10 @@ add_library(powercommscada_transport_qthttp STATIC
 target_link_libraries(powercommscada_transport_qthttp
     PUBLIC powercommscada_transport Qt6::HttpServer Qt6::Network
 )
+
+add_library(powercommscada_transport_qttlsframe STATIC
+    include/powercommscada/transport/QtTlsFrameServer.h
+    src/QtTlsFrameServer.cpp
+)
+target_include_directories(powercommscada_transport_qttlsframe PUBLIC include)
+target_link_libraries(powercommscada_transport_qttlsframe PUBLIC Qt6::Core Qt6::Network)
