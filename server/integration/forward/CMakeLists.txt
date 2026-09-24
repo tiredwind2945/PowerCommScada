@@ -4,7 +4,9 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/PointUpdateBatch.h
     include/powercommscada/integration/forward/PointBatchSequenceGate.h
     include/powercommscada/integration/forward/PointSnapshotCursor.h
+    include/powercommscada/integration/forward/ForwardHello.h
     src/PointUpdateBatch.cpp
     src/PointBatchSequenceGate.cpp
     src/PointSnapshotCursor.cpp
+    src/ForwardHello.cpp
 )

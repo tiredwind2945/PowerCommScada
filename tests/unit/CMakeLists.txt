@@ -90,3 +90,8 @@ powercommscada_add_unit_test(powercommscada_unit_forward_snapshot_cursor
     test_forward_snapshot_cursor.cpp)
 target_link_libraries(powercommscada_unit_forward_snapshot_cursor PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_hello
+    test_forward_hello.cpp)
+target_link_libraries(powercommscada_unit_forward_hello PRIVATE
+    powercommscada_integration_forward)

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/forward-hello.schema.json",
+  "title": "Forward → SCADA ForwardHello v1",
+  "description": "首条纳管握手的能力声明。machineIdentityId 是待核对的声明，不是认证凭据；接收方必须以传输层认证身份及已登记节点记录决定准入和工程范围。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "nodeId", "instanceId", "machineIdentityId", "mode", "appliedConfigRevision", "capabilities", "maxBatchBytes", "supportedValueKinds", "sourceProtocols"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "ForwardHello"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "machineIdentityId": {"$ref": "#/$defs/id"},
+    "mode": {"enum": ["independent", "managed"]},
+    "appliedConfigRevision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+    "capabilities": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "maxBatchBytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+    "supportedValueKinds": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "sourceProtocols": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}
