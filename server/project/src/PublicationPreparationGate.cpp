@@ -1,0 +1,89 @@
+#include "powercommscada/project/PublicationPreparationGate.h"
+
+#include "powercommscada/identity/Authorization.h"
+
+#include <utility>
+
+namespace powercommscada::project {
+namespace {
+persistence::DbError denied(QString diagnostic)
+{
+    return {persistence::DbErrorCode::PermissionDenied,
+            QStringLiteral("发布任务未通过当前会话授权"), std::move(diagnostic), false};
+}
+
+persistence::DbError conflict(QString diagnostic)
+{
+    return {persistence::DbErrorCode::Conflict,
+            QStringLiteral("发布任务与当前节点会话不一致"), std::move(diagnostic), false};
+}
+} // namespace
+
+persistence::DbResult<AuthorizedPublicationSource>
+PublicationPreparationGate::authorize(
+    QStringView publicationId,
+    const identity::CurrentSessionResult &currentSession,
+    const integration::forward_::ForwardWelcome &admittedSession,
+    const QSet<QString> &admittedCapabilities,
+    const QDateTime &nowUtc)
+{
+    using Result = persistence::DbResult<AuthorizedPublicationSource>;
+    if (!currentSession.succeeded() || !nowUtc.isValid()
+        || nowUtc.timeSpec() != Qt::UTC)
+        return Result::failure(denied(QStringLiteral("PUBLICATION_SESSION_INVALID")));
+    const auto &current = *currentSession.success;
+    if (identity::SessionTokenService{}.evaluate(
+            current.session, current.user, nowUtc) != identity::SessionState::Active
+        || current.authorization.authzVersion == 0
+        || current.authorization.authzVersion != current.user.authzVersion)
+        return Result::failure(denied(QStringLiteral("PUBLICATION_SESSION_STALE")));
+    const auto loaded = m_tasks.loadCurrentSource(publicationId);
+    if (!loaded) return Result::failure(loaded.error());
+    const auto &source = loaded.value();
+    const auto &task = source.task;
+    const auto &artifact = source.artifact;
+    if (!validatePublicationTask(task) || !validateNodeRuntimeArtifact(artifact)
+        || task.status != PublicationTaskStatus::PendingAuthorization
+        || task.projectId != artifact.projectId
+        || task.revisionId != artifact.revisionId
+        || task.nodeId != artifact.nodeId
+        || task.sourceRowVersion != source.revisionRowVersion
+        || task.sourceRowVersion != artifact.sourceRowVersion
+        || task.artifactRowVersion != artifact.rowVersion
+        || task.modelSha256 != artifact.modelSha256
+        || source.projectRowVersion == 0)
+        return Result::failure(conflict(QStringLiteral("PUBLICATION_SOURCE_STALE")));
+    if (current.user.userId != task.initiatedBy)
+        return Result::failure(denied(QStringLiteral("PUBLICATION_INITIATOR_MISMATCH")));
+    identity::ResourceContext resource;
+    resource.projectId = task.projectId;
+    const identity::AuthorizationEvaluator evaluator;
+    if (!evaluator.allows(task.initiatedBy, current.authorization.bindings,
+                          QStringLiteral("project.publish"), resource, nowUtc)
+        || (task.activationRequired
+            && !evaluator.allows(task.initiatedBy, current.authorization.bindings,
+                                 QStringLiteral("project.activate"), resource, nowUtc)))
+        return Result::failure(denied(QStringLiteral("PUBLICATION_PERMISSION_DENIED")));
+    if (admittedSession.nodeId != task.nodeId
+        || admittedSession.instanceId.isEmpty()
+        || admittedSession.sessionEpoch == 0
+        || admittedSession.expectedConfigRevisions.value(task.projectId)
+               != task.revisionId
+        || !admittedCapabilities.contains(QStringLiteral("configFirstApply")))
+        return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_SESSION_MISMATCH")));
+    TrustedForwardPublication publication;
+    publication.publicationId = task.publicationId;
+    publication.projectId = task.projectId;
+    publication.nodeId = task.nodeId;
+    publication.revisionId = task.revisionId;
+    publication.initiatedBy = task.initiatedBy;
+    publication.expectedActualRevision = task.expectedActualRevision;
+    publication.projectModelJson = source.artifact.modelJson;
+    publication.requiredCapabilities.insert(QStringLiteral("configFirstApply"));
+    publication.activationRequired = task.activationRequired;
+    publication.projectRowVersion = source.projectRowVersion;
+    publication.revisionRowVersion = source.revisionRowVersion;
+    return Result::success({std::move(publication), current.authorization});
+}
+
+} // namespace powercommscada::project

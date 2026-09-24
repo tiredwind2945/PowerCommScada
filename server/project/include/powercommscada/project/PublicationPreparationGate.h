@@ -1,0 +1,34 @@
+#pragma once
+
+#include "powercommscada/identity/SessionService.h"
+#include "powercommscada/project/ForwardPublicationWorkflow.h"
+#include "powercommscada/project/IPublicationTaskRepository.h"
+
+namespace powercommscada::project {
+
+struct AuthorizedPublicationSource
+{
+    TrustedForwardPublication publication;
+    identity::AuthorizationSnapshot authorization;
+};
+
+// Called after SessionService.currentSession on the identity worker and again
+// immediately before each send. It creates no durable authorization grant.
+class PublicationPreparationGate final
+{
+public:
+    explicit PublicationPreparationGate(IPublicationTaskRepository &tasks)
+        : m_tasks(tasks) {}
+
+    persistence::DbResult<AuthorizedPublicationSource> authorize(
+        QStringView publicationId,
+        const identity::CurrentSessionResult &currentSession,
+        const integration::forward_::ForwardWelcome &admittedSession,
+        const QSet<QString> &admittedCapabilities,
+        const QDateTime &nowUtc);
+
+private:
+    IPublicationTaskRepository &m_tasks;
+};
+
+} // namespace powercommscada::project

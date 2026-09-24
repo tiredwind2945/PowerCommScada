@@ -8,6 +8,14 @@
 
 namespace powercommscada::project {
 
+struct CurrentPublicationSource
+{
+    PublicationTask task;
+    NodeRuntimeArtifact artifact;
+    quint64 projectRowVersion = 0;
+    quint64 revisionRowVersion = 0;
+};
+
 class IPublicationTaskRepository
 {
 public:
@@ -19,6 +27,10 @@ public:
         QStringView initiatedBy, QStringView expectedActualRevision,
         bool activationRequired) = 0;
     virtual persistence::DbResult<std::optional<PublicationTask>> find(
+        QStringView publicationId) = 0;
+    // One consistent database read. Conflict means the task or its source has
+    // changed; this result must be reloaded immediately before each dispatch.
+    virtual persistence::DbResult<CurrentPublicationSource> loadCurrentSource(
         QStringView publicationId) = 0;
     virtual persistence::DbResult<PublicationTask> expire(
         QStringView publicationId, quint64 expectedTaskRowVersion) = 0;

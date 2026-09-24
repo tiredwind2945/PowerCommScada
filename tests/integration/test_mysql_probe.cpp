@@ -749,17 +749,31 @@ int main(int argc, char *argv[])
         const QString taskId = QStringLiteral("publication-it-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto pending = tasks->createPending(
-            taskId, *readOne.value(), QStringLiteral("user-it"), {}, false);
+            taskId, *readOne.value(), QStringLiteral("user-it"), {}, true);
         const auto duplicateTask = tasks->createPending(
-            taskId, *readOne.value(), QStringLiteral("user-it"), {}, false);
+            taskId, *readOne.value(), QStringLiteral("user-it"), {}, true);
         const auto loadedTask = tasks->find(taskId);
+        const auto currentSource = tasks->loadCurrentSource(taskId);
+        const QString noActivationId = QStringLiteral("publication-no-activation-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto noActivation = tasks->createPending(
+            noActivationId, *readOne.value(), QStringLiteral("user-it"), {}, false);
+        const auto noActivationSource = tasks->loadCurrentSource(noActivationId);
         if (!pending || pending.value().status !=
                             powercommscada::project::PublicationTaskStatus::PendingAuthorization
             || pending.value().rowVersion != 1
             || duplicateTask || duplicateTask.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict
             || !loadedTask || !loadedTask.value()
-            || !(*loadedTask.value() == pending.value())) {
+            || !(*loadedTask.value() == pending.value())
+            || !currentSource
+            || currentSource.value().artifact.modelJson
+                != readOne.value()->modelJson
+            || currentSource.value().revisionRowVersion
+                != beforeSecondNode + 2
+            || !noActivation || noActivationSource
+            || noActivationSource.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 待授权发布任务保存或读取失败"
                         << "create" << (pending ? QStringLiteral("ok") : pending.error().diagnosticCode)
                         << "duplicate" << (duplicateTask ? QStringLiteral("ok") : duplicateTask.error().diagnosticCode)
@@ -782,9 +796,12 @@ int main(int argc, char *argv[])
             QStringLiteral("publication-stale-%1")
                 .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)),
             *readOne.value(), QStringLiteral("user-it"), {}, false);
+        const auto staleSource = tasks->loadCurrentSource(taskId);
         const auto expired = tasks->expire(taskId, 1);
         const auto staleExpire = tasks->expire(taskId, 1);
         if (staleTask || staleTask.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || staleSource || staleSource.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict
             || !expired || expired.value().status
                 != powercommscada::project::PublicationTaskStatus::Expired

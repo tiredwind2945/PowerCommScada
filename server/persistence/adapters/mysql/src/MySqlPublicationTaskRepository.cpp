@@ -249,6 +249,97 @@ MySqlPublicationTaskRepository::find(QStringView publicationId)
     return Result::success(std::move(task));
 }
 
+DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadCurrentSource(QStringView publicationId)
+{
+    using Result = DbResult<project::CurrentPublicationSource>;
+    const auto thread = m_impl->owner.verifyAccess(
+        QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(publicationId))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务 ID 无效"),
+            QStringLiteral("PUBLICATION_SOURCE_QUERY_INVALID")));
+    // A single InnoDB consistent statement binds the task, draft and artifact.
+    // The caller must repeat this read immediately before every node send.
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT t.publication_id, t.project_id, t.revision_id, t.node_id, "
+        "t.initiated_by, t.expected_actual_revision, t.source_row_version, "
+        "t.artifact_row_version, t.model_sha256, t.activation_required, "
+        "t.task_status, t.row_version, t.created_at, t.updated_at, "
+        "p.project_status, p.row_version, r.project_id, r.revision_status, "
+        "r.row_version, a.source_row_version, a.model_json, a.model_sha256, "
+        "a.row_version, a.created_at, a.updated_at "
+        "FROM project_publication_tasks t "
+        "JOIN projects p ON p.project_id=t.project_id "
+        "JOIN project_revisions r ON r.revision_id=t.revision_id "
+        "JOIN project_node_runtime_artifacts a "
+        "ON a.revision_id=t.revision_id AND a.node_id=t.node_id "
+        "WHERE t.publication_id=?"));
+    query.addBindValue(publicationId.toString());
+    if (!query.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取发布任务来源"),
+            query.lastError(), QStringLiteral("PUBLICATION_SOURCE_READ_FAILED")));
+    if (!query.next())
+        return Result::failure(error(DbErrorCode::NotFound,
+            QStringLiteral("发布任务或来源不存在"),
+            QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    project::CurrentPublicationSource source;
+    auto &task = source.task;
+    task.publicationId = query.value(0).toString();
+    task.projectId = query.value(1).toString();
+    task.revisionId = query.value(2).toString();
+    task.nodeId = query.value(3).toString();
+    task.initiatedBy = query.value(4).toString();
+    task.expectedActualRevision = query.value(5).toString();
+    task.sourceRowVersion = query.value(6).toULongLong();
+    task.artifactRowVersion = query.value(7).toULongLong();
+    task.modelSha256 = query.value(8).toString().toLatin1();
+    task.activationRequired = query.value(9).toBool();
+    if (!project::parsePublicationTaskStatus(query.value(10).toString(),
+                                             &task.status))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务状态无效"),
+            QStringLiteral("PUBLICATION_SOURCE_STATUS_INVALID")));
+    task.rowVersion = query.value(11).toULongLong();
+    task.createdAtUtc = utcDateTime(query.value(12));
+    task.updatedAtUtc = utcDateTime(query.value(13));
+    source.projectRowVersion = query.value(15).toULongLong();
+    source.revisionRowVersion = query.value(18).toULongLong();
+    auto &artifact = source.artifact;
+    artifact.projectId = task.projectId;
+    artifact.revisionId = task.revisionId;
+    artifact.nodeId = task.nodeId;
+    artifact.sourceRowVersion = query.value(19).toULongLong();
+    artifact.modelJson = query.value(20).toByteArray();
+    artifact.modelSha256 = query.value(21).toString().toLatin1();
+    artifact.rowVersion = query.value(22).toULongLong();
+    artifact.createdAtUtc = utcDateTime(query.value(23));
+    artifact.updatedAtUtc = utcDateTime(query.value(24));
+    if (!project::validatePublicationTask(task)
+        || !project::validateNodeRuntimeArtifact(artifact)
+        || source.projectRowVersion == 0 || source.revisionRowVersion == 0)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务或节点工件记录无效"),
+            QStringLiteral("PUBLICATION_SOURCE_RECORD_INVALID")));
+    if (task.status != project::PublicationTaskStatus::PendingAuthorization
+        || (query.value(14).toString() != QStringLiteral("active")
+            && query.value(14).toString() != QStringLiteral("pending_activation"))
+        || (!task.activationRequired
+            && query.value(14).toString() != QStringLiteral("active"))
+        || query.value(16).toString() != task.projectId
+        || query.value(17).toString() != QStringLiteral("draft")
+        || task.sourceRowVersion != source.revisionRowVersion
+        || task.sourceRowVersion != artifact.sourceRowVersion
+        || task.artifactRowVersion != artifact.rowVersion
+        || task.modelSha256 != artifact.modelSha256)
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("发布任务来源、工程状态或版本已变化"),
+            QStringLiteral("PUBLICATION_SOURCE_CONFLICT")));
+    return Result::success(std::move(source));
+}
+
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::expire(
     QStringView publicationId, quint64 expectedTaskRowVersion)
 {

@@ -22,6 +22,8 @@ public:
         bool activationRequired) override;
     DbResult<std::optional<project::PublicationTask>> find(
         QStringView publicationId) override;
+    DbResult<project::CurrentPublicationSource> loadCurrentSource(
+        QStringView publicationId) override;
     DbResult<project::PublicationTask> expire(
         QStringView publicationId, quint64 expectedTaskRowVersion) override;
 
