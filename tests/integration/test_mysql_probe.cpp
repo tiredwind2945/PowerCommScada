@@ -217,8 +217,8 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 8) {
-            qCritical() << "MySQL schema 未到达运行工件逻辑版本 8";
+        if (migration.value().versionAfter != 9) {
+            qCritical() << "MySQL schema 未到达通道协议参数逻辑版本 9";
             return 1;
         }
 
@@ -431,9 +431,14 @@ int main(int argc, char *argv[])
         channel.nodeId = QStringLiteral("node-simulated");
         channel.role = powercommscada::project::ChannelRole::Acquisition;
         channel.protocolId = QStringLiteral("iec104");
+        powercommscada::project::Iec104ClientSettings iec104;
+        iec104.remoteAddress = QStringLiteral("192.0.2.10");
+        iec104.stationTimeZone = QStringLiteral("UTC");
+        channel.iec104Client = iec104;
         const auto createdChannel = channels->createInDraft(channel, 4);
         const auto staleChannelCreate = channels->createInDraft(channel, 4);
         if (!createdChannel || createdChannel.value().rowVersion != 1
+            || createdChannel.value().iec104Client != channel.iec104Client
             || staleChannelCreate || staleChannelCreate.error().code
                     != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 草稿通道创建/修订版本冲突失败"
@@ -442,10 +447,13 @@ int main(int argc, char *argv[])
             return 1;
         }
         channel.role = powercommscada::project::ChannelRole::Bidirectional;
+        channel.iec104Client->remoteAddress = QStringLiteral("192.0.2.11");
         const auto updatedChannel = channels->updateInDraft(channel, 5, 1);
         const auto staleChannelUpdate = channels->updateInDraft(channel, 5, 1);
         if (!updatedChannel || updatedChannel.value().rowVersion != 2
-            || updatedChannel.value().role != channel.role || staleChannelUpdate
+            || updatedChannel.value().role != channel.role
+            || updatedChannel.value().iec104Client != channel.iec104Client
+            || staleChannelUpdate
             || staleChannelUpdate.error().code
                    != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 草稿通道修改/并发冲突失败";
@@ -458,6 +466,16 @@ int main(int argc, char *argv[])
         if (rejectedChannel || rejectedChannel.error().code
                                    != powercommscada::persistence::DbErrorCode::InvalidData) {
             qCritical() << "MySQL 通道允许跨工程修订引用";
+            return 1;
+        }
+        auto invalidConfigChannel = channel;
+        invalidConfigChannel.iec104Client->remoteAddress =
+            QStringLiteral("not-an-ip");
+        const auto invalidConfig = channels->updateInDraft(
+            invalidConfigChannel, 6, 2);
+        if (invalidConfig || invalidConfig.error().code
+                                 != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 通道允许无效 IEC 104 Client 参数";
             return 1;
         }
         powercommscada::project::ProjectRevision inheritedDraft;
@@ -476,6 +494,7 @@ int main(int argc, char *argv[])
             || inheritedPoint.value()->rowVersion != 1
             || !inheritedChannel || !inheritedChannel.value()
             || inheritedChannel.value()->role != channel.role
+            || inheritedChannel.value()->iec104Client != channel.iec104Client
             || inheritedChannel.value()->rowVersion != 1) {
             qCritical() << "新草稿未继承基线通道/逻辑点快照";
             return 1;

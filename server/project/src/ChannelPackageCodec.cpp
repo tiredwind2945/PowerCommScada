@@ -21,21 +21,35 @@ PackageParticipantDescriptor ChannelPackageCodec::descriptor()
              PackageCoverage::SanitizedTemplate}};
 }
 
-QByteArray ChannelPackageCodec::encode(const Channel &channel)
+QByteArray ChannelPackageCodec::encode(const Channel &channel,
+                                       PackageCoverage coverage)
 {
+    Channel record = channel;
+    if (coverage == PackageCoverage::SanitizedTemplate) {
+        record.nodeId = QStringLiteral("unassigned");
+        record.enabled = false;
+        record.iec104Client.reset();
+        record.rowVersion = 1;
+    }
+    if (!validateChannel(record)) return {};
     return QJsonDocument(QJsonObject{
         {QStringLiteral("recordType"), QStringLiteral("channel")},
         {QStringLiteral("schemaVersion"), static_cast<int>(SchemaVersion)},
-        {QStringLiteral("projectId"), channel.projectId},
-        {QStringLiteral("revisionId"), channel.revisionId},
-        {QStringLiteral("channelId"), channel.channelId},
-        {QStringLiteral("nodeId"), channel.nodeId},
-        {QStringLiteral("role"), channelRoleName(channel.role)},
-        {QStringLiteral("protocolId"), channel.protocolId},
-        {QStringLiteral("enabled"), channel.enabled},
-        {QStringLiteral("rowVersion"), QString::number(channel.rowVersion)},
-        {QStringLiteral("createdAt"), channel.createdAtUtc.toUTC().toString(Qt::ISODateWithMs)},
-        {QStringLiteral("updatedAt"), channel.updatedAtUtc.toUTC().toString(Qt::ISODateWithMs)},
+        {QStringLiteral("projectId"), record.projectId},
+        {QStringLiteral("revisionId"), record.revisionId},
+        {QStringLiteral("channelId"), record.channelId},
+        {QStringLiteral("nodeId"), record.nodeId},
+        {QStringLiteral("role"), channelRoleName(record.role)},
+        {QStringLiteral("protocolId"), record.protocolId},
+        {QStringLiteral("protocolConfig"),
+         record.iec104Client
+             ? QJsonValue(QJsonDocument::fromJson(
+                   encodeIec104ClientSettings(*record.iec104Client)).object())
+             : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("enabled"), record.enabled},
+        {QStringLiteral("rowVersion"), QString::number(record.rowVersion)},
+        {QStringLiteral("createdAt"), record.createdAtUtc.toUTC().toString(Qt::ISODateWithMs)},
+        {QStringLiteral("updatedAt"), record.updatedAtUtc.toUTC().toString(Qt::ISODateWithMs)},
     }).toJson(QJsonDocument::Compact);
 }
 
@@ -56,11 +70,16 @@ bool ChannelPackageCodec::decode(QByteArrayView payload,
         QStringLiteral("channelId"), QStringLiteral("nodeId"),
         QStringLiteral("role"), QStringLiteral("protocolId"),
         QStringLiteral("enabled"), QStringLiteral("rowVersion"),
+        QStringLiteral("protocolConfig"),
         QStringLiteral("createdAt"), QStringLiteral("updatedAt")};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!keys.contains(it.key())) return fail(QStringLiteral("通道记录含未知字段"), error);
+    const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
     if (object.value(QStringLiteral("recordType")).toString() != QStringLiteral("channel")
-        || object.value(QStringLiteral("schemaVersion")).toInt() != SchemaVersion
+        || (schemaVersion != 1 && schemaVersion != SchemaVersion)
+        || (schemaVersion == 1 && object.contains(QStringLiteral("protocolConfig")))
+        || (schemaVersion == SchemaVersion
+            && !object.contains(QStringLiteral("protocolConfig")))
         || !object.value(QStringLiteral("enabled")).isBool())
         return fail(QStringLiteral("通道类型、版本或启用状态无效"), error);
     Channel result;
@@ -69,6 +88,19 @@ bool ChannelPackageCodec::decode(QByteArrayView payload,
     result.channelId = object.value(QStringLiteral("channelId")).toString();
     result.nodeId = object.value(QStringLiteral("nodeId")).toString();
     result.protocolId = object.value(QStringLiteral("protocolId")).toString();
+    if (schemaVersion == SchemaVersion) {
+        const QJsonValue config = object.value(QStringLiteral("protocolConfig"));
+        if (!config.isNull() && !config.isObject())
+            return fail(QStringLiteral("通道协议参数类型无效"), error);
+        if (config.isObject()) {
+            Iec104ClientSettings settings;
+            if (!decodeIec104ClientSettings(
+                    QJsonDocument(config.toObject()).toJson(QJsonDocument::Compact),
+                    &settings, error))
+                return false;
+            result.iec104Client = std::move(settings);
+        }
+    }
     result.enabled = object.value(QStringLiteral("enabled")).toBool();
     bool versionOk = false;
     result.rowVersion = object.value(QStringLiteral("rowVersion"))
@@ -80,6 +112,9 @@ bool ChannelPackageCodec::decode(QByteArrayView payload,
     if (!versionOk || !result.createdAtUtc.isValid() || !result.updatedAtUtc.isValid()
         || !parseChannelRole(object.value(QStringLiteral("role")).toString(), &result.role))
         return fail(QStringLiteral("通道版本、时间或角色无效"), error);
+    QString validation;
+    if (!validateChannel(result, &validation))
+        return fail(QStringLiteral("通道来源记录无效：%1").arg(validation), error);
     if (mode == ProjectPackageImportMode::Clone) {
         const QString projectId = rewrites.rewrite(QStringLiteral("project"), result.projectId);
         const QString revisionId = rewrites.rewrite(QStringLiteral("projectRevision"), result.revisionId);
@@ -94,9 +129,9 @@ bool ChannelPackageCodec::decode(QByteArrayView payload,
         // 物理节点分配必须在导入审核后重新建立。
         result.nodeId = QStringLiteral("unassigned");
         result.enabled = false;
+        result.iec104Client.reset();
         result.rowVersion = 1;
     }
-    QString validation;
     if (!validateChannel(result, &validation))
         return fail(QStringLiteral("通道校验失败：%1").arg(validation), error);
     *channel = std::move(result);

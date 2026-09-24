@@ -302,9 +302,10 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         QSqlQuery copyChannels(m_impl->database);
         copyChannels.prepare(QStringLiteral(
             "INSERT INTO project_channels (revision_id, channel_id, node_id, "
-            "channel_role, protocol_id, enabled, row_version, created_at, updated_at) "
+            "channel_role, protocol_id, enabled, row_version, created_at, updated_at, "
+            "protocol_config) "
             "SELECT ?, channel_id, node_id, channel_role, protocol_id, enabled, 1, "
-            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) "
+            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), protocol_config "
             "FROM project_channels WHERE revision_id=?"));
         copyChannels.addBindValue(draft.revisionId);
         copyChannels.addBindValue(draft.basedOnRevisionId);

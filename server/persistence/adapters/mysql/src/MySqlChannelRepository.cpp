@@ -192,14 +192,19 @@ DbResult<project::Channel> MySqlChannelRepository::createInDraft(
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO project_channels (revision_id, channel_id, node_id, "
-        "channel_role, protocol_id, enabled, row_version, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+        "channel_role, protocol_id, enabled, row_version, created_at, updated_at, "
+        "protocol_config) "
+        "VALUES (?, ?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?)"));
     query.addBindValue(channel.revisionId);
     query.addBindValue(channel.channelId);
     query.addBindValue(channel.nodeId);
     query.addBindValue(project::channelRoleName(channel.role));
     query.addBindValue(channel.protocolId);
     query.addBindValue(channel.enabled ? 1 : 0);
+    query.addBindValue(channel.iec104Client
+        ? QVariant(QString::fromUtf8(project::encodeIec104ClientSettings(
+              *channel.iec104Client)))
+        : QVariant());
     if (!query.exec()) {
         const DbError failure = sqlError(QStringLiteral("无法创建通道"), query.lastError(),
                                          QStringLiteral("MYSQL_CHANNEL_INSERT_FAILED"));
@@ -226,7 +231,7 @@ DbResult<std::optional<project::Channel>> MySqlChannelRepository::find(
     query.prepare(QStringLiteral(
         "SELECT r.project_id, c.revision_id, c.channel_id, c.node_id, "
         "c.channel_role, c.protocol_id, c.enabled, c.row_version, "
-        "c.created_at, c.updated_at FROM project_channels c "
+        "c.created_at, c.updated_at, c.protocol_config FROM project_channels c "
         "JOIN project_revisions r ON r.revision_id=c.revision_id "
         "WHERE c.revision_id=? AND c.channel_id=?"));
     query.addBindValue(revisionId.toString());
@@ -248,6 +253,16 @@ DbResult<std::optional<project::Channel>> MySqlChannelRepository::find(
     channel.rowVersion = query.value(7).toULongLong();
     channel.createdAtUtc = utcDateTime(query.value(8));
     channel.updatedAtUtc = utcDateTime(query.value(9));
+    if (!query.value(10).isNull()) {
+        project::Iec104ClientSettings settings;
+        QString configError;
+        if (!project::decodeIec104ClientSettings(
+                query.value(10).toString().toUtf8(), &settings, &configError))
+            return DbResult<std::optional<project::Channel>>::failure(error(
+                DbErrorCode::InvalidData, QStringLiteral("数据库通道协议参数无效"),
+                QStringLiteral("MYSQL_CHANNEL_CONFIG_INVALID")));
+        channel.iec104Client = std::move(settings);
+    }
     QString validation;
     if (!project::validateChannel(channel, &validation))
         return DbResult<std::optional<project::Channel>>::failure(error(
@@ -277,12 +292,16 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE project_channels SET node_id=?, channel_role=?, protocol_id=?, "
-        "enabled=?, row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "enabled=?, protocol_config=?, row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
         "WHERE revision_id=? AND channel_id=? AND row_version=?"));
     query.addBindValue(candidate.nodeId);
     query.addBindValue(project::channelRoleName(candidate.role));
     query.addBindValue(candidate.protocolId);
     query.addBindValue(candidate.enabled ? 1 : 0);
+    query.addBindValue(candidate.iec104Client
+        ? QVariant(QString::fromUtf8(project::encodeIec104ClientSettings(
+              *candidate.iec104Client)))
+        : QVariant());
     query.addBindValue(candidate.revisionId);
     query.addBindValue(candidate.channelId);
     query.addBindValue(QVariant::fromValue(expectedChannelRowVersion));

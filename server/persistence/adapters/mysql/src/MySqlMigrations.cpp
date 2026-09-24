@@ -85,6 +85,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0008_revision_forward_runtime.sql"));
     if (!forwardRuntime)
         return DbResult<QVector<MigrationDefinition>>::failure(forwardRuntime.error());
+    const auto channelConfig = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0009_channel_protocol_config.sql"));
+    if (!channelConfig)
+        return DbResult<QVector<MigrationDefinition>>::failure(channelConfig.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -150,6 +154,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {forwardRuntime.value()},
         QStringLiteral("保留工程修订与现有工件数据，核对新增列及迁移审计后重试；不得删除已有草稿"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        9,
+        QStringLiteral("0009-channel-protocol-config"),
+        MigrationPhase::Expand,
+        {channelConfig.value()},
+        QStringLiteral("保留通道表及现有数据，核对协议参数列和迁移审计后重试；不得删除已有草稿通道"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

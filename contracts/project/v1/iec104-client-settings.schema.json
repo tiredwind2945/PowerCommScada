@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/v1/iec104-client-settings.schema.json",
+  "title": "IEC 104 Client 通道协议参数 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "configType", "remoteAddress", "port", "localAddress",
+    "commonAddress", "stationTimeZone", "autoReconnect",
+    "reconnectIntervalMs", "automaticGeneralInterrogation"
+  ],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "configType": {"const": "iec104Client"},
+    "remoteAddress": {"type": "string", "maxLength": 128},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "localAddress": {"type": "string", "maxLength": 128},
+    "commonAddress": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "stationTimeZone": {"type": "string", "maxLength": 128},
+    "autoReconnect": {"type": "boolean"},
+    "reconnectIntervalMs": {"type": "integer", "minimum": 1, "maximum": 3600000},
+    "automaticGeneralInterrogation": {"type": "boolean"}
+  }
+}

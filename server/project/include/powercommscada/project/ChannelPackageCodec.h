@@ -11,9 +11,11 @@ namespace powercommscada::project {
 class ChannelPackageCodec
 {
 public:
-    static constexpr quint32 SchemaVersion = 1;
+    static constexpr quint32 SchemaVersion = 2;
     static PackageParticipantDescriptor descriptor();
-    static QByteArray encode(const Channel &channel);
+    static QByteArray encode(
+        const Channel &channel,
+        PackageCoverage coverage = PackageCoverage::FullProject);
     static bool decode(QByteArrayView payload, ProjectPackageImportMode mode,
                        const ReferenceRewriteMap &rewrites, Channel *channel,
                        QString *error = nullptr);

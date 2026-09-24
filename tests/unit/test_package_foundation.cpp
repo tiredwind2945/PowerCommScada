@@ -418,6 +418,10 @@ void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()
     source.nodeId = QStringLiteral("node-physical-a");
     source.role = ChannelRole::Bidirectional;
     source.protocolId = QStringLiteral("iec104");
+    Iec104ClientSettings settings;
+    settings.remoteAddress = QStringLiteral("192.0.2.4");
+    settings.stationTimeZone = QStringLiteral("UTC");
+    source.iec104Client = settings;
     source.enabled = true;
     source.rowVersion = 3;
     source.createdAtUtc = QDateTime::fromString(QStringLiteral("2026-09-21T12:00:00.000Z"), Qt::ISODateWithMs);
@@ -428,9 +432,28 @@ void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()
     QVERIFY2(ChannelPackageCodec::decode(payload, ProjectPackageImportMode::BackupRestore,
                                          {}, &restored, &error), qPrintable(error));
     QCOMPARE(restored, source);
+    QJsonObject legacyChannel = QJsonDocument::fromJson(payload).object();
+    legacyChannel.insert(QStringLiteral("schemaVersion"), 1);
+    legacyChannel.remove(QStringLiteral("protocolConfig"));
+    Channel legacyRestored;
+    QVERIFY2(ChannelPackageCodec::decode(
+                 QJsonDocument(legacyChannel).toJson(QJsonDocument::Compact),
+                 ProjectPackageImportMode::BackupRestore, {},
+                 &legacyRestored, &error), qPrintable(error));
+    QVERIFY(!legacyRestored.iec104Client);
+    QJsonObject invalidChannel = QJsonDocument::fromJson(payload).object();
+    QJsonObject invalidConfig = invalidChannel.value(
+        QStringLiteral("protocolConfig")).toObject();
+    invalidConfig.insert(QStringLiteral("remoteAddress"),
+                         QStringLiteral("not-an-ip"));
+    invalidChannel.insert(QStringLiteral("protocolConfig"), invalidConfig);
+    QVERIFY(!ChannelPackageCodec::decode(
+        QJsonDocument(invalidChannel).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, {}, &restored, &error));
     QVERIFY(ChannelPackageCodec::decode(payload, ProjectPackageImportMode::ProjectImport,
                                         {}, &restored, &error));
     QVERIFY(!restored.enabled);
+    QVERIFY(!restored.iec104Client);
     QCOMPARE(restored.nodeId, QStringLiteral("unassigned"));
     QCOMPARE(restored.rowVersion, quint64{1});
     ReferenceRewriteMap rewrites;
@@ -443,9 +466,19 @@ void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()
     QCOMPARE(restored.revisionId, QStringLiteral("revision-b"));
     QCOMPARE(restored.channelId, QStringLiteral("channel-b"));
     QVERIFY(!restored.enabled);
+    QVERIFY(!restored.iec104Client);
     QCOMPARE(restored.nodeId, QStringLiteral("unassigned"));
     QVERIFY(!ChannelPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
                                          {}, &restored, &error));
+    const QByteArray sanitized = ChannelPackageCodec::encode(
+        source, PackageCoverage::SanitizedTemplate);
+    QVERIFY(!sanitized.contains(QByteArrayLiteral("192.0.2.4")));
+    QVERIFY2(ChannelPackageCodec::decode(
+                 sanitized, ProjectPackageImportMode::BackupRestore, {},
+                 &restored, &error), qPrintable(error));
+    QVERIFY(!restored.iec104Client);
+    QVERIFY(!restored.enabled);
+    QCOMPARE(restored.nodeId, QStringLiteral("unassigned"));
     PackageParticipantRegistry registry;
     QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
     QVERIFY(registry.add(ProjectRevisionPackageCodec::descriptor()));
