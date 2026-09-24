@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/forward-welcome.schema.json",
+  "title": "SCADA → Forward ForwardWelcome v1",
+  "description": "只在机器身份认证、节点登记与能力判定通过后发出。会话代次由可信会话管理器分配；配置修订为 SCADA 权威期望版本，null 表示该工程暂不可发送点值。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "nodeId", "instanceId", "managementAuthority", "sessionEpoch", "maxBatchBytes", "projects"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "ForwardWelcome"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "instanceId": {"$ref": "#/$defs/id"},
+    "managementAuthority": {"const": "scada"},
+    "sessionEpoch": {"$ref": "#/$defs/positive64"},
+    "maxBatchBytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+    "projects": {
+      "type": "array", "minItems": 1, "maxItems": 1024,
+      "description": "按 projectId 排序且唯一；编码器校验此跨项约束。",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["projectId", "expectedConfigRevision"],
+        "properties": {
+          "projectId": {"$ref": "#/$defs/id"},
+          "expectedConfigRevision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "positive64": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+  }
+}

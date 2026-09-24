@@ -1,0 +1,160 @@
+#include "powercommscada/integration/forward/ForwardSessionGuard.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+
+#include <algorithm>
+
+namespace powercommscada::integration::forward_ {
+namespace {
+
+bool stableId(QStringView value)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    return pattern.match(value.toString()).hasMatch();
+}
+
+bool fail(QStringView reason, QString *error)
+{
+    if (error) *error = reason.toString();
+    return false;
+}
+
+bool validWelcome(const ForwardWelcome &welcome)
+{
+    if (!stableId(welcome.nodeId) || !stableId(welcome.instanceId)
+        || welcome.sessionEpoch == 0 || welcome.maxBatchBytes < 1
+        || welcome.maxBatchBytes > ForwardHelloCodec::MaximumBatchBytes
+        || welcome.expectedConfigRevisions.isEmpty()
+        || welcome.expectedConfigRevisions.size()
+               > ForwardWelcomeCodec::MaximumProjects) {
+        return false;
+    }
+    for (auto it = welcome.expectedConfigRevisions.cbegin();
+         it != welcome.expectedConfigRevisions.cend(); ++it) {
+        if (!stableId(it.key())
+            || (!it.value().isEmpty() && !stableId(it.value()))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+bool ForwardWelcomeCodec::encode(const ForwardWelcome &welcome,
+                                 QByteArray *payload, QString *error)
+{
+    if (!payload || !validWelcome(welcome))
+        return fail(u"Forward 会话授权参数无效", error);
+    QStringList projectIds = welcome.expectedConfigRevisions.keys();
+    std::sort(projectIds.begin(), projectIds.end());
+    QJsonArray projects;
+    for (const QString &projectId : projectIds) {
+        const QString revision = welcome.expectedConfigRevisions.value(projectId);
+        projects.append(QJsonObject{
+            {QStringLiteral("projectId"), projectId},
+            {QStringLiteral("expectedConfigRevision"),
+             revision.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                : QJsonValue(revision)},
+        });
+    }
+    const QByteArray encoded = QJsonDocument(QJsonObject{
+        {QStringLiteral("protocolVersion"), QStringLiteral("1")},
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("messageType"), QStringLiteral("ForwardWelcome")},
+        {QStringLiteral("nodeId"), welcome.nodeId},
+        {QStringLiteral("instanceId"), welcome.instanceId},
+        {QStringLiteral("managementAuthority"), QStringLiteral("scada")},
+        {QStringLiteral("sessionEpoch"), QString::number(welcome.sessionEpoch)},
+        {QStringLiteral("maxBatchBytes"), welcome.maxBatchBytes},
+        {QStringLiteral("projects"), projects},
+    }).toJson(QJsonDocument::Compact);
+    if (encoded.size() > MaximumPayloadBytes)
+        return fail(u"Forward 会话授权载荷超限", error);
+    *payload = encoded;
+    return true;
+}
+
+bool ForwardSessionGuard::open(
+    const ForwardHello &hello, QStringView authenticatedMachineIdentityId,
+    const std::optional<RegisteredForwardNode> &registration,
+    const QSet<QString> &requiredCapabilities,
+    const QSet<QString> &requiredValueKinds,
+    const QSet<QString> &requiredSourceProtocols,
+    const QHash<QString, QString> &trustedConfigRevisions,
+    quint64 sessionEpoch)
+{
+    clear();
+    const ForwardHelloAdmissionResult admission = ForwardHelloAdmission::evaluate(
+        hello, authenticatedMachineIdentityId, registration,
+        requiredCapabilities, requiredValueKinds, requiredSourceProtocols);
+    if (admission.outcome != ForwardHelloAdmissionOutcome::EligibleForSession
+        || sessionEpoch == 0
+        || admission.authorizedProjectIds.size() > ForwardWelcomeCodec::MaximumProjects) {
+        return false;
+    }
+    ForwardWelcome candidate;
+    candidate.nodeId = hello.nodeId;
+    candidate.instanceId = hello.instanceId;
+    candidate.sessionEpoch = sessionEpoch;
+    candidate.maxBatchBytes = admission.negotiatedMaxBatchBytes;
+    for (const QString &projectId : admission.authorizedProjectIds)
+        candidate.expectedConfigRevisions.insert(projectId, {});
+    for (auto it = trustedConfigRevisions.cbegin();
+         it != trustedConfigRevisions.cend(); ++it) {
+        if (!candidate.expectedConfigRevisions.contains(it.key())) return false;
+        candidate.expectedConfigRevisions.insert(it.key(), it.value());
+    }
+    if (!validWelcome(candidate)) return false;
+    m_welcome = std::move(candidate);
+    m_open = true;
+    return true;
+}
+
+const ForwardWelcome *ForwardSessionGuard::welcome() const
+{
+    return m_open ? &m_welcome : nullptr;
+}
+
+bool ForwardSessionGuard::matchesContext(
+    const PointStreamIdentity &identity) const
+{
+    if (!m_open || identity.nodeId != m_welcome.nodeId
+        || identity.instanceId != m_welcome.instanceId
+        || !stableId(identity.streamId)) {
+        return false;
+    }
+    const auto revision = m_welcome.expectedConfigRevisions.constFind(
+        identity.projectId);
+    return revision != m_welcome.expectedConfigRevisions.cend()
+        && !revision->isEmpty() && *revision == identity.configRevision;
+}
+
+bool ForwardSessionGuard::allowsSnapshotCursor(
+    const PointSnapshotCursor &cursor) const
+{
+    return matchesContext(cursor.identity) && stableId(cursor.snapshotId);
+}
+
+bool ForwardSessionGuard::allowsPointBatch(
+    const PointUpdateBatch &batch, qsizetype encodedPayloadBytes) const
+{
+    if (encodedPayloadBytes < 1
+        || encodedPayloadBytes > m_welcome.maxBatchBytes) {
+        return false;
+    }
+    return matchesContext({batch.projectId, batch.nodeId, batch.instanceId,
+                           batch.configRevision, batch.streamId});
+}
+
+void ForwardSessionGuard::clear()
+{
+    m_welcome = {};
+    m_open = false;
+}
+
+}  // namespace powercommscada::integration::forward_
