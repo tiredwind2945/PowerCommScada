@@ -101,6 +101,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0012_publication_tasks.sql"));
     if (!publicationTasks)
         return DbResult<QVector<MigrationDefinition>>::failure(publicationTasks.error());
+    const auto publicationStatusDrop = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0013_publication_task_lifecycle_01_drop_check.sql"));
+    if (!publicationStatusDrop)
+        return DbResult<QVector<MigrationDefinition>>::failure(publicationStatusDrop.error());
+    const auto publicationStatusAdd = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0013_publication_task_lifecycle_02_add_check.sql"));
+    if (!publicationStatusAdd)
+        return DbResult<QVector<MigrationDefinition>>::failure(publicationStatusAdd.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -198,6 +206,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {publicationTasks.value()},
         QStringLiteral("保留节点工件与已建发布任务，核对新表和迁移审计后重试；不得伪造任务授权"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        13,
+        QStringLiteral("0013-publication-task-lifecycle"),
+        MigrationPhase::Expand,
+        {publicationStatusDrop.value(), publicationStatusAdd.value()},
+        QStringLiteral("若约束已删除但新约束未建，先核验所有任务状态，再补建约束并核对迁移审计；不得清空任务"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

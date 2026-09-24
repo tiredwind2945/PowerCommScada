@@ -31,9 +31,16 @@ public:
     // One consistent database read. Conflict means the task or its source has
     // changed; this result must be reloaded immediately before each dispatch.
     virtual persistence::DbResult<CurrentPublicationSource> loadCurrentSource(
-        QStringView publicationId) = 0;
+        QStringView publicationId,
+        PublicationTaskStatus expectedStatus =
+            PublicationTaskStatus::PendingAuthorization) = 0;
     virtual persistence::DbResult<PublicationTask> expire(
         QStringView publicationId, quint64 expectedTaskRowVersion) = 0;
+    // CAS transition; the caller owns authorization and must supply the
+    // previously observed status and row version. Never infers node success.
+    virtual persistence::DbResult<PublicationTask> transition(
+        QStringView publicationId, PublicationTaskStatus expectedStatus,
+        PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion) = 0;
 };
 
 } // namespace powercommscada::project

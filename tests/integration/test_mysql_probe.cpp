@@ -214,6 +214,14 @@ int main(int argc, char *argv[])
         options.connection = config;
         options.actor = QStringLiteral("integration-test");
         options.backupConfirmed = true;
+        const auto throughV12 = catalog.value().mid(0, 12);
+        const auto initial = MySqlMigrationRunner::apply(
+            options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
+            throughV12);
+        if (!initial || initial.value().versionAfter != 12) {
+            qCritical() << "MySQL v12 迁移前置验证失败";
+            return 1;
+        }
         const auto migration = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
@@ -223,8 +231,12 @@ int main(int argc, char *argv[])
                 << "(" << migration.error().diagnosticCode << ")";
             return 1;
         }
-        if (migration.value().versionAfter != 12) {
-            qCritical() << "MySQL schema 未到达发布任务版本 12";
+        const auto repeat = MySqlMigrationRunner::apply(
+            options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
+            catalog.value());
+        if (migration.value().versionAfter != 13
+            || !repeat || repeat.value().versionAfter != 13) {
+            qCritical() << "MySQL schema 未到达发布任务状态版本 13";
             return 1;
         }
 
@@ -779,6 +791,35 @@ int main(int argc, char *argv[])
                         << "create" << (pending ? QStringLiteral("ok") : pending.error().diagnosticCode)
                         << "duplicate" << (duplicateTask ? QStringLiteral("ok") : duplicateTask.error().diagnosticCode)
                         << "load" << (loadedTask ? QStringLiteral("ok") : loadedTask.error().diagnosticCode);
+            return 1;
+        }
+        using PublicationStatus = powercommscada::project::PublicationTaskStatus;
+        const QString lifecycleId = QStringLiteral("publication-lifecycle-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto lifecycle = tasks->createPending(
+            lifecycleId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+        const auto preparing = tasks->transition(lifecycleId,
+            PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
+        const auto duplicatePreparing = tasks->transition(lifecycleId,
+            PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
+        const auto prepared = tasks->transition(lifecycleId,
+            PublicationStatus::Preparing, PublicationStatus::Prepared, 2);
+        const auto lifecyclePreparedSource = tasks->loadCurrentSource(
+            lifecycleId, PublicationStatus::Prepared);
+        const auto activating = tasks->transition(lifecycleId,
+            PublicationStatus::Prepared, PublicationStatus::Activating, 3);
+        const auto unknown = tasks->transition(lifecycleId,
+            PublicationStatus::Activating, PublicationStatus::ActualUnknown, 4);
+        const auto retryUnknown = tasks->transition(lifecycleId,
+            PublicationStatus::ActualUnknown, PublicationStatus::Preparing, 5);
+        if (!lifecycle || !preparing || preparing.value().rowVersion != 2
+            || duplicatePreparing || duplicatePreparing.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || !prepared || !lifecyclePreparedSource || !activating || !unknown
+            || unknown.value().status != PublicationStatus::ActualUnknown
+            || retryUnknown || retryUnknown.error().code
+                != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 发布任务状态转换或版本条件失败";
             return 1;
         }
         powercommscada::project::BoundedPublicationPreparationWorker publicationWorker(

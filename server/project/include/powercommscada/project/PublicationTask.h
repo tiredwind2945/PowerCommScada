@@ -7,7 +7,18 @@
 
 namespace powercommscada::project {
 
-enum class PublicationTaskStatus { PendingAuthorization, Expired };
+enum class PublicationTaskStatus {
+    PendingAuthorization,
+    Preparing,
+    Prepared,
+    Activating,
+    NodeAppliedPendingCommit,
+    Completed,
+    Rejected,
+    Failed,
+    ActualUnknown,
+    Expired,
+};
 
 struct PublicationTask
 {
@@ -31,6 +42,8 @@ struct PublicationTask
 
 QString publicationTaskStatusName(PublicationTaskStatus status);
 bool parsePublicationTaskStatus(QStringView text, PublicationTaskStatus *status);
+bool canTransitionPublicationTask(PublicationTaskStatus from,
+                                  PublicationTaskStatus to);
 bool validatePublicationTask(const PublicationTask &task, QString *error = nullptr);
 
 } // namespace powercommscada::project

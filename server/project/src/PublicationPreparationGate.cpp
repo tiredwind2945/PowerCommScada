@@ -25,7 +25,8 @@ PublicationPreparationGate::authorize(
     const identity::CurrentSessionResult &currentSession,
     const integration::forward_::ForwardWelcome &admittedSession,
     const QSet<QString> &admittedCapabilities,
-    const QDateTime &nowUtc)
+    const QDateTime &nowUtc,
+    PublicationTaskStatus expectedStatus)
 {
     using Result = persistence::DbResult<AuthorizedPublicationSource>;
     if (!currentSession.succeeded() || !nowUtc.isValid()
@@ -41,13 +42,16 @@ PublicationPreparationGate::authorize(
         || current.authorization.authzVersion == 0
         || current.authorization.authzVersion != current.user.authzVersion)
         return Result::failure(denied(QStringLiteral("PUBLICATION_SESSION_STALE")));
-    const auto loaded = m_tasks.loadCurrentSource(publicationId);
+    if (expectedStatus != PublicationTaskStatus::PendingAuthorization
+        && expectedStatus != PublicationTaskStatus::Prepared)
+        return Result::failure(conflict(QStringLiteral("PUBLICATION_STATE_INVALID")));
+    const auto loaded = m_tasks.loadCurrentSource(publicationId, expectedStatus);
     if (!loaded) return Result::failure(loaded.error());
     const auto &source = loaded.value();
     const auto &task = source.task;
     const auto &artifact = source.artifact;
     if (!validatePublicationTask(task) || !validateNodeRuntimeArtifact(artifact)
-        || task.status != PublicationTaskStatus::PendingAuthorization
+        || task.status != expectedStatus
         || task.projectId != artifact.projectId
         || task.revisionId != artifact.revisionId
         || task.nodeId != artifact.nodeId

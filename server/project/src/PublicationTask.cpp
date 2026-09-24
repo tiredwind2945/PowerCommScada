@@ -23,6 +23,16 @@ QString publicationTaskStatusName(PublicationTaskStatus status)
     switch (status) {
     case PublicationTaskStatus::PendingAuthorization:
         return QStringLiteral("pending_authorization");
+    case PublicationTaskStatus::Preparing: return QStringLiteral("preparing");
+    case PublicationTaskStatus::Prepared: return QStringLiteral("prepared");
+    case PublicationTaskStatus::Activating: return QStringLiteral("activating");
+    case PublicationTaskStatus::NodeAppliedPendingCommit:
+        return QStringLiteral("node_applied_pending_commit");
+    case PublicationTaskStatus::Completed: return QStringLiteral("completed");
+    case PublicationTaskStatus::Rejected: return QStringLiteral("rejected");
+    case PublicationTaskStatus::Failed: return QStringLiteral("failed");
+    case PublicationTaskStatus::ActualUnknown:
+        return QStringLiteral("actual_unknown");
     case PublicationTaskStatus::Expired: return QStringLiteral("expired");
     }
     return {};
@@ -32,11 +42,52 @@ bool parsePublicationTaskStatus(QStringView text, PublicationTaskStatus *status)
 {
     if (!status) return false;
     for (const auto candidate : {PublicationTaskStatus::PendingAuthorization,
+                                 PublicationTaskStatus::Preparing,
+                                 PublicationTaskStatus::Prepared,
+                                 PublicationTaskStatus::Activating,
+                                 PublicationTaskStatus::NodeAppliedPendingCommit,
+                                 PublicationTaskStatus::Completed,
+                                 PublicationTaskStatus::Rejected,
+                                 PublicationTaskStatus::Failed,
+                                 PublicationTaskStatus::ActualUnknown,
                                  PublicationTaskStatus::Expired}) {
         if (text == publicationTaskStatusName(candidate)) {
             *status = candidate;
             return true;
         }
+    }
+    return false;
+}
+
+bool canTransitionPublicationTask(PublicationTaskStatus from,
+                                  PublicationTaskStatus to)
+{
+    switch (from) {
+    case PublicationTaskStatus::PendingAuthorization:
+        return to == PublicationTaskStatus::Preparing
+            || to == PublicationTaskStatus::Expired;
+    case PublicationTaskStatus::Preparing:
+        return to == PublicationTaskStatus::Prepared
+            || to == PublicationTaskStatus::Rejected
+            || to == PublicationTaskStatus::Failed
+            || to == PublicationTaskStatus::ActualUnknown;
+    case PublicationTaskStatus::Prepared:
+        return to == PublicationTaskStatus::Activating
+            || to == PublicationTaskStatus::Failed;
+    case PublicationTaskStatus::Activating:
+        return to == PublicationTaskStatus::NodeAppliedPendingCommit
+            || to == PublicationTaskStatus::Rejected
+            || to == PublicationTaskStatus::Failed
+            || to == PublicationTaskStatus::ActualUnknown;
+    case PublicationTaskStatus::NodeAppliedPendingCommit:
+        return to == PublicationTaskStatus::Completed
+            || to == PublicationTaskStatus::ActualUnknown;
+    case PublicationTaskStatus::Completed:
+    case PublicationTaskStatus::Rejected:
+    case PublicationTaskStatus::Failed:
+    case PublicationTaskStatus::ActualUnknown:
+    case PublicationTaskStatus::Expired:
+        return false;
     }
     return false;
 }

@@ -1,0 +1,1 @@
+ALTER TABLE project_publication_tasks DROP CHECK chk_publication_status

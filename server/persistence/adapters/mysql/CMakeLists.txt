@@ -65,6 +65,10 @@ set(_powercommscada_mysql_node_runtime_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0011_node_runtime_artifacts.sql")
 set(_powercommscada_mysql_publication_tasks_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0012_publication_tasks.sql")
+set(_powercommscada_mysql_publication_status_drop_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0013_publication_task_lifecycle_01_drop_check.sql")
+set(_powercommscada_mysql_publication_status_add_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0013_publication_task_lifecycle_02_add_check.sql")
 set_source_files_properties("${_powercommscada_mysql_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0001_project.sql")
 set_source_files_properties("${_powercommscada_mysql_identity_users_migration}" PROPERTIES
@@ -95,6 +99,10 @@ set_source_files_properties("${_powercommscada_mysql_node_runtime_migration}" PR
     QT_RESOURCE_ALIAS "0011_node_runtime_artifacts.sql")
 set_source_files_properties("${_powercommscada_mysql_publication_tasks_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0012_publication_tasks.sql")
+set_source_files_properties("${_powercommscada_mysql_publication_status_drop_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0013_publication_task_lifecycle_01_drop_check.sql")
+set_source_files_properties("${_powercommscada_mysql_publication_status_add_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0013_publication_task_lifecycle_02_add_check.sql")
 qt_add_resources(powercommscada_persistence_mysql
     "powercommscada_mysql_migrations"
     PREFIX "/powercommscada/migrations/mysql"
@@ -114,4 +122,6 @@ qt_add_resources(powercommscada_persistence_mysql
         "${_powercommscada_mysql_point_inputs_migration}"
         "${_powercommscada_mysql_node_runtime_migration}"
         "${_powercommscada_mysql_publication_tasks_migration}"
+        "${_powercommscada_mysql_publication_status_drop_migration}"
+        "${_powercommscada_mysql_publication_status_add_migration}"
 )

@@ -61,8 +61,13 @@ public:
     persistence::DbResult<project::PublicationTask> expire(
         QStringView, quint64) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
+    persistence::DbResult<project::PublicationTask> transition(
+        QStringView, project::PublicationTaskStatus,
+        project::PublicationTaskStatus, quint64) override
+    { return persistence::DbResult<project::PublicationTask>::failure({}); }
     persistence::DbResult<project::CurrentPublicationSource> loadCurrentSource(
-        QStringView id) override
+        QStringView id, project::PublicationTaskStatus =
+            project::PublicationTaskStatus::PendingAuthorization) override
     {
         activity->readOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
         activity->reading = true;

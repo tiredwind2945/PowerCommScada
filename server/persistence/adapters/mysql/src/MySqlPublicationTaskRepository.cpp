@@ -250,13 +250,16 @@ MySqlPublicationTaskRepository::find(QStringView publicationId)
 }
 
 DbResult<project::CurrentPublicationSource>
-MySqlPublicationTaskRepository::loadCurrentSource(QStringView publicationId)
+MySqlPublicationTaskRepository::loadCurrentSource(
+    QStringView publicationId, project::PublicationTaskStatus expectedStatus)
 {
     using Result = DbResult<project::CurrentPublicationSource>;
     const auto thread = m_impl->owner.verifyAccess(
         QStringLiteral("mysql-publication-task-repository"));
     if (!thread) return Result::failure(thread.error());
-    if (!validId(publicationId))
+    if (!validId(publicationId)
+        || (expectedStatus != project::PublicationTaskStatus::PendingAuthorization
+            && expectedStatus != project::PublicationTaskStatus::Prepared))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务 ID 无效"),
             QStringLiteral("PUBLICATION_SOURCE_QUERY_INVALID")));
@@ -323,7 +326,7 @@ MySqlPublicationTaskRepository::loadCurrentSource(QStringView publicationId)
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务或节点工件记录无效"),
             QStringLiteral("PUBLICATION_SOURCE_RECORD_INVALID")));
-    if (task.status != project::PublicationTaskStatus::PendingAuthorization
+    if (task.status != expectedStatus
         || (query.value(14).toString() != QStringLiteral("active")
             && query.value(14).toString() != QStringLiteral("pending_activation"))
         || (!task.activationRequired
@@ -343,35 +346,59 @@ MySqlPublicationTaskRepository::loadCurrentSource(QStringView publicationId)
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::expire(
     QStringView publicationId, quint64 expectedTaskRowVersion)
 {
+    return transition(publicationId,
+        project::PublicationTaskStatus::PendingAuthorization,
+        project::PublicationTaskStatus::Expired, expectedTaskRowVersion);
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
+    QStringView publicationId, project::PublicationTaskStatus expectedStatus,
+    project::PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion)
+{
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
     if (!thread) return Result::failure(thread.error());
     if (!validId(publicationId) || expectedTaskRowVersion == 0
-        || expectedTaskRowVersion == std::numeric_limits<quint64>::max())
+        || expectedTaskRowVersion == std::numeric_limits<quint64>::max()
+        || !project::canTransitionPublicationTask(expectedStatus, nextStatus))
         return Result::failure(error(DbErrorCode::InvalidData,
-            QStringLiteral("发布任务过期参数无效"),
-            QStringLiteral("PUBLICATION_TASK_EXPIRE_INPUT_INVALID")));
+            QStringLiteral("发布任务状态转换参数无效"),
+            QStringLiteral("PUBLICATION_TASK_TRANSITION_INPUT_INVALID")));
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始发布任务状态事务"),
+            m_impl->database.lastError(),
+            QStringLiteral("PUBLICATION_TASK_TRANSITION_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(failure));
+    };
     QSqlQuery update(m_impl->database);
     update.prepare(QStringLiteral(
-        "UPDATE project_publication_tasks SET task_status='expired', "
+        "UPDATE project_publication_tasks SET task_status=?, "
         "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
-        "WHERE publication_id=? AND task_status='pending_authorization' AND row_version=?"));
+        "WHERE publication_id=? AND task_status=? AND row_version=?"));
+    update.addBindValue(project::publicationTaskStatusName(nextStatus));
     update.addBindValue(publicationId.toString());
+    update.addBindValue(project::publicationTaskStatusName(expectedStatus));
     update.addBindValue(QVariant::fromValue(expectedTaskRowVersion));
     if (!update.exec())
-        return Result::failure(sqlError(QStringLiteral("无法使发布任务过期"),
-            update.lastError(), QStringLiteral("PUBLICATION_TASK_EXPIRE_FAILED")));
+        return fail(sqlError(QStringLiteral("无法转换发布任务状态"),
+            update.lastError(), QStringLiteral("PUBLICATION_TASK_TRANSITION_FAILED")));
     if (update.numRowsAffected() != 1)
-        return Result::failure(error(DbErrorCode::Conflict,
+        return fail(error(DbErrorCode::Conflict,
             QStringLiteral("发布任务状态或行版本已变化"),
-            QStringLiteral("PUBLICATION_TASK_EXPIRE_CONFLICT")));
+            QStringLiteral("PUBLICATION_TASK_TRANSITION_CONFLICT")));
     update.finish();
     const auto stored = find(publicationId);
-    if (!stored) return Result::failure(stored.error());
+    if (!stored) return fail(stored.error());
     if (!stored.value())
-        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+        return fail(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("更新后无法确认发布任务"),
-            QStringLiteral("PUBLICATION_TASK_EXPIRE_RESULT_UNKNOWN")));
+            QStringLiteral("PUBLICATION_TASK_TRANSITION_RESULT_UNKNOWN")));
+    if (!m_impl->database.commit())
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("无法确认发布任务状态提交结果"),
+            QStringLiteral("PUBLICATION_TASK_TRANSITION_COMMIT_UNKNOWN")));
     return Result::success(*stored.value());
 }
 

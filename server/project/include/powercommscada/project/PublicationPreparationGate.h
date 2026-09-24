@@ -25,7 +25,9 @@ public:
         const identity::CurrentSessionResult &currentSession,
         const integration::forward_::ForwardWelcome &admittedSession,
         const QSet<QString> &admittedCapabilities,
-        const QDateTime &nowUtc);
+        const QDateTime &nowUtc,
+        PublicationTaskStatus expectedStatus =
+            PublicationTaskStatus::PendingAuthorization);
 
 private:
     IPublicationTaskRepository &m_tasks;

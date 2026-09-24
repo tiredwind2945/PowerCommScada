@@ -67,10 +67,11 @@ bool PublicationTaskPackageCodec::decode(
         QStringLiteral("modelSha256"), QStringLiteral("activationRequired"),
         QStringLiteral("status"), QStringLiteral("rowVersion"),
         QStringLiteral("createdAt"), QStringLiteral("updatedAt")};
+    const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
     if (object.size() != keys.size()
         || object.value(QStringLiteral("recordType")).toString()
                != QStringLiteral("publicationTask")
-        || object.value(QStringLiteral("schemaVersion")).toInt() != SchemaVersion
+        || (schemaVersion != 1 && schemaVersion != SchemaVersion)
         || !object.value(QStringLiteral("activationRequired")).isBool())
         return fail(QStringLiteral("发布任务字段或版本无效"), error);
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
@@ -119,6 +120,9 @@ bool PublicationTaskPackageCodec::decode(
     if (!sourceOk || !artifactOk || !rowOk
         || !parsePublicationTaskStatus(
             object.value(QStringLiteral("status")).toString(), &result.status)
+        || (schemaVersion == 1
+            && result.status != PublicationTaskStatus::PendingAuthorization
+            && result.status != PublicationTaskStatus::Expired)
         || !validatePublicationTask(result))
         return fail(QStringLiteral("发布任务来源记录无效"), error);
     if (mode == ProjectPackageImportMode::BackupRestore)

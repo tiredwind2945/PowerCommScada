@@ -529,6 +529,41 @@ void TestPackageFoundation::publicationTaskBackupRoundTripsAndImportDropsRecord(
         qPrintable(error));
     QVERIFY(restored.has_value());
     QCOMPARE(*restored, source);
+    for (const auto status : {PublicationTaskStatus::Preparing,
+                              PublicationTaskStatus::Prepared,
+                              PublicationTaskStatus::Activating,
+                              PublicationTaskStatus::NodeAppliedPendingCommit,
+                              PublicationTaskStatus::Completed,
+                              PublicationTaskStatus::Rejected,
+                              PublicationTaskStatus::Failed,
+                              PublicationTaskStatus::ActualUnknown,
+                              PublicationTaskStatus::Expired}) {
+        source.status = status;
+        QVERIFY(PublicationTaskPackageCodec::decode(
+            PublicationTaskPackageCodec::encode(source),
+            ProjectPackageImportMode::BackupRestore, &restored, &error));
+        QVERIFY(restored.has_value());
+        QCOMPARE(*restored, source);
+    }
+    source.status = PublicationTaskStatus::PendingAuthorization;
+    QVERIFY(canTransitionPublicationTask(source.status,
+                                         PublicationTaskStatus::Preparing));
+    QVERIFY(!canTransitionPublicationTask(source.status,
+                                          PublicationTaskStatus::Completed));
+    QVERIFY(canTransitionPublicationTask(PublicationTaskStatus::Activating,
+                                         PublicationTaskStatus::ActualUnknown));
+    QVERIFY(!canTransitionPublicationTask(PublicationTaskStatus::Completed,
+                                          PublicationTaskStatus::Preparing));
+    QJsonObject legacy = QJsonDocument::fromJson(payload).object();
+    legacy.insert(QStringLiteral("schemaVersion"), 1);
+    QVERIFY(PublicationTaskPackageCodec::decode(
+        QJsonDocument(legacy).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, &restored, &error));
+    QCOMPARE(*restored, source);
+    legacy.insert(QStringLiteral("status"), QStringLiteral("preparing"));
+    QVERIFY(!PublicationTaskPackageCodec::decode(
+        QJsonDocument(legacy).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, &restored, &error));
     QJsonObject tampered = QJsonDocument::fromJson(payload).object();
     tampered.insert(QStringLiteral("expectedActualRevision"), 7);
     QVERIFY(!PublicationTaskPackageCodec::decode(
