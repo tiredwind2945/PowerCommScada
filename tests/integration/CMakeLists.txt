@@ -10,6 +10,8 @@ target_link_libraries(powercommscada_integration_application
         Qt6::Network
         Qt6::Test
 )
+target_compile_definitions(powercommscada_integration_application PRIVATE
+    FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 
 add_test(
     NAME powercommscada_integration_application

@@ -2,6 +2,7 @@
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/SecretProvider.h"
+#include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/WebShellHttpApi.h"
 
 #include "powercommscada/transport/IHttpTransport.h"
@@ -97,7 +98,18 @@ bool Application::start(QString *error)
         m_routesRegistered = true;
     }
 
+    if (m_config.forwardIngress.enabled) {
+        if (!m_forwardIngress)
+            m_forwardIngress = std::make_unique<ForwardIngress>();
+        if (!m_forwardIngress->start(m_config.forwardIngress, error)) {
+            if (m_authentication) m_authentication->stop();
+            m_modules.stopAll();
+            return false;
+        }
+    }
+
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
+        if (m_forwardIngress) m_forwardIngress->stop();
         if (m_authentication)
             m_authentication->stop();
         m_modules.stopAll();
@@ -120,6 +132,7 @@ void Application::stop()
     // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
+    if (m_forwardIngress) m_forwardIngress->stop();
     if (m_authentication) {
         QString authenticationError;
         if (!m_authentication->stop(&authenticationError)) {
@@ -136,6 +149,11 @@ void Application::stop()
 quint16 Application::listeningPort() const
 {
     return m_started ? m_transport->boundPort() : 0;
+}
+
+quint16 Application::forwardListeningPort() const
+{
+    return m_started && m_forwardIngress ? m_forwardIngress->listeningPort() : 0;
 }
 
 bool Application::registerModules(QString *error)
@@ -205,6 +223,15 @@ void Application::registerRoutes()
 
         return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("HTTP 传输层未监听")};
     });
+
+    if (m_config.forwardIngress.enabled) {
+        m_health.addCheck(QStringLiteral("forward-ingress"), [this]() {
+            return m_forwardIngress && m_forwardIngress->listeningPort() != 0
+                ? HealthCheckResult{}
+                : HealthCheckResult{QStringLiteral("failed"),
+                                    QStringLiteral("Forward TLS 入口未监听")};
+        });
+    }
 
     m_transport->addRoute(QStringLiteral("GET"), kHealthPath,
                           [this](const transport::HttpRequest &) {

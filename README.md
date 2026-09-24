@@ -2,7 +2,7 @@
 
 面向电力集控与辅控场景的 SCADA 系统。目标采用 **C++17 / Qt6 Server + 统一 Web 三工作区 + 独立 Forward 进程**，复用 `PowerCommFramework` 协议与编排库，构建实时监控、告警、SOE、历史及受控操作。
 
-> **当前状态：身份登录纵向切片可运行，其余业务仍以骨架为主。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和自动化测试；回环入口已实现 `GET /api/v1/health`、`login/me/logout/password` 身份 API 及授权工程目录、工程范围用户查询和分页目录。服务端内置 `/login` Web 登录页、会话恢复、零/单/多工作区分流、退出和自助改密；Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片。工程工作区已接入只读工程和用户目录，运行监控与调试维护仍为受保护外壳，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
+> **当前状态：身份登录纵向切片可运行，其余业务仍以骨架为主。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和自动化测试；回环入口已实现 `GET /api/v1/health`、`login/me/logout/password` 身份 API 及授权工程目录、工程范围用户查询和分页目录。服务端内置 `/login` Web 登录页、会话恢复、零/单/多工作区分流、退出和自助改密；Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片。Forward TLS 监听可显式启用并按指纹登记完成握手，但尚无业务发布任务。工程工作区已接入只读工程和用户目录，运行监控与调试维护仍为受保护外壳，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
 
@@ -15,7 +15,7 @@
 | `PowerCommFramework/core` | 协议通信库，文档简称 PowerCore | 协议与文件解析按实际公共门面核验，不按扩展名声明支持 |
 | `PowerCommFramework/app` | 可链接运行编排库 | Qt6 Release 构建及模拟协议回归已通过；真实设备与长期运行待验证 |
 | `PowerCommFramework/foundation` | 按需复用的基础库 | Logging 裁剪构建已通过；完整组合受本机缺少 libsodium 阻塞，不预设数据库/任务池等已交付 |
-| `powercommforwarder` | 独立 Forward 产品的建议建设位置 | 入口骨架可构建并进入事件循环，但没有业务链接或测试；需链接 app 库补齐服务化、管理与纳管 |
+| `powercommforwarder` | 独立 Forward 产品的建设位置 | 已链接 Framework/app，具备首次配置应用、快照恢复和主动 TLS 握手切片；管理与完整纳管仍待补齐 |
 | `PowerCommSCADA` | SCADA 产品仓库 | 业务后端、Web 前端、工程模型、实时数据、告警、SOE、历史与控制 |
 
 独立仓库不等于独立开发全部能力，也不意味着必须采用微服务。首版建议采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。
@@ -345,6 +345,13 @@ $env:PATH = "$env:QT_ROOT\bin;$env:PATH"
 ```
 
 身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。当 `bootstrapDefaultAdministrator` 为 `true` 且库中不存在 `admin` 时，服务端以单事务创建 `admin/admin123`、待激活的默认工程、全权限角色和工程范围绑定；已有 `admin` 时绝不覆盖或重置。首次登录后可在 Web 页面修改密码；改密成功会撤销该用户全部会话。正式部署必须在开放入口前替换默认凭据。
+
+Forward TLS 入口默认关闭。隔离测试时可在启动配置中显式设置
+`forwardIngress.enabled=true`、`listenAddress`、`port`、
+`serverCertificatePath`、`serverPrivateKeyPath`、`caCertificatePath`，并在
+`registrations` 数组中逐项填写小写十六进制 `certificateSha256`、`nodeId`、
+`machineIdentityId` 和非空 `projectIds`。证书文件不存入仓库。该登记仅允许
+握手；当前 Welcome 不带可用配置修订，未开放配置发布和点值接收。
 
 本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
 

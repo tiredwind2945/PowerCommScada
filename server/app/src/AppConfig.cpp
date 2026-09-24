@@ -357,6 +357,105 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
     }
 }
 
+void readForwardIngressSettings(const QJsonObject &root, AppConfig *config,
+                                QStringList *errors)
+{
+    const QJsonValue value = root.value(QStringLiteral("forwardIngress"));
+    if (value.isUndefined()) return;
+    if (!value.isObject()) {
+        errors->append(QStringLiteral("forwardIngress 必须是对象"));
+        return;
+    }
+    const QJsonObject object = value.toObject();
+    rejectUnknownFields(object,
+        {QStringLiteral("enabled"), QStringLiteral("listenAddress"),
+         QStringLiteral("port"), QStringLiteral("serverCertificatePath"),
+         QStringLiteral("serverPrivateKeyPath"), QStringLiteral("caCertificatePath"),
+         QStringLiteral("registrations")}, QStringLiteral("forwardIngress"), errors);
+    const QJsonValue enabled = object.value(QStringLiteral("enabled"));
+    if (enabled.isBool()) config->forwardIngress.enabled = enabled.toBool();
+    else if (!enabled.isUndefined())
+        errors->append(QStringLiteral("forwardIngress.enabled 必须是布尔值"));
+    readOptionalString(object, QStringLiteral("listenAddress"),
+                       QStringLiteral("forwardIngress"),
+                       &config->forwardIngress.listenAddress, errors);
+    readOptionalString(object, QStringLiteral("serverCertificatePath"),
+                       QStringLiteral("forwardIngress"),
+                       &config->forwardIngress.serverCertificatePath, errors);
+    readOptionalString(object, QStringLiteral("serverPrivateKeyPath"),
+                       QStringLiteral("forwardIngress"),
+                       &config->forwardIngress.serverPrivateKeyPath, errors);
+    readOptionalString(object, QStringLiteral("caCertificatePath"),
+                       QStringLiteral("forwardIngress"),
+                       &config->forwardIngress.caCertificatePath, errors);
+    int port = config->forwardIngress.port;
+    readBoundedInteger(object, QStringLiteral("port"),
+                       QStringLiteral("forwardIngress"), 1, 65535, &port, errors);
+    config->forwardIngress.port = quint16(port);
+    const QJsonValue registrations = object.value(QStringLiteral("registrations"));
+    if (registrations.isArray()) {
+        const QJsonArray array = registrations.toArray();
+        if (array.isEmpty() || array.size() > 16)
+            errors->append(QStringLiteral("forwardIngress.registrations 必须有 1-16 项"));
+        static const QRegularExpression fingerprintPattern(
+            QStringLiteral("^[0-9a-f]{64}$"));
+        static const QRegularExpression idPattern(
+            QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+        QSet<QString> fingerprints;
+        QSet<QString> nodes;
+        for (const QJsonValue &entry : array) {
+            if (!entry.isObject()) {
+                errors->append(QStringLiteral("forwardIngress 登记项必须是对象"));
+                continue;
+            }
+            const QJsonObject item = entry.toObject();
+            rejectUnknownFields(item,
+                {QStringLiteral("certificateSha256"), QStringLiteral("nodeId"),
+                 QStringLiteral("machineIdentityId"), QStringLiteral("projectIds")},
+                QStringLiteral("forwardIngress.registrations"), errors);
+            const QString fingerprint = item.value(QStringLiteral("certificateSha256")).toString();
+            const QString nodeId = item.value(QStringLiteral("nodeId")).toString();
+            const QString machineId = item.value(QStringLiteral("machineIdentityId")).toString();
+            const QJsonValue projects = item.value(QStringLiteral("projectIds"));
+            if (!fingerprintPattern.match(fingerprint).hasMatch()
+                || !idPattern.match(nodeId).hasMatch()
+                || !idPattern.match(machineId).hasMatch()
+                || fingerprints.contains(fingerprint) || nodes.contains(nodeId)
+                || !projects.isArray() || projects.toArray().isEmpty()
+                || projects.toArray().size() > 1024) {
+                errors->append(QStringLiteral("forwardIngress 登记项身份或工程范围无效"));
+                continue;
+            }
+            QStringList projectIds;
+            QSet<QString> uniqueProjects;
+            for (const QJsonValue &project : projects.toArray()) {
+                const QString id = project.toString();
+                if (!idPattern.match(id).hasMatch() || uniqueProjects.contains(id)) {
+                    errors->append(QStringLiteral("forwardIngress 工程标识无效或重复"));
+                    continue;
+                }
+                uniqueProjects.insert(id);
+                projectIds.append(id);
+            }
+            fingerprints.insert(fingerprint);
+            nodes.insert(nodeId);
+            config->forwardIngress.registrations.append(
+                {fingerprint.toLatin1(), nodeId, machineId, projectIds});
+        }
+    } else if (!registrations.isUndefined()) {
+        errors->append(QStringLiteral("forwardIngress.registrations 必须是数组"));
+    }
+    if (!config->forwardIngress.enabled) return;
+    QHostAddress address;
+    if (!address.setAddress(config->forwardIngress.listenAddress))
+        errors->append(QStringLiteral("forwardIngress.listenAddress 不是有效 IP 地址"));
+    if (config->forwardIngress.serverCertificatePath.isEmpty()
+        || config->forwardIngress.serverPrivateKeyPath.isEmpty()
+        || config->forwardIngress.caCertificatePath.isEmpty()
+        || config->forwardIngress.registrations.isEmpty())
+        errors->append(QStringLiteral("启用 forwardIngress 时证书路径与节点登记不能为空"));
+}
+
 }  // namespace
 
 QString AppConfig::defaultPath()
@@ -397,6 +496,7 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     readSchemaVersion(root, &result.config, &result.errors);
     readHttpSettings(root, &result.config, &result.errors);
     readIdentitySettings(root, &result.config, &result.errors);
+    readForwardIngressSettings(root, &result.config, &result.errors);
 
     if (!result.errors.isEmpty())
         result.config = AppConfig{};  // 失败不返回部分生效的配置

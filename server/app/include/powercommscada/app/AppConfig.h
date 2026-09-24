@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -53,9 +55,29 @@ struct AppConfig
         qsizetype passwordMaximumInFlight = 8;
     };
 
+    struct ForwardIngressSettings
+    {
+        struct Registration
+        {
+            QByteArray certificateSha256;
+            QString nodeId;
+            QString machineIdentityId;
+            QStringList projectIds;
+        };
+
+        bool enabled = false;
+        QString listenAddress = QStringLiteral("127.0.0.1");
+        quint16 port = 9443;
+        QString serverCertificatePath;
+        QString serverPrivateKeyPath;
+        QString caCertificatePath;
+        QList<Registration> registrations;
+    };
+
     int schemaVersion = kSupportedSchemaVersion;
     HttpSettings http;
     IdentitySettings identity;
+    ForwardIngressSettings forwardIngress;
 
     /// 默认配置路径：可执行文件同目录下的 server.json。
     static QString defaultPath();

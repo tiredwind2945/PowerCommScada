@@ -2,18 +2,28 @@
 #include "powercommscada/transport/QtHttpTransport.h"
 
 #include <QJsonArray>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPromise>
+#include <QProcess>
 #include <QSignalSpy>
+#include <QSslCertificate>
+#include <QSslKey>
+#include <QSslSocket>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QUrl>
+#include <QtEndian>
 
 #include <memory>
+#include <algorithm>
 
 using powercommscada::app::AppConfig;
 using powercommscada::app::Application;
@@ -91,6 +101,67 @@ bool containsHealthyCheck(const QJsonArray &checks, const QString &name)
     return false;
 }
 
+bool makeCertificate(const QString &directory, const QString &name)
+{
+    QProcess process;
+    process.setWorkingDirectory(directory);
+    process.start(QStringLiteral("openssl"), {
+        QStringLiteral("req"), QStringLiteral("-x509"),
+        QStringLiteral("-newkey"), QStringLiteral("rsa:2048"),
+        QStringLiteral("-nodes"), QStringLiteral("-days"), QStringLiteral("1"),
+        QStringLiteral("-keyout"), name + QStringLiteral(".key"),
+        QStringLiteral("-out"), name + QStringLiteral(".crt"),
+        QStringLiteral("-subj"), QStringLiteral("/CN=") + name,
+        QStringLiteral("-addext"), QStringLiteral("subjectAltName=DNS:localhost"),
+    });
+    return process.waitForFinished(10000) && process.exitCode() == 0;
+}
+
+QSslCertificate testCertificate(const QString &directory, const QString &name)
+{
+    const auto certificates = QSslCertificate::fromPath(
+        directory + u"/" + name + u".crt", QSsl::Pem);
+    return certificates.isEmpty() ? QSslCertificate{} : certificates.first();
+}
+
+QSslConfiguration clientTls(const QString &directory, const QString &name)
+{
+    QFile keyFile(directory + u"/" + name + u".key");
+    if (!keyFile.open(QIODevice::ReadOnly)) return {};
+    QSslConfiguration tls = QSslConfiguration::defaultConfiguration();
+    tls.setProtocol(QSsl::TlsV1_3OrLater);
+    tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    tls.setLocalCertificate(testCertificate(directory, name));
+    tls.setPrivateKey(QSslKey(keyFile.readAll(), QSsl::Rsa, QSsl::Pem));
+    tls.setCaCertificates({testCertificate(directory, QStringLiteral("localhost"))});
+    return tls;
+}
+
+QByteArray frame(QByteArrayView payload)
+{
+    QByteArray result(payload.size() + 4, Qt::Uninitialized);
+    qToBigEndian<quint32>(quint32(payload.size()),
+                          reinterpret_cast<uchar *>(result.data()));
+    std::copy(payload.begin(), payload.end(), result.data() + 4);
+    return result;
+}
+
+QByteArray takeFrame(QSslSocket *socket)
+{
+    QByteArray buffer;
+    for (int i = 0; i < 500; ++i) {
+        buffer += socket->readAll();
+        if (buffer.size() >= 4) {
+            const quint32 size = qFromBigEndian<quint32>(
+                reinterpret_cast<const uchar *>(buffer.constData()));
+            if (buffer.size() >= qsizetype(size) + 4)
+                return buffer.mid(4, size);
+        }
+        QTest::qWait(10);
+    }
+    return {};
+}
+
 }  // namespace
 
 class TestApplication : public QObject
@@ -103,7 +174,112 @@ private slots:
     void servesStableErrorPayloads();
     void exposesActualTcpPeerToApplicationRoutes();
     void servesAsynchronousRoutesWithoutBlocking();
+    void admitsOnlyRegisteredForwardAndRevokesPreviousSession();
+    void rejectsForwardListenerWithoutCredentials();
 };
+
+void TestApplication::rejectsForwardListenerWithoutCredentials()
+{
+    AppConfig config;
+    config.http.port = 0;
+    config.forwardIngress.enabled = true;
+    config.forwardIngress.port = 0;
+    config.forwardIngress.serverCertificatePath = QStringLiteral("/missing/server.crt");
+    config.forwardIngress.serverPrivateKeyPath = QStringLiteral("/missing/server.key");
+    config.forwardIngress.caCertificatePath = QStringLiteral("/missing/ca.crt");
+    config.forwardIngress.registrations.append(
+        {QByteArray(64, 'a'), QStringLiteral("node-1"),
+         QStringLiteral("machine-1"), {QStringLiteral("project-a")}});
+    Application application(config);
+    QString error;
+    QVERIFY(!application.start(&error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(application.listeningPort(), quint16(0));
+    QCOMPARE(application.forwardListeningPort(), quint16(0));
+}
+
+void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
+{
+    if (!QSslSocket::supportsSsl()
+        || QStandardPaths::findExecutable(QStringLiteral("openssl")).isEmpty())
+        QSKIP("TLS backend or OpenSSL CLI unavailable");
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(makeCertificate(directory.path(), QStringLiteral("localhost")));
+    QVERIFY(makeCertificate(directory.path(), QStringLiteral("client")));
+    QVERIFY(makeCertificate(directory.path(), QStringLiteral("unknown")));
+    QFile caBundle(directory.filePath(QStringLiteral("clients.pem")));
+    QVERIFY(caBundle.open(QIODevice::WriteOnly));
+    QVERIFY(caBundle.write(testCertificate(directory.path(), QStringLiteral("client"))
+                               .toPem()) > 0);
+    QVERIFY(caBundle.write(testCertificate(directory.path(), QStringLiteral("unknown"))
+                               .toPem()) > 0);
+    caBundle.close();
+    const QByteArray fingerprint = QCryptographicHash::hash(
+        testCertificate(directory.path(), QStringLiteral("client")).toDer(),
+        QCryptographicHash::Sha256).toHex();
+
+    AppConfig config;
+    config.http.port = 0;
+    config.forwardIngress.enabled = true;
+    config.forwardIngress.port = 0;
+    config.forwardIngress.serverCertificatePath =
+        directory.filePath(QStringLiteral("localhost.crt"));
+    config.forwardIngress.serverPrivateKeyPath =
+        directory.filePath(QStringLiteral("localhost.key"));
+    config.forwardIngress.caCertificatePath =
+        caBundle.fileName();
+    config.forwardIngress.registrations.append(
+        {fingerprint, QStringLiteral("node-1"), QStringLiteral("machine-1"),
+         {QStringLiteral("project-a")}});
+    Application application(config);
+    QString error;
+    QVERIFY2(application.start(&error), qPrintable(error));
+    QVERIFY(application.forwardListeningPort() != 0);
+
+    QFile helloFile(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-hello.json"));
+    QVERIFY(helloFile.open(QIODevice::ReadOnly));
+    const QByteArray hello = helloFile.readAll();
+    QSslSocket first;
+    first.setSslConfiguration(clientTls(directory.path(), QStringLiteral("client")));
+    first.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
+                                 application.forwardListeningPort(),
+                                 QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(first.isEncrypted(), 5000);
+    first.write(frame(hello));
+    const QJsonObject welcome = QJsonDocument::fromJson(takeFrame(&first)).object();
+    QCOMPARE(welcome.value(QStringLiteral("messageType")),
+             QJsonValue(QStringLiteral("ForwardWelcome")));
+    QCOMPARE(welcome.value(QStringLiteral("projects")).toArray().first().toObject()
+                 .value(QStringLiteral("expectedConfigRevision")),
+             QJsonValue(QJsonValue::Null));
+
+    QSslSocket duplicate;
+    duplicate.setSslConfiguration(clientTls(directory.path(), QStringLiteral("client")));
+    duplicate.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
+                                     application.forwardListeningPort(),
+                                     QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(duplicate.isEncrypted(), 5000);
+    duplicate.write(frame(hello));
+    QVERIFY(!takeFrame(&duplicate).isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(first.state(), QAbstractSocket::UnconnectedState, 5000);
+
+    QSslSocket unknown;
+    unknown.setSslConfiguration(clientTls(directory.path(), QStringLiteral("unknown")));
+    unknown.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
+                                   application.forwardListeningPort(),
+                                   QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(unknown.isEncrypted(), 5000);
+    unknown.write(frame(hello));
+    QTRY_COMPARE_WITH_TIMEOUT(unknown.state(), QAbstractSocket::UnconnectedState, 5000);
+
+    QFile resultFile(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/config-result-prepared.json"));
+    QVERIFY(resultFile.open(QIODevice::ReadOnly));
+    duplicate.write(frame(resultFile.readAll()));
+    QTRY_COMPARE_WITH_TIMEOUT(duplicate.state(), QAbstractSocket::UnconnectedState, 5000);
+    application.stop();
+    QCOMPARE(application.forwardListeningPort(), quint16(0));
+}
 
 void TestApplication::servesHealthAndStopsCleanly()
 {

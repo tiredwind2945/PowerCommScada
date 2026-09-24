@@ -55,7 +55,37 @@ private slots:
     void identityRejectsInlineSecretsAndIncompleteConfiguration();
     void identityRejectsNonLoopbackHttpListener();
     void failedLoadDoesNotExposePartialConfig();
+    void forwardIngressRequiresPinnedRegistration();
 };
+
+void TestAppConfig::forwardIngressRequiresPinnedRegistration()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray fingerprint(64, 'a');
+    const QByteArray valid = QByteArrayLiteral(
+        "{\"schemaVersion\":1,\"forwardIngress\":{\"enabled\":true,"
+        "\"listenAddress\":\"127.0.0.1\",\"port\":9443,"
+        "\"serverCertificatePath\":\"server.crt\","
+        "\"serverPrivateKeyPath\":\"server.key\","
+        "\"caCertificatePath\":\"ca.crt\",\"registrations\":[{"
+        "\"certificateSha256\":\"") + fingerprint + QByteArrayLiteral(
+        "\",\"nodeId\":\"node-1\",\"machineIdentityId\":\"machine-1\","
+        "\"projectIds\":[\"project-a\"]}]}}");
+    auto result = loadAppConfig(writeConfigFile(dir, valid));
+    QVERIFY2(result.ok(), qPrintable(result.errors.join(u'\n')));
+    QVERIFY(result.config.forwardIngress.enabled);
+    QCOMPARE(result.config.forwardIngress.registrations.first().certificateSha256,
+             fingerprint);
+    QCOMPARE(result.config.forwardIngress.registrations.first().projectIds,
+             QStringList{QStringLiteral("project-a")});
+
+    QByteArray invalid = valid;
+    invalid.replace("\"project-a\"]", "\"project-a\",\"project-a\"]");
+    result = loadAppConfig(writeConfigFile(dir, invalid));
+    QVERIFY(!result.ok());
+    QVERIFY(!result.config.forwardIngress.enabled);
+}
 
 void TestAppConfig::defaultsListenOnLoopback()
 {

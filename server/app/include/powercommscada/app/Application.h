@@ -19,6 +19,7 @@ namespace powercommscada::app {
 class ISecretProvider;
 class AuthenticationHttpApi;
 class WebShellHttpApi;
+class ForwardIngress;
 }
 
 namespace powercommscada::app {
@@ -44,6 +45,7 @@ public:
 
     /// 实际监听端口；未运行时为 0。
     quint16 listeningPort() const;
+    quint16 forwardListeningPort() const;
 
 private:
     bool registerModules(QString *error);
@@ -57,6 +59,7 @@ private:
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
+    std::unique_ptr<ForwardIngress> m_forwardIngress;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
     bool m_started = false;

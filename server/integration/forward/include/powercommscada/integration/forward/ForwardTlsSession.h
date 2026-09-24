@@ -36,6 +36,7 @@ public:
     const ForwardWelcome *welcome() const { return m_guard.welcome(); }
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
+    void revoke() { close(); }
 
 signals:
     void admitted();
