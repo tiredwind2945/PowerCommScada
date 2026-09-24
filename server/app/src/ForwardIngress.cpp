@@ -5,6 +5,7 @@
 #include <QSslCertificate>
 #include <QSslKey>
 #include <QSslSocket>
+#include <QThread>
 
 namespace powercommscada::app {
 namespace {
@@ -89,6 +90,15 @@ void ForwardIngress::stop()
         if (session) session->revoke();
     m_activeNodes.clear();
     m_trustedPeers.clear();
+}
+
+QPointer<integration::forward_::ForwardTlsSession>
+ForwardIngress::activeSession(QStringView nodeId) const
+{
+    if (QThread::currentThread() != thread()) return {};
+    const auto session = m_activeNodes.value(nodeId.toString());
+    return session && session->welcome() ? session
+                                         : QPointer<integration::forward_::ForwardTlsSession>{};
 }
 
 void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)

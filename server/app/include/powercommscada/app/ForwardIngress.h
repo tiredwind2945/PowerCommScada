@@ -19,6 +19,8 @@ public:
     bool start(const AppConfig::ForwardIngressSettings &settings, QString *error);
     void stop();
     quint16 listeningPort() const { return m_server.serverPort(); }
+    QPointer<integration::forward_::ForwardTlsSession> activeSession(
+        QStringView nodeId) const;
 
 private:
     void onPeer(transport::QtTlsFrameConnection *connection);

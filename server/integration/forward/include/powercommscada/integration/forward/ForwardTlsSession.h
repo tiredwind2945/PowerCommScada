@@ -34,6 +34,7 @@ public:
                       PeerResolver resolver, quint64 sessionEpoch,
                       QObject *parent = nullptr);
     const ForwardWelcome *welcome() const { return m_guard.welcome(); }
+    const QSet<QString> &capabilities() const { return m_hello.capabilities; }
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
     void revoke() { close(); }

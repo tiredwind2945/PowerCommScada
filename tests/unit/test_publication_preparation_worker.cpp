@@ -13,6 +13,7 @@ struct Activity
 {
     std::atomic<quintptr> createdOn{0};
     std::atomic<quintptr> readOn{0};
+    std::atomic<quintptr> transitionOn{0};
     std::atomic<bool> reading{false};
 };
 
@@ -62,9 +63,19 @@ public:
         QStringView, quint64) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
     persistence::DbResult<project::PublicationTask> transition(
-        QStringView, project::PublicationTaskStatus,
-        project::PublicationTaskStatus, quint64) override
-    { return persistence::DbResult<project::PublicationTask>::failure({}); }
+        QStringView id, project::PublicationTaskStatus expected,
+        project::PublicationTaskStatus next, quint64 version) override
+    {
+        activity->transitionOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
+        if (id != current.task.publicationId || current.task.status != expected
+            || current.task.rowVersion != version
+            || !project::canTransitionPublicationTask(expected, next))
+            return persistence::DbResult<project::PublicationTask>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        current.task.status = next;
+        ++current.task.rowVersion;
+        return persistence::DbResult<project::PublicationTask>::success(current.task);
+    }
     persistence::DbResult<project::CurrentPublicationSource> loadCurrentSource(
         QStringView id, project::PublicationTaskStatus =
             project::PublicationTaskStatus::PendingAuthorization) override
@@ -153,10 +164,26 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     first.result.waitForFinished();
     QVERIFY(first.result.result());
     QCOMPARE(worker.metrics().processed, quint64{1});
-    QCOMPARE(worker.metrics().inFlight, qsizetype{0});
+    QTRY_COMPARE(worker.metrics().inFlight, qsizetype{0});
     const quintptr mainThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
     QVERIFY(activity->createdOn != mainThread);
     QCOMPARE(activity->readOn.load(), activity->createdOn.load());
+    auto transition = worker.submitTransition(QStringLiteral("publication-1"),
+        project::PublicationTaskStatus::PendingAuthorization,
+        project::PublicationTaskStatus::Preparing, 1);
+    QVERIFY(transition.accepted());
+    transition.result.waitForFinished();
+    QVERIFY(transition.result.result());
+    QCOMPARE(transition.result.result().value().rowVersion, quint64{2});
+    QCOMPARE(activity->transitionOn.load(), activity->createdOn.load());
+    QTRY_COMPARE(worker.metrics().inFlight, qsizetype{0});
+    auto duplicateTransition = worker.submitTransition(
+        QStringLiteral("publication-1"),
+        project::PublicationTaskStatus::PendingAuthorization,
+        project::PublicationTaskStatus::Preparing, 1);
+    QVERIFY(duplicateTransition.accepted());
+    duplicateTransition.result.waitForFinished();
+    QVERIFY(!duplicateTransition.result.result());
     QVERIFY(worker.stop(&error));
     QVERIFY(!worker.isRunning());
     QCOMPARE(worker.submit(QStringLiteral("publication-1"), session(now),

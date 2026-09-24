@@ -138,7 +138,8 @@ target_compile_definitions(powercommscada_unit_forward_config_publication PRIVAT
 powercommscada_add_unit_test(powercommscada_unit_forward_tls_session
     test_forward_tls_session.cpp)
 target_link_libraries(powercommscada_unit_forward_tls_session PRIVATE
-    powercommscada_integration_forward powercommscada_transport_qttlsframe)
+    powercommscada_integration_forward powercommscada_transport_qttlsframe
+    powercommscada_project)
 target_compile_definitions(powercommscada_unit_forward_tls_session PRIVATE
     FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 

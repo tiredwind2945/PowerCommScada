@@ -46,6 +46,19 @@ struct PublicationPreparationSubmission
     }
 };
 
+struct PublicationTaskTransitionSubmission
+{
+    PublicationPreparationSubmitStatus status =
+        PublicationPreparationSubmitStatus::NotRunning;
+    QFuture<persistence::DbResult<PublicationTask>> result;
+
+    bool accepted() const
+    {
+        return status == PublicationPreparationSubmitStatus::Accepted
+            && result.isValid();
+    }
+};
+
 using PublicationTaskRepositoryFactory =
     std::function<std::unique_ptr<IPublicationTaskRepository>(QString *error)>;
 
@@ -66,7 +79,12 @@ public:
     PublicationPreparationSubmission submit(
         QString publicationId, identity::CurrentSessionResult session,
         integration::forward_::ForwardWelcome admittedSession,
-        QSet<QString> admittedCapabilities);
+        QSet<QString> admittedCapabilities,
+        PublicationTaskStatus expectedStatus =
+            PublicationTaskStatus::PendingAuthorization);
+    PublicationTaskTransitionSubmission submitTransition(
+        QString publicationId, PublicationTaskStatus expectedStatus,
+        PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
     PublicationPreparationWorkerMetrics metrics() const;

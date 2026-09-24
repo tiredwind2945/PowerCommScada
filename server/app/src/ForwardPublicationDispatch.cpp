@@ -1,0 +1,153 @@
+#include "powercommscada/app/ForwardPublicationDispatch.h"
+
+#include "powercommscada/project/PublicationPreparationGate.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QThread>
+
+namespace powercommscada::app {
+
+using namespace integration::forward_;
+using namespace project;
+
+ForwardPublicationDispatch::ForwardPublicationDispatch(
+    const IRuntimeModelValidator &validator, QObject *parent)
+    : QObject(parent), m_validator(validator)
+{
+    m_deadline.setSingleShot(true);
+    connect(&m_deadline, &QTimer::timeout,
+            this, &ForwardPublicationDispatch::onTimeout);
+}
+
+ForwardPublicationDispatch::~ForwardPublicationDispatch()
+{
+    if (m_session && m_workflow
+        && (state() == ForwardPublicationState::Preparing
+            || state() == ForwardPublicationState::AwaitingReauthorization
+            || state() == ForwardPublicationState::Activating))
+        m_session->revoke();
+}
+
+bool ForwardPublicationDispatch::trustedReservation(
+    const AuthorizedPublicationSource &authorized,
+    const PublicationTask &reservedTask,
+    PublicationTaskStatus requiredStatus) const
+{
+    const auto &source = authorized.publication;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    return authorized.taskRowVersion > 0
+        && authorized.artifactRowVersion > 0
+        && authorized.authorizationEvaluatedAtUtc.isValid()
+        && authorized.authorizationEvaluatedAtUtc.timeSpec() == Qt::UTC
+        && authorized.authorizationEvaluatedAtUtc <= now
+        && authorized.authorizationEvaluatedAtUtc.msecsTo(now) <= 2000
+        && validatePublicationTask(reservedTask)
+        && reservedTask.status == requiredStatus
+        && authorized.taskStatus == requiredStatus
+        && reservedTask.rowVersion == authorized.taskRowVersion
+        && reservedTask.publicationId == source.publicationId
+        && reservedTask.projectId == source.projectId
+        && reservedTask.nodeId == source.nodeId
+        && reservedTask.revisionId == source.revisionId
+        && reservedTask.initiatedBy == source.initiatedBy
+        && reservedTask.expectedActualRevision == source.expectedActualRevision
+        && reservedTask.activationRequired == source.activationRequired
+        && reservedTask.sourceRowVersion == source.revisionRowVersion
+        && reservedTask.artifactRowVersion == authorized.artifactRowVersion
+        && reservedTask.modelSha256 == QCryptographicHash::hash(
+            source.projectModelJson, QCryptographicHash::Sha256).toHex();
+}
+
+bool ForwardPublicationDispatch::sendPrepare(
+    const AuthorizedPublicationSource &authorized,
+    const PublicationTask &reservedTask, ForwardTlsSession *session)
+{
+    if (QThread::currentThread() != thread() || m_workflow || !session
+        || session->thread() != thread() || !session->welcome()
+        || !trustedReservation(authorized, reservedTask,
+                               PublicationTaskStatus::Preparing))
+        return false;
+    for (const auto &capability : authorized.publication.requiredCapabilities)
+        if (!session->capabilities().contains(capability)) return false;
+    auto workflow = std::make_unique<ForwardPublicationWorkflow>(m_validator);
+    PrepareForwardConfig request;
+    if (!workflow->begin(authorized.publication, *session->welcome(),
+                         authorized.authorization, &request))
+        return false;
+    m_session = session;
+    m_workflow = std::move(workflow);
+    connect(session, &ForwardTlsSession::configResultReceived,
+            this, &ForwardPublicationDispatch::onResult);
+    connect(session, &ForwardTlsSession::closed,
+            this, &ForwardPublicationDispatch::onClosed);
+    if (!session->sendPrepare(request)) {
+        session->revoke();
+        return false;
+    }
+    m_deadline.start(15000);
+    emit stateChanged(state());
+    return true;
+}
+
+bool ForwardPublicationDispatch::sendActivate(
+    const AuthorizedPublicationSource &authorized,
+    const PublicationTask &reservedTask)
+{
+    if (QThread::currentThread() != thread() || !m_session || !m_workflow
+        || !m_session->welcome()
+        || state() != ForwardPublicationState::AwaitingReauthorization
+        || !trustedReservation(authorized, reservedTask,
+                               PublicationTaskStatus::Activating))
+        return false;
+    ForwardConfigContext context;
+    if (!m_workflow->reauthorizeAndActivate(
+            authorized.publication, *m_session->welcome(),
+            authorized.authorization, &context))
+        return false;
+    if (!m_session->sendActivate(context)) {
+        m_session->revoke();
+        return false;
+    }
+    m_deadline.start(15000);
+    emit stateChanged(state());
+    return true;
+}
+
+ForwardPublicationState ForwardPublicationDispatch::state() const
+{
+    return m_workflow ? m_workflow->state() : ForwardPublicationState::Idle;
+}
+
+void ForwardPublicationDispatch::onResult(const ForwardConfigResult &result)
+{
+    if (!m_workflow || !m_workflow->receive(result)) {
+        if (m_session) m_session->revoke();
+        return;
+    }
+    if (state() == ForwardPublicationState::AwaitingReauthorization)
+        m_deadline.start(30000);
+    else
+        m_deadline.stop();
+    emit stateChanged(state());
+}
+
+void ForwardPublicationDispatch::onClosed()
+{
+    m_deadline.stop();
+    if (!m_workflow) return;
+    const auto before = state();
+    m_workflow->sessionClosed();
+    if (state() != before) emit stateChanged(state());
+}
+
+void ForwardPublicationDispatch::onTimeout()
+{
+    if (!m_workflow) return;
+    const auto before = state();
+    m_workflow->timedOut();
+    if (m_session) m_session->revoke();
+    if (state() != before) emit stateChanged(state());
+}
+
+} // namespace powercommscada::app

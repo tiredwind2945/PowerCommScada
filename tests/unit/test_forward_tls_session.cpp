@@ -1,8 +1,11 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
+#include "powercommscada/app/ForwardPublicationDispatch.h"
+#include "powercommscada/project/PublicationPreparationGate.h"
 
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
@@ -72,7 +75,7 @@ QByteArray frame(QByteArrayView payload)
     return result;
 }
 
-QByteArray hello(bool wrongIdentity = false)
+QByteArray hello(bool wrongIdentity = false, bool firstApply = false)
 {
     QFile file(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-hello.json"));
     if (!file.open(QIODevice::ReadOnly)) return {};
@@ -80,6 +83,11 @@ QByteArray hello(bool wrongIdentity = false)
     if (wrongIdentity)
         object.insert(QStringLiteral("machineIdentityId"),
                       QStringLiteral("machine-other"));
+    if (firstApply)
+        object.insert(QStringLiteral("capabilities"), QJsonArray{
+            QStringLiteral("configFirstApply"),
+            QStringLiteral("pointSnapshotCursor"),
+            QStringLiteral("pointUpdateBatch")});
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
@@ -118,6 +126,13 @@ TrustedForwardPeer trustedPeer()
                                           QString{});
     return result;
 }
+
+class AcceptModel final : public IRuntimeModelValidator
+{
+public:
+    RuntimeModelValidation validate(QByteArrayView) const override
+    { return {true, {}}; }
+};
 
 } // namespace
 
@@ -184,7 +199,8 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
                                   QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
     QVERIFY(!hello().isEmpty());
-    QCOMPARE(client.write(frame(hello())), frame(hello()).size());
+    QCOMPARE(client.write(frame(hello(false, true))),
+             frame(hello(false, true)).size());
     QTRY_VERIFY_WITH_TIMEOUT(acceptedConnections > 0, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(admitted, 5000);
     QVERIFY(session && session->welcome());
@@ -207,7 +223,54 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     auto wrongBaseline = prepare;
     wrongBaseline.expectedActualRevision = QStringLiteral("revision-old");
     QVERIFY(!session->sendPrepare(wrongBaseline));
-    QVERIFY(session->sendPrepare(prepare));
+    AcceptModel modelValidator;
+    powercommscada::app::ForwardPublicationDispatch dispatch(modelValidator);
+    powercommscada::project::AuthorizedPublicationSource authorized;
+    authorized.publication.publicationId = prepare.context.publicationId;
+    authorized.publication.projectId = prepare.context.projectId;
+    authorized.publication.nodeId = prepare.context.nodeId;
+    authorized.publication.revisionId = prepare.context.configRevision;
+    authorized.publication.initiatedBy = prepare.initiatedBy;
+    authorized.publication.projectModelJson = prepare.projectModelJson;
+    authorized.publication.requiredCapabilities.insert(
+        QStringLiteral("configFirstApply"));
+    authorized.publication.projectRowVersion = 2;
+    authorized.publication.revisionRowVersion = 3;
+    authorized.authorization.authzVersion = 1;
+    powercommscada::identity::RoleBinding binding;
+    binding.subjectId = prepare.initiatedBy;
+    binding.roleId = QStringLiteral("publisher");
+    binding.projectId = prepare.context.projectId;
+    binding.scopeType = powercommscada::identity::ScopeType::Project;
+    binding.scopeId = prepare.context.projectId;
+    binding.permissions.insert(QStringLiteral("project.publish"));
+    authorized.authorization.bindings.append(binding);
+    authorized.taskStatus =
+        powercommscada::project::PublicationTaskStatus::Preparing;
+    authorized.taskRowVersion = 2;
+    authorized.artifactRowVersion = 1;
+    authorized.authorizationEvaluatedAtUtc = QDateTime::currentDateTimeUtc();
+    powercommscada::project::PublicationTask reserved;
+    reserved.publicationId = authorized.publication.publicationId;
+    reserved.projectId = authorized.publication.projectId;
+    reserved.nodeId = authorized.publication.nodeId;
+    reserved.revisionId = authorized.publication.revisionId;
+    reserved.initiatedBy = authorized.publication.initiatedBy;
+    reserved.sourceRowVersion = authorized.publication.revisionRowVersion;
+    reserved.artifactRowVersion = authorized.artifactRowVersion;
+    reserved.modelSha256 = prepare.context.modelSha256;
+    reserved.rowVersion = 2;
+    reserved.createdAtUtc = QDateTime::currentDateTimeUtc().addSecs(-60);
+    reserved.updatedAtUtc = QDateTime::currentDateTimeUtc();
+    reserved.status = powercommscada::project::PublicationTaskStatus::Preparing;
+    auto staleAuthorization = authorized;
+    staleAuthorization.authorizationEvaluatedAtUtc =
+        QDateTime::currentDateTimeUtc().addSecs(-3);
+    QVERIFY(!dispatch.sendPrepare(staleAuthorization, reserved, session));
+    auto wrongReservation = reserved;
+    wrongReservation.rowVersion = 3;
+    QVERIFY(!dispatch.sendPrepare(authorized, wrongReservation, session));
+    QVERIFY(dispatch.sendPrepare(authorized, reserved, session));
     QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &received)).object()
                  .value(QStringLiteral("messageType")),
              QJsonValue(QStringLiteral("PrepareConfig")));
@@ -216,7 +279,15 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     client.write(frame(prepared));
     QTRY_COMPARE_WITH_TIMEOUT(resultCount, 1, 5000);
     QCOMPARE(lastPhase, ForwardConfigPhase::Prepared);
-    QVERIFY(session->sendActivate(prepare.context));
+    QCOMPARE(dispatch.state(),
+             powercommscada::project::ForwardPublicationState::AwaitingReauthorization);
+    authorized.taskStatus =
+        powercommscada::project::PublicationTaskStatus::Activating;
+    authorized.taskRowVersion = 4;
+    authorized.authorizationEvaluatedAtUtc = QDateTime::currentDateTimeUtc();
+    reserved.status = powercommscada::project::PublicationTaskStatus::Activating;
+    reserved.rowVersion = 4;
+    QVERIFY(dispatch.sendActivate(authorized, reserved));
     QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &received)).object()
                  .value(QStringLiteral("messageType")),
              QJsonValue(QStringLiteral("ActivateConfig")));
@@ -225,12 +296,16 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
     client.write(frame(applied));
     QTRY_COMPARE_WITH_TIMEOUT(resultCount, 2, 5000);
     QCOMPARE(lastPhase, ForwardConfigPhase::Applied);
+    QCOMPARE(dispatch.state(),
+             powercommscada::project::ForwardPublicationState::NodeAppliedPendingCommit);
 
     QByteArray oversized(4, Qt::Uninitialized);
     qToBigEndian<quint32>(4097, reinterpret_cast<uchar *>(oversized.data()));
     client.write(oversized);
     QTRY_VERIFY_WITH_TIMEOUT(client.state() == QAbstractSocket::UnconnectedState, 5000);
     QVERIFY(!session);
+    QCOMPARE(dispatch.state(),
+             powercommscada::project::ForwardPublicationState::ActualUnknown);
 }
 
 void TestForwardTlsSession::rejectsWrongClaimAndUnknownCertificate()

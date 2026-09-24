@@ -43,7 +43,9 @@ PublicationPreparationGate::authorize(
         || current.authorization.authzVersion != current.user.authzVersion)
         return Result::failure(denied(QStringLiteral("PUBLICATION_SESSION_STALE")));
     if (expectedStatus != PublicationTaskStatus::PendingAuthorization
-        && expectedStatus != PublicationTaskStatus::Prepared)
+        && expectedStatus != PublicationTaskStatus::Preparing
+        && expectedStatus != PublicationTaskStatus::Prepared
+        && expectedStatus != PublicationTaskStatus::Activating)
         return Result::failure(conflict(QStringLiteral("PUBLICATION_STATE_INVALID")));
     const auto loaded = m_tasks.loadCurrentSource(publicationId, expectedStatus);
     if (!loaded) return Result::failure(loaded.error());
@@ -92,7 +94,9 @@ PublicationPreparationGate::authorize(
     publication.activationRequired = task.activationRequired;
     publication.projectRowVersion = source.projectRowVersion;
     publication.revisionRowVersion = source.revisionRowVersion;
-    return Result::success({std::move(publication), current.authorization});
+    return Result::success({std::move(publication), current.authorization,
+                            task.status, task.rowVersion, artifact.rowVersion,
+                            currentSession.evaluatedAtUtc});
 }
 
 } // namespace powercommscada::project

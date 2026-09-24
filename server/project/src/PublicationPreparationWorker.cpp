@@ -14,10 +14,12 @@
 namespace powercommscada::project {
 namespace {
 using Result = persistence::DbResult<AuthorizedPublicationSource>;
+using TaskResult = persistence::DbResult<PublicationTask>;
 
-Result unavailable()
+template<typename T>
+persistence::DbResult<T> unavailable()
 {
-    return Result::failure({persistence::DbErrorCode::Unavailable,
+    return persistence::DbResult<T>::failure({persistence::DbErrorCode::Unavailable,
         QStringLiteral("发布准备工作线程不可用"),
         QStringLiteral("PUBLICATION_WORKER_UNAVAILABLE"), true});
 }
@@ -29,11 +31,18 @@ public:
     enum class State { Stopped, Starting, Running, Stopping, Failed };
     struct Pending
     {
+        enum class Kind { Authorize, Transition } kind = Kind::Authorize;
         QString publicationId;
         identity::CurrentSessionResult session;
         integration::forward_::ForwardWelcome admittedSession;
         QSet<QString> admittedCapabilities;
-        std::shared_ptr<QPromise<Result>> completion;
+        PublicationTaskStatus expectedStatus =
+            PublicationTaskStatus::PendingAuthorization;
+        PublicationTaskStatus nextStatus =
+            PublicationTaskStatus::PendingAuthorization;
+        quint64 expectedTaskRowVersion = 0;
+        std::shared_ptr<QPromise<Result>> authorizationCompletion;
+        std::shared_ptr<QPromise<TaskResult>> transitionCompletion;
     };
 
     Impl(PublicationTaskRepositoryFactory repositoryFactory,
@@ -97,20 +106,46 @@ public:
                 }
             }
             for (auto &entry : rejected) {
-                entry.completion->addResult(unavailable());
-                entry.completion->finish();
+                if (entry.kind == Pending::Kind::Authorize) {
+                    entry.authorizationCompletion->addResult(
+                        unavailable<AuthorizedPublicationSource>());
+                    entry.authorizationCompletion->finish();
+                } else {
+                    entry.transitionCompletion->addResult(
+                        unavailable<PublicationTask>());
+                    entry.transitionCompletion->finish();
+                }
             }
             if (!hasItem) break;
             try {
-                item.completion->addResult(gate.authorize(
-                    item.publicationId, item.session, item.admittedSession,
-                    item.admittedCapabilities, QDateTime::currentDateTimeUtc()));
+                if (item.kind == Pending::Kind::Authorize)
+                    item.authorizationCompletion->addResult(gate.authorize(
+                        item.publicationId, item.session, item.admittedSession,
+                        item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
+                        item.expectedStatus));
+                else
+                    item.transitionCompletion->addResult(repository->transition(
+                        item.publicationId, item.expectedStatus, item.nextStatus,
+                        item.expectedTaskRowVersion));
             } catch (const std::exception &) {
-                item.completion->addResult(unavailable());
+                if (item.kind == Pending::Kind::Authorize)
+                    item.authorizationCompletion->addResult(
+                        unavailable<AuthorizedPublicationSource>());
+                else
+                    item.transitionCompletion->addResult(
+                        unavailable<PublicationTask>());
             } catch (...) {
-                item.completion->addResult(unavailable());
+                if (item.kind == Pending::Kind::Authorize)
+                    item.authorizationCompletion->addResult(
+                        unavailable<AuthorizedPublicationSource>());
+                else
+                    item.transitionCompletion->addResult(
+                        unavailable<PublicationTask>());
             }
-            item.completion->finish();
+            if (item.kind == Pending::Kind::Authorize)
+                item.authorizationCompletion->finish();
+            else
+                item.transitionCompletion->finish();
             {
                 QMutexLocker locker(&mutex);
                 --inFlight;
@@ -179,7 +214,8 @@ bool BoundedPublicationPreparationWorker::start(QString *error)
 PublicationPreparationSubmission BoundedPublicationPreparationWorker::submit(
     QString publicationId, identity::CurrentSessionResult session,
     integration::forward_::ForwardWelcome admittedSession,
-    QSet<QString> admittedCapabilities)
+    QSet<QString> admittedCapabilities,
+    PublicationTaskStatus expectedStatus)
 {
     QMutexLocker locker(&m_impl->mutex);
     if (m_impl->state != Impl::State::Running
@@ -199,10 +235,49 @@ PublicationPreparationSubmission BoundedPublicationPreparationWorker::submit(
     completion->start();
     auto future = completion->future();
     ++m_impl->inFlight;
-    m_impl->pending.push_back(Impl::Pending{
-        std::move(publicationId), std::move(session),
-        std::move(admittedSession), std::move(admittedCapabilities),
-        std::move(completion)});
+    Impl::Pending item;
+    item.publicationId = std::move(publicationId);
+    item.session = std::move(session);
+    item.admittedSession = std::move(admittedSession);
+    item.admittedCapabilities = std::move(admittedCapabilities);
+    item.expectedStatus = expectedStatus;
+    item.authorizationCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    m_impl->workAvailable.wakeOne();
+    return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
+}
+
+PublicationTaskTransitionSubmission
+BoundedPublicationPreparationWorker::submitTransition(
+    QString publicationId, PublicationTaskStatus expectedStatus,
+    PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        if (m_impl->state == Impl::State::Running)
+            ++m_impl->rejectedCapacity;
+        else if (m_impl->state == Impl::State::Stopping)
+            ++m_impl->rejectedShutdown;
+        return {m_impl->state == Impl::State::Stopping
+                    ? PublicationPreparationSubmitStatus::ShuttingDown
+                    : m_impl->state != Impl::State::Running
+                        ? PublicationPreparationSubmitStatus::NotRunning
+                        : PublicationPreparationSubmitStatus::CapacityExceeded,
+                {}};
+    }
+    auto completion = std::make_shared<QPromise<TaskResult>>();
+    completion->start();
+    auto future = completion->future();
+    ++m_impl->inFlight;
+    Impl::Pending item;
+    item.kind = Impl::Pending::Kind::Transition;
+    item.publicationId = std::move(publicationId);
+    item.expectedStatus = expectedStatus;
+    item.nextStatus = nextStatus;
+    item.expectedTaskRowVersion = expectedTaskRowVersion;
+    item.transitionCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
     m_impl->workAvailable.wakeOne();
     return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
 }

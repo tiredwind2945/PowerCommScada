@@ -259,7 +259,9 @@ MySqlPublicationTaskRepository::loadCurrentSource(
     if (!thread) return Result::failure(thread.error());
     if (!validId(publicationId)
         || (expectedStatus != project::PublicationTaskStatus::PendingAuthorization
-            && expectedStatus != project::PublicationTaskStatus::Prepared))
+            && expectedStatus != project::PublicationTaskStatus::Preparing
+            && expectedStatus != project::PublicationTaskStatus::Prepared
+            && expectedStatus != project::PublicationTaskStatus::Activating))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务 ID 无效"),
             QStringLiteral("PUBLICATION_SOURCE_QUERY_INVALID")));

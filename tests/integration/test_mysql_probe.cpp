@@ -800,6 +800,8 @@ int main(int argc, char *argv[])
             lifecycleId, *readOne.value(), QStringLiteral("user-it"), {}, true);
         const auto preparing = tasks->transition(lifecycleId,
             PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
+        const auto preparingSource = tasks->loadCurrentSource(
+            lifecycleId, PublicationStatus::Preparing);
         const auto duplicatePreparing = tasks->transition(lifecycleId,
             PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
         const auto prepared = tasks->transition(lifecycleId,
@@ -808,6 +810,8 @@ int main(int argc, char *argv[])
             lifecycleId, PublicationStatus::Prepared);
         const auto activating = tasks->transition(lifecycleId,
             PublicationStatus::Prepared, PublicationStatus::Activating, 3);
+        const auto activatingSource = tasks->loadCurrentSource(
+            lifecycleId, PublicationStatus::Activating);
         const auto unknown = tasks->transition(lifecycleId,
             PublicationStatus::Activating, PublicationStatus::ActualUnknown, 4);
         const auto retryUnknown = tasks->transition(lifecycleId,
@@ -815,7 +819,8 @@ int main(int argc, char *argv[])
         if (!lifecycle || !preparing || preparing.value().rowVersion != 2
             || duplicatePreparing || duplicatePreparing.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict
-            || !prepared || !lifecyclePreparedSource || !activating || !unknown
+            || !preparingSource || !prepared || !lifecyclePreparedSource
+            || !activating || !activatingSource || !unknown
             || unknown.value().status != PublicationStatus::ActualUnknown
             || retryUnknown || retryUnknown.error().code
                 != powercommscada::persistence::DbErrorCode::InvalidData) {

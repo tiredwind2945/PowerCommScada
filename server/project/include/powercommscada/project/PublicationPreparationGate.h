@@ -10,6 +10,11 @@ struct AuthorizedPublicationSource
 {
     TrustedForwardPublication publication;
     identity::AuthorizationSnapshot authorization;
+    PublicationTaskStatus taskStatus =
+        PublicationTaskStatus::PendingAuthorization;
+    quint64 taskRowVersion = 0;
+    quint64 artifactRowVersion = 0;
+    QDateTime authorizationEvaluatedAtUtc;
 };
 
 // Preflight after SessionService.currentSession. It creates no durable grant;

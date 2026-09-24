@@ -155,6 +155,14 @@ void TestPublicationPreparationGate::acceptsCurrentSourceAndSession()
     QVERIFY(gate.authorize(QStringLiteral("publication-1"), session(),
                            nodeSession(), capabilities, now,
                            project::PublicationTaskStatus::Prepared));
+    tasks.current.task.status = project::PublicationTaskStatus::Preparing;
+    const auto preparing = gate.authorize(QStringLiteral("publication-1"),
+        session(), nodeSession(), capabilities, now,
+        project::PublicationTaskStatus::Preparing);
+    QVERIFY(preparing);
+    QCOMPARE(preparing.value().taskStatus,
+             project::PublicationTaskStatus::Preparing);
+    QCOMPARE(preparing.value().taskRowVersion, quint64{1});
 }
 
 void TestPublicationPreparationGate::rejectsChangedSessionAndPermissions()
