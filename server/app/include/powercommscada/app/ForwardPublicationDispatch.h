@@ -33,7 +33,11 @@ public:
                      integration::forward_::ForwardTlsSession *session);
     bool sendActivate(const project::AuthorizedPublicationSource &authorized,
                       const project::PublicationTask &reservedTask);
+    // Call only after the durable task/project transaction has completed or
+    // its result has been classified as unknown.
+    bool recordCommitOutcome(bool committed);
     project::ForwardPublicationState state() const;
+    QString actualRevision() const;
 
 signals:
     void stateChanged(project::ForwardPublicationState state);

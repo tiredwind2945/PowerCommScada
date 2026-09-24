@@ -119,6 +119,19 @@ ForwardPublicationState ForwardPublicationDispatch::state() const
     return m_workflow ? m_workflow->state() : ForwardPublicationState::Idle;
 }
 
+QString ForwardPublicationDispatch::actualRevision() const
+{
+    return m_workflow ? m_workflow->actualRevision() : QString{};
+}
+
+bool ForwardPublicationDispatch::recordCommitOutcome(bool committed)
+{
+    if (QThread::currentThread() != thread() || !m_workflow
+        || !m_workflow->recordCommitOutcome(committed)) return false;
+    emit stateChanged(state());
+    return true;
+}
+
 void ForwardPublicationDispatch::onResult(const ForwardConfigResult &result)
 {
     if (!m_workflow || !m_workflow->receive(result)) {

@@ -41,6 +41,12 @@ public:
     virtual persistence::DbResult<PublicationTask> transition(
         QStringView publicationId, PublicationTaskStatus expectedStatus,
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion) = 0;
+    // Only after a matching Applied receipt was verified by the workflow.
+    // Atomically promotes a one-node draft and completes its task. Multi-node
+    // revisions require a separate aggregate publication protocol.
+    virtual persistence::DbResult<PublicationTask> commitAppliedSingleNode(
+        QStringView publicationId, quint64 expectedTaskRowVersion,
+        quint64 expectedProjectRowVersion, QStringView actualRevisionId) = 0;
 };
 
 } // namespace powercommscada::project

@@ -5,6 +5,7 @@
 #include <QThread>
 
 #include <atomic>
+#include <tuple>
 
 using namespace powercommscada;
 
@@ -14,6 +15,7 @@ struct Activity
     std::atomic<quintptr> createdOn{0};
     std::atomic<quintptr> readOn{0};
     std::atomic<quintptr> transitionOn{0};
+    std::atomic<quintptr> commitOn{0};
     std::atomic<bool> reading{false};
 };
 
@@ -73,6 +75,22 @@ public:
             return persistence::DbResult<project::PublicationTask>::failure(
                 {persistence::DbErrorCode::Conflict, {}, {}, false});
         current.task.status = next;
+        ++current.task.rowVersion;
+        return persistence::DbResult<project::PublicationTask>::success(current.task);
+    }
+    persistence::DbResult<project::PublicationTask> commitAppliedSingleNode(
+        QStringView id, quint64 taskVersion, quint64 projectVersion,
+        QStringView actualRevisionId) override
+    {
+        activity->commitOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
+        if (id != current.task.publicationId || taskVersion != current.task.rowVersion
+            || projectVersion != current.projectRowVersion
+            || actualRevisionId != current.task.revisionId
+            || current.task.status
+                != project::PublicationTaskStatus::NodeAppliedPendingCommit)
+            return persistence::DbResult<project::PublicationTask>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        current.task.status = project::PublicationTaskStatus::Completed;
         ++current.task.rowVersion;
         return persistence::DbResult<project::PublicationTask>::success(current.task);
     }
@@ -184,6 +202,33 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     QVERIFY(duplicateTransition.accepted());
     duplicateTransition.result.waitForFinished();
     QVERIFY(!duplicateTransition.result.result());
+    for (const auto [from, to, version] : {
+             std::tuple{project::PublicationTaskStatus::Preparing,
+                        project::PublicationTaskStatus::Prepared, quint64{2}},
+             std::tuple{project::PublicationTaskStatus::Prepared,
+                        project::PublicationTaskStatus::Activating, quint64{3}},
+             std::tuple{project::PublicationTaskStatus::Activating,
+                        project::PublicationTaskStatus::NodeAppliedPendingCommit,
+                        quint64{4}}}) {
+        auto step = worker.submitTransition(QStringLiteral("publication-1"),
+                                            from, to, version);
+        QVERIFY(step.accepted());
+        step.result.waitForFinished();
+        QVERIFY(step.result.result());
+    }
+    auto commit = worker.submitCommitAppliedSingleNode(
+        QStringLiteral("publication-1"), 5, 2, QStringLiteral("revision-1"));
+    QVERIFY(commit.accepted());
+    commit.result.waitForFinished();
+    QVERIFY(commit.result.result());
+    QCOMPARE(commit.result.result().value().status,
+             project::PublicationTaskStatus::Completed);
+    QCOMPARE(activity->commitOn.load(), activity->createdOn.load());
+    auto duplicateCommit = worker.submitCommitAppliedSingleNode(
+        QStringLiteral("publication-1"), 5, 2, QStringLiteral("revision-1"));
+    QVERIFY(duplicateCommit.accepted());
+    duplicateCommit.result.waitForFinished();
+    QVERIFY(!duplicateCommit.result.result());
     QVERIFY(worker.stop(&error));
     QVERIFY(!worker.isRunning());
     QCOMPARE(worker.submit(QStringLiteral("publication-1"), session(now),

@@ -31,7 +31,7 @@ public:
     enum class State { Stopped, Starting, Running, Stopping, Failed };
     struct Pending
     {
-        enum class Kind { Authorize, Transition } kind = Kind::Authorize;
+        enum class Kind { Authorize, Transition, CommitAppliedSingleNode } kind = Kind::Authorize;
         QString publicationId;
         identity::CurrentSessionResult session;
         integration::forward_::ForwardWelcome admittedSession;
@@ -41,6 +41,8 @@ public:
         PublicationTaskStatus nextStatus =
             PublicationTaskStatus::PendingAuthorization;
         quint64 expectedTaskRowVersion = 0;
+        quint64 expectedProjectRowVersion = 0;
+        QString actualRevisionId;
         std::shared_ptr<QPromise<Result>> authorizationCompletion;
         std::shared_ptr<QPromise<TaskResult>> transitionCompletion;
     };
@@ -123,10 +125,15 @@ public:
                         item.publicationId, item.session, item.admittedSession,
                         item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
                         item.expectedStatus));
-                else
+                else if (item.kind == Pending::Kind::Transition)
                     item.transitionCompletion->addResult(repository->transition(
                         item.publicationId, item.expectedStatus, item.nextStatus,
                         item.expectedTaskRowVersion));
+                else
+                    item.transitionCompletion->addResult(
+                        repository->commitAppliedSingleNode(
+                            item.publicationId, item.expectedTaskRowVersion,
+                            item.expectedProjectRowVersion, item.actualRevisionId));
             } catch (const std::exception &) {
                 if (item.kind == Pending::Kind::Authorize)
                     item.authorizationCompletion->addResult(
@@ -276,6 +283,41 @@ BoundedPublicationPreparationWorker::submitTransition(
     item.expectedStatus = expectedStatus;
     item.nextStatus = nextStatus;
     item.expectedTaskRowVersion = expectedTaskRowVersion;
+    item.transitionCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    m_impl->workAvailable.wakeOne();
+    return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
+}
+
+PublicationTaskTransitionSubmission
+BoundedPublicationPreparationWorker::submitCommitAppliedSingleNode(
+    QString publicationId, quint64 expectedTaskRowVersion,
+    quint64 expectedProjectRowVersion, QString actualRevisionId)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        if (m_impl->state == Impl::State::Running)
+            ++m_impl->rejectedCapacity;
+        else if (m_impl->state == Impl::State::Stopping)
+            ++m_impl->rejectedShutdown;
+        return {m_impl->state == Impl::State::Stopping
+                    ? PublicationPreparationSubmitStatus::ShuttingDown
+                    : m_impl->state != Impl::State::Running
+                        ? PublicationPreparationSubmitStatus::NotRunning
+                        : PublicationPreparationSubmitStatus::CapacityExceeded,
+                {}};
+    }
+    auto completion = std::make_shared<QPromise<TaskResult>>();
+    completion->start();
+    auto future = completion->future();
+    ++m_impl->inFlight;
+    Impl::Pending item;
+    item.kind = Impl::Pending::Kind::CommitAppliedSingleNode;
+    item.publicationId = std::move(publicationId);
+    item.expectedTaskRowVersion = expectedTaskRowVersion;
+    item.expectedProjectRowVersion = expectedProjectRowVersion;
+    item.actualRevisionId = std::move(actualRevisionId);
     item.transitionCompletion = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     m_impl->workAvailable.wakeOne();

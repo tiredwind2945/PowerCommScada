@@ -85,6 +85,9 @@ public:
     PublicationTaskTransitionSubmission submitTransition(
         QString publicationId, PublicationTaskStatus expectedStatus,
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion);
+    PublicationTaskTransitionSubmission submitCommitAppliedSingleNode(
+        QString publicationId, quint64 expectedTaskRowVersion,
+        quint64 expectedProjectRowVersion, QString actualRevisionId);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
     PublicationPreparationWorkerMetrics metrics() const;

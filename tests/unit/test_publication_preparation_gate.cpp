@@ -58,6 +58,9 @@ public:
         QStringView, project::PublicationTaskStatus,
         project::PublicationTaskStatus, quint64) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
+    persistence::DbResult<project::PublicationTask> commitAppliedSingleNode(
+        QStringView, quint64, quint64, QStringView) override
+    { return persistence::DbResult<project::PublicationTask>::failure({}); }
     persistence::DbResult<project::CurrentPublicationSource> loadCurrentSource(
         QStringView id, project::PublicationTaskStatus =
             project::PublicationTaskStatus::PendingAuthorization) override

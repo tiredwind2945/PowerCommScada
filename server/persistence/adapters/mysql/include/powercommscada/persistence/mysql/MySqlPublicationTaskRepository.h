@@ -32,6 +32,9 @@ public:
         QStringView publicationId, project::PublicationTaskStatus expectedStatus,
         project::PublicationTaskStatus nextStatus,
         quint64 expectedTaskRowVersion) override;
+    DbResult<project::PublicationTask> commitAppliedSingleNode(
+        QStringView publicationId, quint64 expectedTaskRowVersion,
+        quint64 expectedProjectRowVersion, QStringView actualRevisionId) override;
 
 private:
     class Impl;

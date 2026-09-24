@@ -404,4 +404,172 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
     return Result::success(*stored.value());
 }
 
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitAppliedSingleNode(
+    QStringView publicationId, quint64 expectedTaskRowVersion,
+    quint64 expectedProjectRowVersion, QStringView actualRevisionId)
+{
+    using Result = DbResult<project::PublicationTask>;
+    const auto thread = m_impl->owner.verifyAccess(
+        QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(publicationId) || !validId(actualRevisionId)
+        || expectedTaskRowVersion == 0 || expectedProjectRowVersion == 0
+        || expectedTaskRowVersion == std::numeric_limits<quint64>::max()
+        || expectedProjectRowVersion == std::numeric_limits<quint64>::max())
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布确认参数无效"),
+            QStringLiteral("PUBLICATION_COMMIT_INPUT_INVALID")));
+
+    // Resolve the project before locking, then verify the task under the lock.
+    // All project writers lock the project row before its revision rows.
+    QSqlQuery lookup(m_impl->database);
+    lookup.prepare(QStringLiteral(
+        "SELECT project_id FROM project_publication_tasks WHERE publication_id=?"));
+    lookup.addBindValue(publicationId.toString());
+    if (!lookup.exec())
+        return Result::failure(sqlError(QStringLiteral("无法查找发布工程"),
+            lookup.lastError(), QStringLiteral("PUBLICATION_COMMIT_LOOKUP_FAILED")));
+    if (!lookup.next())
+        return Result::failure(error(DbErrorCode::NotFound,
+            QStringLiteral("发布任务不存在"), QStringLiteral("PUBLICATION_COMMIT_NOT_FOUND")));
+    const QString projectId = lookup.value(0).toString();
+    lookup.finish();
+
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始发布确认事务"),
+            m_impl->database.lastError(), QStringLiteral("PUBLICATION_COMMIT_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(failure));
+    };
+    const auto conflict = [fail]() -> Result {
+        return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("发布来源、节点范围或当前工程版本已变化"),
+            QStringLiteral("PUBLICATION_COMMIT_CONFLICT")));
+    };
+    QSqlQuery projectRow(m_impl->database);
+    projectRow.prepare(QStringLiteral(
+        "SELECT project_status, active_revision_id, row_version FROM projects "
+        "WHERE project_id=? FOR UPDATE"));
+    projectRow.addBindValue(projectId);
+    if (!projectRow.exec())
+        return fail(sqlError(QStringLiteral("无法锁定发布工程"), projectRow.lastError(),
+            QStringLiteral("PUBLICATION_COMMIT_PROJECT_READ_FAILED")));
+    if (!projectRow.next()) return conflict();
+    const QString projectStatus = projectRow.value(0).toString();
+    const QString activeRevision = projectRow.value(1).toString();
+    const quint64 projectVersion = projectRow.value(2).toULongLong();
+    projectRow.finish();
+
+    QSqlQuery taskRow(m_impl->database);
+    taskRow.prepare(QStringLiteral(
+        "SELECT t.project_id, t.revision_id, t.node_id, "
+        "t.expected_actual_revision, t.source_row_version, "
+        "t.artifact_row_version, t.model_sha256, t.activation_required, "
+        "t.task_status, t.row_version, r.project_id, r.revision_status, "
+        "r.row_version, a.source_row_version, a.row_version, a.model_sha256 "
+        "FROM project_publication_tasks t "
+        "JOIN project_revisions r ON r.revision_id=t.revision_id "
+        "JOIN project_node_runtime_artifacts a "
+        "ON a.revision_id=t.revision_id AND a.node_id=t.node_id "
+        "WHERE t.publication_id=? FOR UPDATE"));
+    taskRow.addBindValue(publicationId.toString());
+    if (!taskRow.exec())
+        return fail(sqlError(QStringLiteral("无法锁定发布来源"), taskRow.lastError(),
+            QStringLiteral("PUBLICATION_COMMIT_SOURCE_READ_FAILED")));
+    if (!taskRow.next()) return conflict();
+    const QString revisionId = taskRow.value(1).toString();
+    const QString nodeId = taskRow.value(2).toString();
+    const QString expectedActual = taskRow.value(3).toString();
+    const quint64 sourceVersion = taskRow.value(4).toULongLong();
+    const quint64 artifactVersion = taskRow.value(5).toULongLong();
+    const QString digest = taskRow.value(6).toString();
+    const bool activationRequired = taskRow.value(7).toBool();
+    const bool sourceValid = taskRow.value(0).toString() == projectId
+        && taskRow.value(8).toString()
+               == QStringLiteral("node_applied_pending_commit")
+        && taskRow.value(9).toULongLong() == expectedTaskRowVersion
+        && taskRow.value(10).toString() == projectId
+        && taskRow.value(11).toString() == QStringLiteral("draft")
+        && taskRow.value(12).toULongLong() == sourceVersion
+        && taskRow.value(13).toULongLong() == sourceVersion
+        && taskRow.value(14).toULongLong() == artifactVersion
+        && taskRow.value(15).toString() == digest;
+    taskRow.finish();
+    if (!sourceValid || revisionId != actualRevisionId || projectVersion != expectedProjectRowVersion
+        || activeRevision != expectedActual
+        || (projectStatus != QStringLiteral("active")
+            && projectStatus != QStringLiteral("pending_activation"))
+        || (projectStatus == QStringLiteral("pending_activation")
+            && (!activationRequired || !activeRevision.isEmpty())))
+        return conflict();
+
+    QSqlQuery nodes(m_impl->database);
+    nodes.prepare(QStringLiteral(
+        "SELECT COUNT(*), COUNT(DISTINCT node_id), MIN(node_id) "
+        "FROM project_channels WHERE revision_id=? AND enabled=1"));
+    nodes.addBindValue(revisionId);
+    if (!nodes.exec())
+        return fail(sqlError(QStringLiteral("无法核对发布节点范围"), nodes.lastError(),
+            QStringLiteral("PUBLICATION_COMMIT_NODES_READ_FAILED")));
+    if (!nodes.next() || nodes.value(0).toULongLong() == 0
+        || nodes.value(1).toULongLong() != 1
+        || nodes.value(2).toString() != nodeId) return conflict();
+    nodes.finish();
+
+    QSqlQuery revisionUpdate(m_impl->database);
+    revisionUpdate.prepare(QStringLiteral(
+        "UPDATE project_revisions SET revision_status='published', "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE revision_id=? AND revision_status='draft' AND row_version=?"));
+    revisionUpdate.addBindValue(revisionId);
+    revisionUpdate.addBindValue(QVariant::fromValue(sourceVersion));
+    if (!revisionUpdate.exec())
+        return fail(sqlError(QStringLiteral("无法确认已发布修订"), revisionUpdate.lastError(),
+            QStringLiteral("PUBLICATION_COMMIT_REVISION_FAILED")));
+    if (revisionUpdate.numRowsAffected() != 1) return conflict();
+    revisionUpdate.finish();
+
+    QSqlQuery projectUpdate(m_impl->database);
+    projectUpdate.prepare(QStringLiteral(
+        "UPDATE projects SET project_status='active', active_revision_id=?, "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE project_id=? AND row_version=? AND "
+        "COALESCE(active_revision_id, '')=?"));
+    projectUpdate.addBindValue(revisionId);
+    projectUpdate.addBindValue(projectId);
+    projectUpdate.addBindValue(QVariant::fromValue(expectedProjectRowVersion));
+    projectUpdate.addBindValue(expectedActual);
+    if (!projectUpdate.exec())
+        return fail(sqlError(QStringLiteral("无法更新工程生效版本"), projectUpdate.lastError(),
+            QStringLiteral("PUBLICATION_COMMIT_PROJECT_FAILED")));
+    if (projectUpdate.numRowsAffected() != 1) return conflict();
+    projectUpdate.finish();
+
+    QSqlQuery taskUpdate(m_impl->database);
+    taskUpdate.prepare(QStringLiteral(
+        "UPDATE project_publication_tasks SET task_status='completed', "
+        "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+        "WHERE publication_id=? AND task_status='node_applied_pending_commit' "
+        "AND row_version=?"));
+    taskUpdate.addBindValue(publicationId.toString());
+    taskUpdate.addBindValue(QVariant::fromValue(expectedTaskRowVersion));
+    if (!taskUpdate.exec())
+        return fail(sqlError(QStringLiteral("无法完成发布任务"), taskUpdate.lastError(),
+            QStringLiteral("PUBLICATION_COMMIT_TASK_FAILED")));
+    if (taskUpdate.numRowsAffected() != 1) return conflict();
+    taskUpdate.finish();
+
+    if (!m_impl->database.commit())
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("发布确认结果未知，请按任务与工程版本查证"),
+            QStringLiteral("PUBLICATION_COMMIT_RESULT_UNKNOWN")));
+    const auto stored = find(publicationId);
+    if (!stored || !stored.value())
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("无法核实发布确认结果"),
+            QStringLiteral("PUBLICATION_COMMIT_VERIFY_UNKNOWN")));
+    return Result::success(*stored.value());
+}
+
 } // namespace powercommscada::persistence::mysql

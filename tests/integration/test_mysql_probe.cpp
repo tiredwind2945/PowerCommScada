@@ -816,6 +816,28 @@ int main(int argc, char *argv[])
             PublicationStatus::Activating, PublicationStatus::ActualUnknown, 4);
         const auto retryUnknown = tasks->transition(lifecycleId,
             PublicationStatus::ActualUnknown, PublicationStatus::Preparing, 5);
+        const QString multiNodeId = QStringLiteral("publication-multi-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto multiPending = tasks->createPending(
+            multiNodeId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+        const auto multiPreparing = tasks->transition(multiNodeId,
+            PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
+        const auto multiPrepared = tasks->transition(multiNodeId,
+            PublicationStatus::Preparing, PublicationStatus::Prepared, 2);
+        const auto multiActivating = tasks->transition(multiNodeId,
+            PublicationStatus::Prepared, PublicationStatus::Activating, 3);
+        const auto multiApplied = tasks->transition(multiNodeId,
+            PublicationStatus::Activating,
+            PublicationStatus::NodeAppliedPendingCommit, 4);
+        const auto projectBeforeMultiCommit = repository->findById(projectId);
+        if (!projectBeforeMultiCommit || !projectBeforeMultiCommit.value()) {
+            qCritical() << "MySQL 无法读取多节点发布前工程";
+            return 1;
+        }
+        const auto rejectedMultiCommit = tasks->commitAppliedSingleNode(
+            multiNodeId, 5, projectBeforeMultiCommit.value()->rowVersion,
+            inheritedDraft.revisionId);
+        const auto projectAfterMultiCommit = repository->findById(projectId);
         if (!lifecycle || !preparing || preparing.value().rowVersion != 2
             || duplicatePreparing || duplicatePreparing.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict
@@ -823,7 +845,14 @@ int main(int argc, char *argv[])
             || !activating || !activatingSource || !unknown
             || unknown.value().status != PublicationStatus::ActualUnknown
             || retryUnknown || retryUnknown.error().code
-                != powercommscada::persistence::DbErrorCode::InvalidData) {
+                != powercommscada::persistence::DbErrorCode::InvalidData
+            || !multiPending || !multiPreparing || !multiPrepared
+            || !multiActivating || !multiApplied || !projectBeforeMultiCommit
+            || !projectBeforeMultiCommit.value() || rejectedMultiCommit
+            || rejectedMultiCommit.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || !projectAfterMultiCommit || !projectAfterMultiCommit.value()
+            || *projectAfterMultiCommit.value() != *projectBeforeMultiCommit.value()) {
             qCritical() << "MySQL 发布任务状态转换或版本条件失败";
             return 1;
         }
@@ -925,6 +954,101 @@ int main(int argc, char *argv[])
             || staleExpire || staleExpire.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 发布任务来源或过期版本边界失败";
+            return 1;
+        }
+
+        // A separate one-node draft verifies the three-row commit without
+        // changing the multi-node draft used above.
+        Project soloProject;
+        soloProject.projectId = QStringLiteral("solo-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        soloProject.name = QStringLiteral("单节点发布测试工程");
+        soloProject.status = ProjectStatus::PendingActivation;
+        const auto soloCreated = repository->create(soloProject);
+        powercommscada::project::ProjectRevision soloDraft;
+        soloDraft.revisionId = QStringLiteral("solo-revision-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        soloDraft.projectId = soloProject.projectId;
+        soloDraft.changeNote = QStringLiteral("单节点发布草稿");
+        const auto soloRevision = revisions->createDraft(soloDraft, 1, 0);
+        auto soloChannel = branchChannel;
+        soloChannel.projectId = soloProject.projectId;
+        soloChannel.revisionId = soloDraft.revisionId;
+        soloChannel.channelId = QStringLiteral("solo-channel-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        soloChannel.nodeId = QStringLiteral("solo-node");
+        const auto soloChannelCreated = channels->createInDraft(soloChannel, 1);
+        auto soloPoint = branchPoint;
+        soloPoint.projectId = soloProject.projectId;
+        soloPoint.revisionId = soloDraft.revisionId;
+        soloPoint.pointId = QStringLiteral("solo-point-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        soloPoint.iec104Inputs[0].channelId = soloChannel.channelId;
+        soloPoint.iec104Inputs[0].bindingId = QStringLiteral("solo-binding-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto soloPointCreated = points->createInDraft(soloPoint, 2);
+        const auto soloModel = modelService.buildForNode(
+            soloDraft.revisionId, 3, soloChannel.nodeId);
+        if (!soloCreated || !soloRevision || !soloChannelCreated
+            || !soloPointCreated || !soloModel) {
+            qCritical() << "MySQL 单节点发布来源准备失败"
+                        << (soloModel ? QStringLiteral("ok")
+                                      : soloModel.error().diagnosticCode);
+            return 1;
+        }
+        const auto soloArtifact = artifacts->saveFromDraft(soloModel.value(), 0);
+        if (!soloArtifact) {
+            qCritical() << "MySQL 单节点工件保存失败"
+                        << soloArtifact.error().diagnosticCode;
+            return 1;
+        }
+        const QString soloTaskId = QStringLiteral("solo-publication-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto soloPending = tasks->createPending(soloTaskId,
+            soloArtifact.value(), QStringLiteral("user-it"), {}, true);
+        const auto soloPreparing = tasks->transition(soloTaskId,
+            PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
+        const auto soloPrepared = tasks->transition(soloTaskId,
+            PublicationStatus::Preparing, PublicationStatus::Prepared, 2);
+        const auto soloActivating = tasks->transition(soloTaskId,
+            PublicationStatus::Prepared, PublicationStatus::Activating, 3);
+        const auto soloApplied = tasks->transition(soloTaskId,
+            PublicationStatus::Activating,
+            PublicationStatus::NodeAppliedPendingCommit, 4);
+        const auto wrongRevision = tasks->commitAppliedSingleNode(
+            soloTaskId, 5, 2, inheritedDraft.revisionId);
+        const auto staleProject = tasks->commitAppliedSingleNode(
+            soloTaskId, 5, 1, soloDraft.revisionId);
+        const auto soloBeforeCommit = repository->findById(soloProject.projectId);
+        const auto soloCommitted = tasks->commitAppliedSingleNode(
+            soloTaskId, 5, 2, soloDraft.revisionId);
+        const auto soloAfterCommit = repository->findById(soloProject.projectId);
+        const auto soloRevisionAfterCommit = revisions->findById(soloDraft.revisionId);
+        const auto duplicateSoloCommit = tasks->commitAppliedSingleNode(
+            soloTaskId, 5, 2, soloDraft.revisionId);
+        if (!soloArtifact || !soloPending || !soloPreparing || !soloPrepared
+            || !soloActivating || !soloApplied || wrongRevision || staleProject
+            || wrongRevision.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || staleProject.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || !soloBeforeCommit || !soloBeforeCommit.value()
+            || soloBeforeCommit.value()->status != ProjectStatus::PendingActivation
+            || !soloBeforeCommit.value()->activeRevisionId.isEmpty()
+            || !soloCommitted || soloCommitted.value().status != PublicationStatus::Completed
+            || soloCommitted.value().rowVersion != 6
+            || !soloAfterCommit || !soloAfterCommit.value()
+            || soloAfterCommit.value()->status != ProjectStatus::Active
+            || soloAfterCommit.value()->activeRevisionId != soloDraft.revisionId
+            || soloAfterCommit.value()->rowVersion != 3
+            || !soloRevisionAfterCommit || !soloRevisionAfterCommit.value()
+            || soloRevisionAfterCommit.value()->status
+                != powercommscada::project::ProjectRevisionStatus::Published
+            || duplicateSoloCommit || duplicateSoloCommit.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 单节点发布原子确认或并发保护失败"
+                        << (soloCommitted ? QStringLiteral("committed")
+                                          : soloCommitted.error().diagnosticCode);
             return 1;
         }
 #else
