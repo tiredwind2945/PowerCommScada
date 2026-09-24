@@ -19,6 +19,7 @@ struct PointSnapshotImage
 {
     PointStreamIdentity identity;
     QString snapshotId;
+    quint64 sessionEpoch = 0;
     quint64 nextSequence = 0;
     QHash<QString, PointSnapshotValue> points;
     QHash<QString, quint64> sourceGenerations;

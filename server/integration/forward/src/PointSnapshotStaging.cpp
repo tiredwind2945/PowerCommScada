@@ -77,6 +77,7 @@ bool PointSnapshotStaging::begin(
     m_trustedBindings = trustedBindings;
     m_image.identity = std::move(boundary.identity);
     m_image.snapshotId = std::move(boundary.snapshotId);
+    m_image.sessionEpoch = currentWelcome.sessionEpoch;
     m_image.nextSequence = boundary.nextSequence;
     m_image.points.reserve(boundary.pointCount);
     m_sessionEpoch = currentWelcome.sessionEpoch;

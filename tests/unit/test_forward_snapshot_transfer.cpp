@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/PointSnapshotTransfer.h"
 #include "powercommscada/integration/forward/PointSnapshotStaging.h"
+#include "powercommscada/integration/forward/PointSnapshotInstaller.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -122,6 +123,7 @@ private slots:
     void discardsStagingOnOwnershipAndSessionChange();
     void discardsStagingOnDigestFailure();
     void stagesEmptySnapshot();
+    void installsOnlyWithCurrentSessionAndPublishedOwnership();
 };
 
 void TestForwardSnapshotTransfer::completesOnlyAfterExactChunksAndCursor()
@@ -391,6 +393,64 @@ void TestForwardSnapshotTransfer::stagesEmptySnapshot()
     QVERIFY(staging.takeCompleted(welcome(), &image));
     QVERIFY(image.points.isEmpty());
     QCOMPARE(image.nextSequence, quint64{42});
+}
+
+void TestForwardSnapshotTransfer::installsOnlyWithCurrentSessionAndPublishedOwnership()
+{
+    const QHash<QString, TrustedSnapshotBinding> ownership{
+        {QStringLiteral("point-1"), {QStringLiteral("binding-1"), QStringLiteral("channel-1")}}};
+    const QByteArray only = bytes(chunk(0, {point(QStringLiteral("point-1"),
+                                                 QStringLiteral("binding-1"))}));
+    auto oneCursor = cursor();
+    oneCursor.sourceGenerations.remove(QStringLiteral("binding-2"));
+    auto stage = [&] {
+        PointSnapshotStaging staging;
+        PointSnapshotImage image;
+        if (!staging.begin(bytes(boundary(QStringLiteral("BeginPointSnapshot"), 1, 1)),
+                           welcome(), ownership)
+            || !staging.acceptChunk(only, welcome())
+            || !staging.finish(bytes(end(digest({only}), 1, 1)),
+                               oneCursor, welcome())
+            || !staging.takeCompleted(welcome(), &image))
+            return PointSnapshotImage{};
+        return image;
+    };
+    powercommscada::realtime::PointPartitionStore partition;
+    PointBatchSequenceGate gate;
+    QVERIFY(!partition.readSnapshot());
+    QCOMPARE(gate.nextSequence(), quint64{0});
+    auto staleWelcome = welcome();
+    staleWelcome.sessionEpoch = 2;
+    QVERIFY(!PointSnapshotInstaller::install(stage(), staleWelcome, ownership,
+                                             &partition, &gate));
+    QVERIFY(!partition.readSnapshot());
+    QCOMPARE(gate.nextSequence(), quint64{0});
+
+    QVERIFY(PointSnapshotInstaller::install(stage(), welcome(), ownership,
+                                            &partition, &gate));
+    const auto installed = partition.readSnapshot();
+    QVERIFY(installed);
+    QCOMPARE(installed->points.size(), 1);
+    QCOMPARE(installed->points.value(QStringLiteral("point-1")).receivedTime.seconds,
+             qint64{123});
+    QCOMPARE(std::get<powercommscada::realtime::DoublePointState>(
+                 installed->points.value(QStringLiteral("point-1")).value),
+             powercommscada::realtime::DoublePointState::On);
+    QCOMPARE(gate.nextSequence(), quint64{42});
+
+    auto wrongOwnership = ownership;
+    wrongOwnership[QStringLiteral("point-1")].channelId = QStringLiteral("channel-2");
+    QVERIFY(!PointSnapshotInstaller::install(stage(), welcome(), wrongOwnership,
+                                             &partition, &gate));
+    QVERIFY(partition.readSnapshot() == installed);
+    QCOMPARE(gate.nextSequence(), quint64{42});
+
+    auto wrongStream = stage();
+    wrongStream.identity.streamId = QStringLiteral("other-stream");
+    QVERIFY(!PointSnapshotInstaller::install(std::move(wrongStream), welcome(),
+                                             ownership, &partition, &gate));
+    QVERIFY(partition.readSnapshot() == installed);
+    QCOMPARE(gate.nextSequence(), quint64{42});
 }
 
 QTEST_MAIN(TestForwardSnapshotTransfer)

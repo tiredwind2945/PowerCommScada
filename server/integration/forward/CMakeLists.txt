@@ -5,6 +5,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/PointBatchSequenceGate.h
     include/powercommscada/integration/forward/PointSnapshotTransfer.h
     include/powercommscada/integration/forward/PointSnapshotStaging.h
+    include/powercommscada/integration/forward/PointSnapshotInstaller.h
     include/powercommscada/integration/forward/PointSnapshotCursor.h
     include/powercommscada/integration/forward/ForwardHello.h
     include/powercommscada/integration/forward/ForwardSessionGuard.h
@@ -18,6 +19,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/PointBatchSequenceGate.cpp
     src/PointSnapshotTransfer.cpp
     src/PointSnapshotStaging.cpp
+    src/PointSnapshotInstaller.cpp
     src/PointSnapshotCursor.cpp
     src/ForwardHello.cpp
     src/ForwardSessionGuard.cpp
@@ -26,3 +28,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/DataAck.cpp
     src/EventBatchSequenceGate.cpp
 )
+
+
+target_link_libraries(powercommscada_integration_forward PUBLIC
+    powercommscada_realtime)
