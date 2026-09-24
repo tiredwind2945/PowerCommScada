@@ -115,7 +115,7 @@ TrustedForwardPeer trustedPeer()
     result.registration = {QStringLiteral("node-1"), QStringLiteral("machine-1"),
                            true, true, {QStringLiteral("project-a")}};
     result.trustedConfigRevisions.insert(QStringLiteral("project-a"),
-                                          QStringLiteral("revision-4"));
+                                          QString{});
     return result;
 }
 
@@ -204,6 +204,9 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
                                                 QCryptographicHash::Sha256).toHex()};
     prepare.initiatedBy = QStringLiteral("user-1");
     prepare.projectModelJson = QByteArrayLiteral("{}");
+    auto wrongBaseline = prepare;
+    wrongBaseline.expectedActualRevision = QStringLiteral("revision-old");
+    QVERIFY(!session->sendPrepare(wrongBaseline));
     QVERIFY(session->sendPrepare(prepare));
     QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &received)).object()
                  .value(QStringLiteral("messageType")),

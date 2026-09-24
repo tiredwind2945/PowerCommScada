@@ -2,6 +2,29 @@
 
 namespace powercommscada::integration::forward_ {
 
+namespace {
+bool sameContext(const ForwardConfigContext &left,
+                 const ForwardConfigContext &right)
+{
+    return left.projectId == right.projectId && left.nodeId == right.nodeId
+        && left.instanceId == right.instanceId
+        && left.sessionEpoch == right.sessionEpoch
+        && left.publicationId == right.publicationId
+        && left.configRevision == right.configRevision
+        && left.modelSha256 == right.modelSha256;
+}
+
+bool sameResultContext(const ForwardConfigContext &left,
+                       const ForwardConfigContext &right)
+{
+    return left.projectId == right.projectId && left.nodeId == right.nodeId
+        && left.instanceId == right.instanceId
+        && left.sessionEpoch == right.sessionEpoch
+        && left.publicationId == right.publicationId
+        && left.configRevision == right.configRevision;
+}
+} // namespace
+
 ForwardTlsSession::ForwardTlsSession(
     transport::QtTlsFrameConnection *connection, PeerResolver resolver,
     quint64 sessionEpoch, QObject *parent)
@@ -28,14 +51,14 @@ bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) con
     return active && context.nodeId == active->nodeId
         && context.instanceId == active->instanceId
         && context.sessionEpoch == active->sessionEpoch
-        && active->expectedConfigRevisions.contains(context.projectId)
-        && active->expectedConfigRevisions.value(context.projectId)
-               == context.configRevision;
+        && active->expectedConfigRevisions.contains(context.projectId);
 }
 
 bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
-    if (m_stage != Stage::Ready || !matchingContext(request.context)) return false;
+    if (m_stage != Stage::Ready || !matchingContext(request.context)
+        || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
+               != request.expectedActualRevision) return false;
     for (const QString &capability : request.requiredCapabilities)
         if (!m_hello.capabilities.contains(capability)) return false;
     QByteArray payload;
@@ -49,9 +72,7 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
 {
     if (m_stage != Stage::Prepared || !matchingContext(context)
-        || context.projectId != m_pending.projectId
-        || context.publicationId != m_pending.publicationId
-        || context.modelSha256 != m_pending.modelSha256)
+        || !sameContext(context, m_pending))
         return false;
     QByteArray payload;
     if (!ForwardConfigCodec::encodeActivate(context, &payload)
@@ -97,8 +118,7 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     ForwardConfigResult result;
     if (!ForwardConfigCodec::decodeResult(payload, &result)
         || !matchingContext(result.context)
-        || result.context.projectId != m_pending.projectId
-        || result.context.publicationId != m_pending.publicationId) {
+        || !sameResultContext(result.context, m_pending)) {
         close();
         return;
     }

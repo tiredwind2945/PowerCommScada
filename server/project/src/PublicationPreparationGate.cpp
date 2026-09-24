@@ -71,8 +71,9 @@ PublicationPreparationGate::authorize(
     if (admittedSession.nodeId != task.nodeId
         || admittedSession.instanceId.isEmpty()
         || admittedSession.sessionEpoch == 0
+        || !admittedSession.expectedConfigRevisions.contains(task.projectId)
         || admittedSession.expectedConfigRevisions.value(task.projectId)
-               != task.revisionId
+               != task.expectedActualRevision
         || !admittedCapabilities.contains(QStringLiteral("configFirstApply")))
         return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_SESSION_MISMATCH")));
     TrustedForwardPublication publication;

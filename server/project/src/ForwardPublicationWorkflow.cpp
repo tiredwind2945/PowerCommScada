@@ -45,8 +45,7 @@ bool sameContext(const ForwardConfigContext &left,
         && left.instanceId == right.instanceId
         && left.sessionEpoch == right.sessionEpoch
         && left.publicationId == right.publicationId
-        && left.configRevision == right.configRevision
-        && left.modelSha256 == right.modelSha256;
+        && left.configRevision == right.configRevision;
 }
 
 } // namespace
@@ -63,7 +62,7 @@ bool ForwardPublicationWorkflow::begin(
         || !authorized(source, authorization)
         || !m_validator.validate(source.projectModelJson).valid
         || session.expectedConfigRevisions.value(source.projectId)
-               != source.revisionId
+               != source.expectedActualRevision
         || !session.expectedConfigRevisions.contains(source.projectId))
         return false;
     PrepareForwardConfig candidate;
@@ -127,8 +126,9 @@ bool ForwardPublicationWorkflow::reauthorizeAndActivate(
         || currentSession.nodeId != m_context.nodeId
         || currentSession.instanceId != m_context.instanceId
         || currentSession.sessionEpoch != m_context.sessionEpoch
+        || !currentSession.expectedConfigRevisions.contains(m_context.projectId)
         || currentSession.expectedConfigRevisions.value(m_context.projectId)
-               != m_context.configRevision)
+               != m_source.expectedActualRevision)
         return false;
     QByteArray encoded;
     if (!ForwardConfigCodec::encodeActivate(m_context, &encoded)) return false;

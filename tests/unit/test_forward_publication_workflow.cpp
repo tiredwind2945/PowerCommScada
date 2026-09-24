@@ -37,7 +37,7 @@ ForwardWelcome session()
     result.sessionEpoch = 9;
     result.maxBatchBytes = 4096;
     result.expectedConfigRevisions.insert(QStringLiteral("project-a"),
-                                           QStringLiteral("revision-4"));
+                                           QString{});
     return result;
 }
 
@@ -84,7 +84,8 @@ void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
     ForwardPublicationWorkflow workflow(validator);
     PrepareForwardConfig prepare;
     auto welcome = session();
-    welcome.expectedConfigRevisions.insert(QStringLiteral("project-a"), {});
+    welcome.expectedConfigRevisions.insert(QStringLiteral("project-a"),
+                                           QStringLiteral("revision-old"));
     QVERIFY(!workflow.begin(source(), welcome, authorization(), &prepare));
     QCOMPARE(workflow.state(), ForwardPublicationState::Idle);
     welcome = session();
@@ -97,7 +98,9 @@ void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
     stale.context.sessionEpoch = 8;
     QVERIFY(!workflow.receive(stale));
     QCOMPARE(workflow.state(), ForwardPublicationState::Preparing);
-    QVERIFY(workflow.receive(result(prepare.context, ForwardConfigPhase::Prepared)));
+    auto prepared = result(prepare.context, ForwardConfigPhase::Prepared);
+    prepared.context.modelSha256.clear(); // ConfigResult does not carry the model digest.
+    QVERIFY(workflow.receive(prepared));
     QCOMPARE(workflow.state(), ForwardPublicationState::AwaitingReauthorization);
 
     ForwardConfigContext activate;
@@ -110,6 +113,11 @@ void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
     auto newSession = welcome;
     ++newSession.sessionEpoch;
     QVERIFY(!workflow.reauthorizeAndActivate(source(), newSession, authorization(), &activate));
+    auto changedBaseline = welcome;
+    changedBaseline.expectedConfigRevisions[QStringLiteral("project-a")]
+        = QStringLiteral("revision-old");
+    QVERIFY(!workflow.reauthorizeAndActivate(source(), changedBaseline,
+                                             authorization(), &activate));
     QCOMPARE(workflow.state(), ForwardPublicationState::AwaitingReauthorization);
     QVERIFY(workflow.reauthorizeAndActivate(source(), welcome, authorization(), &activate));
     QCOMPARE(activate.publicationId, QStringLiteral("publication-1"));

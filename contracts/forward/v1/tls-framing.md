@@ -20,6 +20,15 @@
 本草案不授予配置发布、控制或点值上行权限。证书信任、指纹登记与工程范围
 须来自部署配置和业务仓储；连接建立后的每条业务消息仍逐次核对会话、工程和修订。
 
+`Welcome.projects[].expectedConfigRevision` 是当前获 SCADA 认可的已生效版本，
+用于点值上行校验，也作为准备请求的乐观基线；`null` 表示尚无获认可版本，
+点值上行仍被禁止。`PrepareConfig.expectedActualRevision` 必须等于此基线及
+Forward 本地实际版本；`PrepareConfig.configRevision` 是拟发布的目标版本，
+不要求等于基线。首次发布时基线为 `null`，目标版本非空。`ActivateConfig`
+必须引用同一会话中已准备的完整发布上下文。节点报告 `applied` 后，
+旧 Welcome 不因回执而自动放行目标版本点值；SCADA 持久确认并重新握手后，
+才可向该节点发出认可目标版本的新 Welcome。
+
 当前 SCADA 进程的 `forwardIngress` 启动配置默认关闭。启用时须显式提供 TLS
 服务端证书、私钥、CA 路径及证书 SHA-256 指纹到节点、机器身份、工程 ID 的
 部署登记；每个文件最多读取 1 MiB，最多登记 16 个节点。该登记只约束会话

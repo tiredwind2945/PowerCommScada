@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/forward/v1/forward-welcome.schema.json",
   "title": "SCADA → Forward ForwardWelcome v1",
-  "description": "只在机器身份认证、节点登记与能力判定通过后发出。会话代次由可信会话管理器分配；配置修订为 SCADA 权威期望版本，null 表示该工程暂不可发送点值。",
+  "description": "只在机器身份认证、节点登记与能力判定通过后发出。会话代次由可信会话管理器分配；配置修订为 SCADA 当前认可的已生效版本，null 表示尚无生效版本且不得发送点值。首次配置准备可在此值为 null 时进行，目标版本由 PrepareConfig 指定。",
   "type": "object",
   "additionalProperties": false,
   "required": ["protocolVersion", "schemaVersion", "messageType", "nodeId", "instanceId", "managementAuthority", "sessionEpoch", "maxBatchBytes", "projects"],

@@ -111,7 +111,7 @@ integration::forward_::ForwardWelcome welcome()
     result.sessionEpoch = 1;
     result.maxBatchBytes = 4096;
     result.expectedConfigRevisions.insert(QStringLiteral("project-1"),
-                                           QStringLiteral("revision-1"));
+                                           QString{});
     return result;
 }
 } // namespace

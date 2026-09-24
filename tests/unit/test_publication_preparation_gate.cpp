@@ -100,7 +100,7 @@ integration::forward_::ForwardWelcome nodeSession()
     result.sessionEpoch = 3;
     result.maxBatchBytes = 4096;
     result.expectedConfigRevisions.insert(QStringLiteral("project-1"),
-                                           QStringLiteral("revision-1"));
+                                           QString{});
     return result;
 }
 
