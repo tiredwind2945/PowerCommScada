@@ -5,6 +5,7 @@
 #include "powercommscada/transport/QtHttpTransport.h"
 #include "powercommscada/transport/IWebSocketPeer.h"
 #include "powercommscada/project/PublicationPreparationWorker.h"
+#include "powercommscada/project/DraftArtifactWorker.h"
 #include "powercommscada/identity/Authorization.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -294,10 +295,27 @@ public:
                 {persistence::DbErrorCode::Conflict, {}, {}, false});
         auto created = m_task;
         created.publicationId = request.publicationId;
+        created.expectedActualRevision = request.expectedActualRevision;
+        created.activationRequired = request.activationRequired;
         created.status = project::PublicationTaskStatus::PendingAuthorization;
         created.rowVersion = 1;
         m_created = created;
         return persistence::DbResult<project::PublicationTask>::success(created);
+    }
+    persistence::DbResult<project::PublicationSourceSummary> publicationSource(
+        QStringView projectId, QStringView revisionId, QStringView nodeId) override
+    {
+        ++*m_reads;
+        if (projectId != m_task.projectId || revisionId != m_task.revisionId
+            || nodeId != m_task.nodeId)
+            return persistence::DbResult<project::PublicationSourceSummary>::failure(
+                {persistence::DbErrorCode::NotFound, {}, {}, false});
+        const bool activationRequired = m_created && m_created->activationRequired;
+        return persistence::DbResult<project::PublicationSourceSummary>::success(
+            {m_task.projectId, m_task.revisionId, m_task.nodeId,
+             m_task.sourceRowVersion, m_task.artifactRowVersion,
+             activationRequired ? QString{} : QStringLiteral("revision-current"),
+             activationRequired});
     }
     persistence::DbResult<std::optional<project::PublicationTask>> find(
         QStringView publicationId) override
@@ -333,6 +351,125 @@ private:
     std::optional<project::PublicationTask> m_created;
 };
 
+class FakeDraftArtifacts final : public project::IDraftArtifactOperations
+{
+public:
+    FakeDraftArtifacts(std::shared_ptr<std::atomic<int>> reads,
+                       std::shared_ptr<std::atomic<int>> writes,
+                       std::shared_ptr<std::atomic<int>> creates,
+                       std::shared_ptr<std::atomic<int>> channels)
+        : m_reads(std::move(reads)), m_writes(std::move(writes)),
+          m_creates(std::move(creates)), m_channels(std::move(channels)) {}
+
+    persistence::DbResult<project::ProjectRevision> createDraft(
+        const project::DraftCreateRequest &request) override
+    {
+        ++*m_creates;
+        if (request.projectId != u"project-1" || request.revisionId != u"revision-new"
+            || !request.expectedActiveRevisionId.isEmpty()
+            || request.expectedProjectRowVersion != 3)
+            return persistence::DbResult<project::ProjectRevision>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        project::ProjectRevision draft;
+        draft.projectId = request.projectId;
+        draft.revisionId = request.revisionId;
+        draft.revisionNumber = 1;
+        draft.rowVersion = 1;
+        return persistence::DbResult<project::ProjectRevision>::success(
+            std::move(draft));
+    }
+
+    persistence::DbResult<std::optional<project::ProjectRevision>> findDraft(
+        QStringView projectId, QStringView revisionId) override
+    {
+        if (projectId != u"project-1" || revisionId != u"revision-new")
+            return persistence::DbResult<std::optional<project::ProjectRevision>>::success(
+                std::nullopt);
+        project::ProjectRevision draft;
+        draft.projectId = projectId.toString();
+        draft.revisionId = revisionId.toString();
+        draft.revisionNumber = 1;
+        draft.rowVersion = 1;
+        return persistence::DbResult<std::optional<project::ProjectRevision>>::success(
+            std::move(draft));
+    }
+
+    persistence::DbResult<project::Channel> createChannel(
+        const project::DraftChannelCreateRequest &request) override
+    {
+        ++*m_channels;
+        if (request.channel.projectId != u"project-1"
+            || request.channel.revisionId != u"revision-new"
+            || request.channel.channelId != u"channel-new"
+            || request.expectedRevisionRowVersion != 1)
+            return persistence::DbResult<project::Channel>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        project::Channel channel = request.channel;
+        channel.rowVersion = 1;
+        return persistence::DbResult<project::Channel>::success(std::move(channel));
+    }
+
+    persistence::DbResult<std::optional<project::Channel>> findChannel(
+        QStringView projectId, QStringView revisionId,
+        QStringView channelId) override
+    {
+        if (projectId != u"project-1" || revisionId != u"revision-new"
+            || channelId != u"channel-new")
+            return persistence::DbResult<std::optional<project::Channel>>::success(
+                std::nullopt);
+        project::Channel channel;
+        channel.projectId = projectId.toString();
+        channel.revisionId = revisionId.toString();
+        channel.channelId = channelId.toString();
+        channel.nodeId = QStringLiteral("node-1");
+        channel.protocolId = QStringLiteral("iec104");
+        channel.iec104Client = project::Iec104ClientSettings{
+            QStringLiteral("127.0.0.1")};
+        return persistence::DbResult<std::optional<project::Channel>>::success(
+            std::move(channel));
+    }
+
+    persistence::DbResult<project::DraftArtifactVersions> versions(
+        QStringView projectId, QStringView revisionId, QStringView nodeId) override
+    {
+        ++*m_reads;
+        if (projectId != u"project-1" || revisionId != u"revision-1"
+            || nodeId != u"node-1")
+            return persistence::DbResult<project::DraftArtifactVersions>::failure(
+                {persistence::DbErrorCode::NotFound, {}, {}, false});
+        return persistence::DbResult<project::DraftArtifactVersions>::success(
+            {QStringLiteral("project-1"), QStringLiteral("revision-1"),
+             QStringLiteral("node-1"), 2, 0, false});
+    }
+
+    persistence::DbResult<project::NodeRuntimeArtifact> save(
+        const project::DraftArtifactSaveRequest &request) override
+    {
+        ++*m_writes;
+        if (request.projectId != u"project-1"
+            || request.revisionId != u"revision-1"
+            || request.nodeId != u"node-1"
+            || request.expectedRevisionRowVersion != 2
+            || request.expectedArtifactRowVersion != 0)
+            return persistence::DbResult<project::NodeRuntimeArtifact>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        project::NodeRuntimeArtifact artifact;
+        artifact.projectId = request.projectId;
+        artifact.revisionId = request.revisionId;
+        artifact.nodeId = request.nodeId;
+        artifact.sourceRowVersion = 2;
+        artifact.rowVersion = 1;
+        return persistence::DbResult<project::NodeRuntimeArtifact>::success(
+            std::move(artifact));
+    }
+
+private:
+    std::shared_ptr<std::atomic<int>> m_reads;
+    std::shared_ptr<std::atomic<int>> m_writes;
+    std::shared_ptr<std::atomic<int>> m_creates;
+    std::shared_ptr<std::atomic<int>> m_channels;
+};
+
 }  // namespace
 
 class TestAuthenticationHttpApi : public QObject
@@ -345,6 +482,7 @@ private slots:
     void userLookupRequiresSessionAndExactQuery();
     void publicationTaskRequiresCurrentProjectPublish();
     void publicationTaskCreationRequiresCsrfAndCurrentAuthorization();
+    void draftArtifactRequiresEditAndCurrentVersions();
     void realtimePointRequiresExactScopeAndPreservesStaleTypedValue();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
@@ -810,6 +948,11 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
                          QStringLiteral("/api/v1/publication-tasks"));
     query.query = QStringLiteral("projectId=project-1&publicationId=publication-1");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 401);
+    auto source = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/publication-sources"));
+    source.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-1&nodeId=node-1");
+    QCOMPARE(waitFor(api.publicationSource(source)).status, 401);
     query.query += QStringLiteral("&admin=true");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 400);
     query.query = QStringLiteral("projectId=project-1&publicationId=publication-1");
@@ -821,7 +964,10 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
     query.headers.insert(QStringLiteral("cookie"),
         QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName()
                             + '=' + issued->rawToken.toLatin1()));
+    source.headers.insert(QStringLiteral("cookie"),
+        query.headers.value(QStringLiteral("cookie")));
     QCOMPARE(waitFor(api.publicationTask(query)).status, 403);
+    QCOMPARE(waitFor(api.publicationSource(source)).status, 403);
     QCOMPARE(reads->load(), 0);
 
     identity::RoleBinding binding;
@@ -843,21 +989,30 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
     QVERIFY(responseHeaders(allowed, QByteArrayLiteral("Cache-Control"))
                 .contains(QByteArrayLiteral("no-store")));
     QCOMPARE(reads->load(), 1);
+    const auto sourceResponse = waitFor(api.publicationSource(source));
+    QCOMPARE(sourceResponse.status, 200);
+    const auto sourcePayload = QJsonDocument::fromJson(sourceResponse.body).object();
+    QCOMPARE(sourcePayload.value(QStringLiteral("sourceRowVersion")),
+             QJsonValue(QStringLiteral("2")));
+    QCOMPARE(sourcePayload.value(QStringLiteral("expectedActualRevision")),
+             QJsonValue(QStringLiteral("revision-current")));
+    QCOMPARE(sourcePayload.value(QStringLiteral("activationRequired")), QJsonValue(false));
+    QCOMPARE(reads->load(), 2);
 
     query.query = QStringLiteral("projectId=project%2D1&publicationId=publication%2D1");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 200);
-    QCOMPARE(reads->load(), 2);
+    QCOMPARE(reads->load(), 3);
 
     query.query = QStringLiteral("projectId=project-1&publicationId=missing");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 404);
     query.query = QStringLiteral("projectId=project-2&publicationId=publication-1");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 403);
-    QCOMPARE(reads->load(), 3);
+    QCOMPARE(reads->load(), 4);
     binding.projectId = QStringLiteral("project-2");
     binding.scopeId = binding.projectId;
     backendState->authorization.bindings.append(binding);
     QCOMPARE(waitFor(api.publicationTask(query)).status, 404);
-    QCOMPARE(reads->load(), 4);
+    QCOMPARE(reads->load(), 5);
     backendState->loggedIn = false;
     QCOMPARE(waitFor(api.publicationTask(query)).status, 401);
     QVERIFY(publications.stop());
@@ -921,7 +1076,7 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
         {QStringLiteral("nodeId"), QStringLiteral("node-1")},
         {QStringLiteral("sourceRowVersion"), QStringLiteral("2")},
         {QStringLiteral("artifactRowVersion"), QStringLiteral("1")},
-        {QStringLiteral("expectedActualRevision"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("expectedActualRevision"), QStringLiteral("revision-current")},
     };
     create.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
     QCOMPARE(waitFor(api.createPublicationTask(create)).status, 403);
@@ -934,6 +1089,12 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     binding.scopeId = binding.projectId;
     binding.permissions.insert(QStringLiteral("project.publish"));
     backendState->authorization.bindings.append(binding);
+    auto wrongOrdinaryBaseline = create;
+    body.insert(QStringLiteral("expectedActualRevision"), QJsonValue(QJsonValue::Null));
+    wrongOrdinaryBaseline.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createPublicationTask(wrongOrdinaryBaseline)).status, 400);
+    body.insert(QStringLiteral("expectedActualRevision"),
+                QStringLiteral("revision-current"));
     body.insert(QStringLiteral("activationRequired"), true);
     auto bypass = create;
     bypass.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
@@ -993,10 +1154,264 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     QCOMPARE(QJsonDocument::fromJson(accepted.body).object()
                  .value(QStringLiteral("accepted")), QJsonValue(true));
     QCOMPARE(dispatches->load(), 1);
+    auto activation = create;
+    body.insert(QStringLiteral("projectId"), QStringLiteral("project-1"));
+    body.insert(QStringLiteral("publicationId"), QStringLiteral("publication-activation"));
+    body.insert(QStringLiteral("expectedActualRevision"), QJsonValue(QJsonValue::Null));
+    activation.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createActivationTask(activation)).status, 403);
+    QCOMPARE(creations->load(), 1);
+    QCOMPARE(waitFor(api.createActivationTask(create)).status, 400);
+    binding.permissions.insert(QStringLiteral("project.activate"));
+    backendState->authorization.bindings[0] = binding;
+    const auto activated = waitFor(api.createActivationTask(activation));
+    QCOMPARE(activated.status, 201);
+    QCOMPARE(creations->load(), 2);
+    auto activationSource = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/publication-sources"));
+    activationSource.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-1&nodeId=node-1");
+    activationSource.headers.insert(QStringLiteral("cookie"), cookieValue);
+    const auto firstSource = waitFor(api.publicationSource(activationSource));
+    QCOMPARE(firstSource.status, 200);
+    const auto firstSourcePayload = QJsonDocument::fromJson(firstSource.body).object();
+    QCOMPARE(firstSourcePayload.value(QStringLiteral("activationRequired")),
+             QJsonValue(true));
+    QVERIFY(firstSourcePayload.value(QStringLiteral("expectedActualRevision")).isNull());
+    auto activationDispatch = dispatch;
+    dispatchBody.insert(QStringLiteral("publicationId"),
+                        QStringLiteral("publication-activation"));
+    dispatchBody.insert(QStringLiteral("nodeId"), QStringLiteral("node-1"));
+    activationDispatch.body = QJsonDocument(dispatchBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.dispatchPublicationTask(activationDispatch)).status, 202);
+    QCOMPARE(dispatches->load(), 1);
+    binding.permissions.remove(QStringLiteral("project.activate"));
+    backendState->authorization.bindings[0] = binding;
+    QCOMPARE(waitFor(api.dispatchPublicationTask(activationDispatch)).status, 403);
+    QCOMPARE(waitFor(api.publicationSource(activationSource)).status, 403);
     backendState->authorization.bindings.clear();
     QCOMPARE(waitFor(api.dispatchPublicationTask(dispatch)).status, 403);
     QCOMPARE(dispatches->load(), 1);
     QVERIFY(publications.stop());
+    QVERIFY(identities.stop());
+}
+
+void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
+{
+    const auto backendState = state();
+    identity::BoundedAuthenticationWorker identities(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    auto reads = std::make_shared<std::atomic<int>>(0);
+    auto writes = std::make_shared<std::atomic<int>>(0);
+    auto creates = std::make_shared<std::atomic<int>>(0);
+    auto channels = std::make_shared<std::atomic<int>>(0);
+    project::BoundedDraftArtifactWorker drafts(
+        [reads, writes, creates, channels](QString *) -> std::unique_ptr<project::IDraftArtifactOperations> {
+            return std::make_unique<FakeDraftArtifacts>(reads, writes, creates, channels);
+        });
+    QVERIFY(identities.start());
+    QVERIFY(drafts.start());
+    app::AuthenticationHttpPolicy policy;
+    policy.allowedOrigins = {QStringLiteral("https://scada.example.com")};
+    app::AuthenticationHttpApi api(identities, policy,
+        app::TrustedRequestSource{}, nullptr, {}, &drafts);
+    auto query = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/draft-artifacts"));
+    query.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-1&nodeId=node-1");
+    QCOMPARE(waitFor(api.draftArtifactVersions(query)).status, 401);
+    backendState->loggedIn = true;
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued);
+    backendState->issued = *issued;
+    const QString cookieValue = QString::fromLatin1(
+        app::AuthenticationHttpApi::sessionCookieName()
+        + '=' + issued->rawToken.toLatin1());
+    query.headers.insert(QStringLiteral("cookie"), cookieValue);
+    QCOMPARE(waitFor(api.draftArtifactVersions(query)).status, 403);
+    QCOMPARE(reads->load(), 0);
+    identity::RoleBinding binding;
+    binding.subjectId = backendState->user.userId;
+    binding.roleId = QStringLiteral("editor");
+    binding.projectId = QStringLiteral("project-1");
+    binding.scopeType = identity::ScopeType::Project;
+    binding.scopeId = binding.projectId;
+    binding.permissions.insert(QStringLiteral("project.edit"));
+    backendState->authorization.bindings.append(binding);
+    const auto versions = waitFor(api.draftArtifactVersions(query));
+    QCOMPARE(versions.status, 200);
+    const auto payload = QJsonDocument::fromJson(versions.body).object();
+    QCOMPARE(payload.value(QStringLiteral("revisionRowVersion")),
+             QJsonValue(QStringLiteral("2")));
+    QCOMPARE(payload.value(QStringLiteral("artifactRowVersion")),
+             QJsonValue(QStringLiteral("0")));
+    QCOMPARE(reads->load(), 1);
+    auto otherProject = query;
+    otherProject.query = QStringLiteral(
+        "projectId=project-2&revisionId=revision-1&nodeId=node-1");
+    QCOMPARE(waitFor(api.draftArtifactVersions(otherProject)).status, 403);
+    QCOMPARE(reads->load(), 1);
+
+    auto save = request(QStringLiteral("POST"),
+        QStringLiteral("/api/v1/draft-artifacts"));
+    save.headers.insert(QStringLiteral("cookie"), cookieValue);
+    save.headers.insert(QStringLiteral("content-type"),
+                        QStringLiteral("application/json"));
+    QJsonObject body{
+        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+        {QStringLiteral("projectId"), QStringLiteral("project-1")},
+        {QStringLiteral("revisionId"), QStringLiteral("revision-1")},
+        {QStringLiteral("nodeId"), QStringLiteral("node-1")},
+        {QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("2")},
+        {QStringLiteral("expectedArtifactRowVersion"), QStringLiteral("0")},
+    };
+    save.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.saveDraftArtifact(save)).status, 403);
+    QCOMPARE(writes->load(), 0);
+    auto me = request(QStringLiteral("GET"), QStringLiteral("/api/v1/auth/me"));
+    me.headers.insert(QStringLiteral("cookie"), cookieValue);
+    const auto meResponse = waitFor(api.currentSession(me));
+    QCOMPARE(meResponse.status, 200);
+    save.headers.insert(QStringLiteral("x-csrf-token"),
+        QJsonDocument::fromJson(meResponse.body).object()
+            .value(QStringLiteral("csrfToken")).toString());
+    body.insert(QStringLiteral("approved"), true);
+    auto bypass = save;
+    bypass.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.saveDraftArtifact(bypass)).status, 400);
+    QCOMPARE(writes->load(), 0);
+    body.remove(QStringLiteral("approved"));
+    body.insert(QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("1"));
+    auto stale = save;
+    stale.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.saveDraftArtifact(stale)).status, 409);
+    QCOMPARE(writes->load(), 1);
+    const auto saved = waitFor(api.saveDraftArtifact(save));
+    QCOMPARE(saved.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(saved.body).object()
+                 .value(QStringLiteral("artifactRowVersion")),
+             QJsonValue(QStringLiteral("1")));
+    QCOMPARE(writes->load(), 2);
+    auto createDraft = request(QStringLiteral("POST"),
+        QStringLiteral("/api/v1/draft-revisions"));
+    createDraft.headers = save.headers;
+    QJsonObject draftBody{
+        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+        {QStringLiteral("projectId"), QStringLiteral("project-1")},
+        {QStringLiteral("revisionId"), QStringLiteral("revision-new")},
+        {QStringLiteral("expectedActiveRevisionId"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("expectedProjectRowVersion"), QStringLiteral("3")},
+        {QStringLiteral("changeNote"), QStringLiteral("测试草稿")},
+    };
+    createDraft.body = QJsonDocument(draftBody).toJson(QJsonDocument::Compact);
+    auto unsafeDraft = createDraft;
+    draftBody.insert(QStringLiteral("approved"), true);
+    unsafeDraft.body = QJsonDocument(draftBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftRevision(unsafeDraft)).status, 400);
+    QCOMPARE(creates->load(), 0);
+    draftBody.remove(QStringLiteral("approved"));
+    draftBody.insert(QStringLiteral("expectedProjectRowVersion"), QStringLiteral("2"));
+    auto staleDraft = createDraft;
+    staleDraft.body = QJsonDocument(draftBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftRevision(staleDraft)).status, 409);
+    QCOMPARE(creates->load(), 1);
+    const auto createdDraft = waitFor(api.createDraftRevision(createDraft));
+    QCOMPARE(createdDraft.status, 201);
+    const auto draftPayload = QJsonDocument::fromJson(createdDraft.body).object();
+    QCOMPARE(draftPayload.value(QStringLiteral("revisionId")),
+             QJsonValue(QStringLiteral("revision-new")));
+    QCOMPARE(draftPayload.value(QStringLiteral("rowVersion")),
+             QJsonValue(QStringLiteral("1")));
+    QVERIFY(draftPayload.value(QStringLiteral("basedOnRevisionId")).isNull());
+    QCOMPARE(creates->load(), 2);
+    auto findDraft = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/draft-revisions"));
+    findDraft.headers.insert(QStringLiteral("cookie"), cookieValue);
+    findDraft.query = QStringLiteral("projectId=project-1&revisionId=revision-new");
+    QCOMPARE(waitFor(api.draftRevision(findDraft)).status, 200);
+    findDraft.query = QStringLiteral("projectId=project-1&revisionId=missing");
+    QCOMPARE(waitFor(api.draftRevision(findDraft)).status, 404);
+    findDraft.query = QStringLiteral("projectId=project-1&revisionId=revision-new&admin=true");
+    QCOMPARE(waitFor(api.draftRevision(findDraft)).status, 400);
+    findDraft.query = QStringLiteral("projectId=project-1&revisionId=revision-new");
+    auto createChannel = request(QStringLiteral("POST"),
+        QStringLiteral("/api/v1/draft-channels"));
+    createChannel.headers = save.headers;
+    const QJsonObject iec104{
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("configType"), QStringLiteral("iec104Client")},
+        {QStringLiteral("remoteAddress"), QStringLiteral("127.0.0.1")},
+        {QStringLiteral("port"), 2404},
+        {QStringLiteral("localAddress"), QStringLiteral("")},
+        {QStringLiteral("commonAddress"), 1},
+        {QStringLiteral("stationTimeZone"), QStringLiteral("")},
+        {QStringLiteral("autoReconnect"), true},
+        {QStringLiteral("reconnectIntervalMs"), 5000},
+        {QStringLiteral("automaticGeneralInterrogation"), true}};
+    QJsonObject channelBody{
+        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+        {QStringLiteral("projectId"), QStringLiteral("project-1")},
+        {QStringLiteral("revisionId"), QStringLiteral("revision-new")},
+        {QStringLiteral("channelId"), QStringLiteral("channel-new")},
+        {QStringLiteral("nodeId"), QStringLiteral("node-1")},
+        {QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("1")},
+        {QStringLiteral("enabled"), false},
+        {QStringLiteral("iec104Client"), iec104}};
+    createChannel.body = QJsonDocument(channelBody).toJson(QJsonDocument::Compact);
+    auto findChannel = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/draft-channels"));
+    findChannel.headers.insert(QStringLiteral("cookie"), cookieValue);
+    findChannel.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new&channelId=channel-new");
+    auto channelRevision = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/draft-channels/revision"));
+    channelRevision.headers.insert(QStringLiteral("cookie"), cookieValue);
+    channelRevision.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new");
+    QCOMPARE(waitFor(api.createDraftChannel(createChannel)).status, 403);
+    QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 403);
+    QCOMPARE(waitFor(api.draftChannelRevision(channelRevision)).status, 403);
+    QCOMPARE(channels->load(), 0);
+    binding.permissions.insert(QStringLiteral("channel.edit"));
+    backendState->authorization.bindings[0] = binding;
+    channelBody.insert(QStringLiteral("approved"), true);
+    auto bypassChannel = createChannel;
+    bypassChannel.body = QJsonDocument(channelBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftChannel(bypassChannel)).status, 400);
+    channelBody.remove(QStringLiteral("approved"));
+    channelBody.insert(QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("2"));
+    auto staleChannel = createChannel;
+    staleChannel.body = QJsonDocument(channelBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftChannel(staleChannel)).status, 409);
+    QCOMPARE(channels->load(), 1);
+    const auto createdChannel = waitFor(api.createDraftChannel(createChannel));
+    QCOMPARE(createdChannel.status, 201);
+    QCOMPARE(QJsonDocument::fromJson(createdChannel.body).object()
+                 .value(QStringLiteral("channelId")),
+             QJsonValue(QStringLiteral("channel-new")));
+    QCOMPARE(channels->load(), 2);
+    QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 200);
+    QCOMPARE(waitFor(api.draftChannelRevision(channelRevision)).status, 200);
+    findChannel.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new&channelId=missing");
+    QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 404);
+    findChannel.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new&channelId=channel-new");
+    backendState->authorization.bindings.clear();
+    QCOMPARE(waitFor(api.draftRevision(findDraft)).status, 403);
+    QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 403);
+    QCOMPARE(waitFor(api.draftChannelRevision(channelRevision)).status, 403);
+    QCOMPARE(waitFor(api.createDraftChannel(createChannel)).status, 403);
+    QCOMPARE(channels->load(), 2);
+    QCOMPARE(waitFor(api.saveDraftArtifact(save)).status, 403);
+    QCOMPARE(writes->load(), 2);
+    QCOMPARE(waitFor(api.createDraftRevision(createDraft)).status, 403);
+    QCOMPARE(creates->load(), 2);
+    QCOMPARE(drafts.metrics().queued, qsizetype{0});
+    QVERIFY(drafts.stop());
     QVERIFY(identities.stop());
 }
 

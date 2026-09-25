@@ -4,6 +4,7 @@
 #include "powercommscada/integration/forward/DataAck.h"
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
+#include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
 
 #include <QObject>
@@ -22,6 +23,7 @@ struct TrustedForwardPeer
     QSet<QString> requiredSourceProtocols;
     QHash<QString, QString> trustedConfigRevisions;
     QHash<QString, QHash<QString, TrustedSnapshotBinding>> publishedPointBindings;
+    QHash<QString, QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies;
     QHash<QString, std::shared_ptr<realtime::PointPartitionStore>> pointPartitions;
 };
 

@@ -18,6 +18,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ProjectRevision.h
     include/powercommscada/project/ForwardPublicationWorkflow.h
     include/powercommscada/project/DraftRuntimeModelService.h
+    include/powercommscada/project/DraftArtifactWorker.h
     include/powercommscada/project/NodeRuntimeArtifact.h
     include/powercommscada/project/INodeRuntimeArtifactRepository.h
     include/powercommscada/project/NodeRuntimeArtifactPackageCodec.h
@@ -40,6 +41,7 @@ target_sources(powercommscada_project PRIVATE
     src/ProjectRevision.cpp
     src/ForwardPublicationWorkflow.cpp
     src/DraftRuntimeModelService.cpp
+    src/DraftArtifactWorker.cpp
     src/NodeRuntimeArtifact.cpp
     src/NodeRuntimeArtifactPackageCodec.cpp
     src/PublicationTask.cpp

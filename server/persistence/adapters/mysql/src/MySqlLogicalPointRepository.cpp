@@ -152,6 +152,38 @@ MySqlLogicalPointRepository::publishedInputBindings(
     return Result::success(std::move(result));
 }
 
+DbResult<QHash<QString, history::HistoryRecordPolicy>>
+MySqlLogicalPointRepository::publishedHistoryPolicies(
+    QStringView projectId, QStringView revisionId, QStringView nodeId)
+{
+    using Result = DbResult<QHash<QString, history::HistoryRecordPolicy>>;
+    const auto bindings = publishedInputBindings(projectId, revisionId, nodeId);
+    if (!bindings) return Result::failure(bindings.error());
+    QSqlQuery query(m_impl->database);
+    if (!query.prepare(QStringLiteral(
+        "SELECT point_id, history_policy FROM logical_points "
+        "WHERE revision_id=? AND history_policy IS NOT NULL")))
+        return Result::failure(sqlError(QStringLiteral("无法准备已发布历史策略读取"),
+            query.lastError(), QStringLiteral("MYSQL_HISTORY_POLICY_PREPARE_FAILED")));
+    query.addBindValue(revisionId.toString());
+    if (!query.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取已发布历史策略"),
+            query.lastError(), QStringLiteral("MYSQL_HISTORY_POLICY_READ_FAILED")));
+    QHash<QString, history::HistoryRecordPolicy> result;
+    while (query.next()) {
+        history::HistoryRecordPolicy policy;
+        if (!project::decodeHistoryRecordPolicy(
+                query.value(1).toString().toUtf8(), &policy))
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("已发布历史策略内容损坏"),
+                QStringLiteral("PUBLISHED_HISTORY_POLICY_INVALID")));
+        const QString pointId = query.value(0).toString();
+        if (bindings.value().contains(pointId))
+            result.insert(pointId, policy);
+    }
+    return Result::success(std::move(result));
+}
+
 DbResult<std::unique_ptr<MySqlLogicalPointRepository>>
 MySqlLogicalPointRepository::connect(const MySqlProbeConfig &config,
                                      QStringView password)
@@ -327,8 +359,8 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
-        "unit, row_version, created_at, updated_at, iec104_inputs) VALUES (?, ?, ?, ?, ?, 1, "
-        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?)"));
+        "unit, row_version, created_at, updated_at, iec104_inputs, history_policy) "
+        "VALUES (?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?)"));
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(project::logicalPointTypeName(point.type));
@@ -336,6 +368,9 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     query.addBindValue(point.unit);
     query.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings(
         point.iec104Inputs)));
+    query.addBindValue(point.historyPolicy
+        ? QVariant(QString::fromUtf8(project::encodeHistoryRecordPolicy(
+            *point.historyPolicy))) : QVariant{});
     if (!query.exec()) {
         const DbError failure = sqlError(QStringLiteral("无法创建逻辑点"), query.lastError(),
                                          QStringLiteral("MYSQL_POINT_INSERT_FAILED"));
@@ -361,7 +396,7 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
     query.prepare(QStringLiteral(
         "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
         "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
-        "p.iec104_inputs "
+        "p.iec104_inputs, p.history_policy "
         "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE p.revision_id=? AND p.point_id=?"));
     query.addBindValue(revisionId.toString());
@@ -388,6 +423,15 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
             return DbResult<std::optional<project::LogicalPoint>>::failure(error(
                 DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点输入绑定无效"),
                 QStringLiteral("MYSQL_POINT_BINDINGS_INVALID")));
+    }
+    if (!query.value(10).isNull()) {
+        history::HistoryRecordPolicy policy;
+        if (!project::decodeHistoryRecordPolicy(
+                query.value(10).toString().toUtf8(), &policy))
+            return DbResult<std::optional<project::LogicalPoint>>::failure(error(
+                DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点历史策略无效"),
+                QStringLiteral("MYSQL_POINT_HISTORY_POLICY_INVALID")));
+        point.historyPolicy = policy;
     }
     QString validation;
     if (!project::validateLogicalPoint(point, &validation))
@@ -424,6 +468,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE logical_points SET point_type=?, point_name=?, unit=?, iec104_inputs=?, "
+        "history_policy=?, "
         "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
         "WHERE revision_id=? AND point_id=? AND row_version=?"));
     query.addBindValue(project::logicalPointTypeName(point.type));
@@ -431,6 +476,9 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     query.addBindValue(point.unit);
     query.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings(
         point.iec104Inputs)));
+    query.addBindValue(point.historyPolicy
+        ? QVariant(QString::fromUtf8(project::encodeHistoryRecordPolicy(
+            *point.historyPolicy))) : QVariant{});
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(QVariant::fromValue(expectedPointRowVersion));

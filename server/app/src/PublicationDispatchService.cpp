@@ -83,8 +83,7 @@ PublicationDispatchStartResult PublicationDispatchService::startOnThread(
     if (QThread::currentThread() != thread() || m_stopped
         || !project::validatePublicationTask(task) || rawSessionToken.isEmpty())
         return PublicationDispatchStartResult::Unavailable;
-    if (task.status != project::PublicationTaskStatus::PendingAuthorization
-        || task.activationRequired)
+    if (task.status != project::PublicationTaskStatus::PendingAuthorization)
         return PublicationDispatchStartResult::Conflict;
     if (!m_validator.available())
         return PublicationDispatchStartResult::Unavailable;

@@ -1,9 +1,12 @@
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/DraftArtifactComposition.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/PointCheckpointService.h"
+#include "powercommscada/history/HistoryBatchProcessor.h"
+#include "powercommscada/history/HistoryBatchQueue.h"
 #include "powercommscada/app/PublicationComposition.h"
 #include "powercommscada/app/PublicationDispatchService.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
@@ -27,6 +30,7 @@
 #include "powercommscada/realtime/Module.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 #include "powercommscada/rules/Module.h"
 #include "powercommscada/screens/Module.h"
 
@@ -50,6 +54,13 @@ const QString kPasswordChangePath = QStringLiteral("/api/v1/auth/password");
 const QString kUserLookupPath = QStringLiteral("/api/v1/iam/users");
 const QString kProjectDirectoryPath = QStringLiteral("/api/v1/projects");
 const QString kPublicationTaskPath = QStringLiteral("/api/v1/publication-tasks");
+const QString kActivationTaskPath = QStringLiteral("/api/v1/activation-tasks");
+const QString kPublicationSourcePath = QStringLiteral("/api/v1/publication-sources");
+const QString kDraftArtifactPath = QStringLiteral("/api/v1/draft-artifacts");
+const QString kDraftRevisionPath = QStringLiteral("/api/v1/draft-revisions");
+const QString kDraftChannelPath = QStringLiteral("/api/v1/draft-channels");
+const QString kDraftChannelRevisionPath =
+    QStringLiteral("/api/v1/draft-channels/revision");
 const QString kRealtimePointPath = QStringLiteral("/api/v1/realtime/points/latest");
 const QString kRealtimeSubscribePath =
     QStringLiteral("/api/v1/realtime/points/subscribe");
@@ -98,6 +109,42 @@ CheckpointConnection connectCheckpointRepository(
     password.clear();
     return repository;
 }
+
+persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>
+connectHistoryRepository(
+    const AppConfig::IdentitySettings &settings,
+    const std::shared_ptr<const ISecretProvider> &secrets)
+{
+    using Repository = persistence::mysql::MySqlHistorySampleRepository;
+    using Result = persistence::DbResult<std::unique_ptr<Repository>>;
+    if (!settings.enabled || !secrets)
+        return Result::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("历史样本需要身份数据库连接"),
+            QStringLiteral("HISTORY_DATABASE_UNCONFIGURED"), false});
+    QString password;
+    if (!settings.mysql.allowEmptyPassword) {
+        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
+        if (!secret.succeeded())
+            return Result::failure({persistence::DbErrorCode::Unavailable,
+                QStringLiteral("无法解析历史数据库口令引用"),
+                QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
+        password = QString::fromUtf8(secret.value->bytes());
+    }
+    persistence::mysql::MySqlProbeConfig connection;
+    connection.host = settings.mysql.host;
+    connection.port = settings.mysql.port;
+    connection.databaseName = settings.mysql.databaseName;
+    connection.username = settings.mysql.username;
+    connection.connectOptions = settings.mysql.connectOptions;
+    auto repository = Repository::connect(connection, password);
+    password.fill(QChar{});
+    password.clear();
+    return repository;
+}
+
+struct HistoryWorkerState {
+    QHash<QString, std::shared_ptr<history::HistoryBatchProcessor>> processors;
+};
 
 persistence::DbResult<void> persistCheckpoint(
     const AppConfig::IdentitySettings &settings,
@@ -191,6 +238,16 @@ bool Application::start(QString *error)
                 << QStringLiteral("已恢复中断发布任务：准备阶段失败 %1，节点实际状态未知 %2")
                        .arg(recovered.failedBeforeActivation)
                        .arg(recovered.actualUnknownAfterActivation);
+        if (!m_draftArtifacts)
+            m_draftArtifacts = createMySqlDraftArtifactWorker(
+                m_config.identity, m_secrets);
+        if (!m_draftArtifacts || !m_draftArtifacts->start(error)) {
+            if (m_draftArtifacts) m_draftArtifacts->stop();
+            m_publicationPreparation->stop();
+            m_authentication->stop();
+            m_modules.stopAll();
+            return false;
+        }
     }
 
     if (m_config.forwardIngress.enabled) {
@@ -203,6 +260,38 @@ bool Application::start(QString *error)
                     return persistCheckpoint(settings, secrets, checkpoint);
                 });
         }
+        if (!m_historyBatchQueue) {
+            auto state = std::make_shared<HistoryWorkerState>();
+            m_historyBatchQueue = std::make_unique<history::HistoryBatchQueue>(
+                [settings = m_config.identity, secrets = m_secrets, state](
+                    const realtime::PointPartitionBatch &batch,
+                    const QHash<QString, history::HistoryRecordPolicy> &policies)
+                    -> persistence::DbResult<qsizetype> {
+                    auto repository = connectHistoryRepository(settings, secrets);
+                    if (!repository)
+                        return persistence::DbResult<qsizetype>::failure(
+                            repository.error());
+                    const QString key = batch.identity.projectId + QChar{0x1f}
+                        + batch.identity.nodeId;
+                    auto &processor = state->processors[key];
+                    if (!processor)
+                        processor = std::make_shared<history::HistoryBatchProcessor>(nullptr);
+                    return processor->process(batch, policies, repository.value().get());
+                });
+        }
+        m_historyBatchConnection = connect(m_forwardIngress.get(),
+            &ForwardIngress::pointBatchAccepted, this,
+            [this](const realtime::PointPartitionBatch &batch,
+                   const QHash<QString, history::HistoryRecordPolicy> &policies) {
+                if (m_historyBatchQueue
+                    && m_historyBatchQueue->submit(batch, policies)) return;
+                qCWarning(lcApp).noquote()
+                    << QStringLiteral("历史增量队列已满或停止：节点 %1，工程 %2")
+                           .arg(batch.identity.nodeId, batch.identity.projectId);
+                if (m_forwardIngress)
+                    if (auto session = m_forwardIngress->activeSession(
+                            batch.identity.nodeId)) session->revoke();
+            });
         const auto activeRevisions = m_publicationPreparation
             ? m_publicationPreparation->startupActiveRevisions()
             : QHash<QString, QString>{};
@@ -267,14 +356,58 @@ bool Application::start(QString *error)
             }
             return checkpoint.takeValue();
         };
+        ForwardIngress::HistoryPoliciesLoader historyPoliciesLoader =
+            [settings = m_config.identity, secrets = m_secrets](
+                QStringView projectId, QStringView nodeId,
+                QStringView revisionId, QString *loadError)
+                -> std::optional<QHash<QString, history::HistoryRecordPolicy>> {
+            if (!settings.enabled || !secrets) {
+                if (loadError) *loadError = QStringLiteral("已发布历史策略需要身份数据库连接");
+                return std::nullopt;
+            }
+            QString password;
+            if (!settings.mysql.allowEmptyPassword) {
+                const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
+                if (!secret.succeeded()) {
+                    if (loadError) *loadError = QStringLiteral("无法解析历史策略数据库口令");
+                    return std::nullopt;
+                }
+                password = QString::fromUtf8(secret.value->bytes());
+            }
+            persistence::mysql::MySqlProbeConfig connection;
+            connection.host = settings.mysql.host;
+            connection.port = settings.mysql.port;
+            connection.databaseName = settings.mysql.databaseName;
+            connection.username = settings.mysql.username;
+            connection.connectOptions = settings.mysql.connectOptions;
+            auto repository =
+                persistence::mysql::MySqlLogicalPointRepository::connect(
+                    connection, password);
+            password.fill(QChar{});
+            password.clear();
+            if (!repository) {
+                if (loadError) *loadError = QStringLiteral("无法连接已发布历史策略仓储");
+                return std::nullopt;
+            }
+            const auto result = repository.value()->publishedHistoryPolicies(
+                projectId, revisionId, nodeId);
+            if (!result) {
+                if (loadError) *loadError = result.error().userMessage;
+                return std::nullopt;
+            }
+            return result.value();
+        };
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
                                      std::move(publishedBindings),
                                      std::move(checkpointLoader),
-                                     m_pointCheckpointService.get())) {
+                                     m_pointCheckpointService.get(),
+                                     std::move(historyPoliciesLoader))) {
             m_forwardIngress->stop();
+            stopHistoryBatches();
             stopPointCheckpoints();
             if (m_publicationPreparation) m_publicationPreparation->stop();
+            if (m_draftArtifacts) m_draftArtifacts->stop();
             if (m_authentication) m_authentication->stop();
             m_modules.stopAll();
             return false;
@@ -297,8 +430,10 @@ bool Application::start(QString *error)
             m_publicationDispatch->stop();
         }
         if (m_forwardIngress) m_forwardIngress->stop();
+        stopHistoryBatches();
         stopPointCheckpoints();
         if (m_publicationPreparation) m_publicationPreparation->stop();
+        if (m_draftArtifacts) m_draftArtifacts->stop();
         if (m_authentication)
             m_authentication->stop();
         m_modules.stopAll();
@@ -325,6 +460,7 @@ void Application::stop()
         m_publicationDispatch->stop();
     }
     if (m_forwardIngress) m_forwardIngress->stop();
+    stopHistoryBatches();
     stopPointCheckpoints();
     if (m_publicationPreparation) {
         QString publicationError;
@@ -333,6 +469,12 @@ void Application::stop()
                 << QStringLiteral("发布准备工作线程停止失败：%1")
                        .arg(publicationError);
         }
+    }
+    if (m_draftArtifacts) {
+        QString draftError;
+        if (!m_draftArtifacts->stop(&draftError))
+            qCWarning(lcApp).noquote()
+                << QStringLiteral("草稿工件工作线程停止失败：%1").arg(draftError);
     }
     if (m_authentication) {
         QString authenticationError;
@@ -357,6 +499,19 @@ void Application::stopPointCheckpoints()
             << QStringLiteral("实时检查点停止时有 %1 个待写视图未保存")
                    .arg(dropped);
     m_pointCheckpointService.reset();
+}
+
+void Application::stopHistoryBatches()
+{
+    QObject::disconnect(m_historyBatchConnection);
+    m_historyBatchConnection = {};
+    if (!m_historyBatchQueue) return;
+    m_historyBatchQueue->stop();
+    const quint64 dropped = m_historyBatchQueue->droppedOnStopCount();
+    if (dropped > 0)
+        qCWarning(lcApp).noquote()
+            << QStringLiteral("历史队列停止时有 %1 个批次未保存").arg(dropped);
+    m_historyBatchQueue.reset();
 }
 
 quint16 Application::listeningPort() const
@@ -460,6 +615,39 @@ void Application::registerRoutes()
                     .arg(m_pointCheckpointService->rejectedCount())
                     .arg(m_pointCheckpointService->coalescedCount())};
         });
+        m_health.addCheck(QStringLiteral("history-batches"), [this]() {
+            if (!m_historyBatchQueue)
+                return HealthCheckResult{QStringLiteral("failed"),
+                    QStringLiteral("历史批量写入服务未装配")};
+            const bool degraded = m_historyBatchQueue->rejectedCount() > 0
+                || (m_historyBatchQueue->failureCount() > 0
+                    && m_historyBatchQueue->pendingBatches() > 0);
+            return HealthCheckResult{
+                degraded ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("committedBatches=%1; samples=%2; pendingBatches=%3; pendingUpdates=%4; failures=%5; rejected=%6")
+                    .arg(m_historyBatchQueue->committedBatches())
+                    .arg(m_historyBatchQueue->committedSamples())
+                    .arg(m_historyBatchQueue->pendingBatches())
+                    .arg(m_historyBatchQueue->pendingUpdates())
+                    .arg(m_historyBatchQueue->failureCount())
+                    .arg(m_historyBatchQueue->rejectedCount())};
+        });
+    }
+
+    if (m_config.identity.enabled) {
+        m_health.addCheck(QStringLiteral("draft-artifacts"), [this] {
+            if (!m_draftArtifacts || !m_draftArtifacts->isRunning())
+                return HealthCheckResult{QStringLiteral("failed"),
+                    QStringLiteral("草稿工件工作线程未运行")};
+            const auto metrics = m_draftArtifacts->metrics();
+            return HealthCheckResult{
+                metrics.rejectedCapacity > 0 ? QStringLiteral("degraded")
+                    : QStringLiteral("ok"),
+                QStringLiteral("inFlight=%1; queued=%2; processed=%3; rejectedCapacity=%4; rejectedShutdown=%5")
+                    .arg(metrics.inFlight).arg(metrics.queued)
+                    .arg(metrics.processed).arg(metrics.rejectedCapacity)
+                    .arg(metrics.rejectedShutdown)};
+        });
     }
 
     m_transport->addRoute(QStringLiteral("GET"), kHealthPath,
@@ -481,7 +669,7 @@ void Application::registerRoutes()
                         PublicationDispatchStartResult::Unavailable);
                 return m_publicationDispatch->start(
                     std::move(task), std::move(rawSessionToken));
-            });
+            }, m_draftArtifacts.get());
         if (m_forwardIngress) {
             m_realtimePointHttpApi = std::make_unique<RealtimePointHttpApi>(
                 *m_authentication,
@@ -560,9 +748,54 @@ void Application::registerRoutes()
                 return m_authenticationHttpApi->publicationTask(request);
             });
         m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kPublicationSourcePath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->publicationSource(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftArtifactPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->draftArtifactVersions(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kDraftArtifactPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->saveDraftArtifact(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kDraftRevisionPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->createDraftRevision(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftRevisionPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->draftRevision(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kDraftChannelPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->createDraftChannel(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftChannelPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->draftChannel(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftChannelRevisionPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->draftChannelRevision(request);
+            });
+        m_transport->addAsyncRoute(
             QStringLiteral("POST"), kPublicationTaskPath,
             [this](const transport::HttpRequest &request) {
                 return m_authenticationHttpApi->createPublicationTask(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kActivationTaskPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->createActivationTask(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kPublicationDispatchPath,

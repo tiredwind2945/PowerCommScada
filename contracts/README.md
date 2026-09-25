@@ -10,8 +10,9 @@ contracts/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
 ├── package/
 │   ├── v1/         中立工程包 manifest、旧版记录、节点工件与发布任务备份 schema
-│   └── v2/         工程修订、通道、逻辑点记录 v2 schema
-├── project/v1/     草稿协议参数与输入绑定 schema
+│   ├── v2/         工程修订、通道、逻辑点记录 v2 schema
+│   └── v3/         带逐点历史策略的逻辑点记录 v3 schema
+├── project/v1/     草稿协议参数、输入绑定与历史策略 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
 
@@ -67,7 +68,12 @@ contracts/
 | 单点最新值 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-response.schema.json` | `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…`；当前会话逐次按同一角色绑定的 `point.read` 与工程/点范围授权后读取进程内快照。返回陈旧状态、类型化值、质量与独立源/接收时间；64 位数为十进制字符串。无快照或无点返回 404 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
 | 单点实时订阅 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-subscription.schema.json` | `GET /api/v1/realtime/points/subscribe?projectId=…&nodeId=…&pointId=…` 升级 WebSocket；精确 Origin 守卫、Cookie 当前会话及 `point.read` 逐次校验。每连接一个点，最多 64 连接；无快照发 `PointUnavailable`，慢客户端或认证服务不可用发 `ResyncRequired` 并断开。每次点状态变化和每 10 秒重新核权 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
 | 发布任务状态查询 | `http/v1/publication-task-query.schema.json`、`http/v1/publication-task-response.schema.json` | `GET /api/v1/publication-tasks?projectId=…&publicationId=…`；逐次复核会话与同一工程范围的 `project.publish`，只返回匹配工程的任务元数据与持久状态；无权限不读取任务仓储，跨工程按不存在处理 | `tests/unit/test_authentication_http_api.cpp`；MySQL 实库路由待验证 |
+| 发布来源查询 | `http/v1/publication-source-query.schema.json`、`http/v1/publication-source-response.schema.json` | `GET /api/v1/publication-sources?projectId=…&revisionId=…&nodeId=…`；逐次复核同工程 `project.publish`，首次激活来源另核 `project.activate`；返回当前草稿/工件版本、激活标志和生效基线；创建任务时仍事务重核 | `tests/unit/test_authentication_http_api.cpp`；MySQL 实库路由待验证 |
+| 草稿节点工件准备 | `http/v1/draft-artifact-query.schema.json`、`http/v1/draft-artifact-versions.schema.json`、`http/v1/draft-artifact-save.schema.json`、`http/v1/draft-artifact-saved.schema.json` | `GET/POST /api/v1/draft-artifacts`；同工程 `project.edit`，POST 另核 Origin/CSRF；有界数据库线程读取版本、从一致性草稿快照生成并 CAS 保存单节点工件，不改变运行版本 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
+| 工程草稿创建与查询 | `http/v1/draft-revision-create.schema.json`、`http/v1/draft-revision-query.schema.json`、`http/v1/draft-revision-response.schema.json` | `POST/GET /api/v1/draft-revisions`；同工程 `project.edit`，创建另核 Origin/CSRF，事务复核工程/基线版本并复制生效配置；待启用工程创建空草稿，不改运行版本；查询供结果未知时核验 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
+| IEC 104 采集通道草稿 | `http/v1/draft-channel-create.schema.json`、`http/v1/draft-channel-query.schema.json`、`http/v1/draft-channel-response.schema.json`；版本查询复用 `draft-revision-query.schema.json`、`draft-revision-response.schema.json` | `POST/GET /api/v1/draft-channels` 及 `GET /api/v1/draft-channels/revision`；均按同工程 `channel.edit` 核验，创建另核 Origin/CSRF；只接受完整类型化 IEC 104 Client 参数和采集角色，事务 CAS 更新草稿行版本，不改变运行配置 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
 | 创建待授权发布任务 | `http/v1/publication-task-create.schema.json`、`http/v1/publication-task-response.schema.json` | `POST /api/v1/publication-tasks`；仅限已启用工程的普通发布，逐次复核同工程范围的 `project.publish`；从已保存节点工件创建待授权任务，不发送节点消息 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 创建待授权激活任务 | `http/v1/activation-task-create.schema.json`、`http/v1/publication-task-response.schema.json` | `POST /api/v1/activation-tasks`；仅限待启用工程、空旧基线；服务端设置激活标志，逐次复核同工程范围的 `project.publish` 与 `project.activate`；仅保存任务 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 派发待授权发布任务 | `http/v1/publication-dispatch-request.schema.json`、`http/v1/publication-dispatch-response.schema.json` | `POST /api/v1/publication-tasks/dispatch`；当前会话、Origin/CSRF、同工程 `project.publish`、任务发起人及节点匹配后受理；Forward 节点须在线且单节点无并行任务，后续每次发送重新授权与检查来源；202 仅表示受理 | `tests/unit/test_authentication_http_api.cpp`、`tests/unit/test_forward_tls_session.cpp` |
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 
@@ -75,7 +81,7 @@ contracts/
 | 工程修订记录 v1/v2 | `package/v1/project-revision.schema.json`、`package/v2/project-revision.schema.json` | v2 可携带按草稿行版本绑定的 Framework/app schemaVersion 6 派生工件及 SHA-256；内部单节点生成使用一致性快照与版本条件保存，多节点按节点生成只读结果且不写入此字段；解码兼容 v1，完整备份保留工件，导入与克隆清除工件并转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/unit/test_forward_runtime_model_validator.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 节点运行工件备份 v1 | `package/v1/node-runtime-artifact.schema.json` | `project.nodeRuntimeArtifacts` 仅参加完整备份，校验后保留模型字节、摘要和来源版本；普通工程导入与克隆丢弃该派生记录，需重新生成；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 发布任务备份 v1/v2 | `package/v1/publication-task.schema.json`、`package/v2/publication-task.schema.json` | `project.publicationTasks` 仅参加完整备份；v2 任务记录支持待授权、准备、激活、完成及实际未知等状态，解码兼容仅含待授权/过期的 v1，引用节点工件的版本与摘要；持久状态本身不构成发布许可；导入与克隆校验后丢弃，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
-| 逻辑点记录 v1/v2 | `package/v1/logical-point.schema.json`、`package/v2/logical-point.schema.json` | v2 可带最多 16 条 `project/v1/iec104-input-binding.schema.json` IEC 104 输入绑定；解码兼容 v1，完整备份保留，导入/克隆停用并在克隆时重写绑定和通道 ID，脱敏模板清除绑定；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 逻辑点记录 v1/v2/v3 | `package/v1/logical-point.schema.json`、`package/v2/logical-point.schema.json`、`package/v3/logical-point.schema.json` | v2 可带最多 16 条 IEC 104 输入绑定；v3 必须携带可为空的 `project/v1/history-record-policy.schema.json` 逐点历史策略，旧版解码为无策略。完整备份保留策略；导入/克隆保留策略但停用物理输入绑定，克隆重写绑定和通道 ID；脱敏模板清除绑定。完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 通道记录 v1/v2 | `package/v1/channel.schema.json`、`package/v2/channel.schema.json` | v2 可带 `project/v1/iec104-client-settings.schema.json` 类型化参数；解码兼容 v1，完整备份保留，导入/克隆清除物理节点与协议参数并禁用，脱敏模板导出也清除；其余协议与机密未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
 单点最新值接口的 `availability=stale` 表示不能作为当前有效值，即使保留的原始质量 `freshness` 仍为 `fresh`。WebSocket 只推送发生变化的最新显示状态，单连接发送缓冲上限 64 KiB；发生溢出须重新同步。`/ops` 页面用这两个接口监视单点：查询后的值在订阅确认前标记待同步，断线后重新查询并订阅。两条只读链路均不构成持久检查点。
@@ -119,7 +125,7 @@ SCADA 主进程已有默认关闭的 TLS 监听和部署指纹登记准入，For
 后会更新可信修订并撤销该工程的旧会话，新会话取得新修订；此路径已由受授权派发入口经组合根协调器调用。业务登记仓储与进程重启代次持久化仍待实现。
 `POST /api/v1/publication-tasks` 使用精确 Origin、会话 Cookie 和 CSRF，按当前
 会话逐次校验同一工程范围的 `project.publish`。此入口仅用于已启用工程，
-待启用导入工程仍走独立的激活流程，拒绝 `activationRequired` 或 `approved`
+待启用工程走独立的 `POST /api/v1/activation-tasks`，拒绝 `activationRequired` 或 `approved`
 等客户端授权声明。请求只携带草稿/节点工件 ID、行版本与预期旧生效版本，
 服务端在工作线程读取已保存工件，并在事务中复核草稿、工件和工程基线。
 成功返回 `201` 与 `pending_authorization` 状态，不向节点发送消息；重试前
@@ -127,7 +133,7 @@ SCADA 主进程已有默认关闭的 TLS 监听和部署指纹登记准入，For
 `http/v1/publication-task-create.schema.json`、
 `http/v1/publication-task-response.schema.json`。
 `POST /api/v1/publication-tasks/dispatch` 明确启动已保存的待授权任务，请求只包含
-工程、任务和节点 ID；由当前发起人以 `project.publish` 授权提交。入口核验
+工程、任务和节点 ID；由当前发起人以 `project.publish` 授权提交，激活任务再核同工程的 `project.activate`。入口核验
 Origin/CSRF 后才查询任务，跨工程返回 404，状态或节点变化返回 409，节点离线与
 同节点忙碌也拒绝受理。成功 `202 accepted=true` 只表示派发流程已受理；真实状态
 必须用 GET 查询。派发受理队列最多 16 项、活跃协调器最多 16 个且每节点最多 1 个；超限拒绝并计数，提供待受理、活跃、拒绝、完成及阻断指标。停止时先撤销

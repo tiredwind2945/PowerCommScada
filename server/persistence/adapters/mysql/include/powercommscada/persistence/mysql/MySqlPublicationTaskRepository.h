@@ -26,6 +26,9 @@ public:
     DbResult<project::PublicationTask> createPendingFromStored(
         const project::PublicationTaskCreationRequest &request,
         QStringView initiatedBy) override;
+    DbResult<project::PublicationSourceSummary> publicationSource(
+        QStringView projectId, QStringView revisionId,
+        QStringView nodeId) override;
     DbResult<std::optional<project::PublicationTask>> find(
         QStringView publicationId) override;
     DbResult<project::CurrentPublicationSource> loadCurrentSource(

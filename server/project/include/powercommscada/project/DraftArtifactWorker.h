@@ -1,0 +1,130 @@
+#pragma once
+
+#include "powercommscada/identity/AuthenticationWorker.h"
+#include "powercommscada/persistence/DbContracts.h"
+#include "powercommscada/project/NodeRuntimeArtifact.h"
+#include "powercommscada/project/ProjectRevision.h"
+#include "powercommscada/project/Channel.h"
+
+#include <QFuture>
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace powercommscada::project {
+
+struct DraftArtifactVersions
+{
+    QString projectId;
+    QString revisionId;
+    QString nodeId;
+    quint64 revisionRowVersion = 0;
+    quint64 artifactRowVersion = 0;
+    bool artifactCurrent = false;
+};
+
+struct DraftArtifactSaveRequest
+{
+    QString projectId;
+    QString revisionId;
+    QString nodeId;
+    quint64 expectedRevisionRowVersion = 0;
+    quint64 expectedArtifactRowVersion = 0;
+};
+
+struct DraftCreateRequest
+{
+    QString projectId;
+    QString revisionId;
+    QString expectedActiveRevisionId;
+    quint64 expectedProjectRowVersion = 0;
+    QString changeNote;
+};
+
+struct DraftChannelCreateRequest
+{
+    Channel channel;
+    quint64 expectedRevisionRowVersion = 0;
+};
+
+class IDraftArtifactOperations
+{
+public:
+    virtual ~IDraftArtifactOperations() = default;
+    virtual persistence::DbResult<DraftArtifactVersions> versions(
+        QStringView projectId, QStringView revisionId, QStringView nodeId) = 0;
+    virtual persistence::DbResult<NodeRuntimeArtifact> save(
+        const DraftArtifactSaveRequest &request) = 0;
+    virtual persistence::DbResult<ProjectRevision> createDraft(
+        const DraftCreateRequest &request) = 0;
+    virtual persistence::DbResult<std::optional<ProjectRevision>> findDraft(
+        QStringView projectId, QStringView revisionId) = 0;
+    virtual persistence::DbResult<Channel> createChannel(
+        const DraftChannelCreateRequest &request) = 0;
+    virtual persistence::DbResult<std::optional<Channel>> findChannel(
+        QStringView projectId, QStringView revisionId,
+        QStringView channelId) = 0;
+};
+
+using DraftArtifactOperationsFactory =
+    std::function<std::unique_ptr<IDraftArtifactOperations>(QString *)>;
+
+enum class DraftArtifactSubmitStatus { Accepted, CapacityExceeded, NotRunning };
+enum class DraftReadScope { ProjectEdit, ChannelEdit };
+
+struct DraftArtifactWorkerMetrics
+{
+    qsizetype inFlight = 0;
+    qsizetype queued = 0;
+    quint64 processed = 0;
+    quint64 rejectedCapacity = 0;
+    quint64 rejectedShutdown = 0;
+};
+
+template<typename T> struct DraftArtifactSubmission
+{
+    DraftArtifactSubmitStatus status = DraftArtifactSubmitStatus::NotRunning;
+    QFuture<persistence::DbResult<T>> result;
+    bool accepted() const
+    { return status == DraftArtifactSubmitStatus::Accepted && result.isValid(); }
+};
+
+// Owns draft database connections on one bounded thread. Authorization
+// snapshots are checked again there before any repository access.
+class BoundedDraftArtifactWorker final
+{
+public:
+    explicit BoundedDraftArtifactWorker(DraftArtifactOperationsFactory factory);
+    ~BoundedDraftArtifactWorker();
+    BoundedDraftArtifactWorker(const BoundedDraftArtifactWorker &) = delete;
+    BoundedDraftArtifactWorker &operator=(const BoundedDraftArtifactWorker &) = delete;
+
+    bool start(QString *error = nullptr);
+    bool stop(QString *error = nullptr);
+    bool isRunning() const;
+    DraftArtifactWorkerMetrics metrics() const;
+    DraftArtifactSubmission<DraftArtifactVersions> submitVersions(
+        QString projectId, QString revisionId, QString nodeId,
+        identity::CurrentSessionResult session);
+    DraftArtifactSubmission<NodeRuntimeArtifact> submitSave(
+        DraftArtifactSaveRequest request,
+        identity::CurrentSessionResult session);
+    DraftArtifactSubmission<ProjectRevision> submitCreateDraft(
+        DraftCreateRequest request, identity::CurrentSessionResult session);
+    DraftArtifactSubmission<std::optional<ProjectRevision>> submitFindDraft(
+        QString projectId, QString revisionId,
+        identity::CurrentSessionResult session,
+        DraftReadScope scope = DraftReadScope::ProjectEdit);
+    DraftArtifactSubmission<Channel> submitCreateChannel(
+        DraftChannelCreateRequest request, identity::CurrentSessionResult session);
+    DraftArtifactSubmission<std::optional<Channel>> submitFindChannel(
+        QString projectId, QString revisionId, QString channelId,
+        identity::CurrentSessionResult session);
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace powercommscada::project

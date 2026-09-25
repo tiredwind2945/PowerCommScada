@@ -36,6 +36,17 @@ struct PublicationTaskCreationRequest
     bool activationRequired = false;
 };
 
+struct PublicationSourceSummary
+{
+    QString projectId;
+    QString revisionId;
+    QString nodeId;
+    quint64 sourceRowVersion = 0;
+    quint64 artifactRowVersion = 0;
+    QString expectedActualRevision;
+    bool activationRequired = false;
+};
+
 class IPublicationTaskRepository
 {
 public:
@@ -60,6 +71,19 @@ public:
     virtual persistence::DbResult<PublicationTask> createPendingFromStored(
         const PublicationTaskCreationRequest &request,
         QStringView initiatedBy) = 0;
+    // Read-only hint for the editor; createPendingFromStored still checks every
+    // version and the project baseline under locks before persisting a task.
+    virtual persistence::DbResult<PublicationSourceSummary> publicationSource(
+        QStringView projectId, QStringView revisionId, QStringView nodeId)
+    {
+        Q_UNUSED(projectId);
+        Q_UNUSED(revisionId);
+        Q_UNUSED(nodeId);
+        return persistence::DbResult<PublicationSourceSummary>::failure({
+            persistence::DbErrorCode::Unavailable,
+            QStringLiteral("发布来源查询不可用"),
+            QStringLiteral("PUBLICATION_SOURCE_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<std::optional<PublicationTask>> find(
         QStringView publicationId) = 0;
     // One consistent database read. Conflict means the task or its source has

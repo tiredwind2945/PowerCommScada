@@ -28,13 +28,18 @@ public:
             QStringView revisionId, QString *error)>;
     using CheckpointLoader = std::function<std::optional<realtime::PointCheckpoint>(
         QStringView projectId, QStringView nodeId, QString *error)>;
+    using HistoryPoliciesLoader = std::function<std::optional<
+        QHash<QString, history::HistoryRecordPolicy>>(
+            QStringView projectId, QStringView nodeId,
+            QStringView revisionId, QString *error)>;
     explicit ForwardIngress(QObject *parent = nullptr);
     bool start(const AppConfig::ForwardIngressSettings &settings,
                const QHash<QString, QString> &activeRevisions,
                QString *error,
                PublishedBindingsLoader bindingsLoader = {},
                CheckpointLoader checkpointLoader = {},
-               PointCheckpointService *checkpointService = nullptr);
+               PointCheckpointService *checkpointService = nullptr,
+               HistoryPoliciesLoader historyPoliciesLoader = {});
     void stop();
     quint16 listeningPort() const { return m_server.serverPort(); }
     QPointer<integration::forward_::ForwardTlsSession> activeSession(
@@ -49,13 +54,18 @@ public:
 signals:
     void pointStateChanged(const QString &nodeId, const QString &projectId);
     // 仅当前节点会话成功应用的原始增量；消费者必须自行异步持久化。
-    void pointBatchAccepted(const realtime::PointPartitionBatch &batch);
+    void pointBatchAccepted(
+        const realtime::PointPartitionBatch &batch,
+        const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
     void onPeer(transport::QtTlsFrameConnection *connection);
     std::optional<QHash<QString, integration::forward_::TrustedSnapshotBinding>>
     loadPublishedBindings(QStringView projectId, QStringView nodeId,
                           QStringView revisionId, QString *error);
+    std::optional<QHash<QString, history::HistoryRecordPolicy>>
+    loadPublishedHistoryPolicies(QStringView projectId, QStringView nodeId,
+                                 QStringView revisionId, QString *error);
     std::optional<realtime::PointCheckpoint> loadStoredCheckpoint(
         QStringView projectId, QStringView nodeId, QString *error);
 
@@ -64,6 +74,7 @@ private:
     QHash<QString, QPointer<integration::forward_::ForwardTlsSession>> m_activeNodes;
     PublishedBindingsLoader m_bindingsLoader;
     CheckpointLoader m_checkpointLoader;
+    HistoryPoliciesLoader m_historyPoliciesLoader;
     PointCheckpointService *m_checkpointService = nullptr;
     QThreadPool m_bindingPool;
     quint64 m_bindingGeneration = 1;

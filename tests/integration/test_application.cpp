@@ -367,6 +367,25 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
              QJsonValue(QStringLiteral("revision-next")));
     ingress.stop();
 
+    powercommscada::app::ForwardIngress invalidPolicyIngress;
+    QVERIFY(!invalidPolicyIngress.start(config.forwardIngress,
+        {{QStringLiteral("project-a"), QStringLiteral("revision-authoritative")}},
+        &error,
+        [](QStringView, QStringView, QStringView, QString *)
+            -> std::optional<QHash<QString,
+                powercommscada::integration::forward_::TrustedSnapshotBinding>> {
+            return QHash<QString,
+                powercommscada::integration::forward_::TrustedSnapshotBinding>{};
+        }, {}, nullptr,
+        [](QStringView, QStringView, QStringView, QString *)
+            -> std::optional<QHash<QString,
+                powercommscada::history::HistoryRecordPolicy>> {
+            return QHash<QString, powercommscada::history::HistoryRecordPolicy>{
+                {QStringLiteral("point-unknown"), {}}};
+        }));
+    QVERIFY(error.contains(QStringLiteral("历史策略")));
+    invalidPolicyIngress.stop();
+
     auto untrustedImage = stored;
     untrustedImage.sourceGenerations.insert(QStringLiteral("binding-unknown"), 1);
     powercommscada::realtime::PointState untrustedPoint;

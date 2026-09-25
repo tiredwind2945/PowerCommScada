@@ -19,7 +19,20 @@ struct HistoryRecordPolicy
     std::optional<quint64> maximumGapMillis;
     // 只应用于 float64；整数、累计量和其他类型保持精确比较。
     double floatDeadband = 0.0;
+
+    bool operator==(const HistoryRecordPolicy &other) const
+    {
+        return onValueChange == other.onValueChange
+            && onQualityChange == other.onQualityChange
+            && periodicMillis == other.periodicMillis
+            && maximumGapMillis == other.maximumGapMillis
+            && floatDeadband == other.floatDeadband;
+    }
+    bool operator!=(const HistoryRecordPolicy &other) const
+    { return !(*this == other); }
 };
+
+bool validateHistoryRecordPolicy(const HistoryRecordPolicy &policy);
 
 enum class HistoryRecordDecision {
     Record,

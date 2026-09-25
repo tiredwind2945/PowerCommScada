@@ -117,6 +117,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0015_history_samples.sql"));
     if (!historySamples)
         return DbResult<QVector<MigrationDefinition>>::failure(historySamples.error());
+    const auto historyPolicy = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0016_logical_point_history_policy.sql"));
+    if (!historyPolicy)
+        return DbResult<QVector<MigrationDefinition>>::failure(historyPolicy.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -238,6 +242,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {historySamples.value()},
         QStringLiteral("保留已有历史样本，核对主键、点位时间索引和迁移审计后重试；不得清空历史记录"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        16,
+        QStringLiteral("0016-logical-point-history-policy"),
+        MigrationPhase::Expand,
+        {historyPolicy.value()},
+        QStringLiteral("保留逻辑点和历史样本，核对策略列及迁移审计后重试；不得清空已发布点位"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

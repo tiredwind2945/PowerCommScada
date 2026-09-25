@@ -4,6 +4,9 @@ add_subdirectory(integration)
 
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_web_publication_create
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_create.js")
     add_test(NAME powercommscada_web_ops_monitor
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_ops_monitor.js")

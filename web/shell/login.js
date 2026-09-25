@@ -10,6 +10,12 @@ const API = Object.freeze({
   realtimeLatest: "/api/v1/realtime/points/latest",
   realtimeSubscribe: "/api/v1/realtime/points/subscribe",
   publicationTasks: "/api/v1/publication-tasks",
+  activationTasks: "/api/v1/activation-tasks",
+  publicationSource: "/api/v1/publication-sources",
+  draftArtifacts: "/api/v1/draft-artifacts",
+  draftRevisions: "/api/v1/draft-revisions",
+  draftChannels: "/api/v1/draft-channels",
+  draftChannelRevision: "/api/v1/draft-channels/revision",
   publicationDispatch: "/api/v1/publication-tasks/dispatch"
 });
 
@@ -18,8 +24,16 @@ function emptyEngineering() {
     users: [], userCursor: null, loaded: false,
     loadingProjects: false, loadingUsers: false, message: "",
     publication: null, publicationMessage: "", loadingPublication: false,
-    dispatchingPublication: false,
-    publicationLookupSerial: 0 };
+    dispatchingPublication: false, creatingPublication: false,
+    publicationCreateMessage: "",
+    publicationSource: null, loadingPublicationSource: false,
+    draftArtifact: null, loadingDraftArtifact: false, savingDraftArtifact: false,
+    draftArtifactMessage: "", draftArtifactSerial: 0,
+    creatingDraft: false, draftCreateMessage: "", draftCreateSerial: 0,
+    draftChannelVersion: null, draftChannelBusy: false,
+    draftChannelMessage: "", draftChannelSerial: 0,
+    publicationLookupSerial: 0, publicationCreateSerial: 0,
+    publicationSourceSerial: 0 };
 }
 
 const publicationStatusNames = Object.freeze({
@@ -206,6 +220,46 @@ function renderEngineering() {
   moreUsers.disabled = data.loadingUsers;
   document.querySelector("#publication-task-button").disabled =
     !data.selectedProjectId || data.loadingPublication;
+  const selectedProject = data.projects.find(item =>
+    item.projectId === data.selectedProjectId);
+  const canCreate = selectedProject && ["active", "pending_activation"].includes(selectedProject.status);
+  document.querySelector("#draft-create-button").disabled =
+    !canCreate || data.creatingDraft;
+  document.querySelector("#draft-find-button").disabled =
+    !canCreate || data.creatingDraft;
+  document.querySelector("#draft-create-message").textContent = data.draftCreateMessage;
+  document.querySelector("#draft-channel-check").disabled =
+    !canCreate || data.draftChannelBusy;
+  document.querySelector("#draft-channel-create").disabled =
+    !canCreate || !data.draftChannelVersion || data.draftChannelBusy;
+  document.querySelector("#draft-channel-find").disabled =
+    !canCreate || data.draftChannelBusy;
+  document.querySelector("#draft-channel-message").textContent =
+    data.draftChannelMessage;
+  document.querySelector("#draft-prepare-check").disabled =
+    !canCreate || data.loadingDraftArtifact || data.savingDraftArtifact;
+  document.querySelector("#draft-prepare-save").disabled =
+    !canCreate || !data.draftArtifact || data.draftArtifact.artifactCurrent
+    || data.savingDraftArtifact;
+  document.querySelector("#draft-prepare-message").textContent = data.draftArtifactMessage;
+  document.querySelector("#publication-source-button").disabled =
+    !canCreate || data.loadingPublicationSource || data.creatingPublication;
+  document.querySelector("#publication-create-button").disabled =
+    !canCreate || !data.publicationSource || data.creatingPublication;
+  document.querySelector("#publication-create-button").textContent =
+    selectedProject?.status === "pending_activation" ? "创建待授权激活任务" : "创建待授权发布任务";
+  document.querySelector("#publication-create-baseline").textContent =
+    data.publicationSource
+      ? data.publicationSource.activationRequired
+        ? "首次激活：当前无已生效版本。"
+        : `预期当前已发布版本：${data.publicationSource.expectedActualRevision}`
+      : selectedProject?.status === "pending_activation"
+        ? "该工程待启用；检查工件后创建独立激活任务。"
+        : selectedProject && !canCreate
+          ? "该工程当前不能发布。"
+        : selectedProject ? "先检查草稿工件以读取当前版本。" : "请先选择工程";
+  document.querySelector("#publication-create-message").textContent =
+    data.publicationCreateMessage;
   document.querySelector("#publication-task-message").textContent =
     data.publicationMessage;
   const detail = document.querySelector("#publication-task-detail");
@@ -268,8 +322,31 @@ async function loadProjects(append = false) {
       data.selectedProjectId = projects.length ? projects[0].projectId : "";
       data.publication = null;
       data.publicationMessage = "";
+      data.publicationCreateMessage = "";
       data.publicationLookupSerial++;
       data.loadingPublication = false;
+      data.publicationCreateSerial++;
+      data.creatingPublication = false;
+      data.publicationSourceSerial++;
+      data.loadingPublicationSource = false;
+      data.publicationSource = null;
+      data.draftArtifactSerial++;
+      data.draftArtifact = null;
+      data.loadingDraftArtifact = false;
+      data.savingDraftArtifact = false;
+      data.draftArtifactMessage = "";
+      data.draftCreateSerial++;
+      data.creatingDraft = false;
+      data.draftCreateMessage = "";
+      data.draftChannelSerial++;
+      data.draftChannelVersion = null;
+      data.draftChannelBusy = false;
+      data.draftChannelMessage = "";
+      document.querySelector("#draft-channel-version").value = "";
+      document.querySelector("#draft-prepare-revision-version").value = "";
+      document.querySelector("#draft-prepare-artifact-version").value = "";
+      document.querySelector("#publication-create-source-version").value = "";
+      document.querySelector("#publication-create-artifact-version").value = "";
     }
     data.message = projects.length ? "" : "当前没有可读取的工程";
     if (data.selectedProjectId && !append) void loadUsers(false);
@@ -374,6 +451,603 @@ async function loadPublicationTask() {
   } finally {
     if (epoch === state.epoch && serial === data.publicationLookupSerial) {
       data.loadingPublication = false;
+      renderEngineering();
+    }
+  }
+}
+
+function clearPublicationSource() {
+  const data = state.engineering;
+  data.publicationSourceSerial++;
+  data.publicationSource = null;
+  data.draftArtifactSerial++;
+  data.draftArtifact = null;
+  data.loadingDraftArtifact = false;
+  data.savingDraftArtifact = false;
+  data.draftArtifactMessage = "草稿或节点已更改，请重新读取草稿版本。";
+  document.querySelector("#draft-prepare-revision-version").value = "";
+  document.querySelector("#draft-prepare-artifact-version").value = "";
+  data.loadingPublicationSource = false;
+  data.publicationCreateMessage = "草稿或节点已更改，请重新检查工件。";
+  document.querySelector("#publication-create-source-version").value = "";
+  document.querySelector("#publication-create-artifact-version").value = "";
+  renderEngineering();
+}
+
+async function createDraftRevision() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const selected = data.projects.find(item => item.projectId === projectId);
+  if (!selected || data.creatingDraft) return;
+  const revisionId = document.querySelector("#draft-create-id").value.trim();
+  const changeNote = document.querySelector("#draft-create-note").value.trim();
+  const expectedActiveRevisionId = selected.activeRevisionId ?? null;
+  if (!pointIdPattern.test(revisionId) || changeNote.length > 500
+      || !/^[1-9][0-9]*$/.test(selected.rowVersion)
+      || (expectedActiveRevisionId !== null
+          && !pointIdPattern.test(expectedActiveRevisionId))) {
+    data.draftCreateMessage = "请核对修订 ID、变更说明和工程版本。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftCreateSerial;
+  data.creatingDraft = true;
+  data.draftCreateMessage = "正在创建工程草稿…";
+  renderEngineering();
+  try {
+    const response = await fetch(API.draftRevisions, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": state.csrfToken},
+      body: JSON.stringify({schemaVersion: "1", projectId, revisionId,
+        expectedActiveRevisionId, expectedProjectRowVersion: selected.rowVersion,
+        changeNote})
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftCreateSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftCreateMessage = response.status === 409
+        ? "工程基线或版本已变化，请刷新工程目录后重新创建。"
+        : publicError(payload, "创建结果未知，请按修订 ID 核验后再重试。");
+      if (response.status === 409) void loadProjects(false);
+      return;
+    }
+    if (response.status !== 201 || payload.schemaVersion !== "1"
+        || payload.projectId !== projectId || payload.revisionId !== revisionId
+        || payload.basedOnRevisionId !== expectedActiveRevisionId
+        || payload.status !== "draft"
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion)
+        || !/^[1-9][0-9]*$/.test(payload.revisionNumber))
+      throw new Error("invalid draft creation response");
+    document.querySelector("#publication-create-revision").value = revisionId;
+    document.querySelector("#draft-channel-revision").value = revisionId;
+    document.querySelector("#draft-channel-version").value = payload.rowVersion;
+    data.draftChannelVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
+    clearPublicationSource();
+    data.draftCreateMessage = `草稿 ${revisionId} 已创建；可继续录入配置。`;
+    void loadProjects(false);
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftCreateSerial
+        && projectId === data.selectedProjectId)
+      data.draftCreateMessage = "创建结果未知，请按修订 ID 核验后再重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftCreateSerial
+        && projectId === data.selectedProjectId) {
+      data.creatingDraft = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function findDraftRevision() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-create-id").value.trim();
+  if (!projectId || data.creatingDraft) return;
+  if (!pointIdPattern.test(revisionId)) {
+    data.draftCreateMessage = "请填写有效的草稿修订 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftCreateSerial;
+  data.creatingDraft = true;
+  data.draftCreateMessage = "正在核验草稿…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId});
+    const response = await fetch(`${API.draftRevisions}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftCreateSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftCreateMessage = response.status === 404
+        ? "未找到该工程的草稿修订；若刚提交结果未知，请稍后再核验。"
+        : publicError(payload, "草稿核验失败，请重试。");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.status !== "draft"
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid draft revision");
+    document.querySelector("#publication-create-revision").value = revisionId;
+    document.querySelector("#draft-channel-revision").value = revisionId;
+    document.querySelector("#draft-channel-version").value = payload.rowVersion;
+    data.draftChannelVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
+    clearPublicationSource();
+    data.draftCreateMessage = `草稿 ${revisionId} 已存在，当前版本 ${payload.rowVersion}。`;
+    void loadProjects(false);
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftCreateSerial
+        && projectId === data.selectedProjectId)
+      data.draftCreateMessage = "草稿核验失败，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftCreateSerial
+        && projectId === data.selectedProjectId) {
+      data.creatingDraft = false;
+      renderEngineering();
+    }
+  }
+}
+
+function invalidateDraftChannelVersion() {
+  const data = state.engineering;
+  data.draftChannelSerial++;
+  data.draftChannelVersion = null;
+  data.draftChannelBusy = false;
+  data.draftChannelMessage = "草稿修订已更改，请重新读取版本。";
+  document.querySelector("#draft-channel-version").value = "";
+  renderEngineering();
+}
+
+async function checkDraftChannelRevision() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-channel-revision").value.trim();
+  if (!projectId || data.draftChannelBusy) return;
+  if (!pointIdPattern.test(revisionId)) {
+    data.draftChannelMessage = "请填写有效的草稿修订 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftChannelSerial;
+  data.draftChannelBusy = true;
+  data.draftChannelVersion = null;
+  document.querySelector("#draft-channel-version").value = "";
+  data.draftChannelMessage = "正在读取草稿版本…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId});
+    const response = await fetch(`${API.draftChannelRevision}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftChannelSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftChannelMessage = response.status === 403
+        ? "没有编辑该工程草稿的权限。"
+        : response.status === 404 ? "草稿修订不存在。"
+          : publicError(payload, "草稿版本读取失败。");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.status !== "draft"
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid draft revision");
+    data.draftChannelVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
+    document.querySelector("#draft-channel-version").value = payload.rowVersion;
+    data.draftChannelMessage = "已读取当前草稿版本，可创建通道。";
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftChannelSerial)
+      data.draftChannelMessage = "草稿版本读取失败，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftChannelSerial) {
+      data.draftChannelBusy = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function createDraftChannel() {
+  const data = state.engineering;
+  const version = data.draftChannelVersion;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-channel-revision").value.trim();
+  const channelId = document.querySelector("#draft-channel-id").value.trim();
+  const nodeId = document.querySelector("#draft-channel-node").value.trim();
+  if (!version || data.draftChannelBusy || version.projectId !== projectId
+      || version.revisionId !== revisionId) return;
+  const port = Number(document.querySelector("#draft-channel-port").value);
+  const commonAddress = Number(document.querySelector("#draft-channel-common").value);
+  const reconnectIntervalMs = Number(document.querySelector("#draft-channel-reconnect").value);
+  const settings = {schemaVersion: 1, configType: "iec104Client",
+    remoteAddress: document.querySelector("#draft-channel-remote").value.trim(),
+    port, localAddress: document.querySelector("#draft-channel-local").value.trim(),
+    commonAddress,
+    stationTimeZone: document.querySelector("#draft-channel-timezone").value.trim(),
+    autoReconnect: document.querySelector("#draft-channel-auto").checked,
+    reconnectIntervalMs,
+    automaticGeneralInterrogation: document.querySelector("#draft-channel-gi").checked};
+  if (![channelId, nodeId].every(value => pointIdPattern.test(value))
+      || !Number.isInteger(port) || port < 1 || port > 65535
+      || !Number.isInteger(commonAddress) || commonAddress < 1
+      || commonAddress > 65535 || !Number.isInteger(reconnectIntervalMs)
+      || reconnectIntervalMs < 1 || reconnectIntervalMs > 3600000
+      || !settings.remoteAddress || settings.remoteAddress.length > 128
+      || settings.localAddress.length > 128 || settings.stationTimeZone.length > 128) {
+    data.draftChannelMessage = "请核对通道 ID、节点和 IEC 104 参数。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftChannelSerial;
+  data.draftChannelBusy = true;
+  data.draftChannelMessage = "正在创建通道草稿…";
+  renderEngineering();
+  try {
+    const response = await fetch(API.draftChannels, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": state.csrfToken},
+      body: JSON.stringify({schemaVersion: "1", projectId, revisionId, channelId,
+        nodeId, expectedRevisionRowVersion: version.rowVersion,
+        enabled: document.querySelector("#draft-channel-enabled").checked,
+        iec104Client: settings})
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftChannelSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftChannelVersion = null;
+      document.querySelector("#draft-channel-version").value = "";
+      data.draftChannelMessage = response.status === 409
+        ? "草稿版本或通道 ID 已变化，请核验通道并重新读取草稿版本。"
+        : publicError(payload, "创建结果未知，请按通道 ID 核验。");
+      return;
+    }
+    if (response.status !== 201 || payload.schemaVersion !== "1"
+        || payload.projectId !== projectId || payload.revisionId !== revisionId
+        || payload.channelId !== channelId || payload.nodeId !== nodeId
+        || payload.protocolId !== "iec104"
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid channel creation response");
+    data.draftChannelVersion = null;
+    document.querySelector("#draft-channel-version").value = "";
+    document.querySelector("#publication-create-revision").value = revisionId;
+    document.querySelector("#publication-create-node").value = nodeId;
+    clearPublicationSource();
+    data.draftChannelMessage = `通道 ${channelId} 已保存；请重新读取草稿版本后继续配置。`;
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftChannelSerial
+        && projectId === data.selectedProjectId) {
+      data.draftChannelVersion = null;
+      document.querySelector("#draft-channel-version").value = "";
+      data.draftChannelMessage = "创建结果未知，请按通道 ID 核验。";
+    }
+  } finally {
+    if (epoch === state.epoch && serial === data.draftChannelSerial
+        && projectId === data.selectedProjectId) {
+      data.draftChannelBusy = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function findDraftChannel() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-channel-revision").value.trim();
+  const channelId = document.querySelector("#draft-channel-id").value.trim();
+  if (!projectId || data.draftChannelBusy) return;
+  if (!pointIdPattern.test(revisionId) || !pointIdPattern.test(channelId)) {
+    data.draftChannelMessage = "请填写有效的草稿修订 ID 和通道 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftChannelSerial;
+  data.draftChannelBusy = true;
+  data.draftChannelMessage = "正在核验通道…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId, channelId});
+    const response = await fetch(`${API.draftChannels}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftChannelSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftChannelMessage = response.status === 404
+        ? "未找到该工程修订中的通道；若刚提交结果未知，请稍后再核验。"
+        : publicError(payload, "通道核验失败，请重试。");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.channelId !== channelId
+        || payload.protocolId !== "iec104" || !payload.iec104Client
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid draft channel");
+    data.draftChannelMessage = `通道 ${channelId} 已存在，当前行版本 ${payload.rowVersion}。`;
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftChannelSerial)
+      data.draftChannelMessage = "通道核验失败，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftChannelSerial) {
+      data.draftChannelBusy = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function loadDraftArtifactVersions() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#publication-create-revision").value.trim();
+  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  if (!projectId || data.loadingDraftArtifact) return;
+  if (!pointIdPattern.test(revisionId) || !pointIdPattern.test(nodeId)) {
+    data.draftArtifactMessage = "请先填写有效的草稿修订 ID 和节点 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftArtifactSerial;
+  data.loadingDraftArtifact = true;
+  data.draftArtifact = null;
+  document.querySelector("#draft-prepare-revision-version").value = "";
+  document.querySelector("#draft-prepare-artifact-version").value = "";
+  data.draftArtifactMessage = "正在读取草稿版本…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId, nodeId});
+    const response = await fetch(`${API.draftArtifacts}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftArtifactSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftArtifactMessage = response.status === 403
+        ? "没有编辑该工程草稿的权限。"
+        : response.status === 404 ? "草稿修订不存在。"
+          : publicError(payload, "草稿版本读取失败");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.nodeId !== nodeId
+        || !/^[1-9][0-9]*$/.test(payload.revisionRowVersion)
+        || !/^(0|[1-9][0-9]*)$/.test(payload.artifactRowVersion)
+        || typeof payload.artifactCurrent !== "boolean")
+      throw new Error("invalid draft artifact versions");
+    data.draftArtifact = payload;
+    document.querySelector("#draft-prepare-revision-version").value =
+      payload.revisionRowVersion;
+    document.querySelector("#draft-prepare-artifact-version").value =
+      payload.artifactRowVersion;
+    data.draftArtifactMessage = payload.artifactCurrent
+      ? "节点工件已匹配当前草稿版本，可继续检查发布来源。"
+      : "可按当前版本生成节点工件；保存时服务端会再次核对草稿。";
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftArtifactSerial)
+      data.draftArtifactMessage = "无法读取草稿版本，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftArtifactSerial) {
+      data.loadingDraftArtifact = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function saveDraftArtifact() {
+  const data = state.engineering;
+  const source = data.draftArtifact;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#publication-create-revision").value.trim();
+  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  if (!source || data.savingDraftArtifact || source.projectId !== projectId
+      || source.revisionId !== revisionId || source.nodeId !== nodeId) return;
+  const epoch = state.epoch;
+  const serial = ++data.draftArtifactSerial;
+  data.savingDraftArtifact = true;
+  data.draftArtifactMessage = "正在生成并保存节点工件…";
+  renderEngineering();
+  try {
+    const response = await fetch(API.draftArtifacts, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": state.csrfToken},
+      body: JSON.stringify({schemaVersion: "1", projectId, revisionId, nodeId,
+        expectedRevisionRowVersion: source.revisionRowVersion,
+        expectedArtifactRowVersion: source.artifactRowVersion})
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftArtifactSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftArtifact = null;
+      document.querySelector("#draft-prepare-revision-version").value = "";
+      document.querySelector("#draft-prepare-artifact-version").value = "";
+      data.draftArtifactMessage = response.status === 409
+        ? "草稿或工件版本已变化，请重新读取后再生成。"
+        : publicError(payload, "工件生成失败，请重新读取版本确认结果");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.nodeId !== nodeId
+        || payload.sourceRowVersion !== source.revisionRowVersion
+        || !/^[1-9][0-9]*$/.test(payload.artifactRowVersion))
+      throw new Error("invalid saved artifact");
+    data.draftArtifact = {...source, artifactRowVersion: payload.artifactRowVersion,
+      artifactCurrent: true};
+    document.querySelector("#draft-prepare-artifact-version").value =
+      payload.artifactRowVersion;
+    data.draftArtifactMessage = "节点工件已保存，可检查发布来源并创建待授权任务。";
+    data.publicationSource = null;
+    data.publicationSourceSerial++;
+    document.querySelector("#publication-create-source-version").value = "";
+    document.querySelector("#publication-create-artifact-version").value = "";
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftArtifactSerial) {
+      data.draftArtifact = null;
+      document.querySelector("#draft-prepare-revision-version").value = "";
+      document.querySelector("#draft-prepare-artifact-version").value = "";
+      data.draftArtifactMessage = "保存结果未知，请重新读取草稿工件版本。";
+    }
+  } finally {
+    if (epoch === state.epoch && serial === data.draftArtifactSerial) {
+      data.savingDraftArtifact = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function loadPublicationSource() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#publication-create-revision").value.trim();
+  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  if (!projectId || data.loadingPublicationSource) return;
+  if (!pointIdPattern.test(revisionId) || !pointIdPattern.test(nodeId)) {
+    data.publicationCreateMessage = "请先输入有效的草稿修订 ID 和节点 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.publicationSourceSerial;
+  data.publicationSource = null;
+  data.loadingPublicationSource = true;
+  data.publicationCreateMessage = "正在核对已保存工件…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId, nodeId});
+    const response = await fetch(`${API.publicationSource}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.publicationSourceSerial
+        || data.selectedProjectId !== projectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.publicationCreateMessage = response.status === 404
+        ? "没有找到该节点的已保存工件。"
+        : response.status === 409 ? "草稿、工件或工程基线已变化，请重新生成工件。"
+          : publicError(payload, "读取发布来源失败");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.nodeId !== nodeId
+        || !/^[1-9][0-9]*$/.test(payload.sourceRowVersion)
+        || !/^[1-9][0-9]*$/.test(payload.artifactRowVersion)
+        || typeof payload.activationRequired !== "boolean"
+        || (payload.activationRequired
+          ? payload.expectedActualRevision !== null
+          : !pointIdPattern.test(payload.expectedActualRevision)))
+      throw new Error("invalid publication source");
+    const project = data.projects.find(item => item.projectId === projectId);
+    if (!project || payload.activationRequired !== (project.status === "pending_activation"))
+      throw new Error("publication source does not match project state");
+    data.publicationSource = payload;
+    document.querySelector("#publication-create-source-version").value =
+      payload.sourceRowVersion;
+    document.querySelector("#publication-create-artifact-version").value =
+      payload.artifactRowVersion;
+    data.publicationCreateMessage = "工件可创建待授权任务；创建时服务端会再次核对版本。";
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.publicationSourceSerial
+        && data.selectedProjectId === projectId)
+      data.publicationCreateMessage = "无法读取发布来源，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.publicationSourceSerial
+        && data.selectedProjectId === projectId) {
+      data.loadingPublicationSource = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function createPublicationTask() {
+  const data = state.engineering;
+  const project = data.projects.find(item =>
+    item.projectId === data.selectedProjectId);
+  if (!project || !["active", "pending_activation"].includes(project.status)
+      || data.creatingPublication) return;
+  const publicationId = document.querySelector("#publication-create-id").value.trim();
+  const revisionId = document.querySelector("#publication-create-revision").value.trim();
+  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  const source = data.publicationSource;
+  const sourceRowVersion = source?.sourceRowVersion;
+  const artifactRowVersion = source?.artifactRowVersion;
+  if (![publicationId, revisionId, nodeId].every(value => pointIdPattern.test(value))
+      || !source || source.projectId !== project.projectId
+      || source.revisionId !== revisionId || source.nodeId !== nodeId
+      || source.activationRequired !== (project.status === "pending_activation")) {
+    data.publicationCreateMessage = "请核对 ID，并重新检查当前草稿工件。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const projectId = project.projectId;
+  const serial = ++data.publicationCreateSerial;
+  data.creatingPublication = true;
+  data.publicationCreateMessage = "正在创建待授权任务…";
+  renderEngineering();
+  try {
+    const response = await fetch(source.activationRequired
+      ? API.activationTasks : API.publicationTasks, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ schemaVersion: "1", publicationId, projectId,
+        revisionId, nodeId, sourceRowVersion, artifactRowVersion,
+        expectedActualRevision: source.expectedActualRevision })
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.publicationCreateSerial
+        || data.selectedProjectId !== projectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.publicationCreateMessage = response.status === 409
+        ? "草稿、工件或已发布版本已变化，请重新核对来源后再创建。"
+        : publicError(payload, "创建失败，请按任务 ID 查询后再重试");
+      data.publicationSource = null;
+      return;
+    }
+    if (response.status !== 201 || payload.schemaVersion !== "1"
+        || payload.projectId !== projectId
+        || payload.publicationId !== publicationId
+        || payload.revisionId !== revisionId || payload.nodeId !== nodeId
+        || payload.status !== "pending_authorization")
+      throw new Error("invalid publication creation response");
+    data.publication = payload;
+    data.publicationSource = null;
+    data.publicationCreateMessage = source.activationRequired
+      ? "激活任务已保存，尚未向节点派发。请核对任务状态后显式派发。"
+      : "任务已保存，尚未向节点派发。请核对任务状态后显式派发。";
+    document.querySelector("#publication-task-id").value = publicationId;
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.publicationCreateSerial
+        && data.selectedProjectId === projectId) {
+      data.publicationSource = null;
+      data.publicationCreateMessage = "创建结果未知，请按任务 ID 查询后再重试。";
+    }
+  } finally {
+    if (epoch === state.epoch && serial === data.publicationCreateSerial
+        && data.selectedProjectId === projectId) {
+      data.creatingPublication = false;
+      if (!data.publicationSource) {
+        document.querySelector("#publication-create-source-version").value = "";
+        document.querySelector("#publication-create-artifact-version").value = "";
+      }
       renderEngineering();
     }
   }
@@ -743,8 +1417,31 @@ document.querySelector("#project-select").addEventListener("change", event => {
   state.engineering.userCursor = null;
   state.engineering.publication = null;
   state.engineering.publicationMessage = "";
+  state.engineering.publicationCreateMessage = "";
   state.engineering.publicationLookupSerial++;
   state.engineering.loadingPublication = false;
+  state.engineering.publicationCreateSerial++;
+  state.engineering.creatingPublication = false;
+  state.engineering.publicationSourceSerial++;
+  state.engineering.loadingPublicationSource = false;
+  state.engineering.publicationSource = null;
+  state.engineering.draftArtifactSerial++;
+  state.engineering.draftArtifact = null;
+  state.engineering.loadingDraftArtifact = false;
+  state.engineering.savingDraftArtifact = false;
+  state.engineering.draftArtifactMessage = "";
+  state.engineering.draftCreateSerial++;
+  state.engineering.creatingDraft = false;
+  state.engineering.draftCreateMessage = "";
+  state.engineering.draftChannelSerial++;
+  state.engineering.draftChannelVersion = null;
+  state.engineering.draftChannelBusy = false;
+  state.engineering.draftChannelMessage = "";
+  document.querySelector("#draft-channel-version").value = "";
+  document.querySelector("#draft-prepare-revision-version").value = "";
+  document.querySelector("#draft-prepare-artifact-version").value = "";
+  document.querySelector("#publication-create-source-version").value = "";
+  document.querySelector("#publication-create-artifact-version").value = "";
   renderEngineering();
   void loadUsers(false);
 });
@@ -752,6 +1449,34 @@ document.querySelector("#publication-task-form").addEventListener("submit", even
   event.preventDefault();
   void loadPublicationTask();
 });
+document.querySelector("#publication-create-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void createPublicationTask();
+});
+document.querySelector("#draft-create-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void createDraftRevision();
+});
+document.querySelector("#draft-find-button").addEventListener("click", () =>
+  void findDraftRevision());
+document.querySelector("#draft-channel-revision").addEventListener(
+  "input", invalidateDraftChannelVersion);
+document.querySelector("#draft-channel-check").addEventListener("click", () =>
+  void checkDraftChannelRevision());
+document.querySelector("#draft-channel-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void createDraftChannel();
+});
+document.querySelector("#draft-channel-find").addEventListener("click", () =>
+  void findDraftChannel());
+document.querySelector("#publication-source-button").addEventListener("click", () =>
+  void loadPublicationSource());
+document.querySelector("#draft-prepare-check").addEventListener("click", () =>
+  void loadDraftArtifactVersions());
+document.querySelector("#draft-prepare-save").addEventListener("click", () =>
+  void saveDraftArtifact());
+document.querySelector("#publication-create-revision").addEventListener("input", clearPublicationSource);
+document.querySelector("#publication-create-node").addEventListener("input", clearPublicationSource);
 document.querySelector("#publication-dispatch-button").addEventListener("click", () =>
   void dispatchPublicationTask());
 document.querySelector("#load-more-projects").addEventListener("click", () =>

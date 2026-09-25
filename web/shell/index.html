@@ -132,8 +132,62 @@
             </table>
           </div>
           <button id="load-more-users" class="secondary-button" type="button" hidden>加载更多用户</button>
+          <section class="publication-status" aria-labelledby="draft-create-title">
+            <h3 id="draft-create-title">创建工程草稿</h3>
+            <p>从当前已生效版本复制配置；待启用工程创建空草稿。保存草稿不会改变节点运行配置。</p>
+            <form id="draft-create-form" class="publication-create-form">
+              <label for="draft-create-id">新草稿修订 ID<input id="draft-create-id" type="text" maxlength="64" autocomplete="off" required></label>
+              <label for="draft-create-note">变更说明<input id="draft-create-note" type="text" maxlength="500" autocomplete="off"></label>
+              <button id="draft-create-button" class="secondary-button" type="submit">创建草稿</button>
+              <button id="draft-find-button" class="secondary-button" type="button">按 ID 核验草稿</button>
+            </form>
+            <p id="draft-create-message" class="directory-message" role="status" aria-live="polite"></p>
+          </section>
+          <section class="publication-status" aria-labelledby="draft-channel-title">
+            <h3 id="draft-channel-title">IEC 104 采集通道草稿</h3>
+            <p>先读取草稿版本，再创建通道。通道仅保存在草稿中；启用后的连接变更须经独立发布流程。</p>
+            <form id="draft-channel-form" class="publication-create-form">
+              <label for="draft-channel-revision">草稿修订 ID<input id="draft-channel-revision" type="text" maxlength="64" required></label>
+              <label for="draft-channel-version">草稿版本<input id="draft-channel-version" type="text" readonly></label>
+              <button id="draft-channel-check" class="secondary-button" type="button">读取草稿版本</button>
+              <label for="draft-channel-id">通道 ID<input id="draft-channel-id" type="text" maxlength="64" required></label>
+              <label for="draft-channel-node">负责节点 ID<input id="draft-channel-node" type="text" maxlength="64" required></label>
+              <label for="draft-channel-remote">远端 IP<input id="draft-channel-remote" type="text" maxlength="128" required></label>
+              <label for="draft-channel-port">远端端口<input id="draft-channel-port" type="number" min="1" max="65535" value="2404" required></label>
+              <label for="draft-channel-common">公共地址<input id="draft-channel-common" type="number" min="1" max="65535" value="1" required></label>
+              <label for="draft-channel-local">本地 IP（可空）<input id="draft-channel-local" type="text" maxlength="128"></label>
+              <label for="draft-channel-timezone">站点时区（可空）<input id="draft-channel-timezone" type="text" maxlength="128" placeholder="Asia/Shanghai"></label>
+              <label for="draft-channel-reconnect">重连间隔（毫秒）<input id="draft-channel-reconnect" type="number" min="1" max="3600000" value="5000" required></label>
+              <label for="draft-channel-auto">自动重连<input id="draft-channel-auto" type="checkbox" checked></label>
+              <label for="draft-channel-gi">连接后总召<input id="draft-channel-gi" type="checkbox" checked></label>
+              <label for="draft-channel-enabled">启用通道<input id="draft-channel-enabled" type="checkbox"></label>
+              <button id="draft-channel-create" class="secondary-button" type="submit">创建通道草稿</button>
+              <button id="draft-channel-find" class="secondary-button" type="button">按 ID 核验通道</button>
+            </form>
+            <p id="draft-channel-message" class="directory-message" role="status" aria-live="polite"></p>
+          </section>
           <section class="publication-status" aria-labelledby="publication-status-title">
-            <h3 id="publication-status-title">发布任务状态</h3>
+            <h3 id="publication-status-title">发布任务</h3>
+            <p>输入草稿修订和节点 ID，检查已保存工件，再创建待授权发布或首次激活任务。创建只保存任务，不会向节点发送配置。</p>
+            <div class="publication-create-form" aria-label="准备节点工件">
+              <label for="draft-prepare-revision-version">草稿当前版本<input id="draft-prepare-revision-version" type="text" readonly></label>
+              <label for="draft-prepare-artifact-version">已有工件版本<input id="draft-prepare-artifact-version" type="text" readonly></label>
+              <button id="draft-prepare-check" class="secondary-button" type="button">读取草稿版本</button>
+              <button id="draft-prepare-save" class="secondary-button" type="button">生成节点工件</button>
+            </div>
+            <p id="draft-prepare-message" class="directory-message" role="status" aria-live="polite"></p>
+            <form id="publication-create-form" class="publication-create-form">
+              <label for="publication-create-id">任务 ID<input id="publication-create-id" type="text" maxlength="64" autocomplete="off" required></label>
+              <label for="publication-create-revision">草稿修订 ID<input id="publication-create-revision" type="text" maxlength="64" autocomplete="off" required></label>
+              <label for="publication-create-node">节点 ID<input id="publication-create-node" type="text" maxlength="64" autocomplete="off" required></label>
+              <label for="publication-create-source-version">草稿版本<input id="publication-create-source-version" type="text" readonly></label>
+              <label for="publication-create-artifact-version">工件版本<input id="publication-create-artifact-version" type="text" readonly></label>
+              <button id="publication-source-button" class="secondary-button" type="button">检查草稿工件</button>
+              <button id="publication-create-button" class="secondary-button" type="submit">创建待授权任务</button>
+            </form>
+            <p id="publication-create-baseline" class="directory-message"></p>
+            <p id="publication-create-message" class="directory-message" role="status" aria-live="polite"></p>
+            <h3>查询任务状态</h3>
             <p>按任务 ID 查询当前工程的持久记录。查询需要该工程的发布权限。</p>
             <form id="publication-task-form" class="directory-controls">
               <label for="publication-task-id">任务 ID</label>

@@ -73,6 +73,18 @@ struct PublicationTaskLookupSubmission
     }
 };
 
+struct PublicationSourceSubmission
+{
+    PublicationPreparationSubmitStatus status =
+        PublicationPreparationSubmitStatus::NotRunning;
+    QFuture<persistence::DbResult<PublicationSourceSummary>> result;
+    bool accepted() const
+    {
+        return status == PublicationPreparationSubmitStatus::Accepted
+            && result.isValid();
+    }
+};
+
 using PublicationTaskRepositoryFactory =
     std::function<std::unique_ptr<IPublicationTaskRepository>(QString *error)>;
 
@@ -106,6 +118,8 @@ public:
         QString publicationId, quint64 expectedTaskRowVersion,
         quint64 expectedProjectRowVersion, QString actualRevisionId);
     PublicationTaskLookupSubmission submitFind(QString publicationId);
+    PublicationSourceSubmission submitPublicationSource(
+        QString projectId, QString revisionId, QString nodeId);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
     PublicationPreparationWorkerMetrics metrics() const;

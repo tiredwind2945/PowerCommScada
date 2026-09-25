@@ -32,6 +32,9 @@ public:
     /// 不信任 Forward 自报的点表，调用方按工程/修订/节点缓存并在发布后刷新。
     DbResult<QHash<QString, project::Iec104InputBinding>> publishedInputBindings(
         QStringView projectId, QStringView revisionId, QStringView nodeId);
+    /// 只返回当前已发布、该节点可信输入点的历史策略；缺省点不记录。
+    DbResult<QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies(
+        QStringView projectId, QStringView revisionId, QStringView nodeId);
 
 private:
     class Impl;

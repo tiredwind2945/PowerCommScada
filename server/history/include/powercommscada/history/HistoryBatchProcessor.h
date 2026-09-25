@@ -15,6 +15,10 @@ public:
     persistence::DbResult<qsizetype> process(
         const realtime::PointPartitionBatch &batch,
         const QHash<QString, HistoryRecordPolicy> &policies);
+    persistence::DbResult<qsizetype> process(
+        const realtime::PointPartitionBatch &batch,
+        const QHash<QString, HistoryRecordPolicy> &policies,
+        IHistorySampleRepository *repository);
     void clear() { m_selector.clear(); }
     qsizetype trackedPoints() const { return m_selector.trackedPoints(); }
 

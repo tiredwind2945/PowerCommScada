@@ -8,8 +8,16 @@ persistence::DbResult<qsizetype> HistoryBatchProcessor::process(
     const realtime::PointPartitionBatch &batch,
     const QHash<QString, HistoryRecordPolicy> &policies)
 {
+    return process(batch, policies, m_repository);
+}
+
+persistence::DbResult<qsizetype> HistoryBatchProcessor::process(
+    const realtime::PointPartitionBatch &batch,
+    const QHash<QString, HistoryRecordPolicy> &policies,
+    IHistorySampleRepository *repository)
+{
     using Result = persistence::DbResult<qsizetype>;
-    if (!m_repository)
+    if (!repository)
         return Result::failure({persistence::DbErrorCode::Unavailable,
             QStringLiteral("历史样本仓储未装配"),
             QStringLiteral("HISTORY_REPOSITORY_MISSING"), false});
@@ -31,7 +39,7 @@ persistence::DbResult<qsizetype> HistoryBatchProcessor::process(
             batch.identity, batch.sessionEpoch, update.sequence, update.point});
     }
     if (!records.isEmpty()) {
-        const auto saved = m_repository->appendBatch(records);
+        const auto saved = repository->appendBatch(records);
         if (!saved) return Result::failure(saved.error());
     }
     m_selector = std::move(candidate);

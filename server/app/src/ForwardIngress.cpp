@@ -66,6 +66,34 @@ ForwardIngress::loadPublishedBindings(QStringView projectId, QStringView nodeId,
     return std::move(result->bindings);
 }
 
+std::optional<QHash<QString, history::HistoryRecordPolicy>>
+ForwardIngress::loadPublishedHistoryPolicies(
+    QStringView projectId, QStringView nodeId, QStringView revisionId,
+    QString *error)
+{
+    if (!m_historyPoliciesLoader) return QHash<QString, history::HistoryRecordPolicy>{};
+    struct Result {
+        QSemaphore done;
+        std::optional<QHash<QString, history::HistoryRecordPolicy>> policies;
+        QString error;
+    };
+    auto result = std::make_shared<Result>();
+    const auto loader = m_historyPoliciesLoader;
+    const QString project = projectId.toString();
+    const QString node = nodeId.toString();
+    const QString revision = revisionId.toString();
+    m_bindingPool.start([result, loader, project, node, revision] {
+        result->policies = loader(project, node, revision, &result->error);
+        result->done.release();
+    });
+    if (!result->done.tryAcquire(1, 10000)) {
+        if (error) *error = QStringLiteral("已发布历史策略读取超时");
+        return std::nullopt;
+    }
+    if (error) *error = result->error;
+    return std::move(result->policies);
+}
+
 std::optional<realtime::PointCheckpoint> ForwardIngress::loadStoredCheckpoint(
     QStringView projectId, QStringView nodeId, QString *error)
 {
@@ -95,7 +123,8 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
                            const QHash<QString, QString> &activeRevisions,
                            QString *error, PublishedBindingsLoader bindingsLoader,
                            CheckpointLoader checkpointLoader,
-                           PointCheckpointService *checkpointService)
+                           PointCheckpointService *checkpointService,
+                           HistoryPoliciesLoader historyPoliciesLoader)
 {
     if (m_server.serverPort() != 0 || !settings.enabled
         || settings.registrations.isEmpty()) {
@@ -124,6 +153,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
     QSet<QString> nodes;
     m_bindingsLoader = std::move(bindingsLoader);
     m_checkpointLoader = std::move(checkpointLoader);
+    m_historyPoliciesLoader = std::move(historyPoliciesLoader);
     m_checkpointService = checkpointService;
     for (const auto &registration : settings.registrations) {
         if (registration.certificateSha256.size() != 64
@@ -148,12 +178,22 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
                 const auto bindings = loadPublishedBindings(
                     projectId, registration.nodeId, revision.value(), error);
                 if (!bindings) return false;
+                const auto policies = loadPublishedHistoryPolicies(
+                    projectId, registration.nodeId, revision.value(), error);
+                if (!policies) return false;
+                for (auto policy = policies->cbegin(); policy != policies->cend(); ++policy)
+                    if (!bindings->contains(policy.key())
+                        || !history::validateHistoryRecordPolicy(policy.value())) {
+                        if (error) *error = QStringLiteral("历史策略引用了非可信节点点位");
+                        return false;
+                    }
                 publishedPoints += bindings->size();
                 if (publishedPoints > MaximumPublishedPointsPerNode) {
                     if (error) *error = QStringLiteral("节点已发布点位超过接收容量");
                     return false;
                 }
                 peer.publishedPointBindings.insert(projectId, *bindings);
+                peer.publishedHistoryPolicies.insert(projectId, *policies);
                 auto partition = std::make_shared<realtime::PointPartitionStore>();
                 QString checkpointError;
                 const auto checkpoint = loadStoredCheckpoint(
@@ -218,6 +258,7 @@ void ForwardIngress::stop()
     m_trustedPeers.clear();
     m_bindingsLoader = {};
     m_checkpointLoader = {};
+    m_historyPoliciesLoader = {};
     m_checkpointService = nullptr;
     m_bindingPool.waitForDone();
     m_pendingBindingLoads = 0;
@@ -264,6 +305,7 @@ bool ForwardIngress::adoptCommittedSingleNode(
         if (it->registration.projectIds.contains(task.projectId)) {
             it->trustedConfigRevisions.insert(task.projectId, task.revisionId);
             it->publishedPointBindings.remove(task.projectId);
+            it->publishedHistoryPolicies.remove(task.projectId);
             if (const auto partition = it->pointPartitions.value(task.projectId))
                 partition->markStale();
             else
@@ -282,13 +324,18 @@ bool ForwardIngress::adoptCommittedSingleNode(
             const QString nodeId = it->registration.nodeId;
             const QString revisionId = task.revisionId;
             const auto loader = m_bindingsLoader;
+            const auto policiesLoader = m_historyPoliciesLoader;
             m_bindingPool.start([this, generation, fingerprint, projectId,
-                                 nodeId, revisionId, loader] {
+                                 nodeId, revisionId, loader, policiesLoader] {
                 QString error;
                 const auto bindings = loader(projectId, nodeId, revisionId, &error);
+                const auto policies = bindings && policiesLoader
+                    ? policiesLoader(projectId, nodeId, revisionId, &error)
+                    : std::optional<QHash<QString, history::HistoryRecordPolicy>>{
+                        QHash<QString, history::HistoryRecordPolicy>{}};
                 QMetaObject::invokeMethod(this,
                     [this, generation, fingerprint, projectId, nodeId,
-                     revisionId, bindings] {
+                     revisionId, bindings, policies] {
                     if (generation != m_bindingGeneration) return;
                     --m_pendingBindingLoads;
                     auto peer = m_trustedPeers.find(fingerprint);
@@ -301,9 +348,18 @@ bool ForwardIngress::adoptCommittedSingleNode(
                          current != peer->publishedPointBindings.cend(); ++current)
                         if (current.key() != projectId)
                             total += current.value().size();
-                    if (bindings && total <= MaximumPublishedPointsPerNode)
+                    bool trustedPolicies = bindings && policies;
+                    if (trustedPolicies)
+                        for (auto it = policies->cbegin(); it != policies->cend(); ++it)
+                            if (!bindings->contains(it.key())
+                                || !history::validateHistoryRecordPolicy(it.value())) {
+                                trustedPolicies = false;
+                                break;
+                            }
+                    if (trustedPolicies && total <= MaximumPublishedPointsPerNode) {
                         peer->publishedPointBindings.insert(projectId, *bindings);
-                    else
+                        peer->publishedHistoryPolicies.insert(projectId, *policies);
+                    } else
                         qCWarning(lcForwardIngress).noquote()
                             << QStringLiteral("已发布点位归属刷新失败或容量超限：工程 %1，节点 %2")
                                    .arg(projectId, nodeId);
@@ -363,8 +419,14 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 &integration::forward_::ForwardTlsSession::pointBatchApplied,
                 this, [this, session, nodeId](
                     const realtime::PointPartitionBatch &batch) {
-            if (m_activeNodes.value(nodeId) == session)
-                emit pointBatchAccepted(batch);
+            if (m_activeNodes.value(nodeId) != session) return;
+            for (auto peer = m_trustedPeers.cbegin(); peer != m_trustedPeers.cend(); ++peer) {
+                if (peer->registration.nodeId != nodeId) continue;
+                const auto policies = peer->publishedHistoryPolicies.value(
+                    batch.identity.projectId);
+                if (!policies.isEmpty()) emit pointBatchAccepted(batch, policies);
+                return;
+            }
         });
     });
     connect(session, &integration::forward_::ForwardTlsSession::closed,

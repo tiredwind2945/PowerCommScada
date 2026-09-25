@@ -17,6 +17,7 @@ namespace {
 using Result = persistence::DbResult<AuthorizedPublicationSource>;
 using TaskResult = persistence::DbResult<PublicationTask>;
 using LookupResult = persistence::DbResult<std::optional<PublicationTask>>;
+using SourceResult = persistence::DbResult<PublicationSourceSummary>;
 
 template<typename T>
 persistence::DbResult<T> unavailable()
@@ -65,9 +66,13 @@ public:
     enum class State { Stopped, Starting, Running, Stopping, Failed };
     struct Pending
     {
-        enum class Kind { Authorize, Create, Transition, CommitAppliedSingleNode, Find }
+        enum class Kind { Authorize, Create, Transition, CommitAppliedSingleNode,
+                          Find, PublicationSource }
             kind = Kind::Authorize;
         QString publicationId;
+        QString projectId;
+        QString revisionId;
+        QString nodeId;
         PublicationTaskCreationRequest creation;
         identity::CurrentSessionResult session;
         integration::forward_::ForwardWelcome admittedSession;
@@ -82,6 +87,7 @@ public:
         std::shared_ptr<QPromise<Result>> authorizationCompletion;
         std::shared_ptr<QPromise<TaskResult>> transitionCompletion;
         std::shared_ptr<QPromise<LookupResult>> lookupCompletion;
+        std::shared_ptr<QPromise<SourceResult>> sourceCompletion;
     };
 
     Impl(PublicationTaskRepositoryFactory repositoryFactory,
@@ -191,6 +197,10 @@ public:
                     entry.lookupCompletion->addResult(
                         unavailable<std::optional<PublicationTask>>());
                     entry.lookupCompletion->finish();
+                } else if (entry.kind == Pending::Kind::PublicationSource) {
+                    entry.sourceCompletion->addResult(
+                        unavailable<PublicationSourceSummary>());
+                    entry.sourceCompletion->finish();
                 } else {
                     entry.transitionCompletion->addResult(
                         unavailable<PublicationTask>());
@@ -214,6 +224,9 @@ public:
                 else if (item.kind == Pending::Kind::Find)
                     item.lookupCompletion->addResult(repository->find(
                         item.publicationId));
+                else if (item.kind == Pending::Kind::PublicationSource)
+                    item.sourceCompletion->addResult(repository->publicationSource(
+                        item.projectId, item.revisionId, item.nodeId));
                 else
                     item.transitionCompletion->addResult(
                         repository->commitAppliedSingleNode(
@@ -226,6 +239,9 @@ public:
                 else if (item.kind == Pending::Kind::Find)
                     item.lookupCompletion->addResult(
                         unavailable<std::optional<PublicationTask>>());
+                else if (item.kind == Pending::Kind::PublicationSource)
+                    item.sourceCompletion->addResult(
+                        unavailable<PublicationSourceSummary>());
                 else
                     item.transitionCompletion->addResult(
                         unavailable<PublicationTask>());
@@ -236,6 +252,9 @@ public:
                 else if (item.kind == Pending::Kind::Find)
                     item.lookupCompletion->addResult(
                         unavailable<std::optional<PublicationTask>>());
+                else if (item.kind == Pending::Kind::PublicationSource)
+                    item.sourceCompletion->addResult(
+                        unavailable<PublicationSourceSummary>());
                 else
                     item.transitionCompletion->addResult(
                         unavailable<PublicationTask>());
@@ -244,6 +263,8 @@ public:
                 item.authorizationCompletion->finish();
             else if (item.kind == Pending::Kind::Find)
                 item.lookupCompletion->finish();
+            else if (item.kind == Pending::Kind::PublicationSource)
+                item.sourceCompletion->finish();
             else
                 item.transitionCompletion->finish();
             {
@@ -479,6 +500,39 @@ BoundedPublicationPreparationWorker::submitFind(QString publicationId)
     item.kind = Impl::Pending::Kind::Find;
     item.publicationId = std::move(publicationId);
     item.lookupCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    m_impl->workAvailable.wakeOne();
+    return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
+}
+
+PublicationSourceSubmission
+BoundedPublicationPreparationWorker::submitPublicationSource(
+    QString projectId, QString revisionId, QString nodeId)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        if (m_impl->state == Impl::State::Running)
+            ++m_impl->rejectedCapacity;
+        else if (m_impl->state == Impl::State::Stopping)
+            ++m_impl->rejectedShutdown;
+        return {m_impl->state == Impl::State::Stopping
+                    ? PublicationPreparationSubmitStatus::ShuttingDown
+                    : m_impl->state != Impl::State::Running
+                        ? PublicationPreparationSubmitStatus::NotRunning
+                        : PublicationPreparationSubmitStatus::CapacityExceeded,
+                {}};
+    }
+    auto completion = std::make_shared<QPromise<SourceResult>>();
+    completion->start();
+    auto future = completion->future();
+    ++m_impl->inFlight;
+    Impl::Pending item;
+    item.kind = Impl::Pending::Kind::PublicationSource;
+    item.projectId = std::move(projectId);
+    item.revisionId = std::move(revisionId);
+    item.nodeId = std::move(nodeId);
+    item.sourceCompletion = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     m_impl->workAvailable.wakeOne();
     return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};

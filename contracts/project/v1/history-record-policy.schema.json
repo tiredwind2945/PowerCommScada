@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/v1/history-record-policy.schema.json",
+  "title": "逐点历史记录策略",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "onValueChange", "onQualityChange",
+    "periodicMillis", "maximumGapMillis", "floatDeadband"
+  ],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "onValueChange": {"type": "boolean"},
+    "onQualityChange": {"type": "boolean"},
+    "periodicMillis": {"$ref": "#/$defs/interval"},
+    "maximumGapMillis": {"$ref": "#/$defs/interval"},
+    "floatDeadband": {"type": "number", "minimum": 0}
+  },
+  "anyOf": [
+    {"properties": {"onValueChange": {"const": true}}},
+    {"properties": {"onQualityChange": {"const": true}}},
+    {"properties": {"periodicMillis": {"type": "integer"}}},
+    {"properties": {"maximumGapMillis": {"type": "integer"}}}
+  ],
+  "$defs": {
+    "interval": {
+      "oneOf": [
+        {"type": "null"},
+        {"type": "integer", "minimum": 1, "maximum": 2592000000}
+      ]
+    }
+  }
+}

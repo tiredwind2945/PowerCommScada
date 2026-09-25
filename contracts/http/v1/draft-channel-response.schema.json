@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-channel-response.schema.json",
+  "title": "GET/POST /api/v1/draft-channels 成功响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "revisionId", "channelId", "nodeId", "role", "protocolId", "enabled", "rowVersion", "iec104Client"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "channelId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"},
+    "role": {"const": "acquisition"},
+    "protocolId": {"const": "iec104"},
+    "enabled": {"type": "boolean"},
+    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "iec104Client": {"$ref": "../../project/v1/iec104-client-settings.schema.json"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

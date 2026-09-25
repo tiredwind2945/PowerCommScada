@@ -78,6 +78,8 @@ set(_powercommscada_mysql_point_checkpoint_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0014_realtime_point_checkpoints.sql")
 set(_powercommscada_mysql_history_samples_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0015_history_samples.sql")
+set(_powercommscada_mysql_history_policy_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0016_logical_point_history_policy.sql")
 set_source_files_properties("${_powercommscada_mysql_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0001_project.sql")
 set_source_files_properties("${_powercommscada_mysql_identity_users_migration}" PROPERTIES
@@ -116,6 +118,8 @@ set_source_files_properties("${_powercommscada_mysql_point_checkpoint_migration}
     QT_RESOURCE_ALIAS "0014_realtime_point_checkpoints.sql")
 set_source_files_properties("${_powercommscada_mysql_history_samples_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0015_history_samples.sql")
+set_source_files_properties("${_powercommscada_mysql_history_policy_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0016_logical_point_history_policy.sql")
 qt_add_resources(powercommscada_persistence_mysql
     "powercommscada_mysql_migrations"
     PREFIX "/powercommscada/migrations/mysql"
@@ -139,4 +143,5 @@ qt_add_resources(powercommscada_persistence_mysql
         "${_powercommscada_mysql_publication_status_add_migration}"
         "${_powercommscada_mysql_point_checkpoint_migration}"
         "${_powercommscada_mysql_history_samples_migration}"
+        "${_powercommscada_mysql_history_policy_migration}"
 )

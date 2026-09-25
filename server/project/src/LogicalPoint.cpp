@@ -3,8 +3,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QRegularExpression>
 #include <QSet>
+
+#include <cmath>
 
 namespace powercommscada::project {
 
@@ -19,6 +22,7 @@ bool LogicalPoint::operator==(const LogicalPoint &other) const
     return projectId == other.projectId && revisionId == other.revisionId
         && pointId == other.pointId && type == other.type && name == other.name
         && unit == other.unit && iec104Inputs == other.iec104Inputs
+        && historyPolicy == other.historyPolicy
         && rowVersion == other.rowVersion
         && createdAtUtc == other.createdAtUtc && updatedAtUtc == other.updatedAtUtc;
 }
@@ -120,6 +124,76 @@ bool decodeIec104InputBindings(QByteArrayView payload,
     return true;
 }
 
+QByteArray encodeHistoryRecordPolicy(const history::HistoryRecordPolicy &policy)
+{
+    if (!history::validateHistoryRecordPolicy(policy)) return {};
+    const auto interval = [](const std::optional<quint64> &value) -> QJsonValue {
+        return value ? QJsonValue(static_cast<qint64>(*value)) : QJsonValue::Null;
+    };
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("onValueChange"), policy.onValueChange},
+        {QStringLiteral("onQualityChange"), policy.onQualityChange},
+        {QStringLiteral("periodicMillis"), interval(policy.periodicMillis)},
+        {QStringLiteral("maximumGapMillis"), interval(policy.maximumGapMillis)},
+        {QStringLiteral("floatDeadband"), policy.floatDeadband},
+    }).toJson(QJsonDocument::Compact);
+}
+
+bool decodeHistoryRecordPolicy(QByteArrayView payload,
+                               history::HistoryRecordPolicy *policy,
+                               QString *error)
+{
+    if (!policy || payload.isEmpty() || payload.size() > 1024) {
+        if (error) *error = QStringLiteral("历史策略为空或超限");
+        return false;
+    }
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(payload.toByteArray(), &parseError);
+    const QJsonObject object = document.object();
+    static const QSet<QString> keys{
+        QStringLiteral("schemaVersion"), QStringLiteral("onValueChange"),
+        QStringLiteral("onQualityChange"), QStringLiteral("periodicMillis"),
+        QStringLiteral("maximumGapMillis"), QStringLiteral("floatDeadband")};
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()
+        || object.size() != keys.size()
+        || object.value(QStringLiteral("schemaVersion")).toInteger(-1) != 1
+        || !object.value(QStringLiteral("onValueChange")).isBool()
+        || !object.value(QStringLiteral("onQualityChange")).isBool()
+        || !object.value(QStringLiteral("floatDeadband")).isDouble()) {
+        if (error) *error = QStringLiteral("历史策略字段或版本无效");
+        return false;
+    }
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!keys.contains(it.key())) {
+            if (error) *error = QStringLiteral("历史策略含未知字段");
+            return false;
+        }
+    history::HistoryRecordPolicy result;
+    result.onValueChange = object.value(QStringLiteral("onValueChange")).toBool();
+    result.onQualityChange = object.value(QStringLiteral("onQualityChange")).toBool();
+    result.floatDeadband = object.value(QStringLiteral("floatDeadband")).toDouble();
+    const auto decodeInterval = [&](QStringView key, std::optional<quint64> *target) {
+        const auto value = object.value(key.toString());
+        if (value.isNull()) return true;
+        const qint64 integer = value.toInteger(-1);
+        if (!value.isDouble() || integer < 1
+            || integer > static_cast<qint64>(
+                history::HistoryRecordSelector::MaximumIntervalMillis)) return false;
+        *target = static_cast<quint64>(integer);
+        return true;
+    };
+    if (!decodeInterval(u"periodicMillis", &result.periodicMillis)
+        || !decodeInterval(u"maximumGapMillis", &result.maximumGapMillis)
+        || !history::validateHistoryRecordPolicy(result)) {
+        if (error) *error = QStringLiteral("历史策略取值无效");
+        return false;
+    }
+    *policy = std::move(result);
+    if (error) error->clear();
+    return true;
+}
+
 bool validateLogicalPoint(const LogicalPoint &point, QString *error)
 {
     static const QRegularExpression idPattern(
@@ -140,6 +214,13 @@ bool validateLogicalPoint(const LogicalPoint &point, QString *error)
     }
     if (point.iec104Inputs.size() > 16) {
         if (error) *error = QStringLiteral("IEC 104 输入绑定超过每点 16 项上限");
+        return false;
+    }
+    if (point.historyPolicy
+        && (!history::validateHistoryRecordPolicy(*point.historyPolicy)
+            || (point.type != LogicalPointType::Analog
+                && point.historyPolicy->floatDeadband != 0.0))) {
+        if (error) *error = QStringLiteral("逻辑点历史记录策略无效");
         return false;
     }
     QSet<QString> bindingIds;

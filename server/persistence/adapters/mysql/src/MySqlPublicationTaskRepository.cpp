@@ -259,6 +259,59 @@ MySqlPublicationTaskRepository::activeRevisions(
     return Result::success(std::move(revisions));
 }
 
+DbResult<project::PublicationSourceSummary>
+MySqlPublicationTaskRepository::publicationSource(
+    QStringView projectId, QStringView revisionId, QStringView nodeId)
+{
+    using Result = DbResult<project::PublicationSourceSummary>;
+    const auto thread = m_impl->owner.verifyAccess(
+        QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(projectId) || !validId(revisionId) || !validId(nodeId))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布来源标识无效"),
+            QStringLiteral("PUBLICATION_SOURCE_INPUT_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT p.project_status, COALESCE(p.active_revision_id, ''), "
+        "r.revision_status, r.row_version, a.source_row_version, "
+        "a.row_version, active.project_id, active.revision_status "
+        "FROM project_node_runtime_artifacts a "
+        "JOIN project_revisions r ON r.revision_id=a.revision_id "
+        "JOIN projects p ON p.project_id=r.project_id "
+        "LEFT JOIN project_revisions active ON active.revision_id=p.active_revision_id "
+        "WHERE p.project_id=? AND r.revision_id=? AND a.node_id=?"));
+    query.addBindValue(projectId.toString());
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(nodeId.toString());
+    if (!query.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取发布来源"),
+            query.lastError(), QStringLiteral("PUBLICATION_SOURCE_READ_FAILED")));
+    if (!query.next())
+        return Result::failure(error(DbErrorCode::NotFound,
+            QStringLiteral("发布来源不存在"),
+            QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    const QString activeRevision = query.value(1).toString();
+    const quint64 revisionVersion = query.value(3).toULongLong();
+    const quint64 artifactSourceVersion = query.value(4).toULongLong();
+    const quint64 artifactVersion = query.value(5).toULongLong();
+    const QString projectStatus = query.value(0).toString();
+    const bool activationRequired = projectStatus == QStringLiteral("pending_activation");
+    if ((projectStatus != QStringLiteral("active") && !activationRequired)
+        || (activationRequired ? !activeRevision.isEmpty() : activeRevision.isEmpty())
+        || query.value(2).toString() != QStringLiteral("draft")
+        || revisionVersion == 0 || artifactVersion == 0
+        || revisionVersion != artifactSourceVersion
+        || (!activationRequired && (query.value(6).toString() != projectId
+            || query.value(7).toString() != QStringLiteral("published"))))
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("发布来源或工程基线已变化"),
+            QStringLiteral("PUBLICATION_SOURCE_CONFLICT")));
+    return Result::success({projectId.toString(), revisionId.toString(),
+        nodeId.toString(), revisionVersion, artifactVersion, activeRevision,
+        activationRequired});
+}
+
 DbResult<project::PublicationTask>
 MySqlPublicationTaskRepository::createPendingFromStored(
     const project::PublicationTaskCreationRequest &request,

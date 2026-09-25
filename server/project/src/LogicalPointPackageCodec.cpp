@@ -43,6 +43,10 @@ QByteArray LogicalPointPackageCodec::encode(const LogicalPoint &point,
         {QStringLiteral("unit"), record.unit.isNull() ? QStringLiteral("") : record.unit},
         {QStringLiteral("iec104Inputs"),
          QJsonDocument::fromJson(encodeIec104InputBindings(record.iec104Inputs)).array()},
+        {QStringLiteral("historyPolicy"), record.historyPolicy
+            ? QJsonValue(QJsonDocument::fromJson(
+                encodeHistoryRecordPolicy(*record.historyPolicy)).object())
+            : QJsonValue::Null},
         {QStringLiteral("rowVersion"), QString::number(record.rowVersion)},
         {QStringLiteral("createdAt"), record.createdAtUtc.toUTC().toString(Qt::ISODateWithMs)},
         {QStringLiteral("updatedAt"), record.updatedAtUtc.toUTC().toString(Qt::ISODateWithMs)},
@@ -68,16 +72,25 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
         QStringLiteral("pointId"), QStringLiteral("type"),
         QStringLiteral("name"), QStringLiteral("unit"),
         QStringLiteral("iec104Inputs"),
+        QStringLiteral("historyPolicy"),
         QStringLiteral("rowVersion"), QStringLiteral("createdAt"),
         QStringLiteral("updatedAt")};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!keys.contains(it.key())) return fail(QStringLiteral("逻辑点记录含未知字段"), error);
     const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
+    const auto historyValue = object.value(QStringLiteral("historyPolicy"));
+    const bool invalidHistory = schemaVersion == SchemaVersion
+        && (!object.contains(QStringLiteral("historyPolicy"))
+            || (!historyValue.isNull() && !historyValue.isObject()));
     if (object.value(QStringLiteral("recordType")).toString() != QStringLiteral("logicalPoint")
-        || (schemaVersion != 1 && schemaVersion != SchemaVersion)
+        || (schemaVersion != 1 && schemaVersion != 2
+            && schemaVersion != SchemaVersion)
         || (schemaVersion == 1 && object.contains(QStringLiteral("iec104Inputs")))
-        || (schemaVersion == SchemaVersion
-            && !object.value(QStringLiteral("iec104Inputs")).isArray()))
+        || (schemaVersion < SchemaVersion
+            && object.contains(QStringLiteral("historyPolicy")))
+        || (schemaVersion >= 2
+            && !object.value(QStringLiteral("iec104Inputs")).isArray())
+        || invalidHistory)
         return fail(QStringLiteral("逻辑点类型或版本不受支持"), error);
     LogicalPoint result;
     result.projectId = object.value(QStringLiteral("projectId")).toString();
@@ -85,12 +98,21 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
     result.pointId = object.value(QStringLiteral("pointId")).toString();
     result.name = object.value(QStringLiteral("name")).toString();
     result.unit = object.value(QStringLiteral("unit")).toString();
-    if (schemaVersion == SchemaVersion
+    if (schemaVersion >= 2
         && !decodeIec104InputBindings(
             QJsonDocument(object.value(QStringLiteral("iec104Inputs")).toArray())
                 .toJson(QJsonDocument::Compact),
             &result.iec104Inputs, error))
         return false;
+    if (schemaVersion == SchemaVersion
+        && object.value(QStringLiteral("historyPolicy")).isObject()) {
+        history::HistoryRecordPolicy policy;
+        if (!decodeHistoryRecordPolicy(
+                QJsonDocument(object.value(QStringLiteral("historyPolicy")).toObject())
+                    .toJson(QJsonDocument::Compact),
+                &policy, error)) return false;
+        result.historyPolicy = policy;
+    }
     bool versionOk = false;
     result.rowVersion = object.value(QStringLiteral("rowVersion"))
         .toString().toULongLong(&versionOk);

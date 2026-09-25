@@ -43,7 +43,8 @@ target_sources(powercommscada_integration_forward PRIVATE
 
 
 target_link_libraries(powercommscada_integration_forward PUBLIC
-    powercommscada_realtime powercommscada_transport_qttlsframe)
+    powercommscada_realtime powercommscada_history
+    powercommscada_transport_qttlsframe)
 
 if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     target_link_libraries(powercommscada_integration_forward PRIVATE PowerComm::App)

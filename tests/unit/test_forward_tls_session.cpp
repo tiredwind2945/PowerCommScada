@@ -374,6 +374,13 @@ void TestForwardTlsSession::boundsQueuedDispatchAndCancelsOnStop()
         FrameworkAppRuntimeModelValidator{}.available()
             ? app::PublicationDispatchStartResult::NodeOffline
             : app::PublicationDispatchStartResult::Unavailable);
+    task.activationRequired = true;
+    auto activationOffline = service.start(task, QStringLiteral("test-token"));
+    QTRY_VERIFY_WITH_TIMEOUT(activationOffline.isFinished(), 1000);
+    QCOMPARE(activationOffline.result(),
+        FrameworkAppRuntimeModelValidator{}.available()
+            ? app::PublicationDispatchStartResult::NodeOffline
+            : app::PublicationDispatchStartResult::Unavailable);
     service.stop();
 }
 

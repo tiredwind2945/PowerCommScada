@@ -383,6 +383,8 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     source.name = QStringLiteral("断路器位置");
     source.iec104Inputs.append({
         QStringLiteral("binding-a"), QStringLiteral("channel-a"), 512, 3, true});
+    source.historyPolicy = powercommscada::history::HistoryRecordPolicy{};
+    source.historyPolicy->periodicMillis = 1000;
     source.rowVersion = 3;
     source.createdAtUtc = QDateTime::fromString(QStringLiteral("2026-09-21T12:00:00.000Z"), Qt::ISODateWithMs);
     source.updatedAtUtc = source.createdAtUtc;
@@ -395,12 +397,21 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QJsonObject legacyPoint = QJsonDocument::fromJson(payload).object();
     legacyPoint.insert(QStringLiteral("schemaVersion"), 1);
     legacyPoint.remove(QStringLiteral("iec104Inputs"));
+    legacyPoint.remove(QStringLiteral("historyPolicy"));
     LogicalPoint legacyRestored;
     QVERIFY2(LogicalPointPackageCodec::decode(
                  QJsonDocument(legacyPoint).toJson(QJsonDocument::Compact),
                  ProjectPackageImportMode::BackupRestore, {},
                  &legacyRestored, &error), qPrintable(error));
     QVERIFY(legacyRestored.iec104Inputs.isEmpty());
+    QVERIFY(!legacyRestored.historyPolicy);
+    QJsonObject v2Point = QJsonDocument::fromJson(payload).object();
+    v2Point.insert(QStringLiteral("schemaVersion"), 2);
+    v2Point.remove(QStringLiteral("historyPolicy"));
+    QVERIFY(LogicalPointPackageCodec::decode(
+        QJsonDocument(v2Point).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, {}, &legacyRestored, &error));
+    QVERIFY(!legacyRestored.historyPolicy);
     QJsonObject invalidPoint = QJsonDocument::fromJson(payload).object();
     QJsonArray invalidInputs = invalidPoint.value(
         QStringLiteral("iec104Inputs")).toArray();
@@ -411,12 +422,27 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QVERIFY(!LogicalPointPackageCodec::decode(
         QJsonDocument(invalidPoint).toJson(QJsonDocument::Compact),
         ProjectPackageImportMode::ProjectImport, {}, &restored, &error));
+    QJsonObject invalidHistory = QJsonDocument::fromJson(payload).object();
+    QJsonObject policy = invalidHistory.value(QStringLiteral("historyPolicy")).toObject();
+    policy.insert(QStringLiteral("floatDeadband"), 0.5);
+    invalidHistory.insert(QStringLiteral("historyPolicy"), policy);
+    QVERIFY(!LogicalPointPackageCodec::decode(
+        QJsonDocument(invalidHistory).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, {}, &restored, &error));
+    QJsonObject missingHistory = QJsonDocument::fromJson(payload).object();
+    missingHistory.remove(QStringLiteral("historyPolicy"));
+    QVERIFY(!LogicalPointPackageCodec::decode(
+        QJsonDocument(missingHistory).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::ProjectImport, {}, &restored, &error));
     QVERIFY(LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::ProjectImport,
                                              {}, &restored, &error));
     QCOMPARE(restored.rowVersion, quint64{1});
     QCOMPARE(restored.type, LogicalPointType::DoublePoint);
     QCOMPARE(restored.iec104Inputs.size(), qsizetype{1});
     QVERIFY(!restored.iec104Inputs.first().enabled);
+    QVERIFY(restored.historyPolicy);
+    QVERIFY(restored.historyPolicy->periodicMillis
+        == source.historyPolicy->periodicMillis);
     ReferenceRewriteMap rewrites;
     QVERIFY(rewrites.add(QStringLiteral("project"), source.projectId, QStringLiteral("project-b")));
     QVERIFY(rewrites.add(QStringLiteral("projectRevision"), source.revisionId, QStringLiteral("revision-b")));
@@ -433,6 +459,7 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QCOMPARE(restored.iec104Inputs.first().channelId, QStringLiteral("channel-b"));
     QCOMPARE(restored.iec104Inputs.first().bindingId, QStringLiteral("binding-b"));
     QVERIFY(!restored.iec104Inputs.first().enabled);
+    QVERIFY(restored.historyPolicy == source.historyPolicy);
     ReferenceRewriteMap missing;
     QVERIFY(!LogicalPointPackageCodec::decode(payload, ProjectPackageImportMode::Clone,
                                               missing, &restored, &error));

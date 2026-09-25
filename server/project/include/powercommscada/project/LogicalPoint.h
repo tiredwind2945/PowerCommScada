@@ -1,11 +1,14 @@
 #pragma once
 
+#include "powercommscada/history/HistoryRecordSelector.h"
+
 #include <QDateTime>
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QString>
 #include <QStringView>
 #include <QVector>
+#include <optional>
 
 namespace powercommscada::project {
 
@@ -33,6 +36,8 @@ struct LogicalPoint
     QString name;
     QString unit;
     QVector<Iec104InputBinding> iec104Inputs;
+    // 缺省不记录历史；纳入草稿/发布修订，运行侧只读取已生效版本。
+    std::optional<history::HistoryRecordPolicy> historyPolicy;
     quint64 rowVersion = 1;
     QDateTime createdAtUtc;
     QDateTime updatedAtUtc;
@@ -45,6 +50,10 @@ bool parseLogicalPointType(QStringView text, LogicalPointType *type);
 QByteArray encodeIec104InputBindings(const QVector<Iec104InputBinding> &bindings);
 bool decodeIec104InputBindings(QByteArrayView payload,
                                QVector<Iec104InputBinding> *bindings,
+                               QString *error = nullptr);
+QByteArray encodeHistoryRecordPolicy(const history::HistoryRecordPolicy &policy);
+bool decodeHistoryRecordPolicy(QByteArrayView payload,
+                               history::HistoryRecordPolicy *policy,
                                QString *error = nullptr);
 bool validateLogicalPoint(const LogicalPoint &point, QString *error = nullptr);
 

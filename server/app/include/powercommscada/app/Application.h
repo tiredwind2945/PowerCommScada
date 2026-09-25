@@ -17,6 +17,7 @@ class BoundedAuthenticationWorker;
 }
 namespace powercommscada::project {
 class BoundedPublicationPreparationWorker;
+class BoundedDraftArtifactWorker;
 }
 namespace powercommscada::app {
 class ISecretProvider;
@@ -28,6 +29,7 @@ class PublicationDispatchService;
 class RealtimePointHttpApi;
 class RealtimePointWebSocketApi;
 }
+namespace powercommscada::history { class HistoryBatchQueue; }
 
 namespace powercommscada::app {
 
@@ -58,6 +60,7 @@ private:
     bool registerModules(QString *error);
     void registerRoutes();
     void stopPointCheckpoints();
+    void stopHistoryBatches();
 
     AppConfig m_config;
     HealthService m_health;
@@ -66,10 +69,13 @@ private:
     std::shared_ptr<const ISecretProvider> m_secrets;
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
+    std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     std::unique_ptr<ForwardIngress> m_forwardIngress;
     std::unique_ptr<PointCheckpointService> m_pointCheckpointService;
+    std::unique_ptr<history::HistoryBatchQueue> m_historyBatchQueue;
+    QMetaObject::Connection m_historyBatchConnection;
     std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
     std::unique_ptr<RealtimePointHttpApi> m_realtimePointHttpApi;
     std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;

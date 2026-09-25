@@ -238,9 +238,9 @@ int main(int argc, char *argv[])
         const auto repeat = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
-        if (migration.value().versionAfter != 15
-            || !repeat || repeat.value().versionAfter != 15) {
-            qCritical() << "MySQL schema 未到达历史样本版本 15";
+        if (migration.value().versionAfter != 16
+            || !repeat || repeat.value().versionAfter != 16) {
+            qCritical() << "MySQL schema 未到达历史策略版本 16";
             return 1;
         }
 
@@ -521,10 +521,13 @@ int main(int argc, char *argv[])
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         point.type = powercommscada::project::LogicalPointType::DoublePoint;
         point.name = QStringLiteral("断路器位置");
+        point.historyPolicy = powercommscada::history::HistoryRecordPolicy{};
+        point.historyPolicy->periodicMillis = 1000;
         const auto createdPoint = points->createInDraft(point, 2);
         const auto revisionAfterPoint = revisions->findById(firstDraft.revisionId);
         if (!createdPoint || createdPoint.value().rowVersion != 1
             || createdPoint.value().type != powercommscada::project::LogicalPointType::DoublePoint
+            || createdPoint.value().historyPolicy != point.historyPolicy
             || !revisionAfterPoint || !revisionAfterPoint.value()
             || revisionAfterPoint.value()->rowVersion != 3) {
             qCritical() << "MySQL 草稿逻辑点创建/修订版本递增失败"
@@ -541,10 +544,12 @@ int main(int argc, char *argv[])
             return 1;
         }
         point.name = QStringLiteral("重命名的断路器位置");
+        point.historyPolicy->maximumGapMillis = 5000;
         const auto updatedPoint = points->updateInDraft(point, 3, 1);
         const auto stalePointUpdate = points->updateInDraft(point, 3, 1);
         if (!updatedPoint || updatedPoint.value().rowVersion != 2
             || updatedPoint.value().name != point.name || stalePointUpdate
+            || updatedPoint.value().historyPolicy != point.historyPolicy
             || stalePointUpdate.error().code
                    != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 逻辑点修改/并发冲突失败";
@@ -648,6 +653,7 @@ int main(int argc, char *argv[])
             || !inheritedPoint || !inheritedPoint.value()
             || inheritedPoint.value()->name != point.name
             || inheritedPoint.value()->type != point.type
+            || inheritedPoint.value()->historyPolicy != point.historyPolicy
             || inheritedPoint.value()->rowVersion != 1
             || !inheritedChannel || !inheritedChannel.value()
             || inheritedChannel.value()->role != channel.role
@@ -1229,6 +1235,18 @@ int main(int argc, char *argv[])
         }
         const QString soloTaskId = QStringLiteral("solo-publication-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto soloActivationSource = tasks->publicationSource(
+            soloProject.projectId, soloDraft.revisionId, soloChannel.nodeId);
+        if (!soloActivationSource
+            || !soloActivationSource.value().activationRequired
+            || !soloActivationSource.value().expectedActualRevision.isEmpty()
+            || soloActivationSource.value().sourceRowVersion
+                != soloArtifact.value().sourceRowVersion
+            || soloActivationSource.value().artifactRowVersion
+                != soloArtifact.value().rowVersion) {
+            qCritical() << "MySQL 首次激活来源提示失败";
+            return 1;
+        }
         const auto soloPending = tasks->createPending(soloTaskId,
             soloArtifact.value(), QStringLiteral("user-it"), {}, true);
         const auto soloPreparing = tasks->transition(soloTaskId,
@@ -1321,6 +1339,21 @@ int main(int argc, char *argv[])
         nextSoloRequest.sourceRowVersion = nextSoloArtifact.value().sourceRowVersion;
         nextSoloRequest.artifactRowVersion = nextSoloArtifact.value().rowVersion;
         nextSoloRequest.expectedActualRevision = soloDraft.revisionId;
+        const auto visibleSource = tasks->publicationSource(
+            soloProject.projectId, nextSoloDraft.revisionId, soloChannel.nodeId);
+        const auto missingSource = tasks->publicationSource(
+            soloProject.projectId, nextSoloDraft.revisionId, u"unknown-node");
+        if (!visibleSource
+            || visibleSource.value().sourceRowVersion != nextSoloRequest.sourceRowVersion
+            || visibleSource.value().artifactRowVersion != nextSoloRequest.artifactRowVersion
+            || visibleSource.value().expectedActualRevision != soloDraft.revisionId
+            || visibleSource.value().activationRequired
+            || missingSource
+            || missingSource.error().code
+                != powercommscada::persistence::DbErrorCode::NotFound) {
+            qCritical() << "MySQL 发布来源版本提示失败";
+            return 1;
+        }
         const auto nextSoloPending = tasks->createPendingFromStored(
             nextSoloRequest, QStringLiteral("user-it"));
         nextSoloRequest.publicationId = QStringLiteral("solo-wrong-base-%1")

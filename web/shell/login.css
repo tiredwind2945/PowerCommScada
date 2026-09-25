@@ -285,6 +285,11 @@ code { color: #c9f9e9; font-family: "Cascadia Code", Consolas, monospace; }
 .publication-status .directory-controls { margin-top: 16px; }
 .publication-status input { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); font: inherit; }
 .publication-status input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.publication-create-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.publication-create-form label { display: grid; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+.publication-create-form input { min-width: 0; width: 100%; }
+.publication-create-form button { align-self: end; min-height: 43px; }
+.publication-status h3:not(:first-child) { margin-top: 28px; }
 .publication-task-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0 0; }
 .publication-task-detail[hidden] { display: none; }
 .publication-task-detail div { padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
@@ -311,6 +316,7 @@ footer { width: min(1180px, calc(100% - 48px)); min-height: 78px; display: flex;
 }
 
 @media (max-width: 560px) {
+  .publication-create-form { grid-template-columns: 1fr; }
   .ops-controls, .ops-detail { grid-template-columns: 1fr; }
   .brand-bar, main, footer { width: min(100% - 30px, 1180px); }
   .brand-bar { height: 86px; }

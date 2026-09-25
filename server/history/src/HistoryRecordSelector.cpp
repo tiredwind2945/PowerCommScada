@@ -22,7 +22,9 @@ bool validPolicy(const HistoryRecordPolicy &policy)
         return !interval || (*interval > 0
             && *interval <= HistoryRecordSelector::MaximumIntervalMillis);
     };
-    return intervalValid(policy.periodicMillis)
+    return (policy.onValueChange || policy.onQualityChange
+            || policy.periodicMillis || policy.maximumGapMillis)
+        && intervalValid(policy.periodicMillis)
         && intervalValid(policy.maximumGapMillis)
         && std::isfinite(policy.floatDeadband) && policy.floatDeadband >= 0;
 }
@@ -120,6 +122,11 @@ bool elapsed(const realtime::UtcInstant &from,
 }
 
 }  // namespace
+
+bool validateHistoryRecordPolicy(const HistoryRecordPolicy &policy)
+{
+    return validPolicy(policy);
+}
 
 HistoryRecordDecision HistoryRecordSelector::observe(
     const realtime::PointPartitionIdentity &identity, quint64 sequence,

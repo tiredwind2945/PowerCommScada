@@ -11,6 +11,7 @@
 
 namespace powercommscada::project {
 class BoundedPublicationPreparationWorker;
+class BoundedDraftArtifactWorker;
 }
 
 namespace powercommscada::app {
@@ -32,7 +33,8 @@ public:
                           AuthenticationHttpPolicy policy,
                           TrustedRequestSource source = TrustedRequestSource{},
                           project::BoundedPublicationPreparationWorker *publications = nullptr,
-                          PublicationDispatchStarter dispatch = {});
+                          PublicationDispatchStarter dispatch = {},
+                          project::BoundedDraftArtifactWorker *draftArtifacts = nullptr);
 
     QFuture<transport::HttpResponse> login(
         const transport::HttpRequest &request);
@@ -50,7 +52,25 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> publicationTask(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> publicationSource(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftArtifactVersions(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> saveDraftArtifact(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> createDraftRevision(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftRevision(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> createDraftChannel(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftChannel(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftChannelRevision(
+        const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createPublicationTask(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> createActivationTask(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> dispatchPublicationTask(
         const transport::HttpRequest &request);
@@ -59,12 +79,17 @@ public:
 
 private:
     bool originAllowed(const transport::HttpRequest &request) const;
+    QFuture<transport::HttpResponse> createPublicationTaskWithScope(
+        const transport::HttpRequest &request, bool activationRequired);
+    QFuture<transport::HttpResponse> draftRevisionWithAccess(
+        const transport::HttpRequest &request, bool channelAccess);
 
     identity::BoundedAuthenticationWorker &m_worker;
     AuthenticationHttpPolicy m_policy;
     TrustedRequestSource m_source;
     project::BoundedPublicationPreparationWorker *m_publications = nullptr;
     PublicationDispatchStarter m_dispatch;
+    project::BoundedDraftArtifactWorker *m_draftArtifacts = nullptr;
 };
 
 }  // namespace powercommscada::app

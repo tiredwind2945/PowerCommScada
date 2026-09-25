@@ -2,6 +2,7 @@
 add_library(powercommscada_app STATIC
     include/powercommscada/app/AppConfig.h
     include/powercommscada/app/AuthenticationComposition.h
+    include/powercommscada/app/DraftArtifactComposition.h
     include/powercommscada/app/AuthenticationHttpApi.h
     include/powercommscada/app/AuthenticationHttpMapping.h
     include/powercommscada/app/ForwardIngress.h
@@ -21,6 +22,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/WebShellHttpApi.h
     src/AppConfig.cpp
     src/AuthenticationComposition.cpp
+    src/DraftArtifactComposition.cpp
     src/AuthenticationHttpApi.cpp
     src/AuthenticationHttpMapping.cpp
     src/ForwardIngress.cpp

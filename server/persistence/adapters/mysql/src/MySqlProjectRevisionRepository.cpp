@@ -323,9 +323,10 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         QSqlQuery copyPoints(m_impl->database);
         copyPoints.prepare(QStringLiteral(
             "INSERT INTO logical_points (revision_id, point_id, point_type, "
-            "point_name, unit, row_version, created_at, updated_at, iec104_inputs) "
+            "point_name, unit, row_version, created_at, updated_at, iec104_inputs, "
+            "history_policy) "
             "SELECT ?, point_id, point_type, point_name, unit, 1, "
-            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), iec104_inputs "
+            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), iec104_inputs, history_policy "
             "FROM logical_points WHERE revision_id=?"));
         copyPoints.addBindValue(draft.revisionId);
         copyPoints.addBindValue(draft.basedOnRevisionId);
@@ -479,7 +480,7 @@ MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revision
         QSqlQuery points(m_impl->database);
         points.prepare(QStringLiteral(
             "SELECT point_id, point_type, point_name, unit, row_version, "
-            "created_at, updated_at, iec104_inputs FROM logical_points "
+            "created_at, updated_at, iec104_inputs, history_policy FROM logical_points "
             "WHERE revision_id=? ORDER BY point_id LIMIT 4097"));
         points.addBindValue(revisionId.toString());
         if (!points.exec())
@@ -509,6 +510,15 @@ MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revision
                 return fail(simpleError(DbErrorCode::InvalidData,
                     QStringLiteral("草稿逻辑点输入绑定无效"),
                     QStringLiteral("MODEL_SOURCE_POINT_BINDINGS_INVALID")));
+            if (!points.value(8).isNull()) {
+                history::HistoryRecordPolicy policy;
+                if (!project::decodeHistoryRecordPolicy(
+                        points.value(8).toString().toUtf8(), &policy))
+                    return fail(simpleError(DbErrorCode::InvalidData,
+                        QStringLiteral("草稿逻辑点历史策略无效"),
+                        QStringLiteral("MODEL_SOURCE_POINT_HISTORY_POLICY_INVALID")));
+                point.historyPolicy = policy;
+            }
             if (!project::validateLogicalPoint(point))
                 return fail(simpleError(DbErrorCode::InvalidData,
                     QStringLiteral("草稿逻辑点记录无效"),
