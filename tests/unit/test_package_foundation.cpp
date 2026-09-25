@@ -7,6 +7,7 @@
 #include "powercommscada/project/ChannelPackageCodec.h"
 #include "powercommscada/project/NodeRuntimeArtifactPackageCodec.h"
 #include "powercommscada/project/PublicationTaskPackageCodec.h"
+#include "powercommscada/project/PointCheckpointPackageCodec.h"
 #include "powercommscada/project/ReferenceRewriteMap.h"
 
 #include <QTest>
@@ -95,6 +96,7 @@ private slots:
     void channelPackageDisablesImportedPhysicalBindings();
     void nodeRuntimeArtifactBackupRoundTripsAndImportDropsBytes();
     void publicationTaskBackupRoundTripsAndImportDropsRecord();
+    void pointCheckpointBackupRoundTripsAndImportDropsState();
     void manifestRoundTripsAndVerifiesContent();
     void manifestRejectsUnsafePathsQuotasAndRequiredModules();
     void importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates();
@@ -593,6 +595,52 @@ void TestPackageFoundation::publicationTaskBackupRoundTripsAndImportDropsRecord(
              QStringLiteral("project.publicationTasks"));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered));
     QCOMPARE(ordered.size(), qsizetype{4});
+}
+
+void TestPackageFoundation::pointCheckpointBackupRoundTripsAndImportDropsState()
+{
+    using namespace powercommscada;
+    realtime::PointPartitionSnapshot snapshot;
+    snapshot.identity = {QStringLiteral("project-a"), QStringLiteral("node-a"),
+                         QStringLiteral("instance-a"), QStringLiteral("revision-a"),
+                         QStringLiteral("stream-a")};
+    snapshot.snapshotId = QStringLiteral("snapshot-a");
+    snapshot.sessionEpoch = 9;
+    snapshot.nextSequence = 17;
+    realtime::PointCheckpoint source;
+    QVERIFY(realtime::makePointCheckpoint(snapshot, &source));
+    const QByteArray payload = project::PointCheckpointPackageCodec::encode(source);
+    QVERIFY(!payload.isEmpty());
+    std::optional<realtime::PointCheckpoint> restored;
+    QString error;
+    QVERIFY2(project::PointCheckpointPackageCodec::decode(
+        payload, project::ProjectPackageImportMode::BackupRestore,
+        &restored, &error), qPrintable(error));
+    QVERIFY(restored.has_value());
+    QCOMPARE(restored->checkpointId, source.checkpointId);
+    QCOMPARE(restored->encodedSnapshot, source.encodedSnapshot);
+    realtime::PointPartitionSnapshot stale;
+    QVERIFY(realtime::validatePointCheckpoint(*restored, &stale));
+    QCOMPARE(stale.availability, realtime::PartitionAvailability::Stale);
+    QJsonObject tampered = QJsonDocument::fromJson(payload).object();
+    tampered.insert(QStringLiteral("checkpointId"), QString(64, QLatin1Char('0')));
+    QVERIFY(!project::PointCheckpointPackageCodec::decode(
+        QJsonDocument(tampered).toJson(QJsonDocument::Compact),
+        project::ProjectPackageImportMode::BackupRestore, &restored, &error));
+    QVERIFY(project::PointCheckpointPackageCodec::decode(
+        payload, project::ProjectPackageImportMode::ProjectImport, &restored, &error));
+    QVERIFY(!restored.has_value());
+    QVERIFY(project::PointCheckpointPackageCodec::decode(
+        payload, project::ProjectPackageImportMode::Clone, &restored, &error));
+    QVERIFY(!restored.has_value());
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(registry.add(project::PointCheckpointPackageCodec::descriptor()));
+    QVector<PackageParticipantDescriptor> ordered;
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullBackup, &ordered));
+    QCOMPARE(ordered.back().participantId, QStringLiteral("realtime.pointCheckpoints"));
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered));
+    QCOMPARE(ordered.size(), qsizetype{1});
 }
 
 void TestPackageFoundation::channelPackageDisablesImportedPhysicalBindings()

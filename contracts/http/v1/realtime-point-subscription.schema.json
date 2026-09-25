@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/realtime-point-subscription.schema.json",
+  "title": "GET /api/v1/realtime/points/subscribe WebSocket messages",
+  "oneOf": [
+    {"type": "object", "additionalProperties": false,
+     "required": ["schemaVersion", "messageType", "state"],
+     "properties": {"schemaVersion": {"const": 1}, "messageType": {"const": "PointState"},
+                    "state": {"$ref": "realtime-point-response.schema.json"}}},
+    {"type": "object", "additionalProperties": false,
+     "required": ["schemaVersion", "messageType", "reason"],
+     "properties": {"schemaVersion": {"const": 1}, "messageType": {"const": "PointUnavailable"},
+                    "reason": {"const": "notFound"}}},
+    {"type": "object", "additionalProperties": false,
+     "required": ["schemaVersion", "messageType", "reason"],
+     "properties": {"schemaVersion": {"const": 1}, "messageType": {"const": "ResyncRequired"},
+                    "reason": {"enum": ["slowClient", "authUnavailable", "streamOverflow"]}}}
+  ]
+}

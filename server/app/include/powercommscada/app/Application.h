@@ -23,6 +23,10 @@ class ISecretProvider;
 class AuthenticationHttpApi;
 class WebShellHttpApi;
 class ForwardIngress;
+class PointCheckpointService;
+class PublicationDispatchService;
+class RealtimePointHttpApi;
+class RealtimePointWebSocketApi;
 }
 
 namespace powercommscada::app {
@@ -53,6 +57,7 @@ public:
 private:
     bool registerModules(QString *error);
     void registerRoutes();
+    void stopPointCheckpoints();
 
     AppConfig m_config;
     HealthService m_health;
@@ -64,6 +69,10 @@ private:
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     std::unique_ptr<ForwardIngress> m_forwardIngress;
+    std::unique_ptr<PointCheckpointService> m_pointCheckpointService;
+    std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
+    std::unique_ptr<RealtimePointHttpApi> m_realtimePointHttpApi;
+    std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
     bool m_started = false;

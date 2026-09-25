@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/publication-task-query.schema.json",
+  "title": "GET /api/v1/publication-tasks 查询参数",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "publicationId"],
+  "properties": {
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "publicationId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

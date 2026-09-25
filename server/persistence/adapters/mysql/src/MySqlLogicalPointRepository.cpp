@@ -6,6 +6,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSet>
 #include <QTimeZone>
 #include <QUuid>
 
@@ -64,6 +65,92 @@ public:
 MySqlLogicalPointRepository::MySqlLogicalPointRepository(std::unique_ptr<Impl> impl)
     : m_impl(std::move(impl)) {}
 MySqlLogicalPointRepository::~MySqlLogicalPointRepository() = default;
+
+DbResult<QHash<QString, project::Iec104InputBinding>>
+MySqlLogicalPointRepository::publishedInputBindings(
+    QStringView projectId, QStringView revisionId, QStringView nodeId)
+{
+    using Result = DbResult<QHash<QString, project::Iec104InputBinding>>;
+    if (!m_impl->owner.isOwnerThread() || projectId.isEmpty()
+        || revisionId.isEmpty() || nodeId.isEmpty())
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("已发布点位查询参数或线程无效"),
+            QStringLiteral("POINT_PUBLISHED_QUERY_INVALID")));
+    QSqlQuery revision(m_impl->database);
+    revision.prepare(QStringLiteral(
+        "SELECT p.active_revision_id, r.revision_status, p.project_status FROM projects p "
+        "JOIN project_revisions r ON r.revision_id=? AND r.project_id=p.project_id "
+        "WHERE p.project_id=?"));
+    revision.addBindValue(revisionId.toString());
+    revision.addBindValue(projectId.toString());
+    if (!revision.exec())
+        return Result::failure(sqlError(QStringLiteral("无法核对已生效修订"),
+            revision.lastError(), QStringLiteral("MYSQL_PUBLISHED_POINT_REVISION_FAILED")));
+    if (!revision.next() || revision.value(0).toString() != revisionId
+        || revision.value(1).toString() != QStringLiteral("published")
+        || revision.value(2).toString() != QStringLiteral("active"))
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("修订不是当前已发布版本"),
+            QStringLiteral("POINT_REVISION_NOT_ACTIVE")));
+
+    QSqlQuery channels(m_impl->database);
+    channels.prepare(QStringLiteral(
+        "SELECT channel_id FROM project_channels WHERE revision_id=? AND node_id=? "
+        "AND enabled=1 AND channel_role IN ('acquisition','bidirectional') "
+        "AND protocol_id='iec104'"));
+    channels.addBindValue(revisionId.toString());
+    channels.addBindValue(nodeId.toString());
+    if (!channels.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取节点已发布通道"),
+            channels.lastError(), QStringLiteral("MYSQL_PUBLISHED_CHANNELS_FAILED")));
+    QSet<QString> channelIds;
+    while (channels.next()) {
+        if (channelIds.size() >= 256)
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("节点已发布通道超限"),
+                QStringLiteral("PUBLISHED_CHANNEL_LIMIT_EXCEEDED")));
+        channelIds.insert(channels.value(0).toString());
+    }
+
+    QSqlQuery points(m_impl->database);
+    points.prepare(QStringLiteral(
+        "SELECT point_id, iec104_inputs FROM logical_points WHERE revision_id=?"));
+    points.addBindValue(revisionId.toString());
+    if (!points.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取已发布逻辑点"),
+            points.lastError(), QStringLiteral("MYSQL_PUBLISHED_POINTS_FAILED")));
+    QHash<QString, project::Iec104InputBinding> result;
+    QSet<QString> bindingIds;
+    qsizetype scanned = 0;
+    while (points.next()) {
+        if (++scanned > 4096)
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("已发布逻辑点超限"),
+                QStringLiteral("PUBLISHED_POINT_LIMIT_EXCEEDED")));
+        if (points.value(1).isNull()) continue;
+        QVector<project::Iec104InputBinding> inputs;
+        if (!project::decodeIec104InputBindings(
+                points.value(1).toString().toUtf8(), &inputs))
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("已发布点位输入绑定损坏"),
+                QStringLiteral("PUBLISHED_POINT_BINDING_INVALID")));
+        for (const auto &input : inputs) {
+            if (!input.enabled || !channelIds.contains(input.channelId)) continue;
+            const QString pointId = points.value(0).toString();
+            if (result.contains(pointId))
+                return Result::failure(error(DbErrorCode::InvalidData,
+                    QStringLiteral("已发布逻辑点在节点上有多个采集来源"),
+                    QStringLiteral("PUBLISHED_POINT_DUPLICATE_SOURCE")));
+            if (bindingIds.contains(input.bindingId))
+                return Result::failure(error(DbErrorCode::InvalidData,
+                    QStringLiteral("已发布输入绑定被多个点使用"),
+                    QStringLiteral("PUBLISHED_BINDING_DUPLICATE")));
+            bindingIds.insert(input.bindingId);
+            result.insert(pointId, input);
+        }
+    }
+    return Result::success(std::move(result));
+}
 
 DbResult<std::unique_ptr<MySqlLogicalPointRepository>>
 MySqlLogicalPointRepository::connect(const MySqlProbeConfig &config,

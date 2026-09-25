@@ -64,7 +64,13 @@ contracts/
 | 工程范围用户查询 | `http/v1/iam-user-lookup-query.schema.json`、`http/v1/iam-user-lookup-response.schema.json` | `GET /api/v1/iam/users?projectId=…&userId=…`；同一有效项目范围绑定需有 `iam.user.read`，目标用户也须在该工程有有效绑定；不返回密码摘要 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 工程用户目录 | `http/v1/iam-user-directory-query.schema.json`、`http/v1/iam-user-directory-response.schema.json` | `GET /api/v1/iam/users?projectId=…&limit=…&afterUserId=…`；同一工程级 `iam.user.read` 授权，按 userId 键集分页，默认 20/最多 100 条；不返回密码摘要 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 授权工程目录 | `http/v1/project-directory-query.schema.json`、`http/v1/project-directory-response.schema.json` | `GET /api/v1/projects?limit=…&afterProjectId=…`；逐次会话复核，仅列出同一有效工程级绑定具有 `project.read` 的工程，按 projectId 键集分页，默认 20/最多 100 条 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 单点最新值 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-response.schema.json` | `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…`；当前会话逐次按同一角色绑定的 `point.read` 与工程/点范围授权后读取进程内快照。返回陈旧状态、类型化值、质量与独立源/接收时间；64 位数为十进制字符串。无快照或无点返回 404 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
+| 单点实时订阅 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-subscription.schema.json` | `GET /api/v1/realtime/points/subscribe?projectId=…&nodeId=…&pointId=…` 升级 WebSocket；精确 Origin 守卫、Cookie 当前会话及 `point.read` 逐次校验。每连接一个点，最多 64 连接；无快照发 `PointUnavailable`，慢客户端或认证服务不可用发 `ResyncRequired` 并断开。每次点状态变化和每 10 秒重新核权 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
+| 发布任务状态查询 | `http/v1/publication-task-query.schema.json`、`http/v1/publication-task-response.schema.json` | `GET /api/v1/publication-tasks?projectId=…&publicationId=…`；逐次复核会话与同一工程范围的 `project.publish`，只返回匹配工程的任务元数据与持久状态；无权限不读取任务仓储，跨工程按不存在处理 | `tests/unit/test_authentication_http_api.cpp`；MySQL 实库路由待验证 |
+| 创建待授权发布任务 | `http/v1/publication-task-create.schema.json`、`http/v1/publication-task-response.schema.json` | `POST /api/v1/publication-tasks`；仅限已启用工程的普通发布，逐次复核同工程范围的 `project.publish`；从已保存节点工件创建待授权任务，不发送节点消息 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 派发待授权发布任务 | `http/v1/publication-dispatch-request.schema.json`、`http/v1/publication-dispatch-response.schema.json` | `POST /api/v1/publication-tasks/dispatch`；当前会话、Origin/CSRF、同工程 `project.publish`、任务发起人及节点匹配后受理；Forward 节点须在线且单节点无并行任务，后续每次发送重新授权与检查来源；202 仅表示受理 | `tests/unit/test_authentication_http_api.cpp`、`tests/unit/test_forward_tls_session.cpp` |
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
+
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
 | 工程修订记录 v1/v2 | `package/v1/project-revision.schema.json`、`package/v2/project-revision.schema.json` | v2 可携带按草稿行版本绑定的 Framework/app schemaVersion 6 派生工件及 SHA-256；内部单节点生成使用一致性快照与版本条件保存，多节点按节点生成只读结果且不写入此字段；解码兼容 v1，完整备份保留工件，导入与克隆清除工件并转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/unit/test_forward_runtime_model_validator.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 节点运行工件备份 v1 | `package/v1/node-runtime-artifact.schema.json` | `project.nodeRuntimeArtifacts` 仅参加完整备份，校验后保留模型字节、摘要和来源版本；普通工程导入与克隆丢弃该派生记录，需重新生成；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
@@ -72,10 +78,12 @@ contracts/
 | 逻辑点记录 v1/v2 | `package/v1/logical-point.schema.json`、`package/v2/logical-point.schema.json` | v2 可带最多 16 条 `project/v1/iec104-input-binding.schema.json` IEC 104 输入绑定；解码兼容 v1，完整备份保留，导入/克隆停用并在克隆时重写绑定和通道 ID，脱敏模板清除绑定；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 通道记录 v1/v2 | `package/v1/channel.schema.json`、`package/v2/channel.schema.json` | v2 可带 `project/v1/iec104-client-settings.schema.json` 类型化参数；解码兼容 v1，完整备份保留，导入/克隆清除物理节点与协议参数并禁用，脱敏模板导出也清除；其余协议与机密未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 
+单点最新值接口的 `availability=stale` 表示不能作为当前有效值，即使保留的原始质量 `freshness` 仍为 `fresh`。WebSocket 只推送发生变化的最新显示状态，单连接发送缓冲上限 64 KiB；发生溢出须重新同步。`/ops` 页面用这两个接口监视单点：查询后的值在订阅确认前标记待同步，断线后重新查询并订阅。两条只读链路均不构成持久检查点。
+
 ## 待冻结（阻塞后续增量）
 
 - 持久化/多实例共享失败限制、可查询的持久认证审计和期限配置入口（当前路由只允许回环单实例经同机 HTTPS 入口代理；进程内账号/来源双桶不能作为多实例最终方案）。
-- Forward 内部协议的实际网络握手、机器凭据与会话代次生命周期、快照暂存与原子安装、事件持久去重/恢复、真实持久确认与可执行恢复流程（阻塞真实纳管）。
+- Forward 内部协议的完整机器凭据轮换、事件持久去重/恢复、跨进程点值检查点、持久确认与可执行续传流程；TLS 握手、会话代次及单流点值快照安装已有当前切片，仍阻塞完整纳管验收。
 
 ### D3 进行中：握手、点值与事件批次、恢复和确认边界草案
 
@@ -103,8 +111,30 @@ JSON 结构核对同一组示例，并覆盖版本、长度、工程顺序及实
 仅接受 4 KiB 的 `ConfigResult`，配置请求在当前会话内受工程、修订和发布 ID
 约束。回环测试覆盖证书缺失、未登记证书、身份冒用、超限帧及准备/激活回执。
 SCADA 主进程已有默认关闭的 TLS 监听和部署指纹登记准入，Forward 主进程已有
-主动连接，两进程已在回环环境完成握手；业务登记仓储与进程重启代次持久化仍待实现。
-待授权发布任务已有内部持久记录与准备门：一次性读取当前草稿/工件，用当前会话结果核验发起人、动作/工程范围、激活权限以及已准入节点会话和能力。准备门已运行于单独的有界数据库工作线程，组合根在身份服务启用时启动它；它尚未装配到 HTTP 请求或正式任务派发。内部发送适配可使用重新读取的 `preparing`/`activating` 状态及两秒内的授权结果向同一 TLS 会话发送 Prepare/Activate；内部回执记录器会异步将回执状态提交给有界工作线程，单节点 Applied 可接续原子确认。内部协调器已对现存待授权任务逐次复核会话和来源后发送两阶段配置，但尚未接入组合根生产入口。单节点已应用后的仓储提交须再次核对任务、工程、草稿、工件版本及唯一启用节点，在同一事务内完成修订、`activeRevision` 和任务状态；多节点草稿不能由单个节点回执提交。两仓现将 Welcome 的逐工程版本视为当前认可的已生效基线，准备请求的 `expectedActualRevision` 须等于此基线和节点实际版本，目标 `configRevision` 可不同；首次发布使用空基线和非空目标。`applied` 回执不自动放行新版本点值，SCADA 持久确认后须重新握手。每次真正发送前还必须重新复核，因此不能视为真实纳管链路已交付。
+主动连接，两进程已在回环环境完成握手。身份服务启用时，SCADA 在启动恢复
+中断任务后，从 MySQL `projects.active_revision_id` 一致性读取部署登记工程的
+已生效修订，并核对修订归属和 `published` 状态；Welcome 只向相应节点发送
+该修订，未发布、禁用或不存在的工程
+保持空值，读取失败拒绝启动。内部协调器在注入 TLS 入口时，单节点持久确认
+后会更新可信修订并撤销该工程的旧会话，新会话取得新修订；此路径已由受授权派发入口经组合根协调器调用。业务登记仓储与进程重启代次持久化仍待实现。
+`POST /api/v1/publication-tasks` 使用精确 Origin、会话 Cookie 和 CSRF，按当前
+会话逐次校验同一工程范围的 `project.publish`。此入口仅用于已启用工程，
+待启用导入工程仍走独立的激活流程，拒绝 `activationRequired` 或 `approved`
+等客户端授权声明。请求只携带草稿/节点工件 ID、行版本与预期旧生效版本，
+服务端在工作线程读取已保存工件，并在事务中复核草稿、工件和工程基线。
+成功返回 `201` 与 `pending_authorization` 状态，不向节点发送消息；重试前
+可按任务 ID 查询，重复 ID 或来源变化返回冲突。请求与响应分别见
+`http/v1/publication-task-create.schema.json`、
+`http/v1/publication-task-response.schema.json`。
+`POST /api/v1/publication-tasks/dispatch` 明确启动已保存的待授权任务，请求只包含
+工程、任务和节点 ID；由当前发起人以 `project.publish` 授权提交。入口核验
+Origin/CSRF 后才查询任务，跨工程返回 404，状态或节点变化返回 409，节点离线与
+同节点忙碌也拒绝受理。成功 `202 accepted=true` 只表示派发流程已受理；真实状态
+必须用 GET 查询。派发受理队列最多 16 项、活跃协调器最多 16 个且每节点最多 1 个；超限拒绝并计数，提供待受理、活跃、拒绝、完成及阻断指标。停止时先撤销
+会话，重启按持久状态恢复；运行模型校验器未链接 Framework/app 时返回 503 `PUBLICATION_DISPATCH_UNAVAILABLE`，不改变任务状态。
+请求与响应契约分别见 `http/v1/publication-dispatch-request.schema.json`、
+`http/v1/publication-dispatch-response.schema.json`。
+待授权发布任务已有内部持久记录与准备门：一次性读取当前草稿/工件，用当前会话结果核验发起人、动作/工程范围、激活权限以及已准入节点会话和能力。准备门已运行于单独的有界数据库工作线程，组合根在身份服务启用时启动它；它已装配到受授权派发任务。线程启动时在单实例边界恢复中断任务：准备阶段转失败，激活开始后转实际未知；事务恢复失败则拒绝启动。内部发送适配可使用重新读取的 `preparing`/`activating` 状态及两秒内的授权结果向同一 TLS 会话发送 Prepare/Activate；内部回执记录器会异步将回执状态提交给有界工作线程，单节点 Applied 可接续原子确认。内部协调器已对现存待授权任务逐次复核会话和来源后发送两阶段配置，且已接入组合根的有界生产派发入口。单节点已应用后的仓储提交须再次核对任务、工程、草稿、工件版本及唯一启用节点，在同一事务内完成修订、`activeRevision` 和任务状态；多节点草稿不能由单个节点回执提交。两仓现将 Welcome 的逐工程版本视为当前认可的已生效基线，准备请求的 `expectedActualRevision` 须等于此基线和节点实际版本，目标 `configRevision` 可不同；首次发布使用空基线和非空目标。`applied` 回执不自动放行新版本点值，SCADA 持久确认后须重新握手。每次真正发送前还必须重新复核，因此不能视为真实纳管链路已交付。
 
 `forward/v1/prepare-config.schema.json`、`activate-config.schema.json`、
 `config-result.schema.json` 是配置准备、激活与节点实际版本回执的 v1 **草案**。
@@ -135,12 +165,20 @@ SCADA 主进程已有默认关闭的 TLS 监听和部署指纹登记准入，For
 64 位整数和时间秒数使用十进制字符串。解码只验证结构和数值范围；
 `PointBatchSequenceGate` 已在内存中实现可信快照种子后的跨批次连续性、
 重复过滤、旧来源代次拦截与有界来源表；缺口进入必须重同步状态。`PointBatchApplier` 在已认证会话允许的流内使用闸门候选状态，逐条核对已发布点位归属，再将整批写入单流实时分区；只有分区写入成功才推进闸门。质量或时间单独变化也写入；同一绑定升代次后未更新点标陈旧。重复批不写入，缺口及归属冲突标记待重同步。此内存应用不构成持久确认。
+Forward 的独立进程已将 Framework/app 的 IEC 104 Client 输入点订阅接到认证 TLS 上行：
+节点实际修订与 Welcome 一致、来源点全集齐备后发送完整快照，再按连续流序号发送增量，
+并核对 SCADA `received` 水位。快照确认前不发增量；每批增量待确认后再发送下一批，
+默认 10 秒未确认则关闭会话并在重连时建立新快照。跨仓进程测试用本地模拟 IEC 104 设备验证了内存接收；
+这不构成持久确认、断线续传或真实现场设备验收。
+
 `forward/v1/point-snapshot-cursor.schema.json` 定义已完整应用的点值快照之后
 的流身份、下一序号与所有活动来源的逐绑定代次；`PointSnapshotCursorCodec` 严格解码、拒绝
 重复来源和超限载荷。该消息**不包含快照点值**，解码成功不代表快照可信。
 `begin-point-snapshot`、`point-snapshot-chunk` 与 `end-point-snapshot` 定义有界内容传输：单点值流最多 4096 点、256 块，每块 1～256 点且原始消息不超过 1 MiB。
 `PointSnapshotVerifier` 从已认证会话的 `ForwardWelcome` 和可信配置的预期点 ID 集合开始，逐块验证身份、顺序、点 ID 唯一性、来源代次及点数；结束消息以每块原始 UTF-8 JSON 字节的 8 字节大端长度前缀串接后计算 SHA-256，并核对独立游标的边界和来源代次。空快照允许 0 点 0 块。SHA-256 只证明本次传输字节一致，不替代已认证传输。
-`PointSnapshotStaging` 在单个已认证会话内保存最多 4096 个点的隔离内存映像，逐块按已发布配置核对点与绑定/通道归属；摘要、游标、配置或会话变化失败即清空，完整校验前不能取出映像。取出时再次核对当前会话。映像仍不是实时状态；`PointSnapshotInstaller` 再核对当前会话与已发布归属，先准备序号闸门，再把完整映像一次替换进 `realtime` 单流内存分区，成功后才启用闸门。分区保存类型、质量和独立时标，可标记陈旧；旧读视图不会看到半份新点。调用方仍须串行化该流的安装与增量处理；真实会话收发、订阅和持久恢复尚未接入。
+`PointSnapshotStaging` 在单个已认证会话内保存最多 4096 个点的隔离内存映像，逐块按已发布配置核对点与绑定/通道归属；摘要、游标、配置或会话变化失败即清空，完整校验前不能取出映像。取出时再次核对当前会话。映像仍不是实时状态；`PointSnapshotInstaller` 再核对当前会话与已发布归属，先准备序号闸门，再把完整映像一次替换进 `realtime` 单流内存分区，成功后才启用闸门。分区保存类型、质量和独立时标；旧读视图不会看到半份新点。
+
+`ForwardTlsSession` 现按认证 Welcome 接收点值快照与增量，`PointStreamReceiver` 在同一会话线程串行安装和应用单工程单流。SCADA 从当前已生效的 MySQL 修订及节点 IEC 104 通道读取预期点位归属，启动时加载，单节点发布完成后异步刷新并撤销旧会话；刷新失败时该修订不接收点值。数据消息不能自行新增点位或提升配置版本。重复批不写，缺口/非法归属关闭该会话。进程内分区跨会话保留最后读视图；断线、换流或发布时标为陈旧，新会话必须用完整可信快照重新建立当前值，旧会话/其他工程不能覆盖它。每流最多 4096 点，每节点已发布点位总数最多 65536；超限拒绝加载。完整快照、已应用增量及重复批会回送连续水位的 `received` DataAck，`checkpointId=null`，不能据此清理 Forward 的可恢复缓冲；发送失败即关闭会话。`locallyPersisted` / `targetCommitted` 尚不发送。完整视图现经容量 64 流的单工作线程异步合并写入 MySQL 检查点；提交结果未知时重新读取摘要查证。数据库失败保留最新待写视图并重试，队列满则撤销节点会话。启动时仅按已生效修订和可信点位绑定恢复同版本检查点，并强制标为陈旧；内容损坏或绑定不符拒绝启动，旧修订忽略。正常停机先停止接收，再按默认 10 秒预算排空待写视图；已开始的数据库调用仍等待返回。预算耗尽或数据库写入失败时统计并记录未保存视图数。异常退出仍可能丢失未提交视图，因此 received 不构成持久确认；历史/事件消费与补发续传仍未接入。单节点每工程暂只承载一条点值流，实测 TLS 回归使用模拟消息。
 持久游标和确认仍须由后续纳管会话完成。`forward/v1/resume-from.schema.json`、
 `recovery-boundary.schema.json` 和 `data-gap.schema.json` 规定同一已认证会话内
 的点值续传请求、固定补发区间 `[replayFrom, replayThroughExclusive)` 及

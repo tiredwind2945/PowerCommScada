@@ -73,9 +73,39 @@ bool validPoint(const PointState &point)
     if (!stableId(point.pointId) || !stableId(point.bindingId)
         || !stableId(point.channelId) || !validValue(point.value)
         || point.receivedTime.nanos > 999999999
+        || (point.quality.validity != Validity::Good
+            && point.quality.validity != Validity::Suspect
+            && point.quality.validity != Validity::Bad)
+        || (point.quality.freshness != Freshness::Fresh
+            && point.quality.freshness != Freshness::Stale
+            && point.quality.freshness != Freshness::Unknown)
         || !validSourceTime(point.sourceTime))
         return false;
     return !point.quality.raw || stableId(point.quality.raw->protocol);
+}
+
+bool validSnapshot(const PointPartitionSnapshot &candidate)
+{
+    if (!validIdentity(candidate.identity) || !stableId(candidate.snapshotId)
+        || candidate.sessionEpoch == 0
+        || candidate.points.size() > PointPartitionStore::MaximumPoints
+        || candidate.sourceGenerations.size()
+               > PointPartitionStore::MaximumSourceBindings
+        || (candidate.availability != PartitionAvailability::Current
+            && candidate.availability != PartitionAvailability::Stale))
+        return false;
+    for (auto it = candidate.sourceGenerations.cbegin();
+         it != candidate.sourceGenerations.cend(); ++it)
+        if (!stableId(it.key())) return false;
+    for (auto it = candidate.points.cbegin(); it != candidate.points.cend(); ++it) {
+        const PointState &point = it.value();
+        if (it.key() != point.pointId || !validPoint(point)
+            || !candidate.sourceGenerations.contains(point.bindingId)
+            || candidate.sourceGenerations.value(point.bindingId)
+                   != point.sourceGeneration)
+            return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -83,33 +113,48 @@ bool validPoint(const PointState &point)
 bool PointPartitionStore::installSnapshot(PointPartitionSnapshot candidate,
                                           QString *error)
 {
-    if (!validIdentity(candidate.identity) || !stableId(candidate.snapshotId)
-        || candidate.sessionEpoch == 0 || candidate.sequenceExhausted
-        || candidate.points.size() > MaximumPoints
-        || candidate.sourceGenerations.size() > MaximumSourceBindings
+    if (!validSnapshot(candidate) || candidate.sequenceExhausted
         || candidate.availability != PartitionAvailability::Current)
         return fail(u"实时分区快照身份或容量无效", error);
-    for (auto it = candidate.sourceGenerations.cbegin();
-         it != candidate.sourceGenerations.cend(); ++it)
-        if (!stableId(it.key()))
-            return fail(u"实时分区来源绑定 ID 无效", error);
-    for (auto it = candidate.points.cbegin(); it != candidate.points.cend(); ++it) {
-        const PointState &point = it.value();
-        if (it.key() != point.pointId || !validPoint(point)
-            || !candidate.sourceGenerations.contains(point.bindingId)
-            || candidate.sourceGenerations.value(point.bindingId)
-                   != point.sourceGeneration)
-            return fail(u"实时分区点位或来源代次无效", error);
-    }
     auto replacement = std::make_shared<const PointPartitionSnapshot>(
         std::move(candidate));
     QWriteLocker lock(&m_lock);
-    if (m_snapshot && !sameStream(m_snapshot->identity, replacement->identity))
-        return fail(u"不能将其他点值流覆盖本分区", error);
-    if (m_snapshot && m_snapshot->sequenceExhausted)
-        return fail(u"序号耗尽后必须更换点值流", error);
-    if (m_snapshot && replacement->nextSequence < m_snapshot->nextSequence)
-        return fail(u"快照增量边界不能回退", error);
+    if (m_snapshot) {
+        const bool same = sameStream(m_snapshot->identity, replacement->identity);
+        if (m_snapshot->identity.projectId != replacement->identity.projectId
+            || m_snapshot->identity.nodeId != replacement->identity.nodeId)
+            return fail(u"不能将其他工程或节点的点值流覆盖本分区", error);
+        if (replacement->sessionEpoch < m_snapshot->sessionEpoch)
+            return fail(u"旧会话不能覆盖实时分区", error);
+        if (!same) {
+            if (m_snapshot->availability != PartitionAvailability::Stale
+                || replacement->sessionEpoch <= m_snapshot->sessionEpoch
+                || m_snapshot->identity.streamId == replacement->identity.streamId)
+                return fail(u"新点值流只能在旧流失效后由新会话安装", error);
+        } else if ((replacement->sessionEpoch > m_snapshot->sessionEpoch
+                    && m_snapshot->availability != PartitionAvailability::Stale)
+                   || m_snapshot->sequenceExhausted
+                   || replacement->nextSequence < m_snapshot->nextSequence) {
+            return fail(u"同一点值流旧会话未失效、序号已耗尽或快照边界回退", error);
+        }
+    }
+    m_snapshot = std::move(replacement);
+    if (error) error->clear();
+    return true;
+}
+
+bool PointPartitionStore::restoreStale(PointPartitionSnapshot candidate,
+                                       QString *error)
+{
+    if (!validSnapshot(candidate))
+        return fail(u"恢复快照身份、点值或容量无效", error);
+    candidate.availability = PartitionAvailability::Stale;
+    candidate.sessionEpoch = 0;
+    auto replacement = std::make_shared<const PointPartitionSnapshot>(
+        std::move(candidate));
+    QWriteLocker lock(&m_lock);
+    if (m_snapshot)
+        return fail(u"恢复快照只能装入空分区", error);
     m_snapshot = std::move(replacement);
     if (error) error->clear();
     return true;

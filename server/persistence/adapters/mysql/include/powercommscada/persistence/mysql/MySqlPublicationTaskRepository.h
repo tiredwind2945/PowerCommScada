@@ -16,10 +16,16 @@ public:
 
     static DbResult<std::unique_ptr<MySqlPublicationTaskRepository>> connect(
         const MySqlProbeConfig &config, QStringView password);
+    DbResult<project::PublicationRecoverySummary> reconcileInterrupted() override;
+    DbResult<QHash<QString, QString>> activeRevisions(
+        const QSet<QString> &projectIds) override;
     DbResult<project::PublicationTask> createPending(
         QStringView publicationId, const project::NodeRuntimeArtifact &artifact,
         QStringView initiatedBy, QStringView expectedActualRevision,
         bool activationRequired) override;
+    DbResult<project::PublicationTask> createPendingFromStored(
+        const project::PublicationTaskCreationRequest &request,
+        QStringView initiatedBy) override;
     DbResult<std::optional<project::PublicationTask>> find(
         QStringView publicationId) override;
     DbResult<project::CurrentPublicationSource> loadCurrentSource(

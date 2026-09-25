@@ -70,6 +70,10 @@ public:
 
     bool installSnapshot(PointPartitionSnapshot candidate,
                          QString *error = nullptr);
+    // 仅在空分区装入外部已校验的恢复映像。旧会话代次在新进程无效，
+    // 恢复值一律陈旧；必须由新认证会话安装完整快照后才能成为当前值。
+    bool restoreStale(PointPartitionSnapshot candidate,
+                      QString *error = nullptr);
     bool applyUpdates(PointPartitionBatch batch, QString *error = nullptr);
     std::shared_ptr<const PointPartitionSnapshot> readSnapshot() const;
     void markStale();

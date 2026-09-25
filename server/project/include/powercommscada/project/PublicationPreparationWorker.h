@@ -14,6 +14,7 @@ struct PublicationPreparationPolicy
     qsizetype maximumInFlightRequests = 32;
     unsigned long initializationTimeoutMilliseconds = 30000;
     unsigned long shutdownTimeoutMilliseconds = 30000;
+    QSet<QString> startupProjectIds;
 };
 
 struct PublicationPreparationWorkerMetrics
@@ -59,6 +60,19 @@ struct PublicationTaskTransitionSubmission
     }
 };
 
+struct PublicationTaskLookupSubmission
+{
+    PublicationPreparationSubmitStatus status =
+        PublicationPreparationSubmitStatus::NotRunning;
+    QFuture<persistence::DbResult<std::optional<PublicationTask>>> result;
+
+    bool accepted() const
+    {
+        return status == PublicationPreparationSubmitStatus::Accepted
+            && result.isValid();
+    }
+};
+
 using PublicationTaskRepositoryFactory =
     std::function<std::unique_ptr<IPublicationTaskRepository>(QString *error)>;
 
@@ -85,12 +99,18 @@ public:
     PublicationTaskTransitionSubmission submitTransition(
         QString publicationId, PublicationTaskStatus expectedStatus,
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion);
+    PublicationTaskTransitionSubmission submitCreatePending(
+        PublicationTaskCreationRequest request,
+        identity::CurrentSessionResult session);
     PublicationTaskTransitionSubmission submitCommitAppliedSingleNode(
         QString publicationId, quint64 expectedTaskRowVersion,
         quint64 expectedProjectRowVersion, QString actualRevisionId);
+    PublicationTaskLookupSubmission submitFind(QString publicationId);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
     PublicationPreparationWorkerMetrics metrics() const;
+    PublicationRecoverySummary recoverySummary() const;
+    QHash<QString, QString> startupActiveRevisions() const;
 
 private:
     class Impl;

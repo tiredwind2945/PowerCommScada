@@ -29,8 +29,10 @@ PointBatchApplyOutcome PointBatchApplier::apply(
     QByteArrayView payload, const ForwardSessionGuard &session,
     const QHash<QString, TrustedSnapshotBinding> &trustedBindings,
     realtime::PointPartitionStore *partition,
-    PointBatchSequenceGate *sequenceGate, QString *error)
+    PointBatchSequenceGate *sequenceGate, QString *error,
+    realtime::PointPartitionBatch *applied)
 {
+    if (applied) *applied = {};
     if (!partition || !sequenceGate)
         return reject(u"实时分区或序号闸门缺失", error);
     PointUpdateBatch decoded;
@@ -98,11 +100,14 @@ PointBatchApplyOutcome PointBatchApplier::apply(
         update.point.receivedTime = input.receivedTime;
         batch.updates.push_back(std::move(update));
     }
-    if (!partition->applyUpdates(std::move(batch), error)) {
+    const bool stored = applied ? partition->applyUpdates(batch, error)
+                                : partition->applyUpdates(std::move(batch), error);
+    if (!stored) {
         partition->markStale();
         return PointBatchApplyOutcome::ResyncRequired;
     }
     *sequenceGate = std::move(candidateGate);
+    if (applied) *applied = std::move(batch);
     if (error) error->clear();
     return PointBatchApplyOutcome::Applied;
 }

@@ -7,6 +7,7 @@
 #include <functional>
 
 namespace powercommscada::transport {
+class IWebSocketPeer;
 
 /// HTTP 传输适配的抽象边界。
 ///
@@ -27,6 +28,9 @@ public:
     /// 异步处理器必须返回最终会完成的 future；不得在入口线程等待数据库或密码任务。
     using AsyncHandler =
         std::function<QFuture<HttpResponse>(const HttpRequest &)>;
+    using WebSocketGuard = std::function<bool(const HttpRequest &)>;
+    using WebSocketHandler =
+        std::function<void(const HttpRequest &, IWebSocketPeer *)>;
 
     virtual ~IHttpTransport() = default;
 
@@ -43,6 +47,9 @@ public:
     virtual void addRoute(const QString &method, const QString &path, Handler handler) = 0;
     virtual void addAsyncRoute(const QString &method, const QString &path,
                                AsyncHandler handler) = 0;
+    /// 升级守卫同步检查 Origin/容量；业务会话及订阅授权在连接接受后异步校验。
+    virtual void addWebSocketRoute(const QString &path, WebSocketGuard guard,
+                                   WebSocketHandler handler) = 0;
 };
 
 }  // namespace powercommscada::transport

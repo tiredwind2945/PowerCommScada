@@ -1,0 +1,32 @@
+#pragma once
+
+#include "powercommscada/realtime/PointPartitionStore.h"
+#include "powercommscada/transport/HttpTypes.h"
+
+#include <QFuture>
+#include <QObject>
+
+#include <functional>
+
+namespace powercommscada::identity { class BoundedAuthenticationWorker; }
+
+namespace powercommscada::app {
+
+/// 按当前会话逐次授权读取单点。快照读取回调始终在本对象所属线程调用。
+class RealtimePointHttpApi final : public QObject
+{
+    Q_OBJECT
+public:
+    using SnapshotReader = std::function<std::shared_ptr<const realtime::PointPartitionSnapshot>(
+        QStringView nodeId, QStringView projectId)>;
+
+    RealtimePointHttpApi(identity::BoundedAuthenticationWorker &worker,
+                         SnapshotReader reader, QObject *parent = nullptr);
+    QFuture<transport::HttpResponse> latestPoint(const transport::HttpRequest &request);
+
+private:
+    identity::BoundedAuthenticationWorker &m_worker;
+    SnapshotReader m_reader;
+};
+
+}  // namespace powercommscada::app

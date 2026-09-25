@@ -23,6 +23,7 @@ public:
 class FrameworkAppRuntimeModelValidator final : public IRuntimeModelValidator
 {
 public:
+    bool available() const;
     RuntimeModelValidation validate(QByteArrayView modelJson) const override;
 };
 

@@ -109,6 +109,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral(":/powercommscada/migrations/mysql/0013_publication_task_lifecycle_02_add_check.sql"));
     if (!publicationStatusAdd)
         return DbResult<QVector<MigrationDefinition>>::failure(publicationStatusAdd.error());
+    const auto pointCheckpoint = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0014_realtime_point_checkpoints.sql"));
+    if (!pointCheckpoint)
+        return DbResult<QVector<MigrationDefinition>>::failure(pointCheckpoint.error());
+    const auto historySamples = loadStatement(
+        QStringLiteral(":/powercommscada/migrations/mysql/0015_history_samples.sql"));
+    if (!historySamples)
+        return DbResult<QVector<MigrationDefinition>>::failure(historySamples.error());
 
     QVector<MigrationDefinition> migrations;
     migrations.push_back(MigrationDefinition{
@@ -214,6 +222,22 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         MigrationPhase::Expand,
         {publicationStatusDrop.value(), publicationStatusAdd.value()},
         QStringLiteral("若约束已删除但新约束未建，先核验所有任务状态，再补建约束并核对迁移审计；不得清空任务"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        14,
+        QStringLiteral("0014-realtime-point-checkpoints"),
+        MigrationPhase::Expand,
+        {pointCheckpoint.value()},
+        QStringLiteral("保留已建实时检查点表，核对工程外键及迁移审计后重试；不得伪造已持久确认水位"),
+        true,
+    });
+    migrations.push_back(MigrationDefinition{
+        15,
+        QStringLiteral("0015-history-samples"),
+        MigrationPhase::Expand,
+        {historySamples.value()},
+        QStringLiteral("保留已有历史样本，核对主键、点位时间索引和迁移审计后重试；不得清空历史记录"),
         true,
     });
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));

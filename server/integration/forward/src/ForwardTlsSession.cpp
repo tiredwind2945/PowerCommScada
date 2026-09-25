@@ -1,5 +1,9 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QThread>
+
 namespace powercommscada::integration::forward_ {
 
 namespace {
@@ -58,7 +62,8 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
     if (m_stage != Stage::Ready || !matchingContext(request.context)
         || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
-               != request.expectedActualRevision) return false;
+               != request.expectedActualRevision
+        || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
     for (const QString &capability : request.requiredCapabilities)
         if (!m_hello.capabilities.contains(capability)) return false;
     QByteArray payload;
@@ -79,6 +84,36 @@ bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
         || !m_connection->send(payload)) return false;
     m_stage = Stage::Activating;
     return true;
+}
+
+std::shared_ptr<const realtime::PointPartitionSnapshot>
+ForwardTlsSession::pointSnapshot(QStringView projectId) const
+{
+    if (QThread::currentThread() != thread()) return nullptr;
+    const auto receiver = m_pointReceivers.value(projectId.toString());
+    return receiver ? receiver->readSnapshot() : nullptr;
+}
+
+bool ForwardTlsSession::sendReceivedPointAck(QStringView projectId)
+{
+    const auto snapshot = pointSnapshot(projectId);
+    const ForwardWelcome *active = m_guard.welcome();
+    if (!snapshot || !active
+        || snapshot->availability != realtime::PartitionAvailability::Current
+        || snapshot->sessionEpoch != active->sessionEpoch)
+        return false;
+    DataAck ack;
+    ack.identity = {snapshot->identity.projectId, snapshot->identity.nodeId,
+                    snapshot->identity.instanceId,
+                    snapshot->identity.configRevision,
+                    snapshot->identity.streamId};
+    ack.streamKind = AckStreamKind::Point;
+    ack.sessionEpoch = active->sessionEpoch;
+    ack.nextSequence = snapshot->nextSequence;
+    ack.level = DataAckLevel::Received;
+    QByteArray encoded;
+    return DataAckCodec::encode(ack, &encoded)
+        && m_connection->send(encoded);
 }
 
 void ForwardTlsSession::receive(const QByteArray &payload)
@@ -105,10 +140,68 @@ void ForwardTlsSession::receive(const QByteArray &payload)
             return;
         }
         m_hello = std::move(hello);
+        for (auto it = peer->publishedPointBindings.cbegin();
+             it != peer->publishedPointBindings.cend(); ++it) {
+            if (m_guard.welcome()->expectedConfigRevisions.value(it.key()).isEmpty()
+                || it.value().size() > realtime::PointPartitionStore::MaximumPoints
+                || !peer->pointPartitions.value(it.key())) {
+                close();
+                return;
+            }
+            m_pointReceivers.insert(it.key(),
+                std::make_shared<PointStreamReceiver>(
+                    it.value(), peer->pointPartitions.value(it.key())));
+        }
         m_helloDeadline.stop();
-        m_connection->setReceiveLimit(ForwardConfigCodec::MaximumSmallMessageBytes);
+        m_connection->setReceiveLimit(PointUpdateBatchCodec::MaximumPayloadBytes);
         m_stage = Stage::Ready;
         emit admitted();
+        return;
+    }
+    if (payload.size() > PointUpdateBatchCodec::MaximumPayloadBytes) {
+        close();
+        return;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(payload);
+    const QJsonObject object = document.object();
+    const QString type = object.value(QStringLiteral("messageType")).toString();
+    if (type == QStringLiteral("BeginPointSnapshot")
+        || type == QStringLiteral("PointSnapshotChunk")
+        || type == QStringLiteral("PointSnapshotCursor")
+        || type == QStringLiteral("EndPointSnapshot")
+        || type == QStringLiteral("PointUpdateBatch")) {
+        if (m_stage == Stage::ActualUnknown || m_stage == Stage::Closed) {
+            close();
+            return;
+        }
+        const QString projectId = object.value(QStringLiteral("projectId")).toString();
+        const auto receiver = m_pointReceivers.value(projectId);
+        if (!receiver) {
+            close();
+            return;
+        }
+        realtime::PointPartitionBatch applied;
+        const auto outcome = receiver->receive(payload, m_guard, nullptr, &applied);
+        if (outcome == PointStreamReceiver::Outcome::Rejected
+            || outcome == PointStreamReceiver::Outcome::ResyncRequired
+            || (type == QStringLiteral("PointUpdateBatch")
+                && outcome == PointStreamReceiver::Outcome::AwaitingSnapshot)) {
+            close();
+            return;
+        }
+        if (outcome == PointStreamReceiver::Outcome::BatchApplied)
+            emit pointBatchApplied(applied);
+        if (m_stage == Stage::Closed) return;
+        if ((outcome == PointStreamReceiver::Outcome::SnapshotInstalled
+             || outcome == PointStreamReceiver::Outcome::BatchApplied
+             || outcome == PointStreamReceiver::Outcome::Duplicate)
+            && !sendReceivedPointAck(projectId)) {
+            close();
+            return;
+        }
+        if (outcome == PointStreamReceiver::Outcome::SnapshotInstalled
+            || outcome == PointStreamReceiver::Outcome::BatchApplied)
+            emit pointStateChanged(projectId);
         return;
     }
     if (m_stage != Stage::Preparing && m_stage != Stage::Activating) {
@@ -146,6 +239,8 @@ void ForwardTlsSession::close()
     m_stage = Stage::Closed;
     m_helloDeadline.stop();
     m_guard.clear();
+    for (const auto &receiver : m_pointReceivers)
+        receiver->disconnect();
     if (m_connection) m_connection->close();
     emit closed();
     deleteLater();

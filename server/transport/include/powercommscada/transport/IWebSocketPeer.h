@@ -1,0 +1,25 @@
+#pragma once
+
+#include <QByteArray>
+#include <QObject>
+
+namespace powercommscada::transport {
+
+/// 传输无关的 WebSocket 发送端；业务层只发送有版本的 UTF-8 JSON。
+class IWebSocketPeer : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    ~IWebSocketPeer() override = default;
+
+    virtual bool sendText(const QByteArray &utf8) = 0;
+    virtual qint64 queuedBytes() const = 0;
+    virtual void close() = 0;
+
+signals:
+    void disconnected();
+    void textReceived(const QString &message);
+};
+
+}  // namespace powercommscada::transport

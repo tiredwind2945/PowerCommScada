@@ -9,6 +9,7 @@
 #include <QTimeZone>
 #include <QUuid>
 
+#include <algorithm>
 #include <limits>
 
 namespace powercommscada::persistence::mysql {
@@ -109,6 +110,212 @@ MySqlPublicationTaskRepository::connect(const MySqlProbeConfig &config,
         new MySqlPublicationTaskRepository(std::move(impl))));
 }
 
+DbResult<project::PublicationRecoverySummary>
+MySqlPublicationTaskRepository::reconcileInterrupted()
+{
+    using Result = DbResult<project::PublicationRecoverySummary>;
+    const auto thread = m_impl->owner.verifyAccess(
+        QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(
+            QStringLiteral("无法开始中断发布任务恢复事务"),
+            m_impl->database.lastError(),
+            QStringLiteral("PUBLICATION_RECOVERY_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(failure));
+    };
+    QSqlQuery beforeActivation(m_impl->database);
+    if (!beforeActivation.exec(QStringLiteral(
+            "UPDATE project_publication_tasks SET task_status='failed', "
+            "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+            "WHERE task_status IN ('preparing', 'prepared')")))
+        return fail(sqlError(QStringLiteral("无法恢复准备阶段发布任务"),
+            beforeActivation.lastError(),
+            QStringLiteral("PUBLICATION_RECOVERY_PREPARE_FAILED")));
+    const qint64 failedCount = beforeActivation.numRowsAffected();
+    if (failedCount < 0)
+        return fail(error(DbErrorCode::Internal,
+            QStringLiteral("无法确认准备阶段恢复数量"),
+            QStringLiteral("PUBLICATION_RECOVERY_PREPARE_COUNT_UNKNOWN")));
+    beforeActivation.finish();
+
+    QSqlQuery afterActivation(m_impl->database);
+    if (!afterActivation.exec(QStringLiteral(
+            "UPDATE project_publication_tasks SET task_status='actual_unknown', "
+            "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
+            "WHERE task_status IN ('activating', 'node_applied_pending_commit')")))
+        return fail(sqlError(QStringLiteral("无法恢复激活阶段发布任务"),
+            afterActivation.lastError(),
+            QStringLiteral("PUBLICATION_RECOVERY_ACTIVATE_FAILED")));
+    const qint64 unknownCount = afterActivation.numRowsAffected();
+    if (unknownCount < 0)
+        return fail(error(DbErrorCode::Internal,
+            QStringLiteral("无法确认激活阶段恢复数量"),
+            QStringLiteral("PUBLICATION_RECOVERY_ACTIVATE_COUNT_UNKNOWN")));
+    afterActivation.finish();
+    if (!m_impl->database.commit()) {
+        const QSqlError source = m_impl->database.lastError();
+        if (source.type() != QSqlError::ConnectionError)
+            m_impl->database.rollback();
+        return Result::failure(error(
+            source.type() == QSqlError::ConnectionError
+                ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            QStringLiteral("中断发布任务恢复提交结果未知"),
+            QStringLiteral("PUBLICATION_RECOVERY_COMMIT_UNKNOWN")));
+    }
+    return Result::success({static_cast<quint64>(failedCount),
+                            static_cast<quint64>(unknownCount)});
+}
+
+DbResult<QHash<QString, QString>>
+MySqlPublicationTaskRepository::activeRevisions(
+    const QSet<QString> &projectIds)
+{
+    using Result = DbResult<QHash<QString, QString>>;
+    const auto thread = m_impl->owner.verifyAccess(
+        QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (projectIds.size() > 16 * 1024)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("登记工程数量超限"),
+            QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_LIMIT")));
+    for (const QString &id : projectIds)
+        if (!validId(id))
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("登记工程 ID 无效"),
+                QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_INPUT_INVALID")));
+    if (projectIds.isEmpty()) return Result::success({});
+    QSqlQuery isolation(m_impl->database);
+    if (!isolation.exec(QStringLiteral(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")))
+        return Result::failure(sqlError(
+            QStringLiteral("无法设置工程版本读取隔离级别"),
+            isolation.lastError(),
+            QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_ISOLATION_FAILED")));
+    isolation.finish();
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(
+            QStringLiteral("无法开始工程版本读取事务"),
+            m_impl->database.lastError(),
+            QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(failure));
+    };
+    QStringList ids = projectIds.values();
+    std::sort(ids.begin(), ids.end());
+    QHash<QString, QString> revisions;
+    constexpr qsizetype batchSize = 256;
+    for (qsizetype offset = 0; offset < ids.size(); offset += batchSize) {
+        const qsizetype count = std::min(batchSize, ids.size() - offset);
+        QStringList placeholders;
+        placeholders.reserve(count);
+        for (qsizetype index = 0; index < count; ++index)
+            placeholders.append(QStringLiteral("?"));
+        QSqlQuery query(m_impl->database);
+        query.prepare(QStringLiteral(
+            "SELECT p.project_id, p.project_status, p.active_revision_id, "
+            "r.project_id, r.revision_status "
+            "FROM projects p LEFT JOIN project_revisions r "
+            "ON r.revision_id=p.active_revision_id "
+            "WHERE p.project_id IN (%1)")
+            .arg(placeholders.join(u',')));
+        for (qsizetype index = 0; index < count; ++index)
+            query.addBindValue(ids.at(offset + index));
+        if (!query.exec())
+            return fail(sqlError(QStringLiteral("无法读取工程生效版本"),
+                query.lastError(),
+                QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_READ_FAILED")));
+        while (query.next()) {
+            const QString projectId = query.value(0).toString();
+            const QString status = query.value(1).toString();
+            const QString revisionId = query.value(2).toString();
+            const QString revisionProjectId = query.value(3).toString();
+            const QString revisionStatus = query.value(4).toString();
+            if (!projectIds.contains(projectId)
+                || (status != QStringLiteral("active")
+                    && status != QStringLiteral("pending_activation")
+                    && status != QStringLiteral("disabled"))
+                || (!revisionId.isEmpty() && !validId(revisionId))
+                || (status == QStringLiteral("active")
+                    && (revisionId.isEmpty()
+                        || revisionProjectId != projectId
+                        || revisionStatus != QStringLiteral("published"))))
+                return fail(error(DbErrorCode::InvalidData,
+                    QStringLiteral("工程生效版本记录无效"),
+                    QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_RECORD_INVALID")));
+            if (status == QStringLiteral("active") && !revisionId.isEmpty())
+                revisions.insert(projectId, revisionId);
+        }
+        query.finish();
+    }
+    if (!m_impl->database.commit())
+        return Result::failure(sqlError(
+            QStringLiteral("无法完成工程版本读取事务"),
+            m_impl->database.lastError(),
+            QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_COMMIT_FAILED")));
+    return Result::success(std::move(revisions));
+}
+
+DbResult<project::PublicationTask>
+MySqlPublicationTaskRepository::createPendingFromStored(
+    const project::PublicationTaskCreationRequest &request,
+    QStringView initiatedBy)
+{
+    using Result = DbResult<project::PublicationTask>;
+    const auto thread = m_impl->owner.verifyAccess(
+        QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(request.publicationId) || !validId(request.projectId)
+        || !validId(request.revisionId) || !validId(request.nodeId)
+        || !validId(initiatedBy)
+        || (!request.expectedActualRevision.isEmpty()
+            && !validId(request.expectedActualRevision))
+        || request.sourceRowVersion == 0 || request.artifactRowVersion == 0)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("发布任务创建参数无效"),
+            QStringLiteral("PUBLICATION_TASK_CREATE_INPUT_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT r.project_id, a.revision_id, a.node_id, a.source_row_version, "
+        "a.model_json, a.model_sha256, a.row_version, a.created_at, a.updated_at "
+        "FROM project_node_runtime_artifacts a "
+        "JOIN project_revisions r ON r.revision_id=a.revision_id "
+        "WHERE a.revision_id=? AND a.node_id=? AND r.project_id=?"));
+    query.addBindValue(request.revisionId);
+    query.addBindValue(request.nodeId);
+    query.addBindValue(request.projectId);
+    if (!query.exec())
+        return Result::failure(sqlError(QStringLiteral("无法读取发布节点工件"),
+            query.lastError(), QStringLiteral("PUBLICATION_TASK_ARTIFACT_READ_FAILED")));
+    if (!query.next())
+        return Result::failure(error(DbErrorCode::NotFound,
+            QStringLiteral("发布节点工件不存在"),
+            QStringLiteral("PUBLICATION_TASK_ARTIFACT_NOT_FOUND")));
+    project::NodeRuntimeArtifact artifact;
+    artifact.projectId = query.value(0).toString();
+    artifact.revisionId = query.value(1).toString();
+    artifact.nodeId = query.value(2).toString();
+    artifact.sourceRowVersion = query.value(3).toULongLong();
+    artifact.modelJson = query.value(4).toByteArray();
+    artifact.modelSha256 = query.value(5).toString().toLatin1();
+    artifact.rowVersion = query.value(6).toULongLong();
+    artifact.createdAtUtc = utcDateTime(query.value(7));
+    artifact.updatedAtUtc = utcDateTime(query.value(8));
+    query.finish();
+    if (artifact.projectId != request.projectId
+        || artifact.sourceRowVersion != request.sourceRowVersion
+        || artifact.rowVersion != request.artifactRowVersion)
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("发布节点工件或草稿版本已变化"),
+            QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
+    return createPending(request.publicationId, artifact, initiatedBy,
+                         request.expectedActualRevision,
+                         request.activationRequired);
+}
+
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending(
     QStringView publicationId, const project::NodeRuntimeArtifact &artifact,
     QStringView initiatedBy, QStringView expectedActualRevision,
@@ -130,6 +337,37 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
         m_impl->database.rollback();
         return Result::failure(std::move(failure));
     };
+    QSqlQuery projectRow(m_impl->database);
+    projectRow.prepare(QStringLiteral(
+        "SELECT p.project_status, COALESCE(p.active_revision_id, ''), "
+        "active.project_id, active.revision_status "
+        "FROM projects p LEFT JOIN project_revisions active "
+        "ON active.revision_id=p.active_revision_id "
+        "WHERE p.project_id=? FOR UPDATE"));
+    projectRow.addBindValue(artifact.projectId);
+    if (!projectRow.exec())
+        return fail(sqlError(QStringLiteral("无法锁定发布工程"),
+            projectRow.lastError(),
+            QStringLiteral("PUBLICATION_TASK_PROJECT_READ_FAILED")));
+    if (!projectRow.next())
+        return fail(error(DbErrorCode::NotFound,
+            QStringLiteral("发布工程不存在"),
+            QStringLiteral("PUBLICATION_TASK_PROJECT_NOT_FOUND")));
+    const QString projectStatus = projectRow.value(0).toString();
+    const QString activeRevision = projectRow.value(1).toString();
+    const bool projectValid = projectStatus == QStringLiteral("active")
+        ? !activeRevision.isEmpty()
+            && projectRow.value(2).toString() == artifact.projectId
+            && projectRow.value(3).toString() == QStringLiteral("published")
+        : projectStatus == QStringLiteral("pending_activation")
+            && activeRevision.isEmpty();
+    projectRow.finish();
+    if (!projectValid || activeRevision != expectedActualRevision
+        || (projectStatus == QStringLiteral("pending_activation")
+            && !activationRequired))
+        return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("发布工程状态或生效版本已变化"),
+            QStringLiteral("PUBLICATION_TASK_PROJECT_CONFLICT")));
     QSqlQuery revision(m_impl->database);
     revision.prepare(QStringLiteral(
         "SELECT project_id, revision_status, row_version FROM project_revisions "
@@ -275,12 +513,16 @@ MySqlPublicationTaskRepository::loadCurrentSource(
         "t.task_status, t.row_version, t.created_at, t.updated_at, "
         "p.project_status, p.row_version, r.project_id, r.revision_status, "
         "r.row_version, a.source_row_version, a.model_json, a.model_sha256, "
-        "a.row_version, a.created_at, a.updated_at "
+        "a.row_version, a.created_at, a.updated_at, "
+        "COALESCE(p.active_revision_id, ''), active.project_id, "
+        "active.revision_status "
         "FROM project_publication_tasks t "
         "JOIN projects p ON p.project_id=t.project_id "
         "JOIN project_revisions r ON r.revision_id=t.revision_id "
         "JOIN project_node_runtime_artifacts a "
         "ON a.revision_id=t.revision_id AND a.node_id=t.node_id "
+        "LEFT JOIN project_revisions active "
+        "ON active.revision_id=p.active_revision_id "
         "WHERE t.publication_id=?"));
     query.addBindValue(publicationId.toString());
     if (!query.exec())
@@ -333,6 +575,14 @@ MySqlPublicationTaskRepository::loadCurrentSource(
             && query.value(14).toString() != QStringLiteral("pending_activation"))
         || (!task.activationRequired
             && query.value(14).toString() != QStringLiteral("active"))
+        || query.value(25).toString() != task.expectedActualRevision
+        || (query.value(14).toString() == QStringLiteral("active")
+            && (query.value(25).toString().isEmpty()
+                || query.value(26).toString() != task.projectId
+                || query.value(27).toString() != QStringLiteral("published")))
+        || (query.value(14).toString() == QStringLiteral("pending_activation")
+            && (!query.value(25).toString().isEmpty()
+                || !task.activationRequired))
         || query.value(16).toString() != task.projectId
         || query.value(17).toString() != QStringLiteral("draft")
         || task.sourceRowVersion != source.revisionRowVersion

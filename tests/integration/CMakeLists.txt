@@ -6,6 +6,9 @@ add_executable(powercommscada_integration_application
 target_link_libraries(powercommscada_integration_application
     PRIVATE
         powercommscada_app
+        powercommscada_project
+        powercommscada_integration_forward
+        powercommscada_transport_qttlsframe
         powercommscada_transport_qthttp
         Qt6::Network
         Qt6::Test
@@ -25,6 +28,28 @@ set_tests_properties(powercommscada_integration_application PROPERTIES
     TIMEOUT 60
     LABELS "integration;http"
 )
+
+# Opt-in cross-repository process test. The Forward executable is built in its
+# own repository; SCADA never copies or recompiles its implementation.
+set(POWERCOMMFORWARDER_TEST_EXECUTABLE "" CACHE FILEPATH
+    "Built powercomm-forwarderd executable for the managed publication process test")
+if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
+   AND EXISTS "${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
+    add_executable(powercommscada_integration_forward_process_publication
+        test_forward_process_publication.cpp)
+    target_link_libraries(powercommscada_integration_forward_process_publication PRIVATE
+        powercommscada_app powercommscada_project
+        powercommscada_integration_forward powercommscada_transport_qttlsframe
+        PowerComm::App Qt6::Test)
+    target_compile_definitions(powercommscada_integration_forward_process_publication PRIVATE
+        FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
+    add_test(NAME powercommscada_integration_forward_process_publication
+        COMMAND powercommscada_integration_forward_process_publication)
+    set_tests_properties(powercommscada_integration_forward_process_publication PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}"
+        TIMEOUT 30
+        LABELS "integration;forward;process")
+endif()
 
 add_executable(powercommscada_integration_mysql_probe
     test_mysql_probe.cpp

@@ -1,13 +1,18 @@
 #include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/app/PointCheckpointService.h"
 
 #include <QFile>
 #include <QHostAddress>
+#include <QLoggingCategory>
 #include <QSslCertificate>
 #include <QSslKey>
 #include <QSslSocket>
 #include <QThread>
+#include <QSemaphore>
+#include <QSet>
 
 namespace powercommscada::app {
+Q_LOGGING_CATEGORY(lcForwardIngress, "scada.forward.ingress")
 namespace {
 
 QByteArray credential(const QString &path)
@@ -24,12 +29,73 @@ QByteArray credential(const QString &path)
 
 ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
 {
+    m_bindingPool.setMaxThreadCount(1);
+    m_bindingPool.setExpiryTimeout(-1);
     connect(&m_server, &transport::QtTlsFrameServer::peerConnected,
             this, &ForwardIngress::onPeer);
 }
 
+std::optional<QHash<QString, integration::forward_::TrustedSnapshotBinding>>
+ForwardIngress::loadPublishedBindings(QStringView projectId, QStringView nodeId,
+                                      QStringView revisionId, QString *error)
+{
+    struct Result {
+        QSemaphore done;
+        std::optional<QHash<QString,
+            integration::forward_::TrustedSnapshotBinding>> bindings;
+        QString error;
+    };
+    if (!m_bindingsLoader) {
+        if (error) *error = QStringLiteral("已生效工程缺少可信点位加载器");
+        return std::nullopt;
+    }
+    auto result = std::make_shared<Result>();
+    const auto loader = m_bindingsLoader;
+    const QString project = projectId.toString();
+    const QString node = nodeId.toString();
+    const QString revision = revisionId.toString();
+    m_bindingPool.start([result, loader, project, node, revision] {
+        result->bindings = loader(project, node, revision, &result->error);
+        result->done.release();
+    });
+    if (!result->done.tryAcquire(1, 10000)) {
+        if (error) *error = QStringLiteral("已发布点位读取超时");
+        return std::nullopt;
+    }
+    if (error) *error = result->error;
+    return std::move(result->bindings);
+}
+
+std::optional<realtime::PointCheckpoint> ForwardIngress::loadStoredCheckpoint(
+    QStringView projectId, QStringView nodeId, QString *error)
+{
+    if (!m_checkpointLoader) return std::nullopt;
+    struct Result {
+        QSemaphore done;
+        std::optional<realtime::PointCheckpoint> checkpoint;
+        QString error;
+    };
+    auto result = std::make_shared<Result>();
+    const auto loader = m_checkpointLoader;
+    const QString project = projectId.toString();
+    const QString node = nodeId.toString();
+    m_bindingPool.start([result, loader, project, node] {
+        result->checkpoint = loader(project, node, &result->error);
+        result->done.release();
+    });
+    if (!result->done.tryAcquire(1, 10000)) {
+        if (error) *error = QStringLiteral("实时检查点读取超时");
+        return std::nullopt;
+    }
+    if (error) *error = result->error;
+    return std::move(result->checkpoint);
+}
+
 bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
-                           QString *error)
+                           const QHash<QString, QString> &activeRevisions,
+                           QString *error, PublishedBindingsLoader bindingsLoader,
+                           CheckpointLoader checkpointLoader,
+                           PointCheckpointService *checkpointService)
 {
     if (m_server.serverPort() != 0 || !settings.enabled
         || settings.registrations.isEmpty()) {
@@ -56,6 +122,9 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
     }
     QHash<QByteArray, integration::forward_::TrustedForwardPeer> peers;
     QSet<QString> nodes;
+    m_bindingsLoader = std::move(bindingsLoader);
+    m_checkpointLoader = std::move(checkpointLoader);
+    m_checkpointService = checkpointService;
     for (const auto &registration : settings.registrations) {
         if (registration.certificateSha256.size() != 64
             || registration.nodeId.isEmpty()
@@ -71,6 +140,62 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
                              true, true,
                              QSet<QString>(registration.projectIds.begin(),
                                            registration.projectIds.end())};
+        qsizetype publishedPoints = 0;
+        for (const QString &projectId : peer.registration.projectIds) {
+            const auto revision = activeRevisions.constFind(projectId);
+            if (revision != activeRevisions.cend()) {
+                peer.trustedConfigRevisions.insert(projectId, revision.value());
+                const auto bindings = loadPublishedBindings(
+                    projectId, registration.nodeId, revision.value(), error);
+                if (!bindings) return false;
+                publishedPoints += bindings->size();
+                if (publishedPoints > MaximumPublishedPointsPerNode) {
+                    if (error) *error = QStringLiteral("节点已发布点位超过接收容量");
+                    return false;
+                }
+                peer.publishedPointBindings.insert(projectId, *bindings);
+                auto partition = std::make_shared<realtime::PointPartitionStore>();
+                QString checkpointError;
+                const auto checkpoint = loadStoredCheckpoint(
+                    projectId, registration.nodeId, &checkpointError);
+                if (!checkpointError.isEmpty()) {
+                    if (error) *error = checkpointError;
+                    return false;
+                }
+                if (checkpoint && checkpoint->configRevision == revision.value()) {
+                    realtime::PointPartitionSnapshot restored;
+                    if (!realtime::validatePointCheckpoint(*checkpoint, &restored,
+                                                           &checkpointError)) {
+                        if (error) *error = checkpointError;
+                        return false;
+                    }
+                    QSet<QString> trustedBindingIds;
+                    for (auto it = bindings->cbegin(); it != bindings->cend(); ++it)
+                        trustedBindingIds.insert(it->bindingId);
+                    bool trusted = restored.identity.projectId == projectId
+                        && restored.identity.nodeId == registration.nodeId
+                        && restored.identity.configRevision == revision.value();
+                    for (auto it = restored.points.cbegin();
+                         trusted && it != restored.points.cend(); ++it) {
+                        const auto binding = bindings->constFind(it.key());
+                        trusted = binding != bindings->cend()
+                            && binding->bindingId == it->bindingId
+                            && binding->channelId == it->channelId;
+                    }
+                    for (auto it = restored.sourceGenerations.cbegin();
+                         trusted && it != restored.sourceGenerations.cend(); ++it)
+                        trusted = trustedBindingIds.contains(it.key());
+                    if (!trusted || !partition->restoreStale(std::move(restored),
+                                                              &checkpointError)) {
+                        if (error) *error = checkpointError.isEmpty()
+                            ? QStringLiteral("实时检查点与当前已发布点位绑定不一致")
+                            : checkpointError;
+                        return false;
+                    }
+                }
+                peer.pointPartitions.insert(projectId, std::move(partition));
+            }
+        }
         peers.insert(registration.certificateSha256, peer);
         nodes.insert(registration.nodeId);
     }
@@ -84,12 +209,18 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
 
 void ForwardIngress::stop()
 {
+    ++m_bindingGeneration;
     m_server.close();
     const auto sessions = m_activeNodes.values();
     for (const auto &session : sessions)
         if (session) session->revoke();
     m_activeNodes.clear();
     m_trustedPeers.clear();
+    m_bindingsLoader = {};
+    m_checkpointLoader = {};
+    m_checkpointService = nullptr;
+    m_bindingPool.waitForDone();
+    m_pendingBindingLoads = 0;
 }
 
 QPointer<integration::forward_::ForwardTlsSession>
@@ -99,6 +230,94 @@ ForwardIngress::activeSession(QStringView nodeId) const
     const auto session = m_activeNodes.value(nodeId.toString());
     return session && session->welcome() ? session
                                          : QPointer<integration::forward_::ForwardTlsSession>{};
+}
+
+std::shared_ptr<const realtime::PointPartitionSnapshot>
+ForwardIngress::pointSnapshot(QStringView nodeId, QStringView projectId) const
+{
+    if (QThread::currentThread() != thread()) return nullptr;
+    for (auto it = m_trustedPeers.cbegin(); it != m_trustedPeers.cend(); ++it) {
+        if (it->registration.nodeId != nodeId) continue;
+        const auto partition = it->pointPartitions.value(projectId.toString());
+        return partition ? partition->readSnapshot() : nullptr;
+    }
+    return nullptr;
+}
+
+bool ForwardIngress::adoptCommittedSingleNode(
+    const project::PublicationTask &task)
+{
+    if (QThread::currentThread() != thread() || m_server.serverPort() == 0
+        || task.status != project::PublicationTaskStatus::Completed
+        || !project::validatePublicationTask(task)) return false;
+    bool registeredNode = false;
+    for (auto it = m_trustedPeers.cbegin(); it != m_trustedPeers.cend(); ++it) {
+        if (it->registration.nodeId == task.nodeId
+            && it->registration.projectIds.contains(task.projectId)) {
+            registeredNode = true;
+            break;
+        }
+    }
+    if (!registeredNode) return false;
+    bool queued = true;
+    for (auto it = m_trustedPeers.begin(); it != m_trustedPeers.end(); ++it)
+        if (it->registration.projectIds.contains(task.projectId)) {
+            it->trustedConfigRevisions.insert(task.projectId, task.revisionId);
+            it->publishedPointBindings.remove(task.projectId);
+            if (const auto partition = it->pointPartitions.value(task.projectId))
+                partition->markStale();
+            else
+                it->pointPartitions.insert(task.projectId,
+                    std::make_shared<realtime::PointPartitionStore>());
+            emit pointStateChanged(it->registration.nodeId, task.projectId);
+            if (!m_bindingsLoader
+                || m_pendingBindingLoads >= MaximumPendingBindingLoads) {
+                queued = false;
+                continue;
+            }
+            ++m_pendingBindingLoads;
+            const quint64 generation = m_bindingGeneration;
+            const QByteArray fingerprint = it.key();
+            const QString projectId = task.projectId;
+            const QString nodeId = it->registration.nodeId;
+            const QString revisionId = task.revisionId;
+            const auto loader = m_bindingsLoader;
+            m_bindingPool.start([this, generation, fingerprint, projectId,
+                                 nodeId, revisionId, loader] {
+                QString error;
+                const auto bindings = loader(projectId, nodeId, revisionId, &error);
+                QMetaObject::invokeMethod(this,
+                    [this, generation, fingerprint, projectId, nodeId,
+                     revisionId, bindings] {
+                    if (generation != m_bindingGeneration) return;
+                    --m_pendingBindingLoads;
+                    auto peer = m_trustedPeers.find(fingerprint);
+                    if (peer == m_trustedPeers.end()
+                        || peer->trustedConfigRevisions.value(projectId)
+                               != revisionId) return;
+                    qsizetype total = bindings ? bindings->size()
+                        : MaximumPublishedPointsPerNode + 1;
+                    for (auto current = peer->publishedPointBindings.cbegin();
+                         current != peer->publishedPointBindings.cend(); ++current)
+                        if (current.key() != projectId)
+                            total += current.value().size();
+                    if (bindings && total <= MaximumPublishedPointsPerNode)
+                        peer->publishedPointBindings.insert(projectId, *bindings);
+                    else
+                        qCWarning(lcForwardIngress).noquote()
+                            << QStringLiteral("已发布点位归属刷新失败或容量超限：工程 %1，节点 %2")
+                                   .arg(projectId, nodeId);
+                    if (auto session = m_activeNodes.value(nodeId))
+                        session->revoke();
+                    }, Qt::QueuedConnection);
+            });
+        }
+    const auto sessions = m_activeNodes.values();
+    for (const auto &session : sessions)
+        if (session && session->welcome()
+            && session->welcome()->expectedConfigRevisions.contains(task.projectId))
+            session->revoke();
+    return queued;
 }
 
 void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
@@ -122,12 +341,46 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         const QString nodeId = welcome->nodeId;
         if (auto previous = m_activeNodes.value(nodeId)) previous->revoke();
         m_activeNodes.insert(nodeId, session);
+        connect(session,
+                &integration::forward_::ForwardTlsSession::pointStateChanged,
+                this, [this, session, nodeId](const QString &projectId) {
+            if (m_activeNodes.value(nodeId) == session) {
+                const auto snapshot = session->pointSnapshot(projectId);
+                if (snapshot && snapshot->availability
+                        == realtime::PartitionAvailability::Current
+                    && m_checkpointService
+                    && !m_checkpointService->submit(snapshot)) {
+                    qCWarning(lcForwardIngress).noquote()
+                        << QStringLiteral("实时检查点待写队列已满：节点 %1，工程 %2")
+                               .arg(nodeId, projectId);
+                    session->revoke();
+                    return;
+                }
+                emit pointStateChanged(nodeId, projectId);
+            }
+        });
+        connect(session,
+                &integration::forward_::ForwardTlsSession::pointBatchApplied,
+                this, [this, session, nodeId](
+                    const realtime::PointPartitionBatch &batch) {
+            if (m_activeNodes.value(nodeId) == session)
+                emit pointBatchAccepted(batch);
+        });
     });
     connect(session, &integration::forward_::ForwardTlsSession::closed,
             this, [this, session] {
         for (auto it = m_activeNodes.begin(); it != m_activeNodes.end();) {
-            if (it.value() == session) it = m_activeNodes.erase(it);
-            else ++it;
+            if (it.value() != session) { ++it; continue; }
+            const QString nodeId = it.key();
+            it = m_activeNodes.erase(it);
+            for (auto peer = m_trustedPeers.cbegin();
+                 peer != m_trustedPeers.cend(); ++peer) {
+                if (peer->registration.nodeId != nodeId) continue;
+                for (auto partition = peer->pointPartitions.cbegin();
+                     partition != peer->pointPartitions.cend(); ++partition)
+                    if (partition.value() && partition.value()->readSnapshot())
+                        emit pointStateChanged(nodeId, partition.key());
+            }
         }
     });
 }

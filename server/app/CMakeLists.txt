@@ -9,6 +9,10 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ForwardPublicationCoordinator.h
     include/powercommscada/app/ForwardPublicationResultRecorder.h
     include/powercommscada/app/PublicationComposition.h
+    include/powercommscada/app/PublicationDispatchService.h
+    include/powercommscada/app/RealtimePointHttpApi.h
+    include/powercommscada/app/RealtimePointWebSocketApi.h
+    include/powercommscada/app/PointCheckpointService.h
     include/powercommscada/app/Application.h
     include/powercommscada/app/HealthService.h
     include/powercommscada/app/ModuleRegistry.h
@@ -24,6 +28,10 @@ add_library(powercommscada_app STATIC
     src/ForwardPublicationCoordinator.cpp
     src/ForwardPublicationResultRecorder.cpp
     src/PublicationComposition.cpp
+    src/PublicationDispatchService.cpp
+    src/RealtimePointHttpApi.cpp
+    src/RealtimePointWebSocketApi.cpp
+    src/PointCheckpointService.cpp
     src/Application.cpp
     src/HealthService.cpp
     src/ModuleRegistry.cpp

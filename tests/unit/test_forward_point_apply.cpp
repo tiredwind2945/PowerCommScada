@@ -129,9 +129,15 @@ void TestForwardPointApply::appliesQualityChangeAndFiltersDuplicate()
     const QByteArray payload = batch({update(QStringLiteral("point-1"),
                                              QStringLiteral("binding-1"),
                                              QStringLiteral("18"))});
+    powercommscada::realtime::PointPartitionBatch accepted;
     QCOMPARE(PointBatchApplier::apply(payload, session, ownership(),
-                                     &partition, &gate),
+                                     &partition, &gate, nullptr, &accepted),
              PointBatchApplyOutcome::Applied);
+    QCOMPARE(accepted.identity.projectId, QStringLiteral("project-1"));
+    QCOMPARE(accepted.sessionEpoch, quint64{7});
+    QCOMPARE(accepted.updates.size(), qsizetype{1});
+    QCOMPARE(accepted.updates.first().sequence, quint64{18});
+    QCOMPARE(accepted.updates.first().point.quality.validity, Validity::Bad);
     const auto after = partition.readSnapshot();
     QVERIFY(after != before);
     QCOMPARE(after->nextSequence, quint64{19});
@@ -143,8 +149,9 @@ void TestForwardPointApply::appliesQualityChangeAndFiltersDuplicate()
     QCOMPARE(before->points.value(QStringLiteral("point-1")).quality.validity,
              Validity::Suspect);
     QCOMPARE(PointBatchApplier::apply(payload, session, ownership(),
-                                     &partition, &gate),
+                                     &partition, &gate, nullptr, &accepted),
              PointBatchApplyOutcome::Duplicate);
+    QVERIFY(accepted.updates.isEmpty());
     QVERIFY(partition.readSnapshot() == after);
     QCOMPARE(gate.nextSequence(), quint64{19});
 }

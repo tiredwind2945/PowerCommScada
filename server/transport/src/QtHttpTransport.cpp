@@ -1,16 +1,21 @@
 #include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/QtWebSocketPeer.h"
 
 #include <QHostAddress>
 #include <QHttpHeaders>
 #include <QHttpServerResponder>
+#include <QHttpServerWebSocketUpgradeResponse>
 #include <QFuture>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QMultiHash>
+#include <QNetworkRequest>
 #include <QTcpServer>
+#include <QWebSocket>
 #include <QUuid>
 
 #include <exception>
+#include <algorithm>
 #include <utility>
 
 Q_LOGGING_CATEGORY(lcTransport, "scada.transport")
@@ -54,7 +59,10 @@ QtHttpTransport::QtHttpTransport(QObject *parent)
 {
 }
 
-QtHttpTransport::~QtHttpTransport() = default;
+QtHttpTransport::~QtHttpTransport()
+{
+    stop();
+}
 
 QHttpServerRequest::Method QtHttpTransport::toMethod(const QString &method)
 {
@@ -95,6 +103,27 @@ HttpRequest QtHttpTransport::toRequestView(const QHttpServerRequest &request)
     if (view.requestId.isEmpty())
         view.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
+    return view;
+}
+
+HttpRequest QtHttpTransport::toRequestView(const QWebSocket &socket)
+{
+    HttpRequest view;
+    view.method = QStringLiteral("GET");
+    view.path = socket.requestUrl().path();
+    view.query = socket.requestUrl().query(QUrl::FullyEncoded);
+    view.peerAddress = socket.peerAddress().toString().toLower();
+    const QNetworkRequest request = socket.request();
+    for (const QByteArray &rawName : request.rawHeaderList()) {
+        const QString name = QString::fromLatin1(rawName).toLower();
+        const QString value = QString::fromUtf8(request.rawHeader(rawName));
+        if (view.headers.contains(name)) {
+            view.headers[name].append(name == QStringLiteral("cookie")
+                ? QStringLiteral("; ") : QStringLiteral(","));
+            view.headers[name].append(value);
+        } else view.headers.insert(name, value);
+    }
+    view.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     return view;
 }
 
@@ -232,6 +261,54 @@ void QtHttpTransport::addAsyncRoute(const QString &method, const QString &path,
     registerPathInServer(*m_server, path);
 }
 
+void QtHttpTransport::addWebSocketRoute(const QString &path,
+                                       WebSocketGuard guard,
+                                       WebSocketHandler handler)
+{
+    if (path.isEmpty() || !guard || !handler) return;
+    m_webSocketRoutes.push_back({path, std::move(guard), std::move(handler)});
+    if (m_server) registerWebSocketEntry(*m_server, m_webSocketRoutes.back());
+}
+
+void QtHttpTransport::registerWebSocketEntry(
+    QHttpServer &server, const WebSocketEntry &entry)
+{
+    server.addWebSocketUpgradeVerifier(&server,
+        [this, path = entry.path, guard = entry.guard](const QHttpServerRequest &request) {
+            if (request.url().path() != path)
+                return QHttpServerWebSocketUpgradeResponse::passToNext();
+            if (request.method() != QHttpServerRequest::Method::Get
+                || m_webSocketPeers.size() >= 64 || !guard(toRequestView(request)))
+                return QHttpServerWebSocketUpgradeResponse::deny(403, QByteArrayLiteral("Forbidden"));
+            return QHttpServerWebSocketUpgradeResponse::accept();
+        });
+}
+
+void QtHttpTransport::acceptWebSocket(QHttpServer &server)
+{
+    while (server.hasPendingWebSocketConnections()) {
+        auto socket = server.nextPendingWebSocketConnection();
+        if (!socket) break;
+        HttpRequest request = toRequestView(*socket);
+        const auto route = std::find_if(m_webSocketRoutes.cbegin(),
+            m_webSocketRoutes.cend(), [&](const WebSocketEntry &entry) {
+                return entry.path == request.path;
+            });
+        if (route == m_webSocketRoutes.cend() || m_webSocketPeers.size() >= 64
+            || !route->guard(request)) {
+            socket->close();
+            continue;
+        }
+        auto *peer = new QtWebSocketPeer(std::move(socket), this);
+        m_webSocketPeers.insert(peer);
+        connect(peer, &QObject::destroyed, this,
+            [this, peer] { m_webSocketPeers.remove(peer); });
+        connect(peer, &IWebSocketPeer::disconnected,
+                peer, &QObject::deleteLater);
+        route->handler(request, peer);
+    }
+}
+
 void QtHttpTransport::registerPathInServer(QHttpServer &server, const QString &path)
 {
     // 同一路径只向 Qt 路由注册一次；方法匹配与 405 应答统一由 dispatch 处理。
@@ -257,6 +334,11 @@ bool QtHttpTransport::listen(const QString &address, quint16 port, QString *erro
     }
 
     auto server = std::make_unique<QHttpServer>();
+
+    for (const WebSocketEntry &entry : m_webSocketRoutes)
+        registerWebSocketEntry(*server, entry);
+    connect(server.get(), &QHttpServer::newWebSocketConnection,
+            this, [this, source = server.get()] { acceptWebSocket(*source); });
 
     // 未匹配路由返回契约中的错误载荷，避免暴露 Qt 默认页面或内部信息。
     server->setMissingHandler(server.get(),
@@ -299,6 +381,12 @@ bool QtHttpTransport::listen(const QString &address, quint16 port, QString *erro
 
 void QtHttpTransport::stop()
 {
+    const auto peers = m_webSocketPeers.values();
+    for (auto *peer : peers) {
+        peer->close();
+        delete peer;
+    }
+    m_webSocketPeers.clear();
     if (m_listener) {
         // 先停止接受新连接；对象随 m_server 一起析构。
         m_listener->close();

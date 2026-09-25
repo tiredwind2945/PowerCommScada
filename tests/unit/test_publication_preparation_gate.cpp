@@ -44,9 +44,20 @@ public:
     project::CurrentPublicationSource current = source();
     int reads = 0;
 
+    persistence::DbResult<project::PublicationRecoverySummary>
+    reconcileInterrupted() override
+    { return persistence::DbResult<project::PublicationRecoverySummary>::success({}); }
+
+    persistence::DbResult<QHash<QString, QString>> activeRevisions(
+        const QSet<QString> &) override
+    { return persistence::DbResult<QHash<QString, QString>>::success({}); }
+
     persistence::DbResult<project::PublicationTask> createPending(
         QStringView, const project::NodeRuntimeArtifact &, QStringView,
         QStringView, bool) override
+    { return persistence::DbResult<project::PublicationTask>::failure({}); }
+    persistence::DbResult<project::PublicationTask> createPendingFromStored(
+        const project::PublicationTaskCreationRequest &, QStringView) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
     persistence::DbResult<std::optional<project::PublicationTask>> find(
         QStringView) override

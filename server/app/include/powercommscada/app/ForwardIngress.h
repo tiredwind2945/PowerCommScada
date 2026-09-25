@@ -2,12 +2,17 @@
 
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
+#include "powercommscada/project/PublicationTask.h"
+#include "powercommscada/realtime/PointCheckpoint.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
 
 #include <QHash>
 #include <QPointer>
+#include <QThreadPool>
+#include <functional>
 
 namespace powercommscada::app {
+class PointCheckpointService;
 
 // Deployment trust bounds admission only. No publication authority or data
 // revision is inferred from these records.
@@ -15,19 +20,54 @@ class ForwardIngress final : public QObject
 {
     Q_OBJECT
 public:
+    static constexpr qsizetype MaximumPublishedPointsPerNode = 65536;
+    static constexpr qsizetype MaximumPendingBindingLoads = 64;
+    using PublishedBindingsLoader = std::function<std::optional<
+        QHash<QString, integration::forward_::TrustedSnapshotBinding>>(
+            QStringView projectId, QStringView nodeId,
+            QStringView revisionId, QString *error)>;
+    using CheckpointLoader = std::function<std::optional<realtime::PointCheckpoint>(
+        QStringView projectId, QStringView nodeId, QString *error)>;
     explicit ForwardIngress(QObject *parent = nullptr);
-    bool start(const AppConfig::ForwardIngressSettings &settings, QString *error);
+    bool start(const AppConfig::ForwardIngressSettings &settings,
+               const QHash<QString, QString> &activeRevisions,
+               QString *error,
+               PublishedBindingsLoader bindingsLoader = {},
+               CheckpointLoader checkpointLoader = {},
+               PointCheckpointService *checkpointService = nullptr);
     void stop();
     quint16 listeningPort() const { return m_server.serverPort(); }
     QPointer<integration::forward_::ForwardTlsSession> activeSession(
         QStringView nodeId) const;
+    std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
+        QStringView nodeId, QStringView projectId) const;
+    qsizetype pendingBindingLoads() const { return m_pendingBindingLoads; }
+    // Called on the ingress thread only after the single-node database commit
+    // returns a durable Completed task. Existing sessions must re-handshake.
+    bool adoptCommittedSingleNode(const project::PublicationTask &task);
+
+signals:
+    void pointStateChanged(const QString &nodeId, const QString &projectId);
+    // 仅当前节点会话成功应用的原始增量；消费者必须自行异步持久化。
+    void pointBatchAccepted(const realtime::PointPartitionBatch &batch);
 
 private:
     void onPeer(transport::QtTlsFrameConnection *connection);
+    std::optional<QHash<QString, integration::forward_::TrustedSnapshotBinding>>
+    loadPublishedBindings(QStringView projectId, QStringView nodeId,
+                          QStringView revisionId, QString *error);
+    std::optional<realtime::PointCheckpoint> loadStoredCheckpoint(
+        QStringView projectId, QStringView nodeId, QString *error);
 
     transport::QtTlsFrameServer m_server;
     QHash<QByteArray, integration::forward_::TrustedForwardPeer> m_trustedPeers;
     QHash<QString, QPointer<integration::forward_::ForwardTlsSession>> m_activeNodes;
+    PublishedBindingsLoader m_bindingsLoader;
+    CheckpointLoader m_checkpointLoader;
+    PointCheckpointService *m_checkpointService = nullptr;
+    QThreadPool m_bindingPool;
+    quint64 m_bindingGeneration = 1;
+    qsizetype m_pendingBindingLoads = 0;
     quint64 m_nextEpoch = 1;
 };
 

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "powercommscada/integration/forward/ConfigPublication.h"
+#include "powercommscada/integration/forward/DataAck.h"
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
+#include "powercommscada/integration/forward/PointStreamReceiver.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
 
 #include <QObject>
@@ -19,6 +21,8 @@ struct TrustedForwardPeer
     QSet<QString> requiredValueKinds;
     QSet<QString> requiredSourceProtocols;
     QHash<QString, QString> trustedConfigRevisions;
+    QHash<QString, QHash<QString, TrustedSnapshotBinding>> publishedPointBindings;
+    QHash<QString, std::shared_ptr<realtime::PointPartitionStore>> pointPartitions;
 };
 
 // Binds an encrypted certificate to a trusted node record before accepting
@@ -35,13 +39,20 @@ public:
                       QObject *parent = nullptr);
     const ForwardWelcome *welcome() const { return m_guard.welcome(); }
     const QSet<QString> &capabilities() const { return m_hello.capabilities; }
+    QString reportedActualRevision() const
+    { return m_guard.welcome() ? m_hello.appliedConfigRevision : QString{}; }
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
+    std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
+        QStringView projectId) const;
     void revoke() { close(); }
 
 signals:
     void admitted();
     void configResultReceived(const ForwardConfigResult &result);
+    void pointStateChanged(const QString &projectId);
+    // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
+    void pointBatchApplied(const realtime::PointPartitionBatch &batch);
     void closed();
 
 private:
@@ -50,12 +61,14 @@ private:
     void receive(const QByteArray &payload);
     void close();
     bool matchingContext(const ForwardConfigContext &context) const;
+    bool sendReceivedPointAck(QStringView projectId);
 
     transport::QtTlsFrameConnection *m_connection = nullptr;
     PeerResolver m_resolver;
     quint64 m_sessionEpoch = 0;
     ForwardSessionGuard m_guard;
     ForwardHello m_hello;
+    QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     ForwardConfigContext m_pending;
     Stage m_stage = Stage::Hello;
     QTimer m_helloDeadline;

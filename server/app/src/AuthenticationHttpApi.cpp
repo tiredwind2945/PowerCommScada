@@ -1,6 +1,8 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
 
 #include "powercommscada/app/AuthenticationHttpMapping.h"
+#include "powercommscada/identity/Authorization.h"
+#include "powercommscada/project/PublicationPreparationWorker.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -8,6 +10,7 @@
 #include <QJsonParseError>
 #include <QLoggingCategory>
 #include <QRegularExpression>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <utility>
@@ -454,14 +457,170 @@ std::optional<ProjectDirectoryQuery> parseProjectDirectoryQuery(
     return result;
 }
 
+std::optional<QPair<QString, QString>> parsePublicationTaskQuery(
+    const transport::HttpRequest &request)
+{
+    if (!request.body.isEmpty() || request.query.size() > 420)
+        return std::nullopt;
+    const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+    if (fields.size() != 2) return std::nullopt;
+    QString projectId;
+    QString publicationId;
+    for (const auto &field : fields) {
+        if (field.first == QStringLiteral("projectId") && projectId.isEmpty())
+            projectId = field.second;
+        else if (field.first == QStringLiteral("publicationId")
+                 && publicationId.isEmpty())
+            publicationId = field.second;
+        else
+            return std::nullopt;
+    }
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    if (!idPattern.match(projectId).hasMatch()
+        || !idPattern.match(publicationId).hasMatch()) return std::nullopt;
+    return QPair<QString, QString>{projectId, publicationId};
+}
+
+std::optional<project::PublicationTaskCreationRequest> parsePublicationTaskCreate(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(request.body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        return std::nullopt;
+    const QJsonObject object = document.object();
+    static const QSet<QString> allowed{
+        QStringLiteral("schemaVersion"), QStringLiteral("publicationId"),
+        QStringLiteral("projectId"), QStringLiteral("revisionId"),
+        QStringLiteral("nodeId"), QStringLiteral("sourceRowVersion"),
+        QStringLiteral("artifactRowVersion"),
+        QStringLiteral("expectedActualRevision")};
+    if (object.size() != allowed.size()) return std::nullopt;
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!allowed.contains(it.key())) return std::nullopt;
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    static const QRegularExpression versionPattern(
+        QStringLiteral("^[1-9][0-9]*$"));
+    if (object.value(QStringLiteral("schemaVersion"))
+            != QJsonValue(QStringLiteral("1")))
+        return std::nullopt;
+    project::PublicationTaskCreationRequest result;
+    const auto id = [&](QStringView key, QString *destination) {
+        const QJsonValue value = object.value(key.toString());
+        if (!value.isString() || !idPattern.match(value.toString()).hasMatch())
+            return false;
+        *destination = value.toString();
+        return true;
+    };
+    if (!id(u"publicationId", &result.publicationId)
+        || !id(u"projectId", &result.projectId)
+        || !id(u"revisionId", &result.revisionId)
+        || !id(u"nodeId", &result.nodeId)) return std::nullopt;
+    const auto version = [&](QStringView key, quint64 *destination) {
+        const QJsonValue value = object.value(key.toString());
+        if (!value.isString()
+            || !versionPattern.match(value.toString()).hasMatch())
+            return false;
+        bool okay = false;
+        *destination = value.toString().toULongLong(&okay);
+        return okay && *destination > 0;
+    };
+    if (!version(u"sourceRowVersion", &result.sourceRowVersion)
+        || !version(u"artifactRowVersion", &result.artifactRowVersion))
+        return std::nullopt;
+    const QJsonValue baseline = object.value(QStringLiteral("expectedActualRevision"));
+    if (!baseline.isNull()
+        && (!baseline.isString()
+            || !idPattern.match(baseline.toString()).hasMatch()))
+        return std::nullopt;
+    result.expectedActualRevision = baseline.toString();
+    return result;
+}
+
+struct PublicationDispatchRequest
+{
+    QString projectId;
+    QString publicationId;
+    QString nodeId;
+};
+
+std::optional<PublicationDispatchRequest> parsePublicationDispatch(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(request.body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        return std::nullopt;
+    const QJsonObject object = document.object();
+    static const QSet<QString> allowed{
+        QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
+        QStringLiteral("publicationId"), QStringLiteral("nodeId")};
+    if (object.size() != allowed.size()
+        || object.value(QStringLiteral("schemaVersion"))
+            != QJsonValue(QStringLiteral("1"))) return std::nullopt;
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!allowed.contains(it.key())) return std::nullopt;
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    PublicationDispatchRequest result;
+    const auto id = [&](QStringView key, QString *destination) {
+        const QJsonValue value = object.value(key.toString());
+        if (!value.isString() || !idPattern.match(value.toString()).hasMatch())
+            return false;
+        *destination = value.toString();
+        return true;
+    };
+    if (!id(u"projectId", &result.projectId)
+        || !id(u"publicationId", &result.publicationId)
+        || !id(u"nodeId", &result.nodeId)) return std::nullopt;
+    return result;
+}
+
+transport::HttpResponse publicationTaskResponse(
+    const project::PublicationTask &task, int status = 200)
+{
+    auto response = transport::HttpResponse::json(QJsonObject{
+        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+        {QStringLiteral("projectId"), task.projectId},
+        {QStringLiteral("publicationId"), task.publicationId},
+        {QStringLiteral("revisionId"), task.revisionId},
+        {QStringLiteral("nodeId"), task.nodeId},
+        {QStringLiteral("expectedActualRevision"),
+         task.expectedActualRevision.isEmpty()
+             ? QJsonValue(QJsonValue::Null)
+             : QJsonValue(task.expectedActualRevision)},
+        {QStringLiteral("status"),
+         project::publicationTaskStatusName(task.status)},
+        {QStringLiteral("rowVersion"), QString::number(task.rowVersion)},
+        {QStringLiteral("createdAt"),
+         task.createdAtUtc.toString(Qt::ISODateWithMs)},
+        {QStringLiteral("updatedAt"),
+         task.updatedAtUtc.toString(Qt::ISODateWithMs)},
+    }, status);
+    disableCaching(&response);
+    return response;
+}
+
 }  // namespace
 
 AuthenticationHttpApi::AuthenticationHttpApi(
     identity::BoundedAuthenticationWorker &worker,
-    AuthenticationHttpPolicy policy, TrustedRequestSource source)
+    AuthenticationHttpPolicy policy, TrustedRequestSource source,
+    project::BoundedPublicationPreparationWorker *publications,
+    PublicationDispatchStarter dispatch)
     : m_worker(worker)
     , m_policy(std::move(policy))
     , m_source(std::move(source))
+    , m_publications(publications)
+    , m_dispatch(std::move(dispatch))
 {
 }
 
@@ -981,6 +1140,361 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::listProjects(
             }
             return unavailableResponse(context, false);
         });
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::publicationTask(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    const auto query = parsePublicationTaskQuery(request);
+    if (!query)
+        return ready(publicError(context, 400,
+            QStringLiteral("PUBLICATION_QUERY_INVALID"),
+            QStringLiteral("发布任务查询参数无效")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *publications = m_publications;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, query = *query, publications](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !result.evaluatedAtUtc.isValid()
+                || result.evaluatedAtUtc.timeSpec() != Qt::UTC)
+                return ready(unavailableResponse(context, false));
+            const auto &session = *result.success;
+            identity::ResourceContext resource;
+            resource.projectId = query.first;
+            if (session.authorization.authzVersion == 0
+                || session.authorization.authzVersion != session.user.authzVersion
+                || identity::SessionTokenService{}.evaluate(
+                    session.session, session.user, result.evaluatedAtUtc)
+                       != identity::SessionState::Active
+                || !identity::AuthorizationEvaluator{}.allows(
+                    session.user.userId, session.authorization.bindings,
+                    QStringLiteral("project.publish"), resource,
+                    result.evaluatedAtUtc))
+                return ready(publicError(context, 403,
+                    QStringLiteral("PUBLICATION_ACCESS_DENIED"),
+                    QStringLiteral("无权读取该工程发布任务")));
+            if (!publications)
+                return ready(unavailableResponse(context, false));
+            auto lookup = publications->submitFind(query.second);
+            if (!lookup.accepted())
+                return ready(unavailableResponse(context,
+                    lookup.status == project::PublicationPreparationSubmitStatus::CapacityExceeded));
+            return lookup.result.then(QtFuture::Launch::Sync,
+                [context, projectId = query.first](
+                    persistence::DbResult<std::optional<project::PublicationTask>> stored) {
+                    if (!stored) {
+                        if (stored.error().code == persistence::DbErrorCode::NotFound)
+                            return publicError(context, 404,
+                                QStringLiteral("PUBLICATION_TASK_NOT_FOUND"),
+                                QStringLiteral("发布任务不存在"));
+                        return unavailableResponse(context, false);
+                    }
+                    if (!stored.value() || stored.value()->projectId != projectId)
+                        return publicError(context, 404,
+                            QStringLiteral("PUBLICATION_TASK_NOT_FOUND"),
+                            QStringLiteral("发布任务不存在"));
+                    const auto &task = *stored.value();
+                    if (!project::validatePublicationTask(task))
+                        return unavailableResponse(context, false);
+                    return publicationTaskResponse(task);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::createPublicationTask(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    if (!originAllowed(request))
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_ORIGIN_REJECTED"),
+            QStringLiteral("请求来源不受信任")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_CSRF_REJECTED"),
+            QStringLiteral("请求安全校验失败")));
+    }
+    const auto parsed = parsePublicationTaskCreate(
+        request, m_policy.maximumLoginBodyBytes);
+    if (!parsed) {
+        wipe(session.value);
+        return ready(publicError(context, 400,
+            QStringLiteral("PUBLICATION_CREATE_INVALID"),
+            QStringLiteral("发布任务创建参数无效")));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *publications = m_publications;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, requestData = *parsed, publications](
+            identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded())
+                return ready(unavailableResponse(context, false));
+            if (!publications)
+                return ready(unavailableResponse(context, false));
+            auto creation = publications->submitCreatePending(
+                requestData, std::move(result));
+            if (!creation.accepted())
+                return ready(unavailableResponse(context,
+                    creation.status == project::PublicationPreparationSubmitStatus::CapacityExceeded));
+            return creation.result.then(QtFuture::Launch::Sync,
+                [context, requestData](
+                    persistence::DbResult<project::PublicationTask> stored) {
+                    if (!stored) {
+                        switch (stored.error().code) {
+                        case persistence::DbErrorCode::PermissionDenied:
+                            return publicError(context, 403,
+                                QStringLiteral("PUBLICATION_ACCESS_DENIED"),
+                                QStringLiteral("无权创建该工程发布任务"));
+                        case persistence::DbErrorCode::NotFound:
+                            return publicError(context, 404,
+                                QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND"),
+                                QStringLiteral("发布来源不存在"));
+                        case persistence::DbErrorCode::Conflict:
+                            return publicError(context, 409,
+                                QStringLiteral("PUBLICATION_SOURCE_CONFLICT"),
+                                QStringLiteral("发布来源或工程版本已变化"));
+                        case persistence::DbErrorCode::InvalidData:
+                            return publicError(context, 400,
+                                QStringLiteral("PUBLICATION_CREATE_INVALID"),
+                                QStringLiteral("发布任务创建参数无效"));
+                        case persistence::DbErrorCode::CommitResultUnknown:
+                            return publicError(context, 503,
+                                QStringLiteral("PUBLICATION_CREATE_RESULT_UNKNOWN"),
+                                QStringLiteral("创建结果未知，请按任务 ID 查询"), true);
+                        default:
+                            return unavailableResponse(context, false);
+                        }
+                    }
+                    const auto &task = stored.value();
+                    if (!project::validatePublicationTask(task)
+                        || task.status != project::PublicationTaskStatus::PendingAuthorization
+                        || task.publicationId != requestData.publicationId
+                        || task.projectId != requestData.projectId
+                        || task.revisionId != requestData.revisionId
+                        || task.nodeId != requestData.nodeId)
+                        return unavailableResponse(context, false);
+                    return publicationTaskResponse(task, 201);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::dispatchPublicationTask(
+    const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    if (!originAllowed(request))
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_ORIGIN_REJECTED"),
+            QStringLiteral("请求来源不受信任")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_CSRF_REJECTED"),
+            QStringLiteral("请求安全校验失败")));
+    }
+    const auto parsed = parsePublicationDispatch(
+        request, m_policy.maximumLoginBodyBytes);
+    if (!parsed) {
+        wipe(session.value);
+        return ready(publicError(context, 400,
+            QStringLiteral("PUBLICATION_DISPATCH_INVALID"),
+            QStringLiteral("发布派发参数无效")));
+    }
+    QString rawToken = QString::fromLatin1(session.value);
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        rawToken, {}, false});
+    wipe(session.value);
+    if (!current.accepted()) {
+        wipe(rawToken);
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    }
+    auto *publications = m_publications;
+    auto dispatch = m_dispatch;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, query = *parsed, publications, dispatch = std::move(dispatch),
+         token = std::move(rawToken)](identity::CurrentSessionResult result) mutable
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                wipe(token);
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !result.evaluatedAtUtc.isValid()
+                || result.evaluatedAtUtc.timeSpec() != Qt::UTC) {
+                wipe(token);
+                return ready(unavailableResponse(context, false));
+            }
+            const auto &session = *result.success;
+            identity::ResourceContext resource;
+            resource.projectId = query.projectId;
+            if (session.authorization.authzVersion == 0
+                || session.authorization.authzVersion != session.user.authzVersion
+                || identity::SessionTokenService{}.evaluate(
+                    session.session, session.user, result.evaluatedAtUtc)
+                       != identity::SessionState::Active
+                || !identity::AuthorizationEvaluator{}.allows(
+                    session.user.userId, session.authorization.bindings,
+                    QStringLiteral("project.publish"), resource,
+                    result.evaluatedAtUtc)) {
+                wipe(token);
+                return ready(publicError(context, 403,
+                    QStringLiteral("PUBLICATION_ACCESS_DENIED"),
+                    QStringLiteral("无权派发该工程发布任务")));
+            }
+            if (!publications || !dispatch) {
+                wipe(token);
+                return ready(unavailableResponse(context, false));
+            }
+            auto lookup = publications->submitFind(query.publicationId);
+            if (!lookup.accepted()) {
+                wipe(token);
+                return ready(unavailableResponse(context,
+                    lookup.status == project::PublicationPreparationSubmitStatus::CapacityExceeded));
+            }
+            return lookup.result.then(QtFuture::Launch::Sync,
+                [context, query, userId = session.user.userId,
+                 dispatch = std::move(dispatch), token = std::move(token)](
+                    persistence::DbResult<std::optional<project::PublicationTask>> stored)
+                    mutable -> QFuture<transport::HttpResponse> {
+                    if (!stored) {
+                        wipe(token);
+                        return ready(unavailableResponse(context, false));
+                    }
+                    if (!stored.value() || stored.value()->projectId != query.projectId) {
+                        wipe(token);
+                        return ready(publicError(context, 404,
+                            QStringLiteral("PUBLICATION_TASK_NOT_FOUND"),
+                            QStringLiteral("发布任务不存在")));
+                    }
+                    const auto &task = *stored.value();
+                    if (!project::validatePublicationTask(task)) {
+                        wipe(token);
+                        return ready(unavailableResponse(context, false));
+                    }
+                    if (task.initiatedBy != userId) {
+                        wipe(token);
+                        return ready(publicError(context, 403,
+                            QStringLiteral("PUBLICATION_ACCESS_DENIED"),
+                            QStringLiteral("只能派发本人创建的发布任务")));
+                    }
+                    if (task.nodeId != query.nodeId
+                        || task.status != project::PublicationTaskStatus::PendingAuthorization
+                        || task.activationRequired) {
+                        wipe(token);
+                        return ready(publicError(context, 409,
+                            QStringLiteral("PUBLICATION_DISPATCH_CONFLICT"),
+                            QStringLiteral("发布任务状态或节点不符合派发条件")));
+                    }
+                    auto started = dispatch(task, std::move(token));
+                    wipe(token);
+                    return started.then(QtFuture::Launch::Sync,
+                        [context, query](PublicationDispatchStartResult outcome) {
+                            switch (outcome) {
+                            case PublicationDispatchStartResult::Accepted: {
+                                auto response = transport::HttpResponse::json(QJsonObject{
+                                    {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                                    {QStringLiteral("projectId"), query.projectId},
+                                    {QStringLiteral("publicationId"), query.publicationId},
+                                    {QStringLiteral("accepted"), true},
+                                }, 202);
+                                disableCaching(&response);
+                                return response;
+                            }
+                            case PublicationDispatchStartResult::NodeOffline:
+                                return publicError(context, 409,
+                                    QStringLiteral("PUBLICATION_NODE_OFFLINE"),
+                                    QStringLiteral("目标节点当前不在线"));
+                            case PublicationDispatchStartResult::Conflict:
+                                return publicError(context, 409,
+                                    QStringLiteral("PUBLICATION_DISPATCH_CONFLICT"),
+                                    QStringLiteral("发布任务状态已变化"));
+                            case PublicationDispatchStartResult::Busy:
+                                return publicError(context, 409,
+                                    QStringLiteral("PUBLICATION_DISPATCH_BUSY"),
+                                    QStringLiteral("目标节点已有发布任务正在执行"));
+                            case PublicationDispatchStartResult::Unavailable:
+                                return publicError(context, 503,
+                                    QStringLiteral("PUBLICATION_DISPATCH_UNAVAILABLE"),
+                                    QStringLiteral("发布派发服务暂不可用"));
+                            }
+                            return unavailableResponse(context, false);
+                        });
+                }).unwrap();
+        }).unwrap();
 }
 
 }  // namespace powercommscada::app

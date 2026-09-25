@@ -1,3 +1,4 @@
+#include "powercommscada/realtime/PointPartitionCheckpointCodec.h"
 #include "powercommscada/realtime/PointPartitionStore.h"
 
 #include <QTest>
@@ -52,6 +53,9 @@ private slots:
     void appliesWholeBatchIncludingQualityOnlyChange();
     void rejectsHalfBatchAndStalesPriorGeneration();
     void rejectsUpdatesAfterSequenceExhaustion();
+    void replacesStaleStreamOnlyFromNewSession();
+    void restoresCheckpointOnlyAsStaleAndWaitsForFreshSnapshot();
+    void checkpointCodecRoundTripsTypesAndRejectsCorruption();
 };
 
 void TestRealtimePartition::replacesWholeSnapshotAndPreservesOldViews()
@@ -180,6 +184,151 @@ void TestRealtimePartition::rejectsUpdatesAfterSequenceExhaustion()
     auto extra = batchFor(base, std::numeric_limits<quint64>::max());
     QVERIFY(!store.applyUpdates(std::move(extra)));
     QVERIFY(!store.installSnapshot(base));
+}
+
+void TestRealtimePartition::replacesStaleStreamOnlyFromNewSession()
+{
+    PointPartitionStore store;
+    QVERIFY(store.installSnapshot(snapshot()));
+    const auto oldView = store.readSnapshot();
+    auto next = snapshot(QStringLiteral("snapshot-next"), 0);
+    next.identity.instanceId = QStringLiteral("instance-2");
+    next.identity.streamId = QStringLiteral("stream-2");
+    next.sessionEpoch = 8;
+    QVERIFY(!store.installSnapshot(next));
+    QVERIFY(store.readSnapshot() == oldView);
+    store.markStale();
+    const auto stale = store.readSnapshot();
+    QCOMPARE(stale->availability, PartitionAvailability::Stale);
+    auto oldEpoch = next;
+    oldEpoch.sessionEpoch = 7;
+    QVERIFY(!store.installSnapshot(oldEpoch));
+    auto reusedStreamId = next;
+    reusedStreamId.identity.streamId = QStringLiteral("stream-1");
+    QVERIFY(!store.installSnapshot(reusedStreamId));
+    auto foreignProject = next;
+    foreignProject.identity.projectId = QStringLiteral("project-2");
+    QVERIFY(!store.installSnapshot(foreignProject));
+    QVERIFY(store.readSnapshot() == stale);
+    QVERIFY(store.installSnapshot(std::move(next)));
+    const auto current = store.readSnapshot();
+    QCOMPARE(current->availability, PartitionAvailability::Current);
+    QCOMPARE(current->identity.instanceId, QStringLiteral("instance-2"));
+    QCOMPARE(current->nextSequence, quint64{0});
+    QCOMPARE(stale->identity.streamId, QStringLiteral("stream-1"));
+}
+
+void TestRealtimePartition::restoresCheckpointOnlyAsStaleAndWaitsForFreshSnapshot()
+{
+    PointPartitionStore restored;
+    auto invalid = snapshot();
+    invalid.points[QStringLiteral("point-1")].sourceGeneration = 4;
+    QVERIFY(!restored.restoreStale(invalid));
+    QVERIFY(!restored.readSnapshot());
+
+    QVERIFY(restored.restoreStale(snapshot()));
+    const auto stale = restored.readSnapshot();
+    QVERIFY(stale);
+    QCOMPARE(stale->availability, PartitionAvailability::Stale);
+    QCOMPARE(stale->sessionEpoch, quint64{0});
+    QCOMPARE(stale->points.value(QStringLiteral("point-1")).sourceTime->instant.nanos,
+             quint32{4000000});
+    QCOMPARE(stale->points.value(QStringLiteral("point-1")).quality.raw->bits,
+             quint64{9});
+    QVERIFY(!restored.restoreStale(snapshot()));
+    QVERIFY(restored.readSnapshot() == stale);
+
+    auto oldSessionBatch = batchFor(snapshot(), 42);
+    QVERIFY(!restored.applyUpdates(std::move(oldSessionBatch)));
+    QVERIFY(restored.readSnapshot() == stale);
+
+    auto fresh = snapshot(QStringLiteral("snapshot-fresh"), 42);
+    fresh.sessionEpoch = 1;
+    fresh.points[QStringLiteral("point-1")].value = DoublePointState::Off;
+    QVERIFY(restored.installSnapshot(std::move(fresh)));
+    const auto current = restored.readSnapshot();
+    QCOMPARE(current->availability, PartitionAvailability::Current);
+    QCOMPARE(current->sessionEpoch, quint64{1});
+    QCOMPARE(std::get<DoublePointState>(current->points.value(
+                 QStringLiteral("point-1")).value), DoublePointState::Off);
+    QCOMPARE(std::get<DoublePointState>(stale->points.value(
+                 QStringLiteral("point-1")).value), DoublePointState::On);
+}
+
+void TestRealtimePartition::checkpointCodecRoundTripsTypesAndRejectsCorruption()
+{
+    auto source = snapshot();
+    const QVector<TypedValue> values{
+        true, qint64{std::numeric_limits<qint64>::min()},
+        quint64{std::numeric_limits<quint64>::max()}, 12.5,
+        DecimalValue{-12345, 3}, EnumerationValue{QStringLiteral("trip")},
+        QStringLiteral("运行中")};
+    for (qsizetype i = 0; i < values.size(); ++i) {
+        auto point = source.points.value(QStringLiteral("point-1"));
+        point.pointId = QStringLiteral("point-%1").arg(i + 2);
+        point.value = values.at(i);
+        if (i == 0) point.sourceTime.reset();
+        source.points.insert(point.pointId, std::move(point));
+    }
+    QByteArray encoded;
+    QVERIFY(PointPartitionCheckpointCodec::encode(source, &encoded));
+    auto invalidQuality = source;
+    invalidQuality.points[QStringLiteral("point-1")].quality.validity =
+        static_cast<Validity>(99);
+    QByteArray rejected;
+    QVERIFY(!PointPartitionCheckpointCodec::encode(invalidQuality, &rejected));
+    auto reordered = source;
+    reordered.points.clear();
+    for (auto it = source.points.cbegin(); it != source.points.cend(); ++it)
+        reordered.points.insert(it.key(), it.value());
+    QByteArray second;
+    QVERIFY(PointPartitionCheckpointCodec::encode(reordered, &second));
+    QCOMPARE(encoded, second);
+
+    PointPartitionSnapshot decoded;
+    QVERIFY(PointPartitionCheckpointCodec::decode(encoded, &decoded));
+    QCOMPARE(decoded.points.size(), source.points.size());
+    QCOMPARE(decoded.availability, PartitionAvailability::Stale);
+    QCOMPARE(decoded.nextSequence, source.nextSequence);
+    QCOMPARE(decoded.identity.configRevision, source.identity.configRevision);
+    QCOMPARE(std::get<bool>(decoded.points.value(
+                 QStringLiteral("point-2")).value), true);
+    QCOMPARE(std::get<qint64>(decoded.points.value(
+                 QStringLiteral("point-3")).value),
+             std::numeric_limits<qint64>::min());
+    QCOMPARE(std::get<quint64>(decoded.points.value(
+                 QStringLiteral("point-4")).value),
+             std::numeric_limits<quint64>::max());
+    QCOMPARE(std::get<double>(decoded.points.value(
+                 QStringLiteral("point-5")).value), 12.5);
+    QCOMPARE(std::get<DecimalValue>(decoded.points.value(
+                 QStringLiteral("point-6")).value).coefficient, qint64{-12345});
+    QCOMPARE(std::get<EnumerationValue>(decoded.points.value(
+                 QStringLiteral("point-7")).value).code, QStringLiteral("trip"));
+    QCOMPARE(std::get<QString>(decoded.points.value(
+                 QStringLiteral("point-8")).value), QStringLiteral("运行中"));
+    QVERIFY(!decoded.points.value(QStringLiteral("point-2")).sourceTime);
+    QCOMPARE(decoded.points.value(QStringLiteral("point-1")).sourceTime->instant.nanos,
+             quint32{4000000});
+    PointPartitionStore restored;
+    QVERIFY(!restored.installSnapshot(decoded));
+    QVERIFY(restored.restoreStale(decoded));
+    QCOMPARE(restored.readSnapshot()->availability, PartitionAvailability::Stale);
+
+    const auto preserved = decoded;
+    auto changed = encoded;
+    changed[changed.size() - 1] = char(changed.back() ^ 1);
+    QVERIFY(!PointPartitionCheckpointCodec::decode(changed, &decoded));
+    QCOMPARE(decoded.points.size(), preserved.points.size());
+    changed = encoded;
+    changed[0] = 'X';
+    QVERIFY(!PointPartitionCheckpointCodec::decode(changed, &decoded));
+    changed = encoded;
+    changed.chop(1);
+    QVERIFY(!PointPartitionCheckpointCodec::decode(changed, &decoded));
+    changed = encoded;
+    changed.append('x');
+    QVERIFY(!PointPartitionCheckpointCodec::decode(changed, &decoded));
 }
 
 QTEST_MAIN(TestRealtimePartition)

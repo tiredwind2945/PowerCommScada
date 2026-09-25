@@ -6,6 +6,7 @@
 add_library(powercommscada_transport STATIC
     include/powercommscada/transport/HttpTypes.h
     include/powercommscada/transport/IHttpTransport.h
+    include/powercommscada/transport/IWebSocketPeer.h
     src/HttpTypes.cpp
 )
 target_include_directories(powercommscada_transport PUBLIC include)
@@ -15,10 +16,12 @@ target_link_libraries(powercommscada_transport PUBLIC Qt6::Core)
 # 只有组合根链接它；替换入口组件时替换本目标，业务代码不变。
 add_library(powercommscada_transport_qthttp STATIC
     include/powercommscada/transport/QtHttpTransport.h
+    include/powercommscada/transport/QtWebSocketPeer.h
     src/QtHttpTransport.cpp
+    src/QtWebSocketPeer.cpp
 )
 target_link_libraries(powercommscada_transport_qthttp
-    PUBLIC powercommscada_transport Qt6::HttpServer Qt6::Network
+    PUBLIC powercommscada_transport Qt6::HttpServer Qt6::Network Qt6::WebSockets
 )
 
 add_library(powercommscada_transport_qttlsframe STATIC

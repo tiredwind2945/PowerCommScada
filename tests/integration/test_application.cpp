@@ -1,8 +1,10 @@
 #include "powercommscada/app/Application.h"
+#include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/transport/QtHttpTransport.h"
 
 #include <QJsonArray>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -279,6 +281,118 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
     QTRY_COMPARE_WITH_TIMEOUT(duplicate.state(), QAbstractSocket::UnconnectedState, 5000);
     application.stop();
     QCOMPARE(application.forwardListeningPort(), quint16(0));
+
+    powercommscada::realtime::PointPartitionSnapshot stored;
+    stored.identity = {QStringLiteral("project-a"), QStringLiteral("node-1"),
+                       QStringLiteral("instance-1"),
+                       QStringLiteral("revision-authoritative"),
+                       QStringLiteral("stream-1")};
+    stored.snapshotId = QStringLiteral("snapshot-1");
+    stored.sessionEpoch = 7;
+    stored.nextSequence = 42;
+    powercommscada::realtime::PointCheckpoint storedCheckpoint;
+    QVERIFY(powercommscada::realtime::makePointCheckpoint(
+        stored, &storedCheckpoint));
+    powercommscada::app::ForwardIngress ingress;
+    QVERIFY2(ingress.start(config.forwardIngress,
+        {{QStringLiteral("project-a"), QStringLiteral("revision-authoritative")},
+         {QStringLiteral("project-b"), QStringLiteral("revision-hidden")}},
+        &error,
+        [](QStringView, QStringView, QStringView, QString *)
+            -> std::optional<QHash<QString,
+                powercommscada::integration::forward_::TrustedSnapshotBinding>> {
+            return QHash<QString,
+                powercommscada::integration::forward_::TrustedSnapshotBinding>{};
+        },
+        [storedCheckpoint](QStringView, QStringView, QString *) {
+            return std::optional{storedCheckpoint};
+        }), qPrintable(error));
+    const auto restored = ingress.pointSnapshot(u"node-1", u"project-a");
+    QVERIFY(restored);
+    QCOMPARE(restored->availability,
+             powercommscada::realtime::PartitionAvailability::Stale);
+    QCOMPARE(restored->nextSequence, quint64{42});
+    QSslSocket published;
+    published.setSslConfiguration(clientTls(directory.path(), QStringLiteral("client")));
+    published.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
+                                     ingress.listeningPort(),
+                                     QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(published.isEncrypted(), 5000);
+    published.write(frame(hello));
+    const QJsonArray projects = QJsonDocument::fromJson(takeFrame(&published))
+        .object().value(QStringLiteral("projects")).toArray();
+    QCOMPARE(projects.size(), 1);
+    QCOMPARE(projects.first().toObject()
+                 .value(QStringLiteral("expectedConfigRevision")),
+             QJsonValue(QStringLiteral("revision-authoritative")));
+    powercommscada::project::PublicationTask committed;
+    committed.publicationId = QStringLiteral("publication-1");
+    committed.projectId = QStringLiteral("project-a");
+    committed.revisionId = QStringLiteral("revision-next");
+    committed.nodeId = QStringLiteral("node-1");
+    committed.initiatedBy = QStringLiteral("user-1");
+    committed.sourceRowVersion = 1;
+    committed.artifactRowVersion = 1;
+    committed.modelSha256 = QByteArray(64, 'a');
+    committed.status = powercommscada::project::PublicationTaskStatus::Completed;
+    committed.createdAtUtc = QDateTime::currentDateTimeUtc().addSecs(-1);
+    committed.updatedAtUtc = QDateTime::currentDateTimeUtc();
+    auto uncommitted = committed;
+    uncommitted.status =
+        powercommscada::project::PublicationTaskStatus::NodeAppliedPendingCommit;
+    QVERIFY(!ingress.adoptCommittedSingleNode(uncommitted));
+    auto wrongNode = committed;
+    wrongNode.nodeId = QStringLiteral("node-other");
+    QVERIFY(!ingress.adoptCommittedSingleNode(wrongNode));
+    QSignalSpy pointChanges(&ingress,
+        &powercommscada::app::ForwardIngress::pointStateChanged);
+    QVERIFY(ingress.adoptCommittedSingleNode(committed));
+    QVERIFY(pointChanges.size() >= 1);
+    QCOMPARE(pointChanges.first().at(0).toString(), QStringLiteral("node-1"));
+    QCOMPARE(pointChanges.first().at(1).toString(), QStringLiteral("project-a"));
+    QTRY_COMPARE_WITH_TIMEOUT(published.state(),
+                              QAbstractSocket::UnconnectedState, 5000);
+    QSslSocket refreshed;
+    refreshed.setSslConfiguration(clientTls(directory.path(), QStringLiteral("client")));
+    refreshed.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
+                                     ingress.listeningPort(),
+                                     QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(refreshed.isEncrypted(), 5000);
+    refreshed.write(frame(hello));
+    const QJsonArray refreshedProjects = QJsonDocument::fromJson(takeFrame(&refreshed))
+        .object().value(QStringLiteral("projects")).toArray();
+    QCOMPARE(refreshedProjects.size(), 1);
+    QCOMPARE(refreshedProjects.first().toObject()
+                 .value(QStringLiteral("expectedConfigRevision")),
+             QJsonValue(QStringLiteral("revision-next")));
+    ingress.stop();
+
+    auto untrustedImage = stored;
+    untrustedImage.sourceGenerations.insert(QStringLiteral("binding-unknown"), 1);
+    powercommscada::realtime::PointState untrustedPoint;
+    untrustedPoint.pointId = QStringLiteral("point-unknown");
+    untrustedPoint.bindingId = QStringLiteral("binding-unknown");
+    untrustedPoint.channelId = QStringLiteral("channel-unknown");
+    untrustedPoint.sourceGeneration = 1;
+    untrustedImage.points.insert(untrustedPoint.pointId, untrustedPoint);
+    powercommscada::realtime::PointCheckpoint untrustedCheckpoint;
+    QVERIFY(powercommscada::realtime::makePointCheckpoint(
+        untrustedImage, &untrustedCheckpoint));
+    powercommscada::app::ForwardIngress invalidIngress;
+    QVERIFY(!invalidIngress.start(config.forwardIngress,
+        {{QStringLiteral("project-a"), QStringLiteral("revision-authoritative")}},
+        &error,
+        [](QStringView, QStringView, QStringView, QString *)
+            -> std::optional<QHash<QString,
+                powercommscada::integration::forward_::TrustedSnapshotBinding>> {
+            return QHash<QString,
+                powercommscada::integration::forward_::TrustedSnapshotBinding>{};
+        },
+        [untrustedCheckpoint](QStringView, QStringView, QString *) {
+            return std::optional{untrustedCheckpoint};
+        }));
+    QVERIFY(error.contains(QStringLiteral("绑定")));
+    invalidIngress.stop();
 }
 
 void TestApplication::servesHealthAndStopsCleanly()
@@ -341,9 +455,12 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/html")));
     QVERIFY(html.contains(QByteArrayLiteral("id=\"login-form\"")));
     QVERIFY(html.contains(QByteArrayLiteral("id=\"engineering-panel\"")));
+    QVERIFY(html.contains(QByteArrayLiteral("id=\"ops-panel\"")));
+    QVERIFY(html.contains(QByteArrayLiteral("id=\"ops-point-form\"")));
     QVERIFY(html.contains(QByteArrayLiteral("/assets/login.js")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("default-src 'self'")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
+    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("connect-src 'self' ws: wss:")));
 
     const QByteArray script = requestBytes(
         &client, QUrl(baseUrl + QStringLiteral("/assets/login.js")),
@@ -353,6 +470,8 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/auth/login")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/projects")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/iam/users")));
+    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/latest")));
+    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/subscribe")));
 
     application.stop();
 }

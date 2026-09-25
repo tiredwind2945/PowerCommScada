@@ -26,6 +26,8 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/PublicationPreparationGate.h
     include/powercommscada/project/PublicationPreparationWorker.h
     include/powercommscada/project/PublicationTaskPackageCodec.h
+    include/powercommscada/project/PointCheckpointPackageCodec.h
+    include/powercommscada/project/HistorySamplePackageCodec.h
     include/powercommscada/project/ProjectRevisionPackageCodec.h
     include/powercommscada/project/ProjectPackageCodec.h
     include/powercommscada/project/ReferenceRewriteMap.h
@@ -44,6 +46,8 @@ target_sources(powercommscada_project PRIVATE
     src/PublicationPreparationGate.cpp
     src/PublicationPreparationWorker.cpp
     src/PublicationTaskPackageCodec.cpp
+    src/PointCheckpointPackageCodec.cpp
+    src/HistorySamplePackageCodec.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp
@@ -55,4 +59,4 @@ target_sources(powercommscada_project PRIVATE
 
 target_link_libraries(powercommscada_project
     PUBLIC powercommscada_persistence powercommscada_identity
-           powercommscada_integration_forward)
+           powercommscada_integration_forward powercommscada_history)

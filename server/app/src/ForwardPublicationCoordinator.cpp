@@ -1,4 +1,5 @@
 #include "powercommscada/app/ForwardPublicationCoordinator.h"
+#include "powercommscada/app/ForwardIngress.h"
 
 #include <QFutureWatcher>
 #include <QThread>
@@ -29,9 +30,10 @@ ForwardPublicationCoordinator::ForwardPublicationCoordinator(
     identity::BoundedAuthenticationWorker &identity,
     BoundedPublicationPreparationWorker &publications,
     const integration::forward_::IRuntimeModelValidator &validator,
+    ForwardIngress *ingress,
     QObject *parent)
     : QObject(parent), m_identity(identity), m_publications(publications),
-      m_validator(validator) {}
+      m_validator(validator), m_ingress(ingress) {}
 
 ForwardPublicationCoordinator::~ForwardPublicationCoordinator()
 {
@@ -284,6 +286,12 @@ void ForwardPublicationCoordinator::finish(const PublicationTask &task)
     if (m_phase == Phase::Finished) return;
     m_phase = Phase::Finished;
     clearToken();
+    if (task.status == PublicationTaskStatus::Completed && m_ingress
+        && !m_ingress->adoptCommittedSingleNode(task)) {
+        if (m_session) m_session->revoke();
+        emit blocked(QStringLiteral("PUBLICATION_TRUSTED_REVISION_REFRESH_FAILED"));
+        return;
+    }
     emit terminal(task);
 }
 

@@ -4,6 +4,7 @@
 #include "powercommscada/project/ILogicalPointRepository.h"
 
 #include <memory>
+#include <QHash>
 
 namespace powercommscada::persistence::mysql {
 
@@ -26,6 +27,11 @@ public:
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion,
         quint64 expectedPointRowVersion) override;
+
+    /// 只读投影：从已发布修订和节点通道取得快照预期点位归属。
+    /// 不信任 Forward 自报的点表，调用方按工程/修订/节点缓存并在发布后刷新。
+    DbResult<QHash<QString, project::Iec104InputBinding>> publishedInputBindings(
+        QStringView projectId, QStringView revisionId, QStringView nodeId);
 
 private:
     class Impl;

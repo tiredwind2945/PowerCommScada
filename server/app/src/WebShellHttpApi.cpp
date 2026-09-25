@@ -32,7 +32,7 @@ void addSecurityHeaders(transport::HttpResponse *response, bool document)
         {QByteArrayLiteral("Content-Security-Policy"),
          QByteArrayLiteral(
              "default-src 'self'; script-src 'self'; style-src 'self'; "
-             "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+             "img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; "
              "frame-ancestors 'none'; form-action 'self'")});
     response->headers.push_back(
         {QByteArrayLiteral("X-Frame-Options"), QByteArrayLiteral("DENY")});

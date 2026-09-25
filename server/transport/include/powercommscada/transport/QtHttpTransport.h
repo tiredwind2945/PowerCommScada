@@ -6,13 +6,16 @@
 #include <QHttpServerRequest>
 #include <QHttpServerResponse>
 #include <QObject>
+#include <QSet>
 
 #include <memory>
 #include <vector>
 
 class QTcpServer;
+class QWebSocket;
 
 namespace powercommscada::transport {
+class QtWebSocketPeer;
 
 /// 基于 Qt HTTP Server 的传输实现。
 ///
@@ -36,6 +39,8 @@ public:
     void addRoute(const QString &method, const QString &path, Handler handler) override;
     void addAsyncRoute(const QString &method, const QString &path,
                        AsyncHandler handler) override;
+    void addWebSocketRoute(const QString &path, WebSocketGuard guard,
+                           WebSocketHandler handler) override;
 
 private:
     struct RouteEntry
@@ -45,11 +50,18 @@ private:
         Handler handler;
         AsyncHandler asyncHandler;
     };
+    struct WebSocketEntry
+    {
+        QString path;
+        WebSocketGuard guard;
+        WebSocketHandler handler;
+    };
 
     /// 把大写方法名映射为 Qt 枚举；无法识别时返回 Unknown。
     static QHttpServerRequest::Method toMethod(const QString &method);
 
     static HttpRequest toRequestView(const QHttpServerRequest &request);
+    static HttpRequest toRequestView(const QWebSocket &socket);
 
     /// 统一的方法匹配与错误应答：路径匹配但方法不符返回 405，无匹配路径返回 404。
     QFuture<QHttpServerResponse> dispatch(const HttpRequest &request);
@@ -62,9 +74,13 @@ private:
                                                  const HttpRequest &request);
 
     void registerPathInServer(QHttpServer &server, const QString &path);
+    void registerWebSocketEntry(QHttpServer &server, const WebSocketEntry &entry);
+    void acceptWebSocket(QHttpServer &server);
 
     /// 路由表跨 listen / stop 保留。
     std::vector<RouteEntry> m_routes;
+    std::vector<WebSocketEntry> m_webSocketRoutes;
+    QSet<QtWebSocketPeer *> m_webSocketPeers;
     /// 每次 listen() 重建；stop() 时释放。
     std::unique_ptr<QHttpServer> m_server;
     /// 由 m_server 托管生命周期，本指针仅用于查询端口与关闭监听。

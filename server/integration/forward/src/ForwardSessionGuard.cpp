@@ -111,6 +111,7 @@ bool ForwardSessionGuard::open(
     }
     if (!validWelcome(candidate)) return false;
     m_welcome = std::move(candidate);
+    m_reportedActualRevision = hello.appliedConfigRevision;
     m_capabilities = hello.capabilities;
     m_open = true;
     return true;
@@ -132,7 +133,13 @@ bool ForwardSessionGuard::matchesContext(
     const auto revision = m_welcome.expectedConfigRevisions.constFind(
         identity.projectId);
     return revision != m_welcome.expectedConfigRevisions.cend()
-        && !revision->isEmpty() && *revision == identity.configRevision;
+        && !revision->isEmpty() && *revision == identity.configRevision
+        && m_reportedActualRevision == *revision;
+}
+
+bool ForwardSessionGuard::allowsPointStream(const PointStreamIdentity &identity) const
+{
+    return matchesContext(identity);
 }
 
 bool ForwardSessionGuard::allowsSnapshotCursor(
@@ -169,6 +176,7 @@ bool ForwardSessionGuard::allowsEventBatch(
 void ForwardSessionGuard::clear()
 {
     m_welcome = {};
+    m_reportedActualRevision.clear();
     m_capabilities.clear();
     m_open = false;
 }

@@ -10,6 +10,8 @@
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/Application.h"
@@ -52,6 +54,8 @@ using powercommscada::persistence::mysql::MySqlChannelRepository;
 using powercommscada::persistence::mysql::MySqlNodeRuntimeArtifactRepository;
 using powercommscada::persistence::mysql::MySqlPublicationTaskRepository;
 using powercommscada::persistence::mysql::MySqlSessionRepository;
+using powercommscada::persistence::mysql::MySqlPointCheckpointRepository;
+using powercommscada::persistence::mysql::MySqlHistorySampleRepository;
 using powercommscada::persistence::mysql::loadMySqlMigrations;
 using powercommscada::project::Project;
 using powercommscada::project::ProjectStatus;
@@ -234,9 +238,9 @@ int main(int argc, char *argv[])
         const auto repeat = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
-        if (migration.value().versionAfter != 13
-            || !repeat || repeat.value().versionAfter != 13) {
-            qCritical() << "MySQL schema 未到达发布任务状态版本 13";
+        if (migration.value().versionAfter != 15
+            || !repeat || repeat.value().versionAfter != 15) {
+            qCritical() << "MySQL schema 未到达历史样本版本 15";
             return 1;
         }
 
@@ -267,6 +271,141 @@ int main(int argc, char *argv[])
         if (duplicate
             || duplicate.error().code != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL Project Repository 未拒绝重复稳定 ID";
+            return 1;
+        }
+        auto checkpointRepositoryResult = MySqlPointCheckpointRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!checkpointRepositoryResult) {
+            qCritical() << "MySQL 点值检查点仓储连接失败"
+                        << checkpointRepositoryResult.error().diagnosticCode;
+            return 1;
+        }
+        auto checkpoints = checkpointRepositoryResult.takeValue();
+        powercommscada::realtime::PointPartitionSnapshot checkpointImage;
+        checkpointImage.identity = {projectId, QStringLiteral("node-checkpoint"),
+            QStringLiteral("instance-checkpoint"), QStringLiteral("revision-checkpoint"),
+            QStringLiteral("stream-checkpoint")};
+        checkpointImage.snapshotId = QStringLiteral("snapshot-checkpoint-1");
+        checkpointImage.sessionEpoch = 1;
+        checkpointImage.nextSequence = 17;
+        powercommscada::realtime::PointCheckpoint firstCheckpoint;
+        if (!powercommscada::realtime::makePointCheckpoint(
+                checkpointImage, &firstCheckpoint)
+            || !checkpoints->replace(firstCheckpoint, std::nullopt)) {
+            qCritical() << "MySQL 首次检查点保存失败";
+            return 1;
+        }
+        const auto loadedCheckpoint = checkpoints->load(
+            projectId, QStringLiteral("node-checkpoint"));
+        if (!loadedCheckpoint || !loadedCheckpoint.value()
+            || loadedCheckpoint.value()->checkpointId != firstCheckpoint.checkpointId) {
+            qCritical() << "MySQL 检查点读取或完整性验证失败";
+            return 1;
+        }
+        checkpointImage.snapshotId = QStringLiteral("snapshot-checkpoint-2");
+        checkpointImage.nextSequence = 18;
+        powercommscada::realtime::PointCheckpoint secondCheckpoint;
+        if (!powercommscada::realtime::makePointCheckpoint(
+                checkpointImage, &secondCheckpoint)) {
+            qCritical() << "第二份检查点编码失败";
+            return 1;
+        }
+        const auto staleCheckpointWrite = checkpoints->replace(
+            secondCheckpoint, QStringLiteral("wrong-checkpoint-id"));
+        if (staleCheckpointWrite
+            || staleCheckpointWrite.error().code
+                != powercommscada::persistence::DbErrorCode::InvalidData) {
+            qCritical() << "MySQL 检查点未拒绝无效期望 ID";
+            return 1;
+        }
+        const auto wrongCheckpointId = QString(64, QLatin1Char('0'));
+        const auto conflictingWrite = checkpoints->replace(
+            secondCheckpoint, wrongCheckpointId);
+        if (conflictingWrite
+            || conflictingWrite.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 检查点未拒绝过期版本";
+            return 1;
+        }
+        if (!checkpoints->replace(
+                secondCheckpoint, firstCheckpoint.checkpointId)) {
+            qCritical() << "MySQL 检查点乐观替换失败";
+            return 1;
+        }
+        const auto afterCheckpoint = checkpoints->load(
+            projectId, QStringLiteral("node-checkpoint"));
+        if (!afterCheckpoint || !afterCheckpoint.value()
+            || afterCheckpoint.value()->checkpointId != secondCheckpoint.checkpointId
+            || afterCheckpoint.value()->nextSequence != 18) {
+            qCritical() << "MySQL 检查点替换结果错误";
+            return 1;
+        }
+        auto historyResult = MySqlHistorySampleRepository::connect(
+            config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+        if (!historyResult) {
+            qCritical() << "MySQL 历史样本仓储连接失败"
+                        << historyResult.error().diagnosticCode;
+            return 1;
+        }
+        auto historyRepository = historyResult.takeValue();
+        powercommscada::history::HistorySample sample;
+        sample.identity = {projectId, QStringLiteral("node-history"),
+            QStringLiteral("instance-history"), QStringLiteral("revision-history"),
+            QStringLiteral("stream-history")};
+        sample.sessionEpoch = 3;
+        sample.sequence = 9007199254740993ULL;
+        sample.point.pointId = QStringLiteral("point-history");
+        sample.point.bindingId = QStringLiteral("binding-history");
+        sample.point.channelId = QStringLiteral("channel-history");
+        sample.point.sourceGeneration = 4;
+        sample.point.value = quint64{9007199254740997ULL};
+        sample.point.quality.validity = powercommscada::realtime::Validity::Suspect;
+        sample.point.sourceTime = powercommscada::realtime::SourceInstant{
+            {101, 125000000}, powercommscada::realtime::TimePrecision::Millisecond,
+            false};
+        sample.point.receivedTime = {102, 987654321};
+        if (!historyRepository->appendBatch({sample})
+            || !historyRepository->appendBatch({sample})) {
+            qCritical() << "MySQL 历史样本写入或同内容重试失败";
+            return 1;
+        }
+        const auto samples = historyRepository->query(projectId,
+            QStringLiteral("point-history"), {102, 0}, {103, 0}, 10);
+        if (!samples || samples.value().size() != 1
+            || samples.value().first().sequence != sample.sequence
+            || std::get<quint64>(samples.value().first().point.value)
+                != std::get<quint64>(sample.point.value)
+            || samples.value().first().point.receivedTime.nanos != 987654321
+            || !samples.value().first().point.sourceTime
+            || samples.value().first().point.sourceTime->trusted) {
+            qCritical() << "MySQL 历史样本往返丢失类型或双时标";
+            return 1;
+        }
+        auto changedHistorySample = sample;
+        changedHistorySample.point.value = quint64{9007199254740998ULL};
+        const auto conflict = historyRepository->appendBatch({changedHistorySample});
+        if (conflict || conflict.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 历史样本未拒绝同键异内容";
+            return 1;
+        }
+        auto later = sample;
+        later.sequence += 1;
+        later.point.receivedTime.nanos += 1;
+        const auto partial = historyRepository->appendBatch(
+            {later, changedHistorySample});
+        const auto afterRollback = historyRepository->query(projectId,
+            QStringLiteral("point-history"), {102, 0}, {103, 0}, 10);
+        if (partial || partial.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || !afterRollback || afterRollback.value().size() != 1) {
+            qCritical() << "MySQL 历史样本批次冲突后未整体回滚";
+            return 1;
+        }
+        const auto exclusive = historyRepository->query(projectId,
+            QStringLiteral("point-history"), {102, 0}, {102, 987654321}, 10);
+        if (!exclusive || !exclusive.value().isEmpty()) {
+            qCritical() << "MySQL 历史查询上界不是排他的";
             return 1;
         }
 
@@ -767,11 +906,29 @@ int main(int argc, char *argv[])
             taskId, *readOne.value(), QStringLiteral("user-it"), {}, true);
         const auto loadedTask = tasks->find(taskId);
         const auto currentSource = tasks->loadCurrentSource(taskId);
+        powercommscada::project::PublicationTaskCreationRequest storedRequest;
+        storedRequest.publicationId = QStringLiteral("publication-stored-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        storedRequest.projectId = projectId;
+        storedRequest.revisionId = inheritedDraft.revisionId;
+        storedRequest.nodeId = readOne.value()->nodeId;
+        storedRequest.sourceRowVersion = readOne.value()->sourceRowVersion;
+        storedRequest.artifactRowVersion = readOne.value()->rowVersion;
+        storedRequest.activationRequired = true;
+        const auto createdFromStored = tasks->createPendingFromStored(
+            storedRequest, QStringLiteral("user-it"));
+        storedRequest.artifactRowVersion += 1;
+        const auto staleStored = tasks->createPendingFromStored(
+            storedRequest, QStringLiteral("user-it"));
         const QString noActivationId = QStringLiteral("publication-no-activation-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto noActivation = tasks->createPending(
             noActivationId, *readOne.value(), QStringLiteral("user-it"), {}, false);
-        const auto noActivationSource = tasks->loadCurrentSource(noActivationId);
+        const auto wrongBaseline = tasks->createPending(
+            QStringLiteral("publication-wrong-baseline-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)),
+            *readOne.value(), QStringLiteral("user-it"),
+            QStringLiteral("revision-not-active"), true);
         if (!pending || pending.value().status !=
                             powercommscada::project::PublicationTaskStatus::PendingAuthorization
             || pending.value().rowVersion != 1
@@ -784,8 +941,14 @@ int main(int argc, char *argv[])
                 != readOne.value()->modelJson
             || currentSource.value().revisionRowVersion
                 != beforeSecondNode + 2
-            || !noActivation || noActivationSource
-            || noActivationSource.error().code
+            || !createdFromStored
+            || createdFromStored.value().publicationId
+                != storedRequest.publicationId
+            || staleStored || staleStored.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || noActivation || noActivation.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict
+            || wrongBaseline || wrongBaseline.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 待授权发布任务保存或读取失败"
                         << "create" << (pending ? QStringLiteral("ok") : pending.error().diagnosticCode)
@@ -852,8 +1015,46 @@ int main(int argc, char *argv[])
             || rejectedMultiCommit.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict
             || !projectAfterMultiCommit || !projectAfterMultiCommit.value()
-            || *projectAfterMultiCommit.value() != *projectBeforeMultiCommit.value()) {
+            || !(*projectAfterMultiCommit.value()
+                 == *projectBeforeMultiCommit.value())) {
             qCritical() << "MySQL 发布任务状态转换或版本条件失败";
+            return 1;
+        }
+        const QString interruptedPrepareId = QStringLiteral("publication-interrupted-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto interruptedPending = tasks->createPending(
+            interruptedPrepareId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+        const auto interruptedPreparing = tasks->transition(
+            interruptedPrepareId, PublicationStatus::PendingAuthorization,
+            PublicationStatus::Preparing, 1);
+        const QString interruptedPreparedId = QStringLiteral("publication-prepared-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto preparedPending = tasks->createPending(
+            interruptedPreparedId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+        const auto preparingForPrepared = tasks->transition(
+            interruptedPreparedId, PublicationStatus::PendingAuthorization,
+            PublicationStatus::Preparing, 1);
+        const auto interruptedPrepared = tasks->transition(
+            interruptedPreparedId, PublicationStatus::Preparing,
+            PublicationStatus::Prepared, 2);
+        const QString interruptedActivateId = QStringLiteral("publication-activating-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto activatingPending = tasks->createPending(
+            interruptedActivateId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+        const auto preparingForActivate = tasks->transition(
+            interruptedActivateId, PublicationStatus::PendingAuthorization,
+            PublicationStatus::Preparing, 1);
+        const auto preparedForActivate = tasks->transition(
+            interruptedActivateId, PublicationStatus::Preparing,
+            PublicationStatus::Prepared, 2);
+        const auto interruptedActivating = tasks->transition(
+            interruptedActivateId, PublicationStatus::Prepared,
+            PublicationStatus::Activating, 3);
+        if (!interruptedPending || !interruptedPreparing
+            || !preparedPending || !preparingForPrepared || !interruptedPrepared
+            || !activatingPending || !preparingForActivate
+            || !preparedForActivate || !interruptedActivating) {
+            qCritical() << "MySQL 无法建立中断发布任务测试数据";
             return 1;
         }
         powercommscada::project::BoundedPublicationPreparationWorker publicationWorker(
@@ -870,6 +1071,31 @@ int main(int argc, char *argv[])
         QString publicationWorkerError;
         if (!publicationWorker.start(&publicationWorkerError)) {
             qCritical() << "MySQL 发布准备工作线程启动失败" << publicationWorkerError;
+            return 1;
+        }
+        const auto recovery = publicationWorker.recoverySummary();
+        const auto recoveredPrepare = tasks->find(interruptedPrepareId);
+        const auto recoveredPrepared = tasks->find(interruptedPreparedId);
+        const auto recoveredActivating = tasks->find(interruptedActivateId);
+        const auto recoveredApplied = tasks->find(multiNodeId);
+        const auto untouchedPending = tasks->find(taskId);
+        if (recovery.failedBeforeActivation < 2
+            || recovery.actualUnknownAfterActivation < 2
+            || !recoveredPrepare || !recoveredPrepare.value()
+            || recoveredPrepare.value()->status != PublicationStatus::Failed
+            || recoveredPrepare.value()->rowVersion != 3
+            || !recoveredPrepared || !recoveredPrepared.value()
+            || recoveredPrepared.value()->status != PublicationStatus::Failed
+            || recoveredPrepared.value()->rowVersion != 4
+            || !recoveredActivating || !recoveredActivating.value()
+            || recoveredActivating.value()->status != PublicationStatus::ActualUnknown
+            || recoveredActivating.value()->rowVersion != 5
+            || !recoveredApplied || !recoveredApplied.value()
+            || recoveredApplied.value()->status != PublicationStatus::ActualUnknown
+            || recoveredApplied.value()->rowVersion != 6
+            || !untouchedPending || !untouchedPending.value()
+            || untouchedPending.value()->status != PublicationStatus::PendingAuthorization) {
+            qCritical() << "MySQL 中断发布任务恢复状态不正确";
             return 1;
         }
         powercommscada::identity::UserAccount publicationUser;
@@ -907,8 +1133,7 @@ int main(int argc, char *argv[])
         publicationWelcome.instanceId = QStringLiteral("instance-it");
         publicationWelcome.sessionEpoch = 1;
         publicationWelcome.maxBatchBytes = 4096;
-        publicationWelcome.expectedConfigRevisions.insert(projectId,
-            inheritedDraft.revisionId);
+        publicationWelcome.expectedConfigRevisions.insert(projectId, QString{});
         auto publicationPreparation = publicationWorker.submit(
             taskId, std::move(publicationIdentityResult), publicationWelcome,
             {QStringLiteral("configFirstApply")});
@@ -1049,6 +1274,94 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 单节点发布原子确认或并发保护失败"
                         << (soloCommitted ? QStringLiteral("committed")
                                           : soloCommitted.error().diagnosticCode);
+            return 1;
+        }
+        const auto activeRevisions = tasks->activeRevisions({
+            soloProject.projectId, projectId, QStringLiteral("missing-project-it")});
+        if (!activeRevisions || activeRevisions.value().size() != 1
+            || activeRevisions.value().value(soloProject.projectId)
+                != soloDraft.revisionId) {
+            qCritical() << "MySQL 启动生效版本快照未区分已发布与未发布工程";
+            return 1;
+        }
+        powercommscada::project::ProjectRevision nextSoloDraft;
+        nextSoloDraft.revisionId = QStringLiteral("solo-next-revision-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        nextSoloDraft.projectId = soloProject.projectId;
+        nextSoloDraft.basedOnRevisionId = soloDraft.revisionId;
+        nextSoloDraft.changeNote = QStringLiteral("已启用工程后续发布草稿");
+        const auto nextSoloRevision = revisions->createDraft(
+            nextSoloDraft, soloAfterCommit.value()->rowVersion,
+            soloRevisionAfterCommit.value()->rowVersion);
+        if (!nextSoloRevision) {
+            qCritical() << "MySQL 已启用工程后续草稿创建失败"
+                        << nextSoloRevision.error().diagnosticCode;
+            return 1;
+        }
+        const auto nextSoloModel = modelService.buildForNode(
+            nextSoloDraft.revisionId, nextSoloRevision.value().rowVersion,
+            soloChannel.nodeId);
+        if (!nextSoloModel) {
+            qCritical() << "MySQL 已启用工程后续节点模型生成失败"
+                        << nextSoloModel.error().diagnosticCode;
+            return 1;
+        }
+        const auto nextSoloArtifact = artifacts->saveFromDraft(nextSoloModel.value(), 0);
+        if (!nextSoloArtifact) {
+            qCritical() << "MySQL 已启用工程后续节点工件保存失败"
+                        << nextSoloArtifact.error().diagnosticCode;
+            return 1;
+        }
+        powercommscada::project::PublicationTaskCreationRequest nextSoloRequest;
+        nextSoloRequest.publicationId = QStringLiteral("solo-next-publication-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        nextSoloRequest.projectId = soloProject.projectId;
+        nextSoloRequest.revisionId = nextSoloDraft.revisionId;
+        nextSoloRequest.nodeId = soloChannel.nodeId;
+        nextSoloRequest.sourceRowVersion = nextSoloArtifact.value().sourceRowVersion;
+        nextSoloRequest.artifactRowVersion = nextSoloArtifact.value().rowVersion;
+        nextSoloRequest.expectedActualRevision = soloDraft.revisionId;
+        const auto nextSoloPending = tasks->createPendingFromStored(
+            nextSoloRequest, QStringLiteral("user-it"));
+        nextSoloRequest.publicationId = QStringLiteral("solo-wrong-base-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        nextSoloRequest.expectedActualRevision.clear();
+        const auto nextSoloWrongBaseline = tasks->createPendingFromStored(
+            nextSoloRequest, QStringLiteral("user-it"));
+        if (!nextSoloPending
+            || nextSoloPending.value().status != PublicationStatus::PendingAuthorization
+            || nextSoloPending.value().activationRequired
+            || nextSoloPending.value().expectedActualRevision != soloDraft.revisionId
+            || nextSoloWrongBaseline
+            || nextSoloWrongBaseline.error().code
+                != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 已启用工程普通发布任务或生效基线校验失败";
+            return 1;
+        }
+        Project corruptProject;
+        corruptProject.projectId = QStringLiteral("corrupt-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        corruptProject.name = QStringLiteral("损坏版本引用测试工程");
+        corruptProject.status = ProjectStatus::Active;
+        corruptProject.activeRevisionId = QStringLiteral("missing-revision-it");
+        const auto corruptCreated = repository->create(corruptProject);
+        const auto corruptSnapshot = tasks->activeRevisions({corruptProject.projectId});
+        if (!corruptCreated || corruptSnapshot
+            || corruptSnapshot.error().diagnosticCode
+                != QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_RECORD_INVALID")) {
+            qCritical() << "MySQL 启动快照未拒绝悬空活动修订";
+            return 1;
+        }
+        Project wrongOwner = corruptProject;
+        wrongOwner.projectId = QStringLiteral("wrong-owner-it-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        wrongOwner.activeRevisionId = soloDraft.revisionId;
+        const auto wrongOwnerCreated = repository->create(wrongOwner);
+        const auto wrongOwnerSnapshot = tasks->activeRevisions({wrongOwner.projectId});
+        if (!wrongOwnerCreated || wrongOwnerSnapshot
+            || wrongOwnerSnapshot.error().diagnosticCode
+                != QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_RECORD_INVALID")) {
+            qCritical() << "MySQL 启动快照未拒绝跨工程活动修订";
             return 1;
         }
 #else

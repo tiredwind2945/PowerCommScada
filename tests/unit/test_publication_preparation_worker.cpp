@@ -16,6 +16,12 @@ struct Activity
     std::atomic<quintptr> readOn{0};
     std::atomic<quintptr> transitionOn{0};
     std::atomic<quintptr> commitOn{0};
+    std::atomic<quintptr> recoveryOn{0};
+    std::atomic<quintptr> revisionsOn{0};
+    std::atomic<quintptr> creationOn{0};
+    std::atomic<int> creations{0};
+    std::atomic<bool> recoveryFails{false};
+    std::atomic<bool> revisionsFail{false};
     std::atomic<bool> reading{false};
 };
 
@@ -54,10 +60,47 @@ public:
         : activity(std::move(state)), current(source(now))
     { activity->createdOn = reinterpret_cast<quintptr>(QThread::currentThreadId()); }
 
+    persistence::DbResult<project::PublicationRecoverySummary>
+    reconcileInterrupted() override
+    {
+        activity->recoveryOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
+        if (activity->recoveryFails)
+            return persistence::DbResult<project::PublicationRecoverySummary>::failure(
+                {persistence::DbErrorCode::Unavailable, {},
+                 QStringLiteral("RECOVERY_TEST_FAILURE"), true});
+        return persistence::DbResult<project::PublicationRecoverySummary>::success({});
+    }
+
+    persistence::DbResult<QHash<QString, QString>> activeRevisions(
+        const QSet<QString> &projectIds) override
+    {
+        activity->revisionsOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
+        if (activity->revisionsFail)
+            return persistence::DbResult<QHash<QString, QString>>::failure(
+                {persistence::DbErrorCode::Unavailable, {},
+                 QStringLiteral("REVISION_TEST_FAILURE"), true});
+        QHash<QString, QString> result;
+        if (projectIds.contains(QStringLiteral("project-1")))
+            result.insert(QStringLiteral("project-1"), QStringLiteral("revision-1"));
+        return persistence::DbResult<QHash<QString, QString>>::success(result);
+    }
+
     persistence::DbResult<project::PublicationTask> createPending(
         QStringView, const project::NodeRuntimeArtifact &, QStringView,
         QStringView, bool) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
+    persistence::DbResult<project::PublicationTask> createPendingFromStored(
+        const project::PublicationTaskCreationRequest &request,
+        QStringView initiatedBy) override
+    {
+        activity->creationOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
+        ++activity->creations;
+        if (request.projectId != current.task.projectId
+            || request.publicationId != current.task.publicationId
+            || initiatedBy != current.task.initiatedBy)
+            return persistence::DbResult<project::PublicationTask>::failure({});
+        return persistence::DbResult<project::PublicationTask>::success(current.task);
+    }
     persistence::DbResult<std::optional<project::PublicationTask>> find(
         QStringView) override
     { return persistence::DbResult<std::optional<project::PublicationTask>>::failure({}); }
@@ -155,6 +198,8 @@ class TestPublicationPreparationWorker : public QObject
     Q_OBJECT
 private slots:
     void boundsRequestsAndOwnsRepositoryThread();
+    void recoveryFailurePreventsWorkerStartup();
+    void revisionReadFailurePreventsWorkerStartup();
 };
 
 void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
@@ -162,6 +207,7 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     auto activity = std::make_shared<Activity>();
     project::PublicationPreparationPolicy policy;
     policy.maximumInFlightRequests = 1;
+    policy.startupProjectIds = {QStringLiteral("project-1")};
     const QDateTime now = QDateTime::currentDateTimeUtc();
     project::BoundedPublicationPreparationWorker worker(
         [activity, now](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
@@ -170,6 +216,31 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     QString error;
     QVERIFY2(worker.start(&error), qPrintable(error));
     QVERIFY(worker.isRunning());
+    QCOMPARE(activity->recoveryOn.load(), activity->createdOn.load());
+    QCOMPARE(activity->revisionsOn.load(), activity->createdOn.load());
+    QCOMPARE(worker.startupActiveRevisions().value(QStringLiteral("project-1")),
+             QStringLiteral("revision-1"));
+    project::PublicationTaskCreationRequest creation;
+    creation.publicationId = QStringLiteral("publication-1");
+    creation.projectId = QStringLiteral("project-1");
+    creation.revisionId = QStringLiteral("revision-1");
+    creation.nodeId = QStringLiteral("node-1");
+    creation.sourceRowVersion = 2;
+    creation.artifactRowVersion = 1;
+    auto created = worker.submitCreatePending(creation, session(now));
+    QVERIFY(created.accepted());
+    created.result.waitForFinished();
+    QVERIFY(created.result.result());
+    QCOMPARE(activity->creationOn.load(), activity->createdOn.load());
+    QCOMPARE(activity->creations.load(), 1);
+    creation.activationRequired = true;
+    auto deniedCreation = worker.submitCreatePending(creation, session(now));
+    QVERIFY(deniedCreation.accepted());
+    deniedCreation.result.waitForFinished();
+    QVERIFY(!deniedCreation.result.result());
+    QCOMPARE(deniedCreation.result.result().error().code,
+             persistence::DbErrorCode::PermissionDenied);
+    QCOMPARE(activity->creations.load(), 1);
     auto first = worker.submit(QStringLiteral("publication-1"), session(now),
                                welcome(), {QStringLiteral("configFirstApply")});
     QVERIFY(first.accepted());
@@ -181,7 +252,7 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     QCOMPARE(worker.metrics().rejectedCapacity, quint64{1});
     first.result.waitForFinished();
     QVERIFY(first.result.result());
-    QCOMPARE(worker.metrics().processed, quint64{1});
+    QCOMPARE(worker.metrics().processed, quint64{3});
     QTRY_COMPARE(worker.metrics().inFlight, qsizetype{0});
     const quintptr mainThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
     QVERIFY(activity->createdOn != mainThread);
@@ -234,6 +305,46 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     QCOMPARE(worker.submit(QStringLiteral("publication-1"), session(now),
                             welcome(), {QStringLiteral("configFirstApply")}).status,
              project::PublicationPreparationSubmitStatus::NotRunning);
+}
+
+void TestPublicationPreparationWorker::recoveryFailurePreventsWorkerStartup()
+{
+    auto activity = std::make_shared<Activity>();
+    activity->recoveryFails = true;
+    project::BoundedPublicationPreparationWorker worker(
+        [activity](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
+            return std::make_unique<FakeTasks>(
+                activity, QDateTime::currentDateTimeUtc());
+        });
+    QString error;
+    QVERIFY(!worker.start(&error));
+    QVERIFY(error.contains(QStringLiteral("RECOVERY_TEST_FAILURE")));
+    QVERIFY(!worker.isRunning());
+    QCOMPARE(activity->recoveryOn.load(), activity->createdOn.load());
+    QCOMPARE(worker.submit(QStringLiteral("publication-1"),
+                           session(QDateTime::currentDateTimeUtc()), welcome(),
+                           {QStringLiteral("configFirstApply")}).status,
+             project::PublicationPreparationSubmitStatus::NotRunning);
+    QVERIFY(worker.stop());
+}
+
+void TestPublicationPreparationWorker::revisionReadFailurePreventsWorkerStartup()
+{
+    auto activity = std::make_shared<Activity>();
+    activity->revisionsFail = true;
+    project::PublicationPreparationPolicy policy;
+    policy.startupProjectIds = {QStringLiteral("project-1")};
+    project::BoundedPublicationPreparationWorker worker(
+        [activity](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
+            return std::make_unique<FakeTasks>(
+                activity, QDateTime::currentDateTimeUtc());
+        }, policy);
+    QString error;
+    QVERIFY(!worker.start(&error));
+    QVERIFY(error.contains(QStringLiteral("REVISION_TEST_FAILURE")));
+    QCOMPARE(activity->revisionsOn.load(), activity->createdOn.load());
+    QVERIFY(worker.startupActiveRevisions().isEmpty());
+    QVERIFY(worker.stop());
 }
 
 QTEST_APPLESS_MAIN(TestPublicationPreparationWorker)

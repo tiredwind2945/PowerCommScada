@@ -95,6 +95,27 @@
           <p>工作区外壳已接通，后续业务页面将按实施计划逐步挂载。服务端仍会对每个 API 和订阅逐次授权。</p>
           <div class="placeholder-grid" aria-hidden="true"><i></i><i></i><i></i></div>
         </div>
+        <section id="ops-panel" class="ops-panel" hidden aria-label="单点实时监视">
+          <p>按工程、节点和逻辑点 ID 监视一个点。状态由服务端逐次授权；断线或发布切换后，旧值会标记为待同步。</p>
+          <form id="ops-point-form" class="ops-controls">
+            <label for="ops-project-id">工程 ID<input id="ops-project-id" type="text" maxlength="64" autocomplete="off" required></label>
+            <label for="ops-node-id">节点 ID<input id="ops-node-id" type="text" maxlength="64" autocomplete="off" required></label>
+            <label for="ops-point-id">逻辑点 ID<input id="ops-point-id" type="text" maxlength="64" autocomplete="off" required></label>
+            <button id="ops-monitor-button" class="secondary-button" type="submit">开始监视</button>
+          </form>
+          <p id="ops-message" class="directory-message" role="status" aria-live="polite">输入三个 ID 后开始监视。</p>
+          <div id="ops-reading" class="ops-reading" hidden>
+            <div class="ops-reading-head"><span id="ops-availability" class="ops-availability"></span><strong id="ops-value"></strong><small id="ops-value-kind"></small></div>
+            <dl class="ops-detail">
+              <div><dt>质量</dt><dd id="ops-quality"></dd></div>
+              <div><dt>源时标</dt><dd id="ops-source-time"></dd></div>
+              <div><dt>接收时间</dt><dd id="ops-received-time"></dd></div>
+              <div><dt>来源节点</dt><dd id="ops-source-node"></dd></div>
+              <div><dt>配置修订</dt><dd id="ops-revision"></dd></div>
+              <div><dt>流序号</dt><dd id="ops-sequence"></dd></div>
+            </dl>
+          </div>
+        </section>
         <section id="engineering-panel" class="engineering-panel" hidden aria-label="工程用户目录">
           <p>选择已授权工程，查看该工程的账号目录。服务端会对每次查询重新校验权限。</p>
           <div class="directory-controls">
@@ -111,6 +132,23 @@
             </table>
           </div>
           <button id="load-more-users" class="secondary-button" type="button" hidden>加载更多用户</button>
+          <section class="publication-status" aria-labelledby="publication-status-title">
+            <h3 id="publication-status-title">发布任务状态</h3>
+            <p>按任务 ID 查询当前工程的持久记录。查询需要该工程的发布权限。</p>
+            <form id="publication-task-form" class="directory-controls">
+              <label for="publication-task-id">任务 ID</label>
+              <input id="publication-task-id" type="text" maxlength="64" autocomplete="off" required>
+              <button id="publication-task-button" class="secondary-button" type="submit">查询状态</button>
+            </form>
+            <p id="publication-task-message" class="directory-message" role="status" aria-live="polite"></p>
+            <dl id="publication-task-detail" class="publication-task-detail" hidden>
+              <div><dt>状态</dt><dd id="publication-task-status"></dd></div>
+              <div><dt>目标修订</dt><dd id="publication-task-revision"></dd></div>
+              <div><dt>节点</dt><dd id="publication-task-node"></dd></div>
+              <div><dt>更新时间</dt><dd id="publication-task-updated"></dd></div>
+            </dl>
+            <button id="publication-dispatch-button" class="secondary-button" type="button" hidden>派发此任务</button>
+          </section>
         </section>
       </article>
       <section id="password-panel" class="workspace-panel password-panel" hidden aria-labelledby="password-title">

@@ -19,7 +19,7 @@ ForwardHello hello()
     result.instanceId = QStringLiteral("instance-1");
     result.machineIdentityId = QStringLiteral("machine-1");
     result.mode = ForwardMode::Managed;
-    result.appliedConfigRevision = QStringLiteral("old-revision");
+    result.appliedConfigRevision = QStringLiteral("revision-4");
     result.capabilities = {QStringLiteral("pointUpdateBatch"),
                            QStringLiteral("pointSnapshotCursor"),
                            QStringLiteral("eventBatch")};
@@ -89,6 +89,7 @@ private slots:
     void writesCrossRepositoryContractExample();
     void bindsGrantToTrustedScopeAndConfig();
     void rejectsUnknownOrStaleDataContext();
+    void rejectsNodeActualRevisionDrift();
     void requiresDeclaredMessageCapability();
     void refusesInvalidAdmissionAndSessionEpoch();
     void encodesBoundedDeterministicWelcome();
@@ -173,6 +174,25 @@ void TestForwardSessionGuard::rejectsUnknownOrStaleDataContext()
     events = eventBatch();
     QVERIFY(!guard.allowsEventBatch(events, 0));
     QVERIFY(!guard.allowsEventBatch(events, 4097));
+}
+
+void TestForwardSessionGuard::rejectsNodeActualRevisionDrift()
+{
+    ForwardSessionGuard guard;
+    auto declaration = hello();
+    declaration.appliedConfigRevision = QStringLiteral("old-revision");
+    QVERIFY(guard.open(declaration, u"machine-1", registration(),
+                       {QStringLiteral("pointUpdateBatch")},
+                       {QStringLiteral("doublePoint")},
+                       {QStringLiteral("modbusTcp")},
+                       {{QStringLiteral("project-a"), QStringLiteral("revision-4")}}, 7));
+    QVERIFY(guard.welcome());
+    QVERIFY(!guard.allowsPointStream(cursor().identity));
+    QVERIFY(!guard.allowsSnapshotCursor(cursor()));
+    QVERIFY(!guard.allowsPointBatch(batch(), 100));
+    QVERIFY(!guard.allowsEventBatch(eventBatch(), 100));
+    guard.clear();
+    QVERIFY(!guard.allowsPointStream(cursor().identity));
 }
 
 void TestForwardSessionGuard::requiresDeclaredMessageCapability()

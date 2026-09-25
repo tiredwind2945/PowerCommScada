@@ -24,7 +24,8 @@ public:
         const QHash<QString, TrustedSnapshotBinding> &trustedBindings,
         realtime::PointPartitionStore *partition,
         PointBatchSequenceGate *sequenceGate,
-        QString *error = nullptr);
+        QString *error = nullptr,
+        realtime::PointPartitionBatch *applied = nullptr);
 };
 
 }  // namespace powercommscada::integration::forward_

@@ -47,6 +47,7 @@ public:
               quint64 sessionEpoch);
 
     const ForwardWelcome *welcome() const;
+    bool allowsPointStream(const PointStreamIdentity &identity) const;
     bool allowsSnapshotCursor(const PointSnapshotCursor &cursor) const;
     bool allowsPointBatch(const PointUpdateBatch &batch,
                           qsizetype encodedPayloadBytes) const;
@@ -58,6 +59,7 @@ private:
     bool matchesContext(const PointStreamIdentity &identity) const;
 
     ForwardWelcome m_welcome;
+    QString m_reportedActualRevision;
     QSet<QString> m_capabilities;
     bool m_open = false;
 };

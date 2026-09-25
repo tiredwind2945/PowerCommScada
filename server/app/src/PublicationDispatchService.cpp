@@ -1,0 +1,188 @@
+#include "powercommscada/app/PublicationDispatchService.h"
+
+#include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/app/ForwardPublicationCoordinator.h"
+
+#include <QMetaObject>
+#include <QMutexLocker>
+#include <QThread>
+#include <QLoggingCategory>
+
+#include <memory>
+#include <limits>
+#include <utility>
+
+namespace powercommscada::app {
+
+Q_LOGGING_CATEGORY(lcPublicationDispatch, "scada.publication.dispatch")
+
+PublicationDispatchService::PublicationDispatchService(
+    identity::BoundedAuthenticationWorker &identity,
+    project::BoundedPublicationPreparationWorker &publications,
+    ForwardIngress &ingress, QObject *parent)
+    : QObject(parent), m_identity(identity), m_publications(publications),
+      m_ingress(ingress) {}
+
+PublicationDispatchService::~PublicationDispatchService()
+{
+    stop();
+}
+
+QFuture<PublicationDispatchStartResult> PublicationDispatchService::start(
+    project::PublicationTask task, QString rawSessionToken)
+{
+    auto promise = std::make_shared<QPromise<PublicationDispatchStartResult>>();
+    promise->start();
+    auto future = promise->future();
+    quint64 requestId = 0;
+    PublicationDispatchStartResult immediate = PublicationDispatchStartResult::Accepted;
+    {
+        QMutexLocker lock(&m_pendingMutex);
+        if (m_stopped || m_nextRequestId == std::numeric_limits<quint64>::max()) {
+            immediate = PublicationDispatchStartResult::Unavailable;
+        } else if (m_pending.size() >= 16) {
+            ++m_rejectedCapacity;
+            immediate = PublicationDispatchStartResult::Busy;
+        } else {
+            requestId = ++m_nextRequestId;
+            m_pending.insert(requestId, promise);
+        }
+    }
+    if (requestId == 0) {
+        promise->addResult(immediate);
+        promise->finish();
+        return future;
+    }
+    const bool queued = QMetaObject::invokeMethod(this,
+        [this, task = std::move(task), token = std::move(rawSessionToken),
+         promise, requestId]() mutable {
+            {
+                QMutexLocker lock(&m_pendingMutex);
+                if (!m_pending.remove(requestId)) return;
+            }
+            promise->addResult(startOnThread(task, std::move(token)));
+            promise->finish();
+        }, Qt::QueuedConnection);
+    if (!queued) {
+        bool removed = false;
+        {
+            QMutexLocker lock(&m_pendingMutex);
+            removed = m_pending.remove(requestId) != 0;
+        }
+        if (removed) {
+            promise->addResult(PublicationDispatchStartResult::Unavailable);
+            promise->finish();
+        }
+    }
+    return future;
+}
+
+PublicationDispatchStartResult PublicationDispatchService::startOnThread(
+    const project::PublicationTask &task, QString rawSessionToken)
+{
+    if (QThread::currentThread() != thread() || m_stopped
+        || !project::validatePublicationTask(task) || rawSessionToken.isEmpty())
+        return PublicationDispatchStartResult::Unavailable;
+    if (task.status != project::PublicationTaskStatus::PendingAuthorization
+        || task.activationRequired)
+        return PublicationDispatchStartResult::Conflict;
+    if (!m_validator.available())
+        return PublicationDispatchStartResult::Unavailable;
+    if (m_activeNodes.contains(task.nodeId)) {
+        ++m_rejectedNodeBusy;
+        return PublicationDispatchStartResult::Busy;
+    }
+    if (m_activeNodes.size() >= 16) {
+        ++m_rejectedCapacity;
+        return PublicationDispatchStartResult::Busy;
+    }
+    auto session = m_ingress.activeSession(task.nodeId);
+    if (!session) {
+        ++m_rejectedOffline;
+        return PublicationDispatchStartResult::NodeOffline;
+    }
+    const auto *welcome = session->welcome();
+    if (!welcome || !welcome->expectedConfigRevisions.contains(task.projectId)
+        || welcome->expectedConfigRevisions.value(task.projectId)
+            != task.expectedActualRevision
+        || session->reportedActualRevision() != task.expectedActualRevision
+        || !session->capabilities().contains(QStringLiteral("configFirstApply")))
+        return PublicationDispatchStartResult::Conflict;
+    auto *coordinator = new ForwardPublicationCoordinator(
+        m_identity, m_publications, m_validator, &m_ingress, this);
+    const QString nodeId = task.nodeId;
+    connect(coordinator, &ForwardPublicationCoordinator::terminal,
+            this, [this, coordinator, nodeId](const project::PublicationTask &completed) {
+        if (m_activeNodes.value(nodeId) == coordinator)
+            m_activeNodes.remove(nodeId);
+        ++m_terminal;
+        qCInfo(lcPublicationDispatch).noquote()
+            << QStringLiteral("任务 %1 节点 %2 结束：%3")
+                   .arg(completed.publicationId, nodeId,
+                        project::publicationTaskStatusName(completed.status));
+        coordinator->deleteLater();
+    });
+    connect(coordinator, &ForwardPublicationCoordinator::blocked,
+            this, [this, coordinator, nodeId](const QString &diagnosticCode) {
+        if (m_activeNodes.value(nodeId) == coordinator)
+            m_activeNodes.remove(nodeId);
+        ++m_blocked;
+        qCWarning(lcPublicationDispatch).noquote()
+            << QStringLiteral("节点 %1 发布受阻：%2")
+                   .arg(nodeId, diagnosticCode);
+        coordinator->deleteLater();
+    });
+    m_activeNodes.insert(nodeId, coordinator);
+    if (!coordinator->begin(task.publicationId, std::move(rawSessionToken), session)) {
+        m_activeNodes.remove(nodeId);
+        delete coordinator;
+        return PublicationDispatchStartResult::Unavailable;
+    }
+    ++m_accepted;
+    return PublicationDispatchStartResult::Accepted;
+}
+
+void PublicationDispatchService::stop()
+{
+    if (QThread::currentThread() != thread()) return;
+    QHash<quint64, std::shared_ptr<QPromise<PublicationDispatchStartResult>>> pending;
+    {
+        QMutexLocker lock(&m_pendingMutex);
+        m_stopped = true;
+        pending.swap(m_pending);
+    }
+    for (auto &promise : pending) {
+        promise->addResult(PublicationDispatchStartResult::Unavailable);
+        promise->finish();
+    }
+    const auto coordinators = m_activeNodes.values();
+    m_activeNodes.clear();
+    for (auto *coordinator : coordinators) delete coordinator;
+}
+
+void PublicationDispatchService::resume()
+{
+    if (QThread::currentThread() != thread()) return;
+    QMutexLocker lock(&m_pendingMutex);
+    m_stopped = false;
+}
+
+PublicationDispatchMetrics PublicationDispatchService::metrics() const
+{
+    PublicationDispatchMetrics result;
+    if (QThread::currentThread() != thread()) return result;
+    {
+        QMutexLocker lock(&m_pendingMutex);
+        result.pendingRequests = m_pending.size();
+    }
+    result.activeNodes = m_activeNodes.size();
+    result.accepted = m_accepted;
+    result.rejectedCapacity = m_rejectedCapacity.load();
+    result.rejectedNodeBusy = m_rejectedNodeBusy;
+    result.rejectedOffline = m_rejectedOffline;
+    result.terminal = m_terminal;
+    result.blocked = m_blocked;
+    return result;
+}
+
+} // namespace powercommscada::app

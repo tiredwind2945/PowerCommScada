@@ -1,4 +1,5 @@
 #include "powercommscada/project/PublicationPreparationWorker.h"
+#include "powercommscada/identity/Authorization.h"
 
 #include <QDateTime>
 #include <QMutex>
@@ -15,6 +16,7 @@ namespace powercommscada::project {
 namespace {
 using Result = persistence::DbResult<AuthorizedPublicationSource>;
 using TaskResult = persistence::DbResult<PublicationTask>;
+using LookupResult = persistence::DbResult<std::optional<PublicationTask>>;
 
 template<typename T>
 persistence::DbResult<T> unavailable()
@@ -22,6 +24,38 @@ persistence::DbResult<T> unavailable()
     return persistence::DbResult<T>::failure({persistence::DbErrorCode::Unavailable,
         QStringLiteral("发布准备工作线程不可用"),
         QStringLiteral("PUBLICATION_WORKER_UNAVAILABLE"), true});
+}
+
+TaskResult createAuthorized(IPublicationTaskRepository &repository,
+                            const PublicationTaskCreationRequest &request,
+                            const identity::CurrentSessionResult &current)
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const auto denied = [](QString code) -> TaskResult {
+        return TaskResult::failure({persistence::DbErrorCode::PermissionDenied,
+            QStringLiteral("发布任务创建未通过当前会话授权"), std::move(code), false});
+    };
+    if (!current.succeeded() || !current.evaluatedAtUtc.isValid()
+        || current.evaluatedAtUtc.timeSpec() != Qt::UTC
+        || current.evaluatedAtUtc > now
+        || current.evaluatedAtUtc.msecsTo(now) > 2000)
+        return denied(QStringLiteral("PUBLICATION_CREATE_SESSION_STALE"));
+    const auto &session = *current.success;
+    if (session.authorization.authzVersion == 0
+        || session.authorization.authzVersion != session.user.authzVersion
+        || identity::SessionTokenService{}.evaluate(
+            session.session, session.user, now) != identity::SessionState::Active)
+        return denied(QStringLiteral("PUBLICATION_CREATE_SESSION_INVALID"));
+    identity::ResourceContext resource;
+    resource.projectId = request.projectId;
+    const identity::AuthorizationEvaluator evaluator;
+    if (!evaluator.allows(session.user.userId, session.authorization.bindings,
+                          QStringLiteral("project.publish"), resource, now)
+        || (request.activationRequired
+            && !evaluator.allows(session.user.userId, session.authorization.bindings,
+                                 QStringLiteral("project.activate"), resource, now)))
+        return denied(QStringLiteral("PUBLICATION_CREATE_PERMISSION_DENIED"));
+    return repository.createPendingFromStored(request, session.user.userId);
 }
 } // namespace
 
@@ -31,8 +65,10 @@ public:
     enum class State { Stopped, Starting, Running, Stopping, Failed };
     struct Pending
     {
-        enum class Kind { Authorize, Transition, CommitAppliedSingleNode } kind = Kind::Authorize;
+        enum class Kind { Authorize, Create, Transition, CommitAppliedSingleNode, Find }
+            kind = Kind::Authorize;
         QString publicationId;
+        PublicationTaskCreationRequest creation;
         identity::CurrentSessionResult session;
         integration::forward_::ForwardWelcome admittedSession;
         QSet<QString> admittedCapabilities;
@@ -45,6 +81,7 @@ public:
         QString actualRevisionId;
         std::shared_ptr<QPromise<Result>> authorizationCompletion;
         std::shared_ptr<QPromise<TaskResult>> transitionCompletion;
+        std::shared_ptr<QPromise<LookupResult>> lookupCompletion;
     };
 
     Impl(PublicationTaskRepositoryFactory repositoryFactory,
@@ -72,6 +109,42 @@ public:
         } catch (...) {
             factoryError = QStringLiteral("发布任务仓储初始化异常");
         }
+        PublicationRecoverySummary recovered;
+        QHash<QString, QString> activeRevisions;
+        if (repository) {
+            try {
+                const auto result = repository->reconcileInterrupted();
+                if (result) recovered = result.value();
+                else {
+                    factoryError = QStringLiteral("中断发布任务恢复失败（%1）")
+                        .arg(result.error().diagnosticCode);
+                    repository.reset();
+                }
+            } catch (const std::exception &) {
+                factoryError = QStringLiteral("中断发布任务恢复异常");
+                repository.reset();
+            } catch (...) {
+                factoryError = QStringLiteral("中断发布任务恢复异常");
+                repository.reset();
+            }
+        }
+        if (repository) {
+            try {
+                const auto result = repository->activeRevisions(policy.startupProjectIds);
+                if (result) activeRevisions = result.value();
+                else {
+                    factoryError = QStringLiteral("工程生效版本读取失败（%1）")
+                        .arg(result.error().diagnosticCode);
+                    repository.reset();
+                }
+            } catch (const std::exception &) {
+                factoryError = QStringLiteral("工程生效版本读取异常");
+                repository.reset();
+            } catch (...) {
+                factoryError = QStringLiteral("工程生效版本读取异常");
+                repository.reset();
+            }
+        }
         {
             QMutexLocker locker(&mutex);
             if (!repository) {
@@ -85,6 +158,8 @@ public:
                 initialized.wakeAll();
                 return;
             }
+            recovery = recovered;
+            startupRevisions = std::move(activeRevisions);
             state = State::Running;
             initialized.wakeAll();
         }
@@ -112,6 +187,10 @@ public:
                     entry.authorizationCompletion->addResult(
                         unavailable<AuthorizedPublicationSource>());
                     entry.authorizationCompletion->finish();
+                } else if (entry.kind == Pending::Kind::Find) {
+                    entry.lookupCompletion->addResult(
+                        unavailable<std::optional<PublicationTask>>());
+                    entry.lookupCompletion->finish();
                 } else {
                     entry.transitionCompletion->addResult(
                         unavailable<PublicationTask>());
@@ -125,10 +204,16 @@ public:
                         item.publicationId, item.session, item.admittedSession,
                         item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
                         item.expectedStatus));
+                else if (item.kind == Pending::Kind::Create)
+                    item.transitionCompletion->addResult(createAuthorized(
+                        *repository, item.creation, item.session));
                 else if (item.kind == Pending::Kind::Transition)
                     item.transitionCompletion->addResult(repository->transition(
                         item.publicationId, item.expectedStatus, item.nextStatus,
                         item.expectedTaskRowVersion));
+                else if (item.kind == Pending::Kind::Find)
+                    item.lookupCompletion->addResult(repository->find(
+                        item.publicationId));
                 else
                     item.transitionCompletion->addResult(
                         repository->commitAppliedSingleNode(
@@ -138,6 +223,9 @@ public:
                 if (item.kind == Pending::Kind::Authorize)
                     item.authorizationCompletion->addResult(
                         unavailable<AuthorizedPublicationSource>());
+                else if (item.kind == Pending::Kind::Find)
+                    item.lookupCompletion->addResult(
+                        unavailable<std::optional<PublicationTask>>());
                 else
                     item.transitionCompletion->addResult(
                         unavailable<PublicationTask>());
@@ -145,12 +233,17 @@ public:
                 if (item.kind == Pending::Kind::Authorize)
                     item.authorizationCompletion->addResult(
                         unavailable<AuthorizedPublicationSource>());
+                else if (item.kind == Pending::Kind::Find)
+                    item.lookupCompletion->addResult(
+                        unavailable<std::optional<PublicationTask>>());
                 else
                     item.transitionCompletion->addResult(
                         unavailable<PublicationTask>());
             }
             if (item.kind == Pending::Kind::Authorize)
                 item.authorizationCompletion->finish();
+            else if (item.kind == Pending::Kind::Find)
+                item.lookupCompletion->finish();
             else
                 item.transitionCompletion->finish();
             {
@@ -176,6 +269,8 @@ public:
     quint64 rejectedShutdown = 0;
     State state = State::Stopped;
     QString initializationError;
+    PublicationRecoverySummary recovery;
+    QHash<QString, QString> startupRevisions;
 };
 
 BoundedPublicationPreparationWorker::BoundedPublicationPreparationWorker(
@@ -200,6 +295,8 @@ bool BoundedPublicationPreparationWorker::start(QString *error)
     }
     m_impl->state = Impl::State::Starting;
     m_impl->initializationError.clear();
+    m_impl->recovery = {};
+    m_impl->startupRevisions.clear();
     m_impl->QThread::start();
     while (m_impl->state == Impl::State::Starting) {
         if (!m_impl->initialized.wait(
@@ -290,6 +387,39 @@ BoundedPublicationPreparationWorker::submitTransition(
 }
 
 PublicationTaskTransitionSubmission
+BoundedPublicationPreparationWorker::submitCreatePending(
+    PublicationTaskCreationRequest request,
+    identity::CurrentSessionResult session)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        if (m_impl->state == Impl::State::Running)
+            ++m_impl->rejectedCapacity;
+        else if (m_impl->state == Impl::State::Stopping)
+            ++m_impl->rejectedShutdown;
+        return {m_impl->state == Impl::State::Stopping
+                    ? PublicationPreparationSubmitStatus::ShuttingDown
+                    : m_impl->state != Impl::State::Running
+                        ? PublicationPreparationSubmitStatus::NotRunning
+                        : PublicationPreparationSubmitStatus::CapacityExceeded,
+                {}};
+    }
+    auto completion = std::make_shared<QPromise<TaskResult>>();
+    completion->start();
+    auto future = completion->future();
+    ++m_impl->inFlight;
+    Impl::Pending item;
+    item.kind = Impl::Pending::Kind::Create;
+    item.creation = std::move(request);
+    item.session = std::move(session);
+    item.transitionCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    m_impl->workAvailable.wakeOne();
+    return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
+}
+
+PublicationTaskTransitionSubmission
 BoundedPublicationPreparationWorker::submitCommitAppliedSingleNode(
     QString publicationId, quint64 expectedTaskRowVersion,
     quint64 expectedProjectRowVersion, QString actualRevisionId)
@@ -319,6 +449,36 @@ BoundedPublicationPreparationWorker::submitCommitAppliedSingleNode(
     item.expectedProjectRowVersion = expectedProjectRowVersion;
     item.actualRevisionId = std::move(actualRevisionId);
     item.transitionCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    m_impl->workAvailable.wakeOne();
+    return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
+}
+
+PublicationTaskLookupSubmission
+BoundedPublicationPreparationWorker::submitFind(QString publicationId)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        if (m_impl->state == Impl::State::Running)
+            ++m_impl->rejectedCapacity;
+        else if (m_impl->state == Impl::State::Stopping)
+            ++m_impl->rejectedShutdown;
+        return {m_impl->state == Impl::State::Stopping
+                    ? PublicationPreparationSubmitStatus::ShuttingDown
+                    : m_impl->state != Impl::State::Running
+                        ? PublicationPreparationSubmitStatus::NotRunning
+                        : PublicationPreparationSubmitStatus::CapacityExceeded,
+                {}};
+    }
+    auto completion = std::make_shared<QPromise<LookupResult>>();
+    completion->start();
+    auto future = completion->future();
+    ++m_impl->inFlight;
+    Impl::Pending item;
+    item.kind = Impl::Pending::Kind::Find;
+    item.publicationId = std::move(publicationId);
+    item.lookupCompletion = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     m_impl->workAvailable.wakeOne();
     return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
@@ -358,6 +518,21 @@ BoundedPublicationPreparationWorker::metrics() const
     return {m_impl->inFlight, static_cast<qsizetype>(m_impl->pending.size()),
             m_impl->processed, m_impl->rejectedCapacity,
             m_impl->rejectedShutdown};
+}
+
+PublicationRecoverySummary
+BoundedPublicationPreparationWorker::recoverySummary() const
+{
+    QMutexLocker locker(&m_impl->mutex);
+    return m_impl->recovery;
+}
+
+QHash<QString, QString>
+BoundedPublicationPreparationWorker::startupActiveRevisions() const
+{
+    QMutexLocker locker(&m_impl->mutex);
+    return m_impl->state == Impl::State::Running
+        ? m_impl->startupRevisions : QHash<QString, QString>{};
 }
 
 } // namespace powercommscada::project

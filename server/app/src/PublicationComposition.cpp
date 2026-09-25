@@ -29,6 +29,7 @@ std::unique_ptr<project::BoundedPublicationPreparationWorker>
 createMySqlPublicationPreparationWorker(
     const AppConfig::IdentitySettings &settings,
     std::shared_ptr<const ISecretProvider> secrets,
+    QSet<QString> startupProjectIds,
     QString *error)
 {
     if (!settings.enabled || !secrets) {
@@ -37,6 +38,7 @@ createMySqlPublicationPreparationWorker(
     }
     project::PublicationPreparationPolicy policy;
     policy.maximumInFlightRequests = 16;
+    policy.startupProjectIds = std::move(startupProjectIds);
     return std::make_unique<project::BoundedPublicationPreparationWorker>(
         [settings, secrets = std::move(secrets)](QString *factoryError)
             -> std::unique_ptr<project::IPublicationTaskRepository> {

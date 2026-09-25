@@ -4,6 +4,8 @@
 #include "powercommscada/project/NodeRuntimeArtifact.h"
 #include "powercommscada/project/PublicationTask.h"
 
+#include <QHash>
+#include <QSet>
 #include <optional>
 
 namespace powercommscada::project {
@@ -16,16 +18,48 @@ struct CurrentPublicationSource
     quint64 revisionRowVersion = 0;
 };
 
+struct PublicationRecoverySummary
+{
+    quint64 failedBeforeActivation = 0;
+    quint64 actualUnknownAfterActivation = 0;
+};
+
+struct PublicationTaskCreationRequest
+{
+    QString publicationId;
+    QString projectId;
+    QString revisionId;
+    QString nodeId;
+    quint64 sourceRowVersion = 0;
+    quint64 artifactRowVersion = 0;
+    QString expectedActualRevision;
+    bool activationRequired = false;
+};
+
 class IPublicationTaskRepository
 {
 public:
     virtual ~IPublicationTaskRepository() = default;
+    // Called before a single-instance worker accepts new requests. An old
+    // Prepare cannot activate after its TLS session is gone; an Activate may
+    // already have reached the node and must be treated as actual unknown.
+    virtual persistence::DbResult<PublicationRecoverySummary>
+    reconcileInterrupted() = 0;
+    // Startup snapshot of SCADA-authoritative active revisions for deployment-
+    // registered projects. Missing or disabled projects have no trusted revision.
+    virtual persistence::DbResult<QHash<QString, QString>> activeRevisions(
+        const QSet<QString> &projectIds) = 0;
     // Only an inert task is persisted. Dispatch must later re-read source,
     // reauthorize and check the current node session.
     virtual persistence::DbResult<PublicationTask> createPending(
         QStringView publicationId, const NodeRuntimeArtifact &artifact,
         QStringView initiatedBy, QStringView expectedActualRevision,
         bool activationRequired) = 0;
+    // Loads the server-owned artifact by reference. createPending rechecks the
+    // artifact, draft and active baseline under locks before inserting.
+    virtual persistence::DbResult<PublicationTask> createPendingFromStored(
+        const PublicationTaskCreationRequest &request,
+        QStringView initiatedBy) = 0;
     virtual persistence::DbResult<std::optional<PublicationTask>> find(
         QStringView publicationId) = 0;
     // One consistent database read. Conflict means the task or its source has

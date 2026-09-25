@@ -35,7 +35,8 @@ target_link_libraries(powercommscada_unit_authentication_transport PRIVATE
 powercommscada_add_unit_test(powercommscada_unit_authentication_http_api
     test_authentication_http_api.cpp)
 target_link_libraries(powercommscada_unit_authentication_http_api PRIVATE
-    powercommscada_app)
+    powercommscada_app powercommscada_project
+    powercommscada_transport_qthttp Qt6::WebSockets)
 powercommscada_add_unit_test(powercommscada_unit_password_hasher test_password_hasher.cpp)
 target_link_libraries(powercommscada_unit_password_hasher PRIVATE powercommscada_identity)
 powercommscada_add_unit_test(powercommscada_unit_identity_account test_identity_account.cpp)
@@ -56,6 +57,26 @@ target_link_libraries(powercommscada_unit_persistence_contracts PRIVATE
     powercommscada_persistence_mysql)
 powercommscada_add_unit_test(powercommscada_unit_package_foundation
     test_package_foundation.cpp)
+powercommscada_add_unit_test(powercommscada_unit_point_checkpoint_service
+    test_point_checkpoint_service.cpp)
+target_link_libraries(powercommscada_unit_point_checkpoint_service PRIVATE
+    powercommscada_realtime)
+powercommscada_add_unit_test(powercommscada_unit_history_record_selector
+    test_history_record_selector.cpp)
+target_link_libraries(powercommscada_unit_history_record_selector PRIVATE
+    powercommscada_history)
+powercommscada_add_unit_test(powercommscada_unit_history_sample
+    test_history_sample.cpp)
+target_link_libraries(powercommscada_unit_history_sample PRIVATE
+    powercommscada_history powercommscada_project)
+powercommscada_add_unit_test(powercommscada_unit_history_batch_processor
+    test_history_batch_processor.cpp)
+target_link_libraries(powercommscada_unit_history_batch_processor PRIVATE
+    powercommscada_history)
+powercommscada_add_unit_test(powercommscada_unit_history_batch_queue
+    test_history_batch_queue.cpp)
+target_link_libraries(powercommscada_unit_history_batch_queue PRIVATE
+    powercommscada_history)
 target_link_libraries(powercommscada_unit_package_foundation PRIVATE
     powercommscada_project)
 powercommscada_add_unit_test(powercommscada_unit_publication_preparation_gate
@@ -172,6 +193,11 @@ powercommscada_add_unit_test(powercommscada_unit_realtime_partition
     test_realtime_partition.cpp)
 target_link_libraries(powercommscada_unit_realtime_partition PRIVATE
     powercommscada_realtime)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_point_stream_receiver
+    test_forward_point_stream_receiver.cpp)
+target_link_libraries(powercommscada_unit_forward_point_stream_receiver PRIVATE
+    powercommscada_integration_forward)
 
 powercommscada_add_unit_test(powercommscada_unit_forward_point_apply
     test_forward_point_apply.cpp)

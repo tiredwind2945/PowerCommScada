@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/publication-task-response.schema.json",
+  "title": "GET/POST /api/v1/publication-tasks 成功响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "publicationId", "revisionId", "nodeId", "expectedActualRevision", "status", "rowVersion", "createdAt", "updatedAt"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "publicationId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "revisionId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "nodeId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "expectedActualRevision": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}]},
+    "status": {"enum": ["pending_authorization", "preparing", "prepared", "activating", "node_applied_pending_commit", "completed", "rejected", "failed", "actual_unknown", "expired"]},
+    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"}
+  }
+}

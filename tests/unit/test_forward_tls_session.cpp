@@ -1,7 +1,9 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
 #include "powercommscada/app/ForwardPublicationDispatch.h"
 #include "powercommscada/app/ForwardPublicationCoordinator.h"
+#include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/ForwardPublicationResultRecorder.h"
+#include "powercommscada/app/PublicationDispatchService.h"
 #include "powercommscada/project/PublicationPreparationGate.h"
 
 #include <QCryptographicHash>
@@ -87,11 +89,13 @@ QByteArray hello(bool wrongIdentity = false, bool firstApply = false)
     if (wrongIdentity)
         object.insert(QStringLiteral("machineIdentityId"),
                       QStringLiteral("machine-other"));
-    if (firstApply)
+    if (firstApply) {
         object.insert(QStringLiteral("capabilities"), QJsonArray{
             QStringLiteral("configFirstApply"),
             QStringLiteral("pointSnapshotCursor"),
             QStringLiteral("pointUpdateBatch")});
+        object.insert(QStringLiteral("appliedConfigRevision"), QJsonValue::Null);
+    }
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
@@ -155,10 +159,30 @@ public:
         : current(std::move(task)), activity(std::move(activity)),
           artifact(std::move(artifact)) {}
 
+    powercommscada::persistence::DbResult<
+        powercommscada::project::PublicationRecoverySummary>
+    reconcileInterrupted() override
+    {
+        return powercommscada::persistence::DbResult<
+            powercommscada::project::PublicationRecoverySummary>::success({});
+    }
+
+    powercommscada::persistence::DbResult<QHash<QString, QString>>
+    activeRevisions(const QSet<QString> &) override
+    {
+        return powercommscada::persistence::DbResult<
+            QHash<QString, QString>>::success({});
+    }
+
     powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
     createPending(QStringView,
                   const powercommscada::project::NodeRuntimeArtifact &,
                   QStringView, QStringView, bool) override
+    { return failure(); }
+    powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
+    createPendingFromStored(
+        const powercommscada::project::PublicationTaskCreationRequest &,
+        QStringView) override
     { return failure(); }
     powercommscada::persistence::DbResult<
         std::optional<powercommscada::project::PublicationTask>>
@@ -281,8 +305,11 @@ class TestForwardTlsSession : public QObject
 private slots:
     void initTestCase();
     void authenticatesCertificateAndAdmitsHello();
+    void rejectsDivergentNodeRevisionBeforePrepare();
+    void receivesPublishedPointSnapshotAndIncrement();
     void coordinatesPublicationWithFreshAuthorization_data();
     void coordinatesPublicationWithFreshAuthorization();
+    void boundsQueuedDispatchAndCancelsOnStop();
     void rejectsWrongClaimAndUnknownCertificate();
 
 private:
@@ -298,6 +325,56 @@ void TestForwardTlsSession::initTestCase()
     QVERIFY(certificate(m_directory.path(), QStringLiteral("localhost")));
     QVERIFY(certificate(m_directory.path(), QStringLiteral("client")));
     QVERIFY(certificate(m_directory.path(), QStringLiteral("unknown")));
+}
+
+void TestForwardTlsSession::boundsQueuedDispatchAndCancelsOnStop()
+{
+    using namespace powercommscada;
+    identity::BoundedAuthenticationWorker identities(
+        [](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return nullptr;
+        });
+    project::BoundedPublicationPreparationWorker publications(
+        [](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
+            return nullptr;
+        });
+    app::ForwardIngress ingress;
+    app::PublicationDispatchService service(identities, publications, ingress);
+    project::PublicationTask task;
+    QVector<QFuture<app::PublicationDispatchStartResult>> pending;
+    for (int index = 0; index < 16; ++index)
+        pending.append(service.start(task, QStringLiteral("test-token")));
+    QCOMPARE(service.metrics().pendingRequests, qsizetype{16});
+    auto overflow = service.start(task, QStringLiteral("test-token"));
+    overflow.waitForFinished();
+    QCOMPARE(overflow.result(), app::PublicationDispatchStartResult::Busy);
+    QCOMPARE(service.metrics().rejectedCapacity, quint64{1});
+    service.stop();
+    for (auto &future : pending) {
+        future.waitForFinished();
+        QCOMPARE(future.result(), app::PublicationDispatchStartResult::Unavailable);
+    }
+    QCOMPARE(service.metrics().pendingRequests, qsizetype{0});
+    service.resume();
+    QCOMPARE(service.metrics().activeNodes, qsizetype{0});
+    task.publicationId = QStringLiteral("publication-1");
+    task.projectId = QStringLiteral("project-a");
+    task.revisionId = QStringLiteral("revision-1");
+    task.nodeId = QStringLiteral("node-1");
+    task.initiatedBy = QStringLiteral("user-1");
+    task.sourceRowVersion = 1;
+    task.artifactRowVersion = 1;
+    task.modelSha256 = QByteArray(64, 'a');
+    task.status = project::PublicationTaskStatus::PendingAuthorization;
+    task.createdAtUtc = QDateTime::currentDateTimeUtc().addSecs(-1);
+    task.updatedAtUtc = QDateTime::currentDateTimeUtc();
+    auto offline = service.start(task, QStringLiteral("test-token"));
+    QTRY_VERIFY_WITH_TIMEOUT(offline.isFinished(), 1000);
+    QCOMPARE(offline.result(),
+        FrameworkAppRuntimeModelValidator{}.available()
+            ? app::PublicationDispatchStartResult::NodeOffline
+            : app::PublicationDispatchStartResult::Unavailable);
+    service.stop();
 }
 
 void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
@@ -493,13 +570,202 @@ void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello()
              recorderActivity->transitionThread.load());
 
     QByteArray oversized(4, Qt::Uninitialized);
-    qToBigEndian<quint32>(4097, reinterpret_cast<uchar *>(oversized.data()));
+    qToBigEndian<quint32>(1024 * 1024 + 1,
+                         reinterpret_cast<uchar *>(oversized.data()));
     client.write(oversized);
     QTRY_VERIFY_WITH_TIMEOUT(client.state() == QAbstractSocket::UnconnectedState, 5000);
     QVERIFY(!session);
     QCOMPARE(dispatch.state(),
              powercommscada::project::ForwardPublicationState::Completed);
     QVERIFY(worker.stop());
+}
+
+void TestForwardTlsSession::rejectsDivergentNodeRevisionBeforePrepare()
+{
+    const auto clientCert = cert(m_directory.path(), QStringLiteral("client"));
+    const QByteArray fingerprint = QCryptographicHash::hash(
+        clientCert.toDer(), QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0,
+        configuration(m_directory.path(), QStringLiteral("localhost"), {clientCert})));
+    QPointer<ForwardTlsSession> session;
+    QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server,
+                     [&](auto *connection) {
+        session = new ForwardTlsSession(connection,
+            [fingerprint](QByteArrayView candidate)
+                -> std::optional<TrustedForwardPeer> {
+                return candidate == fingerprint ? std::optional{trustedPeer()}
+                                                : std::nullopt;
+            }, 9, &server);
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(),
+        QStringLiteral("client"), {cert(m_directory.path(), QStringLiteral("localhost"))}));
+    client.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
+                                  server.serverPort(), QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    QJsonObject divergent = QJsonDocument::fromJson(hello(false, true)).object();
+    divergent.insert(QStringLiteral("appliedConfigRevision"), QStringLiteral("revision-3"));
+    client.write(frame(QJsonDocument(divergent).toJson(QJsonDocument::Compact)));
+    QTRY_VERIFY_WITH_TIMEOUT(session && session->welcome(), 5000);
+    QCOMPARE(session->reportedActualRevision(), QStringLiteral("revision-3"));
+    QCOMPARE(session->welcome()->expectedConfigRevisions.value(
+                 QStringLiteral("project-a")), QString{});
+    PrepareForwardConfig request;
+    request.context = {QStringLiteral("project-a"), QStringLiteral("node-1"),
+                       session->welcome()->instanceId, session->welcome()->sessionEpoch,
+                       QStringLiteral("publication-1"), QStringLiteral("revision-4"),
+                       QCryptographicHash::hash(QByteArrayLiteral("{}"),
+                                                QCryptographicHash::Sha256).toHex()};
+    request.initiatedBy = QStringLiteral("user-1");
+    request.requiredCapabilities = {QStringLiteral("configFirstApply")};
+    request.projectModelJson = QByteArrayLiteral("{}");
+    QVERIFY(!session->sendPrepare(request));
+    QVERIFY(session->welcome());
+    client.disconnectFromHost();
+}
+
+void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
+{
+    const auto clientCert = cert(m_directory.path(), QStringLiteral("client"));
+    const QByteArray fingerprint = QCryptographicHash::hash(
+        clientCert.toDer(), QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0,
+        configuration(m_directory.path(), QStringLiteral("localhost"), {clientCert})));
+    QPointer<ForwardTlsSession> session;
+    auto partition = std::make_shared<powercommscada::realtime::PointPartitionStore>();
+    int changes = 0;
+    QVector<powercommscada::realtime::PointPartitionBatch> appliedBatches;
+    QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server,
+                     [&](auto *connection) {
+        session = new ForwardTlsSession(connection,
+            [fingerprint, partition](QByteArrayView actual)
+                -> std::optional<TrustedForwardPeer> {
+                if (actual != fingerprint) return std::nullopt;
+                auto peer = trustedPeer();
+                peer.trustedConfigRevisions[QStringLiteral("project-a")]
+                    = QStringLiteral("revision-3");
+                peer.publishedPointBindings.insert(QStringLiteral("project-a"),
+                    {{QStringLiteral("point-1"),
+                      {QStringLiteral("binding-1"), QStringLiteral("channel-1")}}});
+                peer.pointPartitions.insert(QStringLiteral("project-a"),
+                    partition);
+                return peer;
+            }, 7, &server);
+        QObject::connect(session, &ForwardTlsSession::pointStateChanged,
+                         &server, [&](const QString &) { ++changes; });
+        QObject::connect(session, &ForwardTlsSession::pointBatchApplied,
+                         &server, [&](const auto &applied) {
+            appliedBatches.push_back(applied);
+        });
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(),
+        QStringLiteral("client"), {cert(m_directory.path(), QStringLiteral("localhost"))}));
+    client.connectToHostEncrypted(QStringLiteral("127.0.0.1"), server.serverPort(),
+                                  QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    client.write(frame(hello()));
+    QByteArray received;
+    QVERIFY(!takeFrame(&client, &received).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(session && session->welcome(), 5000);
+
+    auto envelope = [](QString type) {
+        return QJsonObject{{QStringLiteral("protocolVersion"), QStringLiteral("1")},
+            {QStringLiteral("schemaVersion"), 1},
+            {QStringLiteral("messageType"), type},
+            {QStringLiteral("projectId"), QStringLiteral("project-a")},
+            {QStringLiteral("nodeId"), QStringLiteral("node-1")},
+            {QStringLiteral("instanceId"), QStringLiteral("instance-1")},
+            {QStringLiteral("configRevision"), QStringLiteral("revision-3")},
+            {QStringLiteral("streamId"), QStringLiteral("stream-1")}};
+    };
+    auto encode = [](const QJsonObject &object) {
+        return QJsonDocument(object).toJson(QJsonDocument::Compact);
+    };
+    const QJsonObject value{{QStringLiteral("pointId"), QStringLiteral("point-1")},
+        {QStringLiteral("bindingId"), QStringLiteral("binding-1")},
+        {QStringLiteral("channelId"), QStringLiteral("channel-1")},
+        {QStringLiteral("sourceGeneration"), QStringLiteral("1")},
+        {QStringLiteral("value"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("doublePoint")},
+                                                {QStringLiteral("value"), QStringLiteral("on")}}},
+        {QStringLiteral("quality"), QJsonObject{{QStringLiteral("validity"), QStringLiteral("good")},
+                                                  {QStringLiteral("freshness"), QStringLiteral("fresh")},
+                                                  {QStringLiteral("test"), false},
+                                                  {QStringLiteral("substituted"), false},
+                                                  {QStringLiteral("raw"), QJsonValue::Null}}},
+        {QStringLiteral("sourceTime"), QJsonValue::Null},
+        {QStringLiteral("receivedTime"), QJsonObject{{QStringLiteral("seconds"), QStringLiteral("123")},
+                                                       {QStringLiteral("nanos"), 0}}}};
+    auto begin = envelope(QStringLiteral("BeginPointSnapshot"));
+    begin.insert(QStringLiteral("snapshotId"), QStringLiteral("snapshot-1"));
+    begin.insert(QStringLiteral("pointCount"), 1);
+    begin.insert(QStringLiteral("chunkCount"), 1);
+    begin.insert(QStringLiteral("nextSequence"), QStringLiteral("42"));
+    auto chunk = envelope(QStringLiteral("PointSnapshotChunk"));
+    chunk.insert(QStringLiteral("snapshotId"), QStringLiteral("snapshot-1"));
+    chunk.insert(QStringLiteral("chunkIndex"), 0);
+    chunk.insert(QStringLiteral("points"), QJsonArray{value});
+    const QByteArray chunkPayload = encode(chunk);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    char length[8];
+    const quint64 chunkLength = static_cast<quint64>(chunkPayload.size());
+    for (int i = 0; i < 8; ++i)
+        length[i] = static_cast<char>((chunkLength >> (56 - i * 8)) & 0xff);
+    hash.addData(QByteArrayView(length, 8));
+    hash.addData(QByteArrayView(chunkPayload));
+    auto cursor = envelope(QStringLiteral("PointSnapshotCursor"));
+    cursor.insert(QStringLiteral("snapshotId"), QStringLiteral("snapshot-1"));
+    cursor.insert(QStringLiteral("nextSequence"), QStringLiteral("42"));
+    cursor.insert(QStringLiteral("sourceGenerations"), QJsonArray{QJsonObject{
+        {QStringLiteral("bindingId"), QStringLiteral("binding-1")},
+        {QStringLiteral("generation"), QStringLiteral("1")}}});
+    auto end = envelope(QStringLiteral("EndPointSnapshot"));
+    end.insert(QStringLiteral("snapshotId"), QStringLiteral("snapshot-1"));
+    end.insert(QStringLiteral("pointCount"), 1);
+    end.insert(QStringLiteral("chunkCount"), 1);
+    end.insert(QStringLiteral("nextSequence"), QStringLiteral("42"));
+    end.insert(QStringLiteral("chunksSha256"), QString::fromLatin1(hash.result().toHex()));
+    for (const QByteArray &payload : {encode(begin), chunkPayload, encode(cursor), encode(end)})
+        client.write(frame(payload));
+    QTRY_COMPARE_WITH_TIMEOUT(changes, 1, 5000);
+    QVERIFY(session->pointSnapshot(u"project-a"));
+    QCOMPARE(session->pointSnapshot(u"project-a")->nextSequence, quint64{42});
+    const auto snapshotAck = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
+    QCOMPARE(snapshotAck.value(QStringLiteral("messageType")),
+             QJsonValue(QStringLiteral("DataAck")));
+    QCOMPARE(snapshotAck.value(QStringLiteral("level")),
+             QJsonValue(QStringLiteral("received")));
+    QCOMPARE(snapshotAck.value(QStringLiteral("nextSequence")),
+             QJsonValue(QStringLiteral("42")));
+    QVERIFY(snapshotAck.value(QStringLiteral("checkpointId")).isNull());
+    auto increment = value;
+    increment.insert(QStringLiteral("sequence"), QStringLiteral("42"));
+    auto batch = envelope(QStringLiteral("PointUpdateBatch"));
+    batch.insert(QStringLiteral("updates"), QJsonArray{increment});
+    client.write(frame(encode(batch)));
+    QTRY_COMPARE_WITH_TIMEOUT(changes, 2, 5000);
+    QCOMPARE(appliedBatches.size(), qsizetype{1});
+    QCOMPARE(appliedBatches.first().identity.projectId, QStringLiteral("project-a"));
+    QCOMPARE(appliedBatches.first().sessionEpoch, quint64{7});
+    QCOMPARE(appliedBatches.first().updates.first().sequence, quint64{42});
+    QCOMPARE(session->pointSnapshot(u"project-a")->nextSequence, quint64{43});
+    const auto batchAck = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
+    QCOMPARE(batchAck.value(QStringLiteral("nextSequence")),
+             QJsonValue(QStringLiteral("43")));
+    QVERIFY(batchAck.value(QStringLiteral("checkpointId")).isNull());
+    client.write(frame(encode(batch)));
+    const auto duplicateAck = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
+    QCOMPARE(duplicateAck.value(QStringLiteral("nextSequence")),
+             QJsonValue(QStringLiteral("43")));
+    QCOMPARE(changes, 2);
+    QCOMPARE(appliedBatches.size(), qsizetype{1});
+    client.disconnectFromHost();
+    QTRY_VERIFY_WITH_TIMEOUT(!session, 5000);
+    QVERIFY(partition->readSnapshot());
+    QCOMPARE(partition->readSnapshot()->availability,
+             powercommscada::realtime::PartitionAvailability::Stale);
 }
 
 void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization_data()

@@ -8,6 +8,15 @@
 
 namespace powercommscada::integration::forward_ {
 
+bool FrameworkAppRuntimeModelValidator::available() const
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    return true;
+#else
+    return false;
+#endif
+}
+
 RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(
     QByteArrayView modelJson) const
 {

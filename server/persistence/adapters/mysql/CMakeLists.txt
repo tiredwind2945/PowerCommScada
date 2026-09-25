@@ -13,6 +13,8 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlLogicalPointRepository.h
     include/powercommscada/persistence/mysql/MySqlChannelRepository.h
     include/powercommscada/persistence/mysql/MySqlSessionRepository.h
+    include/powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h
+    include/powercommscada/persistence/mysql/MySqlHistorySampleRepository.h
     src/MySqlConnectionProbe.cpp
     src/MySqlDefaultAdministratorBootstrap.cpp
     src/MySqlDialect.cpp
@@ -27,11 +29,14 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlLogicalPointRepository.cpp
     src/MySqlChannelRepository.cpp
     src/MySqlSessionRepository.cpp
+    src/MySqlPointCheckpointRepository.cpp
+    src/MySqlHistorySampleRepository.cpp
 )
 
 target_include_directories(powercommscada_persistence_mysql PUBLIC include)
 target_link_libraries(powercommscada_persistence_mysql
     PUBLIC powercommscada_persistence powercommscada_identity powercommscada_project
+           powercommscada_realtime powercommscada_history
     PRIVATE Qt6::Sql
 )
 
@@ -69,6 +74,10 @@ set(_powercommscada_mysql_publication_status_drop_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0013_publication_task_lifecycle_01_drop_check.sql")
 set(_powercommscada_mysql_publication_status_add_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0013_publication_task_lifecycle_02_add_check.sql")
+set(_powercommscada_mysql_point_checkpoint_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0014_realtime_point_checkpoints.sql")
+set(_powercommscada_mysql_history_samples_migration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0015_history_samples.sql")
 set_source_files_properties("${_powercommscada_mysql_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0001_project.sql")
 set_source_files_properties("${_powercommscada_mysql_identity_users_migration}" PROPERTIES
@@ -103,6 +112,10 @@ set_source_files_properties("${_powercommscada_mysql_publication_status_drop_mig
     QT_RESOURCE_ALIAS "0013_publication_task_lifecycle_01_drop_check.sql")
 set_source_files_properties("${_powercommscada_mysql_publication_status_add_migration}" PROPERTIES
     QT_RESOURCE_ALIAS "0013_publication_task_lifecycle_02_add_check.sql")
+set_source_files_properties("${_powercommscada_mysql_point_checkpoint_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0014_realtime_point_checkpoints.sql")
+set_source_files_properties("${_powercommscada_mysql_history_samples_migration}" PROPERTIES
+    QT_RESOURCE_ALIAS "0015_history_samples.sql")
 qt_add_resources(powercommscada_persistence_mysql
     "powercommscada_mysql_migrations"
     PREFIX "/powercommscada/migrations/mysql"
@@ -124,4 +137,6 @@ qt_add_resources(powercommscada_persistence_mysql
         "${_powercommscada_mysql_publication_tasks_migration}"
         "${_powercommscada_mysql_publication_status_drop_migration}"
         "${_powercommscada_mysql_publication_status_add_migration}"
+        "${_powercommscada_mysql_point_checkpoint_migration}"
+        "${_powercommscada_mysql_history_samples_migration}"
 )

@@ -7,6 +7,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/PointSnapshotStaging.h
     include/powercommscada/integration/forward/PointSnapshotInstaller.h
     include/powercommscada/integration/forward/PointBatchApplier.h
+    include/powercommscada/integration/forward/PointStreamReceiver.h
     include/powercommscada/integration/forward/PointSnapshotCursor.h
     include/powercommscada/integration/forward/ForwardHello.h
     include/powercommscada/integration/forward/ForwardSessionGuard.h
@@ -26,6 +27,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/PointSnapshotStaging.cpp
     src/PointSnapshotInstaller.cpp
     src/PointBatchApplier.cpp
+    src/PointStreamReceiver.cpp
     src/PointSnapshotCursor.cpp
     src/ForwardHello.cpp
     src/ForwardSessionGuard.cpp

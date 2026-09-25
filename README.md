@@ -2,7 +2,7 @@
 
 面向电力集控与辅控场景的 SCADA 系统。目标采用 **C++17 / Qt6 Server + 统一 Web 三工作区 + 独立 Forward 进程**，复用 `PowerCommFramework` 协议与编排库，构建实时监控、告警、SOE、历史及受控操作。
 
-> **当前状态：身份登录纵向切片可运行，其余业务仍以骨架为主。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和自动化测试；回环入口已实现 `GET /api/v1/health`、`login/me/logout/password` 身份 API 及授权工程目录、工程范围用户查询和分页目录。服务端内置 `/login` Web 登录页、会话恢复、零/单/多工作区分流、退出和自助改密；Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片。Forward TLS 监听可显式启用并按指纹登记完成握手，但尚无业务发布任务。工程工作区已接入只读工程和用户目录，运行监控与调试维护仍为受保护外壳，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
+> **当前状态：身份登录纵向切片可运行，其余业务仍以骨架为主。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和自动化测试；回环入口已实现 `GET /api/v1/health`、`login/me/logout/password` 身份 API，以及授权工程目录、工程范围用户目录、发布任务状态查询和授权派发。服务端内置 `/login` Web 登录页、会话恢复、零/单/多工作区分流、退出和自助改密；Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片。Forward TLS 监听可显式启用并按指纹登记完成握手；发布任务已有内部持久状态、准备/派发/回执切片与中断恢复；已启用工程可创建待授权任务，并通过授权入口派发给在线节点；完成状态仍以持久记录为准。工程工作区已接入只读工程与用户目录、发布任务状态查询和待授权任务派发，运行监控与调试维护仍为受保护外壳，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
 
@@ -344,7 +344,7 @@ $env:PATH = "$env:QT_ROOT\bin;$env:PATH"
 & '.\.build\windows-msvc-qt6\server\app\Debug\powercommscada-server.exe' -c config/server.example.json
 ```
 
-使用 SCADA 侧的 Framework/app 运行模型校验器时，需先安装同一 Qt 6 构建的 `PowerCommApp 0.7` 包，并在配置阶段通过 `CMAKE_PREFIX_PATH` 指向安装前缀、设置 `POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION=ON`。默认构建不链接该包；此时校验器明确拒绝模型，发布状态机无法开始准备。校验器目前只接受 Framework/app 编码器的规范字节，并对无外部资源模型执行静态和预检；它尚未接入服务端发布 API。
+使用 SCADA 侧的 Framework/app 运行模型校验器时，需先安装同一 Qt 6 构建的 `PowerCommApp 0.7` 包，并在配置阶段通过 `CMAKE_PREFIX_PATH` 指向安装前缀、设置 `POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION=ON`。默认构建不链接该包；此时校验器明确拒绝模型，发布状态机无法开始准备。校验器目前只接受 Framework/app 编码器的规范字节，并对无外部资源模型执行静态和预检；它已接入待授权任务的派发入口；未链接时该入口拒绝受理。
 
 身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。当 `bootstrapDefaultAdministrator` 为 `true` 且库中不存在 `admin` 时，服务端以单事务创建 `admin/admin123`、待激活的默认工程、全权限角色和工程范围绑定；已有 `admin` 时绝不覆盖或重置。首次登录后可在 Web 页面修改密码；改密成功会撤销该用户全部会话。正式部署必须在开放入口前替换默认凭据。
 
@@ -353,7 +353,12 @@ Forward TLS 入口默认关闭。隔离测试时可在启动配置中显式设�
 `serverCertificatePath`、`serverPrivateKeyPath`、`caCertificatePath`，并在
 `registrations` 数组中逐项填写小写十六进制 `certificateSha256`、`nodeId`、
 `machineIdentityId` 和非空 `projectIds`。证书文件不存入仓库。该登记仅允许
-握手；当前 Welcome 不带可用配置修订，未开放配置发布和点值接收。
+握手。启用身份服务时，启动线程从 MySQL 已生效工程读取登记范围内的修订，
+Welcome 仅向相应节点给出该修订；未发布或禁用的工程仍为空。读取失败时
+服务拒绝启动。内部协调器在注入 TLS 入口时，单节点持久确认后会更新可信
+修订并撤销旧会话，要求重新握手；已开放仅创建待授权任务的 HTTP 入口。TLS 点值快照和增量现可按已生效点表进入单流进程内实时分区；断线后最后值保留为陈旧视图，完整新快照才能恢复为当前值。完整视图异步合并写入 MySQL 检查点，重启时按已生效修订及点位绑定验证后仅作为陈旧值恢复。点值接收仍仅回送 `received` DataAck，不代表数据库持久提交。正常停机按默认 10 秒预算排空检查点队列；预算耗尽或数据库失败会记录未保存数量。
+
+当前也可用 `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…` 按当前会话 `point.read` 权限查询单点最新值；返回值明确标记断线陈旧状态。`/ops` 已接入单点监视表单，先查询快照再建立 WebSocket 订阅，显示值、质量、时间、节点及版本，断线时把旧值标为待同步。检查点仓储、三库迁移输入、完整备份记录参与器与往返测试已同步；目前只有 MySQL 适配器接入运行路径，KingbaseES/DM 迁移和真实数据库行为待环境验证。历史记录已有逐点策略判定器、提交后推进选择基线的批处理器、无损样本编码、MySQL 批量追加与时间范围查询仓储、三库 v15 迁移输入和备份记录参与器；TLS 会话现在可交出已验证原始增量，历史侧有非合并有界异步队列，但尚未装配进生产接收链路。正式工程策略配置、保留清理、授权趋势 API、完整备份执行及持久 DataAck 尚未实现。
 
 本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
 

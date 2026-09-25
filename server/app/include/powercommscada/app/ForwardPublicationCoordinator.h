@@ -10,6 +10,8 @@
 
 namespace powercommscada::app {
 
+class ForwardIngress;
+
 // One existing PendingAuthorization task, one admitted node session. All
 // identity and repository work is asynchronous; every node send uses a new
 // current-session evaluation and current publication-source read. The owner
@@ -23,6 +25,7 @@ public:
         identity::BoundedAuthenticationWorker &identity,
         project::BoundedPublicationPreparationWorker &publications,
         const integration::forward_::IRuntimeModelValidator &validator,
+        ForwardIngress *ingress = nullptr,
         QObject *parent = nullptr);
     ~ForwardPublicationCoordinator() override;
 
@@ -57,6 +60,7 @@ private:
     identity::BoundedAuthenticationWorker &m_identity;
     project::BoundedPublicationPreparationWorker &m_publications;
     const integration::forward_::IRuntimeModelValidator &m_validator;
+    QPointer<ForwardIngress> m_ingress;
     QPointer<integration::forward_::ForwardTlsSession> m_session;
     std::unique_ptr<ForwardPublicationDispatch> m_dispatch;
     std::unique_ptr<ForwardPublicationResultRecorder> m_recorder;

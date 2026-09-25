@@ -30,8 +30,10 @@ void TestForwardRuntimeModelValidator::rejectsWhenUnavailableOrInvalid()
     const auto invalid = validator.validate(QByteArrayLiteral("{\"schemaVersion\":5}"));
     QVERIFY(!invalid.valid);
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    QVERIFY(validator.available());
     QCOMPARE(invalid.diagnosticCode, QStringLiteral("FRAMEWORK_MODEL_DECODE_FAILED"));
 #else
+    QVERIFY(!validator.available());
     QCOMPARE(invalid.diagnosticCode, QStringLiteral("FRAMEWORK_APP_VALIDATOR_UNAVAILABLE"));
 #endif
 }

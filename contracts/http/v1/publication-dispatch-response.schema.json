@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/publication-dispatch-response.schema.json",
+  "title": "发布任务派发受理响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "publicationId", "accepted"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "publicationId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "accepted": {"const": true}
+  }
+}
