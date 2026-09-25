@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-point-query.schema.json",
+  "title": "GET /api/v1/draft-points 查询参数",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "revisionId", "pointId"],
+  "properties": {
+    "projectId": {"$ref": "#/$defs/id"},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "pointId": {"$ref": "#/$defs/id"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

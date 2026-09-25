@@ -61,6 +61,9 @@ const QString kDraftRevisionPath = QStringLiteral("/api/v1/draft-revisions");
 const QString kDraftChannelPath = QStringLiteral("/api/v1/draft-channels");
 const QString kDraftChannelRevisionPath =
     QStringLiteral("/api/v1/draft-channels/revision");
+const QString kDraftPointPath = QStringLiteral("/api/v1/draft-points");
+const QString kDraftPointRevisionPath =
+    QStringLiteral("/api/v1/draft-points/revision");
 const QString kRealtimePointPath = QStringLiteral("/api/v1/realtime/points/latest");
 const QString kRealtimeSubscribePath =
     QStringLiteral("/api/v1/realtime/points/subscribe");
@@ -786,6 +789,21 @@ void Application::registerRoutes()
             QStringLiteral("GET"), kDraftChannelRevisionPath,
             [this](const transport::HttpRequest &request) {
                 return m_authenticationHttpApi->draftChannelRevision(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kDraftPointPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->createDraftPoint(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftPointPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->draftPoint(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftPointRevisionPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->draftPointRevision(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kPublicationTaskPath,

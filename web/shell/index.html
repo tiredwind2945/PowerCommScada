@@ -166,6 +166,28 @@
             </form>
             <p id="draft-channel-message" class="directory-message" role="status" aria-live="polite"></p>
           </section>
+          <section class="publication-status" aria-labelledby="draft-point-title">
+            <h3 id="draft-point-title">IEC 104 逻辑点草稿</h3>
+            <p>在同一草稿中选择已建通道，录入一个输入绑定。保存点位不会改变运行点表。</p>
+            <form id="draft-point-form" class="publication-create-form">
+              <label for="draft-point-revision">草稿修订 ID<input id="draft-point-revision" type="text" maxlength="64" required></label>
+              <label for="draft-point-version">草稿版本<input id="draft-point-version" type="text" readonly></label>
+              <button id="draft-point-check" class="secondary-button" type="button">读取草稿版本</button>
+              <label for="draft-point-id">逻辑点 ID<input id="draft-point-id" type="text" maxlength="64" required></label>
+              <label for="draft-point-name">名称<input id="draft-point-name" type="text" maxlength="200" required></label>
+              <label for="draft-point-type">点类型<select id="draft-point-type"><option value="single_point">单点</option><option value="double_point">双点</option><option value="analog">模拟量</option></select></label>
+              <label for="draft-point-unit">单位（可空）<input id="draft-point-unit" type="text" maxlength="32"></label>
+              <label for="draft-point-binding">输入绑定 ID<input id="draft-point-binding" type="text" maxlength="64" required></label>
+              <label for="draft-point-channel">来源通道 ID<input id="draft-point-channel" type="text" maxlength="64" required></label>
+              <label for="draft-point-ioa">信息体地址 IOA<input id="draft-point-ioa" type="number" min="0" max="16777215" required></label>
+              <label for="draft-point-type-id">IEC 104 TypeId<input id="draft-point-type-id" type="number" min="1" max="255" value="1" required></label>
+              <label for="draft-point-enabled">启用输入绑定<input id="draft-point-enabled" type="checkbox" checked></label>
+              <label for="draft-point-history">按值或质量变化记录历史<input id="draft-point-history" type="checkbox"></label>
+              <button id="draft-point-create" class="secondary-button" type="submit">创建逻辑点草稿</button>
+              <button id="draft-point-find" class="secondary-button" type="button">按 ID 核验点位</button>
+            </form>
+            <p id="draft-point-message" class="directory-message" role="status" aria-live="polite"></p>
+          </section>
           <section class="publication-status" aria-labelledby="publication-status-title">
             <h3 id="publication-status-title">发布任务</h3>
             <p>输入草稿修订和节点 ID，检查已保存工件，再创建待授权发布或首次激活任务。创建只保存任务，不会向节点发送配置。</p>

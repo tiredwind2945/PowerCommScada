@@ -68,6 +68,12 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> draftChannelRevision(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> createDraftPoint(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftPoint(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftPointRevision(
+        const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createPublicationTask(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createActivationTask(
@@ -82,7 +88,8 @@ private:
     QFuture<transport::HttpResponse> createPublicationTaskWithScope(
         const transport::HttpRequest &request, bool activationRequired);
     QFuture<transport::HttpResponse> draftRevisionWithAccess(
-        const transport::HttpRequest &request, bool channelAccess);
+        const transport::HttpRequest &request, bool channelAccess,
+        bool pointAccess = false);
 
     identity::BoundedAuthenticationWorker &m_worker;
     AuthenticationHttpPolicy m_policy;

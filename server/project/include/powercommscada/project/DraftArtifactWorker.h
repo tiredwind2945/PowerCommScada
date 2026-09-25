@@ -5,6 +5,7 @@
 #include "powercommscada/project/NodeRuntimeArtifact.h"
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/project/Channel.h"
+#include "powercommscada/project/LogicalPoint.h"
 
 #include <QFuture>
 
@@ -48,6 +49,12 @@ struct DraftChannelCreateRequest
     quint64 expectedRevisionRowVersion = 0;
 };
 
+struct DraftPointCreateRequest
+{
+    LogicalPoint point;
+    quint64 expectedRevisionRowVersion = 0;
+};
+
 class IDraftArtifactOperations
 {
 public:
@@ -65,13 +72,18 @@ public:
     virtual persistence::DbResult<std::optional<Channel>> findChannel(
         QStringView projectId, QStringView revisionId,
         QStringView channelId) = 0;
+    virtual persistence::DbResult<LogicalPoint> createPoint(
+        const DraftPointCreateRequest &request) = 0;
+    virtual persistence::DbResult<std::optional<LogicalPoint>> findPoint(
+        QStringView projectId, QStringView revisionId,
+        QStringView pointId) = 0;
 };
 
 using DraftArtifactOperationsFactory =
     std::function<std::unique_ptr<IDraftArtifactOperations>(QString *)>;
 
 enum class DraftArtifactSubmitStatus { Accepted, CapacityExceeded, NotRunning };
-enum class DraftReadScope { ProjectEdit, ChannelEdit };
+enum class DraftReadScope { ProjectEdit, ChannelEdit, PointEdit };
 
 struct DraftArtifactWorkerMetrics
 {
@@ -120,6 +132,11 @@ public:
         DraftChannelCreateRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<std::optional<Channel>> submitFindChannel(
         QString projectId, QString revisionId, QString channelId,
+        identity::CurrentSessionResult session);
+    DraftArtifactSubmission<LogicalPoint> submitCreatePoint(
+        DraftPointCreateRequest request, identity::CurrentSessionResult session);
+    DraftArtifactSubmission<std::optional<LogicalPoint>> submitFindPoint(
+        QString projectId, QString revisionId, QString pointId,
         identity::CurrentSessionResult session);
 
 private:

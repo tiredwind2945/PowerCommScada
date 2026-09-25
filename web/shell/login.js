@@ -16,6 +16,8 @@ const API = Object.freeze({
   draftRevisions: "/api/v1/draft-revisions",
   draftChannels: "/api/v1/draft-channels",
   draftChannelRevision: "/api/v1/draft-channels/revision",
+  draftPoints: "/api/v1/draft-points",
+  draftPointRevision: "/api/v1/draft-points/revision",
   publicationDispatch: "/api/v1/publication-tasks/dispatch"
 });
 
@@ -32,6 +34,8 @@ function emptyEngineering() {
     creatingDraft: false, draftCreateMessage: "", draftCreateSerial: 0,
     draftChannelVersion: null, draftChannelBusy: false,
     draftChannelMessage: "", draftChannelSerial: 0,
+    draftPointVersion: null, draftPointBusy: false,
+    draftPointMessage: "", draftPointSerial: 0,
     publicationLookupSerial: 0, publicationCreateSerial: 0,
     publicationSourceSerial: 0 };
 }
@@ -236,6 +240,14 @@ function renderEngineering() {
     !canCreate || data.draftChannelBusy;
   document.querySelector("#draft-channel-message").textContent =
     data.draftChannelMessage;
+  document.querySelector("#draft-point-check").disabled =
+    !canCreate || data.draftPointBusy;
+  document.querySelector("#draft-point-create").disabled =
+    !canCreate || !data.draftPointVersion || data.draftPointBusy;
+  document.querySelector("#draft-point-find").disabled =
+    !canCreate || data.draftPointBusy;
+  document.querySelector("#draft-point-message").textContent =
+    data.draftPointMessage;
   document.querySelector("#draft-prepare-check").disabled =
     !canCreate || data.loadingDraftArtifact || data.savingDraftArtifact;
   document.querySelector("#draft-prepare-save").disabled =
@@ -343,6 +355,11 @@ async function loadProjects(append = false) {
       data.draftChannelBusy = false;
       data.draftChannelMessage = "";
       document.querySelector("#draft-channel-version").value = "";
+      data.draftPointSerial++;
+      data.draftPointVersion = null;
+      data.draftPointBusy = false;
+      data.draftPointMessage = "";
+      document.querySelector("#draft-point-version").value = "";
       document.querySelector("#draft-prepare-revision-version").value = "";
       document.querySelector("#draft-prepare-artifact-version").value = "";
       document.querySelector("#publication-create-source-version").value = "";
@@ -525,6 +542,9 @@ async function createDraftRevision() {
     document.querySelector("#draft-channel-revision").value = revisionId;
     document.querySelector("#draft-channel-version").value = payload.rowVersion;
     data.draftChannelVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
+    document.querySelector("#draft-point-revision").value = revisionId;
+    document.querySelector("#draft-point-version").value = payload.rowVersion;
+    data.draftPointVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
     clearPublicationSource();
     data.draftCreateMessage = `草稿 ${revisionId} 已创建；可继续录入配置。`;
     void loadProjects(false);
@@ -579,6 +599,9 @@ async function findDraftRevision() {
     document.querySelector("#draft-channel-revision").value = revisionId;
     document.querySelector("#draft-channel-version").value = payload.rowVersion;
     data.draftChannelVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
+    document.querySelector("#draft-point-revision").value = revisionId;
+    document.querySelector("#draft-point-version").value = payload.rowVersion;
+    data.draftPointVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
     clearPublicationSource();
     data.draftCreateMessage = `草稿 ${revisionId} 已存在，当前版本 ${payload.rowVersion}。`;
     void loadProjects(false);
@@ -721,6 +744,8 @@ async function createDraftChannel() {
       throw new Error("invalid channel creation response");
     data.draftChannelVersion = null;
     document.querySelector("#draft-channel-version").value = "";
+    data.draftPointVersion = null;
+    document.querySelector("#draft-point-version").value = "";
     document.querySelector("#publication-create-revision").value = revisionId;
     document.querySelector("#publication-create-node").value = nodeId;
     clearPublicationSource();
@@ -784,6 +809,199 @@ async function findDraftChannel() {
   } finally {
     if (epoch === state.epoch && serial === data.draftChannelSerial) {
       data.draftChannelBusy = false;
+      renderEngineering();
+    }
+  }
+}
+
+function invalidateDraftPointVersion() {
+  const data = state.engineering;
+  data.draftPointSerial++;
+  data.draftPointVersion = null;
+  data.draftPointBusy = false;
+  data.draftPointMessage = "草稿修订已更改，请重新读取版本。";
+  document.querySelector("#draft-point-version").value = "";
+  renderEngineering();
+}
+
+async function checkDraftPointRevision() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-point-revision").value.trim();
+  if (!projectId || data.draftPointBusy) return;
+  if (!pointIdPattern.test(revisionId)) {
+    data.draftPointMessage = "请填写有效的草稿修订 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftPointSerial;
+  data.draftPointBusy = true;
+  data.draftPointVersion = null;
+  document.querySelector("#draft-point-version").value = "";
+  data.draftPointMessage = "正在读取草稿版本…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId});
+    const response = await fetch(`${API.draftPointRevision}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftPointSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftPointMessage = response.status === 403
+        ? "没有编辑该工程点位的权限。"
+        : response.status === 404 ? "草稿修订不存在。"
+          : publicError(payload, "草稿版本读取失败。");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.status !== "draft"
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid point revision");
+    data.draftPointVersion = {projectId, revisionId, rowVersion: payload.rowVersion};
+    document.querySelector("#draft-point-version").value = payload.rowVersion;
+    data.draftPointMessage = "已读取当前草稿版本，可创建逻辑点。";
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftPointSerial)
+      data.draftPointMessage = "草稿版本读取失败，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftPointSerial) {
+      data.draftPointBusy = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function createDraftPoint() {
+  const data = state.engineering;
+  const version = data.draftPointVersion;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-point-revision").value.trim();
+  if (!version || data.draftPointBusy || version.projectId !== projectId
+      || version.revisionId !== revisionId) return;
+  const pointId = document.querySelector("#draft-point-id").value.trim();
+  const name = document.querySelector("#draft-point-name").value.trim();
+  const type = document.querySelector("#draft-point-type").value;
+  const unit = document.querySelector("#draft-point-unit").value.trim();
+  const bindingId = document.querySelector("#draft-point-binding").value.trim();
+  const channelId = document.querySelector("#draft-point-channel").value.trim();
+  const ioa = Number(document.querySelector("#draft-point-ioa").value);
+  const typeId = Number(document.querySelector("#draft-point-type-id").value);
+  const allowed = {single_point: [1, 2, 30], double_point: [3, 4, 31],
+    analog: [9, 10, 11, 12, 13, 14, 21, 34, 35, 36]};
+  if (![pointId, bindingId, channelId].every(value => pointIdPattern.test(value))
+      || !name || name.length > 200 || unit.length > 32
+      || !Number.isInteger(ioa) || ioa < 0 || ioa > 16777215
+      || !allowed[type]?.includes(typeId)) {
+    data.draftPointMessage = "请核对逻辑点、来源通道、IOA 和 TypeId。";
+    renderEngineering();
+    return;
+  }
+  const historyPolicy = document.querySelector("#draft-point-history").checked
+    ? {schemaVersion: 1, onValueChange: true, onQualityChange: true,
+      periodicMillis: null, maximumGapMillis: null, floatDeadband: 0}
+    : null;
+  const epoch = state.epoch;
+  const serial = ++data.draftPointSerial;
+  data.draftPointBusy = true;
+  data.draftPointMessage = "正在创建逻辑点草稿…";
+  renderEngineering();
+  try {
+    const response = await fetch(API.draftPoints, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": state.csrfToken},
+      body: JSON.stringify({schemaVersion: "1", projectId, revisionId, pointId,
+        type, name, unit, expectedRevisionRowVersion: version.rowVersion,
+        iec104Inputs: [{bindingId, channelId, ioa, typeId,
+          enabled: document.querySelector("#draft-point-enabled").checked}],
+        historyPolicy})
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftPointSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftPointVersion = null;
+      document.querySelector("#draft-point-version").value = "";
+      data.draftPointMessage = response.status === 409
+        ? "草稿版本或点位 ID 已变化，请核验点位并重新读取草稿版本。"
+        : publicError(payload, "创建结果未知，请按点位 ID 核验。");
+      return;
+    }
+    if (response.status !== 201 || payload.schemaVersion !== "1"
+        || payload.projectId !== projectId || payload.revisionId !== revisionId
+        || payload.pointId !== pointId || payload.type !== type
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid point creation response");
+    data.draftPointVersion = null;
+    document.querySelector("#draft-point-version").value = "";
+    data.draftChannelVersion = null;
+    document.querySelector("#draft-channel-version").value = "";
+    document.querySelector("#publication-create-revision").value = revisionId;
+    clearPublicationSource();
+    data.draftPointMessage = `逻辑点 ${pointId} 已保存；请重新读取草稿版本后生成节点工件。`;
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftPointSerial
+        && projectId === data.selectedProjectId) {
+      data.draftPointVersion = null;
+      document.querySelector("#draft-point-version").value = "";
+      data.draftPointMessage = "创建结果未知，请按点位 ID 核验。";
+    }
+  } finally {
+    if (epoch === state.epoch && serial === data.draftPointSerial
+        && projectId === data.selectedProjectId) {
+      data.draftPointBusy = false;
+      renderEngineering();
+    }
+  }
+}
+
+async function findDraftPoint() {
+  const data = state.engineering;
+  const projectId = data.selectedProjectId;
+  const revisionId = document.querySelector("#draft-point-revision").value.trim();
+  const pointId = document.querySelector("#draft-point-id").value.trim();
+  if (!projectId || data.draftPointBusy) return;
+  if (!pointIdPattern.test(revisionId) || !pointIdPattern.test(pointId)) {
+    data.draftPointMessage = "请填写有效的草稿修订 ID 和点位 ID。";
+    renderEngineering();
+    return;
+  }
+  const epoch = state.epoch;
+  const serial = ++data.draftPointSerial;
+  data.draftPointBusy = true;
+  data.draftPointMessage = "正在核验点位…";
+  renderEngineering();
+  try {
+    const params = new URLSearchParams({projectId, revisionId, pointId});
+    const response = await fetch(`${API.draftPoints}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (epoch !== state.epoch || serial !== data.draftPointSerial
+        || projectId !== data.selectedProjectId) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      data.draftPointMessage = response.status === 404
+        ? "未找到该工程修订中的点位；若刚提交结果未知，请稍后再核验。"
+        : publicError(payload, "点位核验失败，请重试。");
+      return;
+    }
+    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
+        || payload.revisionId !== revisionId || payload.pointId !== pointId
+        || !Array.isArray(payload.iec104Inputs)
+        || !/^[1-9][0-9]*$/.test(payload.rowVersion))
+      throw new Error("invalid draft point");
+    data.draftPointMessage = `逻辑点 ${pointId} 已存在，当前行版本 ${payload.rowVersion}。`;
+  } catch (_) {
+    if (epoch === state.epoch && serial === data.draftPointSerial)
+      data.draftPointMessage = "点位核验失败，请重试。";
+  } finally {
+    if (epoch === state.epoch && serial === data.draftPointSerial) {
+      data.draftPointBusy = false;
       renderEngineering();
     }
   }
@@ -1438,6 +1656,11 @@ document.querySelector("#project-select").addEventListener("change", event => {
   state.engineering.draftChannelBusy = false;
   state.engineering.draftChannelMessage = "";
   document.querySelector("#draft-channel-version").value = "";
+  state.engineering.draftPointSerial++;
+  state.engineering.draftPointVersion = null;
+  state.engineering.draftPointBusy = false;
+  state.engineering.draftPointMessage = "";
+  document.querySelector("#draft-point-version").value = "";
   document.querySelector("#draft-prepare-revision-version").value = "";
   document.querySelector("#draft-prepare-artifact-version").value = "";
   document.querySelector("#publication-create-source-version").value = "";
@@ -1469,6 +1692,20 @@ document.querySelector("#draft-channel-form").addEventListener("submit", event =
 });
 document.querySelector("#draft-channel-find").addEventListener("click", () =>
   void findDraftChannel());
+document.querySelector("#draft-point-revision").addEventListener(
+  "input", invalidateDraftPointVersion);
+document.querySelector("#draft-point-check").addEventListener("click", () =>
+  void checkDraftPointRevision());
+document.querySelector("#draft-point-type").addEventListener("change", event => {
+  document.querySelector("#draft-point-type-id").value =
+    {single_point: "1", double_point: "3", analog: "13"}[event.currentTarget.value] || "1";
+});
+document.querySelector("#draft-point-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void createDraftPoint();
+});
+document.querySelector("#draft-point-find").addEventListener("click", () =>
+  void findDraftPoint());
 document.querySelector("#publication-source-button").addEventListener("click", () =>
   void loadPublicationSource());
 document.querySelector("#draft-prepare-check").addEventListener("click", () =>

@@ -61,6 +61,7 @@ public:
         DraftArtifactSaveRequest saveRequest;
         DraftCreateRequest createRequest;
         DraftChannelCreateRequest channelRequest;
+        DraftPointCreateRequest pointRequest;
         DraftReadScope readScope = DraftReadScope::ProjectEdit;
         identity::CurrentSessionResult session;
         std::shared_ptr<QPromise<persistence::DbResult<DraftArtifactVersions>>> versions;
@@ -69,6 +70,8 @@ public:
         std::shared_ptr<QPromise<persistence::DbResult<std::optional<ProjectRevision>>>> found;
         std::shared_ptr<QPromise<persistence::DbResult<Channel>>> channelCreated;
         std::shared_ptr<QPromise<persistence::DbResult<std::optional<Channel>>>> channelFound;
+        std::shared_ptr<QPromise<persistence::DbResult<LogicalPoint>>> pointCreated;
+        std::shared_ptr<QPromise<persistence::DbResult<std::optional<LogicalPoint>>>> pointFound;
     };
 
     explicit Impl(DraftArtifactOperationsFactory value) : factory(std::move(value)) {}
@@ -112,7 +115,9 @@ public:
                 } else if (item.found) {
                     item.found->addResult(authorized(item.session, item.projectId,
                             item.readScope == DraftReadScope::ChannelEdit
-                                ? u"channel.edit" : u"project.edit")
+                                ? u"channel.edit"
+                                : item.readScope == DraftReadScope::PointEdit
+                                    ? u"point.edit" : u"project.edit")
                         ? operations->findDraft(item.projectId, item.revisionId)
                         : denied<std::optional<ProjectRevision>>());
                     item.found->finish();
@@ -129,6 +134,19 @@ public:
                         ? operations->createChannel(item.channelRequest)
                         : denied<Channel>());
                     item.channelCreated->finish();
+                } else if (item.pointFound) {
+                    item.pointFound->addResult(authorized(item.session,
+                            item.projectId, u"point.edit")
+                        ? operations->findPoint(item.projectId, item.revisionId,
+                                                item.pointRequest.point.pointId)
+                        : denied<std::optional<LogicalPoint>>());
+                    item.pointFound->finish();
+                } else if (item.pointCreated) {
+                    item.pointCreated->addResult(authorized(item.session,
+                            item.pointRequest.point.projectId, u"point.edit")
+                        ? operations->createPoint(item.pointRequest)
+                        : denied<LogicalPoint>());
+                    item.pointCreated->finish();
                 } else if (item.created) {
                     item.created->addResult(authorized(item.session,
                             item.createRequest.projectId, u"project.edit")
@@ -155,6 +173,12 @@ public:
                 } else if (item.channelCreated) {
                     item.channelCreated->addResult(unavailable<Channel>());
                     item.channelCreated->finish();
+                } else if (item.pointFound) {
+                    item.pointFound->addResult(unavailable<std::optional<LogicalPoint>>());
+                    item.pointFound->finish();
+                } else if (item.pointCreated) {
+                    item.pointCreated->addResult(unavailable<LogicalPoint>());
+                    item.pointCreated->finish();
                 } else if (item.created) {
                     item.created->addResult(unavailable<ProjectRevision>());
                     item.created->finish();
@@ -188,6 +212,12 @@ public:
             } else if (item.channelCreated) {
                 item.channelCreated->addResult(unavailable<Channel>());
                 item.channelCreated->finish();
+            } else if (item.pointFound) {
+                item.pointFound->addResult(unavailable<std::optional<LogicalPoint>>());
+                item.pointFound->finish();
+            } else if (item.pointCreated) {
+                item.pointCreated->addResult(unavailable<LogicalPoint>());
+                item.pointCreated->finish();
             } else if (item.created) {
                 item.created->addResult(unavailable<ProjectRevision>());
                 item.created->finish();
@@ -433,6 +463,59 @@ BoundedDraftArtifactWorker::submitFindChannel(
     item.channelRequest.channel.channelId = std::move(channelId);
     item.session = std::move(session);
     item.channelFound = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<LogicalPoint> BoundedDraftArtifactWorker::submitCreatePoint(
+    DraftPointCreateRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16
+            ? DraftArtifactSubmitStatus::CapacityExceeded
+            : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<LogicalPoint>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.pointRequest = std::move(request);
+    item.session = std::move(session);
+    item.pointCreated = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<std::optional<LogicalPoint>>
+BoundedDraftArtifactWorker::submitFindPoint(
+    QString projectId, QString revisionId, QString pointId,
+    identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16
+            ? DraftArtifactSubmitStatus::CapacityExceeded
+            : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<
+        QPromise<persistence::DbResult<std::optional<LogicalPoint>>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.projectId = std::move(projectId);
+    item.revisionId = std::move(revisionId);
+    item.pointRequest.point.pointId = std::move(pointId);
+    item.session = std::move(session);
+    item.pointFound = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();

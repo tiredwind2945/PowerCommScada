@@ -4,6 +4,7 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
 
 #include <utility>
@@ -15,6 +16,7 @@ using RevisionRepository = persistence::mysql::MySqlProjectRevisionRepository;
 using ArtifactRepository = persistence::mysql::MySqlNodeRuntimeArtifactRepository;
 using ProjectRepository = persistence::mysql::MySqlProjectRepository;
 using ChannelRepository = persistence::mysql::MySqlChannelRepository;
+using PointRepository = persistence::mysql::MySqlLogicalPointRepository;
 
 persistence::DbError unavailable(QString code)
 {
@@ -42,9 +44,11 @@ public:
     MySqlDraftArtifactOperations(std::unique_ptr<ProjectRepository> projects,
                                 std::unique_ptr<RevisionRepository> revisions,
                                 std::unique_ptr<ArtifactRepository> artifacts,
-                                std::unique_ptr<ChannelRepository> channels)
+                                std::unique_ptr<ChannelRepository> channels,
+                                std::unique_ptr<PointRepository> points)
         : m_projects(std::move(projects)), m_revisions(std::move(revisions)),
-          m_artifacts(std::move(artifacts)), m_channels(std::move(channels)) {}
+          m_artifacts(std::move(artifacts)), m_channels(std::move(channels)),
+          m_points(std::move(points)) {}
 
     persistence::DbResult<project::ProjectRevision> createDraft(
         const project::DraftCreateRequest &request) override
@@ -122,6 +126,14 @@ public:
     persistence::DbResult<project::Channel> createChannel(
         const project::DraftChannelCreateRequest &request) override
     {
+        const auto revision = m_revisions->findById(request.channel.revisionId);
+        if (!revision)
+            return persistence::DbResult<project::Channel>::failure(revision.error());
+        if (!revision.value()
+            || revision.value()->projectId != request.channel.projectId)
+            return persistence::DbResult<project::Channel>::failure({
+                persistence::DbErrorCode::NotFound, QStringLiteral("草稿修订不存在"),
+                QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
         return m_channels->createInDraft(request.channel,
                                          request.expectedRevisionRowVersion);
     }
@@ -137,6 +149,39 @@ public:
             || revision.value()->status != project::ProjectRevisionStatus::Draft)
             return Result::success(std::nullopt);
         const auto stored = m_channels->find(revisionId, channelId);
+        if (!stored) return Result::failure(stored.error());
+        if (!stored.value() || stored.value()->projectId != projectId)
+            return Result::success(std::nullopt);
+        return stored;
+    }
+
+    persistence::DbResult<project::LogicalPoint> createPoint(
+        const project::DraftPointCreateRequest &request) override
+    {
+        const auto revision = m_revisions->findById(request.point.revisionId);
+        if (!revision)
+            return persistence::DbResult<project::LogicalPoint>::failure(
+                revision.error());
+        if (!revision.value()
+            || revision.value()->projectId != request.point.projectId)
+            return persistence::DbResult<project::LogicalPoint>::failure({
+                persistence::DbErrorCode::NotFound, QStringLiteral("草稿修订不存在"),
+                QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
+        return m_points->createInDraft(request.point,
+                                       request.expectedRevisionRowVersion);
+    }
+
+    persistence::DbResult<std::optional<project::LogicalPoint>> findPoint(
+        QStringView projectId, QStringView revisionId,
+        QStringView pointId) override
+    {
+        using Result = persistence::DbResult<std::optional<project::LogicalPoint>>;
+        const auto revision = m_revisions->findById(revisionId);
+        if (!revision) return Result::failure(revision.error());
+        if (!revision.value() || revision.value()->projectId != projectId
+            || revision.value()->status != project::ProjectRevisionStatus::Draft)
+            return Result::success(std::nullopt);
+        const auto stored = m_points->find(revisionId, pointId);
         if (!stored) return Result::failure(stored.error());
         if (!stored.value() || stored.value()->projectId != projectId)
             return Result::success(std::nullopt);
@@ -164,6 +209,7 @@ private:
     std::unique_ptr<RevisionRepository> m_revisions;
     std::unique_ptr<ArtifactRepository> m_artifacts;
     std::unique_ptr<ChannelRepository> m_channels;
+    std::unique_ptr<PointRepository> m_points;
     integration::forward_::FrameworkAppRuntimeModelBuilder m_builder;
 };
 
@@ -216,9 +262,14 @@ std::unique_ptr<project::BoundedDraftArtifactWorker> createMySqlDraftArtifactWor
                 if (error) *error = QStringLiteral("MySQL 草稿通道仓储初始化失败");
                 return nullptr;
             }
+            auto points = PointRepository::connect(connection, password);
+            if (!points) {
+                if (error) *error = QStringLiteral("MySQL 草稿点位仓储初始化失败");
+                return nullptr;
+            }
             return std::make_unique<MySqlDraftArtifactOperations>(
                 projects.takeValue(), revisions.takeValue(), artifacts.takeValue(),
-                channels.takeValue());
+                channels.takeValue(), points.takeValue());
         });
 }
 

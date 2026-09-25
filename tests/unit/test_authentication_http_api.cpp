@@ -429,6 +429,40 @@ public:
             std::move(channel));
     }
 
+    persistence::DbResult<project::LogicalPoint> createPoint(
+        const project::DraftPointCreateRequest &request) override
+    {
+        if (request.point.projectId != u"project-1"
+            || request.point.revisionId != u"revision-new"
+            || request.point.pointId != u"point-new"
+            || request.expectedRevisionRowVersion != 2)
+            return persistence::DbResult<project::LogicalPoint>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        project::LogicalPoint point = request.point;
+        point.rowVersion = 1;
+        return persistence::DbResult<project::LogicalPoint>::success(std::move(point));
+    }
+
+    persistence::DbResult<std::optional<project::LogicalPoint>> findPoint(
+        QStringView projectId, QStringView revisionId,
+        QStringView pointId) override
+    {
+        if (projectId != u"project-1" || revisionId != u"revision-new"
+            || pointId != u"point-new")
+            return persistence::DbResult<std::optional<project::LogicalPoint>>::success(
+                std::nullopt);
+        project::LogicalPoint point;
+        point.projectId = projectId.toString();
+        point.revisionId = revisionId.toString();
+        point.pointId = pointId.toString();
+        point.name = QStringLiteral("点位");
+        point.unit = QStringLiteral("");
+        point.iec104Inputs.append({QStringLiteral("binding-1"),
+            QStringLiteral("channel-new"), 1, 1, false});
+        return persistence::DbResult<std::optional<project::LogicalPoint>>::success(
+            std::move(point));
+    }
+
     persistence::DbResult<project::DraftArtifactVersions> versions(
         QStringView projectId, QStringView revisionId, QStringView nodeId) override
     {
@@ -1400,11 +1434,82 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 404);
     findChannel.query = QStringLiteral(
         "projectId=project-1&revisionId=revision-new&channelId=channel-new");
+    auto createPoint = request(QStringLiteral("POST"),
+        QStringLiteral("/api/v1/draft-points"));
+    createPoint.headers = save.headers;
+    const QJsonObject pointPolicy{
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("onValueChange"), true},
+        {QStringLiteral("onQualityChange"), true},
+        {QStringLiteral("periodicMillis"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("maximumGapMillis"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("floatDeadband"), 0}};
+    QJsonObject pointBody{
+        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+        {QStringLiteral("projectId"), QStringLiteral("project-1")},
+        {QStringLiteral("revisionId"), QStringLiteral("revision-new")},
+        {QStringLiteral("pointId"), QStringLiteral("point-new")},
+        {QStringLiteral("type"), QStringLiteral("single_point")},
+        {QStringLiteral("name"), QStringLiteral("点位")},
+        {QStringLiteral("unit"), QStringLiteral("")},
+        {QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("2")},
+        {QStringLiteral("iec104Inputs"), QJsonArray{QJsonObject{
+            {QStringLiteral("bindingId"), QStringLiteral("binding-1")},
+            {QStringLiteral("channelId"), QStringLiteral("channel-new")},
+            {QStringLiteral("ioa"), 1}, {QStringLiteral("typeId"), 1},
+            {QStringLiteral("enabled"), false}}}},
+        {QStringLiteral("historyPolicy"), pointPolicy}};
+    createPoint.body = QJsonDocument(pointBody).toJson(QJsonDocument::Compact);
+    auto findPoint = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/draft-points"));
+    findPoint.headers.insert(QStringLiteral("cookie"), cookieValue);
+    findPoint.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new&pointId=point-new");
+    auto pointRevision = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/draft-points/revision"));
+    pointRevision.headers.insert(QStringLiteral("cookie"), cookieValue);
+    pointRevision.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new");
+    QCOMPARE(waitFor(api.createDraftPoint(createPoint)).status, 403);
+    QCOMPARE(waitFor(api.draftPoint(findPoint)).status, 403);
+    QCOMPARE(waitFor(api.draftPointRevision(pointRevision)).status, 403);
+    binding.permissions.insert(QStringLiteral("point.edit"));
+    backendState->authorization.bindings[0] = binding;
+    pointBody.insert(QStringLiteral("approved"), true);
+    auto bypassPoint = createPoint;
+    bypassPoint.body = QJsonDocument(pointBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftPoint(bypassPoint)).status, 400);
+    pointBody.remove(QStringLiteral("approved"));
+    pointBody.insert(QStringLiteral("type"), QStringLiteral("counter"));
+    auto wrongType = createPoint;
+    wrongType.body = QJsonDocument(pointBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftPoint(wrongType)).status, 400);
+    pointBody.insert(QStringLiteral("type"), QStringLiteral("single_point"));
+    pointBody.insert(QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("1"));
+    auto stalePoint = createPoint;
+    stalePoint.body = QJsonDocument(pointBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.createDraftPoint(stalePoint)).status, 409);
+    const auto createdPoint = waitFor(api.createDraftPoint(createPoint));
+    QCOMPARE(createdPoint.status, 201);
+    const auto createdPointPayload = QJsonDocument::fromJson(createdPoint.body).object();
+    QCOMPARE(createdPointPayload.value(QStringLiteral("pointId")),
+             QJsonValue(QStringLiteral("point-new")));
+    QVERIFY(createdPointPayload.value(QStringLiteral("historyPolicy")).isObject());
+    QCOMPARE(waitFor(api.draftPoint(findPoint)).status, 200);
+    QCOMPARE(waitFor(api.draftPointRevision(pointRevision)).status, 200);
+    findPoint.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new&pointId=missing");
+    QCOMPARE(waitFor(api.draftPoint(findPoint)).status, 404);
+    findPoint.query = QStringLiteral(
+        "projectId=project-1&revisionId=revision-new&pointId=point-new");
     backendState->authorization.bindings.clear();
     QCOMPARE(waitFor(api.draftRevision(findDraft)).status, 403);
     QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 403);
     QCOMPARE(waitFor(api.draftChannelRevision(channelRevision)).status, 403);
     QCOMPARE(waitFor(api.createDraftChannel(createChannel)).status, 403);
+    QCOMPARE(waitFor(api.draftPoint(findPoint)).status, 403);
+    QCOMPARE(waitFor(api.draftPointRevision(pointRevision)).status, 403);
+    QCOMPARE(waitFor(api.createDraftPoint(createPoint)).status, 403);
     QCOMPARE(channels->load(), 2);
     QCOMPARE(waitFor(api.saveDraftArtifact(save)).status, 403);
     QCOMPARE(writes->load(), 2);

@@ -760,6 +760,121 @@ transport::HttpResponse draftChannelResponse(
     return response;
 }
 
+std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    QJsonParseError error{};
+    const auto document = QJsonDocument::fromJson(request.body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        return std::nullopt;
+    const QJsonObject object = document.object();
+    static const QSet<QString> allowed{
+        QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
+        QStringLiteral("revisionId"), QStringLiteral("pointId"),
+        QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("unit"),
+        QStringLiteral("expectedRevisionRowVersion"),
+        QStringLiteral("iec104Inputs"), QStringLiteral("historyPolicy")};
+    if (object.size() != allowed.size()
+        || object.value(QStringLiteral("schemaVersion"))
+            != QJsonValue(QStringLiteral("1"))) return std::nullopt;
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!allowed.contains(it.key())) return std::nullopt;
+    const auto version = object.value(QStringLiteral("expectedRevisionRowVersion"));
+    static const QRegularExpression versionPattern(QStringLiteral("^[1-9][0-9]*$"));
+    if (!version.isString() || !versionPattern.match(version.toString()).hasMatch()
+        || !object.value(QStringLiteral("iec104Inputs")).isArray())
+        return std::nullopt;
+    bool okay = false;
+    project::DraftPointCreateRequest result;
+    result.expectedRevisionRowVersion = version.toString().toULongLong(&okay);
+    if (!okay || !result.expectedRevisionRowVersion) return std::nullopt;
+    auto &point = result.point;
+    for (const auto &key : {QStringLiteral("projectId"),
+                            QStringLiteral("revisionId"),
+                            QStringLiteral("pointId"), QStringLiteral("type"),
+                            QStringLiteral("name"), QStringLiteral("unit")})
+        if (!object.value(key).isString()) return std::nullopt;
+    point.projectId = object.value(QStringLiteral("projectId")).toString();
+    point.revisionId = object.value(QStringLiteral("revisionId")).toString();
+    point.pointId = object.value(QStringLiteral("pointId")).toString();
+    point.name = object.value(QStringLiteral("name")).toString();
+    point.unit = object.value(QStringLiteral("unit")).toString();
+    if (!project::parseLogicalPointType(
+            object.value(QStringLiteral("type")).toString(), &point.type)
+        || (point.type != project::LogicalPointType::SinglePoint
+            && point.type != project::LogicalPointType::DoublePoint
+            && point.type != project::LogicalPointType::Analog))
+        return std::nullopt;
+    const auto inputs = object.value(QStringLiteral("iec104Inputs")).toArray();
+    if (inputs.isEmpty() || !project::decodeIec104InputBindings(
+            QJsonDocument(inputs).toJson(QJsonDocument::Compact),
+            &point.iec104Inputs)) return std::nullopt;
+    const auto policy = object.value(QStringLiteral("historyPolicy"));
+    if (policy.isObject()) {
+        history::HistoryRecordPolicy parsed;
+        if (!project::decodeHistoryRecordPolicy(
+                QJsonDocument(policy.toObject()).toJson(QJsonDocument::Compact),
+                &parsed)) return std::nullopt;
+        point.historyPolicy = parsed;
+    } else if (!policy.isNull()) {
+        return std::nullopt;
+    }
+    if (!project::validateLogicalPoint(point)) return std::nullopt;
+    return result;
+}
+
+std::optional<QPair<QString, QStringList>> parseDraftPointQuery(
+    const transport::HttpRequest &request)
+{
+    if (!request.body.isEmpty() || request.query.size() > 420)
+        return std::nullopt;
+    const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+    if (fields.size() != 3) return std::nullopt;
+    QString projectId;
+    QString revisionId;
+    QString pointId;
+    for (const auto &field : fields) {
+        if (field.first == QStringLiteral("projectId") && projectId.isEmpty())
+            projectId = field.second;
+        else if (field.first == QStringLiteral("revisionId")
+                 && revisionId.isEmpty()) revisionId = field.second;
+        else if (field.first == QStringLiteral("pointId")
+                 && pointId.isEmpty()) pointId = field.second;
+        else return std::nullopt;
+    }
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    if (!idPattern.match(projectId).hasMatch()
+        || !idPattern.match(revisionId).hasMatch()
+        || !idPattern.match(pointId).hasMatch()) return std::nullopt;
+    return QPair<QString, QStringList>{projectId, {revisionId, pointId}};
+}
+
+transport::HttpResponse draftPointResponse(
+    const project::LogicalPoint &point, int status = 200)
+{
+    auto response = transport::HttpResponse::json(QJsonObject{
+        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+        {QStringLiteral("projectId"), point.projectId},
+        {QStringLiteral("revisionId"), point.revisionId},
+        {QStringLiteral("pointId"), point.pointId},
+        {QStringLiteral("type"), project::logicalPointTypeName(point.type)},
+        {QStringLiteral("name"), point.name},
+        {QStringLiteral("unit"), point.unit},
+        {QStringLiteral("iec104Inputs"), QJsonDocument::fromJson(
+            project::encodeIec104InputBindings(point.iec104Inputs)).array()},
+        {QStringLiteral("historyPolicy"), point.historyPolicy
+            ? QJsonValue(QJsonDocument::fromJson(
+                project::encodeHistoryRecordPolicy(*point.historyPolicy)).object())
+            : QJsonValue::Null},
+        {QStringLiteral("rowVersion"), QString::number(point.rowVersion)}}, status);
+    disableCaching(&response);
+    return response;
+}
+
 std::optional<project::PublicationTaskCreationRequest> parsePublicationTaskCreate(
     const transport::HttpRequest &request, qsizetype maximumBodyBytes)
 {
@@ -1618,8 +1733,14 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::draftChannelRevision(
     return draftRevisionWithAccess(request, true);
 }
 
+QFuture<transport::HttpResponse> AuthenticationHttpApi::draftPointRevision(
+    const transport::HttpRequest &request)
+{
+    return draftRevisionWithAccess(request, false, true);
+}
+
 QFuture<transport::HttpResponse> AuthenticationHttpApi::draftRevisionWithAccess(
-    const transport::HttpRequest &request, bool channelAccess)
+    const transport::HttpRequest &request, bool channelAccess, bool pointAccess)
 {
     const auto context = responseContext(request);
     const auto query = parseDraftRevisionQuery(request);
@@ -1644,7 +1765,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::draftRevisionWithAccess(
             current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
     auto *drafts = m_draftArtifacts;
     return current.result.then(QtFuture::Launch::Sync,
-        [context, query = *query, drafts, channelAccess]
+        [context, query = *query, drafts, channelAccess, pointAccess]
             (identity::CurrentSessionResult result)
             -> QFuture<transport::HttpResponse> {
             if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
@@ -1658,8 +1779,9 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::draftRevisionWithAccess(
                 return ready(unavailableResponse(context, false));
             auto found = drafts->submitFindDraft(
                 query.first, query.second, std::move(result),
-                channelAccess ? project::DraftReadScope::ChannelEdit
-                    : project::DraftReadScope::ProjectEdit);
+                pointAccess ? project::DraftReadScope::PointEdit
+                    : channelAccess ? project::DraftReadScope::ChannelEdit
+                        : project::DraftReadScope::ProjectEdit);
             if (!found.accepted())
                 return ready(unavailableResponse(context,
                     found.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
@@ -1847,6 +1969,167 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::draftChannel(
                             QStringLiteral("DRAFT_CHANNEL_UNSUPPORTED"),
                             QStringLiteral("该通道协议暂不支持在此入口读取"));
                     return draftChannelResponse(channel);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::createDraftPoint(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    if (!originAllowed(request))
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_ORIGIN_REJECTED"),
+            QStringLiteral("请求来源不受信任")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_CSRF_REJECTED"),
+            QStringLiteral("请求安全校验失败")));
+    }
+    const auto parsed = parseDraftPointCreate(request,
+                                              m_policy.maximumLoginBodyBytes);
+    if (!parsed) {
+        wipe(session.value);
+        return ready(publicError(context, 400,
+            QStringLiteral("DRAFT_POINT_INVALID"),
+            QStringLiteral("草稿逻辑点参数无效")));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, requestData = *parsed, drafts](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts)
+                return ready(unavailableResponse(context, false));
+            auto created = drafts->submitCreatePoint(requestData, std::move(result));
+            if (!created.accepted())
+                return ready(unavailableResponse(context,
+                    created.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return created.result.then(QtFuture::Launch::Sync,
+                [context, requestData](persistence::DbResult<project::LogicalPoint> stored) {
+                    if (!stored) {
+                        switch (stored.error().code) {
+                        case persistence::DbErrorCode::PermissionDenied:
+                            return publicError(context, 403,
+                                QStringLiteral("DRAFT_POINT_ACCESS_DENIED"),
+                                QStringLiteral("无权编辑该工程点位"));
+                        case persistence::DbErrorCode::NotFound:
+                            return publicError(context, 404,
+                                QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
+                                QStringLiteral("草稿修订不存在"));
+                        case persistence::DbErrorCode::Conflict:
+                            return publicError(context, 409,
+                                QStringLiteral("DRAFT_POINT_CONFLICT"),
+                                QStringLiteral("草稿版本或点位 ID 已变化"));
+                        case persistence::DbErrorCode::InvalidData:
+                            return publicError(context, 400,
+                                QStringLiteral("DRAFT_POINT_INVALID"),
+                                QStringLiteral("草稿逻辑点参数或通道绑定无效"));
+                        case persistence::DbErrorCode::CommitResultUnknown:
+                            return publicError(context, 503,
+                                QStringLiteral("DRAFT_POINT_RESULT_UNKNOWN"),
+                                QStringLiteral("创建结果未知，请按点位 ID 核验"), true);
+                        default:
+                            return unavailableResponse(context, false);
+                        }
+                    }
+                    const auto &point = stored.value();
+                    if (point.projectId != requestData.point.projectId
+                        || point.revisionId != requestData.point.revisionId
+                        || point.pointId != requestData.point.pointId
+                        || !point.rowVersion)
+                        return unavailableResponse(context, false);
+                    return draftPointResponse(point, 201);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::draftPoint(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    const auto query = parseDraftPointQuery(request);
+    if (!query)
+        return ready(publicError(context, 400,
+            QStringLiteral("DRAFT_POINT_QUERY_INVALID"),
+            QStringLiteral("草稿点位查询参数无效")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, query = *query, drafts](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts)
+                return ready(unavailableResponse(context, false));
+            auto found = drafts->submitFindPoint(query.first,
+                query.second.at(0), query.second.at(1), std::move(result));
+            if (!found.accepted())
+                return ready(unavailableResponse(context,
+                    found.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return found.result.then(QtFuture::Launch::Sync,
+                [context](persistence::DbResult<std::optional<project::LogicalPoint>> stored) {
+                    if (!stored) {
+                        if (stored.error().code == persistence::DbErrorCode::PermissionDenied)
+                            return publicError(context, 403,
+                                QStringLiteral("DRAFT_POINT_ACCESS_DENIED"),
+                                QStringLiteral("无权读取该工程点位"));
+                        return unavailableResponse(context, false);
+                    }
+                    if (!stored.value())
+                        return publicError(context, 404,
+                            QStringLiteral("DRAFT_POINT_NOT_FOUND"),
+                            QStringLiteral("草稿点位不存在"));
+                    return draftPointResponse(*stored.value());
                 });
         }).unwrap();
 }
