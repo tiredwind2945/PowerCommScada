@@ -1,0 +1,153 @@
+#include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/integration/forward/EventBatch.h"
+#include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
+#include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
+#include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+#include <powercomm/app/powercommapp.h>
+#include <powercomm/iec104/iec104server.h>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QSslCertificate>
+#include <QSslSocket>
+#include <QTcpServer>
+#include <QTemporaryDir>
+#include <QTest>
+#include <atomic>
+using namespace powercommscada;
+using namespace integration::forward_;
+using namespace persistence::mysql;
+#include "forward_process_fixture.h"
+class EventDeliveryTest final:public QObject {
+    Q_OBJECT
+private slots:
+    void durableEventsAcrossTlsLossAndProcessRestart();
+};
+void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
+    const QString database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_events_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+        QSKIP("Disposable event acceptance database required");
+    MySqlProbeConfig db;db.host="127.0.0.1";
+    db.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    db.databaseName=database;db.username="root";
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);
+    MySqlMigrationOptions options;options.connection=db;options.actor="event-acceptance";options.backupConfirmed=true;
+    const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());
+    QVERIFY2(migrated,migrated ? "" : qPrintable(migrated.error().diagnosticCode));
+    auto projectRepo=MySqlProjectRepository::connect(db,{});QVERIFY(projectRepo);
+    project::Project project;project.projectId="project-a";project.name="event acceptance";
+    project.status=project::ProjectStatus::PendingActivation;QVERIFY(projectRepo.value()->create(project));
+    auto reader=MySqlEventInboxRepository::connect(db,{});QVERIFY(reader);
+    QTemporaryDir files;QVERIFY(files.isValid());
+    QVERIFY(certificate(files.path(),"localhost"));QVERIFY(certificate(files.path(),"client"));
+    QTcpServer probe;QVERIFY(probe.listen(QHostAddress::LocalHost,0));auto devicePort=probe.serverPort();probe.close();
+    QVERIFY(probe.listen(QHostAddress::LocalHost,0));auto ingressPort=probe.serverPort();probe.close();
+    PowerComm::Iec104::Iec104Server device;device.start("127.0.0.1",devicePort,1);
+    QTRY_VERIFY(device.isRunning());
+    app::AppConfig::ForwardIngressSettings settings;settings.enabled=true;settings.port=ingressPort;
+    settings.serverCertificatePath=files.filePath("localhost.crt");settings.serverPrivateKeyPath=files.filePath("localhost.key");
+    settings.caCertificatePath=files.filePath("client.crt");
+    app::AppConfig::ForwardIngressSettings::Registration registration;
+    registration.certificateSha256=QCryptographicHash::hash(QSslCertificate::fromPath(files.filePath("client.crt")).first().toDer(),QCryptographicHash::Sha256).toHex();
+    registration.nodeId="node-1";registration.machineIdentityId="machine-1";registration.projectIds={QStringLiteral("project-a")};
+    settings.registrations={registration};
+    QHash<QString,TrustedSnapshotBinding> bindings;
+    for(int i=1;i<=200;++i) bindings.insert(QStringLiteral("point-%1").arg(i),{QStringLiteral("binding-%1").arg(i),QStringLiteral("input")});
+    auto loader=[bindings](QStringView,QStringView,QStringView,QString*) -> std::optional<QHash<QString,TrustedSnapshotBinding>> {return bindings;};
+    app::ForwardIngress ingress;
+    std::atomic_bool failBefore{false},loseReceipt{true};std::atomic_int attempts{0};
+    QMutex streamMutex;QString stream;
+    ingress.setEventPersister([&](const QByteArray &payload)->std::optional<event::EventReceipt>{
+        ++attempts;
+        EventBatch decoded;if(!EventBatchCodec::decode(payload,&decoded))return std::nullopt;
+        for(const auto &e:decoded.events) {
+            if(!e.pointId || !e.bindingId || !bindings.contains(*e.pointId)
+                || bindings.value(*e.pointId).bindingId!=*e.bindingId || e.channelId!="input") return std::nullopt;
+        }
+        {QMutexLocker lock(&streamMutex);stream=decoded.streamId;}
+        if(failBefore) return std::nullopt;
+        auto repo=MySqlEventInboxRepository::connect(db,{});if(!repo)return std::nullopt;
+        const auto receipt=repo.value()->persist({decoded.projectId,decoded.nodeId,decoded.streamId,
+            QJsonDocument::fromJson(payload).object().value("events").toArray()});
+        if(!receipt || loseReceipt.exchange(false)) return std::nullopt;
+        return receipt.value();
+    });
+    QString error;QVERIFY2(ingress.start(settings,{},&error,loader),qPrintable(error));
+    QProcess forward;
+    const QStringList arguments{"--managed-snapshot",files.filePath("applied.json"),"--managed-node-id","node-1",
+        "--managed-machine-id","machine-1","--scada-host","127.0.0.1","--scada-port",QString::number(ingressPort),
+        "--scada-peer-name","localhost","--scada-client-cert",files.filePath("client.crt"),
+        "--scada-client-key",files.filePath("client.key"),"--scada-ca",files.filePath("localhost.crt"),"--allow-first-activation"};
+    forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE),arguments);QVERIFY(forward.waitForStarted());
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"),5000);
+    auto session=ingress.activeSession(u"node-1");const auto welcome=*session->welcome();
+    const auto model=runtimeModel(devicePort,30,200);
+    PrepareForwardConfig request;request.context={"project-a","node-1",welcome.instanceId,welcome.sessionEpoch,
+        "publication-1","revision-1",QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex()};
+    request.initiatedBy="user-1";request.requiredCapabilities={QStringLiteral("configFirstApply")};request.projectModelJson=model;
+    QVector<ForwardConfigResult> replies;
+    connect(session,&ForwardTlsSession::configResultReceived,&ingress,[&](const ForwardConfigResult &r){replies.append(r);});
+    QVERIFY(session->sendPrepare(request));QTRY_COMPARE(replies.size(),1);
+    QVERIFY(session->sendActivate(request.context));QTRY_COMPARE_WITH_TIMEOUT(replies.size(),2,10000);
+    QCOMPARE(replies.last().phase,ForwardConfigPhase::Applied);
+    ingress.stop();QVERIFY(ingress.start(settings,{{"project-a","revision-1"}},&error,loader));
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"),10000);
+    QTRY_VERIFY(device.clientCount()>0);
+    QHash<quint64,bool> sourceResults;
+    connect(&device,&PowerComm::Iec104::Iec104Server::pointUpdateFinished,&ingress,
+        [&](quint64 id,const PowerComm::Error &error){sourceResults.insert(id,!error);});
+    auto emitRound=[&](int offset) {
+        for(int i=1;i<=200;++i) {
+            PowerComm::Iec104::DataUpdate u;u.ioa=1000+i;u.typeId=30;u.value=bool((i+offset)%2);
+            u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
+            u.timestamp.date=QDate(2026,9,26);u.timestamp.time=QTime(12,0,0,offset);
+            QElapsedTimer deadline;deadline.start();bool accepted=false;
+            while(!accepted && deadline.elapsed()<3000) {
+                const auto id=device.requestPointUpdate(u);QVERIFY(id!=0);
+                QElapsedTimer completion;completion.start();
+                while(!sourceResults.contains(id) && completion.elapsed()<1000)QTest::qWait(1);
+                QVERIFY(sourceResults.contains(id));accepted=sourceResults.take(id);
+                if(!accepted)QTest::qWait(10);
+            }
+            QVERIFY(accepted);
+        }
+    };
+    auto stored=[&] {
+        QString id;{QMutexLocker lock(&streamMutex);id=stream;}
+        if(id.isEmpty())return 0;
+        int count=0;quint64 after=0;
+        for(;;){auto page=reader.value()->read(u"project-a",u"node-1",id,after,100);
+            if(!page)return -1;count+=page.value().size();if(page.value().isEmpty())return count;
+            after=page.value().last().toObject().value("sequence").toString().toULongLong();}
+    };
+    emitRound(1);
+    QTRY_COMPARE_WITH_TIMEOUT(stored(),200,20000);
+    QVERIFY(attempts.load()>1); // Lost committed receipt caused stable-ID retry, not duplicates.
+    failBefore=true;emitRound(2);QTest::qWait(300);QCOMPARE(stored(),200);
+    // Kill while SCADA cannot persist. Forward's WAL must retain the entire second round.
+    forward.kill();QVERIFY(forward.waitForFinished(5000));
+    failBefore=false;forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE),arguments);QVERIFY(forward.waitForStarted());
+    QTRY_COMPARE_WITH_TIMEOUT(stored(),400,20000);
+    ingress.stop();emitRound(3);
+    QCOMPARE(stored(),400);
+    QVERIFY(ingress.start(settings,{{"project-a","revision-1"}},&error,loader));
+    QTRY_COMPARE_WITH_TIMEOUT(stored(),600,20000);
+    QString id;{QMutexLocker lock(&streamMutex);id=stream;}
+    const auto persisted=reader.value()->read(u"project-a",u"node-1",id,0,100);QVERIFY(persisted);
+    QCOMPARE(persisted.value().first().toObject().value("effectiveConfigRevision"),QJsonValue("revision-1"));
+    const auto sourceTime=persisted.value().first().toObject().value("sourceTime").toObject();
+    QCOMPARE(sourceTime.value("nanos").toInt(),1000000);
+    QCOMPARE(sourceTime.value("precision"),QJsonValue("millisecond"));
+    forward.terminate();QVERIFY(forward.waitForFinished(5000));QCOMPARE(forward.exitCode(),0);
+    ingress.stop();device.stop();
+}
+QTEST_GUILESS_MAIN(EventDeliveryTest)
+#include "test_forward_event_delivery.moc"

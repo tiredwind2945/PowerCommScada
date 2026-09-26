@@ -19,51 +19,8 @@
 using namespace powercommscada;
 using namespace integration::forward_;
 
-namespace {
+#include "forward_process_fixture.h"
 
-bool certificate(const QString &directory, const QString &name)
-{
-    QProcess process;
-    process.setWorkingDirectory(directory);
-    process.start(QStringLiteral("openssl"), {
-        QStringLiteral("req"), QStringLiteral("-x509"),
-        QStringLiteral("-newkey"), QStringLiteral("rsa:2048"),
-        QStringLiteral("-nodes"), QStringLiteral("-days"), QStringLiteral("1"),
-        QStringLiteral("-keyout"), name + QStringLiteral(".key"),
-        QStringLiteral("-out"), name + QStringLiteral(".crt"),
-        QStringLiteral("-subj"), QStringLiteral("/CN=") + name,
-        QStringLiteral("-addext"), QStringLiteral("subjectAltName=DNS:localhost"),
-    });
-    return process.waitForFinished(10000) && process.exitCode() == 0;
-}
-
-QByteArray runtimeModel(quint16 port)
-{
-    using namespace PowerComm::App;
-    ProjectModel model;
-    ChannelDefinition channel;
-    channel.id = {QStringLiteral("input")};
-    channel.name = QStringLiteral("isolated IEC104 source");
-    channel.protocol = ProtocolKind::Iec104;
-    channel.role = ChannelRole::Client;
-    Iec104ClientConfig config;
-    config.remoteAddress = QStringLiteral("127.0.0.1");
-    config.port = port;
-    config.autoReconnect = true;
-    config.reconnectIntervalMs = 100;
-    config.automaticGeneralInterrogation = false;
-    channel.config = config;
-    model.channels = {channel};
-    model.points = {{{QStringLiteral("point-1")}, QStringLiteral("point-1"), {},
-                     PointKind::Status, ValueType::Boolean, {}}};
-    model.bindings = {{{QStringLiteral("binding-1")}, {QStringLiteral("point-1")},
-                       {QStringLiteral("input")}, BindingMode::DataInput,
-                       Iec104Address{1001, 1}, true}};
-    const auto encoded = ProjectModelJsonCodec::encode(model);
-    return encoded ? encoded.value() : QByteArray{};
-}
-
-} // namespace
 
 class TestForwardProcessPublication final : public QObject
 {

@@ -1,1 +1,3 @@
 powercommscada_add_module(powercommscada_event event)
+
+target_link_libraries(powercommscada_event PUBLIC powercommscada_persistence)

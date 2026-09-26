@@ -1,3 +1,5 @@
+#include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
+#include "powercommscada/project/EventInputPackageCodec.h"
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
@@ -41,6 +43,9 @@
 
 #include <memory>
 
+using powercommscada::persistence::mysql::MySqlEventInboxRepository;
+using powercommscada::project::EventInputPackageCodec;
+using powercommscada::project::ProjectPackageImportMode;
 using powercommscada::persistence::mysql::MySqlConnectionProbe;
 using powercommscada::persistence::mysql::MySqlMigrationOptions;
 using powercommscada::persistence::mysql::MySqlAuthorizationRepository;
@@ -238,9 +243,9 @@ int main(int argc, char *argv[])
         const auto repeat = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
-        if (migration.value().versionAfter != 16
-            || !repeat || repeat.value().versionAfter != 16) {
-            qCritical() << "MySQL schema 未到达历史策略版本 16";
+        if (migration.value().versionAfter != 17
+            || !repeat || repeat.value().versionAfter != 17) {
+            qCritical() << "MySQL schema 未到达事件输入版本 17";
             return 1;
         }
 
@@ -272,6 +277,51 @@ int main(int argc, char *argv[])
             || duplicate.error().code != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL Project Repository 未拒绝重复稳定 ID";
             return 1;
+        }
+        {
+            auto connected = MySqlEventInboxRepository::connect(config,qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+            if (!connected) return 1;
+            auto inbox = connected.takeValue();
+            powercommscada::event::EventInputBatch batch{projectId,QStringLiteral("event-node"),QStringLiteral("event-stream"),{}};
+            for (int i=1;i<=50;++i) batch.events.append(QJsonObject{
+                {"eventId",QStringLiteral("event-%1").arg(i)},{"sequence",QString::number(i)},
+                {"eventKind","pointTransition"},{"effectiveConfigRevision","revision-old"},
+                {"pointId","point-1"},{"bindingId","binding-1"},{"channelId","input"},
+                {"sourceGeneration","1"},{"sourceEventId",QJsonValue::Null},{"sourceSequence",QJsonValue::Null},
+                {"origin","live"},{"value",QJsonObject{{"kind","singlePoint"},{"value",bool(i%2)}}},
+                {"quality",QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},
+                    {"substituted",false},{"raw",QJsonValue::Null}}},
+                {"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","1700000000"},{"nanos",0}}}});
+            const auto first = inbox->persist(batch);
+            const auto retry = inbox->persist(batch);
+            if (!first || !retry || first.value().nextSequence!=51 || retry.value().nextSequence!=51) {
+                qCritical()<<"Event transaction or retry failed";return 1;
+            }
+            const auto encoded = EventInputPackageCodec::encode(batch);
+            std::optional<powercommscada::event::EventInputBatch> decoded;
+            if (encoded.isEmpty() || !EventInputPackageCodec::decode(encoded,ProjectPackageImportMode::BackupRestore,&decoded)
+                || !decoded || decoded->events != batch.events
+                || !EventInputPackageCodec::decode(encoded,ProjectPackageImportMode::Clone,&decoded) || decoded) return 1;
+            auto conflict = batch;
+            auto altered=conflict.events[0].toObject();altered.insert("channelId","wrong");conflict.events[0]=altered;
+            if (inbox->persist(conflict)) return 1;
+            auto gap=batch;gap.events=QJsonArray{batch.events.last()};
+            altered=gap.events[0].toObject();altered.insert("sequence","52");altered.insert("eventId","event-52");gap.events[0]=altered;
+            if(inbox->persist(gap)) return 1;
+            inbox.reset();
+            connected = MySqlEventInboxRepository::connect(config,qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));
+            if (!connected) return 1;
+            inbox=connected.takeValue();
+            const auto retained = inbox->read(projectId,u"event-node",u"event-stream",0,100);
+            if(!retained || retained.value()!=batch.events || !inbox->persist(batch)) return 1;
+            // A later invalid event rolls back the preceding valid insert in the same batch.
+            auto invalid=batch;invalid.events={};
+            altered=batch.events.last().toObject();altered.insert("sequence","51");altered.insert("eventId","event-51");invalid.events.append(altered);
+            altered.insert("sequence","52");altered.insert("eventId","event-1");invalid.events.append(altered);
+            if(inbox->persist(invalid)) return 1;
+            const auto afterFailure=inbox->read(projectId,u"event-node",u"event-stream",50,100);
+            if(!afterFailure || !afterFailure.value().isEmpty()) return 1;
+            qInfo()<<"Event inbox: durable retry, identity conflict, gap, rollback, reopen and backup roundtrip passed";
         }
         auto checkpointRepositoryResult = MySqlPointCheckpointRepository::connect(
             config, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));

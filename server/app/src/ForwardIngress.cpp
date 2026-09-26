@@ -262,6 +262,7 @@ void ForwardIngress::stop()
     m_checkpointService = nullptr;
     m_bindingPool.waitForDone();
     m_pendingBindingLoads = 0;
+    m_pendingEvents = 0;
 }
 
 QPointer<integration::forward_::ForwardTlsSession>
@@ -397,6 +398,25 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         const QString nodeId = welcome->nodeId;
         if (auto previous = m_activeNodes.value(nodeId)) previous->revoke();
         m_activeNodes.insert(nodeId, session);
+        connect(session, &integration::forward_::ForwardTlsSession::eventBatchReceived,
+            this, [this, session, nodeId](const QByteArray &payload) {
+                if (m_activeNodes.value(nodeId) != session || !m_eventPersister
+                    || m_pendingEvents >= 16) { session->revoke(); return; }
+                ++m_pendingEvents;
+                const auto persist = m_eventPersister;
+                const auto generation = m_bindingGeneration;
+                const QPointer<integration::forward_::ForwardTlsSession> target(session);
+                m_bindingPool.start([this, persist, payload, generation, target, nodeId] {
+                    const auto receipt = persist(payload);
+                    QMetaObject::invokeMethod(this, [this, receipt, generation, target, nodeId] {
+                        if (generation != m_bindingGeneration) return;
+                        --m_pendingEvents;
+                        if (!target || m_activeNodes.value(nodeId) != target) return;
+                        if (!receipt || !target->completeEventInput(receipt->checkpointId, receipt->nextSequence))
+                            target->revoke();
+                    }, Qt::QueuedConnection);
+                });
+            });
         connect(session,
                 &integration::forward_::ForwardTlsSession::pointStateChanged,
                 this, [this, session, nodeId](const QString &projectId) {

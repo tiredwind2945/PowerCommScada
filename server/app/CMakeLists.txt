@@ -53,6 +53,7 @@ target_link_libraries(powercommscada_app
         powercommscada_module_api
         powercommscada_transport
         powercommscada_identity
+        powercommscada_event
     PRIVATE
         powercommscada_transport_qthttp
         powercommscada_transport_qttlsframe

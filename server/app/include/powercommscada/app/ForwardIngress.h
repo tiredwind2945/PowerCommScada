@@ -6,6 +6,7 @@
 #include "powercommscada/realtime/PointCheckpoint.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
 
+#include "powercommscada/event/IEventInboxRepository.h"
 #include <QHash>
 #include <QPointer>
 #include <QThreadPool>
@@ -32,6 +33,8 @@ public:
         QHash<QString, history::HistoryRecordPolicy>>(
             QStringView projectId, QStringView nodeId,
             QStringView revisionId, QString *error)>;
+    using EventPersister = std::function<std::optional<event::EventReceipt>(const QByteArray &)>;
+    void setEventPersister(EventPersister persist) { m_eventPersister = std::move(persist); }
     explicit ForwardIngress(QObject *parent = nullptr);
     bool start(const AppConfig::ForwardIngressSettings &settings,
                const QHash<QString, QString> &activeRevisions,
@@ -69,6 +72,8 @@ private:
     std::optional<realtime::PointCheckpoint> loadStoredCheckpoint(
         QStringView projectId, QStringView nodeId, QString *error);
 
+    EventPersister m_eventPersister;
+    qsizetype m_pendingEvents = 0;
     transport::QtTlsFrameServer m_server;
     QHash<QByteArray, integration::forward_::TrustedForwardPeer> m_trustedPeers;
     QHash<QString, QPointer<integration::forward_::ForwardTlsSession>> m_activeNodes;

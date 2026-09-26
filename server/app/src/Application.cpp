@@ -1,3 +1,4 @@
+#include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
@@ -134,6 +135,38 @@ connectHistoryRepository(
             return Result::failure({persistence::DbErrorCode::Unavailable,
                 QStringLiteral("无法解析历史数据库口令引用"),
                 QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
+        password = QString::fromUtf8(secret.value->bytes());
+    }
+    persistence::mysql::MySqlProbeConfig connection;
+    connection.host = settings.mysql.host;
+    connection.port = settings.mysql.port;
+    connection.databaseName = settings.mysql.databaseName;
+    connection.username = settings.mysql.username;
+    connection.connectOptions = settings.mysql.connectOptions;
+    auto repository = Repository::connect(connection, password);
+    password.fill(QChar{});
+    password.clear();
+    return repository;
+}
+
+persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlEventInboxRepository>>
+connectEventRepository(
+    const AppConfig::IdentitySettings &settings,
+    const std::shared_ptr<const ISecretProvider> &secrets)
+{
+    using Repository = persistence::mysql::MySqlEventInboxRepository;
+    using Result = persistence::DbResult<std::unique_ptr<Repository>>;
+    if (!settings.enabled || !secrets)
+        return Result::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("事件样本需要身份数据库连接"),
+            QStringLiteral("EVENT_DATABASE_UNCONFIGURED"), false});
+    QString password;
+    if (!settings.mysql.allowEmptyPassword) {
+        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
+        if (!secret.succeeded())
+            return Result::failure({persistence::DbErrorCode::Unavailable,
+                QStringLiteral("无法解析事件数据库口令引用"),
+                QStringLiteral("EVENT_SECRET_UNAVAILABLE"), true});
         password = QString::fromUtf8(secret.value->bytes());
     }
     persistence::mysql::MySqlProbeConfig connection;
@@ -403,6 +436,53 @@ bool Application::start(QString *error)
             }
             return result.value();
         };
+        m_forwardIngress->setEventPersister([settings = m_config.identity, secrets = m_secrets](
+            const QByteArray &payload) -> std::optional<event::EventReceipt> {
+            integration::forward_::EventBatch batch;
+            if (!integration::forward_::EventBatchCodec::decode(payload, &batch)) return std::nullopt;
+            QString password;
+            if (!settings.enabled || !secrets) return std::nullopt;
+            if (!settings.mysql.allowEmptyPassword) {
+                const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
+                if (!secret.succeeded()) return std::nullopt;
+                password = QString::fromUtf8(secret.value->bytes());
+            }
+            persistence::mysql::MySqlProbeConfig config;
+            config.host=settings.mysql.host;config.port=settings.mysql.port;
+            config.databaseName=settings.mysql.databaseName;config.username=settings.mysql.username;
+            config.connectOptions=settings.mysql.connectOptions;
+            auto points = persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
+            password.fill(QChar{});password.clear();
+            if (!points) return std::nullopt;
+            QHash<QString,QHash<QString,project::Iec104InputBinding>> revisions;
+            for (const auto &e : batch.events) {
+                if (e.kind != integration::forward_::ForwardEventKind::PointTransition
+                    || !e.pointId || !e.bindingId) return std::nullopt;
+                if (!revisions.contains(e.effectiveConfigRevision)) {
+                    auto bindings = points.value()->publishedInputBindings(batch.projectId,
+                        e.effectiveConfigRevision,batch.nodeId,true);
+                    if (!bindings) return std::nullopt;
+                    revisions.insert(e.effectiveConfigRevision,bindings.takeValue());
+                }
+                const auto bindings = revisions.value(e.effectiveConfigRevision);
+                const auto binding = bindings.constFind(*e.pointId);
+                if (binding == bindings.cend() || binding->bindingId != *e.bindingId
+                    || binding->channelId != e.channelId) return std::nullopt;
+                if (!e.value) return std::nullopt;
+                const int type = binding->typeId;
+                const bool typed = ((type == 1 || type == 30) && std::holds_alternative<bool>(*e.value))
+                    || ((type == 3 || type == 31) && std::holds_alternative<realtime::DoublePointState>(*e.value))
+                    || ((type == 11 || type == 35) && std::holds_alternative<qint64>(*e.value))
+                    || ((type == 9 || type == 13 || type == 34 || type == 36)
+                        && std::holds_alternative<double>(*e.value));
+                if (!typed) return std::nullopt;
+            }
+            auto repository = connectEventRepository(settings,secrets);
+            if (!repository) return std::nullopt;
+            const auto receipt = repository.value()->persist({batch.projectId,batch.nodeId,batch.streamId,
+                QJsonDocument::fromJson(payload).object().value(QStringLiteral("events")).toArray()});
+            return receipt ? std::optional{receipt.value()} : std::nullopt;
+        });
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
                                      std::move(publishedBindings),

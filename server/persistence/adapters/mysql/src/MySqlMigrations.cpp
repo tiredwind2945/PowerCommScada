@@ -6,6 +6,7 @@
 void initializePowerCommScadaMySqlMigrationResources()
 {
     Q_INIT_RESOURCE(powercommscada_mysql_migrations);
+    Q_INIT_RESOURCE(powercommscada_event_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -252,6 +253,12 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         QStringLiteral("保留逻辑点和历史样本，核对策略列及迁移审计后重试；不得清空已发布点位"),
         true,
     });
+    const auto eventStreams = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0017_event_streams.sql"));
+    const auto eventRecords = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0017_event_records.sql"));
+    if (!eventStreams || !eventRecords)
+        return DbResult<QVector<MigrationDefinition>>::failure(!eventStreams ? eventStreams.error() : eventRecords.error());
+    migrations.push_back(MigrationDefinition{17, QStringLiteral("0017-event-inputs"), MigrationPhase::Expand,
+        {eventStreams.value(), eventRecords.value()}, QStringLiteral("保留事件输入及去重水位，核对迁移后重试"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

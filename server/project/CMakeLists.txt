@@ -50,6 +50,7 @@ target_sources(powercommscada_project PRIVATE
     src/PublicationTaskPackageCodec.cpp
     src/PointCheckpointPackageCodec.cpp
     src/HistorySamplePackageCodec.cpp
+    src/EventInputPackageCodec.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp
@@ -61,4 +62,4 @@ target_sources(powercommscada_project PRIVATE
 
 target_link_libraries(powercommscada_project
     PUBLIC powercommscada_persistence powercommscada_identity
-           powercommscada_integration_forward powercommscada_history)
+           powercommscada_integration_forward powercommscada_history powercommscada_event)

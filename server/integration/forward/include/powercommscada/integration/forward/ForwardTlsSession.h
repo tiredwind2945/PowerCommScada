@@ -48,9 +48,11 @@ public:
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
     void revoke() { close(); }
+    bool completeEventInput(QString checkpointId, quint64 nextSequence);
 
 signals:
     void admitted();
+    void eventBatchReceived(const QByteArray &payload);
     void configResultReceived(const ForwardConfigResult &result);
     void pointStateChanged(const QString &projectId);
     // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
@@ -71,6 +73,7 @@ private:
     ForwardSessionGuard m_guard;
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
+    std::optional<DataAck> m_eventPending;
     ForwardConfigContext m_pending;
     Stage m_stage = Stage::Hello;
     QTimer m_helloDeadline;

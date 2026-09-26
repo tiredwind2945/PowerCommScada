@@ -49,6 +49,15 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}"
         TIMEOUT 30
         LABELS "integration;forward;process")
+
+    add_executable(powercommscada_integration_forward_event_delivery test_forward_event_delivery.cpp)
+    target_link_libraries(powercommscada_integration_forward_event_delivery PRIVATE
+        powercommscada_app powercommscada_project powercommscada_persistence_mysql
+        powercommscada_integration_forward PowerComm::App Qt6::Test)
+    target_compile_definitions(powercommscada_integration_forward_event_delivery PRIVATE
+        FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
+    add_test(NAME powercommscada_integration_forward_event_delivery COMMAND powercommscada_integration_forward_event_delivery)
+    set_tests_properties(powercommscada_integration_forward_event_delivery PROPERTIES TIMEOUT 120 LABELS "integration;mysql;forward;events")
 endif()
 
 add_executable(powercommscada_integration_mysql_probe

@@ -116,6 +116,19 @@ bool ForwardTlsSession::sendReceivedPointAck(QStringView projectId)
         && m_connection->send(encoded);
 }
 
+bool ForwardTlsSession::completeEventInput(QString checkpointId, quint64 nextSequence)
+{
+    if (!m_eventPending || !m_guard.welcome() || m_stage == Stage::Closed
+        || nextSequence != m_eventPending->nextSequence) return false;
+    auto ack = *m_eventPending;
+    ack.checkpointId = std::move(checkpointId);
+    ack.level = DataAckLevel::LocallyPersisted;
+    QByteArray encoded;
+    if (!DataAckCodec::encode(ack, &encoded) || !m_connection->send(encoded)) return false;
+    m_eventPending.reset();
+    return true;
+}
+
 void ForwardTlsSession::receive(const QByteArray &payload)
 {
     if (m_stage == Stage::Hello) {
@@ -165,6 +178,20 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     const QJsonDocument document = QJsonDocument::fromJson(payload);
     const QJsonObject object = document.object();
     const QString type = object.value(QStringLiteral("messageType")).toString();
+    if (type == QStringLiteral("EventBatch")) {
+        EventBatch batch;
+        if (m_eventPending || m_stage == Stage::Closed || m_stage == Stage::ActualUnknown
+            || !EventBatchCodec::decode(payload, &batch) || batch.events.size() > 100
+            || !m_guard.allowsEventBatch(batch, payload.size())) { close(); return; }
+        DataAck ack;
+        ack.identity = {batch.projectId,batch.nodeId,batch.instanceId,batch.configRevision,batch.streamId};
+        ack.streamKind = AckStreamKind::Event;
+        ack.sessionEpoch = m_sessionEpoch;
+        ack.nextSequence = batch.events.back().sequence + 1;
+        m_eventPending = ack;
+        emit eventBatchReceived(payload);
+        return;
+    }
     if (type == QStringLiteral("BeginPointSnapshot")
         || type == QStringLiteral("PointSnapshotChunk")
         || type == QStringLiteral("PointSnapshotCursor")

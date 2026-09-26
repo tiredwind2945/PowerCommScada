@@ -30,13 +30,14 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlChannelRepository.cpp
     src/MySqlSessionRepository.cpp
     src/MySqlPointCheckpointRepository.cpp
+    src/MySqlEventInboxRepository.cpp
     src/MySqlHistorySampleRepository.cpp
 )
 
 target_include_directories(powercommscada_persistence_mysql PUBLIC include)
 target_link_libraries(powercommscada_persistence_mysql
     PUBLIC powercommscada_persistence powercommscada_identity powercommscada_project
-           powercommscada_realtime powercommscada_history
+           powercommscada_realtime powercommscada_history powercommscada_event
     PRIVATE Qt6::Sql
 )
 
@@ -145,3 +146,9 @@ qt_add_resources(powercommscada_persistence_mysql
         "${_powercommscada_mysql_history_samples_migration}"
         "${_powercommscada_mysql_history_policy_migration}"
 )
+
+set(_event_migrations "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql")
+set_source_files_properties("${_event_migrations}/0017_event_streams.sql" PROPERTIES QT_RESOURCE_ALIAS "0017_event_streams.sql")
+set_source_files_properties("${_event_migrations}/0017_event_records.sql" PROPERTIES QT_RESOURCE_ALIAS "0017_event_records.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_event_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0017_event_streams.sql" "${_event_migrations}/0017_event_records.sql")

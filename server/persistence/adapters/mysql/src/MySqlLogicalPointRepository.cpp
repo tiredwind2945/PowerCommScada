@@ -68,7 +68,7 @@ MySqlLogicalPointRepository::~MySqlLogicalPointRepository() = default;
 
 DbResult<QHash<QString, project::Iec104InputBinding>>
 MySqlLogicalPointRepository::publishedInputBindings(
-    QStringView projectId, QStringView revisionId, QStringView nodeId)
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
 {
     using Result = DbResult<QHash<QString, project::Iec104InputBinding>>;
     if (!m_impl->owner.isOwnerThread() || projectId.isEmpty()
@@ -86,7 +86,7 @@ MySqlLogicalPointRepository::publishedInputBindings(
     if (!revision.exec())
         return Result::failure(sqlError(QStringLiteral("无法核对已生效修订"),
             revision.lastError(), QStringLiteral("MYSQL_PUBLISHED_POINT_REVISION_FAILED")));
-    if (!revision.next() || revision.value(0).toString() != revisionId
+    if (!revision.next() || (!allowHistorical && revision.value(0).toString() != revisionId)
         || revision.value(1).toString() != QStringLiteral("published")
         || revision.value(2).toString() != QStringLiteral("active"))
         return Result::failure(error(DbErrorCode::Conflict,
