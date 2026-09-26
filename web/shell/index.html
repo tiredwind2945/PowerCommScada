@@ -115,6 +115,46 @@
               <div><dt>流序号</dt><dd id="ops-sequence"></dd></div>
             </dl>
           </div>
+          <section id="ops-history" class="ops-history" hidden aria-labelledby="ops-history-title">
+            <h3 id="ops-history-title">单点历史</h3>
+            <div class="directory-controls">
+              <label for="ops-history-window">接收时间范围</label>
+              <select id="ops-history-window"><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option></select>
+              <button id="ops-history-load" class="secondary-button" type="button">查询历史</button>
+            </div>
+            <p id="ops-history-message" class="directory-message" role="status" aria-live="polite"></p>
+            <div id="ops-history-chart" class="ops-history-chart" hidden aria-label="浮点历史样本图"></div>
+            <p id="ops-history-legend" class="ops-history-legend" hidden><span class="good">● 好质量</span><span class="suspect">● 可疑/测试/替代</span><span class="bad">● 坏质量/陈旧</span></p>
+            <p class="ops-history-note">浮点样本按接收时间逐点显示，颜色区分质量；不连接缺测区间。其他类型及完整时标见下表。</p>
+            <div class="directory-table-wrap">
+              <table class="directory-table">
+                <thead><tr><th scope="col">接收时间</th><th scope="col">值</th><th scope="col">质量</th><th scope="col">源时标</th><th scope="col">来源</th></tr></thead>
+                <tbody id="ops-history-rows"></tbody>
+              </table>
+            </div>
+            <button id="ops-history-next" class="secondary-button" type="button" hidden>下一页</button>
+          </section>
+          <section id="ops-trend" class="ops-history" hidden aria-labelledby="ops-trend-title">
+            <h3 id="ops-trend-title">多点历史对比</h3>
+            <p class="ops-history-note">输入同一工程的 1～4 个逻辑点 ID，以逗号分隔。按上方选择的接收时间范围读取，最多返回 100 条；原始方式读取前段，保断点缩减方式扫描每点最多 999 条并保留端点、极值及质量变化两侧。超出扫描范围或预算不足时请缩小时间窗。</p>
+            <form id="ops-trend-form" class="directory-controls">
+              <label for="ops-trend-points">逻辑点 ID</label>
+              <input id="ops-trend-points" type="text" maxlength="259" autocomplete="off" required>
+              <label for="ops-trend-sampling">样本方式</label>
+              <select id="ops-trend-sampling"><option value="raw">原始前段</option><option value="preserveBreaks">保断点缩减</option></select>
+              <button id="ops-trend-load" class="secondary-button" type="submit">对比点集</button>
+            </form>
+            <p id="ops-trend-message" class="directory-message" role="status" aria-live="polite"></p>
+            <div id="ops-trend-chart" class="ops-history-chart" hidden aria-label="多点浮点历史样本图"></div>
+            <p id="ops-trend-legend" class="ops-history-legend" hidden><span class="good">● 好质量</span><span class="suspect">● 可疑/测试/替代</span><span class="bad">● 坏质量/陈旧</span></p>
+            <p class="ops-history-note">各点共用接收时间横轴，数值在各自行内缩放；只绘制浮点样本，不连接缺测区间。保断点缩减仅选择原始样本，不合成数值；其他类型及原始值见下表。</p>
+            <div class="directory-table-wrap">
+              <table class="directory-table">
+                <thead><tr><th scope="col">逻辑点</th><th scope="col">接收时间</th><th scope="col">值</th><th scope="col">质量</th><th scope="col">来源节点</th></tr></thead>
+                <tbody id="ops-trend-rows"></tbody>
+              </table>
+            </div>
+          </section>
         </section>
         <section id="engineering-panel" class="engineering-panel" hidden aria-label="工程用户目录">
           <p>选择已授权工程，查看该工程的账号目录。服务端会对每次查询重新校验权限。</p>

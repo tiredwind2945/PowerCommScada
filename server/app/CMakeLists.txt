@@ -12,6 +12,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/PublicationComposition.h
     include/powercommscada/app/PublicationDispatchService.h
     include/powercommscada/app/RealtimePointHttpApi.h
+    include/powercommscada/app/HistoryQueryHttpApi.h
     include/powercommscada/app/RealtimePointWebSocketApi.h
     include/powercommscada/app/PointCheckpointService.h
     include/powercommscada/app/Application.h
@@ -32,6 +33,7 @@ add_library(powercommscada_app STATIC
     src/PublicationComposition.cpp
     src/PublicationDispatchService.cpp
     src/RealtimePointHttpApi.cpp
+    src/HistoryQueryHttpApi.cpp
     src/RealtimePointWebSocketApi.cpp
     src/PointCheckpointService.cpp
     src/Application.cpp

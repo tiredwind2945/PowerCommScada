@@ -8,6 +8,8 @@ const API = Object.freeze({
   projects: "/api/v1/projects",
   users: "/api/v1/iam/users",
   realtimeLatest: "/api/v1/realtime/points/latest",
+  historyPoints: "/api/v1/history/points",
+  historyTrends: "/api/v1/history/trends",
   realtimeSubscribe: "/api/v1/realtime/points/subscribe",
   publicationTasks: "/api/v1/publication-tasks",
   activationTasks: "/api/v1/activation-tasks",
@@ -49,7 +51,11 @@ const publicationStatusNames = Object.freeze({
 
 const state = { session: null, csrfToken: "", engineering: emptyEngineering(), epoch: 0,
   ops: { active: false, generation: 0, key: null, socket: null, retryTimer: null,
-    retries: 0, last: null, confirmed: false } };
+    retries: 0, last: null, confirmed: false,
+    historyLoading: false, historySamples: [], historyMessage: "",
+    historyRange: null, historyNextAfter: null, historyPage: 0,
+    trendLoading: false, trendRows: [], trendSeries: [], trendRange: null,
+    trendMessage: "" } };
 const loginView = document.querySelector("#login-view");
 const shellView = document.querySelector("#shell-view");
 const loginForm = document.querySelector("#login-form");
@@ -1322,11 +1328,24 @@ function stopOpsMonitor() {
   ops.last = null;
   ops.confirmed = false;
   ops.retries = 0;
+  ops.historyLoading = false;
+  ops.historySamples = [];
+  ops.historyMessage = "";
+  ops.historyRange = null;
+  ops.historyNextAfter = null;
+  ops.historyPage = 0;
+  ops.trendLoading = false;
+  ops.trendRows = [];
+  ops.trendSeries = [];
+  ops.trendRange = null;
+  ops.trendMessage = "";
   if (ops.retryTimer !== null) window.clearTimeout(ops.retryTimer);
   ops.retryTimer = null;
   if (ops.socket) ops.socket.close();
   ops.socket = null;
   renderOpsReading();
+  renderOpsHistory();
+  renderOpsTrend();
   opsMessage("输入三个 ID 后开始监视。");
 }
 
@@ -1354,6 +1373,413 @@ function pointTimeLabel(time) {
     return "未提供";
   const value = `${time.seconds}.${String(time.nanos).padStart(9, "0")} Unix 秒`;
   return time.precision ? `${value} · ${time.precision} · ${time.trust}` : value;
+}
+
+function historyQualityTone(quality) {
+  return quality.validity === "good" && quality.freshness === "fresh"
+      && !quality.test && !quality.substituted ? "good"
+    : quality.validity === "bad" || quality.freshness === "stale" ? "bad" : "suspect";
+}
+
+function historyPlotModel(samples) {
+  const candidates = [];
+  for (const sample of samples) {
+    const point = sample?.point;
+    if (point?.value?.kind !== "float64" || !Number.isFinite(point.value.value)
+        || typeof point.receivedTime?.seconds !== "string"
+        || !/^-?(0|[1-9][0-9]*)$/.test(point.receivedTime.seconds)
+        || !Number.isInteger(point.receivedTime.nanos)
+        || point.receivedTime.nanos < 0 || point.receivedTime.nanos >= 1e9)
+      continue;
+    const time = BigInt(point.receivedTime.seconds) * 1000000000n
+      + BigInt(point.receivedTime.nanos);
+    const quality = point.quality || {};
+    const tone = historyQualityTone(quality);
+    candidates.push({time, value: point.value.value, tone,
+      label: `${pointTimeLabel(point.receivedTime)} · ${point.value.value} · ${quality.validity || "unknown"}/${quality.freshness || "unknown"}`});
+  }
+  if (!candidates.length) return null;
+  const minTime = candidates.reduce((value, item) => item.time < value ? item.time : value,
+    candidates[0].time);
+  const maxTime = candidates.reduce((value, item) => item.time > value ? item.time : value,
+    candidates[0].time);
+  const span = maxTime - minTime;
+  // 当前 UI 只查询 1/24 小时；超出此边界的损坏响应不转换为不精确的 JS 数字。
+  if (span > 86401000000000n) return null;
+  const minValue = Math.min(...candidates.map(item => item.value));
+  const maxValue = Math.max(...candidates.map(item => item.value));
+  const scale = Math.max(Math.abs(minValue), Math.abs(maxValue), 1);
+  const low = minValue / scale;
+  const high = maxValue / scale;
+  const rawSpan = maxValue - minValue;
+  const valueSpan = high - low;
+  return {minValue, maxValue, points: candidates.map(item => ({
+    x: span === 0n ? 320 : 42 + Number(item.time - minTime) / Number(span) * 556,
+    y: rawSpan === 0 ? 110 : 18 + (Number.isFinite(rawSpan)
+      ? (maxValue - item.value) / rawSpan
+      : (high - item.value / scale) / valueSpan) * 184,
+    tone: item.tone, label: item.label
+  }))};
+}
+
+function renderOpsHistoryChart(samples) {
+  const container = document.querySelector("#ops-history-chart");
+  container.replaceChildren();
+  const model = historyPlotModel(samples);
+  container.hidden = !model;
+  document.querySelector("#ops-history-legend").hidden = !model;
+  if (!model) return;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 640 230");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `浮点原始历史样本，共 ${model.points.length} 条；绿色为好质量，黄色为可疑，红色为坏质量或陈旧`);
+  const axis = document.createElementNS(ns, "path");
+  axis.setAttribute("d", "M 42 18 V 202 H 598");
+  axis.setAttribute("fill", "none");
+  axis.setAttribute("stroke", "#5d7778");
+  svg.append(axis);
+  for (const marker of model.points) {
+    const circle = document.createElementNS(ns, "circle");
+    circle.setAttribute("cx", String(marker.x));
+    circle.setAttribute("cy", String(marker.y));
+    circle.setAttribute("r", "4");
+    circle.setAttribute("fill", marker.tone === "good" ? "#57e3b5"
+      : marker.tone === "suspect" ? "#f0bd60" : "#ff8585");
+    const title = document.createElementNS(ns, "title");
+    title.textContent = marker.label;
+    circle.append(title);
+    svg.append(circle);
+  }
+  container.append(svg);
+}
+
+function trendPlotModel(series, range) {
+  if (!range || !Array.isArray(series) || !series.length) return null;
+  const from = BigInt(range.from.seconds) * 1000000000n + BigInt(range.from.nanos);
+  const through = BigInt(range.through.seconds) * 1000000000n + BigInt(range.through.nanos);
+  const span = through - from;
+  if (span <= 0n || span > 86401000000000n) return null;
+  let plotted = 0;
+  const lanes = series.map((item, index) => {
+    const candidates = [];
+    for (const sample of item.samples) {
+      const point = sample?.point;
+      if (point?.value?.kind !== "float64" || !Number.isFinite(point.value.value)
+          || typeof point.receivedTime?.seconds !== "string"
+          || !/^-?(0|[1-9][0-9]*)$/.test(point.receivedTime.seconds)
+          || !Number.isInteger(point.receivedTime.nanos)
+          || point.receivedTime.nanos < 0 || point.receivedTime.nanos >= 1e9)
+        continue;
+      const time = BigInt(point.receivedTime.seconds) * 1000000000n
+        + BigInt(point.receivedTime.nanos);
+      if (time < from || time >= through) continue;
+      candidates.push({time, value: point.value.value,
+        tone: historyQualityTone(point.quality || {}),
+        label: `${item.pointId} · ${pointTimeLabel(point.receivedTime)} · ${point.value.value} · ${point.quality?.validity || "unknown"}/${point.quality?.freshness || "unknown"}`});
+    }
+    plotted += candidates.length;
+    const top = 18 + index * 112;
+    if (!candidates.length) return {pointId: item.pointId, top, points: []};
+    const minimum = Math.min(...candidates.map(candidate => candidate.value));
+    const maximum = Math.max(...candidates.map(candidate => candidate.value));
+    const rawSpan = maximum - minimum;
+    const scale = Math.max(Math.abs(minimum), Math.abs(maximum), 1);
+    const normalizedSpan = maximum / scale - minimum / scale;
+    return {pointId: item.pointId, top, minimum, maximum,
+      points: candidates.map(candidate => ({
+        x: 42 + Number(candidate.time - from) / Number(span) * 556,
+        y: rawSpan === 0 ? top + 57 : top + 26 + (Number.isFinite(rawSpan)
+          ? (maximum - candidate.value) / rawSpan
+          : (maximum / scale - candidate.value / scale) / normalizedSpan) * 62,
+        tone: candidate.tone, label: candidate.label
+      }))};
+  });
+  return plotted ? {height: 18 + lanes.length * 112, lanes, plotted} : null;
+}
+
+function renderOpsTrendChart(series, range) {
+  const container = document.querySelector("#ops-trend-chart");
+  container.replaceChildren();
+  const model = trendPlotModel(series, range);
+  container.hidden = !model;
+  document.querySelector("#ops-trend-legend").hidden = !model;
+  if (!model) return;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 640 ${model.height}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${model.lanes.length} 个逻辑点，共 ${model.plotted} 条浮点原始样本；共用接收时间横轴，各点独立数值轴；颜色区分质量`);
+  for (const lane of model.lanes) {
+    const label = document.createElementNS(ns, "text");
+    label.setAttribute("x", "42");
+    label.setAttribute("y", String(lane.top + 12));
+    label.setAttribute("fill", "#d8ebdf");
+    label.setAttribute("font-size", "12");
+    label.textContent = lane.points.length
+      ? `${lane.pointId} · ${lane.minimum.toPrecision(4)} ～ ${lane.maximum.toPrecision(4)}`
+      : `${lane.pointId} · 无浮点样本`;
+    svg.append(label);
+    const axis = document.createElementNS(ns, "path");
+    axis.setAttribute("d", `M 42 ${lane.top + 24} V ${lane.top + 88} H 598`);
+    axis.setAttribute("fill", "none");
+    axis.setAttribute("stroke", "#5d7778");
+    svg.append(axis);
+    for (const marker of lane.points) {
+      const circle = document.createElementNS(ns, "circle");
+      circle.setAttribute("cx", String(marker.x));
+      circle.setAttribute("cy", String(marker.y));
+      circle.setAttribute("r", "4");
+      circle.setAttribute("fill", marker.tone === "good" ? "#57e3b5"
+        : marker.tone === "suspect" ? "#f0bd60" : "#ff8585");
+      const title = document.createElementNS(ns, "title");
+      title.textContent = marker.label;
+      circle.append(title);
+      svg.append(circle);
+    }
+  }
+  for (const [x, anchor, time] of [[42, "start", range.from], [598, "end", range.through]]) {
+    const tick = document.createElementNS(ns, "text");
+    tick.setAttribute("x", String(x));
+    tick.setAttribute("y", String(model.height - 5));
+    tick.setAttribute("text-anchor", anchor);
+    tick.setAttribute("fill", "#9fb9b6");
+    tick.setAttribute("font-size", "10");
+    tick.textContent = `${time.seconds} Unix 秒`;
+    svg.append(tick);
+  }
+  container.append(svg);
+}
+
+function renderOpsHistory() {
+  const ops = state.ops;
+  document.querySelector("#ops-history").hidden = !ops.active;
+  document.querySelector("#ops-history-load").disabled = !ops.active || ops.historyLoading;
+  const next = document.querySelector("#ops-history-next");
+  next.hidden = !ops.active || !ops.historyNextAfter;
+  next.disabled = ops.historyLoading;
+  document.querySelector("#ops-history-message").textContent = ops.historyMessage;
+  const body = document.querySelector("#ops-history-rows");
+  body.replaceChildren();
+  for (const sample of ops.historySamples) {
+    const row = document.createElement("tr");
+    const quality = sample.point.quality;
+    const cells = [pointTimeLabel(sample.point.receivedTime),
+      pointValueLabel(sample.point.value),
+      `${quality.validity} · ${quality.freshness}${quality.test ? " · 测试" : ""}${quality.substituted ? " · 替代" : ""}`,
+      pointTimeLabel(sample.point.sourceTime),
+      `${sample.nodeId} / ${sample.streamId} / ${sample.sequence}`];
+    for (const value of cells) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  renderOpsHistoryChart(ops.historySamples);
+}
+
+function renderOpsTrend() {
+  const ops = state.ops;
+  document.querySelector("#ops-trend").hidden = !ops.active;
+  document.querySelector("#ops-trend-load").disabled = !ops.active || ops.trendLoading;
+  document.querySelector("#ops-trend-sampling").disabled = !ops.active || ops.trendLoading;
+  document.querySelector("#ops-trend-message").textContent = ops.trendMessage;
+  const body = document.querySelector("#ops-trend-rows");
+  body.replaceChildren();
+  for (const item of ops.trendRows) {
+    const row = document.createElement("tr");
+    const quality = item.sample.point.quality;
+    for (const value of [item.pointId,
+      pointTimeLabel(item.sample.point.receivedTime),
+      pointValueLabel(item.sample.point.value),
+      `${quality.validity} · ${quality.freshness}`,
+      item.sample.nodeId]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  renderOpsTrendChart(ops.trendSeries, ops.trendRange);
+}
+
+async function loadOpsTrend() {
+  const ops = state.ops;
+  const generation = ops.generation;
+  if (!opsIsActive(generation) || ops.trendLoading) return;
+  const pointIds = document.querySelector("#ops-trend-points").value
+    .split(",").map(value => value.trim());
+  if (pointIds.length < 1 || pointIds.length > 4
+      || pointIds.some(value => !pointIdPattern.test(value))
+      || new Set(pointIds).size !== pointIds.length) {
+    ops.trendRows = [];
+    ops.trendSeries = [];
+    ops.trendRange = null;
+    ops.trendMessage = "请输入 1～4 个不同的有效逻辑点 ID。";
+    renderOpsTrend();
+    return;
+  }
+  const hours = Number(document.querySelector("#ops-history-window").value);
+  if (hours !== 1 && hours !== 24) return;
+  const sampling = document.querySelector("#ops-trend-sampling").value;
+  if (sampling !== "raw" && sampling !== "preserveBreaks") return;
+  const now = Math.floor(Date.now() / 1000);
+  const params = new URLSearchParams({projectId: ops.key.projectId,
+    pointIds: pointIds.join(","), fromSeconds: String(now - hours * 3600),
+    fromNanos: "0", throughSeconds: String(now + 1), throughNanos: "0",
+    maxSamples: "100"});
+  if (sampling === "preserveBreaks") params.set("sampling", sampling);
+  ops.trendLoading = true;
+  ops.trendRows = [];
+  ops.trendSeries = [];
+  ops.trendRange = null;
+  ops.trendMessage = "正在读取点集历史…";
+  renderOpsTrend();
+  try {
+    const response = await fetch(`${API.historyTrends}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (!opsIsActive(generation)) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      ops.trendMessage = response.status === 403
+        ? "当前会话没有点集中所有逻辑点的历史读取权限。"
+        : response.status === 409 || response.status === 422
+          ? "关键样本超出有界扫描范围或返回预算，请缩小时间窗或点集。"
+          : publicError(payload, "点集历史查询暂不可用，请稍后重试");
+      return;
+    }
+    if (payload.schemaVersion !== 1 || payload.projectId !== ops.key.projectId
+        || (payload.sampling || "raw") !== sampling
+        || payload.requestedMaxSamples !== 100
+        || payload.limitPerPoint !== Math.floor(100 / pointIds.length)
+        || payload.from?.seconds !== params.get("fromSeconds")
+        || payload.from?.nanos !== 0
+        || payload.through?.seconds !== params.get("throughSeconds")
+        || payload.through?.nanos !== 0
+        || !Array.isArray(payload.series) || payload.series.length !== pointIds.length)
+      throw new Error("invalid trend response");
+    const rows = [];
+    const truncated = [];
+    let scanned = 0;
+    for (let i = 0; i < pointIds.length; i++) {
+      const series = payload.series[i];
+      if (series?.pointId !== pointIds[i] || typeof series.truncated !== "boolean"
+          || !Array.isArray(series.samples)
+          || series.samples.length > payload.limitPerPoint
+          || (sampling === "preserveBreaks" && (series.truncated
+            || !Number.isInteger(series.scannedCount) || series.scannedCount < series.samples.length
+            || series.scannedCount > 999))
+          || series.samples.some(sample => sample?.point?.pointId !== pointIds[i]
+            || !sample.point.value || !sample.point.quality
+            || typeof sample.nodeId !== "string"))
+        throw new Error("invalid trend series");
+      if (series.truncated) truncated.push(series.pointId);
+      if (sampling === "preserveBreaks") scanned += series.scannedCount;
+      for (const sample of series.samples) rows.push({pointId: series.pointId, sample});
+    }
+    ops.trendRows = rows;
+    ops.trendSeries = payload.series;
+    ops.trendRange = {from: payload.from, through: payload.through};
+    ops.trendMessage = sampling === "preserveBreaks"
+      ? `从 ${scanned} 条原始样本选取 ${rows.length} 条，保留极值和变化边界。`
+      : truncated.length
+        ? `已读取 ${rows.length} 条；${truncated.join("、")} 尚有记录，请在单点历史继续查看。`
+        : `已读取 ${rows.length} 条原始样本。`;
+  } catch (_) {
+    if (opsIsActive(generation)) ops.trendMessage = "点集历史查询失败，请稍后重试。";
+  } finally {
+    if (opsIsActive(generation)) {
+      ops.trendLoading = false;
+      renderOpsTrend();
+    }
+  }
+}
+
+async function loadOpsHistory(nextPage = false) {
+  const ops = state.ops;
+  const generation = ops.generation;
+  if (!opsIsActive(generation) || ops.historyLoading) return;
+  if (nextPage && (!ops.historyNextAfter || !ops.historyRange)) return;
+  if (!nextPage) {
+    const hours = Number(document.querySelector("#ops-history-window").value);
+    if (hours !== 1 && hours !== 24) return;
+    const now = Math.floor(Date.now() / 1000);
+    ops.historyRange = {fromSeconds: String(now - hours * 3600),
+      fromNanos: "0", throughSeconds: String(now + 1), throughNanos: "0"};
+    ops.historyNextAfter = null;
+    ops.historyPage = 0;
+    ops.historySamples = [];
+  }
+  const params = new URLSearchParams({projectId: ops.key.projectId,
+    pointId: ops.key.pointId, ...ops.historyRange, limit: "100"});
+  if (nextPage) {
+    const cursor = ops.historyNextAfter;
+    params.set("afterSeconds", cursor.seconds);
+    params.set("afterNanos", String(cursor.nanos));
+    params.set("afterNodeId", cursor.nodeId);
+    params.set("afterInstanceId", cursor.instanceId);
+    params.set("afterStreamId", cursor.streamId);
+    params.set("afterSessionEpoch", cursor.sessionEpoch);
+    params.set("afterSequence", cursor.sequence);
+  }
+  ops.historyLoading = true;
+  ops.historyMessage = "正在读取历史样本…";
+  renderOpsHistory();
+  try {
+    const response = await fetch(`${API.historyPoints}?${params}`, {
+      credentials: "same-origin", cache: "no-store"
+    });
+    const payload = await responseJson(response);
+    if (!opsIsActive(generation)) return;
+    if (response.status === 401) { expireSession(); return; }
+    if (!response.ok) {
+      ops.historyMessage = response.status === 403
+        ? "当前会话没有此点的历史读取权限。"
+        : publicError(payload, "历史查询暂不可用，请稍后重试");
+      return;
+    }
+    const nextAfter = payload.nextAfter ?? null;
+    if (payload.schemaVersion !== 1 || payload.projectId !== ops.key.projectId
+        || payload.pointId !== ops.key.pointId || !Array.isArray(payload.samples)
+        || typeof payload.truncated !== "boolean" || payload.samples.length > 100
+        || payload.from?.seconds !== params.get("fromSeconds")
+        || payload.from?.nanos !== Number(params.get("fromNanos"))
+        || payload.through?.seconds !== params.get("throughSeconds")
+        || payload.through?.nanos !== Number(params.get("throughNanos"))
+        || (payload.truncated && !payload.samples.length)
+        || (!payload.truncated && nextAfter !== null)
+        || (nextAfter && (typeof nextAfter.seconds !== "string"
+          || !Number.isInteger(nextAfter.nanos)
+          || typeof nextAfter.nodeId !== "string"
+          || typeof nextAfter.instanceId !== "string"
+          || typeof nextAfter.streamId !== "string"
+          || typeof nextAfter.sessionEpoch !== "string"
+          || typeof nextAfter.sequence !== "string"))
+        || payload.samples.some(sample => !sample?.point
+          || sample.point.pointId !== ops.key.pointId
+          || !sample.point.value || !sample.point.quality
+          || typeof sample.nodeId !== "string" || typeof sample.streamId !== "string"
+          || typeof sample.sequence !== "string"))
+      throw new Error("invalid history response");
+    ops.historySamples = payload.samples;
+    ops.historyNextAfter = nextAfter;
+    ops.historyPage++;
+    ops.historyMessage = payload.truncated
+      ? nextAfter
+        ? `第 ${ops.historyPage} 页，共 ${payload.samples.length} 条；还有记录可继续读取。`
+        : `已显示 ${payload.samples.length} 条，时间窗内还有记录；请缩小范围。`
+      : `第 ${ops.historyPage} 页，共 ${payload.samples.length} 条；已到时间窗末尾。`;
+  } catch (_) {
+    if (opsIsActive(generation)) ops.historyMessage = "历史查询失败，请稍后重试。";
+  } finally {
+    if (opsIsActive(generation)) {
+      ops.historyLoading = false;
+      renderOpsHistory();
+    }
+  }
 }
 
 function renderOpsReading() {
@@ -1625,8 +2051,24 @@ document.querySelector("#ops-point-form").addEventListener("submit", event => {
   stopOpsMonitor();
   state.ops.active = true;
   state.ops.key = key;
+  document.querySelector("#ops-trend-points").value = key.pointId;
+  renderOpsHistory();
+  renderOpsTrend();
   opsMessage("正在读取最新状态…");
   void syncOpsPoint(state.ops.generation);
+});
+
+document.querySelector("#ops-history-load").addEventListener("click", () => {
+  void loadOpsHistory();
+});
+
+document.querySelector("#ops-history-next").addEventListener("click", () => {
+  void loadOpsHistory(true);
+});
+
+document.querySelector("#ops-trend-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void loadOpsTrend();
 });
 
 document.querySelector("#project-select").addEventListener("change", event => {

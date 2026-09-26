@@ -1,5 +1,6 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
+#include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/transport/QtHttpTransport.h"
@@ -518,6 +519,8 @@ private slots:
     void publicationTaskCreationRequiresCsrfAndCurrentAuthorization();
     void draftArtifactRequiresEditAndCurrentVersions();
     void realtimePointRequiresExactScopeAndPreservesStaleTypedValue();
+    void historyQueryRequiresCurrentPointScopeAndPreservesSamples();
+    void historyTrendsAuthorizeEntirePointSetBeforeReading();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
 
@@ -1518,6 +1521,305 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(drafts.metrics().queued, qsizetype{0});
     QVERIFY(drafts.stop());
     QVERIFY(identities.stop());
+}
+
+void TestAuthenticationHttpApi::historyTrendsAuthorizeEntirePointSetBeforeReading()
+{
+    const auto backendState = state();
+    identity::BoundedAuthenticationWorker worker(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    QVERIFY(worker.start());
+    backendState->loggedIn = true;
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued.has_value());
+    backendState->issued = *issued;
+    std::atomic_int reads{0};
+    std::atomic_bool failSecond{false};
+    std::atomic_int rowMode{0};
+    std::atomic_int requestedLimit{0};
+    app::HistoryQueryHttpApi api(worker, [&](const app::HistoryQuery &query)
+        -> persistence::DbResult<QVector<history::HistorySample>> {
+        ++reads;
+        requestedLimit = static_cast<int>(query.limit);
+        if (failSecond.load() && query.pointId == QStringLiteral("point-2"))
+            return persistence::DbResult<QVector<history::HistorySample>>::failure({
+                persistence::DbErrorCode::Unavailable, {}, {}, false});
+        history::HistorySample sample;
+        sample.identity = {QStringLiteral("project-1"), QStringLiteral("node-1"),
+            QStringLiteral("instance-1"), QStringLiteral("revision-1"),
+            QStringLiteral("stream-1")};
+        sample.sessionEpoch = 1;
+        sample.sequence = 1;
+        sample.point.pointId = query.pointId;
+        sample.point.bindingId = QStringLiteral("binding-1");
+        sample.point.channelId = QStringLiteral("channel-1");
+        sample.point.value = qint64{9007199254740993LL};
+        sample.point.receivedTime = {11, 0};
+        if (rowMode == 0)
+            return persistence::DbResult<QVector<history::HistorySample>>::success({sample});
+        QVector<history::HistorySample> rows;
+        const int count = rowMode == 1 ? 2 : 1000;
+        rows.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            auto item = sample;
+            item.sequence = static_cast<quint64>(i + 1);
+            item.point.receivedTime.nanos = static_cast<quint32>(i);
+            item.point.value = qint64{9007199254740993LL} + i;
+            rows.push_back(std::move(item));
+        }
+        return persistence::DbResult<QVector<history::HistorySample>>::success(std::move(rows));
+    });
+    const auto await = [](QFuture<transport::HttpResponse> future) {
+        QFutureWatcher<transport::HttpResponse> watcher;
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(&watcher, &QFutureWatcherBase::finished,
+                         &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        watcher.setFuture(future);
+        timeout.start(5000);
+        if (!watcher.isFinished()) loop.exec();
+        return watcher.isFinished() ? watcher.result() : transport::HttpResponse{503};
+    };
+    auto query = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/history/trends"));
+    query.query = QStringLiteral("projectId=project-1&pointIds=point-1%2Cpoint-2&"
+        "fromSeconds=10&fromNanos=0&throughSeconds=12&throughNanos=0&maxSamples=2");
+    query.headers.insert(QStringLiteral("cookie"), QString::fromLatin1(
+        app::AuthenticationHttpApi::sessionCookieName() + '='
+        + issued->rawToken.toLatin1()));
+    QCOMPARE(await(api.trends(query)).status, 403);
+    QCOMPARE(reads.load(), 0);
+    identity::RoleBinding first;
+    first.subjectId = backendState->user.userId;
+    first.roleId = QStringLiteral("operator");
+    first.projectId = QStringLiteral("project-1");
+    first.scopeType = identity::ScopeType::Point;
+    first.scopeId = QStringLiteral("point-1");
+    first.permissions.insert(QStringLiteral("history.read"));
+    backendState->authorization.bindings.append(first);
+    QCOMPARE(await(api.trends(query)).status, 403);
+    QCOMPARE(reads.load(), 0);
+    auto second = first;
+    second.scopeId = QStringLiteral("point-2");
+    second.permissions.clear();
+    second.permissions.insert(QStringLiteral("point.read"));
+    backendState->authorization.bindings.append(second);
+    QCOMPARE(await(api.trends(query)).status, 403);
+    QCOMPARE(reads.load(), 0);
+    backendState->authorization.bindings.last().permissions.clear();
+    backendState->authorization.bindings.last().permissions.insert(
+        QStringLiteral("history.read"));
+    const auto allowed = await(api.trends(query));
+    QCOMPARE(allowed.status, 200);
+    const auto payload = QJsonDocument::fromJson(allowed.body).object();
+    QCOMPARE(payload.value(QStringLiteral("limitPerPoint")), QJsonValue(1));
+    const auto series = payload.value(QStringLiteral("series")).toArray();
+    QCOMPARE(series.size(), 2);
+    QCOMPARE(series.at(0).toObject().value(QStringLiteral("pointId")),
+             QJsonValue(QStringLiteral("point-1")));
+    QCOMPARE(series.at(1).toObject().value(QStringLiteral("pointId")),
+             QJsonValue(QStringLiteral("point-2")));
+    QCOMPARE(series.at(1).toObject().value(QStringLiteral("samples")).toArray()
+                 .first().toObject().value(QStringLiteral("point")).toObject()
+                 .value(QStringLiteral("value")).toObject().value(QStringLiteral("value")),
+             QJsonValue(QStringLiteral("9007199254740993")));
+    QCOMPARE(reads.load(), 2);
+    auto reduced = query;
+    reduced.query += QStringLiteral("&sampling=preserveBreaks");
+    const auto reducedOk = await(api.trends(reduced));
+    QCOMPARE(reducedOk.status, 200);
+    const auto reducedPayload = QJsonDocument::fromJson(reducedOk.body).object();
+    QCOMPARE(reducedPayload.value(QStringLiteral("sampling")),
+             QJsonValue(QStringLiteral("preserveBreaks")));
+    QCOMPARE(reducedPayload.value(QStringLiteral("series")).toArray().first()
+                 .toObject().value(QStringLiteral("scannedCount")), QJsonValue(1));
+    QCOMPARE(requestedLimit.load(), 1000);
+    rowMode = 1;
+    QCOMPARE(await(api.trends(reduced)).status, 422);
+    rowMode = 2;
+    QCOMPARE(await(api.trends(reduced)).status, 409);
+    rowMode = 0;
+    auto invalidSampling = reduced;
+    invalidSampling.query.replace(QStringLiteral("sampling=preserveBreaks"),
+                                  QStringLiteral("sampling=unknown"));
+    QCOMPARE(await(api.trends(invalidSampling)).status, 400);
+    QCOMPARE(reads.load(), 6);
+    failSecond = true;
+    const auto failed = await(api.trends(query));
+    QCOMPARE(failed.status, 503);
+    QVERIFY(!failed.body.contains("point-1"));
+    QCOMPARE(reads.load(), 8);
+    auto invalid = query;
+    invalid.query.replace(QStringLiteral("point-1%2Cpoint-2"),
+                          QStringLiteral("point-1%2Cpoint-1"));
+    QCOMPARE(await(api.trends(invalid)).status, 400);
+    invalid = query;
+    invalid.query.replace(QStringLiteral("maxSamples=2"),
+                          QStringLiteral("maxSamples=1"));
+    QCOMPARE(await(api.trends(invalid)).status, 400);
+    backendState->authorization.bindings.removeLast();
+    QCOMPARE(await(api.trends(query)).status, 403);
+    QCOMPARE(reads.load(), 8);
+    api.stop();
+    QVERIFY(worker.stop());
+}
+
+void TestAuthenticationHttpApi::historyQueryRequiresCurrentPointScopeAndPreservesSamples()
+{
+    const auto backendState = state();
+    identity::BoundedAuthenticationWorker worker(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    QVERIFY(worker.start());
+    backendState->loggedIn = true;
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued.has_value());
+    backendState->issued = *issued;
+    std::atomic_int reads{0};
+    std::atomic_bool offMainThread{false};
+    std::atomic_bool wrongProject{false};
+    app::HistoryQueryHttpApi api(worker, [&](const app::HistoryQuery &query)
+        -> persistence::DbResult<QVector<history::HistorySample>> {
+        ++reads;
+        offMainThread = QThread::currentThread() != api.thread();
+        if (query.projectId != QStringLiteral("project-1")
+            || query.pointId != QStringLiteral("point-1") || query.limit != 2)
+            return persistence::DbResult<QVector<history::HistorySample>>::failure({
+                persistence::DbErrorCode::InvalidData, {}, {}, false});
+        QVector<history::HistorySample> samples;
+        for (int i = 0; i < 2; ++i) {
+            history::HistorySample sample;
+            sample.identity = {QStringLiteral("project-1"), QStringLiteral("node-1"),
+                QStringLiteral("instance-1"), QStringLiteral("revision-1"),
+                QStringLiteral("stream-1")};
+            if (wrongProject.load())
+                sample.identity.projectId = QStringLiteral("project-2");
+            sample.sessionEpoch = 9007199254740993ULL;
+            sample.sequence = static_cast<quint64>(i + 1);
+            sample.point.pointId = QStringLiteral("point-1");
+            sample.point.bindingId = QStringLiteral("binding-1");
+            sample.point.channelId = QStringLiteral("channel-1");
+            sample.point.sourceGeneration = 4;
+            sample.point.value = quint64{9007199254740993ULL};
+            sample.point.quality.validity = realtime::Validity::Suspect;
+            sample.point.sourceTime = realtime::SourceInstant{{10, 5},
+                realtime::TimePrecision::Nanosecond, false};
+            sample.point.receivedTime = {11, 0};
+            samples.push_back(std::move(sample));
+        }
+        if (query.after) {
+            if (query.after->receivedTime.seconds != 11
+                || query.after->receivedTime.nanos != 0
+                || query.after->sequence != 1
+                || query.after->sessionEpoch != 9007199254740993ULL)
+                return persistence::DbResult<QVector<history::HistorySample>>::failure({
+                    persistence::DbErrorCode::InvalidData, {}, {}, false});
+            samples.removeFirst();
+        }
+        return persistence::DbResult<QVector<history::HistorySample>>::success(
+            std::move(samples));
+    });
+    const auto await = [](QFuture<transport::HttpResponse> future) {
+        QFutureWatcher<transport::HttpResponse> watcher;
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(&watcher, &QFutureWatcherBase::finished,
+                         &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        watcher.setFuture(future);
+        timeout.start(5000);
+        if (!watcher.isFinished()) loop.exec();
+        return watcher.isFinished() ? watcher.result() : transport::HttpResponse{503};
+    };
+    auto requestValue = request(QStringLiteral("GET"),
+        QStringLiteral("/api/v1/history/points"));
+    requestValue.query = QStringLiteral("projectId=project-1&pointId=point-1&"
+        "fromSeconds=10&fromNanos=0&throughSeconds=12&throughNanos=0&limit=1");
+    requestValue.headers.insert(QStringLiteral("cookie"), QString::fromLatin1(
+        app::AuthenticationHttpApi::sessionCookieName() + '='
+        + issued->rawToken.toLatin1()));
+    QCOMPARE(await(api.query(requestValue)).status, 403);
+    QCOMPARE(reads.load(), 0);
+    identity::RoleBinding binding;
+    binding.subjectId = backendState->user.userId;
+    binding.roleId = QStringLiteral("operator");
+    binding.projectId = QStringLiteral("project-1");
+    binding.scopeType = identity::ScopeType::Point;
+    binding.scopeId = QStringLiteral("point-2");
+    binding.permissions.insert(QStringLiteral("history.read"));
+    backendState->authorization.bindings.append(binding);
+    QCOMPARE(await(api.query(requestValue)).status, 403);
+    QCOMPARE(reads.load(), 0);
+    backendState->authorization.bindings.last().scopeId = QStringLiteral("point-1");
+    const auto allowed = await(api.query(requestValue));
+    QCOMPARE(allowed.status, 200);
+    QVERIFY(offMainThread.load());
+    QCOMPARE(reads.load(), 1);
+    const auto payload = QJsonDocument::fromJson(allowed.body).object();
+    QCOMPARE(payload.value(QStringLiteral("truncated")), QJsonValue(true));
+    const auto nextAfter = payload.value(QStringLiteral("nextAfter")).toObject();
+    QCOMPARE(nextAfter.value(QStringLiteral("seconds")).toString(),
+             QStringLiteral("11"));
+    QCOMPARE(nextAfter.value(QStringLiteral("sequence")).toString(),
+             QStringLiteral("1"));
+    const auto samples = payload.value(QStringLiteral("samples")).toArray();
+    QCOMPARE(samples.size(), 1);
+    QCOMPARE(samples.first().toObject().value(QStringLiteral("sessionEpoch"))
+                 .toString(), QStringLiteral("9007199254740993"));
+    const auto point = samples.first().toObject().value(QStringLiteral("point")).toObject();
+    QCOMPARE(point.value(QStringLiteral("value")).toObject().value(
+                 QStringLiteral("value")).toString(), QStringLiteral("9007199254740993"));
+    QCOMPARE(point.value(QStringLiteral("quality")).toObject().value(
+                 QStringLiteral("validity")).toString(), QStringLiteral("suspect"));
+    QCOMPARE(point.value(QStringLiteral("sourceTime")).toObject().value(
+                 QStringLiteral("trust")).toString(), QStringLiteral("untrusted"));
+    auto nextPage = requestValue;
+    nextPage.query += QStringLiteral("&afterSeconds=11&afterNanos=0&"
+        "afterNodeId=node-1&afterInstanceId=instance-1&afterStreamId=stream-1&"
+        "afterSessionEpoch=9007199254740993&afterSequence=1");
+    const auto secondPage = await(api.query(nextPage));
+    QCOMPARE(secondPage.status, 200);
+    const auto secondPayload = QJsonDocument::fromJson(secondPage.body).object();
+    QCOMPARE(secondPayload.value(QStringLiteral("truncated")), QJsonValue(false));
+    QVERIFY(secondPayload.value(QStringLiteral("nextAfter")).isNull());
+    const auto secondSamples = secondPayload.value(QStringLiteral("samples")).toArray();
+    QCOMPARE(secondSamples.size(), 1);
+    QCOMPARE(secondSamples.first().toObject().value(QStringLiteral("sequence")).toString(),
+             QStringLiteral("2"));
+    auto invalidCursor = nextPage;
+    invalidCursor.query.replace(QStringLiteral("afterSeconds=11"),
+                                QStringLiteral("afterSeconds=12"));
+    QCOMPARE(await(api.query(invalidCursor)).status, 400);
+    invalidCursor = requestValue;
+    invalidCursor.query += QStringLiteral("&afterSeconds=11");
+    QCOMPARE(await(api.query(invalidCursor)).status, 400);
+    invalidCursor = requestValue;
+    invalidCursor.query.replace(QStringLiteral("pointId=point-1"),
+                                QStringLiteral("pointId=point%3A1"));
+    QCOMPARE(await(api.query(invalidCursor)).status, 403);
+    QCOMPARE(reads.load(), 2);
+    wrongProject = true;
+    const auto invalidRows = await(api.query(requestValue));
+    QCOMPARE(invalidRows.status, 503);
+    QVERIFY(!invalidRows.body.contains("project-2"));
+    wrongProject = false;
+    backendState->authorization.bindings.clear();
+    QCOMPARE(await(api.query(requestValue)).status, 403);
+    QCOMPARE(await(api.query(nextPage)).status, 403);
+    QCOMPARE(reads.load(), 3);
+    requestValue.query += QStringLiteral("&limit=2");
+    QCOMPARE(await(api.query(requestValue)).status, 400);
+    QCOMPARE(reads.load(), 3);
+    api.stop();
+    QVERIFY(worker.stop());
 }
 
 QTEST_GUILESS_MAIN(TestAuthenticationHttpApi)

@@ -125,7 +125,9 @@ QJsonObject value(const realtime::TypedValue &input)
     }, input);
 }
 
-QJsonObject pointJson(const realtime::PointState &point)
+}  // namespace
+
+QJsonObject pointStateJson(const realtime::PointState &point)
 {
     const char *validity[] = {"good", "suspect", "bad"};
     const char *freshness[] = {"fresh", "stale", "unknown"};
@@ -157,8 +159,6 @@ QJsonObject pointJson(const realtime::PointState &point)
             {QStringLiteral("sourceTime"), sourceTime},
             {QStringLiteral("receivedTime"), instant(point.receivedTime)}};
 }
-
-}  // namespace
 
 RealtimePointHttpApi::RealtimePointHttpApi(
     identity::BoundedAuthenticationWorker &worker, SnapshotReader reader, QObject *parent)
@@ -223,7 +223,7 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
                 {QStringLiteral("availability"), snapshot->availability
                     == realtime::PartitionAvailability::Current
                     ? QStringLiteral("current") : QStringLiteral("stale")},
-                {QStringLiteral("point"), pointJson(snapshot->points.value(query.pointId))}});
+                {QStringLiteral("point"), pointStateJson(snapshot->points.value(query.pointId))}});
         });
 }
 

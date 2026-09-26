@@ -19,7 +19,8 @@ public:
     DbResult<QVector<history::HistorySample>> query(
         QStringView projectId, QStringView pointId,
         realtime::UtcInstant from, realtime::UtcInstant through,
-        qsizetype limit) override;
+        qsizetype limit,
+        std::optional<history::HistorySampleCursor> after = std::nullopt) override;
 
 private:
     class Impl;

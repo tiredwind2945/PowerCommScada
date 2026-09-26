@@ -3,11 +3,13 @@ powercommscada_add_module(powercommscada_history history)
 target_sources(powercommscada_history PRIVATE
     include/powercommscada/history/HistoryRecordSelector.h
     include/powercommscada/history/HistorySample.h
+    include/powercommscada/history/HistoryTrendReducer.h
     include/powercommscada/history/IHistorySampleRepository.h
     include/powercommscada/history/HistoryBatchProcessor.h
     include/powercommscada/history/HistoryBatchQueue.h
     src/HistoryRecordSelector.cpp
     src/HistorySample.cpp
+    src/HistoryTrendReducer.cpp
     src/HistoryBatchProcessor.cpp
     src/HistoryBatchQueue.cpp
 )

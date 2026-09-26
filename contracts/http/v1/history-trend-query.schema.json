@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/history-trend-query.schema.json",
+  "title": "GET /api/v1/history/trends query",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "pointIds",
+    "fromSeconds",
+    "fromNanos",
+    "throughSeconds",
+    "throughNanos",
+    "maxSamples"
+  ],
+  "properties": {
+    "projectId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "pointIds": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 259,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(,[A-Za-z0-9][A-Za-z0-9._:-]{0,63}){0,3}$"
+    },
+    "fromSeconds": {
+      "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+    },
+    "fromNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "throughSeconds": {
+      "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+    },
+    "throughNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "maxSamples": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$"
+    },
+    "sampling": {
+      "type": "string",
+      "enum": [
+        "raw",
+        "preserveBreaks"
+      ]
+    }
+  }
+}

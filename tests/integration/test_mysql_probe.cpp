@@ -408,6 +408,30 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 历史查询上界不是排他的";
             return 1;
         }
+        auto sameTime = sample;
+        sameTime.sequence += 1;
+        sameTime.point.value = quint64{9007199254740999ULL};
+        if (!historyRepository->appendBatch({sameTime})) {
+            qCritical() << "MySQL 同接收时标历史样本追加失败";
+            return 1;
+        }
+        const auto firstPage = historyRepository->query(projectId,
+            QStringLiteral("point-history"), {102, 0}, {103, 0}, 1);
+        const powercommscada::history::HistorySampleCursor cursor{
+            sample.point.receivedTime, sample.identity.nodeId,
+            sample.identity.instanceId, sample.identity.streamId,
+            sample.sessionEpoch, sample.sequence};
+        const auto secondPage = historyRepository->query(projectId,
+            QStringLiteral("point-history"), {102, 0}, {103, 0}, 1, cursor);
+        if (!firstPage || firstPage.value().size() != 1
+            || firstPage.value().first().sequence != sample.sequence
+            || !secondPage || secondPage.value().size() != 1
+            || secondPage.value().first().sequence != sameTime.sequence
+            || secondPage.value().first().point.receivedTime.nanos
+                != sample.point.receivedTime.nanos) {
+            qCritical() << "MySQL 同接收时标历史游标续读不完整";
+            return 1;
+        }
 
         const auto renamed = repository->rename(projectId, 1,
                                                  QStringLiteral("重命名后的工程"));

@@ -1,0 +1,56 @@
+#pragma once
+
+#include "powercommscada/history/IHistorySampleRepository.h"
+#include "powercommscada/transport/HttpTypes.h"
+
+#include <QFuture>
+#include <QMutex>
+#include <QObject>
+#include <QThreadPool>
+
+#include <functional>
+
+namespace powercommscada::identity { class BoundedAuthenticationWorker; }
+
+namespace powercommscada::app {
+
+struct HistoryQuery
+{
+    QString projectId;
+    QString pointId;
+    realtime::UtcInstant from;
+    realtime::UtcInstant through;
+    qsizetype limit = 100;
+    std::optional<history::HistorySampleCursor> after;
+};
+
+/// 每次查询先复核当前会话及点范围授权，再在有界数据库线程中创建、使用和释放连接。
+class HistoryQueryHttpApi final : public QObject
+{
+    Q_OBJECT
+public:
+    using Reader = std::function<persistence::DbResult<QVector<history::HistorySample>>(
+        const HistoryQuery &)>;
+    static constexpr qsizetype MaximumInFlight = 16;
+
+    HistoryQueryHttpApi(identity::BoundedAuthenticationWorker &auth,
+                        Reader reader, QObject *parent = nullptr);
+    ~HistoryQueryHttpApi() override;
+    QFuture<transport::HttpResponse> query(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> trends(const transport::HttpRequest &request);
+    void resume();
+    void stop();
+    qsizetype inFlight() const;
+    quint64 rejectedCount() const;
+
+private:
+    identity::BoundedAuthenticationWorker &m_auth;
+    Reader m_reader;
+    mutable QMutex m_mutex;
+    QThreadPool m_pool;
+    qsizetype m_inFlight = 0;
+    quint64 m_rejected = 0;
+    bool m_stopping = false;
+};
+
+}  // namespace powercommscada::app

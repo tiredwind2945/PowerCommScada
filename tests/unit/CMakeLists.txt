@@ -65,6 +65,10 @@ powercommscada_add_unit_test(powercommscada_unit_history_record_selector
     test_history_record_selector.cpp)
 target_link_libraries(powercommscada_unit_history_record_selector PRIVATE
     powercommscada_history)
+powercommscada_add_unit_test(powercommscada_unit_history_trend_reducer
+    test_history_trend_reducer.cpp)
+target_link_libraries(powercommscada_unit_history_trend_reducer PRIVATE
+    powercommscada_history)
 powercommscada_add_unit_test(powercommscada_unit_history_sample
     test_history_sample.cpp)
 target_link_libraries(powercommscada_unit_history_sample PRIVATE

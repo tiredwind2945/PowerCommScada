@@ -265,6 +265,19 @@ code { color: #c9f9e9; font-family: "Cascadia Code", Consolas, monospace; }
 .ops-detail div { min-width: 0; padding: 16px 20px; background: #0b1b1d; }
 .ops-detail dt { color: var(--muted); font-size: 12px; }
 .ops-detail dd { margin: 8px 0 0; overflow-wrap: anywhere; font: 13px/1.5 "Cascadia Code", Consolas, monospace; }
+.ops-history { margin-top: 30px; }
+.ops-history h3 { margin: 0; font-size: 20px; }
+.ops-history .directory-table { min-width: 760px; }
+.ops-history > button { margin-top: 14px; }
+.ops-history-chart { margin: 12px 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: #0b1b1d; }
+.ops-history-chart svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.ops-history-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 4px 0; font-size: 12px; }
+.ops-history-legend[hidden] { display: none; }
+.ops-history-legend .good { color: #57e3b5; }
+.ops-history-legend .suspect { color: #f0bd60; }
+.ops-history-legend .bad { color: #ff8585; }
+.ops-history-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.ops-history .directory-controls input { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); }
 .engineering-panel { max-width: 100%; }
 .engineering-panel > p:first-child { color: var(--muted); line-height: 1.7; }
 .directory-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 24px 0 12px; }

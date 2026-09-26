@@ -222,7 +222,8 @@ DbResult<void> MySqlHistorySampleRepository::appendBatch(
 
 DbResult<QVector<history::HistorySample>> MySqlHistorySampleRepository::query(
     QStringView projectId, QStringView pointId, realtime::UtcInstant from,
-    realtime::UtcInstant through, qsizetype limit)
+    realtime::UtcInstant through, qsizetype limit,
+    std::optional<history::HistorySampleCursor> after)
 {
     using Result = DbResult<QVector<history::HistorySample>>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-history-sample-repository"));
@@ -231,25 +232,50 @@ DbResult<QVector<history::HistorySample>> MySqlHistorySampleRepository::query(
         || !validInstant(through) || !before(from, through) || limit < 1 || limit > 1000)
         return Result::failure(failure(DbErrorCode::InvalidData,
             QStringLiteral("历史查询范围无效"), QStringLiteral("HISTORY_QUERY_INVALID")));
+    if (after && (!validInstant(after->receivedTime)
+        || before(after->receivedTime, from)
+        || !before(after->receivedTime, through)
+        || !validId(after->nodeId) || !validId(after->instanceId)
+        || !validId(after->streamId)))
+        return Result::failure(failure(DbErrorCode::InvalidData,
+            QStringLiteral("历史续读位置无效"), QStringLiteral("HISTORY_CURSOR_INVALID")));
     QSqlQuery query(m_impl->database);
-    if (!query.prepare(QStringLiteral(
-        "SELECT node_id,instance_id,stream_id,session_epoch,sequence,config_revision,"
+    QString statement = QStringLiteral(
+        "SELECT /*+ MAX_EXECUTION_TIME(5000) */ node_id,instance_id,stream_id,session_epoch,sequence,config_revision,"
         "received_seconds,received_nanos,sample_bytes FROM history_samples "
         "WHERE project_id=:project AND point_id=:point "
         "AND (received_seconds > :fromSeconds OR "
         "(received_seconds = :fromSeconds AND received_nanos >= :fromNanos)) "
         "AND (received_seconds < :throughSeconds OR "
-        "(received_seconds = :throughSeconds AND received_nanos < :throughNanos)) "
+        "(received_seconds = :throughSeconds AND received_nanos < :throughNanos)) ");
+    if (after)
+        statement += QStringLiteral(
+            "AND (received_seconds,received_nanos,node_id,instance_id,stream_id,"
+            "session_epoch,sequence) > (:afterSeconds,:afterNanos,:afterNode,"
+            ":afterInstance,:afterStream,:afterEpoch,:afterSequence) ");
+    statement += QStringLiteral(
         "ORDER BY received_seconds,received_nanos,node_id,instance_id,stream_id,"
-        "session_epoch,sequence LIMIT :limit")))
+        "session_epoch,sequence LIMIT :limit");
+    if (!query.prepare(statement))
         return Result::failure(sqlFailure(QStringLiteral("无法准备历史查询"),
             query.lastError(), QStringLiteral("HISTORY_QUERY_PREPARE_FAILED")));
     query.bindValue(QStringLiteral(":project"), projectId.toString());
     query.bindValue(QStringLiteral(":point"), pointId.toString());
-    query.bindValue(QStringLiteral(":fromSeconds"), from.seconds);
-    query.bindValue(QStringLiteral(":fromNanos"), from.nanos);
+    // 时间索引先从游标所在时标扫描，完整排序键再区分同一时标内的样本。
+    const realtime::UtcInstant lower = after ? after->receivedTime : from;
+    query.bindValue(QStringLiteral(":fromSeconds"), lower.seconds);
+    query.bindValue(QStringLiteral(":fromNanos"), lower.nanos);
     query.bindValue(QStringLiteral(":throughSeconds"), through.seconds);
     query.bindValue(QStringLiteral(":throughNanos"), through.nanos);
+    if (after) {
+        query.bindValue(QStringLiteral(":afterSeconds"), after->receivedTime.seconds);
+        query.bindValue(QStringLiteral(":afterNanos"), after->receivedTime.nanos);
+        query.bindValue(QStringLiteral(":afterNode"), after->nodeId);
+        query.bindValue(QStringLiteral(":afterInstance"), after->instanceId);
+        query.bindValue(QStringLiteral(":afterStream"), after->streamId);
+        query.bindValue(QStringLiteral(":afterEpoch"), QString::number(after->sessionEpoch));
+        query.bindValue(QStringLiteral(":afterSequence"), QString::number(after->sequence));
+    }
     query.bindValue(QStringLiteral(":limit"), limit);
     if (!query.exec())
         return Result::failure(sqlFailure(QStringLiteral("历史查询失败"),

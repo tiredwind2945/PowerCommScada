@@ -35,6 +35,12 @@ const session = {user: {displayName: "操作员"}, availableWorkspaces: [
   {id: "ops", name: "运行监控", entryPath: "/ops"}]};
 let latestStatus = 200;
 let fetchCount = 0;
+let historyStatus = 200;
+let historyFetchCount = 0;
+let historyUrl = "";
+let trendStatus = 200;
+let trendFetchCount = 0;
+let trendUrl = "";
 const sockets = [];
 const timers = new Map();
 let nextTimer = 1;
@@ -56,7 +62,8 @@ const window = {
 };
 
 const context = vm.createContext({
-  window, document: {querySelector: element, createElement: element},
+  window, document: {querySelector: element, createElement: element,
+    createElementNS: (_, name) => element(`svg:${name}`)},
   URL, URLSearchParams, WebSocket: FakeWebSocket,
   fetch: async url => {
     if (url === "/api/v1/auth/me") return {ok: true, status: 200, json: async () => session};
@@ -65,6 +72,47 @@ const context = vm.createContext({
       return latestStatus === 200
         ? {ok: true, status: 200, json: async () => pointState}
         : {ok: false, status: latestStatus, json: async () => ({code: "POINT_ACCESS_DENIED"})};
+    }
+    if (url.startsWith("/api/v1/history/points?")) {
+      historyUrl = url;
+      historyFetchCount++;
+      const params = new URL(url, "http://127.0.0.1").searchParams;
+      const nextPage = params.has("afterSequence");
+      return historyStatus === 200
+        ? {ok: true, status: 200, json: async () => ({schemaVersion: 1,
+          projectId: "project-1", pointId: "point-1", truncated: !nextPage,
+          from: {seconds: params.get("fromSeconds"), nanos: 0},
+          through: {seconds: params.get("throughSeconds"), nanos: 0},
+          nextAfter: nextPage ? null : {seconds: String(Number(params.get("fromSeconds")) + 1), nanos: 123456789,
+            nodeId: "node-1", instanceId: "instance-1", streamId: "stream-1",
+            sessionEpoch: "1", sequence: "1"},
+          samples: [{nodeId: "node-1", streamId: "stream-1", sequence: nextPage ? "2" : "1",
+            point: nextPage ? {...pointState.point, value: {kind: "float64", value: 1.25}}
+              : pointState.point}]})}
+        : {ok: false, status: historyStatus,
+          json: async () => ({code: "HISTORY_ACCESS_DENIED"})};
+    }
+    if (url.startsWith("/api/v1/history/trends?")) {
+      trendUrl = url;
+      trendFetchCount++;
+      const params = new URL(url, "http://127.0.0.1").searchParams;
+      const pointIds = params.get("pointIds").split(",");
+      return trendStatus === 200
+        ? {ok: true, status: 200, json: async () => ({schemaVersion: 1,
+          projectId: "project-1", requestedMaxSamples: 100,
+          sampling: params.get("sampling") || "raw",
+          limitPerPoint: Math.floor(100 / pointIds.length),
+          from: {seconds: params.get("fromSeconds"), nanos: 0},
+          through: {seconds: params.get("throughSeconds"), nanos: 0},
+          series: pointIds.map((pointId, index) => ({pointId,
+            truncated: !params.has("sampling") && index === 1,
+            scannedCount: params.has("sampling") ? 20 : undefined,
+            samples: [{nodeId: "node-1", streamId: "stream-1",
+              sequence: "1", point: {...pointState.point, pointId,
+                receivedTime: {seconds: String(Number(params.get("fromSeconds")) + 1), nanos: 0},
+                value: index === 1 ? {kind: "float64", value: 1.25} : pointState.point.value}}]}))})}
+        : {ok: false, status: trendStatus,
+          json: async () => ({code: "HISTORY_ACCESS_DENIED"})};
     }
     throw Error(`unexpected fetch: ${url}`);
   }
@@ -89,6 +137,97 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(element("#ops-value").textContent, "18446744073709551615");
   assert.equal(element("#ops-source-time").textContent, "未提供");
   assert.equal(element("#ops-received-time").textContent, "1760000000.123456789 Unix 秒");
+  element("#ops-history-window").value = "1";
+  element("#ops-history-load").trigger("click");
+  await tick();
+  assert.equal(historyFetchCount, 1);
+  assert.match(historyUrl, /projectId=project-1&pointId=point-1/);
+  assert.match(element("#ops-history-message").textContent, /还有记录可继续读取/);
+  assert.equal(element("#ops-history-next").hidden, false);
+  assert.equal(element("#ops-history-chart").hidden, true);
+  element("#ops-history-next").trigger("click");
+  await tick();
+  assert.equal(historyFetchCount, 2);
+  assert.match(historyUrl, /afterSequence=1/);
+  assert.match(element("#ops-history-message").textContent, /已到时间窗末尾/);
+  assert.equal(element("#ops-history-next").hidden, true);
+  assert.equal(element("#ops-history-chart").hidden, false);
+  const plot = vm.runInContext("historyPlotModel", context)([
+    {point: {value: {kind: "float64", value: -1.7e308},
+      quality: {validity: "good", freshness: "fresh"},
+      receivedTime: {seconds: "9007199254740993", nanos: 0}}},
+    {point: {value: {kind: "float64", value: 1.7e308},
+      quality: {validity: "bad", freshness: "fresh"},
+      receivedTime: {seconds: "9007199254740994", nanos: 0}}},
+    {point: {value: {kind: "uint64", value: "18446744073709551615"},
+      receivedTime: {seconds: "9007199254740994", nanos: 0}}}
+  ]);
+  assert.equal(plot.points.length, 2);
+  assert.equal(plot.points[0].x, 42);
+  assert.equal(plot.points[1].x, 598);
+  assert.equal(plot.points[1].tone, "bad");
+  assert.ok(plot.points.every(item => Number.isFinite(item.y)));
+  historyStatus = 403;
+  element("#ops-history-load").trigger("click");
+  await tick();
+  assert.equal(historyFetchCount, 3);
+  assert.match(element("#ops-history-message").textContent, /没有此点的历史读取权限/);
+
+  element("#ops-trend-sampling").value = "raw";
+  element("#ops-trend-points").value = "point-1,point-2";
+  element("#ops-trend-form").trigger("submit");
+  await tick();
+  assert.equal(trendFetchCount, 1);
+  assert.match(trendUrl, /pointIds=point-1%2Cpoint-2/);
+  assert.match(element("#ops-trend-message").textContent, /point-2 尚有记录/);
+  assert.equal(element("#ops-trend-chart").hidden, false);
+  const trendPlot = vm.runInContext("trendPlotModel", context)([
+    {pointId: "point-1", samples: [{point: {value: {kind: "float64", value: -1.7e308},
+      quality: {validity: "good", freshness: "fresh"},
+      receivedTime: {seconds: "9007199254740993", nanos: 0}}},
+      {point: {value: {kind: "float64", value: 1.7e308},
+        quality: {validity: "bad", freshness: "fresh"},
+        receivedTime: {seconds: "9007199254740994", nanos: 0}}}]},
+    {pointId: "point-2", samples: [{point: {value: {kind: "float64", value: 0.5},
+      quality: {validity: "good", freshness: "fresh"},
+      receivedTime: {seconds: "9007199254740993", nanos: 0}}},
+      {point: {value: {kind: "uint64", value: "18446744073709551615"},
+        receivedTime: {seconds: "9007199254740994", nanos: 0}}}]}
+  ], {from: {seconds: "9007199254740993", nanos: 0},
+    through: {seconds: "9007199254740995", nanos: 0}});
+  assert.equal(trendPlot.plotted, 3);
+  assert.equal(trendPlot.lanes[0].points[0].x, trendPlot.lanes[1].points[0].x);
+  assert.ok(trendPlot.lanes[0].points[0].y < trendPlot.lanes[1].points[0].y);
+  assert.equal(trendPlot.lanes[0].points[1].tone, "bad");
+  assert.ok(trendPlot.lanes.flatMap(lane => lane.points).every(point =>
+    Number.isFinite(point.x) && Number.isFinite(point.y)));
+  element("#ops-trend-points").value = "point-1,point-1";
+  element("#ops-trend-form").trigger("submit");
+  await tick();
+  assert.equal(trendFetchCount, 1);
+  assert.match(element("#ops-trend-message").textContent, /不同的有效逻辑点/);
+  assert.equal(element("#ops-trend-chart").hidden, true);
+  trendStatus = 403;
+  element("#ops-trend-points").value = "point-1,point-2";
+  element("#ops-trend-form").trigger("submit");
+  await tick();
+  assert.equal(trendFetchCount, 2);
+  assert.match(element("#ops-trend-message").textContent, /所有逻辑点的历史读取权限/);
+  assert.equal(element("#ops-trend-chart").hidden, true);
+  trendStatus = 200;
+  element("#ops-trend-sampling").value = "preserveBreaks";
+  element("#ops-trend-form").trigger("submit");
+  await tick();
+  assert.equal(trendFetchCount, 3);
+  assert.match(trendUrl, /sampling=preserveBreaks/);
+  assert.match(element("#ops-trend-message").textContent, /从 40 条原始样本选取 2 条/);
+  assert.equal(element("#ops-trend-chart").hidden, false);
+  trendStatus = 409;
+  element("#ops-trend-form").trigger("submit");
+  await tick();
+  assert.equal(trendFetchCount, 4);
+  assert.match(element("#ops-trend-message").textContent, /缩小时间窗或点集/);
+  assert.equal(element("#ops-trend-chart").hidden, true);
 
   sockets[0].emit("message", JSON.stringify({schemaVersion: 1, messageType: "ResyncRequired", reason: "slowClient"}));
   assert.equal(element("#ops-availability").textContent, "待同步");
@@ -106,6 +245,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   vm.runInContext('navigate("/workspaces")', context);
   assert.equal(sockets[1].closed, true);
   assert.equal(element("#ops-reading").hidden, true);
+  assert.equal(element("#ops-history").hidden, true);
+  assert.equal(element("#ops-trend").hidden, true);
 
   vm.runInContext('navigate("/ops")', context);
   latestStatus = 403;

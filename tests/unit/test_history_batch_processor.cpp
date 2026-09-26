@@ -24,7 +24,8 @@ public:
     }
     persistence::DbResult<QVector<history::HistorySample>> query(
         QStringView, QStringView, realtime::UtcInstant,
-        realtime::UtcInstant, qsizetype) override
+        realtime::UtcInstant, qsizetype,
+        std::optional<history::HistorySampleCursor>) override
     { return persistence::DbResult<QVector<history::HistorySample>>::success(stored); }
 };
 

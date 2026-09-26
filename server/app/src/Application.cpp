@@ -10,6 +10,7 @@
 #include "powercommscada/app/PublicationComposition.h"
 #include "powercommscada/app/PublicationDispatchService.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
+#include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
 #include "powercommscada/app/WebShellHttpApi.h"
 
@@ -65,6 +66,8 @@ const QString kDraftPointPath = QStringLiteral("/api/v1/draft-points");
 const QString kDraftPointRevisionPath =
     QStringLiteral("/api/v1/draft-points/revision");
 const QString kRealtimePointPath = QStringLiteral("/api/v1/realtime/points/latest");
+const QString kHistoryPointPath = QStringLiteral("/api/v1/history/points");
+const QString kHistoryTrendsPath = QStringLiteral("/api/v1/history/trends");
 const QString kRealtimeSubscribePath =
     QStringLiteral("/api/v1/realtime/points/subscribe");
 const QString kPublicationDispatchPath =
@@ -427,6 +430,7 @@ bool Application::start(QString *error)
         registerRoutes();
         m_routesRegistered = true;
     }
+    if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
 
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
         if (m_publicationDispatch) {
@@ -434,6 +438,7 @@ bool Application::start(QString *error)
         }
         if (m_forwardIngress) m_forwardIngress->stop();
         stopHistoryBatches();
+        if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
         stopPointCheckpoints();
         if (m_publicationPreparation) m_publicationPreparation->stop();
         if (m_draftArtifacts) m_draftArtifacts->stop();
@@ -464,6 +469,7 @@ void Application::stop()
     }
     if (m_forwardIngress) m_forwardIngress->stop();
     stopHistoryBatches();
+    if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
     stopPointCheckpoints();
     if (m_publicationPreparation) {
         QString publicationError;
@@ -673,6 +679,36 @@ void Application::registerRoutes()
                 return m_publicationDispatch->start(
                     std::move(task), std::move(rawSessionToken));
             }, m_draftArtifacts.get());
+        m_historyQueryHttpApi = std::make_unique<HistoryQueryHttpApi>(
+            *m_authentication,
+            [settings = m_config.identity, secrets = m_secrets](
+                const HistoryQuery &query)
+                -> persistence::DbResult<QVector<history::HistorySample>> {
+                using Result = persistence::DbResult<QVector<history::HistorySample>>;
+                auto repository = connectHistoryRepository(settings, secrets);
+                if (!repository) return Result::failure(repository.error());
+                return repository.value()->query(query.projectId, query.pointId,
+                    query.from, query.through, query.limit, query.after);
+            });
+        m_health.addCheck(QStringLiteral("history-queries"), [this] {
+            if (!m_historyQueryHttpApi)
+                return HealthCheckResult{QStringLiteral("failed"),
+                    QStringLiteral("历史查询入口未装配")};
+            return HealthCheckResult{
+                m_historyQueryHttpApi->rejectedCount() > 0
+                    ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("inFlight=%1; rejected=%2")
+                    .arg(m_historyQueryHttpApi->inFlight())
+                    .arg(m_historyQueryHttpApi->rejectedCount())};
+        });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), kHistoryPointPath,
+            [this](const transport::HttpRequest &request) {
+                return m_historyQueryHttpApi->query(request);
+            });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), kHistoryTrendsPath,
+            [this](const transport::HttpRequest &request) {
+                return m_historyQueryHttpApi->trends(request);
+            });
         if (m_forwardIngress) {
             m_realtimePointHttpApi = std::make_unique<RealtimePointHttpApi>(
                 *m_authentication,

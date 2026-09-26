@@ -27,6 +27,7 @@ class ForwardIngress;
 class PointCheckpointService;
 class PublicationDispatchService;
 class RealtimePointHttpApi;
+class HistoryQueryHttpApi;
 class RealtimePointWebSocketApi;
 }
 namespace powercommscada::history { class HistoryBatchQueue; }
@@ -78,6 +79,7 @@ private:
     QMetaObject::Connection m_historyBatchConnection;
     std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
     std::unique_ptr<RealtimePointHttpApi> m_realtimePointHttpApi;
+    std::unique_ptr<HistoryQueryHttpApi> m_historyQueryHttpApi;
     std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
