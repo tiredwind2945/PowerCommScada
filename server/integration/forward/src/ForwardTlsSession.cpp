@@ -60,7 +60,7 @@ bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) con
 
 bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
-    if (m_stage != Stage::Ready || !matchingContext(request.context)
+    if (m_stateQuery || m_stage != Stage::Ready || !matchingContext(request.context)
         || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
                != request.expectedActualRevision
         || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
@@ -83,6 +83,21 @@ bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
     if (!ForwardConfigCodec::encodeActivate(context, &payload)
         || !m_connection->send(payload)) return false;
     m_stage = Stage::Activating;
+    return true;
+}
+
+bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
+{
+    const auto *active = welcome();
+    if (m_stage != Stage::Ready || m_stateQuery || !active
+        || !m_hello.capabilities.contains(QStringLiteral("configStateQuery"))
+        || query.nodeId != active->nodeId || query.instanceId != active->instanceId
+        || query.sessionEpoch != active->sessionEpoch
+        || !active->expectedConfigRevisions.contains(query.projectId)) return false;
+    QByteArray payload;
+    if (!ConfigStateCodec::encodeQuery(query, &payload) || !m_connection->send(payload)) return false;
+    // Hold the session read-only until reconciliation closes it.
+    m_stateQuery = query;
     return true;
 }
 
@@ -178,6 +193,15 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     const QJsonDocument document = QJsonDocument::fromJson(payload);
     const QJsonObject object = document.object();
     const QString type = object.value(QStringLiteral("messageType")).toString();
+    if (type == QStringLiteral("ConfigState")) {
+        ConfigState state;
+        if (m_stage != Stage::Ready || !m_stateQuery || m_stateReplyReceived
+            || !ConfigStateCodec::decodeState(payload, &state)
+            || !ConfigStateCodec::matches(state.query, *m_stateQuery)) { close(); return; }
+        m_stateReplyReceived = true;
+        emit configStateReceived(state);
+        return;
+    }
     if (type == QStringLiteral("EventBatch")) {
         EventBatch batch;
         if (m_eventPending || m_stage == Stage::Closed || m_stage == Stage::ActualUnknown

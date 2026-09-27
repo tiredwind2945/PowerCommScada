@@ -137,6 +137,8 @@ QByteArray encodeHistoryRecordPolicy(const history::HistoryRecordPolicy &policy)
         {QStringLiteral("periodicMillis"), interval(policy.periodicMillis)},
         {QStringLiteral("maximumGapMillis"), interval(policy.maximumGapMillis)},
         {QStringLiteral("floatDeadband"), policy.floatDeadband},
+        {QStringLiteral("inputSource"), policy.inputSource == history::HistoryInputSource::Events
+            ? QStringLiteral("events") : QStringLiteral("realtime")},
     }).toJson(QJsonDocument::Compact);
 }
 
@@ -154,9 +156,10 @@ bool decodeHistoryRecordPolicy(QByteArrayView payload,
     static const QSet<QString> keys{
         QStringLiteral("schemaVersion"), QStringLiteral("onValueChange"),
         QStringLiteral("onQualityChange"), QStringLiteral("periodicMillis"),
-        QStringLiteral("maximumGapMillis"), QStringLiteral("floatDeadband")};
+        QStringLiteral("maximumGapMillis"), QStringLiteral("floatDeadband"),
+        QStringLiteral("inputSource")};
     if (parseError.error != QJsonParseError::NoError || !document.isObject()
-        || object.size() != keys.size()
+        || (object.size() != keys.size() && object.size() != keys.size() - 1)
         || object.value(QStringLiteral("schemaVersion")).toInteger(-1) != 1
         || !object.value(QStringLiteral("onValueChange")).isBool()
         || !object.value(QStringLiteral("onQualityChange")).isBool()
@@ -170,6 +173,11 @@ bool decodeHistoryRecordPolicy(QByteArrayView payload,
             return false;
         }
     history::HistoryRecordPolicy result;
+    const auto source = object.value(QStringLiteral("inputSource"));
+    if (!source.isUndefined() && source != QStringLiteral("realtime")
+        && source != QStringLiteral("events")) return false;
+    result.inputSource = source == QStringLiteral("events")
+        ? history::HistoryInputSource::Events : history::HistoryInputSource::Realtime;
     result.onValueChange = object.value(QStringLiteral("onValueChange")).toBool();
     result.onQualityChange = object.value(QStringLiteral("onQualityChange")).toBool();
     result.floatDeadband = object.value(QStringLiteral("floatDeadband")).toDouble();

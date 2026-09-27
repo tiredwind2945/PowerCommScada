@@ -24,7 +24,7 @@ struct AppConfig
         /// 默认只监听回环地址。HTTP 入口未完成 TLS、请求限制与鉴权前不对外暴露
         /// （需求文档 §3.2、§17）。
         QString listenAddress = QStringLiteral("127.0.0.1");
-        quint16 port = 8080;
+        quint16 port = 8000;
     };
 
     struct IdentitySettings

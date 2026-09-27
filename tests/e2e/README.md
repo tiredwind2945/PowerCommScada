@@ -1,0 +1,71 @@
+# 单节点首次激活与二次发布验收
+
+此测试通过真实 Chromium 页面操作完成：登录 → 选择工程 → 草稿 → IEC104 通道与逻辑点 → 生成工件 → 首次激活任务 → 授权派发 → 运行监视与历史查询 → 克隆草稿新增点位 → 二次发布及失败恢复。
+
+SCADA 和 Forward 均使用独立服务进程，MySQL 使用真实的临时 MySQL 8 实例。IEC104 设备为 Framework 的回环模拟器；没有 HTTP mock、浏览器路由拦截、工件注入或预置已发布工程。模拟器控制端口只由测试脚本使用，绑定回环且校验临时令牌，不编入产品。
+
+## 前提
+
+- Linux、非 root 用户；本机有 MySQL 8 的 `mysqld` / `mysql`、OpenSSL、Python 3.10+、Node 20+。
+- Qt6 的 QMYSQL 插件及客户端运行库可用；需要额外插件目录时设置 `QT_PLUGIN_PATH`。
+- 独立构建的 Forward 可执行文件，以及已安装的 Framework/app CMake 包。Forward 须包含 `ManagedPointSource` 恢复修复，并协商 `configReplace`、实现运行子集替换和失败恢复（见验收记录）。
+- 安装浏览器测试依赖：`npm ci --prefix tests/e2e`。可用已安装的 Chrome，或在 `tests/e2e` 执行 `npx playwright install chromium`。
+
+## 构建与运行
+
+在仓库根目录执行，以下环境变量由本机依赖位置提供：
+
+```bash
+cmake -S . -B .build/minimal-loop -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_PREFIX_PATH="$QT_ROOT;$POWERCOMM_APP_PREFIX" \
+  -DPOWERCOMMSCADA_BUILD_TESTS=ON \
+  -DPOWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION=ON \
+  -DPOWERCOMMFORWARDER_TEST_EXECUTABLE="$POWERCOMMFORWARDER_TEST_EXECUTABLE"
+cmake --build .build/minimal-loop -j 2
+python3 tests/tools/run_minimal_loop.py --build-dir .build/minimal-loop \
+  --browser /usr/bin/google-chrome
+```
+
+若使用 Playwright 安装的 Chromium，省略 `--browser`。`--only-browser` 仅供调试时跳过已经执行的独立仓储回归。
+
+脚本创建相互独立的空数据库，分别验证 MySQL 仓储、事件交接和浏览器闭环；不会连接系统现有 MySQL，也不继承宿主测试口令。退出时先通过 `SHUTDOWN` 关闭临时数据库，确认进程结束后才删除临时目录；若系统阻止退出则保留目录并报告 PID，不删除运行中的数据库文件。测试用 HTTPS 入口和双向 TLS 证书也在临时目录中生成；跳过证书信任只限此隔离浏览器上下文。
+
+CTest 中的 `powercommscada_integration_minimal_loop` 为显式启用项：未指定测试库及迁移许可时返回 77。直接使用时沿用 `POWERCOMMSCADA_TEST_MYSQL_*`，库名必须以 `powercommscada_loop_` 开头且必须为空，并设置 `POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION=1`。设置 `POWERCOMMSCADA_REQUIRE_MINIMAL_LOOP=1` 后缺失环境会失败；上述隔离脚本自动设置此值，不会把跳过当通过。
+
+手动浏览器查看时，测试夹具可设置 `POWERCOMMSCADA_LOOP_LIFETIME_MS` 延长运行时间（默认 180000 毫秒，范围 3 分钟至 8 小时）；CTest 本身的超时不变。此选项仅适用于隔离模拟环境。
+
+## 验证边界
+
+- 草稿保存、工件生成和待授权任务都不会连接设备；缺少 CSRF 的派发被拒绝。
+- 首次激活持久完成后，只有一个 Forward 连接模拟设备；页面确认实时订阅并显示新值、质量及配置修订。
+- 增量按策略写入真实 MySQL 后可在页面查询历史。
+- 设备断开显示陈旧；设备恢复早于 TLS 重连时也能恢复新快照。
+- 停止 SCADA 进程不停止 Forward 采集；新 SCADA 进程读取持久修订并恢复当前值。
+- Forward 离线时重启 SCADA，只从数据库恢复陈旧值；重启 Forward 从已应用快照恢复采集。
+- 从生效版本克隆草稿并新增第二个点，保存草稿不改变旧值和唯一采集连接。
+- 通过测试夹具将已应用快照路径临时占为目录，制造原子保存失败；节点恢复旧配置，任务持久为 failed。恢复路径后重启 Forward 仍应用原快照。
+- 对相同候选另建任务，成功后新点进入实时视图，原订阅切换修订；SCADA/Forward 重启均恢复新版本和两点绑定。
+- 另一浏览器页退出同一会话，原订阅失效并返回登录页。
+
+此测试覆盖单节点、单通道、从一个单点遥信扩充为两个的配置发布闭环，以及快照保存失败时的自动恢复。不构成多节点补偿、人工选择历史版本回滚、事件续传、持久 DataAck、真实设备互操作、异常断电或长稳验收。
+
+增加 `--events --browser /usr/bin/google-chrome` 可同时执行 200 点 SOE/MySQL/TLS 故障验收，并使浏览器流程使用 TI=30/UTC 验证生产 Application 的原始输入持久确认、毫秒保留和 Forward 队列排空。MySQL 迁移和基础仓储探针仍先执行；测试不使用既有业务数据库。
+
+增加 `--reconcile` 会在独立测试库临时安装拒绝发布完成更新的触发器，生成真实 `actual_unknown`。
+撤销故障后重启两个服务，通过页面“核查节点实际配置”请求认证节点证明，验证原任务完成、
+新版本重新快照、缺少CSRF时拒绝。该路径不重新激活配置；节点须支持 `configStateQuery`。
+
+`--events` 同时将逐点历史策略设置为 `inputSource=events`，页面查询事件历史，验证重启后
+保留原修订/毫秒时标和稳定事件身份，且不再把同一输入写入实时历史。Forward 临时运行数据
+使用独立空目录，与证书、服务日志分开，遵循首次归属登记规则。
+
+完整复现本轮增量：
+
+```sh
+python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-framework-validation \
+  --browser /usr/bin/google-chrome --events --reconcile
+python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux-framework-validation
+```
+
+事件确认仍为 `locallyPersisted`；此处历史消费者恢复不代表告警/通知或 `targetCommitted` 已交付。

@@ -1,6 +1,8 @@
 powercommscada_add_module(powercommscada_integration_forward integration/forward)
 
 target_sources(powercommscada_integration_forward PRIVATE
+    src/ConfigState.cpp
+    include/powercommscada/integration/forward/ConfigState.h
     include/powercommscada/integration/forward/PointUpdateBatch.h
     include/powercommscada/integration/forward/PointBatchSequenceGate.h
     include/powercommscada/integration/forward/PointSnapshotTransfer.h
@@ -36,6 +38,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/RuntimeModelBuilder.cpp
     src/ForwardTlsSession.cpp
     src/PointResume.cpp
+    src/EventHistorySampleCodec.cpp
     src/EventBatch.cpp
     src/DataAck.cpp
     src/EventBatchSequenceGate.cpp

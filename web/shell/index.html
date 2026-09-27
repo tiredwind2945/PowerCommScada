@@ -118,6 +118,8 @@
           <section id="ops-history" class="ops-history" hidden aria-labelledby="ops-history-title">
             <h3 id="ops-history-title">单点历史</h3>
             <div class="directory-controls">
+              <label for="ops-history-source">记录来源</label>
+              <select id="ops-history-source"><option value="realtime">实时增量历史</option><option value="events">持久事件历史</option></select>
               <label for="ops-history-window">接收时间范围</label>
               <select id="ops-history-window"><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option></select>
               <button id="ops-history-load" class="secondary-button" type="button">查询历史</button>
@@ -136,7 +138,7 @@
           </section>
           <section id="ops-trend" class="ops-history" hidden aria-labelledby="ops-trend-title">
             <h3 id="ops-trend-title">多点历史对比</h3>
-            <p class="ops-history-note">输入同一工程的 1～4 个逻辑点 ID，以逗号分隔。按上方选择的接收时间范围读取，最多返回 100 条；原始方式读取前段，保断点缩减方式扫描每点最多 999 条并保留端点、极值及质量变化两侧。超出扫描范围或预算不足时请缩小时间窗。</p>
+            <p class="ops-history-note">仅对实时增量历史查询。输入同一工程的 1～4 个逻辑点 ID，以逗号分隔。按上方选择的接收时间范围读取，最多返回 100 条；原始方式读取前段，保断点缩减方式扫描每点最多 999 条并保留端点、极值及质量变化两侧。超出扫描范围或预算不足时请缩小时间窗。</p>
             <form id="ops-trend-form" class="directory-controls">
               <label for="ops-trend-points">逻辑点 ID</label>
               <input id="ops-trend-points" type="text" maxlength="259" autocomplete="off" required>
@@ -223,6 +225,7 @@
               <label for="draft-point-type-id">IEC 104 TypeId<input id="draft-point-type-id" type="number" min="1" max="255" value="1" required></label>
               <label for="draft-point-enabled">启用输入绑定<input id="draft-point-enabled" type="checkbox" checked></label>
               <label for="draft-point-history">按值或质量变化记录历史<input id="draft-point-history" type="checkbox"></label>
+              <label for="draft-point-history-source">历史来源<select id="draft-point-history-source"><option value="realtime">实时增量</option><option value="events">持久事件（可断线恢复）</option></select></label>
               <button id="draft-point-create" class="secondary-button" type="submit">创建逻辑点草稿</button>
               <button id="draft-point-find" class="secondary-button" type="button">按 ID 核验点位</button>
             </form>

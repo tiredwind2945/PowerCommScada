@@ -50,19 +50,23 @@ public:
 
     QFuture<PublicationDispatchStartResult> start(
         project::PublicationTask task, QString rawSessionToken);
+    QFuture<PublicationDispatchStartResult> reconcile(
+        project::PublicationTask task, QString rawSessionToken);
     void stop();
     void resume();
     PublicationDispatchMetrics metrics() const;
 
 private:
+    QFuture<PublicationDispatchStartResult> enqueue(
+        project::PublicationTask task, QString rawSessionToken, bool reconcile);
     PublicationDispatchStartResult startOnThread(
-        const project::PublicationTask &task, QString rawSessionToken);
+        const project::PublicationTask &task, QString rawSessionToken, bool reconcile);
 
     identity::BoundedAuthenticationWorker &m_identity;
     project::BoundedPublicationPreparationWorker &m_publications;
     ForwardIngress &m_ingress;
     integration::forward_::FrameworkAppRuntimeModelValidator m_validator;
-    QHash<QString, ForwardPublicationCoordinator *> m_activeNodes;
+    QHash<QString, QObject *> m_activeNodes;
     mutable QMutex m_pendingMutex;
     QHash<quint64, std::shared_ptr<QPromise<PublicationDispatchStartResult>>> m_pending;
     quint64 m_nextRequestId = 0;

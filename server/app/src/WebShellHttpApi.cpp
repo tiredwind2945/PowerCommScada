@@ -61,9 +61,17 @@ transport::HttpResponse WebShellHttpApi::stylesheet() const
 
 transport::HttpResponse WebShellHttpApi::script() const
 {
-    return resource(QStringLiteral(
+    auto shared = resource(QStringLiteral(
+                        ":/powercommscada/web/shell/communication-inputs-v1.js"),
+                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
+    if (shared.status != 200)
+        return shared;
+    auto response = resource(QStringLiteral(
                         ":/powercommscada/web/shell/login.js"),
                     QByteArrayLiteral("text/javascript; charset=utf-8"), false);
+    if (response.status == 200)
+        response.body.prepend(shared.body + '\n');
+    return response;
 }
 
 transport::HttpResponse WebShellHttpApi::resource(

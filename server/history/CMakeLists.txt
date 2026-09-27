@@ -13,4 +13,4 @@ target_sources(powercommscada_history PRIVATE
     src/HistoryBatchProcessor.cpp
     src/HistoryBatchQueue.cpp
 )
-target_link_libraries(powercommscada_history PUBLIC powercommscada_realtime)
+target_link_libraries(powercommscada_history PUBLIC powercommscada_realtime powercommscada_event)

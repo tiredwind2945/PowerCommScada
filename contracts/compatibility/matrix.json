@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "combinations": [
+    {
+      "id": "scada-0.1-forward-0.1-app-0.7-model6",
+      "scadaVersion": "0.1.0",
+      "forwarderVersion": "0.1.0",
+      "frameworkAppVersion": "0.7.0",
+      "protocolVersion": "1",
+      "messageSchemaVersion": 1,
+      "modelSchemaVersion": 6,
+      "sharedWebVersion": "1.0.0",
+      "upgradePolicy": "matched-release",
+      "requiresExplicitAuthorityMigration": true
+    }
+  ]
+}

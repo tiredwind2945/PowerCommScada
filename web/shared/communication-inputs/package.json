@@ -1,0 +1,15 @@
+{
+  "name": "@powercomm/communication-inputs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./v1": "./index.mjs"
+  },
+  "files": [
+    "browser.js",
+    "index.mjs",
+    "fields.schema.json",
+    "README.md"
+  ]
+}

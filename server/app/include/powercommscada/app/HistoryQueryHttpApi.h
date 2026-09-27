@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/history/IHistorySampleRepository.h"
+#include "powercommscada/history/EventHistorySample.h"
 #include "powercommscada/transport/HttpTypes.h"
 
 #include <QFuture>
@@ -22,6 +23,7 @@ struct HistoryQuery
     realtime::UtcInstant through;
     qsizetype limit = 100;
     std::optional<history::HistorySampleCursor> after;
+    std::optional<history::EventHistoryCursor> eventAfter;
 };
 
 /// 每次查询先复核当前会话及点范围授权，再在有界数据库线程中创建、使用和释放连接。
@@ -31,12 +33,16 @@ class HistoryQueryHttpApi final : public QObject
 public:
     using Reader = std::function<persistence::DbResult<QVector<history::HistorySample>>(
         const HistoryQuery &)>;
+    using EventReader = std::function<persistence::DbResult<QVector<history::EventHistorySample>>(
+        const HistoryQuery &)>;
+    void setEventReader(EventReader reader) { m_eventReader = std::move(reader); }
     static constexpr qsizetype MaximumInFlight = 16;
 
     HistoryQueryHttpApi(identity::BoundedAuthenticationWorker &auth,
                         Reader reader, QObject *parent = nullptr);
     ~HistoryQueryHttpApi() override;
     QFuture<transport::HttpResponse> query(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> queryEvents(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> trends(const transport::HttpRequest &request);
     void resume();
     void stop();
@@ -46,6 +52,8 @@ public:
 private:
     identity::BoundedAuthenticationWorker &m_auth;
     Reader m_reader;
+    EventReader m_eventReader;
+    QFuture<transport::HttpResponse> queryImpl(const transport::HttpRequest &, bool events);
     mutable QMutex m_mutex;
     QThreadPool m_pool;
     qsizetype m_inFlight = 0;

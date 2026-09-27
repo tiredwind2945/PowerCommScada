@@ -99,6 +99,19 @@ public:
     virtual persistence::DbResult<PublicationTask> transition(
         QStringView publicationId, PublicationTaskStatus expectedStatus,
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion) = 0;
+    // Only a fresh authenticated ConfigState observation can resolve Unknown.
+    // This separate entry point keeps generic state transitions unable to do so.
+    virtual persistence::DbResult<PublicationTask> reconcileObservedSingleNode(
+        QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
+        QStringView observedRevision, QStringView observedPublication,
+        QByteArrayView observedModelSha256)
+    {
+        Q_UNUSED(publicationId); Q_UNUSED(taskRowVersion); Q_UNUSED(projectRowVersion);
+        Q_UNUSED(observedRevision); Q_UNUSED(observedPublication); Q_UNUSED(observedModelSha256);
+        return persistence::DbResult<PublicationTask>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("发布核查不可用"),
+            QStringLiteral("PUBLICATION_RECONCILE_UNAVAILABLE"), false});
+    }
     // Only after a matching Applied receipt was verified by the workflow.
     // Atomically promotes a one-node draft and completes its task. Multi-node
     // revisions require a separate aggregate publication protocol.

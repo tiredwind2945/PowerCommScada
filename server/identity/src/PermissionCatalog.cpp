@@ -30,7 +30,7 @@ constexpr std::array kPermissionKeys = {
     "screen.edit",
     "rule.edit",
     "project.validate",
-    "project.publish",
+    "project.publish", // Includes authenticated actual_unknown reconciliation; no blind reactivation.
     "project.rollback",
     "project.export",
     "project.import",

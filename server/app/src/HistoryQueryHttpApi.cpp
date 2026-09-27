@@ -3,6 +3,7 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
 #include "powercommscada/history/HistoryTrendReducer.h"
+#include "powercommscada/integration/forward/EventHistorySampleCodec.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/identity/Session.h"
@@ -25,19 +26,21 @@
 namespace powercommscada::app {
 namespace {
 
-std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request)
+std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request, bool events)
 {
     if (!request.body.isEmpty() || request.query.size() > 900) return std::nullopt;
     const auto fields = request.query.split(u'&', Qt::KeepEmptyParts);
-    if (fields.size() != 7 && fields.size() != 14) return std::nullopt;
+    if (fields.size() != 7 && fields.size() != (events ? 12 : 14)) return std::nullopt;
     QHash<QString, QString> values;
-    const QSet<QString> keys{QStringLiteral("projectId"), QStringLiteral("pointId"),
+    QSet<QString> keys{QStringLiteral("projectId"), QStringLiteral("pointId"),
         QStringLiteral("fromSeconds"), QStringLiteral("fromNanos"),
         QStringLiteral("throughSeconds"), QStringLiteral("throughNanos"),
         QStringLiteral("limit"), QStringLiteral("afterSeconds"),
         QStringLiteral("afterNanos"), QStringLiteral("afterNodeId"),
         QStringLiteral("afterInstanceId"), QStringLiteral("afterStreamId"),
         QStringLiteral("afterSessionEpoch"), QStringLiteral("afterSequence")};
+    if (events) { keys.remove(QStringLiteral("afterInstanceId"));
+                  keys.remove(QStringLiteral("afterSessionEpoch")); }
     for (const auto &field : fields) {
         const qsizetype split = field.indexOf(u'=');
         if (split <= 0 || field.indexOf(u'=', split + 1) >= 0) return std::nullopt;
@@ -100,11 +103,11 @@ std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request)
             return ok;
         };
         if (!id.match(after.nodeId).hasMatch()
-            || !id.match(after.instanceId).hasMatch()
+            || (!events && !id.match(after.instanceId).hasMatch())
             || !id.match(after.streamId).hasMatch()
             || !parseSeconds(u"afterSeconds", &after.receivedTime.seconds)
             || !parseNanos(u"afterNanos", &after.receivedTime.nanos)
-            || !parseUnsigned64(u"afterSessionEpoch", &after.sessionEpoch)
+            || (!events && !parseUnsigned64(u"afterSessionEpoch", &after.sessionEpoch))
             || !parseUnsigned64(u"afterSequence", &after.sequence)
             || after.receivedTime.seconds < query.from.seconds
             || (after.receivedTime.seconds == query.from.seconds
@@ -112,7 +115,9 @@ std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request)
             || after.receivedTime.seconds > query.through.seconds
             || (after.receivedTime.seconds == query.through.seconds
                 && after.receivedTime.nanos >= query.through.nanos)) return std::nullopt;
-        query.after = std::move(after);
+        if (events) query.eventAfter = history::EventHistoryCursor{
+            after.receivedTime, after.nodeId, after.streamId, after.sequence};
+        else query.after = std::move(after);
     }
     return query;
 }
@@ -301,6 +306,63 @@ QJsonObject sampleJson(const history::HistorySample &sample)
 
 }  // namespace
 
+namespace {
+history::EventHistoryCursor eventCursor(const history::EventHistorySample &sample)
+{
+    const auto received = sample.event.value("receivedTime").toObject();
+    return {{received.value("seconds").toString().toLongLong(),
+        static_cast<quint32>(received.value("nanos").toInteger())},
+        sample.stream.nodeId, sample.stream.streamId,
+        sample.event.value("sequence").toString().toULongLong()};
+}
+bool eventBefore(const history::EventHistoryCursor &a, const history::EventHistoryCursor &b)
+{
+    return std::tie(a.receivedTime.seconds, a.receivedTime.nanos, a.nodeId, a.streamId, a.sequence)
+        < std::tie(b.receivedTime.seconds, b.receivedTime.nanos, b.nodeId, b.streamId, b.sequence);
+}
+QJsonObject eventCursorJson(const history::EventHistoryCursor &cursor)
+{
+    return {{"seconds", QString::number(cursor.receivedTime.seconds)},
+        {"nanos", static_cast<int>(cursor.receivedTime.nanos)}, {"nodeId", cursor.nodeId},
+        {"streamId", cursor.streamId}, {"sequence", QString::number(cursor.sequence)}};
+}
+transport::HttpResponse eventHistoryResponse(const transport::HttpRequest &context,
+    const HistoryQuery &query, const HistoryQuery &bounded,
+    const HistoryQueryHttpApi::EventReader &reader)
+{
+    const auto unavailable = [&] { return error(context, 503,
+        QStringLiteral("HISTORY_QUERY_UNAVAILABLE"), QStringLiteral("事件历史查询暂不可用")); };
+    if (!reader) return unavailable();
+    const auto rows = reader(bounded);
+    if (!rows || rows.value().size() > bounded.limit) return unavailable();
+    std::optional<history::EventHistoryCursor> previous = query.eventAfter;
+    QJsonArray samples;
+    const bool truncated = rows.value().size() > query.limit;
+    const qsizetype count = std::min(rows.value().size(), query.limit);
+    for (qsizetype i = 0; i < rows.value().size(); ++i) {
+        const auto &sample = rows.value().at(i);
+        QByteArray encoded;
+        if (!integration::forward_::EventHistorySampleCodec::encode(sample, &encoded)
+            || sample.stream.projectId != query.projectId
+            || sample.event.value("pointId") != query.pointId) return unavailable();
+        const auto cursor = eventCursor(sample);
+        const auto time = std::tie(cursor.receivedTime.seconds, cursor.receivedTime.nanos);
+        if (time < std::tie(query.from.seconds, query.from.nanos)
+            || time >= std::tie(query.through.seconds, query.through.nanos)
+            || (previous && !eventBefore(*previous, cursor))) return unavailable();
+        previous = cursor;
+        if (i < count) samples.append(QJsonObject{{"projectId", sample.stream.projectId},
+            {"nodeId", sample.stream.nodeId}, {"streamId", sample.stream.streamId},
+            {"event", sample.event}});
+    }
+    return response({{"schemaVersion", 1}, {"projectId", query.projectId},
+        {"pointId", query.pointId}, {"from", instant(query.from)},
+        {"through", instant(query.through)}, {"truncated", truncated},
+        {"nextAfter", truncated ? QJsonValue(eventCursorJson(eventCursor(rows.value().at(count - 1))))
+            : QJsonValue(QJsonValue::Null)}, {"samples", samples}});
+}
+} // namespace
+
 HistoryQueryHttpApi::HistoryQueryHttpApi(identity::BoundedAuthenticationWorker &auth,
                                          Reader reader, QObject *parent)
     : QObject(parent), m_auth(auth), m_reader(std::move(reader))
@@ -339,9 +401,15 @@ quint64 HistoryQueryHttpApi::rejectedCount() const
 }
 
 QFuture<transport::HttpResponse> HistoryQueryHttpApi::query(
-    const transport::HttpRequest &request)
+    const transport::HttpRequest &request) { return queryImpl(request, false); }
+
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryEvents(
+    const transport::HttpRequest &request) { return queryImpl(request, true); }
+
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryImpl(
+    const transport::HttpRequest &request, bool events)
 {
-    const auto parsed = parseQuery(request);
+    const auto parsed = parseQuery(request, events);
     if (!parsed) return QtFuture::makeReadyValueFuture(error(request, 400,
         QStringLiteral("HISTORY_QUERY_INVALID"), QStringLiteral("历史查询参数无效")));
     const QByteArray token = sessionCookie(request);
@@ -356,7 +424,7 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::query(
     auto promise = std::make_shared<QPromise<transport::HttpResponse>>();
     promise->start();
     auto future = promise->future();
-    current.result.then(this, [this, promise, context, query = *parsed]
+    current.result.then(this, [this, promise, context, query = *parsed, events]
                         (identity::CurrentSessionResult result) {
         auto fail = [&](int status, QString code, QString message) {
             promise->addResult(error(context, status, std::move(code), std::move(message)));
@@ -399,9 +467,16 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::query(
                  QStringLiteral("历史查询繁忙或正在停止"));
             return;
         }
-        m_pool.start([this, promise, context, query] {
+        m_pool.start([this, promise, context, query, events] {
             HistoryQuery bounded = query;
             bounded.limit += 1;
+            if (events) {
+                promise->addResult(eventHistoryResponse(context, query, bounded, m_eventReader));
+                promise->finish();
+                QMutexLocker lock(&m_mutex);
+                --m_inFlight;
+                return;
+            }
             const auto rows = m_reader(bounded);
             if (!rows || !validRows(rows.value(), bounded)) {
                 promise->addResult(error(context, 503,

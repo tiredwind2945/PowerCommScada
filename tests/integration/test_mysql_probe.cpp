@@ -243,9 +243,9 @@ int main(int argc, char *argv[])
         const auto repeat = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
-        if (migration.value().versionAfter != 17
-            || !repeat || repeat.value().versionAfter != 17) {
-            qCritical() << "MySQL schema 未到达事件输入版本 17";
+        if (migration.value().versionAfter != 18
+            || !repeat || repeat.value().versionAfter != 18) {
+            qCritical() << "MySQL schema 未到达事件消费者版本 18";
             return 1;
         }
 
@@ -1444,6 +1444,43 @@ int main(int argc, char *argv[])
                 != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 已启用工程普通发布任务或生效基线校验失败";
             return 1;
+        }
+        // Resolve unknown only from a matching durable node observation.
+        const auto toUnknown = [&](const QString &id) {
+            return tasks->transition(id, PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1)
+                && tasks->transition(id, PublicationStatus::Preparing, PublicationStatus::Prepared, 2)
+                && tasks->transition(id, PublicationStatus::Prepared, PublicationStatus::Activating, 3)
+                && tasks->transition(id, PublicationStatus::Activating, PublicationStatus::ActualUnknown, 4);
+        };
+        const auto beforeReconcile = repository->findById(soloProject.projectId);
+        if (!beforeReconcile || !beforeReconcile.value() || !toUnknown(nextSoloPending.value().publicationId)) return 1;
+        const auto currentProjectVersion = beforeReconcile.value()->rowVersion;
+        const QByteArray invalidHash(64, '0');
+        const auto wrongProof = tasks->reconcileObservedSingleNode(nextSoloPending.value().publicationId,
+            5, currentProjectVersion, soloDraft.revisionId, soloTaskId, invalidHash);
+        const auto staleProof = tasks->reconcileObservedSingleNode(nextSoloPending.value().publicationId,
+            4, currentProjectVersion, soloDraft.revisionId, soloTaskId, soloArtifact.value().modelSha256);
+        const auto restoredOld = tasks->reconcileObservedSingleNode(nextSoloPending.value().publicationId,
+            5, currentProjectVersion, soloDraft.revisionId, soloTaskId, soloArtifact.value().modelSha256);
+        if (wrongProof || staleProof || !restoredOld || restoredOld.value().status != PublicationStatus::Failed) {
+            qCritical() << "MySQL unknown baseline reconciliation rejected/accepted wrong proof"; return 1;
+        }
+        const QString recoveryTaskId = QStringLiteral("recovery-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto recoveryTask = tasks->createPending(recoveryTaskId, nextSoloArtifact.value(),
+            QStringLiteral("user-it"), soloDraft.revisionId, false);
+        if (!recoveryTask || !toUnknown(recoveryTaskId)) return 1;
+        const auto wrongPublication = tasks->reconcileObservedSingleNode(recoveryTaskId,
+            5, currentProjectVersion, nextSoloDraft.revisionId, soloTaskId, nextSoloArtifact.value().modelSha256);
+        const auto recovered = tasks->reconcileObservedSingleNode(recoveryTaskId,
+            5, currentProjectVersion, nextSoloDraft.revisionId, recoveryTaskId, nextSoloArtifact.value().modelSha256);
+        const auto repeated = tasks->reconcileObservedSingleNode(recoveryTaskId,
+            5, currentProjectVersion, nextSoloDraft.revisionId, recoveryTaskId, nextSoloArtifact.value().modelSha256);
+        const auto activeAfterRecovery = repository->findById(soloProject.projectId);
+        if (wrongPublication || !recovered || recovered.value().status != PublicationStatus::Completed || repeated
+            || !activeAfterRecovery || !activeAfterRecovery.value()
+            || activeAfterRecovery.value()->activeRevisionId != nextSoloDraft.revisionId) {
+            qCritical() << "MySQL unknown target reconciliation did not commit exactly once"
+                << (recovered ? QStringLiteral("ok") : recovered.error().diagnosticCode); return 1;
         }
         Project corruptProject;
         corruptProject.projectId = QStringLiteral("corrupt-it-%1")

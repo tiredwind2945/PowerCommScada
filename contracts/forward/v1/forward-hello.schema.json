@@ -15,7 +15,7 @@
     "machineIdentityId": {"$ref": "#/$defs/id"},
     "mode": {"enum": ["independent", "managed"]},
     "appliedConfigRevision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
-    "capabilities": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "capabilities": {"description": "configFirstApply 表示首次应用；configReplace 表示同一工程按基线替换运行子集，准备不改运行，激活全工程停启，失败恢复旧已提交版本；二者分别协商。", "type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
     "maxBatchBytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
     "supportedValueKinds": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
     "sourceProtocols": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}

@@ -1,0 +1,7 @@
+# Persisted event history query v1
+
+`GET /api/v1/history/events` uses the same current-session `history.read` point-scoped authorization as point history. Required query fields are `projectId`, `pointId`, `fromSeconds`, `fromNanos`, `throughSeconds`, `throughNanos`, `limit` (1..500). Time range is received-time `[from, through)`. The optional cursor is the complete set `afterSeconds`, `afterNanos`, `afterNodeId`, `afterStreamId`, `afterSequence`.
+
+Response follows [`history-event-response.schema.json`](history-event-response.schema.json). `schemaVersion: 1` contains projectId, pointId, from, through, truncated, nextAfter and samples. Each sample is `{projectId,nodeId,streamId,event}`; event is the original pointTransition object from Forward v1 EventBatch, including eventId, stable sequence, effectiveConfigRevision, sourceGeneration, original typed value/quality/sourceTime/receivedTime and origin. No Forward instance/session or point-stream sequence is fabricated. No cursor may bypass per-request authorization.
+
+Published history policies have optional `inputSource` with `realtime` default. Only `events` policies select event history. Realtime history skips these points. Event recovery loads the policy from each event's original published revision. Original source times are never replaced by receive times. Event history does not run control, alarm or notification actions, and does not send targetCommitted.

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/web/communication-inputs/v1",
+  "title": "Shared communication field constraints v1",
+  "$defs": {
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "scadaCommonAddress": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "forwardCommonAddress": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65534
+    },
+    "informationObjectAddress": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16777215
+    }
+  }
+}

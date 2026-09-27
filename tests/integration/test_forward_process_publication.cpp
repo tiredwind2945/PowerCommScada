@@ -85,6 +85,7 @@ void TestForwardProcessPublication::firstApplyAndReconnectThroughScadaIngress()
     process.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE), {
         QStringLiteral("--managed-snapshot"), snapshotPath,
         QStringLiteral("--managed-node-id"), QStringLiteral("node-1"),
+        QStringLiteral("--managed-authority-id"), QStringLiteral("scada-test"),
         QStringLiteral("--managed-machine-id"), QStringLiteral("machine-1"),
         QStringLiteral("--scada-host"), QStringLiteral("127.0.0.1"),
         QStringLiteral("--scada-port"), QString::number(ingress.listeningPort()),
@@ -124,6 +125,29 @@ void TestForwardProcessPublication::firstApplyAndReconnectThroughScadaIngress()
     QCOMPARE(results.last().actualRevision, QStringLiteral("revision-4"));
     QVERIFY(QFile::exists(snapshotPath));
 
+    // Simulate losing the final commit: the node applied revision-4 but SCADA
+    // still advertises an empty baseline. The reconnected session is read-only.
+    session->revoke();
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1")
+        && ingress.activeSession(u"node-1")->welcome()->sessionEpoch != firstEpoch, 5000);
+    auto recovery = ingress.activeSession(u"node-1");
+    QVERIFY(recovery->capabilities().contains(QStringLiteral("configStateQuery")));
+    const auto recoveryEpoch = recovery->welcome()->sessionEpoch;
+    QVector<ConfigState> observed;
+    QObject::connect(recovery, &ForwardTlsSession::configStateReceived, &ingress,
+        [&](const ConfigState &state) { observed.append(state); });
+    ConfigStateQuery query{QStringLiteral("recovery-query"), QStringLiteral("project-a"),
+        QStringLiteral("node-1"), recovery->welcome()->instanceId, recoveryEpoch};
+    QVERIFY(recovery->queryConfigState(query));
+    QTRY_COMPARE_WITH_TIMEOUT(observed.size(), 1, 5000);
+    QVERIFY(observed.front().committed);
+    QCOMPARE(observed.front().publicationId, prepare.context.publicationId);
+    QCOMPARE(observed.front().actualRevision, prepare.context.configRevision);
+    QCOMPARE(observed.front().modelSha256, prepare.context.modelSha256);
+    QVERIFY(!recovery->queryConfigState(query));
+    QVERIFY(!recovery->sendPrepare(prepare));
+    QVERIFY(!ingress.pointSnapshot(u"node-1", u"project-a"));
+
     project::PublicationTask committed;
     committed.publicationId = prepare.context.publicationId;
     committed.projectId = prepare.context.projectId;
@@ -139,7 +163,7 @@ void TestForwardProcessPublication::firstApplyAndReconnectThroughScadaIngress()
     committed.updatedAtUtc = QDateTime::currentDateTimeUtc();
     QVERIFY(ingress.adoptCommittedSingleNode(committed));
     QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1")
-        && ingress.activeSession(u"node-1")->welcome()->sessionEpoch != firstEpoch,
+        && ingress.activeSession(u"node-1")->welcome()->sessionEpoch != recoveryEpoch,
         5000);
     const auto reconnected = ingress.activeSession(u"node-1");
     QVERIFY(reconnected && reconnected->welcome());

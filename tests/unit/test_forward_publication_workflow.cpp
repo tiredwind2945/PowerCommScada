@@ -76,6 +76,8 @@ private slots:
     void treatsDisconnectAfterActivationAsUnknown();
     void rechecksSameBindingAuthorization();
     void rejectsUnvalidatedModel();
+    void recognizesOnlyProvenRollback_data();
+    void recognizesOnlyProvenRollback();
 };
 
 void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
@@ -192,6 +194,56 @@ void TestForwardPublicationWorkflow::treatsDisconnectAfterActivationAsUnknown()
     QVERIFY(activationFailed.reauthorizeAndActivate(source(), session(), authorization(), &activate));
     QVERIFY(activationFailed.receive(result(activate, ForwardConfigPhase::Failed)));
     QCOMPARE(activationFailed.state(), ForwardPublicationState::ActualUnknown);
+}
+
+void TestForwardPublicationWorkflow::recognizesOnlyProvenRollback_data()
+{
+    QTest::addColumn<ForwardConfigPhase>("phase");
+    QTest::addColumn<QString>("actual");
+    QTest::addColumn<QString>("code");
+    QTest::addColumn<bool>("proven");
+    QTest::newRow("restored") << ForwardConfigPhase::Failed << QString("revision-old")
+        << QString("ACTIVATION_FAILED") << true;
+    QTest::newRow("no-version") << ForwardConfigPhase::Failed << QString()
+        << QString("ACTIVATION_FAILED") << false;
+    QTest::newRow("wrong-version") << ForwardConfigPhase::Failed << QString("revision-other")
+        << QString("ACTIVATION_FAILED") << false;
+    QTest::newRow("wrong-error") << ForwardConfigPhase::Failed << QString("revision-old")
+        << QString("ACTUAL_UNKNOWN") << false;
+    QTest::newRow("explicitly-unknown") << ForwardConfigPhase::ActualUnknown
+        << QString("revision-old") << QString("ACTUAL_UNKNOWN") << false;
+    QTest::newRow("rejected-activation") << ForwardConfigPhase::Rejected
+        << QString("revision-old") << QString("NOT_PREPARED") << false;
+}
+
+void TestForwardPublicationWorkflow::recognizesOnlyProvenRollback()
+{
+    QFETCH(ForwardConfigPhase, phase);
+    QFETCH(QString, actual);
+    QFETCH(QString, code);
+    QFETCH(bool, proven);
+    StubModelValidator validator;
+    ForwardPublicationWorkflow workflow(validator);
+    auto publication = source();
+    publication.expectedActualRevision = QStringLiteral("revision-old");
+    auto welcome = session();
+    welcome.expectedConfigRevisions[publication.projectId] = publication.expectedActualRevision;
+    PrepareForwardConfig prepare;
+    QVERIFY(workflow.begin(publication, welcome, authorization(), &prepare));
+    QVERIFY(workflow.receive(result(prepare.context, ForwardConfigPhase::Prepared,
+                                    publication.expectedActualRevision)));
+    ForwardConfigContext activate;
+    QVERIFY(workflow.reauthorizeAndActivate(publication, welcome, authorization(), &activate));
+    auto receipt = result(activate, phase, actual);
+    receipt.errorCode = code;
+    QVERIFY(workflow.receive(receipt));
+    QCOMPARE(workflow.state(), proven ? ForwardPublicationState::Failed
+                                     : ForwardPublicationState::ActualUnknown);
+    QVERIFY(workflow.actualRevision().isEmpty()); // No candidate may be committed.
+    QVERIFY(!workflow.recordCommitOutcome(true));
+    workflow.sessionClosed();
+    QCOMPARE(workflow.state(), proven ? ForwardPublicationState::Failed
+                                     : ForwardPublicationState::ActualUnknown);
 }
 
 void TestForwardPublicationWorkflow::rechecksSameBindingAuthorization()

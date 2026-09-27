@@ -82,7 +82,7 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     });
     QString error;QVERIFY2(ingress.start(settings,{},&error,loader),qPrintable(error));
     QProcess forward;
-    const QStringList arguments{"--managed-snapshot",files.filePath("applied.json"),"--managed-node-id","node-1",
+    const QStringList arguments{"--managed-snapshot",files.filePath("applied.json"),"--managed-node-id","node-1","--managed-authority-id","scada-test",
         "--managed-machine-id","machine-1","--scada-host","127.0.0.1","--scada-port",QString::number(ingressPort),
         "--scada-peer-name","localhost","--scada-client-cert",files.filePath("client.crt"),
         "--scada-client-key",files.filePath("client.key"),"--scada-ca",files.filePath("localhost.crt"),"--allow-first-activation"};

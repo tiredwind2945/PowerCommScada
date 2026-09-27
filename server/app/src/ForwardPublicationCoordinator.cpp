@@ -292,6 +292,10 @@ void ForwardPublicationCoordinator::finish(const PublicationTask &task)
         emit blocked(QStringLiteral("PUBLICATION_TRUSTED_REVISION_REFRESH_FAILED"));
         return;
     }
+    // End the publication session after a terminal failure as well: discard
+    // staged state on the node and require a fresh snapshot of the old revision.
+    if (task.status != PublicationTaskStatus::Completed && m_session)
+        m_session->revoke();
     emit terminal(task);
 }
 

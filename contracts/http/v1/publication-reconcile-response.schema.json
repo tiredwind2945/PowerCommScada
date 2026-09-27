@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/publication-reconcile-response.schema.json",
+  "title": "POST /api/v1/publication-tasks/reconcile 受理响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "publicationId",
+    "accepted"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "publicationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "accepted": {
+      "const": true
+    }
+  },
+  "description": "仅接受 actual_unknown 的本人任务，当前 project.publish 及必要的 project.activate 权限逐次复核；客户端不提供实际修订或成功证明。202 仅代表核查受理，结果查询原发布任务。"
+}

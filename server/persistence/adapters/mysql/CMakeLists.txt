@@ -31,6 +31,8 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlSessionRepository.cpp
     src/MySqlPointCheckpointRepository.cpp
     src/MySqlEventInboxRepository.cpp
+    src/MySqlEventConsumerRepository.cpp
+    src/MySqlEventHistorySampleRepository.cpp
     src/MySqlHistorySampleRepository.cpp
 )
 
@@ -152,3 +154,8 @@ set_source_files_properties("${_event_migrations}/0017_event_streams.sql" PROPER
 set_source_files_properties("${_event_migrations}/0017_event_records.sql" PROPERTIES QT_RESOURCE_ALIAS "0017_event_records.sql")
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_event_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0017_event_streams.sql" "${_event_migrations}/0017_event_records.sql")
+
+set_source_files_properties("${_event_migrations}/0018_event_consumer_checkpoints.sql" PROPERTIES QT_RESOURCE_ALIAS "0018_event_consumer_checkpoints.sql")
+set_source_files_properties("${_event_migrations}/0018_history_event_samples.sql" PROPERTIES QT_RESOURCE_ALIAS "0018_history_event_samples.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_event_consumer_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0018_event_consumer_checkpoints.sql" "${_event_migrations}/0018_history_event_samples.sql")

@@ -22,7 +22,9 @@ bool validPolicy(const HistoryRecordPolicy &policy)
         return !interval || (*interval > 0
             && *interval <= HistoryRecordSelector::MaximumIntervalMillis);
     };
-    return (policy.onValueChange || policy.onQualityChange
+    return (policy.inputSource == HistoryInputSource::Realtime
+            || policy.inputSource == HistoryInputSource::Events)
+        && (policy.onValueChange || policy.onQualityChange
             || policy.periodicMillis || policy.maximumGapMillis)
         && intervalValid(policy.periodicMillis)
         && intervalValid(policy.maximumGapMillis)
@@ -128,6 +130,22 @@ bool validateHistoryRecordPolicy(const HistoryRecordPolicy &policy)
     return validPolicy(policy);
 }
 
+bool historyRecordRequired(const realtime::PointState &previous,
+                           const realtime::PointState &point,
+                           const HistoryRecordPolicy &policy)
+{
+    return point.sourceGeneration != previous.sourceGeneration
+        || (policy.onQualityChange && !sameQuality(point.quality,
+                                                   previous.quality))
+        || (policy.onValueChange && !sameValue(point.value,
+                                               previous.value,
+                                               policy.floatDeadband))
+        || (policy.periodicMillis && elapsed(previous.receivedTime,
+            point.receivedTime, *policy.periodicMillis))
+        || (policy.maximumGapMillis && elapsed(previous.receivedTime,
+            point.receivedTime, *policy.maximumGapMillis));
+}
+
 HistoryRecordDecision HistoryRecordSelector::observe(
     const realtime::PointPartitionIdentity &identity, quint64 sequence,
     const realtime::PointState &point, const HistoryRecordPolicy &policy)
@@ -152,16 +170,7 @@ HistoryRecordDecision HistoryRecordSelector::observe(
     if (sequence <= state.observedSequence)
         return HistoryRecordDecision::DuplicateOrOld;
     state.observedSequence = sequence;
-    const bool record = point.sourceGeneration != state.recordedPoint.sourceGeneration
-        || (policy.onQualityChange && !sameQuality(point.quality,
-                                                   state.recordedPoint.quality))
-        || (policy.onValueChange && !sameValue(point.value,
-                                               state.recordedPoint.value,
-                                               policy.floatDeadband))
-        || (policy.periodicMillis && elapsed(state.recordedPoint.receivedTime,
-            point.receivedTime, *policy.periodicMillis))
-        || (policy.maximumGapMillis && elapsed(state.recordedPoint.receivedTime,
-            point.receivedTime, *policy.maximumGapMillis));
+    const bool record = historyRecordRequired(state.recordedPoint, point, policy);
     if (!record) return HistoryRecordDecision::Skip;
     state.recordedPoint = point;
     return HistoryRecordDecision::Record;
@@ -196,7 +205,8 @@ HistoryRecordBatchSelection HistoryRecordSelector::prepareBatch(
         first = false;
         previous = update.sequence;
         const auto policy = policies.constFind(update.point.pointId);
-        if (policy == policies.cend()) continue;
+        if (policy == policies.cend()
+            || policy->inputSource != HistoryInputSource::Realtime) continue;
         const auto decision = candidate.observe(batch.identity, update.sequence,
                                                 update.point, policy.value());
         if (decision == HistoryRecordDecision::Record)

@@ -2,6 +2,7 @@
 
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/ForwardPublicationCoordinator.h"
+#include "powercommscada/app/PublicationReconciliation.h"
 
 #include <QMetaObject>
 #include <QMutexLocker>
@@ -31,6 +32,16 @@ PublicationDispatchService::~PublicationDispatchService()
 QFuture<PublicationDispatchStartResult> PublicationDispatchService::start(
     project::PublicationTask task, QString rawSessionToken)
 {
+    return enqueue(std::move(task), std::move(rawSessionToken), false);
+}
+QFuture<PublicationDispatchStartResult> PublicationDispatchService::reconcile(
+    project::PublicationTask task, QString rawSessionToken)
+{
+    return enqueue(std::move(task), std::move(rawSessionToken), true);
+}
+QFuture<PublicationDispatchStartResult> PublicationDispatchService::enqueue(
+    project::PublicationTask task, QString rawSessionToken, bool reconcile)
+{
     auto promise = std::make_shared<QPromise<PublicationDispatchStartResult>>();
     promise->start();
     auto future = promise->future();
@@ -55,12 +66,12 @@ QFuture<PublicationDispatchStartResult> PublicationDispatchService::start(
     }
     const bool queued = QMetaObject::invokeMethod(this,
         [this, task = std::move(task), token = std::move(rawSessionToken),
-         promise, requestId]() mutable {
+         promise, requestId, reconcile]() mutable {
             {
                 QMutexLocker lock(&m_pendingMutex);
                 if (!m_pending.remove(requestId)) return;
             }
-            promise->addResult(startOnThread(task, std::move(token)));
+            promise->addResult(startOnThread(task, std::move(token), reconcile));
             promise->finish();
         }, Qt::QueuedConnection);
     if (!queued) {
@@ -78,14 +89,15 @@ QFuture<PublicationDispatchStartResult> PublicationDispatchService::start(
 }
 
 PublicationDispatchStartResult PublicationDispatchService::startOnThread(
-    const project::PublicationTask &task, QString rawSessionToken)
+    const project::PublicationTask &task, QString rawSessionToken, bool reconcile)
 {
     if (QThread::currentThread() != thread() || m_stopped
         || !project::validatePublicationTask(task) || rawSessionToken.isEmpty())
         return PublicationDispatchStartResult::Unavailable;
-    if (task.status != project::PublicationTaskStatus::PendingAuthorization)
+    if (task.status != (reconcile ? project::PublicationTaskStatus::ActualUnknown
+                                 : project::PublicationTaskStatus::PendingAuthorization))
         return PublicationDispatchStartResult::Conflict;
-    if (!m_validator.available())
+    if (!reconcile && !m_validator.available())
         return PublicationDispatchStartResult::Unavailable;
     if (m_activeNodes.contains(task.nodeId)) {
         ++m_rejectedNodeBusy;
@@ -100,13 +112,39 @@ PublicationDispatchStartResult PublicationDispatchService::startOnThread(
         ++m_rejectedOffline;
         return PublicationDispatchStartResult::NodeOffline;
     }
+    const QString capability = reconcile ? QStringLiteral("configStateQuery") : task.expectedActualRevision.isEmpty()
+        ? QStringLiteral("configFirstApply") : QStringLiteral("configReplace");
     const auto *welcome = session->welcome();
     if (!welcome || !welcome->expectedConfigRevisions.contains(task.projectId)
         || welcome->expectedConfigRevisions.value(task.projectId)
             != task.expectedActualRevision
-        || session->reportedActualRevision() != task.expectedActualRevision
-        || !session->capabilities().contains(QStringLiteral("configFirstApply")))
+        || (!reconcile && session->reportedActualRevision() != task.expectedActualRevision)
+        || !session->capabilities().contains(capability))
         return PublicationDispatchStartResult::Conflict;
+    if (reconcile) {
+        auto *recovery = new PublicationReconciliation(m_identity, m_publications, m_ingress, this);
+        const QString node = task.nodeId;
+        connect(recovery, &PublicationReconciliation::terminal, this,
+            [this, recovery, node](const project::PublicationTask &resolved) {
+                if (m_activeNodes.value(node) == recovery) m_activeNodes.remove(node);
+                ++m_terminal;
+                qCInfo(lcPublicationDispatch) << "Publication reconciled" << resolved.publicationId
+                    << project::publicationTaskStatusName(resolved.status);
+                recovery->deleteLater();
+            });
+        connect(recovery, &PublicationReconciliation::blocked, this,
+            [this, recovery, node](const QString &code) {
+                if (m_activeNodes.value(node) == recovery) m_activeNodes.remove(node);
+                ++m_blocked;
+                qCWarning(lcPublicationDispatch) << "Publication reconciliation blocked" << node << code;
+                recovery->deleteLater();
+            });
+        m_activeNodes.insert(node, recovery);
+        if (!recovery->begin(task, std::move(rawSessionToken), session)) {
+            m_activeNodes.remove(node); delete recovery; return PublicationDispatchStartResult::Unavailable;
+        }
+        ++m_accepted; return PublicationDispatchStartResult::Accepted;
+    }
     auto *coordinator = new ForwardPublicationCoordinator(
         m_identity, m_publications, m_validator, &m_ingress, this);
     const QString nodeId = task.nodeId;

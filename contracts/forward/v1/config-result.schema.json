@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/forward/v1/config-result.schema.json",
   "title": "Forward → SCADA ConfigResult v1 (draft)",
-  "description": "节点本地准备或激活结果；actualRevision 是节点确认的实际运行版本，准备成功也不改变它。",
+  "description": "节点本地准备或激活结果；actualRevision 是节点确认的实际运行版本，准备成功也不改变它。替换激活失败仅在已恢复原已提交运行版本后，返回 failed / ACTIVATION_FAILED 且 actualRevision 等于非空 expectedActualRevision；无法证明恢复、丢失回执或版本矛盾仍为 actualUnknown。",
   "type": "object",
   "additionalProperties": false,
   "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "sessionEpoch", "publicationId", "targetRevision", "phase", "actualRevision", "errorCode"],

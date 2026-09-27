@@ -1,0 +1,330 @@
+// Test-only stack: real SCADA composition/MySQL, an independent Forward process,
+// and one loopback IEC104 simulator. No business records are seeded by this fixture.
+#include "powercommscada/app/AppConfig.h"
+#include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+
+#include <powercomm/iec104/iec104server.h>
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QDir>
+#include <QHttpServer>
+#include <QHttpServerRequest>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QProcess>
+#include <QRandomGenerator>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QSslCertificate>
+#include <QTcpServer>
+#include <QTemporaryDir>
+#include <QTextStream>
+#include <QTimer>
+
+using namespace powercommscada;
+
+namespace {
+quint16 unusedPort()
+{
+    QTcpServer probe;
+    return probe.listen(QHostAddress::LocalHost, 0) ? probe.serverPort() : 0;
+}
+
+bool certificate(const QString &directory, const QString &name)
+{
+    QProcess process;
+    process.setWorkingDirectory(directory);
+    process.start(QStringLiteral("openssl"), {
+        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-keyout", name + ".key", "-out", name + ".crt", "-subj", "/CN=" + name,
+        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"});
+    return process.waitForFinished(10000) && process.exitCode() == 0;
+}
+
+bool emptyDatabase(const persistence::mysql::MySqlProbeConfig &config,
+                   const QString &password)
+{
+    // Harness guard, not an application repository: never migrate an existing DB.
+    bool empty = false;
+    {
+        auto db = QSqlDatabase::addDatabase("QMYSQL", "minimal-loop-empty-check");
+        db.setHostName(config.host);
+        db.setPort(config.port);
+        db.setDatabaseName(config.databaseName);
+        db.setUserName(config.username);
+        db.setPassword(password);
+        db.setConnectOptions(config.connectOptions);
+        if (db.open()) {
+            QSqlQuery query(db);
+            empty = query.exec("SELECT COUNT(*) FROM information_schema.tables "
+                               "WHERE table_schema=DATABASE()")
+                && query.next() && query.value(0).toLongLong() == 0;
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("minimal-loop-empty-check");
+    return empty;
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication eventLoop(argc, argv);
+    const QString database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_loop_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1) {
+        qCritical("Minimal-loop fixture requires an explicitly enabled, empty powercommscada_loop_* test database");
+        return 77;
+    }
+    persistence::mysql::MySqlProbeConfig connection;
+    connection.host = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_HOST", "127.0.0.1");
+    connection.port = qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT");
+    if (!connection.port) connection.port = 3306;
+    connection.databaseName = database;
+    connection.username = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_USERNAME");
+    const QString password = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
+    if (!emptyDatabase(connection, password)) {
+        qCritical("Minimal-loop database must be accessible and empty");
+        return 1;
+    }
+    const auto migrations = persistence::mysql::loadMySqlMigrations();
+    if (!migrations) return 1;
+    persistence::mysql::MySqlMigrationOptions options;
+    options.connection = connection;
+    options.actor = "isolated-minimal-loop-test";
+    options.backupConfirmed = true; // Verified empty, disposable test database.
+    const auto migrated = persistence::mysql::MySqlMigrationRunner::apply(
+        options, password, migrations.value());
+    if (!migrated) {
+        qCritical().noquote() << migrated.error().diagnosticCode;
+        return 1;
+    }
+
+    QTemporaryDir files;
+    if (!files.isValid() || !certificate(files.path(), "localhost")
+        || !certificate(files.path(), "client")) return 1;
+    const auto certificates = QSslCertificate::fromPath(files.filePath("client.crt"));
+    if (certificates.isEmpty()) return 1;
+    app::AppConfig config;
+    config.http.port = unusedPort();
+    config.identity.enabled = true;
+    config.identity.allowedOrigins = {qEnvironmentVariable("POWERCOMMSCADA_LOOP_ORIGIN")};
+    config.identity.mysql.host = connection.host;
+    config.identity.mysql.port = connection.port;
+    config.identity.mysql.databaseName = database;
+    config.identity.mysql.username = connection.username;
+    if (password.isEmpty()) config.identity.mysql.allowEmptyPassword = true;
+    else config.identity.mysql.passwordSecretRef = "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD";
+    QByteArray pepper(32, Qt::Uninitialized);
+    for (auto &byte : pepper) byte = char(QRandomGenerator::system()->generate());
+    qputenv("POWERCOMMSCADA_LOOP_PEPPER", pepper.toHex());
+    config.identity.passwordPepperSecretRefs.insert(
+        "identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER");
+    config.forwardIngress.enabled = true;
+    config.forwardIngress.port = unusedPort();
+    config.forwardIngress.serverCertificatePath = files.filePath("localhost.crt");
+    config.forwardIngress.serverPrivateKeyPath = files.filePath("localhost.key");
+    config.forwardIngress.caCertificatePath = files.filePath("client.crt");
+    app::AppConfig::ForwardIngressSettings::Registration registration;
+    registration.nodeId = "loop-node";
+    registration.machineIdentityId = "loop-machine";
+    registration.projectIds = {"default-project"};
+    registration.certificateSha256 = QCryptographicHash::hash(
+        certificates.first().toDer(), QCryptographicHash::Sha256).toHex();
+    config.forwardIngress.registrations = {registration};
+    if (!config.http.port || !config.forwardIngress.port) return 1;
+
+    QJsonObject mysql{{"host", connection.host}, {"port", connection.port},
+        {"databaseName", database}, {"username", connection.username}};
+    if (password.isEmpty()) mysql.insert("allowEmptyPassword", true);
+    else mysql.insert("passwordSecretRef", "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
+    const QJsonObject startup{
+        {"schemaVersion", 1},
+        {"http", QJsonObject{{"listenAddress", "127.0.0.1"}, {"port", config.http.port}}},
+        {"identity", QJsonObject{{"enabled", true}, {"bootstrapDefaultAdministrator", true},
+            {"allowedOrigins", QJsonArray::fromStringList(config.identity.allowedOrigins)},
+            {"mysql", mysql}, {"passwordPepperSecretRefs", QJsonObject{
+                {"identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER"}}}}},
+        {"forwardIngress", QJsonObject{{"enabled", true}, {"listenAddress", "127.0.0.1"},
+            {"port", config.forwardIngress.port},
+            {"serverCertificatePath", config.forwardIngress.serverCertificatePath},
+            {"serverPrivateKeyPath", config.forwardIngress.serverPrivateKeyPath},
+            {"caCertificatePath", config.forwardIngress.caCertificatePath},
+            {"registrations", QJsonArray{QJsonObject{
+                {"nodeId", registration.nodeId}, {"machineIdentityId", registration.machineIdentityId},
+                {"certificateSha256", QString::fromLatin1(registration.certificateSha256)},
+                {"projectIds", QJsonArray::fromStringList(registration.projectIds)}}}}}}};
+    QFile configuration(files.filePath("server.json"));
+    if (!configuration.open(QIODevice::WriteOnly)
+        || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
+    configuration.close();
+    QProcess scada;
+    scada.setStandardOutputFile(files.filePath("scada.log"), QIODevice::Append);
+    scada.setStandardErrorFile(files.filePath("scada.log"), QIODevice::Append);
+    auto startScada = [&] {
+        scada.start(QStringLiteral(SCADA_SERVER_EXECUTABLE), {"-c", configuration.fileName()});
+        return scada.waitForStarted(5000);
+    };
+    auto stopScada = [&] {
+        if (scada.state() == QProcess::NotRunning) return false;
+        scada.terminate();
+        if (!scada.waitForFinished(15000)) {
+            scada.kill();
+            scada.waitForFinished(3000);
+            return false;
+        }
+        return scada.exitStatus() == QProcess::NormalExit && scada.exitCode() == 0;
+    };
+    if (!startScada()) return 1;
+    PowerComm::Iec104::Iec104Server device;
+    const quint16 devicePort = unusedPort();
+    if (!devicePort) return 1;
+    device.start("127.0.0.1", devicePort, 1);
+    QProcess forward;
+    // Forward output stays out of the JSON control channel.
+    forward.setStandardOutputFile(files.filePath("forward.log"));
+    forward.setStandardErrorFile(files.filePath("forward.log"), QIODevice::Append);
+    const QString forwardData = files.filePath("forward-data");
+    if (!QDir().mkdir(forwardData)) return 1;
+    const QStringList forwardArguments{
+        "--data-dir", forwardData,
+        "--managed-snapshot", files.filePath("forward-data/applied.json"),
+        "--managed-node-id", "loop-node", "--managed-authority-id", "scada-loop", "--managed-machine-id", "loop-machine",
+        "--scada-host", "127.0.0.1", "--scada-port", QString::number(config.forwardIngress.port),
+        "--scada-peer-name", "localhost", "--scada-client-cert", files.filePath("client.crt"),
+        "--scada-client-key", files.filePath("client.key"),
+        "--scada-ca", files.filePath("localhost.crt"), "--allow-first-activation"};
+    auto stopForward = [&] {
+        if (forward.state() == QProcess::NotRunning) return;
+        forward.terminate();
+        if (!forward.waitForFinished(5000)) {
+            forward.kill();
+            forward.waitForFinished(3000);
+        }
+    };
+
+    // Simulator controls are test-only, loopback-bound and keyed. The product UI
+    // never connects here; the Node harness controls the simulated environment.
+    QHttpServer controls;
+    QTcpServer controlListener;
+    const QByteArray controlToken = pepper.toHex();
+    controls.route("/control", QHttpServerRequest::Method::Post,
+        [&](const QHttpServerRequest &request) -> QHttpServerResponse {
+        if (request.value("X-Test-Token") != controlToken)
+            return QHttpServerResponse(QHttpServerResponder::StatusCode::Forbidden);
+        const auto input = QJsonDocument::fromJson(request.body()).object();
+        const QString action = input.value("action").toString();
+        if (action != "status") qInfo().noquote() << "fixture:" << action;
+        if (action == "update") {
+            PowerComm::Iec104::DataUpdate update;
+            update.ioa = input.value("ioa").toInt(1001);
+            if (update.ioa != 1001 && update.ioa != 1002)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            update.typeId = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_EVENTS") == 1 ? 30 : 1;
+            if (update.typeId == 30) {
+                update.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
+                update.timestamp.date=QDate(2026,9,26);update.timestamp.time=QTime(12,0,0,345);
+            }
+            update.value = input.value("value").toBool();
+            if (!device.requestPointUpdate(update))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "event-status") {
+            const QString observerName=QStringLiteral("event-test-observer");
+            QJsonObject result;
+            {
+                auto observer=QSqlDatabase::addDatabase("QMYSQL",observerName);
+                observer.setHostName(connection.host);observer.setPort(connection.port);
+                observer.setDatabaseName(connection.databaseName);
+                if (!observer.open(connection.username,password)) return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+                QSqlQuery query(observer);
+                if (!query.exec("SELECT COUNT(*),COUNT(DISTINCT event_id) FROM event_inputs WHERE project_id='default-project' AND node_id='loop-node'") || !query.next())
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+                result.insert("persisted",query.value(0).toInt());result.insert("unique",query.value(1).toInt());
+                if (query.exec("SELECT event_bytes FROM event_inputs WHERE project_id='default-project' ORDER BY sequence LIMIT 1") && query.next())
+                    result.insert("first",QJsonDocument::fromJson(query.value(0).toByteArray()).object());
+            }
+            QSqlDatabase::removeDatabase(observerName);
+            {
+                auto local=QSqlDatabase::addDatabase("QSQLITE",observerName);
+                local.setDatabaseName(files.filePath("forward-data/events.db"));local.setConnectOptions("QSQLITE_OPEN_READONLY");
+                if (local.open()) {QSqlQuery q(local);if(q.exec("SELECT COUNT(*) FROM events") && q.next())result.insert("queued",q.value(0).toInt());}
+            }
+            QSqlDatabase::removeDatabase(observerName);
+            return result;
+        } else if (action == "publication-commit-block" || action == "publication-commit-unblock") {
+            // Fault injection is confined to the empty disposable loop database.
+            const QString name = QStringLiteral("publication-fault-injector");
+            bool ok = false;
+            {
+                auto db = QSqlDatabase::addDatabase("QMYSQL", name);
+                db.setHostName(connection.host); db.setPort(connection.port);
+                db.setDatabaseName(connection.databaseName);
+                if (db.open(connection.username, password)) {
+                    QSqlQuery q(db);
+                    ok = q.exec("DROP TRIGGER IF EXISTS reject_publication_commit");
+                    if (ok && action == "publication-commit-block")
+                        ok = q.exec("CREATE TRIGGER reject_publication_commit BEFORE UPDATE ON project_publication_tasks "
+                            "FOR EACH ROW BEGIN IF NEW.task_status='completed' AND OLD.task_status='node_applied_pending_commit' "
+                            "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated commit fault'; END IF; END");
+                }
+            }
+            QSqlDatabase::removeDatabase(name);
+            if (!ok) return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "snapshot-block") {
+            // Fail QSaveFile replacement without changing the saved bytes.
+            if (!QFile::rename(files.filePath("forward-data/applied.json"), files.filePath("forward-data/applied.saved"))
+                || !QDir().mkdir(files.filePath("forward-data/applied.json")))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+        } else if (action == "snapshot-unblock") {
+            if (!QDir().rmdir(files.filePath("forward-data/applied.json"))
+                || !QFile::rename(files.filePath("forward-data/applied.saved"), files.filePath("forward-data/applied.json")))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+        } else if (action == "device-stop") device.stop();
+        else if (action == "device-start") device.start("127.0.0.1", devicePort, 1);
+        else if (action == "scada-stop") {
+            if (!stopScada())
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "scada-start") {
+            if (scada.state() != QProcess::NotRunning || !startScada())
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "forward-stop") stopForward();
+        else if (action == "forward-start") {
+            if (forward.state() != QProcess::NotRunning)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE), forwardArguments);
+            if (!forward.waitForStarted(5000))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "quit") QTimer::singleShot(0, &eventLoop, &QCoreApplication::quit);
+        else if (action != "status")
+            return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+        return QJsonObject{{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
+                           {"forwardRunning", forward.state() == QProcess::Running}};
+    });
+    if (!controlListener.listen(QHostAddress::LocalHost, 0) || !controls.bind(&controlListener)) {
+        stopForward();
+        return 1;
+    }
+    QTextStream(stdout) << QJsonDocument(QJsonObject{
+        {"httpPort", config.http.port}, {"controlPort", controlListener.serverPort()},
+        {"devicePort", devicePort}, {"controlToken", QString::fromLatin1(controlToken)},
+        {"certificate", config.forwardIngress.serverCertificatePath},
+        {"key", config.forwardIngress.serverPrivateKeyPath},
+        {"forwardLog", files.filePath("forward.log")},
+        {"scadaLog", files.filePath("scada.log")}}).toJson(QJsonDocument::Compact) << Qt::endl;
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    QObject::connect(&watchdog, &QTimer::timeout, &eventLoop, [&] { eventLoop.exit(1); });
+    // Manual browser review may keep this isolated stack alive longer than CTest.
+    bool lifetimeValid = false;
+    const int lifetime = qEnvironmentVariableIntValue(
+        "POWERCOMMSCADA_LOOP_LIFETIME_MS", &lifetimeValid);
+    watchdog.start(lifetimeValid ? qBound(180000, lifetime, 28800000) : 180000);
+    const int result = eventLoop.exec();
+    stopForward();
+    stopScada();
+    device.stop();
+    return result;
+}

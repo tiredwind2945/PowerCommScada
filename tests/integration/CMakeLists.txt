@@ -57,7 +57,26 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
     target_compile_definitions(powercommscada_integration_forward_event_delivery PRIVATE
         FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
     add_test(NAME powercommscada_integration_forward_event_delivery COMMAND powercommscada_integration_forward_event_delivery)
-    set_tests_properties(powercommscada_integration_forward_event_delivery PROPERTIES TIMEOUT 120 LABELS "integration;mysql;forward;events")
+    set_tests_properties(powercommscada_integration_forward_event_delivery PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;forward;events")
+
+    add_executable(powercommscada_minimal_loop_fixture minimal_loop_fixture.cpp)
+    target_link_libraries(powercommscada_minimal_loop_fixture PRIVATE
+        powercommscada_app powercommscada_persistence_mysql
+        PowerComm::App Qt6::HttpServer Qt6::Network Qt6::Sql)
+    target_compile_definitions(powercommscada_minimal_loop_fixture PRIVATE
+        FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}"
+        SCADA_SERVER_EXECUTABLE="$<TARGET_FILE:powercommscada-server>")
+    add_dependencies(powercommscada_minimal_loop_fixture powercommscada-server)
+    find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
+    if(POWERCOMMSCADA_NODE_EXECUTABLE)
+        add_test(NAME powercommscada_integration_minimal_loop
+            COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/e2e/minimal_loop.cjs"
+                "$<TARGET_FILE:powercommscada_minimal_loop_fixture>")
+        set_tests_properties(powercommscada_integration_minimal_loop PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 180
+            LABELS "integration;mysql;database;forward;browser;minimal-loop")
+    endif()
 endif()
 
 add_executable(powercommscada_integration_mysql_probe
@@ -95,3 +114,9 @@ set_tests_properties(powercommscada_integration_mysql_probe PROPERTIES
     TIMEOUT 60
     LABELS "integration;mysql;database"
 )
+
+add_executable(powercommscada_integration_mysql_event_history test_mysql_event_history.cpp)
+target_link_libraries(powercommscada_integration_mysql_event_history PRIVATE
+    powercommscada_persistence_mysql powercommscada_project powercommscada_integration_forward Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_event_history COMMAND powercommscada_integration_mysql_event_history)
+set_tests_properties(powercommscada_integration_mysql_event_history PROPERTIES TIMEOUT 60 LABELS "integration;mysql;database;event-history")

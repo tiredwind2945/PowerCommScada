@@ -5,7 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../../web/shared/communication-inputs/browser.js"), "utf8")
+  + "\n" + fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
 const elements = new Map();
 function element(selector) {
   if (!elements.has(selector)) {
@@ -92,6 +93,20 @@ const context = vm.createContext({
         : {ok: false, status: historyStatus,
           json: async () => ({code: "HISTORY_ACCESS_DENIED"})};
     }
+    if (url.startsWith("/api/v1/history/events?")) {
+      historyUrl = url; historyFetchCount++;
+      const params = new URL(url, "http://127.0.0.1").searchParams;
+      const second = params.has("afterSequence");
+      return {ok: true, status: 200, json: async () => ({schemaVersion: 1,
+        projectId: "project-1", pointId: "point-1", truncated: !second,
+        from: {seconds: params.get("fromSeconds"), nanos: 0},
+        through: {seconds: params.get("throughSeconds"), nanos: 0},
+        nextAfter: second ? null : {seconds: params.get("fromSeconds"), nanos: 0,
+          nodeId: "node-1", streamId: "events-1", sequence: "1"},
+        samples: [{projectId: "project-1", nodeId: "node-1", streamId: "events-1",
+          event: {...pointState.point, eventKind: "pointTransition", eventId: "event-1",
+            sequence: second ? "2" : "1", origin: "replay", effectiveConfigRevision: "old-revision"}}]})};
+    }
     if (url.startsWith("/api/v1/history/trends?")) {
       trendUrl = url;
       trendFetchCount++;
@@ -172,6 +187,23 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await tick();
   assert.equal(historyFetchCount, 3);
   assert.match(element("#ops-history-message").textContent, /没有此点的历史读取权限/);
+
+  element("#ops-history-source").value = "events";
+  element("#ops-history-source").trigger("change");
+  assert.equal(element("#ops-history-next").hidden, true);
+  element("#ops-history-load").trigger("click"); await tick();
+  assert.match(historyUrl, /^\/api\/v1\/history\/events\?/);
+  assert.match(element("#ops-history-message").textContent, /还有记录可继续读取/);
+  element("#ops-history-next").trigger("click"); await tick();
+  assert.match(historyUrl, /afterSequence=1/);
+  assert.ok(!historyUrl.includes("afterInstanceId"));
+  assert.ok(!historyUrl.includes("afterSessionEpoch"));
+  assert.match(element("#ops-history-message").textContent, /已到时间窗末尾/);
+  const eventView = vm.runInContext("state.ops.historySamples[0]", context);
+  assert.equal(eventView.event.effectiveConfigRevision, "old-revision");
+  assert.equal(eventView.event.origin, "replay");
+  element("#ops-history-source").value = "realtime";
+  element("#ops-history-source").trigger("change");
 
   element("#ops-trend-sampling").value = "raw";
   element("#ops-trend-points").value = "point-1,point-2";

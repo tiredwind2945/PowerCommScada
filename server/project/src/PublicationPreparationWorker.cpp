@@ -67,13 +67,15 @@ public:
     struct Pending
     {
         enum class Kind { Authorize, Create, Transition, CommitAppliedSingleNode,
-                          Find, PublicationSource }
+                          Find, PublicationSource, Reconcile }
             kind = Kind::Authorize;
         QString publicationId;
         QString projectId;
         QString revisionId;
         QString nodeId;
         PublicationTaskCreationRequest creation;
+        integration::forward_::ConfigState observation;
+        QDateTime observedAtUtc;
         identity::CurrentSessionResult session;
         integration::forward_::ForwardWelcome admittedSession;
         QSet<QString> admittedCapabilities;
@@ -221,6 +223,31 @@ public:
                     item.transitionCompletion->addResult(repository->transition(
                         item.publicationId, item.expectedStatus, item.nextStatus,
                         item.expectedTaskRowVersion));
+                else if (item.kind == Pending::Kind::Reconcile) {
+                    auto authorized = gate.authorize(item.publicationId, item.session,
+                        item.admittedSession, item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
+                        PublicationTaskStatus::ActualUnknown);
+                    // Source loading may block on SQL; freshness is checked at the commit boundary.
+                    const auto now = QDateTime::currentDateTimeUtc();
+                    const auto &observation = item.observation;
+                    if (!authorized) item.transitionCompletion->addResult(TaskResult::failure(authorized.error()));
+                    else if (item.session.evaluatedAtUtc > now
+                        || item.session.evaluatedAtUtc.msecsTo(now) > 2000
+                        || !observation.committed || !item.observedAtUtc.isValid()
+                        || item.observedAtUtc.timeSpec() != Qt::UTC || item.observedAtUtc > now
+                        || item.observedAtUtc.msecsTo(now) > 2000
+                        || observation.query.nodeId != item.admittedSession.nodeId
+                        || observation.query.instanceId != item.admittedSession.instanceId
+                        || observation.query.sessionEpoch != item.admittedSession.sessionEpoch
+                        || observation.query.projectId != authorized.value().publication.projectId)
+                        item.transitionCompletion->addResult(TaskResult::failure({
+                            persistence::DbErrorCode::Conflict, QStringLiteral("发布核查证据失效"),
+                            QStringLiteral("PUBLICATION_OBSERVATION_STALE"), false}));
+                    else item.transitionCompletion->addResult(repository->reconcileObservedSingleNode(
+                        item.publicationId, authorized.value().taskRowVersion,
+                        authorized.value().publication.projectRowVersion, observation.actualRevision,
+                        observation.publicationId, observation.modelSha256));
+                }
                 else if (item.kind == Pending::Kind::Find)
                     item.lookupCompletion->addResult(repository->find(
                         item.publicationId));
@@ -433,6 +460,45 @@ BoundedPublicationPreparationWorker::submitCreatePending(
     Impl::Pending item;
     item.kind = Impl::Pending::Kind::Create;
     item.creation = std::move(request);
+    item.session = std::move(session);
+    item.transitionCompletion = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    m_impl->workAvailable.wakeOne();
+    return {PublicationPreparationSubmitStatus::Accepted, std::move(future)};
+}
+
+PublicationTaskTransitionSubmission
+BoundedPublicationPreparationWorker::submitReconcile(
+    QString publicationId, identity::CurrentSessionResult session,
+    integration::forward_::ForwardWelcome admittedSession,
+    QSet<QString> capabilities, integration::forward_::ConfigState observation,
+    QDateTime observedAtUtc)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        if (m_impl->state == Impl::State::Running)
+            ++m_impl->rejectedCapacity;
+        else if (m_impl->state == Impl::State::Stopping)
+            ++m_impl->rejectedShutdown;
+        return {m_impl->state == Impl::State::Stopping
+                    ? PublicationPreparationSubmitStatus::ShuttingDown
+                    : m_impl->state != Impl::State::Running
+                        ? PublicationPreparationSubmitStatus::NotRunning
+                        : PublicationPreparationSubmitStatus::CapacityExceeded,
+                {}};
+    }
+    auto completion = std::make_shared<QPromise<TaskResult>>();
+    completion->start();
+    auto future = completion->future();
+    ++m_impl->inFlight;
+    Impl::Pending item;
+    item.kind = Impl::Pending::Kind::Reconcile;
+    item.publicationId = std::move(publicationId);
+    item.admittedSession = std::move(admittedSession);
+    item.admittedCapabilities = std::move(capabilities);
+    item.observation = std::move(observation);
+    item.observedAtUtc = std::move(observedAtUtc);
     item.session = std::move(session);
     item.transitionCompletion = std::move(completion);
     m_impl->pending.push_back(std::move(item));

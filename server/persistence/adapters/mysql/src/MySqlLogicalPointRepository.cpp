@@ -154,10 +154,10 @@ MySqlLogicalPointRepository::publishedInputBindings(
 
 DbResult<QHash<QString, history::HistoryRecordPolicy>>
 MySqlLogicalPointRepository::publishedHistoryPolicies(
-    QStringView projectId, QStringView revisionId, QStringView nodeId)
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
 {
     using Result = DbResult<QHash<QString, history::HistoryRecordPolicy>>;
-    const auto bindings = publishedInputBindings(projectId, revisionId, nodeId);
+    const auto bindings = publishedInputBindings(projectId, revisionId, nodeId, allowHistorical);
     if (!bindings) return Result::failure(bindings.error());
     QSqlQuery query(m_impl->database);
     if (!query.prepare(QStringLiteral(

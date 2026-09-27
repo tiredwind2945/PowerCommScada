@@ -168,6 +168,12 @@ target_link_libraries(powercommscada_unit_forward_tls_session PRIVATE
 target_compile_definitions(powercommscada_unit_forward_tls_session PRIVATE
     FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 
+powercommscada_add_unit_test(powercommscada_unit_publication_reconciliation
+    test_publication_reconciliation.cpp)
+target_link_libraries(powercommscada_unit_publication_reconciliation PRIVATE
+    powercommscada_integration_forward powercommscada_transport_qttlsframe
+    powercommscada_project powercommscada_identity)
+
 powercommscada_add_unit_test(powercommscada_unit_forward_resume
     test_forward_resume.cpp)
 target_link_libraries(powercommscada_unit_forward_resume PRIVATE
@@ -207,3 +213,14 @@ powercommscada_add_unit_test(powercommscada_unit_forward_point_apply
     test_forward_point_apply.cpp)
 target_link_libraries(powercommscada_unit_forward_point_apply PRIVATE
     powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_forward_event_input_service
+    test_forward_event_input_service.cpp)
+target_link_libraries(powercommscada_unit_forward_event_input_service PRIVATE
+    powercommscada_app powercommscada_project)
+
+powercommscada_add_unit_test(powercommscada_unit_config_state test_config_state.cpp)
+target_link_libraries(powercommscada_unit_config_state PRIVATE powercommscada_integration_forward)
+
+powercommscada_add_unit_test(powercommscada_unit_event_history_consumer test_event_history_consumer.cpp)
+target_link_libraries(powercommscada_unit_event_history_consumer PRIVATE powercommscada_project)

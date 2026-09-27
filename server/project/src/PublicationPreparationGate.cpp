@@ -45,7 +45,8 @@ PublicationPreparationGate::authorize(
     if (expectedStatus != PublicationTaskStatus::PendingAuthorization
         && expectedStatus != PublicationTaskStatus::Preparing
         && expectedStatus != PublicationTaskStatus::Prepared
-        && expectedStatus != PublicationTaskStatus::Activating)
+        && expectedStatus != PublicationTaskStatus::Activating
+        && expectedStatus != PublicationTaskStatus::ActualUnknown)
         return Result::failure(conflict(QStringLiteral("PUBLICATION_STATE_INVALID")));
     const auto loaded = m_tasks.loadCurrentSource(publicationId, expectedStatus);
     if (!loaded) return Result::failure(loaded.error());
@@ -74,13 +75,16 @@ PublicationPreparationGate::authorize(
             && !evaluator.allows(task.initiatedBy, current.authorization.bindings,
                                  QStringLiteral("project.activate"), resource, nowUtc)))
         return Result::failure(denied(QStringLiteral("PUBLICATION_PERMISSION_DENIED")));
+    const QString capability = expectedStatus == PublicationTaskStatus::ActualUnknown
+        ? QStringLiteral("configStateQuery") : task.expectedActualRevision.isEmpty()
+        ? QStringLiteral("configFirstApply") : QStringLiteral("configReplace");
     if (admittedSession.nodeId != task.nodeId
         || admittedSession.instanceId.isEmpty()
         || admittedSession.sessionEpoch == 0
         || !admittedSession.expectedConfigRevisions.contains(task.projectId)
         || admittedSession.expectedConfigRevisions.value(task.projectId)
                != task.expectedActualRevision
-        || !admittedCapabilities.contains(QStringLiteral("configFirstApply")))
+        || !admittedCapabilities.contains(capability))
         return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_SESSION_MISMATCH")));
     TrustedForwardPublication publication;
     publication.publicationId = task.publicationId;
@@ -90,7 +94,7 @@ PublicationPreparationGate::authorize(
     publication.initiatedBy = task.initiatedBy;
     publication.expectedActualRevision = task.expectedActualRevision;
     publication.projectModelJson = source.artifact.modelJson;
-    publication.requiredCapabilities.insert(QStringLiteral("configFirstApply"));
+    publication.requiredCapabilities.insert(capability);
     publication.activationRequired = task.activationRequired;
     publication.projectRowVersion = source.projectRowVersion;
     publication.revisionRowVersion = source.revisionRowVersion;

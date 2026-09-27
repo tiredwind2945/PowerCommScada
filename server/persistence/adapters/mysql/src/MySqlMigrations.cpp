@@ -7,6 +7,7 @@ void initializePowerCommScadaMySqlMigrationResources()
 {
     Q_INIT_RESOURCE(powercommscada_mysql_migrations);
     Q_INIT_RESOURCE(powercommscada_event_migrations);
+    Q_INIT_RESOURCE(powercommscada_event_consumer_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -259,6 +260,12 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         return DbResult<QVector<MigrationDefinition>>::failure(!eventStreams ? eventStreams.error() : eventRecords.error());
     migrations.push_back(MigrationDefinition{17, QStringLiteral("0017-event-inputs"), MigrationPhase::Expand,
         {eventStreams.value(), eventRecords.value()}, QStringLiteral("保留事件输入及去重水位，核对迁移后重试"), true});
+    const auto consumers = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0018_event_consumer_checkpoints.sql"));
+    const auto eventHistory = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0018_history_event_samples.sql"));
+    if (!consumers || !eventHistory)
+        return DbResult<QVector<MigrationDefinition>>::failure(!consumers ? consumers.error() : eventHistory.error());
+    migrations.push_back(MigrationDefinition{18, QStringLiteral("0018-event-consumer-history"), MigrationPhase::Expand,
+        {consumers.value(), eventHistory.value()}, QStringLiteral("保留事件输入、历史样本与消费者状态；恢复时从原始输入重建检查点，不信任领先水位"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

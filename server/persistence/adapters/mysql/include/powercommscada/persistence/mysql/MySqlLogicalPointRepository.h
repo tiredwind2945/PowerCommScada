@@ -34,7 +34,8 @@ public:
         QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical = false);
     /// 只返回当前已发布、该节点可信输入点的历史策略；缺省点不记录。
     DbResult<QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies(
-        QStringView projectId, QStringView revisionId, QStringView nodeId);
+        QStringView projectId, QStringView revisionId, QStringView nodeId,
+        bool allowHistorical = false);
 
 private:
     class Impl;

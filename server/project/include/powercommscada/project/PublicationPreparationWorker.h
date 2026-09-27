@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/project/PublicationPreparationGate.h"
+#include "powercommscada/integration/forward/ConfigState.h"
 
 #include <QFuture>
 
@@ -117,6 +118,11 @@ public:
     PublicationTaskTransitionSubmission submitCommitAppliedSingleNode(
         QString publicationId, quint64 expectedTaskRowVersion,
         quint64 expectedProjectRowVersion, QString actualRevisionId);
+    PublicationTaskTransitionSubmission submitReconcile(
+        QString publicationId, identity::CurrentSessionResult session,
+        integration::forward_::ForwardWelcome admittedSession,
+        QSet<QString> capabilities, integration::forward_::ConfigState observation,
+        QDateTime observedAtUtc);
     PublicationTaskLookupSubmission submitFind(QString publicationId);
     PublicationSourceSubmission submitPublicationSource(
         QString projectId, QString revisionId, QString nodeId);

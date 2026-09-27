@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/forward/v1/prepare-config.schema.json",
   "title": "SCADA → Forward PrepareConfig v1 (draft)",
-  "description": "单个无外部资源运行子集的有界准备请求。configRevision 是目标版本，可与 Welcome 的 expectedConfigRevision 不同；expectedActualRevision 必须等于 Welcome 中该工程的当前认可版本及节点实际版本。只预检和暂存，不改变当前运行；机器认证与授权来自传输会话，不来自消息字段。",
+  "description": "单个无外部资源运行子集的有界准备请求。configRevision 是目标版本，可与 Welcome 的 expectedConfigRevision 不同；expectedActualRevision 必须等于 Welcome 中该工程的当前认可版本及节点实际版本。expectedActualRevision 为 null 时要求 configFirstApply，非 null 时要求 configReplace；只预检和暂存，不改变当前运行；机器认证与授权来自传输会话，不来自消息字段。",
   "type": "object",
   "additionalProperties": false,
   "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "sessionEpoch", "publicationId", "configRevision", "expectedActualRevision", "initiatedBy", "changeScope", "requiredCapabilities", "modelSchemaVersion", "modelBytes", "modelSha256", "projectModelBase64"],

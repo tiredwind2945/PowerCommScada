@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/integration/forward/ConfigPublication.h"
+#include "powercommscada/integration/forward/ConfigState.h"
 #include "powercommscada/integration/forward/DataAck.h"
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
@@ -45,6 +46,7 @@ public:
     { return m_guard.welcome() ? m_hello.appliedConfigRevision : QString{}; }
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
+    bool queryConfigState(const ConfigStateQuery &query);
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
     void revoke() { close(); }
@@ -54,6 +56,7 @@ signals:
     void admitted();
     void eventBatchReceived(const QByteArray &payload);
     void configResultReceived(const ForwardConfigResult &result);
+    void configStateReceived(const ConfigState &state);
     void pointStateChanged(const QString &projectId);
     // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
     void pointBatchApplied(const realtime::PointPartitionBatch &batch);
@@ -75,6 +78,8 @@ private:
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     std::optional<DataAck> m_eventPending;
     ForwardConfigContext m_pending;
+    std::optional<ConfigStateQuery> m_stateQuery;
+    bool m_stateReplyReceived = false;
     Stage m_stage = Stage::Hello;
     QTimer m_helloDeadline;
 };

@@ -4,10 +4,19 @@ add_subdirectory(integration)
 
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_web_communication_inputs
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/test_communication_inputs.mjs")
     add_test(NAME powercommscada_web_publication_create
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_create.js")
     add_test(NAME powercommscada_web_ops_monitor
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_ops_monitor.js")
+endif()
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_contract_compatibility
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_compatibility.py")
 endif()

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "QueryConfigState v1",
+  "description": "configStateQuery 能力限定的只读核查。只在当前认证会话发送，不准备、不激活、不授予数据流权限。",
+  "type": "object", "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "requestId", "projectId", "nodeId", "instanceId", "sessionEpoch"],
+  "properties": {
+    "protocolVersion": {"const": "1"}, "schemaVersion": {"const": 1},
+    "messageType": {"const": "QueryConfigState"},
+    "requestId": {"$ref": "#/$defs/id"}, "projectId": {"$ref": "#/$defs/id"},
+    "nodeId": {"$ref": "#/$defs/id"}, "instanceId": {"$ref": "#/$defs/id"},
+    "sessionEpoch": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"}
+  },
+  "$defs": {"id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}}
+}

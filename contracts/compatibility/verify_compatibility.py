@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Validate the selected SCADA/Forward/Framework source and contract combination.
+
+This is a structural release prerequisite, not evidence of runtime interoperability.
+Forward's existing release gate additionally requires exact, clean Git revisions and CTest.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+
+def load(path: Path) -> dict:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected JSON object: {path.name}")
+    return value
+
+
+def bundle_digest(root: Path, paths: list[Path]) -> str:
+    if not paths:
+        raise ValueError("Compatibility bundle is empty")
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Compatibility input must be a regular file: {path.name}")
+        relative = path.relative_to(root).as_posix().encode("utf-8")
+        digest.update(relative + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def digests(scada: Path) -> dict:
+    contracts = scada / "contracts/forward/v1"
+    shared = scada / "web/shared/communication-inputs"
+    return {
+        "forwardContractSha256": bundle_digest(contracts, list(contracts.rglob("*.json"))),
+        "sharedWebSha256": bundle_digest(shared, [shared / name for name in
+            ("package.json", "browser.js", "index.mjs", "fields.schema.json")]),
+    }
+
+
+def project_version(path: Path, name: str) -> str:
+    match = re.search(r"project\(\s*" + re.escape(name) + r"\s+VERSION\s+([0-9.]+)",
+                      path.read_text(encoding="utf-8"), re.IGNORECASE)
+    if not match:
+        raise ValueError(f"Missing version declaration for {name}")
+    return match[1]
+
+
+def require_equal(label: str, actual, expected) -> None:
+    if actual != expected:
+        raise ValueError(f"{label} mismatch: expected {expected!r}, found {actual!r}")
+
+
+def verify(scada: Path, forwarder: Path, framework: Path) -> dict:
+    matrix = load(scada / "contracts/compatibility/matrix.json")
+    require_equal("matrix schema", matrix.get("schemaVersion"), 1)
+    selection = load(forwarder / "packaging/dependencies.lock.json").get("compatibility")
+    if not isinstance(selection, dict):
+        raise ValueError("Forward dependency lock has no compatibility selection")
+    rows = [row for row in matrix.get("combinations", []) if row.get("id") == selection.get("matrixId")]
+    if len(rows) != 1:
+        raise ValueError("Unknown or ambiguous compatibility matrix row")
+    row = rows[0]
+    require_equal("upgrade policy", row.get("upgradePolicy"), "matched-release")
+    for key, path, name in [
+        ("scadaVersion", scada / "CMakeLists.txt", "PowerCommSCADA"),
+        ("forwarderVersion", forwarder / "CMakeLists.txt", "PowerCommForwarder"),
+        ("frameworkAppVersion", framework / "app/CMakeLists.txt", "PowerCommApp"),
+    ]:
+        require_equal(key, project_version(path, name), row[key])
+    model = (framework / "app/include/powercomm/app/model/projectmodel.h").read_text(encoding="utf-8")
+    match = re.search(r"quint32\s+schemaVersion\s*=\s*(\d+)\s*;", model)
+    if not match:
+        raise ValueError("Framework model schema declaration not found")
+    require_equal("Framework model schema", int(match[1]), row["modelSchemaVersion"])
+    prepare = load(scada / "contracts/forward/v1/prepare-config.schema.json")["properties"]
+    require_equal("wire protocol", prepare["protocolVersion"]["const"], row["protocolVersion"])
+    require_equal("wire schema", prepare["schemaVersion"]["const"], row["messageSchemaVersion"])
+    require_equal("publication model", prepare["modelSchemaVersion"]["const"], row["modelSchemaVersion"])
+    shared = scada / "web/shared/communication-inputs"
+    package = load(shared / "package.json")
+    require_equal("shared Web package", package["name"], "@powercomm/communication-inputs")
+    require_equal("shared Web version", package["version"], row["sharedWebVersion"])
+    # A local versioned package is a build input; runtime never accesses the other checkout.
+    dependency = load(forwarder / "web/package.json")["dependencies"].get(package["name"], "")
+    if not dependency.startswith("file:"):
+        raise ValueError("Shared Web contract must select the reviewed local package")
+    if (forwarder / "web" / dependency[5:]).resolve() != shared.resolve():
+        raise ValueError("Shared Web dependency does not point to the selected SCADA checkout")
+    actual_digests = digests(scada)
+    for name, value in actual_digests.items():
+        require_equal(name, value, selection.get(name))
+    require_equal("lock shared Web version", selection.get("sharedWebVersion"), row["sharedWebVersion"])
+    return {"matrixId": row["id"], "protocolVersion": row["protocolVersion"],
+            "messageSchemaVersion": row["messageSchemaVersion"], "modelSchemaVersion": row["modelSchemaVersion"],
+            "sharedWebVersion": row["sharedWebVersion"], "upgradePolicy": row["upgradePolicy"],
+            "requiresExplicitAuthorityMigration": row["requiresExplicitAuthorityMigration"],
+            **actual_digests}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scada-dir", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--forwarder-dir", type=Path)
+    parser.add_argument("--framework-dir", type=Path)
+    parser.add_argument("--print-digests", action="store_true", help="Print candidate digests for explicit review; does not approve compatibility")
+    args = parser.parse_args()
+    scada = args.scada_dir.resolve()
+    if args.print_digests:
+        result = digests(scada)
+    else:
+        if not args.forwarder_dir or not args.framework_dir:
+            parser.error("--forwarder-dir and --framework-dir are required for verification")
+        result = verify(scada, args.forwarder_dir.resolve(), args.framework_dir.resolve())
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Compatibility check failed: {error}", file=sys.stderr)
+        sys.exit(1)

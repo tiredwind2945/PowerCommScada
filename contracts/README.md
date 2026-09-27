@@ -89,6 +89,13 @@ contracts/
 
 单点最新值接口的 `availability=stale` 表示不能作为当前有效值，即使保留的原始质量 `freshness` 仍为 `fresh`。WebSocket 只推送发生变化的最新显示状态，单连接发送缓冲上限 64 KiB；发生溢出须重新同步。`/ops` 页面用这两个接口监视单点：查询后的值在订阅确认前标记待同步，断线后重新查询并订阅。两条只读链路均不构成持久检查点。
 
+2026-09-26 验证补充：上表的草稿/通道/单点、节点工件、发布来源、首次激活任务、
+派发、任务状态、实时 HTTP/WS 和单点历史接口，已在 Chrome + 独立 SCADA/Forward
+进程 + 临时 MySQL 8 的单节点首次闭环中验证。见
+[首次闭环记录](../docs/architecture/M1单节点首次闭环验证记录.md)。
+该记录更新表中相应“实库路由/真实 Forward 联调待验证”的限定场景；多点历史/缩减、
+二次发布及其他未覆盖路线仍不能据此视为实库整链通过，D3 仍未整体冻结。
+
 ## 待冻结（阻塞后续增量）
 
 - 持久化/多实例共享失败限制、可查询的持久认证审计和期限配置入口（当前路由只允许回环单实例经同机 HTTPS 入口代理；进程内账号/来源双桶不能作为多实例最终方案）。
@@ -243,8 +250,42 @@ D3 尚未关闭，Forward 尚未完成联调。
 
 以上字段语义在 schema 冻结时统一命名和编码，并携带 schemaVersion/protocolVersion。新增必需语义必须协商能力；不支持时拒绝对应功能，不把旧消息缺省为已授权、实时数据或允许自动激活。
 
+
+## 单节点运行配置替换（2026-09-26）
+
+沿用 v1 PrepareConfig / ActivateConfig / ConfigResult 字段，新增协商能力名
+`configReplace`。基线为空要求 `configFirstApply`，非空要求 `configReplace`；
+派发入口及每次重新授权都核对能力、节点报告实际版本与 SCADA 生效基线。
+Prepare 只校验；Activate 对同一工程全量停启，无无缝热更新承诺。
+节点恢复原已提交配置后，`failed + ACTIVATION_FAILED + actualRevision=expectedActualRevision`
+（非空）才构成已证实失败，不推进 SCADA 生效版本；其余失败、未知、回执丢失仍按
+`actual_unknown` 处理。失败终态不可重派，新的尝试需新任务和新授权。
+终态失败结束会话并重新快照，成功则在数据库提交后装载新绑定和历史策略。
+相关实测见 [二次发布记录](../docs/architecture/M1单节点二次发布验证记录.md)。
+
 ## 2026-09-26 EventBatch 持久输入接入
 
 既有 v1 EventBatch/DataAck 线字段未改变。实际 TLS 入站现已接入按节点/历史已发布修订的归属与类型校验、MySQL 原始事件和连续水位的事务去重；只有提交完成后回 `locallyPersisted`。每会话一批、接收每批至多 100 条/1 MiB（并受 Welcome 限额约束）、全局待写至多 16 批；当前 Forwarder 每批最多 50 条。确认实例/会话代次/流/已发送水位必须完全匹配，`received` 不触发删除。
 
 事件不触发下游动作，也不宣称消费者 `targetCommitted`；点流仍使用 received。旧文段关于事件“仅 Codec/纯闸门”的描述在原始输入范围已由此次实现替代，消费者恢复、缺口运维与其他数据库仍待完成。详见 [验证记录](../docs/architecture/Forward事件持久交接验证.md)。
+
+
+## 2026-09-27 持久事件历史消费
+
+| 契约/参与器 | 当前边界 |
+| --- | --- |
+| `project/v1/history-record-policy.schema.json` 的可选 `inputSource` | 缺省 `realtime`；`events` 使用持久事件历史，两来源互斥 |
+| [事件历史查询 v1](http/v1/history-event-query.md) | `GET /api/v1/history/events`，当前会话 `history.read` 点范围授权，稳定事件游标分页、原事件 provenance |
+| `event.consumerCheckpoints` | v18 持久消费者行版本/连续进度/选择基线；完整备份记录恢复时重置进度并从原输入重建 |
+| `history.eventSamples` | v18 稳定事件键幂等历史结果；仅完整备份保留，导入与克隆丢弃 |
+
+恢复按事件原 `effectiveConfigRevision` 读取已发布策略，先幂等提交历史目标后推进消费者检查点。历史保留原类型、源/接收时标与质量，不复制同点实时增量历史，不触发控制或通知。输入持久确认仍是 `locallyPersisted`；告警/通知消费者未装配，不声明 `targetCommitted`。MySQL 实测结果以本轮测试记录为准，KingbaseES/达梦仍仅迁移输入；记录参与器不等于完整备份任务编排。
+
+## 发布实际状态核查增量（2026-09-27）
+
+`POST /api/v1/publication-tasks/reconcile` 使用
+`http/v1/publication-reconcile-request.schema.json` 与 `publication-reconcile-response.schema.json`。
+内部新增 `forward/v1/config-state-query.schema.json` 和 `config-state.schema.json`，
+需节点声明 `configStateQuery`。仅原发起者以当前发布/激活权限核查 `actual_unknown`；
+完整会话绑定、摘要与版本CAS裁决见 [接口说明](../docs/interfaces/发布实际状态核查.md)。
+该增量不重发配置，不扩大到多节点；D3/D4整体仍未关闭。

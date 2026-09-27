@@ -108,6 +108,13 @@ bool ForwardPublicationWorkflow::receive(const ForwardConfigResult &result)
         && result.actualRevision == m_context.configRevision) {
         m_actualRevision = result.actualRevision;
         m_state = ForwardPublicationState::NodeAppliedPendingCommit;
+    } else if (result.phase == ForwardConfigPhase::Failed
+               && result.errorCode == QStringLiteral("ACTIVATION_FAILED")
+               && !m_source.expectedActualRevision.isEmpty()
+               && result.actualRevision == m_source.expectedActualRevision) {
+        // Only an explicit, matching rollback result proves the old runtime.
+        // Lost replies and failed first activation remain unknown.
+        m_state = ForwardPublicationState::Failed;
     } else
         m_state = ForwardPublicationState::ActualUnknown;
     return true;

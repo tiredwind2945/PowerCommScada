@@ -1,0 +1,132 @@
+#include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
+#include "powercommscada/integration/forward/EventBatch.h"
+#include "EventPersistencePrivate.h"
+#include <QJsonDocument>
+#include <limits>
+namespace powercommscada::persistence::mysql {
+using namespace event_storage;
+class MySqlEventConsumerRepository::Impl : public Connection {};
+MySqlEventConsumerRepository::MySqlEventConsumerRepository(std::unique_ptr<Impl> p) : m_impl(std::move(p)) {}
+MySqlEventConsumerRepository::~MySqlEventConsumerRepository() = default;
+DbResult<std::unique_ptr<MySqlEventConsumerRepository>> MySqlEventConsumerRepository::connect(const MySqlProbeConfig &config, QStringView password) {
+    using R = DbResult<std::unique_ptr<MySqlEventConsumerRepository>>;
+    auto p = std::make_unique<Impl>();
+    if (!p->open(config, password)) return R::failure(error());
+    return R::success(std::unique_ptr<MySqlEventConsumerRepository>(new MySqlEventConsumerRepository(std::move(p))));
+}
+DbResult<QVector<event::EventStreamId>> MySqlEventConsumerRepository::pendingStreams(
+    QStringView consumerId, std::optional<event::EventStreamId> after, int limit) {
+    using R = DbResult<QVector<event::EventStreamId>>;
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("event-consumer"));
+    if (!access) return R::failure(access.error());
+    if (!consumer(consumerId) || limit < 1 || limit > 100 || (after && !stream(*after))) return R::failure(error(DbErrorCode::InvalidData));
+    QString sql = QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ s.project_id,s.node_id,s.stream_id,s.next_sequence,COALESCE(c.next_sequence,1) "
+        "FROM event_input_streams s LEFT JOIN event_consumer_checkpoints c "
+        "ON c.project_id=s.project_id AND c.node_id=s.node_id AND c.stream_id=s.stream_id AND c.consumer_id=? "
+        "WHERE s.next_sequence<>COALESCE(c.next_sequence,1) ");
+    if (after) sql += QStringLiteral("AND (s.project_id,s.node_id,s.stream_id) > (?,?,?) ");
+    sql += QStringLiteral("ORDER BY s.project_id,s.node_id,s.stream_id LIMIT ?");
+    QSqlQuery q(m_impl->db); q.prepare(sql); q.addBindValue(consumerId.toString());
+    if (after) bindStream(q, *after);
+    q.addBindValue(limit);
+    if (!q.exec()) return R::failure(sqlError(q.lastError()));
+    QVector<event::EventStreamId> result;
+    while (q.next()) {
+        event::EventStreamId s{q.value(0).toString(),q.value(1).toString(),q.value(2).toString()};
+        if (!stream(s) || !q.value(4).toULongLong() || q.value(4).toULongLong() > q.value(3).toULongLong()) return R::failure(error(DbErrorCode::InvalidData));
+        result.push_back(std::move(s));
+    }
+    return R::success(std::move(result));
+}
+DbResult<event::EventConsumerPage> MySqlEventConsumerRepository::loadPage(
+    QStringView consumerId, const event::EventStreamId &s, int limit) {
+    using R = DbResult<event::EventConsumerPage>;
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("event-consumer"));
+    if (!access) return R::failure(access.error());
+    if (!consumer(consumerId) || !stream(s) || limit < 1 || limit > 100) return R::failure(error(DbErrorCode::InvalidData));
+    auto &db = m_impl->db;
+    if (!db.transaction()) return R::failure(error());
+    auto fail = [&](DbError e) { db.rollback(); return R::failure(std::move(e)); };
+    QSqlQuery checkpoint(db);
+    checkpoint.prepare(QStringLiteral("SELECT s.next_sequence,c.next_sequence,c.row_version,c.state_bytes FROM event_input_streams s "
+        "LEFT JOIN event_consumer_checkpoints c ON c.project_id=s.project_id AND c.node_id=s.node_id AND c.stream_id=s.stream_id AND c.consumer_id=? "
+        "WHERE s.project_id=? AND s.node_id=? AND s.stream_id=?"));
+    checkpoint.addBindValue(consumerId.toString()); bindStream(checkpoint,s);
+    if (!checkpoint.exec()) return fail(sqlError(checkpoint.lastError()));
+    if (!checkpoint.next()) return fail(error(DbErrorCode::NotFound));
+    const quint64 high = checkpoint.value(0).toULongLong();
+    event::EventConsumerPage result; result.checkpoint.stream=s; result.checkpoint.consumerId=consumerId.toString();
+    if (!checkpoint.value(1).isNull()) {
+        result.checkpoint.nextSequence=checkpoint.value(1).toULongLong();
+        result.checkpoint.rowVersion=checkpoint.value(2).toULongLong();
+        result.checkpoint.stateBytes=checkpoint.value(3).toByteArray();
+        if (!result.checkpoint.rowVersion) return fail(error(DbErrorCode::InvalidData));
+    }
+    checkpoint.finish();
+    if (!high || !result.checkpoint.nextSequence || result.checkpoint.nextSequence>high
+        || result.checkpoint.stateBytes.size()>MaximumStateBytes) return fail(error(DbErrorCode::InvalidData));
+    QSqlQuery events(db);
+    events.prepare(QStringLiteral("SELECT sequence,event_id,event_bytes FROM event_inputs WHERE project_id=? AND node_id=? AND stream_id=? "
+        "AND sequence>=? AND sequence<? ORDER BY sequence LIMIT ?"));
+    bindStream(events,s);events.addBindValue(QString::number(result.checkpoint.nextSequence));events.addBindValue(QString::number(high));events.addBindValue(limit);
+    if (!events.exec()) return fail(sqlError(events.lastError()));
+    quint64 next=result.checkpoint.nextSequence; qsizetype bytes=0;
+    while (events.next()) {
+        const auto raw=events.value(2).toByteArray();
+        QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw,&parse);
+        integration::forward_::ForwardEvent decoded;
+        if (parse.error!=QJsonParseError::NoError || !doc.isObject()
+            || !integration::forward_::EventBatchCodec::decodeEvent(doc.object(),&decoded)
+            || decoded.sequence!=next || decoded.sequence!=events.value(0).toULongLong()
+            || decoded.eventId!=events.value(1).toString()) return fail(error(DbErrorCode::InvalidData));
+        // Bound each page to the ingress batch budget without skipping records.
+        if (bytes+raw.size()>1024*1024 && !result.events.isEmpty()) break;
+        if (raw.size()>1024*1024) return fail(error(DbErrorCode::InvalidData));
+        result.events.push_back(doc.object());bytes+=raw.size();++next;
+    }
+    events.finish();
+    if (result.events.isEmpty() && result.checkpoint.nextSequence<high) return fail(error(DbErrorCode::InvalidData));
+    if (!db.commit()) return fail(error());
+    return R::success(std::move(result));
+}
+DbResult<event::EventConsumerCheckpoint> MySqlEventConsumerRepository::commit(
+    const event::EventConsumerCheckpoint &expected, quint64 nextSequence, const QByteArray &stateBytes) {
+    using R = DbResult<event::EventConsumerCheckpoint>;
+    const auto access=m_impl->owner.verifyAccess(QStringLiteral("event-consumer"));
+    if (!access) return R::failure(access.error());
+    if (!stream(expected.stream) || !consumer(expected.consumerId) || !expected.nextSequence || nextSequence<expected.nextSequence
+        || expected.rowVersion==std::numeric_limits<quint64>::max() || stateBytes.size()>MaximumStateBytes
+        || expected.stateBytes.size()>MaximumStateBytes || (!expected.rowVersion && (expected.nextSequence!=1 || !expected.stateBytes.isEmpty())))
+        return R::failure(error(DbErrorCode::InvalidData));
+    auto &db=m_impl->db;if(!db.transaction()) return R::failure(error());
+    auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
+    // Match inbox lock order, then checkpoint. A consumer can never get ahead of durable input.
+    QSqlQuery input(db);input.prepare(QStringLiteral("SELECT next_sequence FROM event_input_streams WHERE project_id=? AND node_id=? AND stream_id=? FOR UPDATE"));
+    bindStream(input,expected.stream);
+    if(!input.exec()) return fail(sqlError(input.lastError()));
+    if(!input.next() || nextSequence>input.value(0).toULongLong()) return fail(error(DbErrorCode::Conflict));
+    input.finish();
+    QSqlQuery old(db);old.prepare(QStringLiteral("SELECT next_sequence,row_version,state_bytes FROM event_consumer_checkpoints WHERE project_id=? AND node_id=? AND stream_id=? AND consumer_id=? FOR UPDATE"));
+    bindStream(old,expected.stream);old.addBindValue(expected.consumerId);
+    if(!old.exec()) return fail(sqlError(old.lastError()));
+    const bool exists=old.next();
+    if(exists != (expected.rowVersion!=0) || (exists && (old.value(0).toULongLong()!=expected.nextSequence
+        || old.value(1).toULongLong()!=expected.rowVersion || old.value(2).toByteArray()!=expected.stateBytes))) return fail(error(DbErrorCode::Conflict));
+    old.finish();
+    QSqlQuery write(db);
+    if(exists) {
+        write.prepare(QStringLiteral("UPDATE event_consumer_checkpoints SET next_sequence=?,row_version=?,state_bytes=? WHERE project_id=? AND node_id=? AND stream_id=? AND consumer_id=? AND row_version=?"));
+        write.addBindValue(QString::number(nextSequence));write.addBindValue(QString::number(expected.rowVersion+1));write.addBindValue(stateBytes.isNull()?QByteArray(""):stateBytes);
+        bindStream(write,expected.stream);write.addBindValue(expected.consumerId);write.addBindValue(QString::number(expected.rowVersion));
+    } else {
+        write.prepare(QStringLiteral("INSERT INTO event_consumer_checkpoints (project_id,node_id,stream_id,consumer_id,next_sequence,row_version,state_bytes) VALUES (?,?,?,?,?,1,?)"));
+        bindStream(write,expected.stream);write.addBindValue(expected.consumerId);write.addBindValue(QString::number(nextSequence));write.addBindValue(stateBytes.isNull()?QByteArray(""):stateBytes);
+    }
+    if(!write.exec()) return fail(sqlError(write.lastError()));
+    if(write.numRowsAffected()!=1) return fail(error(DbErrorCode::Conflict));
+    write.finish();
+    if(!db.commit()) { db.rollback(); return R::failure(error(DbErrorCode::CommitResultUnknown)); }
+    auto result=expected;result.nextSequence=nextSequence;result.rowVersion++;result.stateBytes=stateBytes;
+    return R::success(std::move(result));
+}
+}

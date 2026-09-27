@@ -2,7 +2,11 @@
 add_library(powercommscada_app STATIC
     include/powercommscada/app/AppConfig.h
     include/powercommscada/app/AuthenticationComposition.h
+    include/powercommscada/app/EventInputComposition.h
+    include/powercommscada/app/ForwardEventInputService.h
     include/powercommscada/app/DraftArtifactComposition.h
+    include/powercommscada/app/ProjectHttpApi.h
+    include/powercommscada/app/SessionHttpSecurity.h
     include/powercommscada/app/AuthenticationHttpApi.h
     include/powercommscada/app/AuthenticationHttpMapping.h
     include/powercommscada/app/ForwardIngress.h
@@ -23,7 +27,13 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/WebShellHttpApi.h
     src/AppConfig.cpp
     src/AuthenticationComposition.cpp
+    src/EventHistoryConsumer.cpp
+    src/HistoryEventComposition.cpp
+    src/EventInputComposition.cpp
+    src/ForwardEventInputService.cpp
     src/DraftArtifactComposition.cpp
+    src/ProjectHttpApi.cpp
+    src/SessionHttpSecurity.cpp
     src/AuthenticationHttpApi.cpp
     src/AuthenticationHttpMapping.cpp
     src/ForwardIngress.cpp
@@ -32,6 +42,8 @@ add_library(powercommscada_app STATIC
     src/ForwardPublicationResultRecorder.cpp
     src/PublicationComposition.cpp
     src/PublicationDispatchService.cpp
+    src/PublicationReconciliation.cpp
+    include/powercommscada/app/PublicationReconciliation.h
     src/RealtimePointHttpApi.cpp
     src/HistoryQueryHttpApi.cpp
     src/RealtimePointWebSocketApi.cpp
@@ -85,6 +97,8 @@ set(_powercommscada_web_shell_index
     "${PROJECT_SOURCE_DIR}/web/shell/index.html")
 set(_powercommscada_web_shell_styles
     "${PROJECT_SOURCE_DIR}/web/shell/login.css")
+set(_powercommscada_web_communication_inputs
+    "${PROJECT_SOURCE_DIR}/web/shared/communication-inputs/browser.js")
 set(_powercommscada_web_shell_script
     "${PROJECT_SOURCE_DIR}/web/shell/login.js")
 set_source_files_properties("${_powercommscada_web_shell_index}" PROPERTIES
@@ -93,6 +107,8 @@ set_source_files_properties("${_powercommscada_web_shell_styles}" PROPERTIES
     QT_RESOURCE_ALIAS "login.css")
 set_source_files_properties("${_powercommscada_web_shell_script}" PROPERTIES
     QT_RESOURCE_ALIAS "login.js")
+set_source_files_properties("${_powercommscada_web_communication_inputs}" PROPERTIES
+    QT_RESOURCE_ALIAS "communication-inputs-v1.js")
 qt_add_resources(powercommscada_app
     "powercommscada_web_shell"
     PREFIX "/powercommscada/web/shell"
@@ -100,4 +116,5 @@ qt_add_resources(powercommscada_app
         "${_powercommscada_web_shell_index}"
         "${_powercommscada_web_shell_styles}"
         "${_powercommscada_web_shell_script}"
+        "${_powercommscada_web_communication_inputs}"
 )

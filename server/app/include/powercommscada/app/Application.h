@@ -22,12 +22,14 @@ class BoundedDraftArtifactWorker;
 namespace powercommscada::app {
 class ISecretProvider;
 class AuthenticationHttpApi;
+class ProjectHttpApi;
 class WebShellHttpApi;
 class ForwardIngress;
 class PointCheckpointService;
 class PublicationDispatchService;
 class RealtimePointHttpApi;
 class HistoryQueryHttpApi;
+class EventHistoryRecoveryService;
 class RealtimePointWebSocketApi;
 }
 namespace powercommscada::history { class HistoryBatchQueue; }
@@ -72,6 +74,7 @@ private:
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
+    std::unique_ptr<ProjectHttpApi> m_projectHttpApi;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     std::unique_ptr<ForwardIngress> m_forwardIngress;
     std::unique_ptr<PointCheckpointService> m_pointCheckpointService;
@@ -80,6 +83,7 @@ private:
     std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
     std::unique_ptr<RealtimePointHttpApi> m_realtimePointHttpApi;
     std::unique_ptr<HistoryQueryHttpApi> m_historyQueryHttpApi;
+    std::unique_ptr<EventHistoryRecoveryService> m_eventHistoryRecovery;
     std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;

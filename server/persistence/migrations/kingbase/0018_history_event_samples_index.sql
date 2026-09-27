@@ -1,0 +1,1 @@
+CREATE INDEX ix_history_event_point_time ON history_event_samples (project_id,point_id,received_seconds,received_nanos,node_id,stream_id,sequence)

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v1/event-history-sample.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "sampleBase64"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "eventHistorySample"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "sampleBase64": {
+      "type": "string",
+      "maxLength": 87384,
+      "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+    }
+  }
+}

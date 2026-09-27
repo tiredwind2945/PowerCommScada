@@ -1,4 +1,5 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
@@ -520,6 +521,7 @@ private slots:
     void draftArtifactRequiresEditAndCurrentVersions();
     void realtimePointRequiresExactScopeAndPreservesStaleTypedValue();
     void historyQueryRequiresCurrentPointScopeAndPreservesSamples();
+    void eventHistoryRequiresCurrentScopeAndPreservesEventCursor();
     void historyTrendsAuthorizeEntirePointSetBeforeReading();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
@@ -858,21 +860,22 @@ void TestAuthenticationHttpApi::userLookupRequiresSessionAndExactQuery()
     QCOMPARE(waitFor(api.listUsers(directory)).status, 400);
     directory.query = QStringLiteral("projectId=project-1");
 
+    app::ProjectHttpApi projectApi(worker, {});
     auto projects = request(QStringLiteral("GET"),
                             QStringLiteral("/api/v1/projects"));
-    QCOMPARE(waitFor(api.listProjects(projects)).status, 401);
+    QCOMPARE(waitFor(projectApi.listProjects(projects)).status, 401);
     projects.headers = lookup.headers;
-    QCOMPARE(waitFor(api.listProjects(projects)).status, 200);
+    QCOMPARE(waitFor(projectApi.listProjects(projects)).status, 200);
     projects.query = QStringLiteral("limit=101");
-    QCOMPARE(waitFor(api.listProjects(projects)).status, 400);
+    QCOMPARE(waitFor(projectApi.listProjects(projects)).status, 400);
     projects.query = QStringLiteral("limit=1&limit=2");
-    QCOMPARE(waitFor(api.listProjects(projects)).status, 400);
+    QCOMPARE(waitFor(projectApi.listProjects(projects)).status, 400);
     projects.query.clear();
 
     backendState->allowUserLookup = false;
     QCOMPARE(waitFor(api.lookupUser(lookup)).status, 403);
     QCOMPARE(waitFor(api.listUsers(directory)).status, 403);
-    QCOMPARE(waitFor(api.listProjects(projects)).status, 403);
+    QCOMPARE(waitFor(projectApi.listProjects(projects)).status, 403);
     backendState->allowUserLookup = true;
     lookup.query = QStringLiteral("projectId=other-project&userId=user-001");
     QCOMPARE(waitFor(api.lookupUser(lookup)).status, 404);
@@ -979,7 +982,7 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
         });
     QVERIFY(identities.start());
     QVERIFY(publications.start());
-    app::AuthenticationHttpApi api(identities, {}, app::TrustedRequestSource{},
+    app::ProjectHttpApi api(identities, {},
                                    &publications);
     auto query = request(QStringLiteral("GET"),
                          QStringLiteral("/api/v1/publication-tasks"));
@@ -1075,13 +1078,18 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     QVERIFY(publications.start());
     app::AuthenticationHttpPolicy policy;
     policy.allowedOrigins = {QStringLiteral("https://scada.example.com")};
-    app::AuthenticationHttpApi api(identities, policy,
-        app::TrustedRequestSource{}, &publications,
+    app::ProjectHttpApi api(identities, policy,
+        &publications,
         [dispatches](project::PublicationTask task, QString token) {
             if (task.publicationId == QStringLiteral("publication-new")
                 && !token.isEmpty()) ++*dispatches;
             return QtFuture::makeReadyValueFuture(
                 app::PublicationDispatchStartResult::Accepted);
+        }, nullptr,
+        [dispatches](project::PublicationTask task, QString token) {
+            if (task.publicationId == QStringLiteral("publication-1")
+                && task.status == project::PublicationTaskStatus::ActualUnknown && !token.isEmpty()) ++*dispatches;
+            return QtFuture::makeReadyValueFuture(app::PublicationDispatchStartResult::Accepted);
         });
     backendState->loggedIn = true;
     const auto issued = identity::SessionTokenService{}.issue(
@@ -1093,7 +1101,8 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
         + '=' + issued->rawToken.toLatin1());
     auto me = request(QStringLiteral("GET"), QStringLiteral("/api/v1/auth/me"));
     me.headers.insert(QStringLiteral("cookie"), cookieValue);
-    const auto meResponse = waitFor(api.currentSession(me));
+    app::AuthenticationHttpApi identityApi(identities, policy);
+    const auto meResponse = waitFor(identityApi.currentSession(me));
     QCOMPARE(meResponse.status, 200);
     const QString csrf = QJsonDocument::fromJson(meResponse.body).object()
         .value(QStringLiteral("csrfToken")).toString();
@@ -1191,6 +1200,7 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     QCOMPARE(QJsonDocument::fromJson(accepted.body).object()
                  .value(QStringLiteral("accepted")), QJsonValue(true));
     QCOMPARE(dispatches->load(), 1);
+    QCOMPARE(waitFor(api.reconcilePublicationTask(dispatch)).status, 409);
     auto activation = create;
     body.insert(QStringLiteral("projectId"), QStringLiteral("project-1"));
     body.insert(QStringLiteral("publicationId"), QStringLiteral("publication-activation"));
@@ -1226,9 +1236,23 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     backendState->authorization.bindings[0] = binding;
     QCOMPARE(waitFor(api.dispatchPublicationTask(activationDispatch)).status, 403);
     QCOMPARE(waitFor(api.publicationSource(activationSource)).status, 403);
+    auto reconcile = dispatch;
+    reconcile.path = QStringLiteral("/api/v1/publication-tasks/reconcile");
+    auto reconcileBody = QJsonDocument::fromJson(dispatch.body).object();
+    reconcileBody.insert(QStringLiteral("publicationId"), QStringLiteral("publication-1"));
+    reconcileBody.insert(QStringLiteral("nodeId"), QStringLiteral("node-1"));
+    reconcile.body = QJsonDocument(reconcileBody).toJson(QJsonDocument::Compact);
+    auto noCsrf = reconcile; noCsrf.headers.remove(QStringLiteral("x-csrf-token"));
+    QCOMPARE(waitFor(api.reconcilePublicationTask(noCsrf)).status, 403);
+    auto injected = reconcile; reconcileBody.insert(QStringLiteral("actualRevision"), QStringLiteral("revision-1"));
+    injected.body = QJsonDocument(reconcileBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.reconcilePublicationTask(injected)).status, 400);
+    QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 202);
+    QCOMPARE(dispatches->load(), 2);
     backendState->authorization.bindings.clear();
     QCOMPARE(waitFor(api.dispatchPublicationTask(dispatch)).status, 403);
-    QCOMPARE(dispatches->load(), 1);
+    QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 403);
+    QCOMPARE(dispatches->load(), 2);
     QVERIFY(publications.stop());
     QVERIFY(identities.stop());
 }
@@ -1252,8 +1276,8 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QVERIFY(drafts.start());
     app::AuthenticationHttpPolicy policy;
     policy.allowedOrigins = {QStringLiteral("https://scada.example.com")};
-    app::AuthenticationHttpApi api(identities, policy,
-        app::TrustedRequestSource{}, nullptr, {}, &drafts);
+    app::ProjectHttpApi api(identities, policy,
+        nullptr, {}, &drafts);
     auto query = request(QStringLiteral("GET"),
         QStringLiteral("/api/v1/draft-artifacts"));
     query.query = QStringLiteral(
@@ -1310,7 +1334,8 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(writes->load(), 0);
     auto me = request(QStringLiteral("GET"), QStringLiteral("/api/v1/auth/me"));
     me.headers.insert(QStringLiteral("cookie"), cookieValue);
-    const auto meResponse = waitFor(api.currentSession(me));
+    app::AuthenticationHttpApi identityApi(identities, policy);
+    const auto meResponse = waitFor(identityApi.currentSession(me));
     QCOMPARE(meResponse.status, 200);
     save.headers.insert(QStringLiteral("x-csrf-token"),
         QJsonDocument::fromJson(meResponse.body).object()
@@ -1820,6 +1845,116 @@ void TestAuthenticationHttpApi::historyQueryRequiresCurrentPointScopeAndPreserve
     QCOMPARE(reads.load(), 3);
     api.stop();
     QVERIFY(worker.stop());
+}
+
+QJsonObject eventHistoryRecord()
+{
+    return {
+        {QStringLiteral("eventId"), QStringLiteral("event-1")},
+        {QStringLiteral("eventKind"), QStringLiteral("pointTransition")},
+        {QStringLiteral("pointId"), QStringLiteral("point-1")},
+        {QStringLiteral("bindingId"), QStringLiteral("binding-1")},
+        {QStringLiteral("channelId"), QStringLiteral("channel-1")},
+        {QStringLiteral("sourceGeneration"), QStringLiteral("3")},
+        {QStringLiteral("sequence"), QStringLiteral("18")},
+        {QStringLiteral("sourceEventId"), QStringLiteral("设备事件 5")},
+        {QStringLiteral("sourceSequence"), QStringLiteral("77")},
+        {QStringLiteral("effectiveConfigRevision"), QStringLiteral("revision-old")},
+        {QStringLiteral("origin"), QStringLiteral("replay")},
+        {QStringLiteral("value"), QJsonObject{
+            {QStringLiteral("kind"), QStringLiteral("doublePoint")},
+            {QStringLiteral("value"), QStringLiteral("intermediate")}}},
+        {QStringLiteral("quality"), QJsonObject{
+            {QStringLiteral("validity"), QStringLiteral("suspect")},
+            {QStringLiteral("freshness"), QStringLiteral("stale")},
+            {QStringLiteral("test"), false},
+            {QStringLiteral("substituted"), false},
+            {QStringLiteral("raw"), QJsonObject{
+                {QStringLiteral("protocol"), QStringLiteral("iec104")},
+                {QStringLiteral("bits"), QStringLiteral("128")}}}}},
+        {QStringLiteral("sourceTime"), QJsonObject{
+            {QStringLiteral("seconds"), QStringLiteral("1700000000")},
+            {QStringLiteral("nanos"), 123000000},
+            {QStringLiteral("precision"), QStringLiteral("millisecond")},
+            {QStringLiteral("trust"), QStringLiteral("untrusted")}}},
+        {QStringLiteral("receivedTime"), QJsonObject{
+            {QStringLiteral("seconds"), QStringLiteral("1700000000")},
+            {QStringLiteral("nanos"), 140000000}}},
+    };
+}
+
+void TestAuthenticationHttpApi::eventHistoryRequiresCurrentScopeAndPreservesEventCursor()
+{
+    const auto await = [](QFuture<transport::HttpResponse> future) {
+        QFutureWatcher<transport::HttpResponse> watcher;
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        watcher.setFuture(future);
+        timeout.start(5000);
+        if (!watcher.isFinished()) loop.exec();
+        return watcher.isFinished() ? watcher.result() : transport::HttpResponse{503};
+    };
+    const auto backendState = state();
+    identity::BoundedAuthenticationWorker worker(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    QVERIFY(worker.start());
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued); backendState->issued = *issued; backendState->loggedIn = true;
+    std::atomic_int reads{0}; std::atomic_bool wrongProject{false};
+    app::HistoryQueryHttpApi api(worker, {});
+    api.setEventReader([&](const app::HistoryQuery &query)
+        -> persistence::DbResult<QVector<history::EventHistorySample>> {
+        ++reads;
+        QVector<history::EventHistorySample> rows;
+        for (quint64 sequence : {18ULL, 19ULL}) {
+            if (query.eventAfter && sequence <= query.eventAfter->sequence) continue;
+            auto event = eventHistoryRecord();
+            event.insert("sequence", QString::number(sequence));
+            event.insert("eventId", QStringLiteral("event-%1").arg(sequence));
+            rows.push_back({{wrongProject ? QStringLiteral("other") : query.projectId,
+                "node-1", "events-1"}, event});
+        }
+        return persistence::DbResult<QVector<history::EventHistorySample>>::success(rows);
+    });
+    auto query = request(QStringLiteral("GET"), QStringLiteral("/api/v1/history/events"));
+    query.query = QStringLiteral("projectId=project-1&pointId=point-1&fromSeconds=1699999999&"
+        "fromNanos=0&throughSeconds=1700000001&throughNanos=0&limit=1");
+    query.headers.insert(QStringLiteral("cookie"), QString::fromLatin1(
+        app::AuthenticationHttpApi::sessionCookieName() + '=' + issued->rawToken.toLatin1()));
+    QCOMPARE(await(api.queryEvents(query)).status, 403); QCOMPARE(reads.load(),0);
+    identity::RoleBinding binding;
+    binding.subjectId=backendState->user.userId; binding.roleId="history-reader";
+    binding.projectId="project-1"; binding.scopeType=identity::ScopeType::Point;
+    binding.scopeId="point-1"; binding.permissions.insert("history.read");
+    backendState->authorization.bindings.append(binding);
+    const auto response=await(api.queryEvents(query)); QCOMPARE(response.status,200);
+    const auto payload=QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(payload.value("truncated"),QJsonValue(true));
+    const auto sample=payload.value("samples").toArray().first().toObject();
+    const auto event=sample.value("event").toObject();
+    QCOMPARE(event.value("effectiveConfigRevision"),QJsonValue("revision-old"));
+    QCOMPARE(event.value("sourceTime").toObject().value("nanos"),QJsonValue(123000000));
+    QVERIFY(!sample.contains("instanceId")); QVERIFY(!sample.contains("sessionEpoch"));
+    const auto cursor=payload.value("nextAfter").toObject();
+    QCOMPARE(cursor.value("sequence"),QJsonValue("18"));
+    QVERIFY(!cursor.contains("instanceId"));
+    auto next=query; next.query += QStringLiteral("&afterSeconds=1700000000&afterNanos=140000000&"
+        "afterNodeId=node-1&afterStreamId=events-1&afterSequence=18");
+    const auto page=await(api.queryEvents(next)); QCOMPARE(page.status,200);
+    QCOMPARE(QJsonDocument::fromJson(page.body).object().value("samples").toArray().size(),1);
+    auto invalid=next; invalid.query += QStringLiteral("&afterInstanceId=fake");
+    QCOMPARE(await(api.queryEvents(invalid)).status,400);
+    wrongProject=true; QCOMPARE(await(api.queryEvents(query)).status,503);
+    QCOMPARE(reads.load(),3);
+    backendState->authorization.bindings.clear();
+    QCOMPARE(await(api.queryEvents(next)).status,403); QCOMPARE(reads.load(),3);
+    api.stop(); QVERIFY(worker.stop());
 }
 
 QTEST_GUILESS_MAIN(TestAuthenticationHttpApi)

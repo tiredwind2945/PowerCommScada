@@ -3,12 +3,22 @@ $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repositoryRoot
 
+$serverConfigPath = Join-Path $repositoryRoot 'config\local\server.identity.json'
+$httpAddress = '127.0.0.1'
+$httpPort = 8000
+if (Test-Path -LiteralPath $serverConfigPath -PathType Leaf) {
+    $serverConfig = Get-Content -LiteralPath $serverConfigPath -Raw | ConvertFrom-Json
+    if ($serverConfig.http.listenAddress) { $httpAddress = $serverConfig.http.listenAddress }
+    if ($serverConfig.http.port) { $httpPort = $serverConfig.http.port }
+}
+$baseUrl = "http://${httpAddress}:${httpPort}"
+
 try {
-    $healthResponse = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/api/v1/health' -TimeoutSec 2
+    $healthResponse = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/api/v1/health" -TimeoutSec 2
     $health = $healthResponse.Content | ConvertFrom-Json
     if ($healthResponse.StatusCode -eq 200 -and $health.service -eq 'powercommscada-server') {
         Write-Host '[PowerCommSCADA] The local server is already running.'
-        Write-Host '[PowerCommSCADA] Login page: http://127.0.0.1:8080/login'
+        Write-Host "[PowerCommSCADA] Login page: $baseUrl/login"
         exit 0
     }
 } catch {
@@ -16,7 +26,6 @@ try {
 }
 
 $mysqlSettingsPath = Join-Path $repositoryRoot 'config\local\mysql-test.ps1'
-$serverConfigPath = Join-Path $repositoryRoot 'config\local\server.identity.json'
 $releaseServerPath = Join-Path $repositoryRoot '.build\windows-msvc-qt6\server\app\Release\powercommscada-server.exe'
 $debugServerPath = Join-Path $repositoryRoot '.build\windows-msvc-qt6\server\app\Debug\powercommscada-server.exe'
 $sqlPluginPath = Join-Path $repositoryRoot '.build\qsqlmysql-install\plugins'
@@ -63,7 +72,7 @@ $env:QT_PLUGIN_PATH = if ($env:QT_PLUGIN_PATH) {
 $env:PATH = "$qtBinPath;$mysqlLibraryPath;$env:PATH"
 
 Write-Host '[PowerCommSCADA] Starting local server...'
-Write-Host '[PowerCommSCADA] Login page: http://127.0.0.1:8080/login'
+Write-Host "[PowerCommSCADA] Login page: $baseUrl/login"
 Write-Host '[PowerCommSCADA] Press Ctrl+C to stop.'
 Write-Host ''
 

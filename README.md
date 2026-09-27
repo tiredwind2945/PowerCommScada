@@ -2,7 +2,7 @@
 
 面向电力集控与辅控场景的 SCADA 系统。目标采用 **C++17 / Qt6 Server + 统一 Web 三工作区 + 独立 Forward 进程**，复用 `PowerCommFramework` 协议与编排库，构建实时监控、告警、SOE、历史及受控操作。
 
-> **当前状态：身份登录纵向切片可运行，其余业务仍以骨架为主。** 已有 CMake、传输适配、启动配置、健康检查、模块依赖/生命周期注册和自动化测试；回环入口已实现 `GET /api/v1/health`、`login/me/logout/password` 身份 API，以及授权工程目录、工程范围用户目录、发布任务状态查询和授权派发。服务端内置 `/login` Web 登录页、会话恢复、零/单/多工作区分流、退出和自助改密；Project 元数据以及身份用户/密码凭据、授权绑定和服务端会话已有领域/MySQL 切片。Forward TLS 监听可显式启用并按指纹登记完成握手；发布任务已有内部持久状态、准备/派发/回执切片与中断恢复；已启用工程可创建待授权任务，并通过授权入口派发给在线节点；完成状态仍以持久记录为准。工程工作区已接入只读工程与用户目录、发布任务状态查询和待授权任务派发，运行监控与调试维护仍为受保护外壳，不能据此宣称完整业务系统可用。以下为目标架构，按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（沿用原文件名）、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
+> **当前状态：单节点 IEC104 首次激活、二次发布与失败恢复闭环已通过本地真实浏览器、独立 SCADA/Forward 进程和 MySQL 联调。** 可从登录、创建草稿、通道/点位录入、生成工件和显式激活，一直走到授权实时监视及单点历史查询；已验证设备重连、进程重启后的陈旧检查点恢复和会话退出。已增加克隆草稿、新增点位、运行子集替换和快照写入失败时自动恢复旧配置；换版会全工程停启。范围为模拟设备上的单节点配置闭环，持久确认/逐条补发及完整 SCADA 业务仍须分别验收，模块成熟度继续按对应验收证据判定。复现与限制见 [首次闭环验证记录](docs/architecture/M1单节点首次闭环验证记录.md) 、[二次发布验证记录](docs/architecture/M1单节点二次发布验证记录.md)和 [验收运行说明](tests/e2e/README.md)。目标架构继续按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
 
@@ -362,7 +362,7 @@ Welcome 仅向相应节点给出该修订；未发布或禁用的工程仍为空
 
 本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
 
-示例仅监听 `127.0.0.1:8080`。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。当前仍没有持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、协议参数/来源绑定与发布、ZIP64/磁盘暂存或工作区业务页面；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
+示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；它优先读取 `install/server.json` 或 `config/local/server.identity.json`，否则读取身份示例配置，所需数据库凭据与 pepper 仍由环境变量提供。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。当前仍没有持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、协议参数/来源绑定与发布、ZIP64/磁盘暂存或工作区业务页面；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
 
 ## 12. 范围与维护约定
 

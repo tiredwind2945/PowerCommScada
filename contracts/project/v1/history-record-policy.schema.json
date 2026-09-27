@@ -5,28 +5,84 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schemaVersion", "onValueChange", "onQualityChange",
-    "periodicMillis", "maximumGapMillis", "floatDeadband"
+    "schemaVersion",
+    "onValueChange",
+    "onQualityChange",
+    "periodicMillis",
+    "maximumGapMillis",
+    "floatDeadband"
   ],
   "properties": {
-    "schemaVersion": {"const": 1},
-    "onValueChange": {"type": "boolean"},
-    "onQualityChange": {"type": "boolean"},
-    "periodicMillis": {"$ref": "#/$defs/interval"},
-    "maximumGapMillis": {"$ref": "#/$defs/interval"},
-    "floatDeadband": {"type": "number", "minimum": 0}
+    "schemaVersion": {
+      "const": 1
+    },
+    "onValueChange": {
+      "type": "boolean"
+    },
+    "onQualityChange": {
+      "type": "boolean"
+    },
+    "periodicMillis": {
+      "$ref": "#/$defs/interval"
+    },
+    "maximumGapMillis": {
+      "$ref": "#/$defs/interval"
+    },
+    "floatDeadband": {
+      "type": "number",
+      "minimum": 0
+    },
+    "inputSource": {
+      "type": "string",
+      "enum": [
+        "realtime",
+        "events"
+      ],
+      "default": "realtime",
+      "description": "Exactly one history producer. Omitted means realtime; events selects only persisted EventBatch point transitions."
+    }
   },
   "anyOf": [
-    {"properties": {"onValueChange": {"const": true}}},
-    {"properties": {"onQualityChange": {"const": true}}},
-    {"properties": {"periodicMillis": {"type": "integer"}}},
-    {"properties": {"maximumGapMillis": {"type": "integer"}}}
+    {
+      "properties": {
+        "onValueChange": {
+          "const": true
+        }
+      }
+    },
+    {
+      "properties": {
+        "onQualityChange": {
+          "const": true
+        }
+      }
+    },
+    {
+      "properties": {
+        "periodicMillis": {
+          "type": "integer"
+        }
+      }
+    },
+    {
+      "properties": {
+        "maximumGapMillis": {
+          "type": "integer"
+        }
+      }
+    }
   ],
   "$defs": {
     "interval": {
       "oneOf": [
-        {"type": "null"},
-        {"type": "integer", "minimum": 1, "maximum": 2592000000}
+        {
+          "type": "null"
+        },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2592000000
+        }
       ]
     }
   }

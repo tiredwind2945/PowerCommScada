@@ -4,6 +4,7 @@
 
 #include <QByteArrayView>
 #include <QVector>
+#include <QJsonObject>
 
 #include <optional>
 
@@ -49,6 +50,7 @@ public:
     static constexpr qsizetype MaximumPayloadBytes = 1024 * 1024;
     static constexpr qsizetype MaximumEvents = 1024;
 
+    static bool decodeEvent(const QJsonObject &input, ForwardEvent *event);
     static bool decode(QByteArrayView payload, EventBatch *batch,
                        QString *error = nullptr);
 };

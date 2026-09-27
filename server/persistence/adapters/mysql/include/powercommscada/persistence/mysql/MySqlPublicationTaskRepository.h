@@ -41,11 +41,18 @@ public:
         QStringView publicationId, project::PublicationTaskStatus expectedStatus,
         project::PublicationTaskStatus nextStatus,
         quint64 expectedTaskRowVersion) override;
+    DbResult<project::PublicationTask> reconcileObservedSingleNode(
+        QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
+        QStringView observedRevision, QStringView observedPublication,
+        QByteArrayView observedModelSha256) override;
     DbResult<project::PublicationTask> commitAppliedSingleNode(
         QStringView publicationId, quint64 expectedTaskRowVersion,
         quint64 expectedProjectRowVersion, QStringView actualRevisionId) override;
 
 private:
+    DbResult<project::PublicationTask> commitApplied(
+        QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
+        QStringView actualRevisionId, project::PublicationTaskStatus expectedStatus);
     class Impl;
     explicit MySqlPublicationTaskRepository(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;

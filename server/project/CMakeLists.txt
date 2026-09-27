@@ -51,6 +51,8 @@ target_sources(powercommscada_project PRIVATE
     src/PointCheckpointPackageCodec.cpp
     src/HistorySamplePackageCodec.cpp
     src/EventInputPackageCodec.cpp
+    src/EventConsumerCheckpointPackageCodec.cpp
+    src/EventHistorySamplePackageCodec.cpp
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp

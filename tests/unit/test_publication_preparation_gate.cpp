@@ -139,6 +139,8 @@ class TestPublicationPreparationGate : public QObject
     Q_OBJECT
 private slots:
     void acceptsCurrentSourceAndSession();
+    void reconciliationRequiresCurrentPermissionAndCapability();
+    void requiresReplacementCapabilityAtEveryPhase();
     void rejectsChangedSessionAndPermissions();
     void rejectsNodeAndSourceChanges();
 };
@@ -177,6 +179,35 @@ void TestPublicationPreparationGate::acceptsCurrentSourceAndSession()
     QCOMPARE(preparing.value().taskStatus,
              project::PublicationTaskStatus::Preparing);
     QCOMPARE(preparing.value().taskRowVersion, quint64{1});
+}
+
+void TestPublicationPreparationGate::requiresReplacementCapabilityAtEveryPhase()
+{
+    FakeTasks tasks;
+    tasks.current.task.expectedActualRevision = QStringLiteral("revision-old");
+    tasks.current.task.activationRequired = false;
+    auto welcome = nodeSession();
+    welcome.expectedConfigRevisions[QStringLiteral("project-1")]
+        = tasks.current.task.expectedActualRevision;
+    auto current = session();
+    current.success->authorization.bindings[0].permissions.remove(
+        QStringLiteral("project.activate"));
+    project::PublicationPreparationGate gate(tasks);
+    const QSet<QString> replacement{QStringLiteral("configReplace")};
+    for (const auto phase : {project::PublicationTaskStatus::PendingAuthorization,
+                            project::PublicationTaskStatus::Preparing,
+                            project::PublicationTaskStatus::Prepared,
+                            project::PublicationTaskStatus::Activating}) {
+        tasks.current.task.status = phase;
+        QVERIFY(!gate.authorize(QStringLiteral("publication-1"), current,
+                                welcome, capabilities, now, phase));
+        const auto approved = gate.authorize(QStringLiteral("publication-1"),
+            current, welcome, replacement, now, phase);
+        QVERIFY(approved);
+        QCOMPARE(approved.value().publication.requiredCapabilities, replacement);
+        QCOMPARE(approved.value().publication.expectedActualRevision,
+                 QStringLiteral("revision-old"));
+    }
 }
 
 void TestPublicationPreparationGate::rejectsChangedSessionAndPermissions()
@@ -235,6 +266,30 @@ void TestPublicationPreparationGate::rejectsNodeAndSourceChanges()
     tasks.current.task.status = project::PublicationTaskStatus::Expired;
     QVERIFY(!gate.authorize(QStringLiteral("publication-1"), session(),
                             nodeSession(), capabilities, now));
+}
+
+void TestPublicationPreparationGate::reconciliationRequiresCurrentPermissionAndCapability()
+{
+    FakeTasks tasks;
+    tasks.current.task.status = project::PublicationTaskStatus::ActualUnknown;
+    project::PublicationPreparationGate gate(tasks);
+    const QSet<QString> queryCapability{QStringLiteral("configStateQuery")};
+    auto call = [&](const identity::CurrentSessionResult &current, const QSet<QString> &caps) {
+        return gate.authorize(QStringLiteral("publication-1"), current, nodeSession(), caps,
+            now, project::PublicationTaskStatus::ActualUnknown);
+    };
+    QVERIFY(call(session(), queryCapability));
+    QVERIFY(!call(session(), capabilities));
+    auto revoked = session(); revoked.success->authorization.bindings.clear();
+    QVERIFY(!call(revoked, queryCapability));
+    auto stale = session(); stale.evaluatedAtUtc = now.addSecs(-3);
+    QVERIFY(!call(stale, queryCapability));
+    auto changed = session(); changed.success->user.authzVersion++;
+    QVERIFY(!call(changed, queryCapability));
+    tasks.current.task.initiatedBy = QStringLiteral("other-user");
+    QVERIFY(!call(session(), queryCapability));
+    QVERIFY(!project::canTransitionPublicationTask(project::PublicationTaskStatus::ActualUnknown,
+        project::PublicationTaskStatus::Preparing));
 }
 
 QTEST_APPLESS_MAIN(TestPublicationPreparationGate)

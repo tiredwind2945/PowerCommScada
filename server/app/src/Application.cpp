@@ -1,8 +1,9 @@
-#include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/DraftArtifactComposition.h"
+#include "powercommscada/app/EventInputComposition.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/PointCheckpointService.h"
@@ -12,6 +13,7 @@
 #include "powercommscada/app/PublicationDispatchService.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
+#include "powercommscada/app/HistoryEventComposition.h"
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
 #include "powercommscada/app/WebShellHttpApi.h"
 
@@ -135,38 +137,6 @@ connectHistoryRepository(
             return Result::failure({persistence::DbErrorCode::Unavailable,
                 QStringLiteral("无法解析历史数据库口令引用"),
                 QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
-        password = QString::fromUtf8(secret.value->bytes());
-    }
-    persistence::mysql::MySqlProbeConfig connection;
-    connection.host = settings.mysql.host;
-    connection.port = settings.mysql.port;
-    connection.databaseName = settings.mysql.databaseName;
-    connection.username = settings.mysql.username;
-    connection.connectOptions = settings.mysql.connectOptions;
-    auto repository = Repository::connect(connection, password);
-    password.fill(QChar{});
-    password.clear();
-    return repository;
-}
-
-persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlEventInboxRepository>>
-connectEventRepository(
-    const AppConfig::IdentitySettings &settings,
-    const std::shared_ptr<const ISecretProvider> &secrets)
-{
-    using Repository = persistence::mysql::MySqlEventInboxRepository;
-    using Result = persistence::DbResult<std::unique_ptr<Repository>>;
-    if (!settings.enabled || !secrets)
-        return Result::failure({persistence::DbErrorCode::Unavailable,
-            QStringLiteral("事件样本需要身份数据库连接"),
-            QStringLiteral("EVENT_DATABASE_UNCONFIGURED"), false});
-    QString password;
-    if (!settings.mysql.allowEmptyPassword) {
-        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-        if (!secret.succeeded())
-            return Result::failure({persistence::DbErrorCode::Unavailable,
-                QStringLiteral("无法解析事件数据库口令引用"),
-                QStringLiteral("EVENT_SECRET_UNAVAILABLE"), true});
         password = QString::fromUtf8(secret.value->bytes());
     }
     persistence::mysql::MySqlProbeConfig connection;
@@ -436,53 +406,8 @@ bool Application::start(QString *error)
             }
             return result.value();
         };
-        m_forwardIngress->setEventPersister([settings = m_config.identity, secrets = m_secrets](
-            const QByteArray &payload) -> std::optional<event::EventReceipt> {
-            integration::forward_::EventBatch batch;
-            if (!integration::forward_::EventBatchCodec::decode(payload, &batch)) return std::nullopt;
-            QString password;
-            if (!settings.enabled || !secrets) return std::nullopt;
-            if (!settings.mysql.allowEmptyPassword) {
-                const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-                if (!secret.succeeded()) return std::nullopt;
-                password = QString::fromUtf8(secret.value->bytes());
-            }
-            persistence::mysql::MySqlProbeConfig config;
-            config.host=settings.mysql.host;config.port=settings.mysql.port;
-            config.databaseName=settings.mysql.databaseName;config.username=settings.mysql.username;
-            config.connectOptions=settings.mysql.connectOptions;
-            auto points = persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
-            password.fill(QChar{});password.clear();
-            if (!points) return std::nullopt;
-            QHash<QString,QHash<QString,project::Iec104InputBinding>> revisions;
-            for (const auto &e : batch.events) {
-                if (e.kind != integration::forward_::ForwardEventKind::PointTransition
-                    || !e.pointId || !e.bindingId) return std::nullopt;
-                if (!revisions.contains(e.effectiveConfigRevision)) {
-                    auto bindings = points.value()->publishedInputBindings(batch.projectId,
-                        e.effectiveConfigRevision,batch.nodeId,true);
-                    if (!bindings) return std::nullopt;
-                    revisions.insert(e.effectiveConfigRevision,bindings.takeValue());
-                }
-                const auto bindings = revisions.value(e.effectiveConfigRevision);
-                const auto binding = bindings.constFind(*e.pointId);
-                if (binding == bindings.cend() || binding->bindingId != *e.bindingId
-                    || binding->channelId != e.channelId) return std::nullopt;
-                if (!e.value) return std::nullopt;
-                const int type = binding->typeId;
-                const bool typed = ((type == 1 || type == 30) && std::holds_alternative<bool>(*e.value))
-                    || ((type == 3 || type == 31) && std::holds_alternative<realtime::DoublePointState>(*e.value))
-                    || ((type == 11 || type == 35) && std::holds_alternative<qint64>(*e.value))
-                    || ((type == 9 || type == 13 || type == 34 || type == 36)
-                        && std::holds_alternative<double>(*e.value));
-                if (!typed) return std::nullopt;
-            }
-            auto repository = connectEventRepository(settings,secrets);
-            if (!repository) return std::nullopt;
-            const auto receipt = repository.value()->persist({batch.projectId,batch.nodeId,batch.streamId,
-                QJsonDocument::fromJson(payload).object().value(QStringLiteral("events")).toArray()});
-            return receipt ? std::optional{receipt.value()} : std::nullopt;
-        });
+        m_forwardIngress->setEventPersister(
+            createMySqlEventInputPersister(m_config.identity, m_secrets));
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
                                      std::move(publishedBindings),
@@ -528,6 +453,11 @@ bool Application::start(QString *error)
         return false;
     }
 
+    if (m_config.identity.enabled) {
+        if (!m_eventHistoryRecovery)
+            m_eventHistoryRecovery = createMySqlEventHistoryRecovery(m_config.identity, m_secrets);
+        m_eventHistoryRecovery->start();
+    }
     m_started = true;
 
     qCInfo(lcApp).noquote() << QStringLiteral("服务端已就绪：http://%1:%2/api/v1")
@@ -549,6 +479,7 @@ void Application::stop()
     }
     if (m_forwardIngress) m_forwardIngress->stop();
     stopHistoryBatches();
+    if (m_eventHistoryRecovery) m_eventHistoryRecovery->stop();
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
     stopPointCheckpoints();
     if (m_publicationPreparation) {
@@ -750,7 +681,9 @@ void Application::registerRoutes()
             policy.allowedOrigins.insert(origin);
         const QSet<QString> allowedOrigins = policy.allowedOrigins;
         m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
-            *m_authentication, std::move(policy), TrustedRequestSource{},
+            *m_authentication, policy);
+        m_projectHttpApi = std::make_unique<ProjectHttpApi>(
+            *m_authentication, std::move(policy),
             m_publicationPreparation.get(),
             [this](project::PublicationTask task, QString rawSessionToken) {
                 if (!m_publicationDispatch)
@@ -758,7 +691,12 @@ void Application::registerRoutes()
                         PublicationDispatchStartResult::Unavailable);
                 return m_publicationDispatch->start(
                     std::move(task), std::move(rawSessionToken));
-            }, m_draftArtifacts.get());
+            }, m_draftArtifacts.get(),
+            [this](project::PublicationTask task, QString rawSessionToken) {
+                if (!m_publicationDispatch)
+                    return QtFuture::makeReadyValueFuture(PublicationDispatchStartResult::Unavailable);
+                return m_publicationDispatch->reconcile(std::move(task), std::move(rawSessionToken));
+            });
         m_historyQueryHttpApi = std::make_unique<HistoryQueryHttpApi>(
             *m_authentication,
             [settings = m_config.identity, secrets = m_secrets](
@@ -770,6 +708,20 @@ void Application::registerRoutes()
                 return repository.value()->query(query.projectId, query.pointId,
                     query.from, query.through, query.limit, query.after);
             });
+        m_historyQueryHttpApi->setEventReader(createMySqlEventHistoryReader(m_config.identity, m_secrets));
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/history/events"),
+            [this](const transport::HttpRequest &request) {
+                return m_historyQueryHttpApi->queryEvents(request);
+            });
+        m_health.addCheck(QStringLiteral("event-history-recovery"), [this] {
+            if (!m_eventHistoryRecovery)
+                return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("事件历史恢复未启动")};
+            return HealthCheckResult{m_eventHistoryRecovery->healthy() ? QStringLiteral("ok") : QStringLiteral("degraded"),
+                QStringLiteral("processedEvents=%1; recordedSamples=%2; failureCount=%3")
+                    .arg(m_eventHistoryRecovery->processedEvents())
+                    .arg(m_eventHistoryRecovery->recordedSamples())
+                    .arg(m_eventHistoryRecovery->failureCount())};
+        });
         m_health.addCheck(QStringLiteral("history-queries"), [this] {
             if (!m_historyQueryHttpApi)
                 return HealthCheckResult{QStringLiteral("failed"),
@@ -859,82 +811,87 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kProjectDirectoryPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->listProjects(request);
+                return m_projectHttpApi->listProjects(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kPublicationTaskPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->publicationTask(request);
+                return m_projectHttpApi->publicationTask(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kPublicationSourcePath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->publicationSource(request);
+                return m_projectHttpApi->publicationSource(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftArtifactPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->draftArtifactVersions(request);
+                return m_projectHttpApi->draftArtifactVersions(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kDraftArtifactPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->saveDraftArtifact(request);
+                return m_projectHttpApi->saveDraftArtifact(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kDraftRevisionPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->createDraftRevision(request);
+                return m_projectHttpApi->createDraftRevision(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftRevisionPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->draftRevision(request);
+                return m_projectHttpApi->draftRevision(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kDraftChannelPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->createDraftChannel(request);
+                return m_projectHttpApi->createDraftChannel(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftChannelPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->draftChannel(request);
+                return m_projectHttpApi->draftChannel(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftChannelRevisionPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->draftChannelRevision(request);
+                return m_projectHttpApi->draftChannelRevision(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kDraftPointPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->createDraftPoint(request);
+                return m_projectHttpApi->createDraftPoint(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftPointPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->draftPoint(request);
+                return m_projectHttpApi->draftPoint(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftPointRevisionPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->draftPointRevision(request);
+                return m_projectHttpApi->draftPointRevision(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kPublicationTaskPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->createPublicationTask(request);
+                return m_projectHttpApi->createPublicationTask(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kActivationTaskPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->createActivationTask(request);
+                return m_projectHttpApi->createActivationTask(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kPublicationDispatchPath,
             [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->dispatchPublicationTask(request);
+                return m_projectHttpApi->dispatchPublicationTask(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), QStringLiteral("/api/v1/publication-tasks/reconcile"),
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->reconcilePublicationTask(request);
             });
     }
 }

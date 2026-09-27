@@ -52,7 +52,7 @@ bool nullableSourceEventId(const QJsonValue &input,
     return true;
 }
 
-bool decodeEvent(const QJsonObject &input, ForwardEvent *output)
+bool decodeEventFields(const QJsonObject &input, ForwardEvent *output)
 {
     if (!wire::exactFields(
             input, {QStringLiteral("eventId"), QStringLiteral("eventKind"),
@@ -123,6 +123,11 @@ bool decodeEvent(const QJsonObject &input, ForwardEvent *output)
 }
 
 }  // namespace
+
+bool EventBatchCodec::decodeEvent(const QJsonObject &input, ForwardEvent *event)
+{
+    return event && decodeEventFields(input, event);
+}
 
 bool EventBatchCodec::decode(QByteArrayView payload, EventBatch *batch,
                              QString *error)

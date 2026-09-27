@@ -5,7 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../../web/shared/communication-inputs/browser.js"), "utf8")
+  + "\n" + fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
 const markup = fs.readFileSync(path.join(__dirname, "../../web/shell/index.html"), "utf8");
 for (const id of ["draft-create-form", "draft-find-button",
   "draft-channel-form", "draft-channel-check", "draft-channel-find",
@@ -40,6 +41,7 @@ const revisionRequests = [];
 const channelRequests = [];
 const pointRequests = [];
 let sourceLookups = 0;
+let projectLookups = 0;
 let creationStatus = 201;
 let channelRevisionVersion = "1";
 const window = {
@@ -53,9 +55,11 @@ const context = vm.createContext({window,
   fetch: async (url, options = {}) => {
     if (url === "/api/v1/auth/me")
       return {ok: true, status: 200, json: async () => session};
-    if (url.startsWith("/api/v1/projects?"))
+    if (url.startsWith("/api/v1/projects?")) {
+      ++projectLookups;
       return {ok: true, status: 200, json: async () =>
         ({schemaVersion: "1", projects: [project], nextAfterProjectId: null})};
+    }
     if (url.startsWith("/api/v1/iam/users?"))
       return {ok: true, status: 200, json: async () =>
         ({schemaVersion: "1", projectId: project.projectId, users: [], nextAfterUserId: null})};
@@ -155,6 +159,15 @@ const context = vm.createContext({window,
           status: "pending_authorization", updatedAt: "2026-09-25T00:00:00Z"})}
         : {ok: false, status: 409, json: async () => ({code: "PUBLICATION_SOURCE_CONFLICT"})};
     }
+    if (url.startsWith("/api/v1/publication-tasks?")) {
+      project.status = "active";
+      project.activeRevisionId = "revision-after";
+      project.rowVersion = "6";
+      return {ok: true, status: 200, json: async () => ({schemaVersion: "1",
+        projectId: "project-1", publicationId: "activation-1",
+        revisionId: "revision-after", nodeId: "node-1", status: "completed",
+        updatedAt: "2026-09-26T00:00:00Z"})};
+    }
     throw Error(`unexpected fetch: ${url}`);
   }
 });
@@ -229,6 +242,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(pointBody.expectedRevisionRowVersion, "2");
   assert.equal(pointBody.iec104Inputs[0].channelId, "channel-new");
   assert.equal(pointBody.historyPolicy.onValueChange, true);
+  assert.equal(pointBody.historyPolicy.inputSource, "realtime");
   assert.equal(Object.hasOwn(pointBody, "approved"), false);
   assert.equal(pointRequests[0].headers["X-CSRF-Token"], "csrf-token");
   assert.match(element("#draft-point-message").textContent, /已保存/);
@@ -299,5 +313,16 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(revisionRequests.length, 2);
   assert.equal(JSON.parse(revisionRequests[1].body).expectedActiveRevisionId, null);
   assert.equal(JSON.parse(revisionRequests[1].body).expectedProjectRowVersion, "4");
+  const previousLookups = projectLookups;
+  element("#publication-task-form").trigger("submit");
+  await tick();
+  assert.equal(projectLookups, previousLookups + 1);
+  assert.equal(element("#publication-create-button").disabled, true);
+  assert.equal(element("#publication-create-source-version").value, "");
+  element("#draft-create-id").value = "revision-following";
+  element("#draft-create-form").trigger("submit");
+  await tick();
+  assert.equal(JSON.parse(revisionRequests[2].body).expectedActiveRevisionId, "revision-after");
+  assert.equal(JSON.parse(revisionRequests[2].body).expectedProjectRowVersion, "6");
   console.log("publication create: OK");
 })().catch(error => { console.error(error); process.exitCode = 1; });

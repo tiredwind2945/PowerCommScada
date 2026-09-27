@@ -35,6 +35,8 @@ desktop.ini
 .env.*
 !.env.example
 config/local/
+/install/server.json
+/install/server.env
 /config/mysql-test.ps1
 config/*.local.*
 config/**/secrets.*

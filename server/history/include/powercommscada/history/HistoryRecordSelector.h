@@ -11,6 +11,8 @@ namespace powercommscada::history {
 
 /// 仅决定已验证实时增量是否形成原始历史候选，不负责写库或生成周期样本。
 /// 应按有界数据分区分别实例化；仅收到新观测时才可能触发周期/最长间隔判定。
+enum class HistoryInputSource { Realtime, Events };
+
 struct HistoryRecordPolicy
 {
     bool onValueChange = true;
@@ -19,6 +21,7 @@ struct HistoryRecordPolicy
     std::optional<quint64> maximumGapMillis;
     // 只应用于 float64；整数、累计量和其他类型保持精确比较。
     double floatDeadband = 0.0;
+    HistoryInputSource inputSource = HistoryInputSource::Realtime;
 
     bool operator==(const HistoryRecordPolicy &other) const
     {
@@ -26,13 +29,17 @@ struct HistoryRecordPolicy
             && onQualityChange == other.onQualityChange
             && periodicMillis == other.periodicMillis
             && maximumGapMillis == other.maximumGapMillis
-            && floatDeadband == other.floatDeadband;
+            && floatDeadband == other.floatDeadband
+            && inputSource == other.inputSource;
     }
     bool operator!=(const HistoryRecordPolicy &other) const
     { return !(*this == other); }
 };
 
 bool validateHistoryRecordPolicy(const HistoryRecordPolicy &policy);
+bool historyRecordRequired(const realtime::PointState &previous,
+                           const realtime::PointState &point,
+                           const HistoryRecordPolicy &policy);
 
 enum class HistoryRecordDecision {
     Record,

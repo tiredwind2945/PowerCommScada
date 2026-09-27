@@ -93,7 +93,7 @@ void TestAppConfig::defaultsListenOnLoopback()
 
     QCOMPARE(config.schemaVersion, AppConfig::kSupportedSchemaVersion);
     QCOMPARE(config.http.listenAddress, QStringLiteral("127.0.0.1"));
-    QCOMPARE(config.http.port, static_cast<quint16>(8080));
+    QCOMPARE(config.http.port, static_cast<quint16>(8000));
 }
 
 void TestAppConfig::missingFileIsReported()
@@ -416,7 +416,7 @@ void TestAppConfig::failedLoadDoesNotExposePartialConfig()
 
     QVERIFY(!result.ok());
     QCOMPARE(result.config.http.listenAddress, QStringLiteral("127.0.0.1"));
-    QCOMPARE(result.config.http.port, static_cast<quint16>(8080));
+    QCOMPARE(result.config.http.port, static_cast<quint16>(8000));
 }
 
 QTEST_APPLESS_MAIN(TestAppConfig)

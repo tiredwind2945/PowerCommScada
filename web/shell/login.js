@@ -9,6 +9,7 @@ const API = Object.freeze({
   users: "/api/v1/iam/users",
   realtimeLatest: "/api/v1/realtime/points/latest",
   historyPoints: "/api/v1/history/points",
+  historyEvents: "/api/v1/history/events",
   historyTrends: "/api/v1/history/trends",
   realtimeSubscribe: "/api/v1/realtime/points/subscribe",
   publicationTasks: "/api/v1/publication-tasks",
@@ -20,7 +21,8 @@ const API = Object.freeze({
   draftChannelRevision: "/api/v1/draft-channels/revision",
   draftPoints: "/api/v1/draft-points",
   draftPointRevision: "/api/v1/draft-points/revision",
-  publicationDispatch: "/api/v1/publication-tasks/dispatch"
+  publicationDispatch: "/api/v1/publication-tasks/dispatch",
+  publicationReconcile: "/api/v1/publication-tasks/reconcile"
 });
 
 function emptyEngineering() {
@@ -284,9 +286,10 @@ function renderEngineering() {
   detail.hidden = !data.publication;
   const dispatchButton = document.querySelector("#publication-dispatch-button");
   dispatchButton.hidden = !data.publication
-    || data.publication.status !== "pending_authorization";
+    || !["pending_authorization", "actual_unknown"].includes(data.publication.status);
   dispatchButton.disabled = data.dispatchingPublication || data.loadingPublication;
-  dispatchButton.textContent = data.dispatchingPublication ? "正在受理…" : "派发此任务";
+  dispatchButton.textContent = data.dispatchingPublication ? "正在受理…"
+    : data.publication?.status === "actual_unknown" ? "核查节点实际配置" : "派发此任务";
   if (data.publication) {
     document.querySelector("#publication-task-status").textContent =
       publicationStatusNames[data.publication.status] || data.publication.status;
@@ -466,8 +469,14 @@ async function loadPublicationTask() {
       throw new Error("invalid publication task");
     data.publication = payload;
     data.publicationMessage = payload.status === "actual_unknown"
-      ? "节点实际版本需要核对；请勿根据此状态重发激活命令。"
-      : "已读取任务的持久状态";
+      ? "节点实际版本待核对，可执行只读核查；核查不会重新激活配置。"
+      : payload.status === "completed"
+        ? "发布已完成。"
+        : "已读取任务的持久状态";
+    if (payload.status === "completed") {
+      clearPublicationSource();
+      await loadProjects(false);
+    }
   } catch (_) {
     if (epoch === state.epoch && serial === data.publicationLookupSerial)
       data.publicationMessage = "无法连接发布任务服务，请重试";
@@ -706,9 +715,9 @@ async function createDraftChannel() {
     reconnectIntervalMs,
     automaticGeneralInterrogation: document.querySelector("#draft-channel-gi").checked};
   if (![channelId, nodeId].every(value => pointIdPattern.test(value))
-      || !Number.isInteger(port) || port < 1 || port > 65535
-      || !Number.isInteger(commonAddress) || commonAddress < 1
-      || commonAddress > 65535 || !Number.isInteger(reconnectIntervalMs)
+      || !PowerCommCommunicationInputsV1.port(port)
+      || !PowerCommCommunicationInputsV1.scadaCommonAddress(commonAddress)
+      || !Number.isInteger(reconnectIntervalMs)
       || reconnectIntervalMs < 1 || reconnectIntervalMs > 3600000
       || !settings.remoteAddress || settings.remoteAddress.length > 128
       || settings.localAddress.length > 128 || settings.stationTimeZone.length > 128) {
@@ -900,7 +909,7 @@ async function createDraftPoint() {
     analog: [9, 10, 11, 12, 13, 14, 21, 34, 35, 36]};
   if (![pointId, bindingId, channelId].every(value => pointIdPattern.test(value))
       || !name || name.length > 200 || unit.length > 32
-      || !Number.isInteger(ioa) || ioa < 0 || ioa > 16777215
+      || !PowerCommCommunicationInputsV1.informationObjectAddress(ioa)
       || !allowed[type]?.includes(typeId)) {
     data.draftPointMessage = "请核对逻辑点、来源通道、IOA 和 TypeId。";
     renderEngineering();
@@ -908,7 +917,9 @@ async function createDraftPoint() {
   }
   const historyPolicy = document.querySelector("#draft-point-history").checked
     ? {schemaVersion: 1, onValueChange: true, onQualityChange: true,
-      periodicMillis: null, maximumGapMillis: null, floatDeadband: 0}
+      periodicMillis: null, maximumGapMillis: null, floatDeadband: 0,
+      inputSource: document.querySelector("#draft-point-history-source").value === "events"
+        ? "events" : "realtime"}
     : null;
   const epoch = state.epoch;
   const serial = ++data.draftPointSerial;
@@ -1280,15 +1291,16 @@ async function createPublicationTask() {
 async function dispatchPublicationTask() {
   const data = state.engineering;
   const task = data.publication;
-  if (!task || task.status !== "pending_authorization"
+  if (!task || !["pending_authorization", "actual_unknown"].includes(task.status)
       || data.dispatchingPublication || data.loadingPublication
       || task.projectId !== data.selectedProjectId) return;
   const epoch = state.epoch;
   data.dispatchingPublication = true;
-  data.publicationMessage = "正在受理派发…";
+  const reconcile = task.status === "actual_unknown";
+  data.publicationMessage = reconcile ? "正在受理只读核查…" : "正在受理派发…";
   renderEngineering();
   try {
-    const response = await fetch(API.publicationDispatch, {
+    const response = await fetch(reconcile ? API.publicationReconcile : API.publicationDispatch, {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
       body: JSON.stringify({ schemaVersion: "1", projectId: task.projectId,
@@ -1305,7 +1317,8 @@ async function dispatchPublicationTask() {
         || payload.projectId !== task.projectId
         || payload.publicationId !== task.publicationId)
       throw new Error("invalid dispatch response");
-    data.publicationMessage = "已受理派发；请查询持久状态确认结果";
+    data.publicationMessage = reconcile ? "已受理核查；请查询持久状态确认结果"
+      : "已受理派发；请查询持久状态确认结果";
     data.publication = null;
   } catch (_) {
     if (epoch === state.epoch)
@@ -1555,6 +1568,7 @@ function renderOpsHistory() {
   const ops = state.ops;
   document.querySelector("#ops-history").hidden = !ops.active;
   document.querySelector("#ops-history-load").disabled = !ops.active || ops.historyLoading;
+  document.querySelector("#ops-history-source").disabled = ops.historyLoading;
   const next = document.querySelector("#ops-history-next");
   next.hidden = !ops.active || !ops.historyNextAfter;
   next.disabled = ops.historyLoading;
@@ -1568,7 +1582,8 @@ function renderOpsHistory() {
       pointValueLabel(sample.point.value),
       `${quality.validity} · ${quality.freshness}${quality.test ? " · 测试" : ""}${quality.substituted ? " · 替代" : ""}`,
       pointTimeLabel(sample.point.sourceTime),
-      `${sample.nodeId} / ${sample.streamId} / ${sample.sequence}`];
+      `${sample.nodeId} / ${sample.streamId} / ${sample.sequence}`
+        + (sample.event ? ` · ${sample.event.eventId} · ${sample.event.origin} · ${sample.event.effectiveConfigRevision}` : "")];
     for (const value of cells) {
       const cell = document.createElement("td");
       cell.textContent = value;
@@ -1704,6 +1719,8 @@ async function loadOpsHistory(nextPage = false) {
   if (!opsIsActive(generation) || ops.historyLoading) return;
   if (nextPage && (!ops.historyNextAfter || !ops.historyRange)) return;
   if (!nextPage) {
+    ops.historyInputSource = document.querySelector("#ops-history-source").value === "events"
+      ? "events" : "realtime";
     const hours = Number(document.querySelector("#ops-history-window").value);
     if (hours !== 1 && hours !== 24) return;
     const now = Math.floor(Date.now() / 1000);
@@ -1713,6 +1730,7 @@ async function loadOpsHistory(nextPage = false) {
     ops.historyPage = 0;
     ops.historySamples = [];
   }
+  const events = ops.historyInputSource === "events";
   const params = new URLSearchParams({projectId: ops.key.projectId,
     pointId: ops.key.pointId, ...ops.historyRange, limit: "100"});
   if (nextPage) {
@@ -1720,16 +1738,16 @@ async function loadOpsHistory(nextPage = false) {
     params.set("afterSeconds", cursor.seconds);
     params.set("afterNanos", String(cursor.nanos));
     params.set("afterNodeId", cursor.nodeId);
-    params.set("afterInstanceId", cursor.instanceId);
+    if (!events) params.set("afterInstanceId", cursor.instanceId);
     params.set("afterStreamId", cursor.streamId);
-    params.set("afterSessionEpoch", cursor.sessionEpoch);
+    if (!events) params.set("afterSessionEpoch", cursor.sessionEpoch);
     params.set("afterSequence", cursor.sequence);
   }
   ops.historyLoading = true;
   ops.historyMessage = "正在读取历史样本…";
   renderOpsHistory();
   try {
-    const response = await fetch(`${API.historyPoints}?${params}`, {
+    const response = await fetch(`${events ? API.historyEvents : API.historyPoints}?${params}`, {
       credentials: "same-origin", cache: "no-store"
     });
     const payload = await responseJson(response);
@@ -1740,6 +1758,10 @@ async function loadOpsHistory(nextPage = false) {
         ? "当前会话没有此点的历史读取权限。"
         : publicError(payload, "历史查询暂不可用，请稍后重试");
       return;
+    }
+    if (events && Array.isArray(payload.samples)) {
+      payload.samples = payload.samples.map(sample => ({...sample,
+        point: sample.event, sequence: sample.event?.sequence}));
     }
     const nextAfter = payload.nextAfter ?? null;
     if (payload.schemaVersion !== 1 || payload.projectId !== ops.key.projectId
@@ -1754,15 +1776,18 @@ async function loadOpsHistory(nextPage = false) {
         || (nextAfter && (typeof nextAfter.seconds !== "string"
           || !Number.isInteger(nextAfter.nanos)
           || typeof nextAfter.nodeId !== "string"
-          || typeof nextAfter.instanceId !== "string"
+          || (!events && typeof nextAfter.instanceId !== "string")
           || typeof nextAfter.streamId !== "string"
-          || typeof nextAfter.sessionEpoch !== "string"
+          || (!events && typeof nextAfter.sessionEpoch !== "string")
           || typeof nextAfter.sequence !== "string"))
         || payload.samples.some(sample => !sample?.point
           || sample.point.pointId !== ops.key.pointId
           || !sample.point.value || !sample.point.quality
           || typeof sample.nodeId !== "string" || typeof sample.streamId !== "string"
-          || typeof sample.sequence !== "string"))
+          || typeof sample.sequence !== "string"
+          || (events && (sample.event?.eventKind !== "pointTransition"
+            || typeof sample.event.eventId !== "string"
+            || typeof sample.event.effectiveConfigRevision !== "string"))))
       throw new Error("invalid history response");
     ops.historySamples = payload.samples;
     ops.historyNextAfter = nextAfter;
@@ -2060,6 +2085,13 @@ document.querySelector("#ops-point-form").addEventListener("submit", event => {
 
 document.querySelector("#ops-history-load").addEventListener("click", () => {
   void loadOpsHistory();
+});
+
+document.querySelector("#ops-history-source").addEventListener("change", () => {
+  state.ops.historyNextAfter = null;
+  state.ops.historySamples = [];
+  state.ops.historyMessage = "记录来源已切换，请查询历史。";
+  renderOpsHistory();
 });
 
 document.querySelector("#ops-history-next").addEventListener("click", () => {

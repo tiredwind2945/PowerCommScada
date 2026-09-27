@@ -552,7 +552,8 @@ MySqlPublicationTaskRepository::loadCurrentSource(
         || (expectedStatus != project::PublicationTaskStatus::PendingAuthorization
             && expectedStatus != project::PublicationTaskStatus::Preparing
             && expectedStatus != project::PublicationTaskStatus::Prepared
-            && expectedStatus != project::PublicationTaskStatus::Activating))
+            && expectedStatus != project::PublicationTaskStatus::Activating
+            && expectedStatus != project::PublicationTaskStatus::ActualUnknown))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务 ID 无效"),
             QStringLiteral("PUBLICATION_SOURCE_QUERY_INVALID")));
@@ -711,6 +712,14 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     QStringView publicationId, quint64 expectedTaskRowVersion,
     quint64 expectedProjectRowVersion, QStringView actualRevisionId)
 {
+    return commitApplied(publicationId, expectedTaskRowVersion, expectedProjectRowVersion,
+        actualRevisionId, project::PublicationTaskStatus::NodeAppliedPendingCommit);
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied(
+    QStringView publicationId, quint64 expectedTaskRowVersion,
+    quint64 expectedProjectRowVersion, QStringView actualRevisionId, project::PublicationTaskStatus expectedStatus)
+{
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(
         QStringLiteral("mysql-publication-task-repository"));
@@ -790,7 +799,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const bool activationRequired = taskRow.value(7).toBool();
     const bool sourceValid = taskRow.value(0).toString() == projectId
         && taskRow.value(8).toString()
-               == QStringLiteral("node_applied_pending_commit")
+               == project::publicationTaskStatusName(expectedStatus)
         && taskRow.value(9).toULongLong() == expectedTaskRowVersion
         && taskRow.value(10).toString() == projectId
         && taskRow.value(11).toString() == QStringLiteral("draft")
@@ -853,9 +862,10 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     taskUpdate.prepare(QStringLiteral(
         "UPDATE project_publication_tasks SET task_status='completed', "
         "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
-        "WHERE publication_id=? AND task_status='node_applied_pending_commit' "
+        "WHERE publication_id=? AND task_status=? "
         "AND row_version=?"));
     taskUpdate.addBindValue(publicationId.toString());
+    taskUpdate.addBindValue(project::publicationTaskStatusName(expectedStatus));
     taskUpdate.addBindValue(QVariant::fromValue(expectedTaskRowVersion));
     if (!taskUpdate.exec())
         return fail(sqlError(QStringLiteral("无法完成发布任务"), taskUpdate.lastError(),
@@ -873,6 +883,54 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
             QStringLiteral("无法核实发布确认结果"),
             QStringLiteral("PUBLICATION_COMMIT_VERIFY_UNKNOWN")));
     return Result::success(*stored.value());
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObservedSingleNode(
+    QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
+    QStringView observedRevision, QStringView observedPublication, QByteArrayView observedModelSha256)
+{
+    using Result = DbResult<project::PublicationTask>;
+    auto source = loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
+    if (!source) return Result::failure(source.error());
+    const auto &task = source.value().task;
+    const auto conflict = [] {
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("节点实际配置与发布核查证据不一致"),
+            QStringLiteral("PUBLICATION_RECONCILE_CONFLICT")));
+    };
+    if (task.rowVersion != taskRowVersion || source.value().projectRowVersion != projectRowVersion
+        || observedModelSha256.size() != 64) return conflict();
+    if (observedRevision == task.revisionId) {
+        if (observedPublication != task.publicationId || observedModelSha256 != task.modelSha256)
+            return conflict();
+        return commitApplied(publicationId, taskRowVersion, projectRowVersion,
+            observedRevision, project::PublicationTaskStatus::ActualUnknown);
+    }
+    if (task.expectedActualRevision.isEmpty() || observedRevision != task.expectedActualRevision)
+        return conflict();
+    // One statement locks/checks the authoritative baseline and its immutable
+    // artifact while resolving the task. Unknown never transitions on a claim
+    // of the revision name alone.
+    QSqlQuery update(m_impl->database);
+    update.prepare(QStringLiteral(
+        "UPDATE project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
+        "JOIN project_node_runtime_artifacts a ON a.revision_id=p.active_revision_id AND a.node_id=t.node_id "
+        "SET t.task_status='failed', t.row_version=t.row_version+1, t.updated_at=UTC_TIMESTAMP(6) "
+        "WHERE t.publication_id=? AND t.task_status='actual_unknown' AND t.row_version=? "
+        "AND p.row_version=? AND p.active_revision_id=t.expected_actual_revision "
+        "AND p.active_revision_id=? AND a.model_sha256=?"));
+    update.addBindValue(publicationId.toString());
+    update.addBindValue(QVariant::fromValue(taskRowVersion));
+    update.addBindValue(QVariant::fromValue(projectRowVersion));
+    update.addBindValue(observedRevision.toString());
+    update.addBindValue(QString::fromLatin1(observedModelSha256));
+    if (!update.exec()) return Result::failure(error(DbErrorCode::CommitResultUnknown,
+        QStringLiteral("发布核查保存结果未知，请重新读取任务"), QStringLiteral("PUBLICATION_RECONCILE_WRITE_UNKNOWN")));
+    if (update.numRowsAffected() != 1) return conflict();
+    const auto result = find(publicationId);
+    if (!result || !result.value()) return Result::failure(error(DbErrorCode::CommitResultUnknown,
+        QStringLiteral("发布核查保存结果未知，请重新读取任务"), QStringLiteral("PUBLICATION_RECONCILE_READ_UNKNOWN")));
+    return Result::success(*result.value());
 }
 
 } // namespace powercommscada::persistence::mysql

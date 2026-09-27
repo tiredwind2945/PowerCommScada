@@ -19,6 +19,9 @@ struct Activity
     std::atomic<quintptr> recoveryOn{0};
     std::atomic<quintptr> revisionsOn{0};
     std::atomic<quintptr> creationOn{0};
+    std::atomic<quintptr> reconciliationOn{0};
+    std::atomic<int> reconciliations{0};
+    std::atomic<unsigned long> readDelayMilliseconds{200};
     std::atomic<int> creations{0};
     std::atomic<bool> recoveryFails{false};
     std::atomic<bool> revisionsFail{false};
@@ -137,13 +140,30 @@ public:
         ++current.task.rowVersion;
         return persistence::DbResult<project::PublicationTask>::success(current.task);
     }
+    persistence::DbResult<project::PublicationTask> reconcileObservedSingleNode(
+        QStringView id, quint64 taskVersion, quint64 projectVersion,
+        QStringView observedRevision, QStringView observedPublication,
+        QByteArrayView observedDigest) override
+    {
+        activity->reconciliationOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
+        ++activity->reconciliations;
+        if (id != current.task.publicationId || taskVersion != current.task.rowVersion
+            || projectVersion != current.projectRowVersion
+            || observedRevision != current.task.revisionId
+            || observedPublication != current.task.publicationId
+            || observedDigest != QByteArrayView(current.task.modelSha256))
+            return persistence::DbResult<project::PublicationTask>::failure(
+                {persistence::DbErrorCode::Conflict, {}, {}, false});
+        current.task.status = project::PublicationTaskStatus::Completed;
+        return persistence::DbResult<project::PublicationTask>::success(current.task);
+    }
     persistence::DbResult<project::CurrentPublicationSource> loadCurrentSource(
         QStringView id, project::PublicationTaskStatus =
             project::PublicationTaskStatus::PendingAuthorization) override
     {
         activity->readOn = reinterpret_cast<quintptr>(QThread::currentThreadId());
         activity->reading = true;
-        QThread::msleep(200);
+        QThread::msleep(activity->readDelayMilliseconds.load());
         if (id != current.task.publicationId)
             return persistence::DbResult<project::CurrentPublicationSource>::failure(
                 {persistence::DbErrorCode::NotFound, {}, {}, false});
@@ -200,6 +220,9 @@ private slots:
     void boundsRequestsAndOwnsRepositoryThread();
     void recoveryFailurePreventsWorkerStartup();
     void revisionReadFailurePreventsWorkerStartup();
+    void reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite_data();
+    void reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite();
+    void reconciliationCommitsOnRepositoryThread();
 };
 
 void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
@@ -344,6 +367,93 @@ void TestPublicationPreparationWorker::revisionReadFailurePreventsWorkerStartup(
     QVERIFY(error.contains(QStringLiteral("REVISION_TEST_FAILURE")));
     QCOMPARE(activity->revisionsOn.load(), activity->createdOn.load());
     QVERIFY(worker.startupActiveRevisions().isEmpty());
+    QVERIFY(worker.stop());
+}
+
+void TestPublicationPreparationWorker::reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite_data()
+{
+    QTest::addColumn<QString>("caseName");
+    for (const QString &name : {QStringLiteral("old-proof"),QStringLiteral("future-proof"),
+             QStringLiteral("missing-time"),QStringLiteral("unknown-state"),QStringLiteral("wrong-node"),
+             QStringLiteral("wrong-instance"),QStringLiteral("old-epoch"),QStringLiteral("wrong-project"),
+             QStringLiteral("revoked-session"),QStringLiteral("revoked-permission"),
+             QStringLiteral("stale-authorization"),QStringLiteral("missing-query-capability"),
+             QStringLiteral("slow-source")})
+        QTest::newRow(qPrintable(name)) << name;
+}
+
+void TestPublicationPreparationWorker::reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite()
+{
+    QFETCH(QString,caseName);
+    const auto now=QDateTime::currentDateTimeUtc();
+    auto activity=std::make_shared<Activity>();
+    activity->readDelayMilliseconds=caseName==QStringLiteral("slow-source")?2200:0;
+    project::BoundedPublicationPreparationWorker worker(
+        [activity,now](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
+            auto repository=std::make_unique<FakeTasks>(activity,now);
+            repository->current.task.status=project::PublicationTaskStatus::ActualUnknown;
+            return repository;
+        });
+    QVERIFY(worker.start());
+    auto current=session(now);
+    auto admitted=welcome();
+    QSet<QString> capabilities{QStringLiteral("configStateQuery")};
+    integration::forward_::ConfigState observation;
+    observation.query={QStringLiteral("query-1"),QStringLiteral("project-1"),QStringLiteral("node-1"),
+                       QStringLiteral("instance-1"),1};
+    observation.committed=true;
+    observation.publicationId=QStringLiteral("publication-1");
+    observation.actualRevision=QStringLiteral("revision-1");
+    observation.modelSha256=source(now).task.modelSha256;
+    auto observedAt=now;
+    if (caseName==QStringLiteral("old-proof")) observedAt=now.addSecs(-3);
+    else if (caseName==QStringLiteral("future-proof")) observedAt=now.addSecs(30);
+    else if (caseName==QStringLiteral("missing-time")) observedAt={};
+    else if (caseName==QStringLiteral("unknown-state")) observation.committed=false;
+    else if (caseName==QStringLiteral("wrong-node")) observation.query.nodeId=QStringLiteral("other-node");
+    else if (caseName==QStringLiteral("wrong-instance")) observation.query.instanceId=QStringLiteral("old-instance");
+    else if (caseName==QStringLiteral("old-epoch")) observation.query.sessionEpoch=2;
+    else if (caseName==QStringLiteral("wrong-project")) observation.query.projectId=QStringLiteral("other-project");
+    else if (caseName==QStringLiteral("revoked-session")) current.success->session.revokedAtUtc=now;
+    else if (caseName==QStringLiteral("revoked-permission")) current.success->authorization.bindings.clear();
+    else if (caseName==QStringLiteral("stale-authorization")) current.success->user.authzVersion++;
+    else if (caseName==QStringLiteral("missing-query-capability")) capabilities.clear();
+    auto request=worker.submitReconcile(QStringLiteral("publication-1"),current,admitted,
+                                        capabilities,observation,observedAt);
+    QVERIFY(request.accepted());
+    request.result.waitForFinished();
+    QVERIFY2(!request.result.result(),qPrintable(caseName));
+    QCOMPARE(activity->reconciliations.load(),0);
+    QCOMPARE(activity->reconciliationOn.load(),quintptr{0});
+    QVERIFY(worker.stop());
+}
+
+void TestPublicationPreparationWorker::reconciliationCommitsOnRepositoryThread()
+{
+    const auto now=QDateTime::currentDateTimeUtc();
+    auto activity=std::make_shared<Activity>();activity->readDelayMilliseconds=0;
+    project::BoundedPublicationPreparationWorker worker(
+        [activity,now](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
+            auto repository=std::make_unique<FakeTasks>(activity,now);
+            repository->current.task.status=project::PublicationTaskStatus::ActualUnknown;
+            return repository;
+        });
+    QVERIFY(worker.start());
+    integration::forward_::ConfigState observation;
+    observation.query={QStringLiteral("query-1"),QStringLiteral("project-1"),QStringLiteral("node-1"),
+                       QStringLiteral("instance-1"),1};
+    observation.committed=true;
+    observation.publicationId=QStringLiteral("publication-1");
+    observation.actualRevision=QStringLiteral("revision-1");
+    observation.modelSha256=source(now).task.modelSha256;
+    auto request=worker.submitReconcile(QStringLiteral("publication-1"),session(now),welcome(),
+        {QStringLiteral("configStateQuery")},observation,now);
+    QVERIFY(request.accepted());request.result.waitForFinished();
+    QVERIFY(request.result.result());
+    QCOMPARE(request.result.result().value().status,project::PublicationTaskStatus::Completed);
+    QCOMPARE(activity->reconciliations.load(),1);
+    QCOMPARE(activity->reconciliationOn.load(),activity->createdOn.load());
+    QVERIFY(activity->reconciliationOn.load()!=reinterpret_cast<quintptr>(QThread::currentThreadId()));
     QVERIFY(worker.stop());
 }
 
