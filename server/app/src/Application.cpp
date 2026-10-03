@@ -66,6 +66,7 @@ const QString kDraftChannelPath = QStringLiteral("/api/v1/draft-channels");
 const QString kDraftChannelRevisionPath =
     QStringLiteral("/api/v1/draft-channels/revision");
 const QString kDraftPointPath = QStringLiteral("/api/v1/draft-points");
+const QString kDraftPointListPath = QStringLiteral("/api/v1/draft-points/list");
 const QString kDraftPointRevisionPath =
     QStringLiteral("/api/v1/draft-points/revision");
 const QString kRealtimePointPath = QStringLiteral("/api/v1/realtime/points/latest");
@@ -338,7 +339,7 @@ bool Application::start(QString *error)
                 if (loadError) *loadError = QStringLiteral("无法连接已发布点位仓储");
                 return std::nullopt;
             }
-            const auto result = repository.value()->publishedInputBindings(
+            const auto result = repository.value()->publishedForwardInputBindings(
                 projectId, revisionId, nodeId);
             if (!result) {
                 if (loadError) *loadError = result.error().userMessage;
@@ -346,7 +347,7 @@ bool Application::start(QString *error)
             }
             QHash<QString, integration::forward_::TrustedSnapshotBinding> bindings;
             for (auto it = result.value().cbegin(); it != result.value().cend(); ++it)
-                bindings.insert(it.key(), {it->bindingId, it->channelId});
+                bindings.insert(it.key(), {it->bindingId, it->channelId, it->sourceProtocol, it->valueKind});
             return bindings;
         };
         ForwardIngress::CheckpointLoader checkpointLoader =
@@ -595,6 +596,11 @@ void Application::registerRoutes()
         [this](const transport::HttpRequest &) {
             return m_webShellHttpApi->script();
         });
+    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/channel-ui.js"),
+        [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelScript(); });
+    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/channel-ui.css"),
+        [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelStylesheet(); });
+
 
     m_health.addCheck(QStringLiteral("module-lifecycle"), [this]() {
         if (m_modules.isStarted()) {
@@ -849,6 +855,21 @@ void Application::registerRoutes()
                 return m_projectHttpApi->createDraftChannel(request);
             });
         m_transport->addAsyncRoute(
+            QStringLiteral("PUT"), kDraftChannelPath,
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->updateDraftChannel(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("DELETE"), kDraftChannelPath,
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->deleteDraftChannel(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), QStringLiteral("/api/v1/draft-channels/list"),
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->draftChannelList(request);
+            });
+        m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftChannelPath,
             [this](const transport::HttpRequest &request) {
                 return m_projectHttpApi->draftChannel(request);
@@ -862,6 +883,16 @@ void Application::registerRoutes()
             QStringLiteral("POST"), kDraftPointPath,
             [this](const transport::HttpRequest &request) {
                 return m_projectHttpApi->createDraftPoint(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("PUT"), kDraftPointPath,
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->updateDraftPoint(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kDraftPointListPath,
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->draftPointList(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftPointPath,

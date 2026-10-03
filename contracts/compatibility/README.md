@@ -2,13 +2,16 @@
 
 `matrix.json` 当前只登记 SCADA 0.1.0 / Forward 0.1.0 / Framework App 0.7.0、
 内部协议 v1、模型 schema 6 的组合。**这是当前结构兼容范围，不是已发布版本或任意独立升级承诺。**
-Forward 的 `packaging/dependencies.lock.json` 选择矩阵行并锁定两类内容摘要：
+Forward 的 `packaging/dependencies.lock.json` 选择矩阵行并锁定五类内容摘要：
 
 - `contracts/forward/v1/` 全部 JSON schema 与共用示例；
-- `web/shared/communication-inputs/` 的包声明、执行代码与字段 schema。
+- `web/shared/communication-inputs/` 的包声明、执行代码与字段 schema；
+- `web/shared/channel-ui/` 的包声明、React 组件、字段模型和 CSS（`sharedChannelUiVersion` / `sharedChannelUiSha256`）；
+- `web/shared/point-ui/` 的包声明、React 组件、字段模型和 CSS（`sharedPointUiVersion` / `sharedPointUiSha256`）；
+- `web/shared/binding-ui/` 的包声明、React 绑定列表 / 字段组件、字段模型和 CSS（`sharedBindingUiVersion` / `sharedBindingUiSha256`）。
 
 `verify_compatibility.py` 检查实际两产品/App 版本、Framework 模型声明、发布消息协议/模型、
-共享包版本和实际依赖目录以及上述摘要。旧的精确 Git 修订锁与干净源码要求仍由 Forward
+共享包版本和实际依赖目录、点表包对绑定包的精确 peer 版本以及上述摘要。旧的精确 Git 修订锁与干净源码要求仍由 Forward
 发布门禁检查；新增矩阵不改写它们。当前工作区可通过结构检查，但未提交或未更新审核后的
 修订锁仍不能作为正式发布包。发布还必须执行现有 C++ 共用示例/配置应用测试、Web 测试及
 交付测试，摘要匹配不能替代运行互操作验证。

@@ -7,6 +7,21 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_communication_inputs
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_communication_inputs.mjs")
+    add_test(NAME powercommscada_web_channel_client
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/channel-client.test.mjs")
+    add_test(NAME powercommscada_web_point_client
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/point-client.test.mjs")
+    add_test(NAME powercommscada_web_point_model
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/point-model.test.mjs")
+    add_test(NAME powercommscada_web_binding_client
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/binding-client.test.mjs")
+    add_test(NAME powercommscada_web_binding_model
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/binding-model.test.mjs")
     add_test(NAME powercommscada_web_publication_create
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_create.js")

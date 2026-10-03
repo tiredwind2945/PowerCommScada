@@ -1,0 +1,25 @@
+{
+  "protocolVersion": "1",
+  "schemaVersion": 1,
+  "messageType": "ForwardWelcome",
+  "nodeId": "node-1",
+  "instanceId": "instance-1",
+  "managementAuthority": "scada",
+  "sessionEpoch": "7",
+  "maxBatchBytes": 4096,
+  "projects": [
+    {
+      "projectId": "project-a",
+      "expectedConfigRevision": "revision-4"
+    },
+    {
+      "projectId": "project-b",
+      "expectedConfigRevision": null
+    }
+  ],
+  "negotiatedCapabilities": [
+    "capabilityNegotiationV1",
+    "iec61850DataV1",
+    "iec61850ResourcesV1"
+  ]
+}

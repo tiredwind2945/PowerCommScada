@@ -491,6 +491,16 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/iam/users")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/latest")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/subscribe")));
+    const auto channelScript = requestBytes(&client,
+        QUrl(baseUrl + QStringLiteral("/assets/channel-ui.js")), &statusCode, &contentType);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
+    QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/draft-channels/list")));
+    const auto channelStyles = requestBytes(&client,
+        QUrl(baseUrl + QStringLiteral("/assets/channel-ui.css")), &statusCode, &contentType);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/css")));
+    QVERIFY(channelStyles.contains(QByteArrayLiteral("pc-channel-table")));
 
     application.stop();
 }

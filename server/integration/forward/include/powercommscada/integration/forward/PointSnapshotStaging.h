@@ -11,6 +11,8 @@ struct TrustedSnapshotBinding
 {
     QString bindingId;
     QString channelId;
+    QString sourceProtocol;
+    QString valueKind;
 };
 
 /// 已完成校验的隔离映像。它不代表当前有效实时值；调用方仍须原子安装后

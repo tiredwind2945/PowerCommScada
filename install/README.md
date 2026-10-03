@@ -6,15 +6,14 @@
 ./install/start-server.sh
 ```
 
-默认登录地址为 `http://127.0.0.1:8000/login`，按 `Ctrl+C` 优雅停止。脚本优先使用 `install/server.json`、其次使用被 Git 忽略的 `config/local/server.identity.json`，最后使用 `config/server.identity.example.json`。可通过 `POWERCOMMSCADA_CONFIG` 指定其他配置，通过 `POWERCOMMSCADA_SERVER_BIN` 指定可执行文件；配置中显式设置的端口优先于默认值。
+首次运行且没有自定义配置时，脚本在**现有本机 MySQL 8** 中创建独立的 `powercommscada` 数据库和 `powercommscada_app` 账号，生成随机数据库口令与长期固定的密码 pepper，并通过仓库迁移器建表。它只连接本机 MySQL，不删除已有数据库或用户。此路径需要本机可执行 `sudo -n mysql`、`mysqldump`、`cmake`、Python 3，以及已配置的 Qt/QMYSQL 构建目录。待迁移时会先把项目库导出到被 Git 忽略的 `data/local-mysql/backups/`。
 
-首次运行前需有已构建的服务端、可用的 MySQL 数据库与 QMYSQL 驱动。当前仓库没有本机数据库口令；脚本会在缺少密钥时停止，并列出缺少的变量。不要把真实口令提交到仓库或发送到聊天中。
+启动日志会打印两个登录地址：本机 `http://127.0.0.1:8000/login`，其他局域网机器 `http://<本机局域网 IP>:8000/login`。局域网入口由同一脚本启动 HTTP 转发；SCADA 本身继续只监听本机回环地址。空库首次启动创建 Web 用户 `admin`，初始密码 `admin123`；请登录后改密。按 `Ctrl+C` 停止 SCADA 和局域网入口，系统 MySQL 服务继续运行。
 
-使用身份示例配置时，在被 Git 忽略的 `config/local/server.env` 中设置：
+其他机器直接打开启动日志中的局域网 HTTP 地址即可，不需要证书。可设置 `POWERCOMMSCADA_LAN_IP` 指定局域网 IP，或设置 `POWERCOMMSCADA_LAN_PORT` 改变默认端口（默认与服务端 HTTP 端口一致）。局域网入口还需要本机安装 `socat` 和 `ip` 命令，并允许客户端连接本机的 HTTP 端口。此入口仅供受信任局域网内预览；需要跨网络部署时应使用 HTTPS。
 
-```bash
-POWERCOMMSCADA_MYSQL_PASSWORD='已有 powercommscada_app 账号的口令'
-POWERCOMMSCADA_IDENTITY_PEPPER_V1='首次部署生成并保持不变的随机密钥'
-```
+自动生成的配置与密钥保存在被 Git 忽略的 `config/local/`，再次启动沿用，不会重置已有 Web 账号。
 
-把示例文字替换为本机真实口令和密钥，创建后运行 `chmod 600 config/local/server.env`。pepper 可用 `openssl rand -hex 32` 生成；已有用户时必须继续使用创建这些用户时的原 pepper，否则其密码校验将失败。数据库名、账号或端口不同则复制 `config/server.identity.example.json` 到 `config/local/server.identity.json` 并按实际环境修改。正式部署应配置独立 HTTPS 入口及密钥。
+如果已有自己的数据库配置，可使用 `install/server.json`、`config/local/server.identity.json` 或 `POWERCOMMSCADA_CONFIG` 指定；这时脚本不会改动该数据库或口令。可通过 `POWERCOMMSCADA_SERVER_BIN` 指定可执行文件。配置中显式设置的 HTTP 端口优先于默认的 `8000`。
+
+源码构建增加 Node.js/npm 作为 Web 构建工具。CMake 自动使用 `web/package-lock.json` 安装依赖，将共享通道组件构建到 `.build/<preset>/server/app/web/` 并编入服务端；`start-server.sh` 的源码构建路径会自动执行该步骤。安装后的服务端运行不依赖 Node.js。

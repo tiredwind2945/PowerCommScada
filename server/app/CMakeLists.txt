@@ -93,6 +93,43 @@ target_compile_definitions(powercommscada-server PRIVATE
     POWERCOMMSCADA_VERSION="${PROJECT_VERSION}"
 )
 
+find_program(POWERCOMMSCADA_NPM_EXECUTABLE npm REQUIRED)
+set(_powercommscada_web_root "${PROJECT_SOURCE_DIR}/web")
+set(_powercommscada_channel_bundle "${CMAKE_CURRENT_BINARY_DIR}/web/channel-ui.js")
+set(_powercommscada_channel_styles "${CMAKE_CURRENT_BINARY_DIR}/web/channel-ui.css")
+file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
+    "${_powercommscada_web_root}/src/channels/*"
+    "${_powercommscada_web_root}/src/points/*"
+    "${_powercommscada_web_root}/src/bindings/*"
+    "${_powercommscada_web_root}/src/common/*"
+    "${_powercommscada_web_root}/shared/channel-ui/*"
+    "${_powercommscada_web_root}/shared/point-ui/*"
+    "${_powercommscada_web_root}/shared/binding-ui/*"
+    "${_powercommscada_web_root}/shared/communication-inputs/*")
+add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
+    COMMAND "${POWERCOMMSCADA_NPM_EXECUTABLE}" ci --no-audit --no-fund
+    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
+    WORKING_DIRECTORY "${_powercommscada_web_root}"
+    DEPENDS "${_powercommscada_web_root}/package.json"
+            "${_powercommscada_web_root}/package-lock.json"
+    COMMENT "Install locked Web build dependencies")
+add_custom_command(
+    OUTPUT "${_powercommscada_channel_bundle}" "${_powercommscada_channel_styles}"
+    COMMAND "${POWERCOMMSCADA_NPM_EXECUTABLE}" run build -- --outDir "${CMAKE_CURRENT_BINARY_DIR}/web"
+    WORKING_DIRECTORY "${_powercommscada_web_root}"
+    DEPENDS ${_powercommscada_channel_sources}
+            "${_powercommscada_web_root}/vite.config.mjs"
+            "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
+    COMMENT "Build shared channel, point and binding management Web resources")
+add_custom_target(powercommscada_channel_web
+    DEPENDS "${_powercommscada_channel_bundle}" "${_powercommscada_channel_styles}")
+add_dependencies(powercommscada_app powercommscada_channel_web)
+set_source_files_properties("${_powercommscada_channel_bundle}" PROPERTIES
+    GENERATED TRUE QT_RESOURCE_ALIAS "channel-ui.js")
+set_source_files_properties("${_powercommscada_channel_styles}" PROPERTIES
+    GENERATED TRUE QT_RESOURCE_ALIAS "channel-ui.css")
+
 set(_powercommscada_web_shell_index
     "${PROJECT_SOURCE_DIR}/web/shell/index.html")
 set(_powercommscada_web_shell_styles
@@ -113,6 +150,8 @@ qt_add_resources(powercommscada_app
     "powercommscada_web_shell"
     PREFIX "/powercommscada/web/shell"
     FILES
+        "${_powercommscada_channel_bundle}"
+        "${_powercommscada_channel_styles}"
         "${_powercommscada_web_shell_index}"
         "${_powercommscada_web_shell_styles}"
         "${_powercommscada_web_shell_script}"

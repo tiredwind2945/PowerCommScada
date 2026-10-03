@@ -19,5 +19,6 @@ bool instant(const QJsonObject &input, UtcInstant *output);
 bool sourceInstant(const QJsonObject &input, SourceInstant *output);
 bool quality(const QJsonObject &input, Quality *output);
 bool value(const QJsonObject &input, TypedValue *output);
+bool sourceValue(QStringView protocol, QStringView kind, const TypedValue &value, const Quality &quality);
 
 }  // namespace powercommscada::integration::forward_::wire

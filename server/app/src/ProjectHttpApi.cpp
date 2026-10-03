@@ -10,6 +10,8 @@
 #include <QRegularExpression>
 #include <QUrlQuery>
 
+#include <limits>
+
 namespace powercommscada::app {
 using namespace session_http;
 namespace {
@@ -142,8 +144,8 @@ std::optional<project::DraftArtifactSaveRequest> parseDraftArtifactSave(
         QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
         QStringLiteral("revisionId"), QStringLiteral("nodeId"),
         QStringLiteral("expectedRevisionRowVersion"),
-        QStringLiteral("expectedArtifactRowVersion")};
-    if (object.size() != allowed.size()
+        QStringLiteral("expectedArtifactRowVersion"), QStringLiteral("runtimeModelBase64")};
+    if (object.size() != allowed.size() - (object.contains("runtimeModelBase64") ? 0 : 1)
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1"))) return std::nullopt;
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
@@ -176,6 +178,14 @@ std::optional<project::DraftArtifactSaveRequest> parseDraftArtifactSave(
         || !version(u"expectedArtifactRowVersion",
                     &result.expectedArtifactRowVersion)
         || result.expectedRevisionRowVersion == 0) return std::nullopt;
+    if (object.contains("runtimeModelBase64")) {
+        const auto input=object.value("runtimeModelBase64");
+        if (!input.isString() || input.toString().size()>11184812) return std::nullopt;
+        const auto bytes=input.toString().toLatin1();
+        result.runtimeModelJson=QByteArray::fromBase64(bytes,QByteArray::AbortOnBase64DecodingErrors);
+        if (result.runtimeModelJson.isEmpty() || result.runtimeModelJson.size()>8*1024*1024
+            || result.runtimeModelJson.toBase64()!=bytes) return std::nullopt;
+    }
     return result;
 }
 
@@ -271,7 +281,7 @@ transport::HttpResponse draftRevisionResponse(
 }
 
 std::optional<project::DraftChannelCreateRequest> parseDraftChannelCreate(
-    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes, bool update)
 {
     if (!request.query.isEmpty() || !contentTypeIsJson(request)
         || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
@@ -281,27 +291,37 @@ std::optional<project::DraftChannelCreateRequest> parseDraftChannelCreate(
     if (error.error != QJsonParseError::NoError || !document.isObject())
         return std::nullopt;
     const QJsonObject object = document.object();
-    static const QSet<QString> allowed{
+    QSet<QString> allowed{
         QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
         QStringLiteral("revisionId"), QStringLiteral("channelId"),
         QStringLiteral("nodeId"), QStringLiteral("expectedRevisionRowVersion"),
-        QStringLiteral("enabled"), QStringLiteral("iec104Client")};
-    if (object.size() != allowed.size()
+        QStringLiteral("enabled"), QStringLiteral("iec104Client"), QStringLiteral("protocolId")};
+    if (update) allowed.insert(QStringLiteral("expectedChannelRowVersion"));
+    if (object.size() != allowed.size()-(object.contains("protocolId")?0:1)
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1")))
         return std::nullopt;
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!allowed.contains(it.key())) return std::nullopt;
+    const auto protocol=object.contains("protocolId")?object.value("protocolId").toString():QStringLiteral("iec104");
+    if (protocol!="iec104" && protocol!="iec61850") return std::nullopt;
     static const QRegularExpression versionPattern(QStringLiteral("^[1-9][0-9]*$"));
     const auto version = object.value(QStringLiteral("expectedRevisionRowVersion"));
     if (!version.isString() || !versionPattern.match(version.toString()).hasMatch()
         || !object.value(QStringLiteral("enabled")).isBool()
-        || !object.value(QStringLiteral("iec104Client")).isObject())
+        || (protocol=="iec104" ? !object.value("iec104Client").isObject() : !object.value("iec104Client").isNull()))
         return std::nullopt;
     bool okay = false;
     project::DraftChannelCreateRequest result;
     result.expectedRevisionRowVersion = version.toString().toULongLong(&okay);
     if (!okay || !result.expectedRevisionRowVersion) return std::nullopt;
+    if (update) {
+        const auto channelVersion = object.value(QStringLiteral("expectedChannelRowVersion"));
+        if (!channelVersion.isString() || !versionPattern.match(channelVersion.toString()).hasMatch())
+            return std::nullopt;
+        result.expectedChannelRowVersion = channelVersion.toString().toULongLong(&okay);
+        if (!okay || !result.expectedChannelRowVersion) return std::nullopt;
+    }
     auto &channel = result.channel;
     for (const auto &key : {QStringLiteral("projectId"),
                             QStringLiteral("revisionId"),
@@ -313,15 +333,54 @@ std::optional<project::DraftChannelCreateRequest> parseDraftChannelCreate(
     channel.channelId = object.value(QStringLiteral("channelId")).toString();
     channel.nodeId = object.value(QStringLiteral("nodeId")).toString();
     channel.role = project::ChannelRole::Acquisition;
-    channel.protocolId = QStringLiteral("iec104");
+    channel.protocolId = protocol;
     channel.enabled = object.value(QStringLiteral("enabled")).toBool();
     project::Iec104ClientSettings settings;
-    if (!project::decodeIec104ClientSettings(
+    if (protocol=="iec104" && !project::decodeIec104ClientSettings(
             QJsonDocument(object.value(QStringLiteral("iec104Client")).toObject())
                 .toJson(QJsonDocument::Compact), &settings))
         return std::nullopt;
-    channel.iec104Client = std::move(settings);
+    if (protocol=="iec104") channel.iec104Client = std::move(settings);
     if (!project::validateChannel(channel)) return std::nullopt;
+    return result;
+}
+
+std::optional<project::DraftChannelDeleteRequest> parseDraftChannelDelete(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    QJsonParseError error{};
+    const auto document = QJsonDocument::fromJson(request.body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) return std::nullopt;
+    const auto object = document.object();
+    const QSet<QString> allowed{QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
+        QStringLiteral("revisionId"), QStringLiteral("channelId"),
+        QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("expectedChannelRowVersion")};
+    if (object.size() != allowed.size() || object.value(QStringLiteral("schemaVersion"))
+        != QJsonValue(QStringLiteral("1"))) return std::nullopt;
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!allowed.contains(it.key())) return std::nullopt;
+    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    static const QRegularExpression versionPattern(QStringLiteral("^[1-9][0-9]*$"));
+    for (const auto &key : {QStringLiteral("projectId"), QStringLiteral("revisionId"), QStringLiteral("channelId")})
+        if (!object.value(key).isString() || !idPattern.match(object.value(key).toString()).hasMatch())
+            return std::nullopt;
+    project::DraftChannelDeleteRequest result;
+    result.projectId = object.value(QStringLiteral("projectId")).toString();
+    result.revisionId = object.value(QStringLiteral("revisionId")).toString();
+    result.channelId = object.value(QStringLiteral("channelId")).toString();
+    for (const auto &key : {QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("expectedChannelRowVersion")}) {
+        const auto value = object.value(key);
+        if (!value.isString() || !versionPattern.match(value.toString()).hasMatch()) return std::nullopt;
+        bool okay = false;
+        const auto version = value.toString().toULongLong(&okay);
+        if (!okay || !version) return std::nullopt;
+        if (key == u"expectedRevisionRowVersion") result.expectedRevisionRowVersion = version;
+        else result.expectedChannelRowVersion = version;
+    }
+    if (result.expectedRevisionRowVersion == std::numeric_limits<quint64>::max()) return std::nullopt;
     return result;
 }
 
@@ -352,6 +411,34 @@ std::optional<QPair<QString, QStringList>> parseDraftChannelQuery(
     return QPair<QString, QStringList>{projectId, {revisionId, channelId}};
 }
 
+std::optional<project::DraftChannelListRequest> parseDraftChannelList(
+    const transport::HttpRequest &request)
+{
+    project::DraftChannelListRequest result;
+    QSet<QString> seen;
+    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    if (!request.body.isEmpty() || request.query.size() > 500) return std::nullopt;
+    const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+    for (const auto &field : fields) {
+        if (seen.contains(field.first)) return std::nullopt;
+        seen.insert(field.first);
+        if (field.first == u"projectId") result.projectId = field.second;
+        else if (field.first == u"revisionId") result.revisionId = field.second;
+        else if (field.first == u"afterChannelId") {
+            if (!idPattern.match(field.second).hasMatch()) return std::nullopt;
+            result.afterChannelId = field.second;
+        } else if (field.first == u"limit") {
+            bool okay = false;
+            result.limit = field.second.toInt(&okay);
+            if (!okay || QString::number(result.limit) != field.second
+                || result.limit < 1 || result.limit > 100) return std::nullopt;
+        } else return std::nullopt;
+    }
+    if (!idPattern.match(result.projectId).hasMatch()
+        || !idPattern.match(result.revisionId).hasMatch()) return std::nullopt;
+    return result;
+}
+
 transport::HttpResponse draftChannelResponse(
     const project::Channel &channel, int status = 200)
 {
@@ -365,15 +452,15 @@ transport::HttpResponse draftChannelResponse(
         {QStringLiteral("protocolId"), channel.protocolId},
         {QStringLiteral("enabled"), channel.enabled},
         {QStringLiteral("rowVersion"), QString::number(channel.rowVersion)},
-        {QStringLiteral("iec104Client"),
-         QJsonDocument::fromJson(project::encodeIec104ClientSettings(
-             *channel.iec104Client)).object()}}, status);
+        {QStringLiteral("iec104Client"), channel.iec104Client
+            ? QJsonValue(QJsonDocument::fromJson(project::encodeIec104ClientSettings(*channel.iec104Client)).object())
+            : QJsonValue::Null}}, status);
     disableCaching(&response);
     return response;
 }
 
 std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
-    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes, bool update)
 {
     if (!request.query.isEmpty() || !contentTypeIsJson(request)
         || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
@@ -383,12 +470,17 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
     if (error.error != QJsonParseError::NoError || !document.isObject())
         return std::nullopt;
     const QJsonObject object = document.object();
-    static const QSet<QString> allowed{
+    QSet<QString> allowed{
         QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
         QStringLiteral("revisionId"), QStringLiteral("pointId"),
         QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("unit"),
         QStringLiteral("expectedRevisionRowVersion"),
         QStringLiteral("iec104Inputs"), QStringLiteral("historyPolicy")};
+    if (update) allowed.insert(QStringLiteral("expectedPointRowVersion"));
+    if (object.contains("inputProtocol")) {
+        if (update || object.value("inputProtocol")!="iec61850") return std::nullopt;
+        allowed.insert("inputProtocol");
+    }
     if (object.size() != allowed.size()
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1"))) return std::nullopt;
@@ -402,7 +494,18 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
     bool okay = false;
     project::DraftPointCreateRequest result;
     result.expectedRevisionRowVersion = version.toString().toULongLong(&okay);
-    if (!okay || !result.expectedRevisionRowVersion) return std::nullopt;
+    if (!okay || !result.expectedRevisionRowVersion
+        || result.expectedRevisionRowVersion == std::numeric_limits<quint64>::max())
+        return std::nullopt;
+    if (update) {
+        const auto pointVersion = object.value(QStringLiteral("expectedPointRowVersion"));
+        if (!pointVersion.isString() || !versionPattern.match(pointVersion.toString()).hasMatch())
+            return std::nullopt;
+        result.expectedPointRowVersion = pointVersion.toString().toULongLong(&okay);
+        if (!okay || !result.expectedPointRowVersion
+            || result.expectedPointRowVersion == std::numeric_limits<quint64>::max())
+            return std::nullopt;
+    }
     auto &point = result.point;
     for (const auto &key : {QStringLiteral("projectId"),
                             QStringLiteral("revisionId"),
@@ -416,12 +519,16 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
     point.unit = object.value(QStringLiteral("unit")).toString();
     if (!project::parseLogicalPointType(
             object.value(QStringLiteral("type")).toString(), &point.type)
-        || (point.type != project::LogicalPointType::SinglePoint
+        || (!update && point.type != project::LogicalPointType::SinglePoint
             && point.type != project::LogicalPointType::DoublePoint
             && point.type != project::LogicalPointType::Analog))
         return std::nullopt;
     const auto inputs = object.value(QStringLiteral("iec104Inputs")).toArray();
-    if (inputs.isEmpty() || !project::decodeIec104InputBindings(
+    if ((object.value("inputProtocol")=="iec61850" && (!inputs.isEmpty()
+            || (point.type != project::LogicalPointType::SinglePoint
+                && point.type != project::LogicalPointType::Analog)))
+        || (!update && inputs.isEmpty() && object.value("inputProtocol")!="iec61850")
+        || !project::decodeIec104InputBindings(
             QJsonDocument(inputs).toJson(QJsonDocument::Compact),
             &point.iec104Inputs)) return std::nullopt;
     const auto policy = object.value(QStringLiteral("historyPolicy"));
@@ -465,13 +572,39 @@ std::optional<QPair<QString, QStringList>> parseDraftPointQuery(
     return QPair<QString, QStringList>{projectId, {revisionId, pointId}};
 }
 
-transport::HttpResponse draftPointResponse(
-    const project::LogicalPoint &point, int status = 200)
+std::optional<project::DraftPointListRequest> parseDraftPointList(
+    const transport::HttpRequest &request)
 {
-    auto response = transport::HttpResponse::json(QJsonObject{
-        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
-        {QStringLiteral("projectId"), point.projectId},
-        {QStringLiteral("revisionId"), point.revisionId},
+    if (!request.body.isEmpty() || request.query.size() > 700) return std::nullopt;
+    project::DraftPointListRequest result;
+    QSet<QString> seen;
+    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+    for (const auto &field : fields) {
+        if (seen.contains(field.first)) return std::nullopt;
+        seen.insert(field.first);
+        if (field.first == u"limit") {
+            bool okay = false;
+            result.limit = field.second.toInt(&okay);
+            if (!okay || QString::number(result.limit) != field.second
+                || result.limit < 1 || result.limit > 100) return std::nullopt;
+        } else {
+            if (!idPattern.match(field.second).hasMatch()) return std::nullopt;
+            if (field.first == u"projectId") result.projectId = field.second;
+            else if (field.first == u"revisionId") result.revisionId = field.second;
+            else if (field.first == u"afterPointId") result.afterPointId = field.second;
+            else if (field.first == u"channelId") result.channelId = field.second;
+            else return std::nullopt;
+        }
+    }
+    if (!idPattern.match(result.projectId).hasMatch()
+        || !idPattern.match(result.revisionId).hasMatch()) return std::nullopt;
+    return result;
+}
+
+QJsonObject draftPointJson(const project::LogicalPoint &point)
+{
+    return QJsonObject{
         {QStringLiteral("pointId"), point.pointId},
         {QStringLiteral("type"), project::logicalPointTypeName(point.type)},
         {QStringLiteral("name"), point.name},
@@ -482,7 +615,17 @@ transport::HttpResponse draftPointResponse(
             ? QJsonValue(QJsonDocument::fromJson(
                 project::encodeHistoryRecordPolicy(*point.historyPolicy)).object())
             : QJsonValue::Null},
-        {QStringLiteral("rowVersion"), QString::number(point.rowVersion)}}, status);
+        {QStringLiteral("rowVersion"), QString::number(point.rowVersion)}};
+}
+
+transport::HttpResponse draftPointResponse(
+    const project::LogicalPoint &point, int status = 200)
+{
+    auto object = draftPointJson(point);
+    object.insert(QStringLiteral("schemaVersion"), QStringLiteral("1"));
+    object.insert(QStringLiteral("projectId"), point.projectId);
+    object.insert(QStringLiteral("revisionId"), point.revisionId);
+    auto response = transport::HttpResponse::json(object, status);
     disableCaching(&response);
     return response;
 }
@@ -975,6 +1118,18 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftRevisionWithAccess(
 QFuture<transport::HttpResponse> ProjectHttpApi::createDraftChannel(
     const transport::HttpRequest &request)
 {
+    return saveDraftChannel(request, false);
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::updateDraftChannel(
+    const transport::HttpRequest &request)
+{
+    return saveDraftChannel(request, true);
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftChannel(
+    const transport::HttpRequest &request, bool update)
+{
     const auto context = responseContext(request);
     if (!originAllowed(request, m_policy))
         return ready(publicError(context, 403,
@@ -1004,12 +1159,112 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftChannel(
             QStringLiteral("请求安全校验失败")));
     }
     const auto parsed = parseDraftChannelCreate(request,
-                                                m_policy.maximumLoginBodyBytes);
+                                                m_policy.maximumLoginBodyBytes, update);
     if (!parsed) {
         wipe(session.value);
         return ready(publicError(context, 400,
             QStringLiteral("DRAFT_CHANNEL_INVALID"),
             QStringLiteral("草稿通道参数无效")));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, requestData = *parsed, drafts, update](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts)
+                return ready(unavailableResponse(context, false));
+            auto created = drafts->submitCreateChannel(requestData, std::move(result), update);
+            if (!created.accepted())
+                return ready(unavailableResponse(context,
+                    created.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return created.result.then(QtFuture::Launch::Sync,
+                [context, requestData, update](persistence::DbResult<project::Channel> stored) {
+                    if (!stored) {
+                        switch (stored.error().code) {
+                        case persistence::DbErrorCode::PermissionDenied:
+                            return publicError(context, 403,
+                                QStringLiteral("DRAFT_CHANNEL_ACCESS_DENIED"),
+                                QStringLiteral("无权编辑该工程通道"));
+                        case persistence::DbErrorCode::NotFound:
+                            return publicError(context, 404,
+                                QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
+                                QStringLiteral("草稿修订不存在"));
+                        case persistence::DbErrorCode::Conflict:
+                            return publicError(context, 409,
+                                QStringLiteral("DRAFT_CHANNEL_CONFLICT"),
+                                QStringLiteral("草稿版本、通道版本或通道 ID 已变化"));
+                        case persistence::DbErrorCode::InvalidData:
+                            return publicError(context, 400,
+                                QStringLiteral("DRAFT_CHANNEL_INVALID"),
+                                QStringLiteral("草稿通道参数无效"));
+                        case persistence::DbErrorCode::CommitResultUnknown:
+                            return publicError(context, 503,
+                                QStringLiteral("DRAFT_CHANNEL_RESULT_UNKNOWN"),
+                                QStringLiteral("保存结果未知，请重新读取通道核验"), true);
+                        default:
+                            return unavailableResponse(context, false);
+                        }
+                    }
+                    const auto &channel = stored.value();
+                    if (channel.projectId != requestData.channel.projectId
+                        || channel.revisionId != requestData.channel.revisionId
+                        || channel.channelId != requestData.channel.channelId
+                        || (channel.protocolId=="iec104" && !channel.iec104Client) || !channel.rowVersion)
+                        return unavailableResponse(context, false);
+                    return draftChannelResponse(channel, update ? 200 : 201);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::deleteDraftChannel(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    if (!originAllowed(request, m_policy))
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_ORIGIN_REJECTED"),
+            QStringLiteral("请求来源不受信任")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_CSRF_REJECTED"),
+            QStringLiteral("请求安全校验失败")));
+    }
+    const auto parsed = parseDraftChannelDelete(request, m_policy.maximumLoginBodyBytes);
+    if (!parsed) {
+        wipe(session.value);
+        return ready(publicError(context, 400,
+            QStringLiteral("DRAFT_CHANNEL_INVALID"),
+            QStringLiteral("草稿通道删除参数无效")));
     }
     auto current = m_worker.submit(identity::CurrentSessionRequest{
         QString::fromLatin1(session.value), {}, false});
@@ -1030,12 +1285,12 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftChannel(
             }
             if (!result.succeeded() || !drafts)
                 return ready(unavailableResponse(context, false));
-            auto created = drafts->submitCreateChannel(requestData, std::move(result));
-            if (!created.accepted())
+            auto deleted = drafts->submitDeleteChannel(requestData, std::move(result));
+            if (!deleted.accepted())
                 return ready(unavailableResponse(context,
-                    created.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
-            return created.result.then(QtFuture::Launch::Sync,
-                [context, requestData](persistence::DbResult<project::Channel> stored) {
+                    deleted.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return deleted.result.then(QtFuture::Launch::Sync,
+                [context, requestData](persistence::DbResult<quint64> stored) {
                     if (!stored) {
                         switch (stored.error().code) {
                         case persistence::DbErrorCode::PermissionDenied:
@@ -1044,31 +1299,122 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftChannel(
                                 QStringLiteral("无权编辑该工程通道"));
                         case persistence::DbErrorCode::NotFound:
                             return publicError(context, 404,
-                                QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
-                                QStringLiteral("草稿修订不存在"));
+                                QStringLiteral("DRAFT_CHANNEL_NOT_FOUND"),
+                                QStringLiteral("草稿修订或通道不存在"));
                         case persistence::DbErrorCode::Conflict:
+                            if (stored.error().diagnosticCode == u"CHANNEL_REFERENCED")
+                                return publicError(context, 409,
+                                    QStringLiteral("DRAFT_CHANNEL_REFERENCED"),
+                                    QStringLiteral("通道仍被逻辑点引用，请先移除输入绑定（含禁用绑定）"));
                             return publicError(context, 409,
                                 QStringLiteral("DRAFT_CHANNEL_CONFLICT"),
-                                QStringLiteral("草稿版本或通道 ID 已变化"));
+                                QStringLiteral("草稿或通道版本已变化，请重新读取后确认删除"));
                         case persistence::DbErrorCode::InvalidData:
                             return publicError(context, 400,
                                 QStringLiteral("DRAFT_CHANNEL_INVALID"),
-                                QStringLiteral("草稿通道参数无效"));
+                                QStringLiteral("草稿通道删除参数无效"));
                         case persistence::DbErrorCode::CommitResultUnknown:
                             return publicError(context, 503,
                                 QStringLiteral("DRAFT_CHANNEL_RESULT_UNKNOWN"),
-                                QStringLiteral("创建结果未知，请按通道 ID 核验"), true);
+                                QStringLiteral("删除结果未知，请重新读取草稿和通道核验"), true);
                         default:
                             return unavailableResponse(context, false);
                         }
                     }
-                    const auto &channel = stored.value();
-                    if (channel.projectId != requestData.channel.projectId
-                        || channel.revisionId != requestData.channel.revisionId
-                        || channel.channelId != requestData.channel.channelId
-                        || !channel.iec104Client || !channel.rowVersion)
+                    if (stored.value() != requestData.expectedRevisionRowVersion + 1)
                         return unavailableResponse(context, false);
-                    return draftChannelResponse(channel, 201);
+                    auto response = transport::HttpResponse::json(QJsonObject{
+                        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                        {QStringLiteral("projectId"), requestData.projectId},
+                        {QStringLiteral("revisionId"), requestData.revisionId},
+                        {QStringLiteral("channelId"), requestData.channelId},
+                        {QStringLiteral("deleted"), true},
+                        {QStringLiteral("revisionRowVersion"), QString::number(stored.value())}});
+                    disableCaching(&response);
+                    return response;
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::draftChannelList(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    const auto query = parseDraftChannelList(request);
+    if (!query) return ready(publicError(context, 400,
+        QStringLiteral("DRAFT_CHANNEL_QUERY_INVALID"), QStringLiteral("通道列表查询参数无效")));
+    auto session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted()) return ready(unavailableResponse(context,
+        current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, query = *query, drafts](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts) return ready(unavailableResponse(context, false));
+            auto listed = drafts->submitListChannels(query, std::move(result));
+            if (!listed.accepted()) return ready(unavailableResponse(context,
+                listed.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return listed.result.then(QtFuture::Launch::Sync,
+                [context, query](persistence::DbResult<project::DraftChannelPage> stored) {
+                    if (!stored) {
+                        const auto code = stored.error().code;
+                        if (code == persistence::DbErrorCode::PermissionDenied)
+                            return publicError(context, 403, QStringLiteral("DRAFT_CHANNEL_ACCESS_DENIED"),
+                                QStringLiteral("无权读取该工程通道"));
+                        if (code == persistence::DbErrorCode::NotFound)
+                            return publicError(context, 404, QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
+                                QStringLiteral("草稿修订不存在"));
+                        if (code == persistence::DbErrorCode::Conflict)
+                            return publicError(context, 409, QStringLiteral("DRAFT_CHANNEL_CONFLICT"),
+                                QStringLiteral("草稿版本已变化，请重新加载"));
+                        return unavailableResponse(context, false);
+                    }
+                    if (!stored.value().revisionRowVersion
+                        || stored.value().channels.size() > query.limit)
+                        return unavailableResponse(context, false);
+                    QJsonArray channels;
+                    for (const auto &channel : stored.value().channels) {
+                        if (channel.projectId != query.projectId || channel.revisionId != query.revisionId
+                            || !project::validateChannel(channel))
+                            return unavailableResponse(context, false);
+                        QJsonValue settings = QJsonValue::Null;
+                        if (channel.iec104Client) settings = QJsonDocument::fromJson(
+                            project::encodeIec104ClientSettings(*channel.iec104Client)).object();
+                        channels.append(QJsonObject{
+                            {QStringLiteral("channelId"), channel.channelId},
+                            {QStringLiteral("nodeId"), channel.nodeId},
+                            {QStringLiteral("role"), project::channelRoleName(channel.role)},
+                            {QStringLiteral("protocolId"), channel.protocolId},
+                            {QStringLiteral("enabled"), channel.enabled},
+                            {QStringLiteral("rowVersion"), QString::number(channel.rowVersion)},
+                            {QStringLiteral("iec104Client"), settings}});
+                    }
+                    auto response = transport::HttpResponse::json(QJsonObject{
+                        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                        {QStringLiteral("projectId"), query.projectId},
+                        {QStringLiteral("revisionId"), query.revisionId},
+                        {QStringLiteral("revisionRowVersion"), QString::number(stored.value().revisionRowVersion)},
+                        {QStringLiteral("channels"), channels},
+                        {QStringLiteral("nextAfterChannelId"), stored.value().nextAfterChannelId.isEmpty()
+                            ? QJsonValue(QJsonValue::Null) : QJsonValue(stored.value().nextAfterChannelId)}});
+                    disableCaching(&response);
+                    return response;
                 });
         }).unwrap();
 }
@@ -1129,7 +1475,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftChannel(
                             QStringLiteral("DRAFT_CHANNEL_NOT_FOUND"),
                             QStringLiteral("草稿通道不存在"));
                     const auto &channel = *stored.value();
-                    if (!channel.iec104Client || channel.protocolId != u"iec104")
+                    if ((channel.protocolId==u"iec104" && !channel.iec104Client)
+                        || (channel.protocolId!=u"iec104" && channel.protocolId!=u"iec61850"))
                         return publicError(context, 409,
                             QStringLiteral("DRAFT_CHANNEL_UNSUPPORTED"),
                             QStringLiteral("该通道协议暂不支持在此入口读取"));
@@ -1140,6 +1487,18 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftChannel(
 
 QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
     const transport::HttpRequest &request)
+{
+    return saveDraftPoint(request, false);
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::updateDraftPoint(
+    const transport::HttpRequest &request)
+{
+    return saveDraftPoint(request, true);
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftPoint(
+    const transport::HttpRequest &request, bool update)
 {
     const auto context = responseContext(request);
     if (!originAllowed(request, m_policy))
@@ -1170,7 +1529,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
             QStringLiteral("请求安全校验失败")));
     }
     const auto parsed = parseDraftPointCreate(request,
-                                              m_policy.maximumLoginBodyBytes);
+                                              m_policy.maximumLoginBodyBytes, update);
     if (!parsed) {
         wipe(session.value);
         return ready(publicError(context, 400,
@@ -1185,7 +1544,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
             current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
     auto *drafts = m_draftArtifacts;
     return current.result.then(QtFuture::Launch::Sync,
-        [context, requestData = *parsed, drafts](identity::CurrentSessionResult result)
+        [context, requestData = *parsed, drafts, update](identity::CurrentSessionResult result)
             -> QFuture<transport::HttpResponse> {
             if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
                 auto response = publicError(context, 401,
@@ -1196,12 +1555,12 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
             }
             if (!result.succeeded() || !drafts)
                 return ready(unavailableResponse(context, false));
-            auto created = drafts->submitCreatePoint(requestData, std::move(result));
+            auto created = drafts->submitCreatePoint(requestData, std::move(result), update);
             if (!created.accepted())
                 return ready(unavailableResponse(context,
                     created.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
             return created.result.then(QtFuture::Launch::Sync,
-                [context, requestData](persistence::DbResult<project::LogicalPoint> stored) {
+                [context, requestData, update](persistence::DbResult<project::LogicalPoint> stored) {
                     if (!stored) {
                         switch (stored.error().code) {
                         case persistence::DbErrorCode::PermissionDenied:
@@ -1210,12 +1569,14 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
                                 QStringLiteral("无权编辑该工程点位"));
                         case persistence::DbErrorCode::NotFound:
                             return publicError(context, 404,
-                                QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
-                                QStringLiteral("草稿修订不存在"));
+                                update ? QStringLiteral("DRAFT_POINT_NOT_FOUND")
+                                       : QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
+                                update ? QStringLiteral("草稿点位不存在")
+                                       : QStringLiteral("草稿修订不存在"));
                         case persistence::DbErrorCode::Conflict:
                             return publicError(context, 409,
                                 QStringLiteral("DRAFT_POINT_CONFLICT"),
-                                QStringLiteral("草稿版本或点位 ID 已变化"));
+                                QStringLiteral("草稿版本或点位版本已变化，请重新加载"));
                         case persistence::DbErrorCode::InvalidData:
                             return publicError(context, 400,
                                 QStringLiteral("DRAFT_POINT_INVALID"),
@@ -1223,7 +1584,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
                         case persistence::DbErrorCode::CommitResultUnknown:
                             return publicError(context, 503,
                                 QStringLiteral("DRAFT_POINT_RESULT_UNKNOWN"),
-                                QStringLiteral("创建结果未知，请按点位 ID 核验"), true);
+                                QStringLiteral("写入结果未知，请按点位 ID 核验"), true);
                         default:
                             return unavailableResponse(context, false);
                         }
@@ -1232,9 +1593,93 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftPoint(
                     if (point.projectId != requestData.point.projectId
                         || point.revisionId != requestData.point.revisionId
                         || point.pointId != requestData.point.pointId
-                        || !point.rowVersion)
+                        || !project::validateLogicalPoint(point))
                         return unavailableResponse(context, false);
-                    return draftPointResponse(point, 201);
+                    return draftPointResponse(point, update ? 200 : 201);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::draftPointList(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    const auto query = parseDraftPointList(request);
+    if (!query) return ready(publicError(context, 400,
+        QStringLiteral("DRAFT_POINT_QUERY_INVALID"), QStringLiteral("点位列表查询参数无效")));
+    auto session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted()) return ready(unavailableResponse(context,
+        current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, query = *query, drafts](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts) return ready(unavailableResponse(context, false));
+            auto listed = drafts->submitListPoints(query, std::move(result));
+            if (!listed.accepted()) return ready(unavailableResponse(context,
+                listed.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return listed.result.then(QtFuture::Launch::Sync,
+                [context, query](persistence::DbResult<project::DraftPointPage> stored) {
+                    if (!stored) {
+                        const auto code = stored.error().code;
+                        if (code == persistence::DbErrorCode::PermissionDenied)
+                            return publicError(context, 403, QStringLiteral("DRAFT_POINT_ACCESS_DENIED"),
+                                QStringLiteral("无权读取该工程点位"));
+                        if (code == persistence::DbErrorCode::NotFound)
+                            return publicError(context, 404, QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
+                                QStringLiteral("草稿修订不存在"));
+                        if (code == persistence::DbErrorCode::Conflict)
+                            return publicError(context, 409, QStringLiteral("DRAFT_POINT_CONFLICT"),
+                                QStringLiteral("草稿版本已变化，请重新加载"));
+                        return unavailableResponse(context, false);
+                    }
+                    const auto &page = stored.value();
+                    if (!page.revisionRowVersion || page.points.size() > query.limit)
+                        return unavailableResponse(context, false);
+                    QJsonArray points;
+                    QString previousId = query.afterPointId;
+                    for (const auto &point : page.points) {
+                        if (point.projectId != query.projectId || point.revisionId != query.revisionId
+                            || point.pointId <= previousId || !project::validateLogicalPoint(point))
+                            return unavailableResponse(context, false);
+                        if (!query.channelId.isEmpty()) {
+                            bool referenced = false;
+                            for (const auto &input : point.iec104Inputs)
+                                referenced = referenced || input.channelId == query.channelId;
+                            if (!referenced) return unavailableResponse(context, false);
+                        }
+                        points.append(draftPointJson(point));
+                        previousId = point.pointId;
+                    }
+                    if (!page.nextAfterPointId.isEmpty()
+                        && (page.points.size() != query.limit || page.nextAfterPointId != previousId))
+                        return unavailableResponse(context, false);
+                    auto response = transport::HttpResponse::json(QJsonObject{
+                        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                        {QStringLiteral("projectId"), query.projectId},
+                        {QStringLiteral("revisionId"), query.revisionId},
+                        {QStringLiteral("revisionRowVersion"), QString::number(page.revisionRowVersion)},
+                        {QStringLiteral("points"), points},
+                        {QStringLiteral("nextAfterPointId"), page.nextAfterPointId.isEmpty()
+                            ? QJsonValue(QJsonValue::Null) : QJsonValue(page.nextAfterPointId)}});
+                    disableCaching(&response);
+                    return response;
                 });
         }).unwrap();
 }
@@ -1411,7 +1856,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
             QStringLiteral("AUTH_CSRF_REJECTED"),
             QStringLiteral("请求安全校验失败")));
     }
-    const auto parsed = parseDraftArtifactSave(request, m_policy.maximumLoginBodyBytes);
+    const auto parsed = parseDraftArtifactSave(request, 12*1024*1024);
     if (!parsed) {
         wipe(session.value);
         return ready(publicError(context, 400,

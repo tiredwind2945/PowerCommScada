@@ -1,0 +1,27 @@
+.pc-binding-table-scroll{overflow-x:auto;border:1px solid #245071;border-radius:10px;margin:18px 0;background:#0c2134;color:#e2eef8}
+.pc-binding-table{width:100%;min-width:820px;border-collapse:collapse;text-align:left;font-size:13px}
+.pc-binding-table th{font-weight:500;color:#95b8d8;background:#112c45;white-space:nowrap}
+.pc-binding-table th,.pc-binding-table td{padding:13px 15px;border-bottom:1px solid #1d3d58}
+.pc-binding-table tr:last-child td{border-bottom:0}
+.pc-binding-table td{vertical-align:middle;overflow-wrap:anywhere}
+.pc-binding-table small{display:block;margin-top:5px;color:#92abc0;max-width:310px;overflow-wrap:anywhere}
+.pc-binding-table .pc-binding-selected{background:#15354e}
+.pc-binding-link{padding:0;border:0;background:none;color:#7ed4ff;text-align:left;font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.pc-binding-badge{display:inline-block;border:1px solid #3e6584;border-radius:5px;padding:3px 8px;white-space:nowrap;color:#b5cfe3;font-size:12px}
+.pc-binding-enabled{color:#74e4c5;border-color:#2b8777}
+.pc-binding-button{padding:8px 14px;border:1px solid #376386;border-radius:7px;background:#163653;color:#d6ecff;font:inherit;font-size:13px;cursor:pointer;margin:3px;white-space:nowrap}
+.pc-binding-button:disabled{opacity:.45;cursor:default}
+.pc-binding-button:hover:not(:disabled){background:#1b4b70}
+.pc-binding-button:focus-visible,.pc-binding-link:focus-visible{outline:2px solid #38bdf8;outline-offset:3px}
+.pc-binding-empty{color:#92afc6;font-size:13px;line-height:1.7;padding:25px;text-align:center}
+.pc-binding-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin-bottom:18px;min-width:0}
+.pc-binding-fields>label{display:grid;gap:8px;font-size:12px;color:#b0c9df;min-width:0}
+.pc-binding-fields input:not([type=checkbox]),.pc-binding-fields select{padding:10px 12px;width:100%;min-width:0;border:1px solid #416781;border-radius:7px;background:#0a1c2d;color:#e8f4ff;font:inherit;box-sizing:border-box}
+.pc-binding-fields input:not([type=checkbox]):focus,.pc-binding-fields select:focus{outline:2px solid #38bdf8;outline-offset:1px}
+.pc-binding-fields input:read-only,.pc-binding-fields select:disabled{color:#94abc0}
+.pc-binding-fields label>small{color:#92afc6;line-height:1.5;overflow-wrap:anywhere}
+.pc-binding-fields>.pc-binding-check{display:flex;align-items:center;gap:9px;align-self:center;min-width:0}
+.pc-binding-fields>.pc-binding-check input[type=checkbox]{accent-color:#38bdf8;width:17px;height:17px;min-width:17px;max-width:17px;min-height:17px;max-height:17px;flex:0 0 17px;padding:0;margin:0;box-sizing:border-box}
+.pc-binding-fields>.pc-binding-check span{min-width:0;line-height:1.5}
+@media(max-width:800px){.pc-binding-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:500px){.pc-binding-fields{grid-template-columns:1fr}.pc-binding-button{max-width:100%;white-space:normal}}

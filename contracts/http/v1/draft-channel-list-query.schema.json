@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-channel-list-query.schema.json",
+  "title": "GET /api/v1/draft-channels/list 查询参数",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "revisionId"
+  ],
+  "properties": {
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "#/$defs/id"
+    },
+    "afterChannelId": {
+      "$ref": "#/$defs/id"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    }
+  }
+}

@@ -18,6 +18,7 @@ struct ForwardWelcome
     quint64 sessionEpoch = 0;
     int maxBatchBytes = 0;
     QHash<QString, QString> expectedConfigRevisions;
+    QSet<QString> negotiatedCapabilities;
 };
 
 class ForwardWelcomeCodec

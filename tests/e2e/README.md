@@ -69,3 +69,26 @@ python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux-framewor
 ```
 
 事件确认仍为 `locallyPersisted`；此处历史消费者恢复不代表告警/通知或 `targetCommitted` 已交付。
+
+
+## IEC61850 MMS 纳管复现（2026-10-03）
+
+`managed_iec61850.cjs` 使用真实生产 SCADA/Forwarder、双向 TLS 和真实 MySQL 8，设备为独立 MMS 测试进程。通过实际草稿 HTTP 创建 MMS 通道与逻辑点，再经有界 `runtimeModelBase64` 提交含 SCL 的 schema6 模型；没有绕过权限、节点归属、双版本检查或发布任务。它使用 Playwright 的 API 请求客户端，浏览器界面人工验证另记，不能把 API 请求称为浏览器操作。
+
+先按上述 Framework/app 验证构建方式生成 SCADA，并构建 Forwarder 的启用测试 `linux-ci` 目录（含 `powercommforwarder_iec61850_fixture`），再运行：
+
+```sh
+python3 tests/tools/run_managed_iec61850.py \
+  --scada-build-dir .build/linux-framework-validation \
+  --forwarder-build-dir ../powercommforwarder/.build/linux-ci \
+  --responses /tmp/mms-managed-responses.json
+python3 tests/contracts/validate_managed_iec61850.py /tmp/mms-managed-responses.json
+```
+
+契约检查脚本需要 Python `jsonschema`。实库运行器严格要求 MySQL 8（不接受 MariaDB），创建独立临时数据目录及 `powercommscada_loop_mms`，清除宿主测试口令后初始化测试账号。结束时关闭独立进程和数据库，再删除临时数据；不使用现有业务库。CTest 的 `powercommscada_integration_managed_iec61850` 未配置专用测试库及显式迁移许可时返回 77，此跳过不等于实库验收。
+
+断言覆盖首次授权发布、MMS 当前点和原始品质/源时标、MySQL 原始 SOE 去重及 `locallyPersisted` 后排空本地队列、SCL 替换、快照保存失败恢复旧资源原字节、双方进程重启和断链积压补发；篡改资源摘要、跨通道来源、缺少 CSRF 及过期 CAS 分别被拒绝。换版期间事件发送暂停，候选事件留在本地队列并在新认证会话恢复。
+
+需要临时手工页面复核时，可在运行器前设置 `POWERCOMMSCADA_MMS_PREVIEW_SECONDS=600 POWERCOMMSCADA_LOOP_LIFETIME_MS=900000`。脚本在功能断言之后打印独立 URL、测试账号、草稿/节点范围和 `/tmp/mms-managed-model.json`；最多保留十分钟后清理。HTTPS 代理使用独立自签测试证书，机器双向 TLS 仍严格验证。浏览器无法使用该证书时，夹具专用 `POWERCOMMSCADA_LOOP_HTTP_PREVIEW=1` 仅添加该次随机 `http://127.0.0.1:端口` 的精确 Origin；不禁用校验，也不改变产品或其他测试的 Origin 与 Cookie 策略。
+
+当前高级入口限定单节点 MMS Observe、Boolean/Real 草稿类型，普通生成器仍仅生成 IEC104 工件。现场 IED、控制/GOOSE、多节点补偿、7×24、异常断电、真实 systemd 和国产数据库不在本项短测范围内。详细结果见 [IEC61850纳管验证记录](../../docs/architecture/IEC61850纳管验证记录.md)。

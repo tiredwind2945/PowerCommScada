@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-channel-delete.schema.json",
+  "title": "DELETE /api/v1/draft-channels 请求体",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "revisionId", "channelId", "expectedRevisionRowVersion", "expectedChannelRowVersion"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"$ref": "#/$defs/id"},
+    "revisionId": {"$ref": "#/$defs/id"},
+    "channelId": {"$ref": "#/$defs/id"},
+    "expectedRevisionRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "expectedChannelRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+  },
+  "$defs": {"id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}}
+}

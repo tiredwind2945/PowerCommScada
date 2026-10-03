@@ -617,6 +617,21 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 逻辑点创建未拒绝过期修订版本";
             return 1;
         }
+        const auto listedPoints = points->list(firstDraft.revisionId, {}, {}, 1);
+        const auto afterPoint = points->list(firstDraft.revisionId, point.pointId, {}, 1);
+        const auto emptyRevisionPoints = points->list(QStringLiteral("missing-draft"), {}, {}, 1);
+        const auto unboundChannelPoints = points->list(firstDraft.revisionId, {}, QStringLiteral("missing-channel"), 1);
+        const auto invalidPointLimit = points->list(firstDraft.revisionId, {}, {}, 102);
+        const auto zeroPointLimit = points->list(firstDraft.revisionId, {}, {}, 0);
+        if (!listedPoints || listedPoints.value().size() != 1
+            || !(listedPoints.value().first() == createdPoint.value())
+            || !afterPoint || !afterPoint.value().isEmpty()
+            || !emptyRevisionPoints || !emptyRevisionPoints.value().isEmpty()
+            || !unboundChannelPoints || !unboundChannelPoints.value().isEmpty()
+            || invalidPointLimit || zeroPointLimit) {
+            qCritical() << "MySQL 逻辑点列表首游标、空页、类型化参数或有界分页失败";
+            return 1;
+        }
         point.name = QStringLiteral("重命名的断路器位置");
         point.historyPolicy->maximumGapMillis = 5000;
         const auto updatedPoint = points->updateInDraft(point, 3, 1);
@@ -680,6 +695,19 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 草稿通道创建/修订版本冲突失败"
                         << (createdChannel ? QStringLiteral("created")
                                            : createdChannel.error().diagnosticCode);
+            return 1;
+        }
+        const auto listedChannels = channels->list(firstDraft.revisionId, {}, 1);
+        const auto afterChannel = channels->list(firstDraft.revisionId, channel.channelId, 1);
+        const auto emptyRevisionChannels = channels->list(QStringLiteral("missing-draft"), {}, 1);
+        const auto invalidChannelLimit = channels->list(firstDraft.revisionId, {}, 102);
+        if (!listedChannels || listedChannels.value().size() != 1
+            || listedChannels.value().first().channelId != channel.channelId
+            || listedChannels.value().first().iec104Client != channel.iec104Client
+            || !afterChannel || !afterChannel.value().isEmpty()
+            || !emptyRevisionChannels || !emptyRevisionChannels.value().isEmpty()
+            || invalidChannelLimit) {
+            qCritical() << "MySQL 通道列表首游标/分页/类型化参数失败";
             return 1;
         }
         channel.role = powercommscada::project::ChannelRole::Bidirectional;
@@ -911,6 +939,29 @@ int main(int argc, char *argv[])
             secondPoint, beforeSecondNode + 1);
         if (!createdSecondChannel || !createdSecondPoint) {
             qCritical() << "MySQL 多节点草稿来源准备失败";
+            return 1;
+        }
+        const auto twoPointRows = points->list(inheritedDraft.revisionId, {}, {}, 101);
+        if (!twoPointRows || twoPointRows.value().size() != 2
+            || twoPointRows.value()[0].pointId >= twoPointRows.value()[1].pointId) {
+            qCritical() << "MySQL 多点列表未按稳定逻辑点 ID 排序";
+            return 1;
+        }
+        const auto firstPointPage = points->list(inheritedDraft.revisionId, {}, {}, 1);
+        const auto secondPointPage = points->list(inheritedDraft.revisionId,
+            twoPointRows.value()[0].pointId, {}, 1);
+        const auto ownChannelPoints = points->list(inheritedDraft.revisionId, {}, channel.channelId, 101);
+        const auto otherChannelPoints = points->list(inheritedDraft.revisionId, {}, secondChannel.channelId, 101);
+        if (!firstPointPage || firstPointPage.value().size() != 1
+            || firstPointPage.value().first().pointId != twoPointRows.value()[0].pointId
+            || !secondPointPage || secondPointPage.value().size() != 1
+            || secondPointPage.value().first().pointId != twoPointRows.value()[1].pointId
+            || !ownChannelPoints || ownChannelPoints.value().size() != 1
+            || ownChannelPoints.value().first().pointId != point.pointId
+            || ownChannelPoints.value().first().iec104Inputs.first() != input
+            || !otherChannelPoints || otherChannelPoints.value().size() != 1
+            || otherChannelPoints.value().first().pointId != secondPoint.pointId) {
+            qCritical() << "MySQL 逻辑点列表游标或通道过滤失败";
             return 1;
         }
         const auto nodeOneModel = modelService.buildForNode(
@@ -2522,6 +2573,117 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        // Isolated branch: exercise deletion without changing earlier publication baselines.
+        const auto deleteProjectBefore = repository->findById(projectId);
+        const auto deleteBase = revisions->findById(inputChild.revisionId);
+        if (!deleteProjectBefore || !deleteProjectBefore.value() || !deleteBase || !deleteBase.value()) {
+            qCritical() << "删除测试无法读取工程或基线";
+            return 1;
+        }
+        powercommscada::project::ProjectRevision deleteDraft;
+        deleteDraft.projectId = projectId;
+        deleteDraft.revisionId = QStringLiteral("delete-it-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        deleteDraft.basedOnRevisionId = inputChild.revisionId;
+        deleteDraft.changeNote = QStringLiteral("验证草稿通道删除与引用保护");
+        const auto deleteRevision = revisions->createDraft(deleteDraft,
+            deleteProjectBefore.value()->rowVersion, deleteBase.value()->rowVersion);
+        if (!deleteRevision) {
+            qCritical() << "无法创建删除测试草稿" << deleteRevision.error().diagnosticCode;
+            return 1;
+        }
+        const auto deleteChannel = [&](quint64 revisionVersion, quint64 channelVersion) {
+            return channels->deleteInDraft(projectId, deleteDraft.revisionId, channel.channelId,
+                revisionVersion, channelVersion);
+        };
+        const auto wrongDeleteProject = channels->deleteInDraft(otherProject.projectId,
+            deleteDraft.revisionId, channel.channelId, 1, 1);
+        const auto missingDelete = channels->deleteInDraft(projectId,
+            deleteDraft.revisionId, QStringLiteral("missing-channel"), 1, 1);
+        const auto staleDeleteRevision = deleteChannel(2, 1);
+        const auto staleDeleteChannel = deleteChannel(1, 2);
+        const auto enabledReference = deleteChannel(1, 1);
+        if (wrongDeleteProject || wrongDeleteProject.error().code != powercommscada::persistence::DbErrorCode::InvalidData
+            || missingDelete || missingDelete.error().code != powercommscada::persistence::DbErrorCode::NotFound
+            || staleDeleteRevision || staleDeleteRevision.error().code != powercommscada::persistence::DbErrorCode::Conflict
+            || staleDeleteChannel || staleDeleteChannel.error().code != powercommscada::persistence::DbErrorCode::Conflict
+            || enabledReference || enabledReference.error().diagnosticCode != QStringLiteral("CHANNEL_REFERENCED")) {
+            qCritical() << "MySQL 通道删除范围、双版本或启用引用保护失败";
+            return 1;
+        }
+        const auto deletePoint = points->find(deleteDraft.revisionId, point.pointId);
+        if (!deletePoint || !deletePoint.value()) {
+            qCritical() << "删除测试未继承输入点";
+            return 1;
+        }
+        auto disabledInputPoint = *deletePoint.value();
+        disabledInputPoint.iec104Inputs[0].enabled = false;
+        const auto disabledDeletePoint = points->updateInDraft(disabledInputPoint, 1, 1);
+        if (!disabledDeletePoint) {
+            qCritical() << "删除测试无法禁用绑定" << disabledDeletePoint.error().diagnosticCode;
+            return 1;
+        }
+        const auto disabledReference = deleteChannel(2, 1);
+        const auto disabledReferencePoints = points->list(deleteDraft.revisionId, {}, channel.channelId, 1);
+        const auto afterRejectedDelete = revisions->findById(deleteDraft.revisionId);
+        if (disabledReference || disabledReference.error().diagnosticCode != QStringLiteral("CHANNEL_REFERENCED")
+            || !disabledReferencePoints || disabledReferencePoints.value().size() != 1
+            || disabledReferencePoints.value().first().pointId != point.pointId
+            || disabledReferencePoints.value().first().iec104Inputs.size() != 1
+            || disabledReferencePoints.value().first().iec104Inputs.first().enabled
+            || !afterRejectedDelete || !afterRejectedDelete.value() || afterRejectedDelete.value()->rowVersion != 2) {
+            qCritical() << "MySQL 删除未保护禁用绑定或失败改变了草稿版本";
+            return 1;
+        }
+        disabledInputPoint.iec104Inputs.clear();
+        const auto staleDetachRevision = points->updateInDraft(disabledInputPoint, 1, 2);
+        const auto staleDetachPoint = points->updateInDraft(disabledInputPoint, 2, 1);
+        const auto stillReferencedPoints = points->list(deleteDraft.revisionId, {}, channel.channelId, 1);
+        if (staleDetachRevision || staleDetachRevision.error().code != powercommscada::persistence::DbErrorCode::Conflict
+            || staleDetachPoint || staleDetachPoint.error().code != powercommscada::persistence::DbErrorCode::Conflict
+            || !stillReferencedPoints || stillReferencedPoints.value().size() != 1
+            || stillReferencedPoints.value().first().iec104Inputs.size() != 1) {
+            qCritical() << "MySQL 过期点位修改移除了通道引用";
+            return 1;
+        }
+        const auto clearedDeletePoint = points->updateInDraft(disabledInputPoint, 2, 2);
+        const auto detachedChannelPoints = points->list(deleteDraft.revisionId, {}, channel.channelId, 1);
+        const auto detachedPoint = points->find(deleteDraft.revisionId, point.pointId);
+        if (!clearedDeletePoint || clearedDeletePoint.value().rowVersion != 3
+            || !detachedChannelPoints || !detachedChannelPoints.value().isEmpty()
+            || !detachedPoint || !detachedPoint.value()
+            || detachedPoint.value()->pointId != point.pointId
+            || detachedPoint.value()->type != deletePoint.value()->type
+            || !detachedPoint.value()->iec104Inputs.isEmpty()) {
+            qCritical() << "删除测试无法移除绑定"
+                        << (clearedDeletePoint ? QStringLiteral("write-ok")
+                                               : clearedDeletePoint.error().diagnosticCode);
+            return 1;
+        }
+        const auto artifactBeforeDelete = revisions->saveDraftForwardRuntimeModel(deleteDraft.revisionId, 3, runtimeModel);
+        if (!artifactBeforeDelete || !artifactBeforeDelete.value().hasCurrentForwardRuntimeArtifact()) {
+            qCritical() << "删除测试无法保存生效工件";
+            return 1;
+        }
+        const auto removedChannel = deleteChannel(4, 1);
+        const auto removedRow = channels->find(deleteDraft.revisionId, channel.channelId);
+        const auto afterDeletedDraft = revisions->findById(deleteDraft.revisionId);
+        const auto repeatedDelete = deleteChannel(5, 1);
+        const auto baseChannelAfterDelete = channels->find(inputChild.revisionId, channel.channelId);
+        const auto deleteProjectAfter = repository->findById(projectId);
+        const auto publishedDelete = channels->deleteInDraft(soloDraft.projectId, soloDraft.revisionId, channel.channelId, 1, 1);
+        if (!removedChannel || removedChannel.value() != 5 || !removedRow || removedRow.value()
+            || !afterDeletedDraft || !afterDeletedDraft.value() || afterDeletedDraft.value()->rowVersion != 5
+            || afterDeletedDraft.value()->hasCurrentForwardRuntimeArtifact()
+            || repeatedDelete || repeatedDelete.error().code != powercommscada::persistence::DbErrorCode::NotFound
+            || !baseChannelAfterDelete || !baseChannelAfterDelete.value()
+            || !deleteProjectAfter || !deleteProjectAfter.value()
+            || deleteProjectAfter.value()->activeRevisionId != deleteProjectBefore.value()->activeRevisionId
+            || publishedDelete || publishedDelete.error().code != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "MySQL 删除事务、工件失效、基线隔离或已发布版本保护失败";
+            return 1;
+        }
+        qInfo() << "MySQL point pagination, typed fields, disabled references and safe detach ok";
+        qInfo() << "MySQL draft channel deletion and reference protection ok";
         qInfo() << "MySQL migration, Project, Identity, Authorization, Session and Authentication orchestration semantics ok";
     } else {
         qInfo() << "未授权写入专用测试库，跳过 MySQL 迁移表与命名锁验证";

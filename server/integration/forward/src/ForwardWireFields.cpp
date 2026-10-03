@@ -147,6 +147,19 @@ bool quality(const QJsonObject &input, Quality *output)
     return true;
 }
 
+bool sourceValue(QStringView protocol, QStringView kind, const TypedValue &value, const Quality &quality)
+{
+    if (protocol.isEmpty()) return true;
+    if (quality.raw && quality.raw->protocol!=protocol) return false;
+    if (protocol==u"iec61850" && ((quality.raw && quality.raw->bits>8191)
+        || (!quality.raw && quality.validity==Validity::Good))) return false;
+    if (kind.isEmpty()) return true;
+    return (kind==u"singlePoint" && std::holds_alternative<bool>(value))
+        || (kind==u"doublePoint" && std::holds_alternative<DoublePointState>(value))
+        || (kind==u"int64" && std::holds_alternative<qint64>(value))
+        || (kind==u"float64" && std::holds_alternative<double>(value));
+}
+
 bool value(const QJsonObject &input, TypedValue *output)
 {
     const QString kind = input.value(QStringLiteral("kind")).toString();

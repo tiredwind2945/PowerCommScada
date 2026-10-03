@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/http/v1/draft-point-response.schema.json",
-  "title": "GET/POST /api/v1/draft-points 成功响应",
+  "title": "GET/POST/PUT /api/v1/draft-points 成功响应",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "projectId", "revisionId", "pointId", "type", "name", "unit", "iec104Inputs", "historyPolicy", "rowVersion"],

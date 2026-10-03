@@ -2,6 +2,7 @@
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/Channel.h"
+#include "powercommscada/project/ProjectRevision.h"
 
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -43,6 +44,42 @@ QDateTime utcDateTime(const QVariant &value)
     QDateTime result = value.toDateTime();
     result.setTimeZone(QTimeZone::UTC);
     return result;
+}
+
+DbResult<project::LogicalPoint> readPointRow(const QSqlQuery &query)
+{
+    using Result = DbResult<project::LogicalPoint>;
+    project::LogicalPoint point;
+    point.projectId = query.value(0).toString();
+    point.revisionId = query.value(1).toString();
+    point.pointId = query.value(2).toString();
+    if (!project::parseLogicalPointType(query.value(3).toString(), &point.type))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("数据库逻辑点类型未知"), QStringLiteral("MYSQL_POINT_TYPE_UNKNOWN")));
+    point.name = query.value(4).toString();
+    point.unit = query.value(5).toString();
+    point.rowVersion = query.value(6).toULongLong();
+    point.createdAtUtc = utcDateTime(query.value(7));
+    point.updatedAtUtc = utcDateTime(query.value(8));
+    if (!query.value(9).isNull()
+        && !project::decodeIec104InputBindings(
+            query.value(9).toString().toUtf8(), &point.iec104Inputs))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("数据库逻辑点输入绑定无效"), QStringLiteral("MYSQL_POINT_BINDINGS_INVALID")));
+    if (!query.value(10).isNull()) {
+        history::HistoryRecordPolicy policy;
+        if (!project::decodeHistoryRecordPolicy(query.value(10).toString().toUtf8(), &policy))
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("数据库逻辑点历史策略无效"),
+                QStringLiteral("MYSQL_POINT_HISTORY_POLICY_INVALID")));
+        point.historyPolicy = policy;
+    }
+    QString validation;
+    if (!project::validateLogicalPoint(point, &validation))
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("数据库逻辑点记录无效：%1").arg(validation),
+            QStringLiteral("MYSQL_POINT_RECORD_INVALID")));
+    return Result::success(std::move(point));
 }
 
 }  // namespace
@@ -152,12 +189,44 @@ MySqlLogicalPointRepository::publishedInputBindings(
     return Result::success(std::move(result));
 }
 
+DbResult<QHash<QString, integration::forward_::PublishedInputBinding>>
+MySqlLogicalPointRepository::publishedForwardInputBindings(
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
+{
+    using Result=DbResult<QHash<QString,integration::forward_::PublishedInputBinding>>;
+    if (!m_impl->owner.isOwnerThread()) return Result::failure(error(DbErrorCode::InvalidData,
+        "已发布输入线程无效","PUBLISHED_SOURCE_THREAD_INVALID"));
+    QSqlQuery artifact(m_impl->database);
+    artifact.prepare(QStringLiteral("SELECT a.model_json,a.model_sha256 FROM project_node_runtime_artifacts a "
+        "JOIN project_revisions r ON r.revision_id=a.revision_id JOIN projects p ON p.project_id=r.project_id "
+        "WHERE p.project_id=? AND r.revision_id=? AND a.node_id=? AND r.revision_status='published' "
+        "AND p.project_status='active' AND (?=1 OR p.active_revision_id=r.revision_id)"));
+    artifact.addBindValue(projectId.toString());artifact.addBindValue(revisionId.toString());
+    artifact.addBindValue(nodeId.toString());artifact.addBindValue(allowHistorical?1:0);
+    if (!artifact.exec()) return Result::failure(sqlError("无法查询已发布节点工件",artifact.lastError(),"PUBLISHED_SOURCE_READ_FAILED"));
+    if (artifact.next()) {
+        const auto model=artifact.value(0).toByteArray();
+        if (!project::validateForwardRuntimeModelArtifact(model,artifact.value(1).toString().toLatin1()))
+            return Result::failure(error(DbErrorCode::InvalidData,"已发布节点工件摘要损坏","PUBLISHED_SOURCE_DIGEST_INVALID"));
+        QHash<QString,integration::forward_::PublishedInputBinding> bindings;
+        if (!integration::forward_::FrameworkAppRuntimeModelValidator{}.inputBindings(model,&bindings))
+            return Result::failure(error(DbErrorCode::InvalidData,"已发布节点工件输入模型无效","PUBLISHED_SOURCE_MODEL_INVALID"));
+        return Result::success(std::move(bindings));
+    }
+    const auto legacy=publishedInputBindings(projectId,revisionId,nodeId,allowHistorical);
+    if (!legacy) return Result::failure(legacy.error());
+    QHash<QString,integration::forward_::PublishedInputBinding> converted;
+    for (auto it=legacy.value().cbegin();it!=legacy.value().cend();++it)
+        converted.insert(it.key(),{it->bindingId,it->channelId,it->ioa,it->typeId,it->enabled});
+    return Result::success(std::move(converted));
+}
+
 DbResult<QHash<QString, history::HistoryRecordPolicy>>
 MySqlLogicalPointRepository::publishedHistoryPolicies(
     QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
 {
     using Result = DbResult<QHash<QString, history::HistoryRecordPolicy>>;
-    const auto bindings = publishedInputBindings(projectId, revisionId, nodeId, allowHistorical);
+    const auto bindings = publishedForwardInputBindings(projectId, revisionId, nodeId, allowHistorical);
     if (!bindings) return Result::failure(bindings.error());
     QSqlQuery query(m_impl->database);
     if (!query.prepare(QStringLiteral(
@@ -404,41 +473,47 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
     if (!query.exec()) return DbResult<std::optional<project::LogicalPoint>>::failure(sqlError(
         QStringLiteral("无法读取逻辑点"), query.lastError(), QStringLiteral("MYSQL_POINT_READ_FAILED")));
     if (!query.next()) return DbResult<std::optional<project::LogicalPoint>>::success(std::nullopt);
-    project::LogicalPoint point;
-    point.projectId = query.value(0).toString();
-    point.revisionId = query.value(1).toString();
-    point.pointId = query.value(2).toString();
-    if (!project::parseLogicalPointType(query.value(3).toString(), &point.type))
-        return DbResult<std::optional<project::LogicalPoint>>::failure(error(
-            DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点类型未知"),
-            QStringLiteral("MYSQL_POINT_TYPE_UNKNOWN")));
-    point.name = query.value(4).toString();
-    point.unit = query.value(5).toString();
-    point.rowVersion = query.value(6).toULongLong();
-    point.createdAtUtc = utcDateTime(query.value(7));
-    point.updatedAtUtc = utcDateTime(query.value(8));
-    if (!query.value(9).isNull()) {
-        if (!project::decodeIec104InputBindings(
-                query.value(9).toString().toUtf8(), &point.iec104Inputs))
-            return DbResult<std::optional<project::LogicalPoint>>::failure(error(
-                DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点输入绑定无效"),
-                QStringLiteral("MYSQL_POINT_BINDINGS_INVALID")));
+    const auto point = readPointRow(query);
+    if (!point) return DbResult<std::optional<project::LogicalPoint>>::failure(point.error());
+    return DbResult<std::optional<project::LogicalPoint>>::success(point.value());
+}
+
+DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::list(
+    QStringView revisionId, QStringView afterPointId, QStringView channelId, int limit)
+{
+    using Result = DbResult<QList<project::LogicalPoint>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (revisionId.isEmpty() || revisionId.size() > 64 || afterPointId.size() > 64
+        || channelId.size() > 64 || limit < 1 || limit > 101)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_LIST_INVALID")));
+    QString sql = QStringLiteral(
+        "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
+        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
+        "p.iec104_inputs, p.history_policy FROM logical_points p "
+        "JOIN project_revisions r ON r.revision_id=p.revision_id "
+        "WHERE p.revision_id=? AND p.point_id>?");
+    // The same predicate protects channel deletion; disabled references remain visible.
+    if (!channelId.isEmpty())
+        sql += QStringLiteral(" AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', ?))=1");
+    sql += QStringLiteral(" ORDER BY p.point_id LIMIT ?");
+    QSqlQuery query(m_impl->database);
+    if (!query.prepare(sql)) return Result::failure(sqlError(
+        QStringLiteral("无法准备逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_PREPARE_FAILED")));
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(afterPointId.isEmpty() ? QStringLiteral("") : afterPointId.toString());
+    if (!channelId.isEmpty()) query.addBindValue(channelId.toString());
+    query.addBindValue(limit);
+    if (!query.exec()) return Result::failure(sqlError(
+        QStringLiteral("无法读取逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_FAILED")));
+    QList<project::LogicalPoint> points;
+    while (query.next()) {
+        const auto point = readPointRow(query);
+        if (!point) return Result::failure(point.error());
+        points.append(point.value());
     }
-    if (!query.value(10).isNull()) {
-        history::HistoryRecordPolicy policy;
-        if (!project::decodeHistoryRecordPolicy(
-                query.value(10).toString().toUtf8(), &policy))
-            return DbResult<std::optional<project::LogicalPoint>>::failure(error(
-                DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点历史策略无效"),
-                QStringLiteral("MYSQL_POINT_HISTORY_POLICY_INVALID")));
-        point.historyPolicy = policy;
-    }
-    QString validation;
-    if (!project::validateLogicalPoint(point, &validation))
-        return DbResult<std::optional<project::LogicalPoint>>::failure(error(
-            DbErrorCode::InvalidData, QStringLiteral("数据库逻辑点记录无效：%1").arg(validation),
-            QStringLiteral("MYSQL_POINT_RECORD_INVALID")));
-    return DbResult<std::optional<project::LogicalPoint>>::success(point);
+    return Result::success(std::move(points));
 }
 
 DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(

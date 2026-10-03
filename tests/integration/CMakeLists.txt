@@ -76,6 +76,19 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
         set_tests_properties(powercommscada_integration_minimal_loop PROPERTIES
             SKIP_RETURN_CODE 77 TIMEOUT 180
             LABELS "integration;mysql;database;forward;browser;minimal-loop")
+        get_filename_component(_forwarder_binary_directory "${POWERCOMMFORWARDER_TEST_EXECUTABLE}" DIRECTORY)
+        set(POWERCOMMFORWARDER_IEC61850_TEST_FIXTURE
+            "${_forwarder_binary_directory}/../tests/powercommforwarder_iec61850_fixture"
+            CACHE FILEPATH "Real MMS source fixture from matching Forwarder build")
+        add_test(NAME powercommscada_integration_managed_iec61850
+            COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/e2e/managed_iec61850.cjs"
+                "$<TARGET_FILE:powercommscada_minimal_loop_fixture>"
+                "${POWERCOMMFORWARDER_IEC61850_TEST_FIXTURE}"
+                "${PROJECT_SOURCE_DIR}/../powercommforwarder/tests/data/iec61850_minimal.scd")
+        set_tests_properties(powercommscada_integration_managed_iec61850 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 180
+            LABELS "integration;mysql;database;forward;iec61850")
     endif()
 endif()
 

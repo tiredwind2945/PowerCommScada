@@ -122,27 +122,202 @@ async function main() {
     await clickApi("#draft-create-button", "/api/v1/draft-revisions", "POST", [201]);
 
     await page.locator("#draft-channel-revision").fill("loop-revision");
-    await clickApi("#draft-channel-check", "/api/v1/draft-channels/revision", "GET");
+    await clickApi("#draft-channel-check", "/api/v1/draft-channels/list", "GET");
+    await page.locator("#draft-channel-new").click();
     for (const [selector, value] of Object.entries({"#draft-channel-id": "loop-channel",
-      "#draft-channel-node": "loop-node", "#draft-channel-remote": "127.0.0.1",
-      "#draft-channel-port": String(info.devicePort), "#draft-channel-reconnect": "100"}))
+      "#draft-channel-node": "loop-node", "#draft-channel-remoteAddress": "127.0.0.1",
+      "#draft-channel-port": String(info.devicePort), "#draft-channel-reconnectIntervalMs": "100"}))
       await page.locator(selector).fill(value);
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
-      await page.locator("#draft-channel-timezone").fill("UTC");
+      await page.locator("#draft-channel-stationTimeZone").fill("UTC");
     await page.locator("#draft-channel-enabled").check();
-    await clickApi("#draft-channel-create", "/api/v1/draft-channels", "POST", [201]);
+    const createdChannel = await clickApi("#draft-channel-create", "/api/v1/draft-channels", "POST", [201]);
+    const channelQuery = "projectId=default-project&revisionId=loop-revision";
+    const channelList = await until(async () => {
+      const response = await context.request.get(`${origin}/api/v1/draft-channels/list?${channelQuery}`);
+      assert.equal(response.status(), 200);
+      return response.json();
+    }, value => value.channels.length === 1, "created channel listed");
+    assert.equal(channelList.revisionRowVersion, "2");
+    assert.equal(channelList.channels[0].channelId, "loop-channel");
+    await page.locator("#draft-channel-edit").click();
+    await page.locator("#draft-channel-reconnectIntervalMs").fill("200");
+    const editedChannel = await clickApi("#draft-channel-create", "/api/v1/draft-channels", "PUT");
+    assert.equal(editedChannel.rowVersion, "2");
+    assert.equal(editedChannel.iec104Client.reconnectIntervalMs, 200);
+    const staleChannel = await context.request.put(`${origin}/api/v1/draft-channels`, {
+      headers: {"Origin": origin, "X-CSRF-Token": login.csrfToken},
+      data: {schemaVersion: "1", projectId: "default-project", revisionId: "loop-revision",
+        channelId: createdChannel.channelId, nodeId: createdChannel.nodeId,
+        expectedRevisionRowVersion: "2", expectedChannelRowVersion: "1",
+        enabled: createdChannel.enabled, iec104Client: createdChannel.iec104Client}
+    });
+    assert.equal(staleChannel.status(), 409, "stale channel edit must not overwrite draft");
+    assert.equal((await status()).clients, 0, "editing channel draft must not connect device");
+    await page.locator("#draft-channel-new").click();
+    for (const [selector, value] of Object.entries({"#draft-channel-id": "loop-unused",
+      "#draft-channel-node": "loop-node", "#draft-channel-remoteAddress": "127.0.0.1"}))
+      await page.locator(selector).fill(value);
+    const unusedChannel = await clickApi("#draft-channel-create", "/api/v1/draft-channels", "POST", [201]);
+    let deleteRequests = 0;
+    page.on("request", request => {if (request.method() === "DELETE" && new URL(request.url()).pathname === "/api/v1/draft-channels") deleteRequests++;});
+    await page.locator("#draft-channel-delete").click();
+    await page.locator("#draft-channel-delete-cancel").click();
+    assert.equal(deleteRequests, 0, "cancel must leave the draft intact");
+    await page.locator("#draft-channel-delete").click();
+    const beforeConcurrentDelete = await (await context.request.get(`${origin}/api/v1/draft-channels/list?${channelQuery}`)).json();
+    const concurrentEdit = await context.request.put(`${origin}/api/v1/draft-channels`, {
+      headers: {"Origin": origin, "X-CSRF-Token": login.csrfToken},
+      data: {schemaVersion: "1", projectId: "default-project", revisionId: "loop-revision",
+        channelId: unusedChannel.channelId, nodeId: unusedChannel.nodeId,
+        expectedRevisionRowVersion: beforeConcurrentDelete.revisionRowVersion,
+        expectedChannelRowVersion: unusedChannel.rowVersion, enabled: false,
+        iec104Client: {...unusedChannel.iec104Client, port: 2405}}
+    });
+    assert.equal(concurrentEdit.status(), 200);
+    const conflictDelete = await clickApi("#draft-channel-delete-confirm", "/api/v1/draft-channels", "DELETE", [409]);
+    assert.equal(conflictDelete.code, "DRAFT_CHANNEL_CONFLICT");
+    await until(() => page.locator("#draft-channel-version").inputValue(), value => value === "", "delete conflict clears CAS");
+    await clickApi("#draft-channel-check", "/api/v1/draft-channels/list", "GET");
+    await page.getByRole("button", {name: "loop-unused", exact: true}).click();
+    await page.locator("#draft-channel-delete").click();
+    const deleted = await clickApi("#draft-channel-delete-confirm", "/api/v1/draft-channels", "DELETE");
+    assert.equal(deleted.deleted, true);
+    const afterDelete = await until(async () => {
+      const response = await context.request.get(`${origin}/api/v1/draft-channels/list?${channelQuery}`);
+      return response.json();
+    }, value => value.channels.length === 1, "deleted channel absent from list");
+    assert.equal(afterDelete.revisionRowVersion, deleted.revisionRowVersion);
+    assert.equal(afterDelete.channels[0].channelId, "loop-channel");
+    assert.equal((await status()).clients, 0, "draft deletion must not connect or change the running device");
     await page.locator("#draft-point-revision").fill("loop-revision");
-    await clickApi("#draft-point-check", "/api/v1/draft-points/revision", "GET");
+    const emptyPointList = await clickApi("#draft-point-check", "/api/v1/draft-points/list", "GET");
+    assert.equal(emptyPointList.points.length, 0);
+    await page.locator("#draft-point-new").click();
     for (const [selector, value] of Object.entries({"#draft-point-id": "loop-point",
       "#draft-point-name": "模拟开关", "#draft-point-binding": "loop-binding",
       "#draft-point-channel": "loop-channel", "#draft-point-ioa": "1001"}))
       await page.locator(selector).fill(value);
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
-      await page.locator("#draft-point-type-id").fill("30");
+      await page.locator("#draft-point-type-id").selectOption("30");
+    await page.locator("#draft-point-enabled").check();
     await page.locator("#draft-point-history").check();
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#draft-point-history-source").selectOption("events");
-    await clickApi("#draft-point-create", "/api/v1/draft-points", "POST", [201]);
+    const createdPoint = await clickApi("#draft-point-create", "/api/v1/draft-points", "POST", [201]);
+    const expectedHistoryPolicy = {schemaVersion: 1, onValueChange: true, onQualityChange: true,
+      periodicMillis: null, maximumGapMillis: null, floatDeadband: 0,
+      inputSource: process.env.POWERCOMMSCADA_LOOP_EVENTS === "1" ? "events" : "realtime"};
+    assert.deepEqual(createdPoint.historyPolicy, expectedHistoryPolicy);
+    await page.locator("#draft-point-channel-filter").fill("loop-channel");
+    const pointList = await clickApi("#draft-point-check", "/api/v1/draft-points/list", "GET");
+    assert.equal(pointList.points.length, 1);
+    assert.equal(pointList.points[0].pointId, "loop-point");
+    assert.deepEqual(pointList.points[0].iec104Inputs, createdPoint.iec104Inputs);
+    assert.deepEqual(pointList.points[0].historyPolicy, expectedHistoryPolicy);
+    await page.locator("#draft-point-edit").click();
+    assert.notEqual(await page.locator("#draft-point-id").getAttribute("readonly"), null,
+      "editing must retain the stable logical point ID");
+    assert.equal(await page.locator("#draft-point-type").isDisabled(), true,
+      "an existing logical point type must remain stable");
+    await page.locator("#draft-point-name").fill("模拟开关（已编辑）");
+    const editedPoint = await clickApi("#draft-point-create", "/api/v1/draft-points", "PUT");
+    assert.equal(editedPoint.pointId, createdPoint.pointId);
+    assert.equal(editedPoint.type, createdPoint.type);
+    assert.equal(editedPoint.name, "模拟开关（已编辑）");
+    assert.equal(editedPoint.rowVersion, "2");
+    assert.deepEqual(editedPoint.iec104Inputs, createdPoint.iec104Inputs,
+      "editing descriptive fields must preserve every input binding");
+    assert.deepEqual(editedPoint.historyPolicy, expectedHistoryPolicy,
+      "editing must retain the complete history policy and input source");
+    const stalePoint = await context.request.put(`${origin}/api/v1/draft-points`, {
+      headers: {"Origin": origin, "X-CSRF-Token": login.csrfToken},
+      data: {schemaVersion: "1", projectId: createdPoint.projectId, revisionId: createdPoint.revisionId,
+        pointId: createdPoint.pointId, type: createdPoint.type, name: createdPoint.name, unit: createdPoint.unit,
+        expectedRevisionRowVersion: pointList.revisionRowVersion, expectedPointRowVersion: createdPoint.rowVersion,
+        iec104Inputs: createdPoint.iec104Inputs, historyPolicy: createdPoint.historyPolicy}
+    });
+    assert.equal(stalePoint.status(), 409, "stale point edit must not overwrite the draft");
+    let bindingPutRequests = 0;
+    page.on("request", request => {
+      if (request.method() === "PUT" && new URL(request.url()).pathname === "/api/v1/draft-points")
+        bindingPutRequests++;
+    });
+    const assertBindingOwner = owner => {
+      assert.equal(owner.projectId, createdPoint.projectId);
+      assert.equal(owner.revisionId, createdPoint.revisionId);
+      assert.equal(owner.pointId, editedPoint.pointId, "binding writes retain the logical point ID");
+      assert.equal(owner.type, editedPoint.type, "binding writes retain the logical point type");
+      assert.equal(owner.name, editedPoint.name, "binding writes retain point metadata");
+      assert.equal(owner.unit, editedPoint.unit);
+      assert.deepEqual(owner.historyPolicy, expectedHistoryPolicy,
+        "binding writes retain the complete history policy and input source");
+    };
+    await page.locator("#draft-binding-revision").fill("loop-revision");
+    await clickApi("#draft-binding-check", "/api/v1/draft-points/list", "GET");
+    await page.locator("#draft-binding-channel-filter").fill("loop-channel");
+    const bindingOwners = await clickApi("#draft-binding-check", "/api/v1/draft-points/list", "GET");
+    assert.equal(bindingOwners.points.length, 1);
+    assert.deepEqual(bindingOwners.points[0].iec104Inputs, createdPoint.iec104Inputs);
+    await page.getByRole("button", {name: "loop-binding", exact: true}).click();
+    await page.locator("#draft-binding-edit").click();
+    assert.notEqual(await page.locator("#draft-binding-id").getAttribute("readonly"), null,
+      "editing retains the input binding ID");
+    assert.equal(await page.locator("#draft-binding-point-select").isDisabled(), true,
+      "editing retains the owning logical point");
+    await page.locator("#draft-binding-ioa").fill("1003");
+    await page.locator("#draft-binding-cancel").click();
+    assert.equal(bindingPutRequests, 0, "canceling a binding edit must not write the draft");
+    await page.locator("#draft-binding-edit").click();
+    assert.equal(await page.locator("#draft-binding-ioa").inputValue(), "1001",
+      "canceling discards the unsaved address change");
+    await page.locator("#draft-binding-enabled").uncheck();
+    const disabledBindingOwner = await clickApi("#draft-binding-save", "/api/v1/draft-points", "PUT");
+    assertBindingOwner(disabledBindingOwner);
+    const disabledInputs = createdPoint.iec104Inputs.map(input => ({...input, enabled: false}));
+    assert.deepEqual(disabledBindingOwner.iec104Inputs, disabledInputs);
+    const disabledBindingList = await clickApi("#draft-binding-check", "/api/v1/draft-points/list", "GET");
+    assert.deepEqual(disabledBindingList.points[0].iec104Inputs, disabledInputs,
+      "the channel filter retains disabled input references");
+    await page.locator("#draft-binding-new").click();
+    assert.equal(await page.locator("#draft-binding-point-select").inputValue(), "loop-point");
+    await page.locator("#draft-binding-id").fill("loop-temp");
+    await page.locator("#draft-binding-channel").fill("loop-channel");
+    await page.locator("#draft-binding-ioa").fill("1002");
+    await page.locator("#draft-binding-type-id").selectOption(String(createdPoint.iec104Inputs[0].typeId));
+    await page.locator("#draft-binding-enabled").uncheck();
+    const addedBindingOwner = await clickApi("#draft-binding-save", "/api/v1/draft-points", "PUT");
+    assertBindingOwner(addedBindingOwner);
+    const temporaryInput = {bindingId: "loop-temp", channelId: "loop-channel", ioa: 1002,
+      typeId: createdPoint.iec104Inputs[0].typeId, enabled: false};
+    assert.deepEqual(addedBindingOwner.iec104Inputs, [...disabledInputs, temporaryInput],
+      "adding one input retains all existing inputs");
+    await page.locator("#draft-binding-delete").click();
+    await page.locator("#draft-binding-delete-cancel").click();
+    assert.equal(bindingPutRequests, 2, "canceling removal must not write the draft");
+    await page.locator("#draft-binding-delete").click();
+    const removedBindingOwner = await clickApi("#draft-binding-delete-confirm", "/api/v1/draft-points", "PUT");
+    assertBindingOwner(removedBindingOwner);
+    assert.deepEqual(removedBindingOwner.iec104Inputs, disabledInputs,
+      "removing one input retains the logical point and all other inputs");
+    await page.getByRole("button", {name: "loop-binding", exact: true}).click();
+    await page.locator("#draft-binding-edit").click();
+    await page.locator("#draft-binding-enabled").check();
+    const restoredBindingOwner = await clickApi("#draft-binding-save", "/api/v1/draft-points", "PUT");
+    assertBindingOwner(restoredBindingOwner);
+    assert.deepEqual(restoredBindingOwner.iec104Inputs, createdPoint.iec104Inputs,
+      "the original complete input configuration is restored before publication");
+    assert.equal(bindingPutRequests, 4);
+    assert.equal((await status()).clients, 0, "binding draft edits must not start device collection");
+    const referencedPage = await clickApi("#draft-channel-check", "/api/v1/draft-channels/list", "GET");
+    await page.getByRole("button", {name: "loop-channel", exact: true}).click();
+    await page.locator("#draft-channel-delete").click();
+    const refusedDelete = await clickApi("#draft-channel-delete-confirm", "/api/v1/draft-channels", "DELETE", [409]);
+    assert.equal(refusedDelete.code, "DRAFT_CHANNEL_REFERENCED");
+    await until(() => page.locator("#draft-channel-message").textContent(), value => value.includes("输入绑定"), "reference conflict shown");
+    const afterRefusal = await (await context.request.get(`${origin}/api/v1/draft-channels/list?${channelQuery}`)).json();
+    assert.equal(afterRefusal.revisionRowVersion, referencedPage.revisionRowVersion);
+    assert.equal(afterRefusal.channels.length, 1);
     assert.equal((await status()).clients, 0, "draft must not connect the device");
     assert.equal((await readPoint()).status, 404);
 
@@ -203,13 +378,20 @@ async function main() {
     const secondDraft = await clickApi("#draft-create-button", "/api/v1/draft-revisions", "POST", [201]);
     assert.equal(secondDraft.basedOnRevisionId, "loop-revision");
     await page.locator("#draft-point-revision").fill("loop-revision-2");
-    await clickApi("#draft-point-check", "/api/v1/draft-points/revision", "GET");
+    const inheritedPointList = await clickApi("#draft-point-check", "/api/v1/draft-points/list", "GET");
+    assert.equal(inheritedPointList.points.length, 1);
+    assert.equal(inheritedPointList.points[0].pointId, editedPoint.pointId);
+    assert.equal(inheritedPointList.points[0].name, editedPoint.name);
+    assert.deepEqual(inheritedPointList.points[0].iec104Inputs, editedPoint.iec104Inputs);
+    assert.deepEqual(inheritedPointList.points[0].historyPolicy, expectedHistoryPolicy);
+    await page.locator("#draft-point-new").click();
     for (const [selector, value] of Object.entries({"#draft-point-id": "loop-point-2",
       "#draft-point-name": "新增模拟开关", "#draft-point-binding": "loop-binding-2",
       "#draft-point-channel": "loop-channel", "#draft-point-ioa": "1002"}))
       await page.locator(selector).fill(value);
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
-      await page.locator("#draft-point-type-id").fill("30");
+      await page.locator("#draft-point-type-id").selectOption("30");
+    await page.locator("#draft-point-enabled").check();
     await page.locator("#draft-point-history").check();
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#draft-point-history-source").selectOption("events");

@@ -55,6 +55,18 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 
+# Fresh local runs use a private project database inside the existing MySQL
+# server. Explicit configurations continue through the normal launch path.
+if [[ -z "${POWERCOMMSCADA_CONFIG:-}" && ! -f "$install_dir/server.json" ]]; then
+    if [[ -f "$repo_dir/config/local/.auto-managed" ]] \
+        || { [[ ! -f "$repo_dir/config/local/server.identity.json" \
+                && ! -f "$repo_dir/config/local/server.env" \
+                && -z "${POWERCOMMSCADA_MYSQL_PASSWORD:-}" \
+                && -z "${POWERCOMMSCADA_IDENTITY_PEPPER_V1:-}" ]]; }; then
+        exec python3 "$install_dir/start-local.py" "$server_bin" "$@"
+    fi
+fi
+
 entry_url="$(python3 - "$config_file" <<'PY'
 import json
 import os

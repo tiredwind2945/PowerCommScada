@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-channel-list-response.schema.json",
+  "title": "GET /api/v1/draft-channels/list 成功响应",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "revisionRowVersion",
+    "channels",
+    "nextAfterChannelId"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "channels": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/channel"
+      }
+    },
+    "nextAfterChannelId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channelId",
+        "nodeId",
+        "role",
+        "protocolId",
+        "enabled",
+        "rowVersion",
+        "iec104Client"
+      ],
+      "properties": {
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "#/$defs/id"
+        },
+        "role": {
+          "enum": [
+            "acquisition",
+            "forward",
+            "bidirectional"
+          ]
+        },
+        "protocolId": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "iec104Client": {
+          "anyOf": [
+            {
+              "$ref": "../../project/v1/iec104-client-settings.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

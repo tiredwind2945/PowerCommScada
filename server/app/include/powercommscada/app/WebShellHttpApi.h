@@ -17,6 +17,8 @@ public:
     transport::HttpResponse index() const;
     transport::HttpResponse stylesheet() const;
     transport::HttpResponse script() const;
+    transport::HttpResponse channelScript() const;
+    transport::HttpResponse channelStylesheet() const;
 
 private:
     static transport::HttpResponse resource(QStringView path,

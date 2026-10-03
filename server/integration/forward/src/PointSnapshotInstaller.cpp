@@ -39,6 +39,8 @@ bool PointSnapshotInstaller::install(
         if (trusted == trustedBindings.cend() || input.pointId != it.key()
             || input.bindingId != trusted->bindingId
             || input.channelId != trusted->channelId
+            || !wire::sourceValue(trusted->sourceProtocol,trusted->valueKind,input.value,input.quality)
+            || (trusted->sourceProtocol=="iec61850" && !currentWelcome.negotiatedCapabilities.contains("iec61850DataV1"))
             || !candidate.sourceGenerations.contains(input.bindingId)
             || candidate.sourceGenerations.value(input.bindingId)
                    != input.sourceGeneration)

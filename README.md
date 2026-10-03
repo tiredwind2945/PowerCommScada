@@ -362,7 +362,7 @@ Welcome 仅向相应节点给出该修订；未发布或禁用的工程仍为空
 
 本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
 
-示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；它优先读取 `install/server.json` 或 `config/local/server.identity.json`，否则读取身份示例配置，所需数据库凭据与 pepper 仍由环境变量提供。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。当前仍没有持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、协议参数/来源绑定与发布、ZIP64/磁盘暂存或工作区业务页面；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
+示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；没有自定义配置时，它会在现有本机 MySQL 中创建独立项目库和账号、生成本地密钥并运行版本化迁移，详见 [本地启动说明](install/README.md)。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie（Linux 一键启动的局域网 HTTP 预览显式启用无 Secure 前缀 Cookie）；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。当前仍没有持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、协议参数/来源绑定与发布、ZIP64/磁盘暂存或工作区业务页面；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
 
 ## 12. 范围与维护约定
 
@@ -375,3 +375,9 @@ M2 首版覆盖单机业务闭环、基本画面编辑与受限规则，不包�
 后续每次架构调整应同步更新职责边界、接口版本、配置归属和对应测试。项目许可证、依赖清单及可复用代码范围由维护者确认后补充。
 
 2026-09-26 事件增量：认证 TLS EventBatch → MySQL 原始输入/去重/连续水位 → locallyPersisted → Forward SQLite 确认清理已接入；200 点 600 条 SOE 和生产 Application 浏览器闭环已实测。仍不代表告警/历史/通知消费者 targetCommitted，详见 [事件交接验证](docs/architecture/Forward事件持久交接验证.md)。现有未提交的首次/二次发布实现与记录保留。
+
+通道管理已以 React 业务切片复用 `@powercomm/channel-ui/v1`，支持真实草稿列表、详情、新增、参数修改及带点位引用保护的删除。共享源码位于 `web/shared/channel-ui/`，Forward 真实管理端直接依赖同包；构建需要 Node.js/npm，运行产物内置 Web 资源。配置权威、认证与发布保持各自服务端边界，见 [实施记录](docs/architecture/共享通道组件实施记录.md)。
+
+2026-10-03 点表增量接入 `@powercomm/point-ui/v1`：SCADA 工程配置支持草稿点定义分页、按通道引用筛选、详情、定义/历史策略编辑及实际移除输入绑定。禁用绑定仍保留引用，解除全部输入后逻辑点的稳定 ID 与类型保留；草稿保存后仍需重新生成工件及独立授权发布。Forward 复用点定义列表，保留原工程 JSON 编辑流程。实现及验证状态见 [共享点表组件实施记录](docs/architecture/共享点表组件实施记录.md)，接口见 [草稿逻辑点管理](docs/interfaces/草稿逻辑点管理.md)；本增量不代表完整点表、映射或运行能力验收完成。
+
+同日输入绑定续增量增加 SCADA 独立 IEC104 输入来源管理，复用点表列表及完整 point PUT、`point.edit` 和双版本校验，无新实体或 API。每批至多 50 个逻辑点、当前批次每页 25 项绑定；不提供全局绑定总数/游标。单项新增、编辑和移除保留所属点及完整其他输入/历史策略，冲突后使用最新完整点重新核对，未知结果不自动重试。`@powercomm/binding-ui/v1` 同时供独立管理区、原点编辑器和 Forward IEC104 输入/输出绑定编辑使用；Forward 转换、组和路由仍由原宿主实现。接口及验证边界见 [草稿输入绑定管理](docs/interfaces/草稿输入绑定管理.md)与 [共享输入绑定实施记录](docs/architecture/共享输入绑定实施记录.md)，本增量不构成完整映射或新增协议运行能力验收。

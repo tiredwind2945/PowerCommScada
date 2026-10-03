@@ -9,8 +9,9 @@ const source = fs.readFileSync(path.join(__dirname, "../../web/shared/communicat
   + "\n" + fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
 const markup = fs.readFileSync(path.join(__dirname, "../../web/shell/index.html"), "utf8");
 for (const id of ["draft-create-form", "draft-find-button",
-  "draft-channel-form", "draft-channel-check", "draft-channel-find",
-  "draft-point-form", "draft-point-check", "draft-point-find",
+  "channel-management-root",
+  "point-management-root",
+  "binding-management-root",
   "publication-create-form", "publication-source-button",
   "publication-create-button", "publication-create-revision", "publication-create-node",
   "draft-prepare-check", "draft-prepare-save"])
@@ -38,13 +39,14 @@ const session = {csrfToken: "csrf-token", user: {displayName: "工程师"},
 const requests = [];
 const draftRequests = [];
 const revisionRequests = [];
-const channelRequests = [];
-const pointRequests = [];
 let sourceLookups = 0;
 let projectLookups = 0;
 let creationStatus = 201;
-let channelRevisionVersion = "1";
+let channelContext;
+let pointContext;
+let bindingContext;
 const window = {
+  PowerCommChannelUI: {update(context) {channelContext = context;}, updatePoints(context) {pointContext = context;}, updateBindings(context) {bindingContext = context;}, reset() {}},
   location: {pathname: "/engineering", href: "http://127.0.0.1:8080/engineering"},
   history: {replaceState(_, __, location) { window.location.pathname = location; },
     pushState(_, __, location) { window.location.pathname = location; }},
@@ -83,55 +85,6 @@ const context = vm.createContext({window,
         projectId: params.get("projectId"), revisionId: params.get("revisionId"),
         basedOnRevisionId: project.activeRevisionId, revisionNumber: "2",
         rowVersion: "1", status: "draft"})};
-    }
-    if (url === "/api/v1/draft-channels" && options.method === "POST") {
-      channelRequests.push(options);
-      const body = JSON.parse(options.body);
-      channelRevisionVersion = "2";
-      return {ok: true, status: 201, json: async () => ({schemaVersion: "1",
-        projectId: body.projectId, revisionId: body.revisionId,
-        channelId: body.channelId, nodeId: body.nodeId,
-        role: "acquisition", protocolId: "iec104", enabled: body.enabled,
-        rowVersion: "1", iec104Client: body.iec104Client})};
-    }
-    if (url.startsWith("/api/v1/draft-channels/revision?")) {
-      const params = new URL(url, "http://127.0.0.1:8080").searchParams;
-      return {ok: true, status: 200, json: async () => ({schemaVersion: "1",
-        projectId: params.get("projectId"), revisionId: params.get("revisionId"),
-        basedOnRevisionId: project.activeRevisionId, revisionNumber: "2",
-        rowVersion: channelRevisionVersion, status: "draft"})};
-    }
-    if (url.startsWith("/api/v1/draft-points/revision?")) {
-      const params = new URL(url, "http://127.0.0.1:8080").searchParams;
-      return {ok: true, status: 200, json: async () => ({schemaVersion: "1",
-        projectId: params.get("projectId"), revisionId: params.get("revisionId"),
-        basedOnRevisionId: project.activeRevisionId, revisionNumber: "2",
-        rowVersion: channelRevisionVersion, status: "draft"})};
-    }
-    if (url === "/api/v1/draft-points" && options.method === "POST") {
-      pointRequests.push(options);
-      const body = JSON.parse(options.body);
-      channelRevisionVersion = "3";
-      return {ok: true, status: 201, json: async () => ({schemaVersion: "1",
-        projectId: body.projectId, revisionId: body.revisionId,
-        pointId: body.pointId, type: body.type, name: body.name, unit: body.unit,
-        iec104Inputs: body.iec104Inputs, historyPolicy: body.historyPolicy,
-        rowVersion: "1"})};
-    }
-    if (url.startsWith("/api/v1/draft-points?")) {
-      const params = new URL(url, "http://127.0.0.1:8080").searchParams;
-      return {ok: true, status: 200, json: async () => ({schemaVersion: "1",
-        projectId: params.get("projectId"), revisionId: params.get("revisionId"),
-        pointId: params.get("pointId"), type: "single_point", name: "温度",
-        unit: "", iec104Inputs: [], historyPolicy: null, rowVersion: "1"})};
-    }
-    if (url.startsWith("/api/v1/draft-channels?")) {
-      const params = new URL(url, "http://127.0.0.1:8080").searchParams;
-      return {ok: true, status: 200, json: async () => ({schemaVersion: "1",
-        projectId: params.get("projectId"), revisionId: params.get("revisionId"),
-        channelId: params.get("channelId"), nodeId: "node-1",
-        role: "acquisition", protocolId: "iec104", enabled: false,
-        rowVersion: "1", iec104Client: {remoteAddress: "127.0.0.1"}})};
     }
     if (url === "/api/v1/draft-artifacts" && options.method === "POST") {
       draftRequests.push(options);
@@ -195,60 +148,30 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   element("#draft-find-button").trigger("click");
   await tick();
   assert.match(element("#draft-create-message").textContent, /已存在/);
-  element("#draft-channel-id").value = "channel-new";
-  element("#draft-channel-node").value = "node-1";
-  element("#draft-channel-remote").value = "127.0.0.1";
-  element("#draft-channel-port").value = "2404";
-  element("#draft-channel-common").value = "1";
-  element("#draft-channel-reconnect").value = "5000";
-  element("#draft-channel-auto").checked = true;
-  element("#draft-channel-gi").checked = true;
-  element("#draft-channel-enabled").checked = false;
-  element("#draft-channel-form").trigger("submit");
-  await tick();
-  assert.equal(channelRequests.length, 1);
-  const channelBody = JSON.parse(channelRequests[0].body);
-  assert.equal(channelBody.projectId, "project-1");
-  assert.equal(channelBody.revisionId, "revision-new");
-  assert.equal(channelBody.expectedRevisionRowVersion, "1");
-  assert.equal(channelBody.iec104Client.configType, "iec104Client");
-  assert.equal(channelBody.iec104Client.remoteAddress, "127.0.0.1");
-  assert.equal(Object.hasOwn(channelBody, "approved"), false);
-  assert.equal(channelRequests[0].headers["X-CSRF-Token"], "csrf-token");
-  assert.match(element("#draft-channel-message").textContent, /已保存/);
-  element("#draft-channel-check").trigger("click");
-  await tick();
-  assert.equal(element("#draft-channel-version").value, "2");
-  element("#draft-channel-find").trigger("click");
-  await tick();
-  assert.match(element("#draft-channel-message").textContent, /已存在/);
-  element("#draft-point-check").trigger("click");
-  await tick();
-  assert.equal(element("#draft-point-version").value, "2");
-  element("#draft-point-id").value = "point-new";
-  element("#draft-point-name").value = "开关状态";
-  element("#draft-point-type").value = "single_point";
-  element("#draft-point-unit").value = "";
-  element("#draft-point-binding").value = "binding-1";
-  element("#draft-point-channel").value = "channel-new";
-  element("#draft-point-ioa").value = "1";
-  element("#draft-point-type-id").value = "1";
-  element("#draft-point-enabled").checked = true;
-  element("#draft-point-history").checked = true;
-  element("#draft-point-form").trigger("submit");
-  await tick();
-  assert.equal(pointRequests.length, 1);
-  const pointBody = JSON.parse(pointRequests[0].body);
-  assert.equal(pointBody.expectedRevisionRowVersion, "2");
-  assert.equal(pointBody.iec104Inputs[0].channelId, "channel-new");
-  assert.equal(pointBody.historyPolicy.onValueChange, true);
-  assert.equal(pointBody.historyPolicy.inputSource, "realtime");
-  assert.equal(Object.hasOwn(pointBody, "approved"), false);
-  assert.equal(pointRequests[0].headers["X-CSRF-Token"], "csrf-token");
-  assert.match(element("#draft-point-message").textContent, /已保存/);
-  element("#draft-point-find").trigger("click");
-  await tick();
-  assert.match(element("#draft-point-message").textContent, /已存在/);
+  assert.equal(channelContext.projectId, "project-1");
+  assert.equal(channelContext.revisionId, "revision-new");
+  assert.equal(channelContext.csrfToken, "csrf-token");
+  assert.equal(pointContext.projectId, "project-1");
+  assert.equal(pointContext.revisionId, "revision-new");
+  assert.equal(pointContext.csrfToken, "csrf-token");
+  assert.equal(bindingContext.projectId, "project-1");
+  assert.equal(bindingContext.revisionId, "revision-new");
+  assert.equal(bindingContext.csrfToken, "csrf-token");
+  const bindingRefresh = bindingContext.refreshVersion;
+  const pointRefresh = pointContext.refreshVersion;
+  channelContext.onChanged("revision-new");
+  assert.equal(pointContext.refreshVersion, pointRefresh + 1);
+  assert.equal(bindingContext.refreshVersion, bindingRefresh + 1);
+  const channelRefresh = channelContext.refreshVersion;
+  pointContext.onChanged("revision-new");
+  assert.equal(channelContext.refreshVersion, channelRefresh + 1);
+  assert.equal(bindingContext.refreshVersion, bindingRefresh + 2);
+  const pointAfter = pointContext.refreshVersion;
+  bindingContext.onChanged("revision-new");
+  assert.equal(pointContext.refreshVersion, pointAfter + 1);
+  assert.equal(channelContext.refreshVersion, channelRefresh + 2);
+  assert.equal(element("#publication-create-source-version").value, "");
+  assert.equal(element("#publication-create-artifact-version").value, "");
   element("#publication-create-id").value = "publication-1";
   element("#publication-create-revision").value = "revision-draft";
   element("#publication-create-node").value = "node-1";

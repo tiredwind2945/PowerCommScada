@@ -22,10 +22,15 @@ public:
         quint64 expectedRevisionRowVersion) override;
     DbResult<std::optional<project::Channel>> find(
         QStringView revisionId, QStringView channelId) override;
+    DbResult<QList<project::Channel>> list(
+        QStringView revisionId, QStringView afterChannelId, int limit) override;
     DbResult<project::Channel> updateInDraft(
         const project::Channel &candidate,
         quint64 expectedRevisionRowVersion,
         quint64 expectedChannelRowVersion) override;
+    DbResult<quint64> deleteInDraft(
+        QStringView projectId, QStringView revisionId, QStringView channelId,
+        quint64 expectedRevisionRowVersion, quint64 expectedChannelRowVersion) override;
 
 private:
     class Impl;

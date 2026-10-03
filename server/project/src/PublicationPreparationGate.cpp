@@ -1,4 +1,6 @@
 #include "powercommscada/project/PublicationPreparationGate.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include "powercommscada/identity/Authorization.h"
 
@@ -95,6 +97,13 @@ PublicationPreparationGate::authorize(
     publication.expectedActualRevision = task.expectedActualRevision;
     publication.projectModelJson = source.artifact.modelJson;
     publication.requiredCapabilities.insert(capability);
+    if (QJsonDocument::fromJson(source.artifact.modelJson).object().contains("iec61850Resources")) {
+        for (const auto &name:{QStringLiteral("iec61850ResourcesV1"),QStringLiteral("iec61850DataV1")}) {
+            if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
+                return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));
+            publication.requiredCapabilities.insert(name);
+        }
+    }
     publication.activationRequired = task.activationRequired;
     publication.projectRowVersion = source.projectRowVersion;
     publication.revisionRowVersion = source.revisionRowVersion;

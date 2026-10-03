@@ -1,0 +1,15 @@
+{
+  "name": "@powercomm/point-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./v1": "./index.jsx",
+    "./model": "./model.mjs"
+  },
+  "peerDependencies": {
+    "react": "19.2.0",
+    "@powercomm/binding-ui": "1.0.0"
+  },
+  "files": ["index.jsx", "model.mjs", "style.css", "README.md"]
+}

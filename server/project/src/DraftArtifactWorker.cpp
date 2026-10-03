@@ -61,7 +61,15 @@ public:
         DraftArtifactSaveRequest saveRequest;
         DraftCreateRequest createRequest;
         DraftChannelCreateRequest channelRequest;
+        DraftChannelListRequest channelListRequest;
+        DraftChannelDeleteRequest channelDeleteRequest;
+        std::shared_ptr<QPromise<persistence::DbResult<quint64>>> channelDeleted;
+        bool channelUpdate = false;
+        std::shared_ptr<QPromise<persistence::DbResult<DraftChannelPage>>> channelList;
         DraftPointCreateRequest pointRequest;
+        DraftPointListRequest pointListRequest;
+        bool pointUpdate = false;
+        std::shared_ptr<QPromise<persistence::DbResult<DraftPointPage>>> pointList;
         DraftReadScope readScope = DraftReadScope::ProjectEdit;
         identity::CurrentSessionResult session;
         std::shared_ptr<QPromise<persistence::DbResult<DraftArtifactVersions>>> versions;
@@ -128,10 +136,23 @@ public:
                                                   item.channelRequest.channel.channelId)
                         : denied<std::optional<Channel>>());
                     item.channelFound->finish();
+                } else if (item.channelList) {
+                    item.channelList->addResult(authorized(item.session,
+                            item.channelListRequest.projectId, u"channel.edit")
+                        ? operations->listChannels(item.channelListRequest)
+                        : denied<DraftChannelPage>());
+                    item.channelList->finish();
+                } else if (item.channelDeleted) {
+                    item.channelDeleted->addResult(authorized(item.session,
+                            item.channelDeleteRequest.projectId, u"channel.edit")
+                        ? operations->deleteChannel(item.channelDeleteRequest)
+                        : denied<quint64>());
+                    item.channelDeleted->finish();
                 } else if (item.channelCreated) {
                     item.channelCreated->addResult(authorized(item.session,
                             item.channelRequest.channel.projectId, u"channel.edit")
-                        ? operations->createChannel(item.channelRequest)
+                        ? (item.channelUpdate ? operations->updateChannel(item.channelRequest)
+                                              : operations->createChannel(item.channelRequest))
                         : denied<Channel>());
                     item.channelCreated->finish();
                 } else if (item.pointFound) {
@@ -141,10 +162,17 @@ public:
                                                 item.pointRequest.point.pointId)
                         : denied<std::optional<LogicalPoint>>());
                     item.pointFound->finish();
+                } else if (item.pointList) {
+                    item.pointList->addResult(authorized(item.session,
+                            item.pointListRequest.projectId, u"point.edit")
+                        ? operations->listPoints(item.pointListRequest)
+                        : denied<DraftPointPage>());
+                    item.pointList->finish();
                 } else if (item.pointCreated) {
                     item.pointCreated->addResult(authorized(item.session,
                             item.pointRequest.point.projectId, u"point.edit")
-                        ? operations->createPoint(item.pointRequest)
+                        ? (item.pointUpdate ? operations->updatePoint(item.pointRequest)
+                                            : operations->createPoint(item.pointRequest))
                         : denied<LogicalPoint>());
                     item.pointCreated->finish();
                 } else if (item.created) {
@@ -170,12 +198,21 @@ public:
                 } else if (item.channelFound) {
                     item.channelFound->addResult(unavailable<std::optional<Channel>>());
                     item.channelFound->finish();
+                } else if (item.channelList) {
+                    item.channelList->addResult(unavailable<DraftChannelPage>());
+                    item.channelList->finish();
+                } else if (item.channelDeleted) {
+                    item.channelDeleted->addResult(unavailable<quint64>());
+                    item.channelDeleted->finish();
                 } else if (item.channelCreated) {
                     item.channelCreated->addResult(unavailable<Channel>());
                     item.channelCreated->finish();
                 } else if (item.pointFound) {
                     item.pointFound->addResult(unavailable<std::optional<LogicalPoint>>());
                     item.pointFound->finish();
+                } else if (item.pointList) {
+                    item.pointList->addResult(unavailable<DraftPointPage>());
+                    item.pointList->finish();
                 } else if (item.pointCreated) {
                     item.pointCreated->addResult(unavailable<LogicalPoint>());
                     item.pointCreated->finish();
@@ -209,12 +246,21 @@ public:
             } else if (item.channelFound) {
                 item.channelFound->addResult(unavailable<std::optional<Channel>>());
                 item.channelFound->finish();
+            } else if (item.channelList) {
+                item.channelList->addResult(unavailable<DraftChannelPage>());
+                item.channelList->finish();
+            } else if (item.channelDeleted) {
+                item.channelDeleted->addResult(unavailable<quint64>());
+                item.channelDeleted->finish();
             } else if (item.channelCreated) {
                 item.channelCreated->addResult(unavailable<Channel>());
                 item.channelCreated->finish();
             } else if (item.pointFound) {
                 item.pointFound->addResult(unavailable<std::optional<LogicalPoint>>());
                 item.pointFound->finish();
+            } else if (item.pointList) {
+                item.pointList->addResult(unavailable<DraftPointPage>());
+                item.pointList->finish();
             } else if (item.pointCreated) {
                 item.pointCreated->addResult(unavailable<LogicalPoint>());
                 item.pointCreated->finish();
@@ -417,7 +463,7 @@ BoundedDraftArtifactWorker::submitFindDraft(
 }
 
 DraftArtifactSubmission<Channel> BoundedDraftArtifactWorker::submitCreateChannel(
-    DraftChannelCreateRequest request, identity::CurrentSessionResult session)
+    DraftChannelCreateRequest request, identity::CurrentSessionResult session, bool update)
 {
     QMutexLocker lock(&m_impl->mutex);
     if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
@@ -432,8 +478,57 @@ DraftArtifactSubmission<Channel> BoundedDraftArtifactWorker::submitCreateChannel
     auto future = completion->future();
     Impl::Pending item;
     item.channelRequest = std::move(request);
+    item.channelUpdate = update;
     item.session = std::move(session);
     item.channelCreated = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<quint64> BoundedDraftArtifactWorker::submitDeleteChannel(
+    DraftChannelDeleteRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16
+            ? DraftArtifactSubmitStatus::CapacityExceeded
+            : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<quint64>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.channelDeleteRequest = std::move(request);
+    item.session = std::move(session);
+    item.channelDeleted = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<DraftChannelPage> BoundedDraftArtifactWorker::submitListChannels(
+    DraftChannelListRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16
+            ? DraftArtifactSubmitStatus::CapacityExceeded
+            : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<DraftChannelPage>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.channelListRequest = std::move(request);
+    item.session = std::move(session);
+    item.channelList = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();
@@ -470,7 +565,7 @@ BoundedDraftArtifactWorker::submitFindChannel(
 }
 
 DraftArtifactSubmission<LogicalPoint> BoundedDraftArtifactWorker::submitCreatePoint(
-    DraftPointCreateRequest request, identity::CurrentSessionResult session)
+    DraftPointCreateRequest request, identity::CurrentSessionResult session, bool update)
 {
     QMutexLocker lock(&m_impl->mutex);
     if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
@@ -485,8 +580,33 @@ DraftArtifactSubmission<LogicalPoint> BoundedDraftArtifactWorker::submitCreatePo
     auto future = completion->future();
     Impl::Pending item;
     item.pointRequest = std::move(request);
+    item.pointUpdate = update;
     item.session = std::move(session);
     item.pointCreated = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<DraftPointPage> BoundedDraftArtifactWorker::submitListPoints(
+    DraftPointListRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16
+            ? DraftArtifactSubmitStatus::CapacityExceeded
+            : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<DraftPointPage>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.pointListRequest = std::move(request);
+    item.session = std::move(session);
+    item.pointList = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();

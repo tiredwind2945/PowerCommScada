@@ -1,7 +1,7 @@
 #pragma once
 
 #include "powercommscada/event/IEventInboxRepository.h"
-#include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 #include <QHash>
 #include <functional>
@@ -15,7 +15,7 @@ namespace powercommscada::app {
 class ForwardEventInputService final
 {
 public:
-    using PublishedBindings = QHash<QString, project::Iec104InputBinding>;
+    using PublishedBindings = QHash<QString, integration::forward_::PublishedInputBinding>;
     using BindingsLoader = std::function<std::optional<PublishedBindings>(
         QStringView projectId, QStringView revisionId, QStringView nodeId)>;
 

@@ -8,6 +8,8 @@
 #include <QTimeZone>
 #include <QUuid>
 
+#include <limits>
+
 namespace powercommscada::persistence::mysql {
 namespace {
 
@@ -44,6 +46,40 @@ QDateTime utcDateTime(const QVariant &value)
     QDateTime result = value.toDateTime();
     result.setTimeZone(QTimeZone::UTC);
     return result;
+}
+
+DbResult<std::optional<project::Channel>> readChannelRow(QSqlQuery &query)
+{
+    project::Channel channel;
+    channel.projectId = query.value(0).toString();
+    channel.revisionId = query.value(1).toString();
+    channel.channelId = query.value(2).toString();
+    channel.nodeId = query.value(3).toString();
+    if (!project::parseChannelRole(query.value(4).toString(), &channel.role))
+        return DbResult<std::optional<project::Channel>>::failure(error(
+            DbErrorCode::InvalidData, QStringLiteral("数据库通道角色未知"),
+            QStringLiteral("MYSQL_CHANNEL_ROLE_UNKNOWN")));
+    channel.protocolId = query.value(5).toString();
+    channel.enabled = query.value(6).toInt() != 0;
+    channel.rowVersion = query.value(7).toULongLong();
+    channel.createdAtUtc = utcDateTime(query.value(8));
+    channel.updatedAtUtc = utcDateTime(query.value(9));
+    if (!query.value(10).isNull()) {
+        project::Iec104ClientSettings settings;
+        QString configError;
+        if (!project::decodeIec104ClientSettings(
+                query.value(10).toString().toUtf8(), &settings, &configError))
+            return DbResult<std::optional<project::Channel>>::failure(error(
+                DbErrorCode::InvalidData, QStringLiteral("数据库通道协议参数无效"),
+                QStringLiteral("MYSQL_CHANNEL_CONFIG_INVALID")));
+        channel.iec104Client = std::move(settings);
+    }
+    QString validation;
+    if (!project::validateChannel(channel, &validation))
+        return DbResult<std::optional<project::Channel>>::failure(error(
+            DbErrorCode::InvalidData, QStringLiteral("数据库通道记录无效：%1").arg(validation),
+            QStringLiteral("MYSQL_CHANNEL_RECORD_INVALID")));
+    return DbResult<std::optional<project::Channel>>::success(channel);
 }
 
 }  // namespace
@@ -239,36 +275,38 @@ DbResult<std::optional<project::Channel>> MySqlChannelRepository::find(
     if (!query.exec()) return DbResult<std::optional<project::Channel>>::failure(sqlError(
         QStringLiteral("无法读取通道"), query.lastError(), QStringLiteral("MYSQL_CHANNEL_READ_FAILED")));
     if (!query.next()) return DbResult<std::optional<project::Channel>>::success(std::nullopt);
-    project::Channel channel;
-    channel.projectId = query.value(0).toString();
-    channel.revisionId = query.value(1).toString();
-    channel.channelId = query.value(2).toString();
-    channel.nodeId = query.value(3).toString();
-    if (!project::parseChannelRole(query.value(4).toString(), &channel.role))
-        return DbResult<std::optional<project::Channel>>::failure(error(
-            DbErrorCode::InvalidData, QStringLiteral("数据库通道角色未知"),
-            QStringLiteral("MYSQL_CHANNEL_ROLE_UNKNOWN")));
-    channel.protocolId = query.value(5).toString();
-    channel.enabled = query.value(6).toInt() != 0;
-    channel.rowVersion = query.value(7).toULongLong();
-    channel.createdAtUtc = utcDateTime(query.value(8));
-    channel.updatedAtUtc = utcDateTime(query.value(9));
-    if (!query.value(10).isNull()) {
-        project::Iec104ClientSettings settings;
-        QString configError;
-        if (!project::decodeIec104ClientSettings(
-                query.value(10).toString().toUtf8(), &settings, &configError))
-            return DbResult<std::optional<project::Channel>>::failure(error(
-                DbErrorCode::InvalidData, QStringLiteral("数据库通道协议参数无效"),
-                QStringLiteral("MYSQL_CHANNEL_CONFIG_INVALID")));
-        channel.iec104Client = std::move(settings);
+    return readChannelRow(query);
+}
+
+DbResult<QList<project::Channel>> MySqlChannelRepository::list(
+    QStringView revisionId, QStringView afterChannelId, int limit)
+{
+    using Result = DbResult<QList<project::Channel>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-channel-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (revisionId.isEmpty() || revisionId.size() > 64 || afterChannelId.size() > 64
+        || limit < 1 || limit > 101)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("通道分页参数无效"), QStringLiteral("CHANNEL_LIST_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT r.project_id, c.revision_id, c.channel_id, c.node_id, "
+        "c.channel_role, c.protocol_id, c.enabled, c.row_version, "
+        "c.created_at, c.updated_at, c.protocol_config FROM project_channels c "
+        "JOIN project_revisions r ON r.revision_id=c.revision_id "
+        "WHERE c.revision_id=? AND c.channel_id>? ORDER BY c.channel_id LIMIT ?"));
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(afterChannelId.isEmpty() ? QStringLiteral("") : afterChannelId.toString());
+    query.addBindValue(limit);
+    if (!query.exec()) return Result::failure(sqlError(
+        QStringLiteral("无法读取通道列表"), query.lastError(), QStringLiteral("MYSQL_CHANNEL_LIST_FAILED")));
+    QList<project::Channel> channels;
+    while (query.next()) {
+        const auto channel = readChannelRow(query);
+        if (!channel) return Result::failure(channel.error());
+        channels.append(*channel.value());
     }
-    QString validation;
-    if (!project::validateChannel(channel, &validation))
-        return DbResult<std::optional<project::Channel>>::failure(error(
-            DbErrorCode::InvalidData, QStringLiteral("数据库通道记录无效：%1").arg(validation),
-            QStringLiteral("MYSQL_CHANNEL_RECORD_INVALID")));
-    return DbResult<std::optional<project::Channel>>::success(channel);
+    return Result::success(std::move(channels));
 }
 
 DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
@@ -326,6 +364,84 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
     const auto bumped = bumpRevision(candidate.revisionId, expectedRevisionRowVersion);
     if (!bumped) { m_impl->database.rollback(); return DbResult<project::Channel>::failure(bumped.error()); }
     return finishWrite(candidate.revisionId, candidate.channelId);
+}
+
+DbResult<quint64> MySqlChannelRepository::deleteInDraft(
+    QStringView projectId, QStringView revisionId, QStringView channelId,
+    quint64 expectedRevisionRowVersion, quint64 expectedChannelRowVersion)
+{
+    using Result = DbResult<quint64>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-channel-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (projectId.isEmpty() || projectId.size() > 64
+        || revisionId.isEmpty() || revisionId.size() > 64
+        || channelId.isEmpty() || channelId.size() > 64
+        || !expectedRevisionRowVersion || !expectedChannelRowVersion
+        || expectedRevisionRowVersion == std::numeric_limits<quint64>::max())
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("通道删除参数无效"), QStringLiteral("CHANNEL_DELETE_INVALID")));
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始通道删除事务"),
+            m_impl->database.lastError(), QStringLiteral("MYSQL_CHANNEL_DELETE_BEGIN_FAILED")));
+    const auto failed = [this](DbError failure) {
+        m_impl->database.rollback();
+        return Result::failure(std::move(failure));
+    };
+    project::Channel identity;
+    identity.projectId = projectId.toString();
+    identity.revisionId = revisionId.toString();
+    // Point writes take this same revision lock before validating their channel references.
+    const auto locked = lockDraft(identity, expectedRevisionRowVersion);
+    if (!locked) return failed(locked.error());
+    QSqlQuery channel(m_impl->database);
+    channel.prepare(QStringLiteral(
+        "SELECT row_version FROM project_channels WHERE revision_id=? AND channel_id=? FOR UPDATE"));
+    channel.addBindValue(revisionId.toString());
+    channel.addBindValue(channelId.toString());
+    if (!channel.exec()) return failed(sqlError(QStringLiteral("无法核对通道版本"),
+        channel.lastError(), QStringLiteral("MYSQL_CHANNEL_DELETE_READ_FAILED")));
+    if (!channel.next()) return failed(error(DbErrorCode::NotFound,
+        QStringLiteral("草稿通道不存在"), QStringLiteral("CHANNEL_NOT_FOUND")));
+    if (channel.value(0).toULongLong() != expectedChannelRowVersion)
+        return failed(error(DbErrorCode::Conflict, QStringLiteral("通道版本已变化"),
+            QStringLiteral("CHANNEL_ROW_VERSION_CONFLICT")));
+    channel.finish();
+    QSqlQuery references(m_impl->database);
+    references.prepare(QStringLiteral(
+        "SELECT point_id FROM logical_points WHERE revision_id=? "
+        "AND JSON_CONTAINS(iec104_inputs, JSON_OBJECT('channelId', ?))=1 LIMIT 1"));
+    references.addBindValue(revisionId.toString());
+    references.addBindValue(channelId.toString());
+    if (!references.exec()) return failed(sqlError(QStringLiteral("无法核对通道引用"),
+        references.lastError(), QStringLiteral("MYSQL_CHANNEL_REFERENCES_READ_FAILED")));
+    if (references.next()) return failed(error(DbErrorCode::Conflict,
+        QStringLiteral("通道仍被逻辑点引用，请先移除输入绑定（含禁用绑定）"),
+        QStringLiteral("CHANNEL_REFERENCED")));
+    references.finish();
+    QSqlQuery removed(m_impl->database);
+    removed.prepare(QStringLiteral(
+        "DELETE FROM project_channels WHERE revision_id=? AND channel_id=? AND row_version=?"));
+    removed.addBindValue(revisionId.toString());
+    removed.addBindValue(channelId.toString());
+    removed.addBindValue(QVariant::fromValue(expectedChannelRowVersion));
+    if (!removed.exec()) return failed(sqlError(QStringLiteral("无法删除草稿通道"),
+        removed.lastError(), QStringLiteral("MYSQL_CHANNEL_DELETE_FAILED")));
+    if (removed.numRowsAffected() != 1)
+        return failed(error(DbErrorCode::Conflict, QStringLiteral("通道版本已变化"),
+            QStringLiteral("CHANNEL_ROW_VERSION_CONFLICT")));
+    removed.finish();
+    const auto bumped = bumpRevision(revisionId, expectedRevisionRowVersion);
+    if (!bumped) return failed(bumped.error());
+    if (!m_impl->database.commit()) {
+        const bool unknown = m_impl->database.lastError().type() == QSqlError::ConnectionError;
+        if (!unknown) m_impl->database.rollback();
+        return Result::failure(error(
+            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("删除提交结果未知，请重新读取草稿核验")
+                    : QStringLiteral("无法提交通道删除事务"),
+            QStringLiteral("MYSQL_CHANNEL_DELETE_COMMIT_FAILED")));
+    }
+    return Result::success(expectedRevisionRowVersion + 1);
 }
 
 }  // namespace powercommscada::persistence::mysql

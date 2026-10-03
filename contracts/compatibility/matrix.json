@@ -11,7 +11,10 @@
       "modelSchemaVersion": 6,
       "sharedWebVersion": "1.0.0",
       "upgradePolicy": "matched-release",
-      "requiresExplicitAuthorityMigration": true
+      "requiresExplicitAuthorityMigration": true,
+      "sharedChannelUiVersion": "1.0.0",
+      "sharedPointUiVersion": "1.0.0",
+      "sharedBindingUiVersion": "1.0.0"
     }
   ]
 }

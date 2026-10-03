@@ -224,3 +224,9 @@ target_link_libraries(powercommscada_unit_config_state PRIVATE powercommscada_in
 
 powercommscada_add_unit_test(powercommscada_unit_event_history_consumer test_event_history_consumer.cpp)
 target_link_libraries(powercommscada_unit_event_history_consumer PRIVATE powercommscada_project)
+
+if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    powercommscada_add_unit_test(powercommscada_unit_forward_iec61850 test_forward_iec61850.cpp)
+    target_link_libraries(powercommscada_unit_forward_iec61850 PRIVATE powercommscada_app powercommscada_project powercommscada_integration_forward PowerComm::App)
+    target_compile_definitions(powercommscada_unit_forward_iec61850 PRIVATE FORWARDER_61850_SCD="${PROJECT_SOURCE_DIR}/../powercommforwarder/tests/data/iec61850_minimal.scd")
+endif()

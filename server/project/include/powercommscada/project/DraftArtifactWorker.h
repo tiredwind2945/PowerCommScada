@@ -32,6 +32,7 @@ struct DraftArtifactSaveRequest
     QString nodeId;
     quint64 expectedRevisionRowVersion = 0;
     quint64 expectedArtifactRowVersion = 0;
+    QByteArray runtimeModelJson;
 };
 
 struct DraftCreateRequest
@@ -47,12 +48,54 @@ struct DraftChannelCreateRequest
 {
     Channel channel;
     quint64 expectedRevisionRowVersion = 0;
+    quint64 expectedChannelRowVersion = 0;
+};
+
+struct DraftChannelListRequest
+{
+    QString projectId;
+    QString revisionId;
+    QString afterChannelId;
+    int limit = 50;
+};
+
+struct DraftChannelDeleteRequest
+{
+    QString projectId;
+    QString revisionId;
+    QString channelId;
+    quint64 expectedRevisionRowVersion = 0;
+    quint64 expectedChannelRowVersion = 0;
+};
+
+struct DraftChannelPage
+{
+    quint64 revisionRowVersion = 0;
+    QList<Channel> channels;
+    QString nextAfterChannelId;
 };
 
 struct DraftPointCreateRequest
 {
     LogicalPoint point;
     quint64 expectedRevisionRowVersion = 0;
+    quint64 expectedPointRowVersion = 0;
+};
+
+struct DraftPointListRequest
+{
+    QString projectId;
+    QString revisionId;
+    QString afterPointId;
+    QString channelId;
+    int limit = 50;
+};
+
+struct DraftPointPage
+{
+    quint64 revisionRowVersion = 0;
+    QList<LogicalPoint> points;
+    QString nextAfterPointId;
 };
 
 class IDraftArtifactOperations
@@ -69,11 +112,21 @@ public:
         QStringView projectId, QStringView revisionId) = 0;
     virtual persistence::DbResult<Channel> createChannel(
         const DraftChannelCreateRequest &request) = 0;
+    virtual persistence::DbResult<Channel> updateChannel(
+        const DraftChannelCreateRequest &request) = 0;
+    virtual persistence::DbResult<DraftChannelPage> listChannels(
+        const DraftChannelListRequest &request) = 0;
+    virtual persistence::DbResult<quint64> deleteChannel(
+        const DraftChannelDeleteRequest &request) = 0;
     virtual persistence::DbResult<std::optional<Channel>> findChannel(
         QStringView projectId, QStringView revisionId,
         QStringView channelId) = 0;
     virtual persistence::DbResult<LogicalPoint> createPoint(
         const DraftPointCreateRequest &request) = 0;
+    virtual persistence::DbResult<LogicalPoint> updatePoint(
+        const DraftPointCreateRequest &request) = 0;
+    virtual persistence::DbResult<DraftPointPage> listPoints(
+        const DraftPointListRequest &request) = 0;
     virtual persistence::DbResult<std::optional<LogicalPoint>> findPoint(
         QStringView projectId, QStringView revisionId,
         QStringView pointId) = 0;
@@ -129,12 +182,20 @@ public:
         identity::CurrentSessionResult session,
         DraftReadScope scope = DraftReadScope::ProjectEdit);
     DraftArtifactSubmission<Channel> submitCreateChannel(
-        DraftChannelCreateRequest request, identity::CurrentSessionResult session);
+        DraftChannelCreateRequest request, identity::CurrentSessionResult session,
+        bool update = false);
+    DraftArtifactSubmission<DraftChannelPage> submitListChannels(
+        DraftChannelListRequest request, identity::CurrentSessionResult session);
+    DraftArtifactSubmission<quint64> submitDeleteChannel(
+        DraftChannelDeleteRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<std::optional<Channel>> submitFindChannel(
         QString projectId, QString revisionId, QString channelId,
         identity::CurrentSessionResult session);
     DraftArtifactSubmission<LogicalPoint> submitCreatePoint(
-        DraftPointCreateRequest request, identity::CurrentSessionResult session);
+        DraftPointCreateRequest request, identity::CurrentSessionResult session,
+        bool update = false);
+    DraftArtifactSubmission<DraftPointPage> submitListPoints(
+        DraftPointListRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<std::optional<LogicalPoint>> submitFindPoint(
         QString projectId, QString revisionId, QString pointId,
         identity::CurrentSessionResult session);

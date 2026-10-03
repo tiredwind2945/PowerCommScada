@@ -1,0 +1,11 @@
+.pc-binding-management{min-width:0}
+.pc-binding-hint{color:#92afc6;font-size:13px;line-height:1.7}
+.pc-binding-error{color:#ffb4b4;font-size:13px;line-height:1.7}
+.pc-binding-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:16px 0}
+.pc-binding-primary{background:#126ba0;border-color:#38bdf8;color:white}
+.pc-binding-detail,.pc-binding-editor{padding:22px;background:#102940;color:#e2eef8;border:1px solid #2a5478;border-radius:12px;margin:18px 0;min-width:0;overflow-wrap:anywhere}
+.pc-binding-detail h3,.pc-binding-editor h3{font-size:18px;margin:0 0 18px}
+.pc-binding-detail p{font-size:13px;line-height:1.7}
+.pc-binding-owner{margin:16px 0;min-width:0}
+.pc-binding-owner summary{cursor:pointer;font-size:13px;color:#92afc6;line-height:1.7}
+@media(max-width:500px){.pc-binding-detail,.pc-binding-editor{padding:16px}}

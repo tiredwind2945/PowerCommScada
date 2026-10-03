@@ -54,6 +54,7 @@ private slots:
     void identityAllowsOnlyExplicitEmptyDatabasePassword();
     void identityRejectsInlineSecretsAndIncompleteConfiguration();
     void identityRejectsNonLoopbackHttpListener();
+    void identityLanHttpOriginNeedsPreviewOptIn();
     void failedLoadDoesNotExposePartialConfig();
     void forwardIngressRequiresPinnedRegistration();
 };
@@ -398,6 +399,47 @@ void TestAppConfig::identityRejectsNonLoopbackHttpListener()
     QVERIFY(!result.ok());
     QVERIFY(result.errors.join(QLatin1Char('\n')).contains(
         QStringLiteral("回环地址")));
+}
+
+void TestAppConfig::identityLanHttpOriginNeedsPreviewOptIn()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray privateConfig = QByteArrayLiteral(R"({
+      "schemaVersion": 1,
+      "identity": {
+        "enabled": true,
+        "allowedOrigins": ["http://172.18.87.100:8000"],
+        "mysql": {
+          "databaseName": "powercommscada",
+          "username": "scada",
+          "allowEmptyPassword": true
+        },
+        "passwordPepperSecretRefs": {
+          "identity.password.pepper.v1": "env:POWERCOMMSCADA_IDENTITY_PEPPER_V1"
+        }
+      }
+    })");
+    const char *variable = "POWERCOMMSCADA_INSECURE_LAN_HTTP";
+    const bool wasSet = qEnvironmentVariableIsSet(variable);
+    const QByteArray previous = qgetenv(variable);
+    qunsetenv(variable);
+    const auto normal = loadAppConfig(writeConfigFile(dir, privateConfig));
+    qputenv(variable, "1");
+    const auto preview = loadAppConfig(writeConfigFile(dir, privateConfig));
+    QByteArray publicConfig = privateConfig;
+    publicConfig.replace("172.18.87.100", "8.8.8.8");
+    const auto publicOrigin = loadAppConfig(writeConfigFile(dir, publicConfig));
+    if (wasSet)
+        qputenv(variable, previous);
+    else
+        qunsetenv(variable);
+
+    QVERIFY(!normal.ok());
+    QVERIFY2(preview.ok(), qPrintable(preview.errors.join(QLatin1Char('\n'))));
+    QCOMPARE(preview.config.identity.allowedOrigins,
+             QStringList{QStringLiteral("http://172.18.87.100:8000")});
+    QVERIFY(!publicOrigin.ok());
 }
 
 void TestAppConfig::failedLoadDoesNotExposePartialConfig()

@@ -43,11 +43,21 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createDraftChannel(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> updateDraftChannel(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> deleteDraftChannel(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftChannelList(
+        const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> draftChannel(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> draftChannelRevision(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createDraftPoint(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> updateDraftPoint(
+        const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftPointList(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> draftPoint(
         const transport::HttpRequest &request);
@@ -64,6 +74,10 @@ public:
         const transport::HttpRequest &request);
 
 private:
+    QFuture<transport::HttpResponse> saveDraftChannel(
+        const transport::HttpRequest &request, bool update);
+    QFuture<transport::HttpResponse> saveDraftPoint(
+        const transport::HttpRequest &request, bool update);
     QFuture<transport::HttpResponse> dispatchOrReconcile(
         const transport::HttpRequest &request, bool reconcile);
     QFuture<transport::HttpResponse> createPublicationTaskWithScope(

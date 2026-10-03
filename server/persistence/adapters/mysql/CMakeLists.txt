@@ -36,10 +36,16 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlHistorySampleRepository.cpp
 )
 
+add_executable(powercommscada-migrate-mysql
+    "${PROJECT_SOURCE_DIR}/install/migrate-mysql.cpp")
+target_link_libraries(powercommscada-migrate-mysql PRIVATE
+    Qt6::Core Qt6::Sql powercommscada_persistence_mysql)
+
 target_include_directories(powercommscada_persistence_mysql PUBLIC include)
 target_link_libraries(powercommscada_persistence_mysql
     PUBLIC powercommscada_persistence powercommscada_identity powercommscada_project
            powercommscada_realtime powercommscada_history powercommscada_event
+           powercommscada_integration_forward
     PRIVATE Qt6::Sql
 )
 

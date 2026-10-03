@@ -1,4 +1,6 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -66,6 +68,11 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
         || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
     for (const QString &capability : request.requiredCapabilities)
         if (!m_hello.capabilities.contains(capability)) return false;
+    if (QJsonDocument::fromJson(request.projectModelJson).object().contains("iec61850Resources")
+        && (!m_guard.welcome()->negotiatedCapabilities.contains("iec61850ResourcesV1")
+            || !m_guard.welcome()->negotiatedCapabilities.contains("iec61850DataV1")
+            || !request.requiredCapabilities.contains("iec61850ResourcesV1")
+            || !request.requiredCapabilities.contains("iec61850DataV1"))) return false;
     QByteArray payload;
     if (!ForwardConfigCodec::encodePrepare(request, &payload)
         || !m_connection->send(payload)) return false;
@@ -175,6 +182,11 @@ void ForwardTlsSession::receive(const QByteArray &payload)
                 || !peer->pointPartitions.value(it.key())) {
                 close();
                 return;
+            }
+            for (const auto &binding:it.value()) {
+                if (binding.sourceProtocol=="iec61850" && !m_guard.welcome()->negotiatedCapabilities.contains("iec61850DataV1")) {
+                    close();return;
+                }
             }
             m_pointReceivers.insert(it.key(),
                 std::make_shared<PointStreamReceiver>(

@@ -83,7 +83,9 @@ PointBatchApplyOutcome PointBatchApplier::apply(
         const auto trusted = trustedBindings.constFind(input.pointId);
         if (trusted == trustedBindings.cend()
             || trusted->bindingId != input.bindingId
-            || trusted->channelId != input.channelId) {
+            || trusted->channelId != input.channelId
+            || !wire::sourceValue(trusted->sourceProtocol,trusted->valueKind,input.value,input.quality)
+            || (trusted->sourceProtocol=="iec61850" && !welcome->negotiatedCapabilities.contains("iec61850DataV1"))) {
             partition->markStale();
             wire::fail(u"点值增量归属不符合已发布配置", error);
             return PointBatchApplyOutcome::ResyncRequired;

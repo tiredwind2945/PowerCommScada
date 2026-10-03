@@ -5,10 +5,16 @@
 
 namespace powercommscada::app::session_http {
 
-const QByteArray kSessionCookieName =
-    QByteArrayLiteral("__Secure-PowerCommSCADA-Session");
-const QByteArray kCookieAttributes =
-    QByteArrayLiteral("; Path=/api/v1; Secure; SameSite=Strict");
+// Only the one-script private LAN preview opts into an HTTP session cookie.
+// Normal deployments retain the Secure cookie prefix and attributes.
+const bool kInsecureLanHttpPreview =
+    qEnvironmentVariable("POWERCOMMSCADA_INSECURE_LAN_HTTP") == QStringLiteral("1");
+const QByteArray kSessionCookieName = kInsecureLanHttpPreview
+    ? QByteArrayLiteral("PowerCommSCADA-Session")
+    : QByteArrayLiteral("__Secure-PowerCommSCADA-Session");
+const QByteArray kCookieAttributes = kInsecureLanHttpPreview
+    ? QByteArrayLiteral("; Path=/api/v1; SameSite=Strict")
+    : QByteArrayLiteral("; Path=/api/v1; Secure; SameSite=Strict");
 
 void wipe(QString &value)
 {

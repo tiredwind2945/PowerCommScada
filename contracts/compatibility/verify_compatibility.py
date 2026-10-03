@@ -36,7 +36,13 @@ def bundle_digest(root: Path, paths: list[Path]) -> str:
 def digests(scada: Path) -> dict:
     contracts = scada / "contracts/forward/v1"
     shared = scada / "web/shared/communication-inputs"
+    channel_ui = scada / "web/shared/channel-ui"
+    point_ui = scada / "web/shared/point-ui"
+    binding_ui = scada / "web/shared/binding-ui"
     return {
+        "sharedChannelUiSha256": bundle_digest(channel_ui, [channel_ui / name for name in ("package.json", "index.jsx", "model.mjs", "style.css")]),
+        "sharedPointUiSha256": bundle_digest(point_ui, [point_ui / name for name in ("package.json", "index.jsx", "model.mjs", "style.css")]),
+        "sharedBindingUiSha256": bundle_digest(binding_ui, [binding_ui / name for name in ("package.json", "index.jsx", "model.mjs", "style.css")]),
         "forwardContractSha256": bundle_digest(contracts, list(contracts.rglob("*.json"))),
         "sharedWebSha256": bundle_digest(shared, [shared / name for name in
             ("package.json", "browser.js", "index.mjs", "fields.schema.json")]),
@@ -92,12 +98,40 @@ def verify(scada: Path, forwarder: Path, framework: Path) -> dict:
         raise ValueError("Shared Web contract must select the reviewed local package")
     if (forwarder / "web" / dependency[5:]).resolve() != shared.resolve():
         raise ValueError("Shared Web dependency does not point to the selected SCADA checkout")
+    channel_ui = scada / "web/shared/channel-ui"
+    ui_package = load(channel_ui / "package.json")
+    require_equal("shared channel UI package", ui_package["name"], "@powercomm/channel-ui")
+    require_equal("shared channel UI version", ui_package["version"], row["sharedChannelUiVersion"])
+    ui_dependency = load(forwarder / "web/package.json")["dependencies"].get(ui_package["name"], "")
+    if not ui_dependency.startswith("file:") or (forwarder / "web" / ui_dependency[5:]).resolve() != channel_ui.resolve():
+        raise ValueError("Shared channel UI dependency does not point to the selected SCADA checkout")
+    require_equal("lock shared channel UI version", selection.get("sharedChannelUiVersion"), row["sharedChannelUiVersion"])
+    point_ui = scada / "web/shared/point-ui"
+    point_package = load(point_ui / "package.json")
+    require_equal("shared point UI package", point_package["name"], "@powercomm/point-ui")
+    require_equal("shared point UI version", point_package["version"], row["sharedPointUiVersion"])
+    point_dependency = load(forwarder / "web/package.json")["dependencies"].get(point_package["name"], "")
+    if not point_dependency.startswith("file:") or (forwarder / "web" / point_dependency[5:]).resolve() != point_ui.resolve():
+        raise ValueError("Shared point UI dependency does not point to the selected SCADA checkout")
+    require_equal("lock shared point UI version", selection.get("sharedPointUiVersion"), row["sharedPointUiVersion"])
+    binding_ui = scada / "web/shared/binding-ui"
+    binding_package = load(binding_ui / "package.json")
+    require_equal("shared binding UI package", binding_package["name"], "@powercomm/binding-ui")
+    require_equal("shared binding UI version", binding_package["version"], row["sharedBindingUiVersion"])
+    binding_dependency = load(forwarder / "web/package.json")["dependencies"].get(binding_package["name"], "")
+    if not binding_dependency.startswith("file:") or (forwarder / "web" / binding_dependency[5:]).resolve() != binding_ui.resolve():
+        raise ValueError("Shared binding UI dependency does not point to the selected SCADA checkout")
+    require_equal("lock shared binding UI version", selection.get("sharedBindingUiVersion"), row["sharedBindingUiVersion"])
+    require_equal("point UI binding peer version", point_package.get("peerDependencies", {}).get("@powercomm/binding-ui"), row["sharedBindingUiVersion"])
     actual_digests = digests(scada)
     for name, value in actual_digests.items():
         require_equal(name, value, selection.get(name))
     require_equal("lock shared Web version", selection.get("sharedWebVersion"), row["sharedWebVersion"])
     return {"matrixId": row["id"], "protocolVersion": row["protocolVersion"],
             "messageSchemaVersion": row["messageSchemaVersion"], "modelSchemaVersion": row["modelSchemaVersion"],
+            "sharedChannelUiVersion": row["sharedChannelUiVersion"],
+            "sharedPointUiVersion": row["sharedPointUiVersion"],
+            "sharedBindingUiVersion": row["sharedBindingUiVersion"],
             "sharedWebVersion": row["sharedWebVersion"], "upgradePolicy": row["upgradePolicy"],
             "requiresExplicitAuthorityMigration": row["requiresExplicitAuthorityMigration"],
             **actual_digests}

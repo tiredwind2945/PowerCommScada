@@ -1,4 +1,5 @@
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
+#include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/ProjectRevision.h"
@@ -170,6 +171,22 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
             QStringLiteral("节点在该草稿中没有启用通道"),
             QStringLiteral("NODE_ARTIFACT_NODE_UNASSIGNED")));
     owner.finish();
+    QHash<QString,integration::forward_::PublishedInputBinding> candidateInputs;
+    integration::forward_::FrameworkAppRuntimeModelValidator adapter;
+    if (!adapter.inputBindings(model.modelJson,&candidateInputs))
+        return fail(error(DbErrorCode::InvalidData,"节点工件输入模型无效","NODE_ARTIFACT_INPUT_SOURCE_INVALID"));
+    QSqlQuery other(m_impl->database);
+    other.prepare(QStringLiteral("SELECT model_json FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id<>? AND source_row_version=?"));
+    other.addBindValue(model.revisionId);other.addBindValue(model.nodeId);other.addBindValue(QVariant::fromValue(model.sourceRowVersion));
+    if (!other.exec()) return fail(sqlError("无法检查跨节点采集来源",other.lastError(),"NODE_ARTIFACT_SOURCE_READ_FAILED"));
+    while (other.next()) {
+        QHash<QString,integration::forward_::PublishedInputBinding> oldInputs;
+        if (!adapter.inputBindings(other.value(0).toByteArray(),&oldInputs))
+            return fail(error(DbErrorCode::InvalidData,"同修订其他节点工件输入损坏","NODE_ARTIFACT_OTHER_SOURCE_INVALID"));
+        for (auto it=candidateInputs.cbegin();it!=candidateInputs.cend();++it)
+            if (oldInputs.contains(it.key())) return fail(error(DbErrorCode::InvalidData,"逻辑点被多个节点采集","NODE_ARTIFACT_MULTIPLE_WRITERS"));
+    }
+    other.finish();
     QSqlQuery write(m_impl->database);
     if (expectedArtifactRowVersion == 0) {
         write.prepare(QStringLiteral(

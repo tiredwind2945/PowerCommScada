@@ -74,6 +74,18 @@ transport::HttpResponse WebShellHttpApi::script() const
     return response;
 }
 
+transport::HttpResponse WebShellHttpApi::channelScript() const
+{
+    return resource(QStringLiteral(":/powercommscada/web/shell/channel-ui.js"),
+                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
+}
+
+transport::HttpResponse WebShellHttpApi::channelStylesheet() const
+{
+    return resource(QStringLiteral(":/powercommscada/web/shell/channel-ui.css"),
+                    QByteArrayLiteral("text/css; charset=utf-8"), false);
+}
+
 transport::HttpResponse WebShellHttpApi::resource(
     QStringView path, QByteArray contentType, bool document)
 {

@@ -24,8 +24,8 @@ constexpr std::array kPermissionKeys = {
     "control.cancel",
     "project.read",
     "project.edit",
-    "channel.edit",
-    "point.edit",
+    "channel.edit", // Create, edit and delete draft channels; deletion must protect references.
+    "point.edit", // Draft point definitions, typed input bindings and existing per-point history policy.
     "forwarding.edit",
     "screen.edit",
     "rule.edit",

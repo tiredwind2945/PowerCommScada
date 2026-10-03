@@ -37,6 +37,19 @@ std::optional<event::EventReceipt> ForwardEventInputService::persist(
         if (binding == bindings.cend() || binding->bindingId != *event.bindingId
             || binding->channelId != event.channelId)
             return std::nullopt;
+        if (event.quality.raw && event.quality.raw->protocol != binding->sourceProtocol)
+            return std::nullopt;
+        if (binding->sourceProtocol=="iec61850") {
+            if ((event.quality.raw && event.quality.raw->bits>8191)
+                || (!event.quality.raw && event.quality.validity==realtime::Validity::Good))
+                return std::nullopt;
+            const bool typed=(binding->valueKind=="singlePoint" && std::holds_alternative<bool>(*event.value))
+                || (binding->valueKind=="int64" && std::holds_alternative<qint64>(*event.value))
+                || (binding->valueKind=="float64" && std::holds_alternative<double>(*event.value));
+            if (!typed) return std::nullopt;
+            continue;
+        }
+        if (binding->sourceProtocol!="iec104") return std::nullopt;
         const int type = binding->typeId;
         const bool typed = ((type == 1 || type == 30)
                 && std::holds_alternative<bool>(*event.value))

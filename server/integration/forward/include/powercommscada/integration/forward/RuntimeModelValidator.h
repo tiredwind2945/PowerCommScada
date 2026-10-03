@@ -2,8 +2,20 @@
 
 #include <QByteArrayView>
 #include <QString>
+#include <QHash>
+#include <QByteArray>
 
 namespace powercommscada::integration::forward_ {
+
+struct PublishedInputBinding {
+    QString bindingId;
+    QString channelId;
+    quint32 ioa = 0;
+    quint8 typeId = 0;
+    bool enabled = false;
+    QString sourceProtocol = QStringLiteral("iec104");
+    QString valueKind;
+};
 
 struct RuntimeModelValidation
 {
@@ -24,6 +36,9 @@ class FrameworkAppRuntimeModelValidator final : public IRuntimeModelValidator
 {
 public:
     bool available() const;
+    bool canonicalize(QByteArrayView input, QByteArray *output, QString *error = nullptr) const;
+    bool inputBindings(QByteArrayView input, QHash<QString, PublishedInputBinding> *output,
+                       QString *error = nullptr) const;
     RuntimeModelValidation validate(QByteArrayView modelJson) const override;
 };
 

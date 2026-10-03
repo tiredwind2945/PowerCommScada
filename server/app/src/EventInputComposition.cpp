@@ -52,7 +52,7 @@ EventInputPersister createMySqlEventInputPersister(
         ForwardEventInputService service(*inbox.value(),
             [&points](QStringView projectId, QStringView revisionId, QStringView nodeId)
                 -> std::optional<ForwardEventInputService::PublishedBindings> {
-                auto bindings = points.value()->publishedInputBindings(
+                auto bindings = points.value()->publishedForwardInputBindings(
                     projectId, revisionId, nodeId, true);
                 return bindings ? std::optional{bindings.takeValue()} : std::nullopt;
             });

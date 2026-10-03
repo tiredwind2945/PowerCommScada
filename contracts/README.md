@@ -50,6 +50,25 @@ contracts/
 | 405 | `METHOD_NOT_ALLOWED` | 路径已注册但不支持该请求方法 |
 | 500 | `INTERNAL_ERROR` | 路由已注册但未绑定处理器（装配错误） |
 
+草稿通道删除使用公共错误载荷，登记以下业务错误：
+
+| HTTP | code | 触发条件 |
+| --- | --- | --- |
+| 400 | `DRAFT_CHANNEL_INVALID` | 删除字段、版本或参数无效 |
+| 403 | `DRAFT_CHANNEL_ACCESS_DENIED` | 当前角色绑定未同时满足 `channel.edit` 与工程范围 |
+| 404 | `DRAFT_CHANNEL_NOT_FOUND` | 指定草稿或通道不存在，或不是可编辑的工程草稿 |
+| 409 | `DRAFT_CHANNEL_CONFLICT` | 草稿或通道行版本不匹配 |
+| 409 | `DRAFT_CHANNEL_REFERENCED` | 逻辑点输入仍引用该通道，包括禁用绑定 |
+| 503 | `DRAFT_CHANNEL_RESULT_UNKNOWN` | 删除提交结果未知，必须读取核验，不能自动重试 |
+| 400 | `DRAFT_POINT_INVALID` | 逻辑点字段、类型、绑定、历史策略或行版本无效；已有逻辑点类型不可变 |
+| 400 | `DRAFT_POINT_QUERY_INVALID` | 点位查询含未知 / 重复字段、非法游标或分页上限 |
+| 403 | `DRAFT_POINT_ACCESS_DENIED` | 当前授权不满足同工程 `point.edit` |
+| 404 | `DRAFT_POINT_NOT_FOUND` | 点位不存在于该工程草稿 |
+| 409 | `DRAFT_POINT_CONFLICT` | 草稿或点位行版本不匹配 |
+| 503 | `DRAFT_POINT_RESULT_UNKNOWN` | 写入提交结果未知，必须读取核验，不能自动重试 |
+
+身份、Origin/CSRF、任务池容量及服务不可用错误复用现有公共契约。
+
 需求文档 §C2 建议的错误码（`AUTH_REQUIRED`、`ACCESS_DENIED`、`REVISION_CONFLICT`、`NODE_OFFLINE`、`COMMAND_RESULT_UNKNOWN` 等）在对应模块落地时补充，届时必须在实现前先登记到本文件。
 
 ## 已冻结契约
@@ -73,8 +92,8 @@ contracts/
 | 发布来源查询 | `http/v1/publication-source-query.schema.json`、`http/v1/publication-source-response.schema.json` | `GET /api/v1/publication-sources?projectId=…&revisionId=…&nodeId=…`；逐次复核同工程 `project.publish`，首次激活来源另核 `project.activate`；返回当前草稿/工件版本、激活标志和生效基线；创建任务时仍事务重核 | `tests/unit/test_authentication_http_api.cpp`；MySQL 实库路由待验证 |
 | 草稿节点工件准备 | `http/v1/draft-artifact-query.schema.json`、`http/v1/draft-artifact-versions.schema.json`、`http/v1/draft-artifact-save.schema.json`、`http/v1/draft-artifact-saved.schema.json` | `GET/POST /api/v1/draft-artifacts`；同工程 `project.edit`，POST 另核 Origin/CSRF；有界数据库线程读取版本、从一致性草稿快照生成并 CAS 保存单节点工件，不改变运行版本 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
 | 工程草稿创建与查询 | `http/v1/draft-revision-create.schema.json`、`http/v1/draft-revision-query.schema.json`、`http/v1/draft-revision-response.schema.json` | `POST/GET /api/v1/draft-revisions`；同工程 `project.edit`，创建另核 Origin/CSRF，事务复核工程/基线版本并复制生效配置；待启用工程创建空草稿，不改运行版本；查询供结果未知时核验 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
-| IEC 104 采集通道草稿 | `http/v1/draft-channel-create.schema.json`、`http/v1/draft-channel-query.schema.json`、`http/v1/draft-channel-response.schema.json`；版本查询复用 `draft-revision-query.schema.json`、`draft-revision-response.schema.json` | `POST/GET /api/v1/draft-channels` 及 `GET /api/v1/draft-channels/revision`；均按同工程 `channel.edit` 核验，创建另核 Origin/CSRF；只接受完整类型化 IEC 104 Client 参数和采集角色，事务 CAS 更新草稿行版本，不改变运行配置 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
-| IEC 104 逻辑点草稿 | `http/v1/draft-point-create.schema.json`、`http/v1/draft-point-query.schema.json`、`http/v1/draft-point-response.schema.json`；版本查询复用草稿修订查询与响应 schema | `POST/GET /api/v1/draft-points` 及 `GET /api/v1/draft-points/revision`；均按同工程 `point.edit` 核验，创建另核 Origin/CSRF；事务 CAS 校验草稿和通道引用，保存输入绑定及可空历史策略，不改变运行点表 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_publication_create.js`；MySQL 实库路由待验证 |
+| 通道列表与 IEC104 草稿编辑/删除 | `http/v1/draft-channel-{create,update,delete,delete-response,list-query,list-response,query,response}.schema.json`；版本查询复用草稿修订 schema | `POST/GET/PUT/DELETE /api/v1/draft-channels`、`GET /api/v1/draft-channels/list`、保留 `/revision`；同工程 `channel.edit`，写入另核 Origin/CSRF；列表有界分页，修改/删除使用草稿/通道双 CAS，删除拒绝逻辑点引用，不改变运行配置 | HTTP 授权/冲突单测、共享客户端校验、真实 MySQL 仓储与浏览器验证，见 `docs/architecture/共享通道组件实施记录.md` |
+| IEC 104 逻辑点草稿 | `http/v1/draft-point-create.schema.json`、`http/v1/draft-point-update.schema.json`、`http/v1/draft-point-list-query.schema.json`、`http/v1/draft-point-list-response.schema.json`、`http/v1/draft-point-query.schema.json`、`http/v1/draft-point-response.schema.json`；版本查询复用草稿修订查询与响应 schema | `POST/GET/PUT /api/v1/draft-points`、`GET /api/v1/draft-points/list` 及 `GET /api/v1/draft-points/revision`；均按同工程 `point.edit` 核验，写入另核 Origin/CSRF；列表按点位 ID 游标分页并可按通道引用筛选（含禁用绑定），修改以草稿 / 点位双行版本 CAS 校验，逻辑点类型不可变，允许移除全部输入，保存完整可空历史策略，不改变运行点表 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp`、Web 客户端与浏览器回归；实测范围以实施记录为准 |
 | 创建待授权发布任务 | `http/v1/publication-task-create.schema.json`、`http/v1/publication-task-response.schema.json` | `POST /api/v1/publication-tasks`；仅限已启用工程的普通发布，逐次复核同工程范围的 `project.publish`；从已保存节点工件创建待授权任务，不发送节点消息 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 创建待授权激活任务 | `http/v1/activation-task-create.schema.json`、`http/v1/publication-task-response.schema.json` | `POST /api/v1/activation-tasks`；仅限待启用工程、空旧基线；服务端设置激活标志，逐次复核同工程范围的 `project.publish` 与 `project.activate`；仅保存任务 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 派发待授权发布任务 | `http/v1/publication-dispatch-request.schema.json`、`http/v1/publication-dispatch-response.schema.json` | `POST /api/v1/publication-tasks/dispatch`；当前会话、Origin/CSRF、同工程 `project.publish`、任务发起人及节点匹配后受理；Forward 节点须在线且单节点无并行任务，后续每次发送重新授权与检查来源；202 仅表示受理 | `tests/unit/test_authentication_http_api.cpp`、`tests/unit/test_forward_tls_session.cpp` |
@@ -289,3 +308,8 @@ Prepare 只校验；Activate 对同一工程全量停启，无无缝热更新承
 需节点声明 `configStateQuery`。仅原发起者以当前发布/激活权限核查 `actual_unknown`；
 完整会话绑定、摘要与版本CAS裁决见 [接口说明](../docs/interfaces/发布实际状态核查.md)。
 该增量不重发配置，不扩大到多节点；D3/D4整体仍未关闭。
+
+
+### 2026-10-03 IEC61850 MMS 协商增量
+
+Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢迎可含 negotiatedCapabilities。含 schema6 SCL 的工件要求 iec61850ResourcesV1 和 iec61850DataV1 同时接受，资源项契约见 `forward/v1/iec61850-resource.schema.json`。HTTP 草稿可选 MMS协议与高级 runtimeModelBase64，仅经现有账号授权、双CAS和节点/点范围核验保存。完整行为见 [IEC61850 纳管契约](../docs/interfaces/IEC61850纳管契约.md)。

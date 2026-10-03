@@ -112,6 +112,9 @@ int main(int argc, char **argv)
     config.http.port = unusedPort();
     config.identity.enabled = true;
     config.identity.allowedOrigins = {qEnvironmentVariable("POWERCOMMSCADA_LOOP_ORIGIN")};
+    if (qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_HTTP_PREVIEW") == 1)
+        config.identity.allowedOrigins.append(
+            "http://127.0.0.1:" + QString::number(config.http.port));
     config.identity.mysql.host = connection.host;
     config.identity.mysql.port = connection.port;
     config.identity.mysql.databaseName = database;

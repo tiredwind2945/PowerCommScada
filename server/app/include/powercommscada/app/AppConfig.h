@@ -46,7 +46,7 @@ struct AppConfig
         /// 已存在 admin 时绝不重建或重置该账号。
         bool bootstrapDefaultAdministrator = true;
         MySqlSettings mysql;
-        /// 浏览器写请求允许的精确 Origin。生产使用 https；仅允许 http 回环地址用于本机开发。
+        /// 浏览器写请求允许的精确 Origin。生产使用 https；单脚本局域网预览可显式启用私网 http。
         QStringList allowedOrigins;
         /// 稳定 pepperRef -> 部署 SecretRef；键会写入摘要记录，值不会写入数据库。
         QHash<QString, QString> passwordPepperSecretRefs;

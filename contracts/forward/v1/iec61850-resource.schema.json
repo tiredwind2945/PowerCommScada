@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/iec61850-resource.schema.json",
+  "title": "Negotiated iec61850ResourcesV1 schema6 inline SCL resource",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "fileName",
+    "sha256",
+    "contentBase64"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "fileName": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 244,
+      "pattern": "^[^/\\\\]{1,240}\\.(scd|icd|cid|scl|SCD|ICD|CID|SCL)$"
+    },
+    "contentBase64": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 2796204,
+      "contentEncoding": "base64"
+    }
+  },
+  "description": "Only inside schema6 iec61850Resources when both parties negotiated iec61850ResourcesV1 and iec61850DataV1. Backend requires canonical standard Base64, decoded bytes <=2 MiB, id == sha256 == SHA256(bytes), at most 4 resources and total <=4 MiB. DTD/entities/arrays, template cycles/depth/expanded budgets are rejected before public Framework preflight. Display filename never determines server file path."
+}

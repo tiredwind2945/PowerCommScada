@@ -296,7 +296,7 @@ code { color: #c9f9e9; font-family: "Cascadia Code", Consolas, monospace; }
 .publication-status h3 { margin: 0 0 8px; font-size: 18px; }
 .publication-status > p { color: var(--muted); font-size: 13px; }
 .publication-status .directory-controls { margin-top: 16px; }
-.publication-status input { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); font: inherit; }
+.publication-status input:not([type=checkbox]) { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); font: inherit; }
 .publication-status input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .publication-create-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
 .publication-create-form label { display: grid; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }

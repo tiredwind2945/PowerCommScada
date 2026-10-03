@@ -34,7 +34,15 @@ QString normalizedAllowedOrigin(QStringView value)
         return {};
     if (scheme == QStringLiteral("http")) {
         QHostAddress address;
-        if (!address.setAddress(url.host()) || !address.isLoopback())
+        if (!address.setAddress(url.host()))
+            return {};
+        const bool privateLan = address.protocol() == QAbstractSocket::IPv4Protocol
+            && (address.isInSubnet(QHostAddress(QStringLiteral("10.0.0.0")), 8)
+                || address.isInSubnet(QHostAddress(QStringLiteral("172.16.0.0")), 12)
+                || address.isInSubnet(QHostAddress(QStringLiteral("192.168.0.0")), 16));
+        const bool localPreview = qEnvironmentVariable(
+            "POWERCOMMSCADA_INSECURE_LAN_HTTP") == QStringLiteral("1");
+        if (!address.isLoopback() && !(localPreview && privateLan))
             return {};
     }
     QUrl normalized;

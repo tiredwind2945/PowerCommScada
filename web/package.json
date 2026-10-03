@@ -1,0 +1,22 @@
+{
+  "name": "powercommscada-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@powercomm/channel-ui": "file:shared/channel-ui",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "@powercomm/communication-inputs": "file:shared/communication-inputs",
+    "@powercomm/point-ui": "file:shared/point-ui",
+    "@powercomm/binding-ui": "file:shared/binding-ui"
+  },
+  "devDependencies": {
+    "vite": "6.4.2",
+    "@vitejs/plugin-react": "5.0.4"
+  }
+}

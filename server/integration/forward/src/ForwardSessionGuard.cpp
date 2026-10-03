@@ -62,7 +62,7 @@ bool ForwardWelcomeCodec::encode(const ForwardWelcome &welcome,
                                 : QJsonValue(revision)},
         });
     }
-    const QByteArray encoded = QJsonDocument(QJsonObject{
+    QJsonObject object{
         {QStringLiteral("protocolVersion"), QStringLiteral("1")},
         {QStringLiteral("schemaVersion"), 1},
         {QStringLiteral("messageType"), QStringLiteral("ForwardWelcome")},
@@ -72,7 +72,15 @@ bool ForwardWelcomeCodec::encode(const ForwardWelcome &welcome,
         {QStringLiteral("sessionEpoch"), QString::number(welcome.sessionEpoch)},
         {QStringLiteral("maxBatchBytes"), welcome.maxBatchBytes},
         {QStringLiteral("projects"), projects},
-    }).toJson(QJsonDocument::Compact);
+    };
+    if (!welcome.negotiatedCapabilities.isEmpty()) {
+        QStringList names = welcome.negotiatedCapabilities.values();
+        std::sort(names.begin(), names.end());
+        QJsonArray capabilities;
+        for (const auto &name : names) capabilities.append(name);
+        object.insert("negotiatedCapabilities", capabilities);
+    }
+    const QByteArray encoded = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (encoded.size() > MaximumPayloadBytes)
         return fail(u"Forward 会话授权载荷超限", error);
     *payload = encoded;
@@ -102,6 +110,11 @@ bool ForwardSessionGuard::open(
     candidate.instanceId = hello.instanceId;
     candidate.sessionEpoch = sessionEpoch;
     candidate.maxBatchBytes = admission.negotiatedMaxBatchBytes;
+    if (hello.capabilities.contains("capabilityNegotiationV1")) {
+        candidate.negotiatedCapabilities.insert("capabilityNegotiationV1");
+        for (const auto &name : {QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1")})
+            if (hello.capabilities.contains(name)) candidate.negotiatedCapabilities.insert(name);
+    }
     for (const QString &projectId : admission.authorizedProjectIds)
         candidate.expectedConfigRevisions.insert(projectId, {});
     for (auto it = trustedConfigRevisions.cbegin();
@@ -168,6 +181,9 @@ bool ForwardSessionGuard::allowsEventBatch(
         || encodedPayloadBytes > m_welcome.maxBatchBytes) {
         return false;
     }
+    for (const auto &event:batch.events)
+        if (event.quality.raw && event.quality.raw->protocol=="iec61850"
+            && !m_welcome.negotiatedCapabilities.contains("iec61850DataV1")) return false;
     return m_capabilities.contains(QStringLiteral("eventBatch"))
         && matchesContext({batch.projectId, batch.nodeId, batch.instanceId,
                            batch.configRevision, batch.streamId});

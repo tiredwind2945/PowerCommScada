@@ -6,6 +6,10 @@
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QCryptographicHash>
 
 #include <utility>
 
@@ -138,6 +142,67 @@ public:
                                          request.expectedRevisionRowVersion);
     }
 
+    persistence::DbResult<project::Channel> updateChannel(
+        const project::DraftChannelCreateRequest &request) override
+    {
+        using Result = persistence::DbResult<project::Channel>;
+        const auto existing = findChannel(request.channel.projectId,
+            request.channel.revisionId, request.channel.channelId);
+        if (!existing) return Result::failure(existing.error());
+        if (!existing.value()) return Result::failure({persistence::DbErrorCode::NotFound,
+            QStringLiteral("草稿通道不存在"), QStringLiteral("CHANNEL_NOT_FOUND"), false});
+        if (existing.value()->nodeId != request.channel.nodeId
+            || existing.value()->role != request.channel.role
+            || existing.value()->protocolId != request.channel.protocolId)
+            return Result::failure({persistence::DbErrorCode::InvalidData,
+                QStringLiteral("此入口不能改变通道身份、节点或协议"),
+                QStringLiteral("CHANNEL_IDENTITY_CHANGE_REJECTED"), false});
+        return m_channels->updateInDraft(request.channel,
+            request.expectedRevisionRowVersion, request.expectedChannelRowVersion);
+    }
+
+    persistence::DbResult<quint64> deleteChannel(
+        const project::DraftChannelDeleteRequest &request) override
+    {
+        using Result = persistence::DbResult<quint64>;
+        const auto revision = findDraft(request.projectId, request.revisionId);
+        if (!revision) return Result::failure(revision.error());
+        if (!revision.value()) return Result::failure({persistence::DbErrorCode::NotFound,
+            QStringLiteral("草稿修订不存在"), QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
+        return m_channels->deleteInDraft(request.projectId, request.revisionId,
+            request.channelId, request.expectedRevisionRowVersion, request.expectedChannelRowVersion);
+    }
+
+    persistence::DbResult<project::DraftChannelPage> listChannels(
+        const project::DraftChannelListRequest &request) override
+    {
+        using Result = persistence::DbResult<project::DraftChannelPage>;
+        if (request.limit < 1 || request.limit > 100)
+            return Result::failure({persistence::DbErrorCode::InvalidData,
+                QStringLiteral("通道分页参数无效"), QStringLiteral("CHANNEL_LIST_INVALID"), false});
+        const auto revision = findDraft(request.projectId, request.revisionId);
+        if (!revision) return Result::failure(revision.error());
+        if (!revision.value()) return Result::failure({persistence::DbErrorCode::NotFound,
+            QStringLiteral("草稿修订不存在"), QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
+        const auto channels = m_channels->list(request.revisionId,
+            request.afterChannelId, request.limit + 1);
+        if (!channels) return Result::failure(channels.error());
+        const auto after = findDraft(request.projectId, request.revisionId);
+        if (!after) return Result::failure(after.error());
+        if (!after.value() || after.value()->rowVersion != revision.value()->rowVersion)
+            return Result::failure({persistence::DbErrorCode::Conflict,
+                QStringLiteral("草稿在读取期间变化，请重新加载"),
+                QStringLiteral("DRAFT_LIST_REVISION_CHANGED"), false});
+        project::DraftChannelPage page;
+        page.revisionRowVersion = revision.value()->rowVersion;
+        page.channels = channels.value();
+        if (page.channels.size() > request.limit) {
+            page.channels.removeLast();
+            page.nextAfterChannelId = page.channels.last().channelId;
+        }
+        return Result::success(std::move(page));
+    }
+
     persistence::DbResult<std::optional<project::Channel>> findChannel(
         QStringView projectId, QStringView revisionId,
         QStringView channelId) override
@@ -188,10 +253,100 @@ public:
         return stored;
     }
 
+    persistence::DbResult<project::LogicalPoint> updatePoint(
+        const project::DraftPointCreateRequest &request) override
+    {
+        using Result = persistence::DbResult<project::LogicalPoint>;
+        const auto existing = findPoint(request.point.projectId,
+            request.point.revisionId, request.point.pointId);
+        if (!existing) return Result::failure(existing.error());
+        if (!existing.value()) return Result::failure({persistence::DbErrorCode::NotFound,
+            QStringLiteral("草稿逻辑点不存在"), QStringLiteral("POINT_NOT_FOUND"), false});
+        if (existing.value()->type != request.point.type)
+            return Result::failure({persistence::DbErrorCode::InvalidData,
+                QStringLiteral("此入口不能改变逻辑点稳定身份或类型"),
+                QStringLiteral("POINT_IDENTITY_CHANGE_REJECTED"), false});
+        return m_points->updateInDraft(request.point,
+            request.expectedRevisionRowVersion, request.expectedPointRowVersion);
+    }
+
+    persistence::DbResult<project::DraftPointPage> listPoints(
+        const project::DraftPointListRequest &request) override
+    {
+        using Result = persistence::DbResult<project::DraftPointPage>;
+        if (request.limit < 1 || request.limit > 100)
+            return Result::failure({persistence::DbErrorCode::InvalidData,
+                QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_LIST_INVALID"), false});
+        const auto revision = findDraft(request.projectId, request.revisionId);
+        if (!revision) return Result::failure(revision.error());
+        if (!revision.value()) return Result::failure({persistence::DbErrorCode::NotFound,
+            QStringLiteral("草稿修订不存在"), QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
+        const auto points = m_points->list(request.revisionId,
+            request.afterPointId, request.channelId, request.limit + 1);
+        if (!points) return Result::failure(points.error());
+        const auto after = findDraft(request.projectId, request.revisionId);
+        if (!after) return Result::failure(after.error());
+        if (!after.value() || after.value()->rowVersion != revision.value()->rowVersion)
+            return Result::failure({persistence::DbErrorCode::Conflict,
+                QStringLiteral("草稿在读取期间变化，请重新加载"),
+                QStringLiteral("DRAFT_LIST_REVISION_CHANGED"), false});
+        project::DraftPointPage page;
+        page.revisionRowVersion = revision.value()->rowVersion;
+        page.points = points.value();
+        if (page.points.size() > request.limit) {
+            page.points.removeLast();
+            page.nextAfterPointId = page.points.last().pointId;
+        }
+        return Result::success(std::move(page));
+    }
+
     persistence::DbResult<project::NodeRuntimeArtifact> save(
         const project::DraftArtifactSaveRequest &request) override
     {
         using Result = persistence::DbResult<project::NodeRuntimeArtifact>;
+        if (!request.runtimeModelJson.isEmpty()) {
+            const auto loaded=m_revisions->loadDraftRuntimeModelSource(request.revisionId);
+            if (!loaded) return Result::failure(loaded.error());
+            const auto &source=loaded.value();
+            if (source.revision.projectId!=request.projectId || source.revision.status!=project::ProjectRevisionStatus::Draft
+                || source.revision.rowVersion!=request.expectedRevisionRowVersion)
+                return Result::failure({persistence::DbErrorCode::Conflict,"草稿已变化","NODE_MODEL_REVISION_CONFLICT",false});
+            integration::forward_::FrameworkAppRuntimeModelValidator validator;
+            QByteArray canonical;
+            if (!validator.canonicalize(request.runtimeModelJson,&canonical))
+                return Result::failure({persistence::DbErrorCode::InvalidData,"高级模型或SCL预检失败","NODE_MODEL_PREFLIGHT_INVALID",false});
+            const auto model=QJsonDocument::fromJson(canonical).object();
+            QHash<QString,project::Channel> channels;
+            QHash<QString,project::LogicalPoint> points;
+            for (const auto &channel:source.channels) channels.insert(channel.channelId,channel);
+            for (const auto &point:source.points) points.insert(point.pointId,point);
+            for (const auto &entry:model.value("channels").toArray()) {
+                const auto channel=entry.toObject();
+                const auto draft=channels.constFind(channel.value("id").toString());
+                if (draft==channels.cend() || draft->nodeId!=request.nodeId || draft->protocolId!="iec61850"
+                    || draft->role!=project::ChannelRole::Acquisition || channel.value("protocol").toInt()!=1
+                    || channel.value("role").toInt()!=0 || channel.value("enabled").toBool()!=draft->enabled)
+                    return Result::failure({persistence::DbErrorCode::InvalidData,"模型通道不属于此节点草稿","NODE_MODEL_CHANNEL_SCOPE_INVALID",false});
+            }
+            for (const auto &entry:model.value("points").toArray()) {
+                const auto point=entry.toObject();
+                const auto draft=points.constFind(point.value("id").toString());
+                const int type=point.value("valueType").toInt(-1),kind=point.value("kind").toInt(-1);
+                if (draft==points.cend() || (draft->type==project::LogicalPointType::SinglePoint ? (type!=0 || kind!=0)
+                    : draft->type==project::LogicalPointType::Analog ? (type!=2 || kind!=1) : true))
+                    return Result::failure({persistence::DbErrorCode::InvalidData,"模型点位未定义或种类不符合草稿","NODE_MODEL_POINT_SCOPE_INVALID",false});
+                for (const auto &input:draft->iec104Inputs) if (input.enabled)
+                    return Result::failure({persistence::DbErrorCode::InvalidData,"逻辑点已有104来源","NODE_MODEL_DUPLICATE_SOURCE",false});
+            }
+            QHash<QString,integration::forward_::PublishedInputBinding> bindings;
+            if (!validator.inputBindings(canonical,&bindings) || bindings.size()!=model.value("points").toArray().size())
+                return Result::failure({persistence::DbErrorCode::InvalidData,"高级模型必须每点一个MMS采集来源","NODE_MODEL_SOURCE_SET_INVALID",false});
+            project::NodeDraftRuntimeModel node;
+            node.projectId=request.projectId;node.revisionId=request.revisionId;node.nodeId=request.nodeId;
+            node.sourceRowVersion=request.expectedRevisionRowVersion;node.modelJson=canonical;
+            node.modelSha256=QCryptographicHash::hash(canonical,QCryptographicHash::Sha256).toHex();
+            return m_artifacts->saveFromDraft(node,request.expectedArtifactRowVersion);
+        }
         project::DraftRuntimeModelService service(*m_revisions, m_builder);
         const auto model = service.buildForNode(request.revisionId,
             request.expectedRevisionRowVersion, request.nodeId);
