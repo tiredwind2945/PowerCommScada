@@ -1,0 +1,182 @@
+#include "forwardhandshake.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QRegularExpression>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace PowerCommForwarder::Scada {
+namespace {
+
+bool fail(QStringView reason, QString *error)
+{
+    if (error) *error = reason.toString();
+    return false;
+}
+
+bool stableId(QStringView value)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    return pattern.match(value.toString()).hasMatch();
+}
+
+bool validSet(const QSet<QString> &values, qsizetype maximum)
+{
+    if (values.size() > maximum) return false;
+    for (const QString &value : values)
+        if (!stableId(value)) return false;
+    return true;
+}
+
+QJsonArray sortedSet(const QSet<QString> &values)
+{
+    QStringList sorted = values.values();
+    std::sort(sorted.begin(), sorted.end());
+    QJsonArray array;
+    for (const QString &item : sorted) array.append(item);
+    return array;
+}
+
+bool decodeId(const QJsonValue &value, QString *output)
+{
+    if (!value.isString() || !stableId(value.toString())) return false;
+    *output = value.toString();
+    return true;
+}
+
+} // namespace
+
+bool ForwardHandshakeCodec::encodeHello(const ForwardHello &hello,
+                                        QByteArray *payload, QString *error)
+{
+    if (!payload || !stableId(hello.nodeId) || !stableId(hello.instanceId)
+        || !stableId(hello.machineIdentityId)
+        || (!hello.appliedConfigRevision.isEmpty()
+            && !stableId(hello.appliedConfigRevision))
+        || hello.maxBatchBytes < 1 || hello.maxBatchBytes > MaximumBatchBytes
+        || !validSet(hello.capabilities, 32)
+        || !validSet(hello.supportedValueKinds, 32)
+        || !validSet(hello.sourceProtocols, 64)) {
+        return fail(u"ForwardHello 参数无效", error);
+    }
+    const QJsonObject object{
+        {QStringLiteral("protocolVersion"), QStringLiteral("1")},
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("messageType"), QStringLiteral("ForwardHello")},
+        {QStringLiteral("nodeId"), hello.nodeId},
+        {QStringLiteral("instanceId"), hello.instanceId},
+        {QStringLiteral("machineIdentityId"), hello.machineIdentityId},
+        {QStringLiteral("mode"), hello.mode == ForwardMode::Managed
+                                     ? QStringLiteral("managed")
+                                     : QStringLiteral("independent")},
+        {QStringLiteral("appliedConfigRevision"),
+         hello.appliedConfigRevision.isEmpty()
+             ? QJsonValue(QJsonValue::Null)
+             : QJsonValue(hello.appliedConfigRevision)},
+        {QStringLiteral("capabilities"), sortedSet(hello.capabilities)},
+        {QStringLiteral("maxBatchBytes"), hello.maxBatchBytes},
+        {QStringLiteral("supportedValueKinds"), sortedSet(hello.supportedValueKinds)},
+        {QStringLiteral("sourceProtocols"), sortedSet(hello.sourceProtocols)},
+    };
+    const QByteArray encoded = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    if (encoded.size() > MaximumHelloBytes)
+        return fail(u"ForwardHello 载荷超限", error);
+    *payload = encoded;
+    return true;
+}
+
+bool ForwardHandshakeCodec::decodeWelcome(QByteArrayView payload,
+                                          ForwardWelcome *welcome, QString *error)
+{
+    if (!welcome || payload.isEmpty() || payload.size() > MaximumWelcomeBytes)
+        return fail(u"ForwardWelcome 输出或长度无效", error);
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(payload.toByteArray(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+        return fail(u"ForwardWelcome 不是有效 JSON 对象", error);
+    const QJsonObject object = document.object();
+    if ((object.size() != 9 && !(object.size() == 10 && object.contains("negotiatedCapabilities")))
+        || object.value(QStringLiteral("protocolVersion")) != QStringLiteral("1")
+        || object.value(QStringLiteral("schemaVersion")) != 1
+        || object.value(QStringLiteral("messageType")) != QStringLiteral("ForwardWelcome")
+        || object.value(QStringLiteral("managementAuthority")) != QStringLiteral("scada")) {
+        return fail(u"ForwardWelcome 版本或字段无效", error);
+    }
+    ForwardWelcome decoded;
+    if (!decodeId(object.value(QStringLiteral("nodeId")), &decoded.nodeId)
+        || !decodeId(object.value(QStringLiteral("instanceId")), &decoded.instanceId))
+        return fail(u"ForwardWelcome 节点实例无效", error);
+    const QJsonValue epoch = object.value(QStringLiteral("sessionEpoch"));
+    static const QRegularExpression positiveDecimal(QStringLiteral("^[1-9][0-9]*$"));
+    bool converted = false;
+    if (!epoch.isString() || !positiveDecimal.match(epoch.toString()).hasMatch())
+        return fail(u"ForwardWelcome 会话代次无效", error);
+    decoded.sessionEpoch = epoch.toString().toULongLong(&converted);
+    if (!converted)
+        return fail(u"ForwardWelcome 会话代次无效", error);
+    const QJsonValue batchBytes = object.value(QStringLiteral("maxBatchBytes"));
+    if (!batchBytes.isDouble() || batchBytes.toDouble() < 1
+        || batchBytes.toDouble() > MaximumBatchBytes
+        || std::floor(batchBytes.toDouble()) != batchBytes.toDouble())
+        return fail(u"ForwardWelcome 批次容量无效", error);
+    decoded.maxBatchBytes = int(batchBytes.toDouble());
+
+    const QJsonValue projects = object.value(QStringLiteral("projects"));
+    if (!projects.isArray() || projects.toArray().isEmpty()
+        || projects.toArray().size() > 1024)
+        return fail(u"ForwardWelcome 工程范围无效", error);
+    QString previousId;
+    for (const QJsonValue &entry : projects.toArray()) {
+        if (!entry.isObject()) return fail(u"ForwardWelcome 工程项无效", error);
+        const QJsonObject item = entry.toObject();
+        QString projectId;
+        if (item.size() != 2
+            || !decodeId(item.value(QStringLiteral("projectId")), &projectId)
+            || (!previousId.isEmpty() && projectId <= previousId))
+            return fail(u"ForwardWelcome 工程顺序或标识无效", error);
+        const QJsonValue revision = item.value(QStringLiteral("expectedConfigRevision"));
+        QString revisionId;
+        if (!revision.isNull() && !decodeId(revision, &revisionId))
+            return fail(u"ForwardWelcome 配置修订无效", error);
+        decoded.expectedConfigRevisions.insert(projectId, revisionId);
+        previousId = projectId;
+    }
+    if (object.contains("negotiatedCapabilities")) {
+        const auto capabilities = object.value("negotiatedCapabilities");
+        if (!capabilities.isArray() || capabilities.toArray().size() > 32)
+            return fail(u"ForwardWelcome 协商能力无效", error);
+        QString previous;
+        for (const auto &value : capabilities.toArray()) {
+            QString capability;
+            if (!decodeId(value, &capability) || (!previous.isEmpty() && capability <= previous))
+                return fail(u"ForwardWelcome 协商能力顺序或标识无效", error);
+            decoded.negotiatedCapabilities.insert(capability);
+            previous = capability;
+        }
+    }
+    *welcome = std::move(decoded);
+    return true;
+}
+
+bool ForwardHandshakeCodec::matchesHello(const ForwardHello &hello,
+                                         const ForwardWelcome &welcome)
+{
+    return (welcome.negotiatedCapabilities.isEmpty()
+        || (hello.capabilities.contains("capabilityNegotiationV1")
+            && (welcome.negotiatedCapabilities - hello.capabilities).isEmpty()))
+        && hello.mode == ForwardMode::Managed
+        && welcome.nodeId == hello.nodeId
+        && welcome.instanceId == hello.instanceId
+        && welcome.sessionEpoch > 0
+        && !welcome.expectedConfigRevisions.isEmpty()
+        && welcome.maxBatchBytes > 0
+        && welcome.maxBatchBytes <= hello.maxBatchBytes;
+}
+
+} // namespace PowerCommForwarder::Scada

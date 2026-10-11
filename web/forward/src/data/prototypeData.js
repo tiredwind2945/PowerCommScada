@@ -1,0 +1,13 @@
+export const acquisitionChannels = [
+  { name: '主变IEC61850', protocol: 'IEC61850', endpoint: '192.168.1.10:102', icon: 'lightning', status: 'running', accent: 'blue', detail: { source: '192.168.1.10 : 102', cycle: '100 ms', mapping: '主变设备点表（1,280 点）', recent: '2025-04-24 14:26:17', retries: '0', subscription: 'Report（报告订阅）', points: '1,280', description: '主变压器智能电子设备数据采集，包含保护、测控、状态量等。' } },
+  { name: '站用电104', protocol: 'IEC104', endpoint: '192.168.1.20:2404', icon: 'lightning', status: 'running', accent: 'purple', detail: { source: '192.168.1.20 : 2404', cycle: '200 ms', mapping: '站用电点表（832 点）', recent: '2025-04-24 14:26:12', retries: '1', subscription: '总召唤 + 遥信变位', points: '832', description: '站用电系统 IEC104 采集，覆盖遥信、遥测及遥控点位。' } },
+  { name: '辅控Modbus', protocol: 'Modbus', endpoint: '192.168.1.30:502', icon: 'hard-drives', status: 'stopped', accent: 'orange', detail: { source: '192.168.1.30 : 502', cycle: '500 ms', mapping: '辅控设备点表（256 点）', recent: '2025-04-24 14:21:03', retries: '3', subscription: '轮询读取', points: '256', description: '辅控系统 Modbus TCP 采集，通道当前处于停用状态。' } },
+  { name: '环境监测OPC UA', protocol: 'OPC UA', endpoint: '192.168.1.40:4840', icon: 'leaf', status: 'running', accent: 'teal', detail: { source: '192.168.1.40 : 4840', cycle: '1 s', mapping: '环境监测点表（64 点）', recent: '2025-04-24 14:26:15', retries: '0', subscription: '订阅模式', points: '64', description: '环境监测 OPC UA 数据采集，提供温湿度与室内环境状态。' } },
+]
+
+export const forwardingChannels = [
+  { name: '104到巡视系统', protocol: 'IEC104', endpoint: '192.168.1.100:2404', icon: 'hard-drives', status: 'running', accent: 'purple', detail: { target: '192.168.1.100 : 2404', mapping: '主变电气量、公用测控、保护信息（共 3 个）', recent: '2025-04-24 14:26:17', failures: '0', retry: '失败后 3 次重发，间隔 5 秒', points: '1,280', note: '发送至巡视系统，用于远程监视和历史数据分析。' } },
+  { name: 'UDP到辅控', protocol: 'UDP', endpoint: '192.168.1.50:6000', icon: 'broadcast', status: 'running', accent: 'teal', detail: { target: '192.168.1.50 : 6000', mapping: '辅控系统运行状态（共 2 个）', recent: '2025-04-24 14:26:16', failures: '0', retry: '失败后 2 次重发，间隔 3 秒', points: '832', note: '通过 UDP 向辅控系统发送实时状态数据。' } },
+  { name: 'MQTT到平台', protocol: 'MQTT', endpoint: '192.168.1.200:1883', icon: 'cloud', status: 'stopped', accent: 'orange', detail: { target: '192.168.1.200 : 1883', mapping: '平台主题 powercomm/#（共 6 个）', recent: '2025-04-24 14:18:42', failures: '2', retry: '失败后 5 次重发，间隔 10 秒', points: '1,024', note: '向数据平台发布统一数据模型与事件信息。' } },
+  { name: 'HTTP到第三方', protocol: 'HTTP', endpoint: 'api.example.com:443', icon: 'globe', status: 'running', accent: 'teal', detail: { target: 'api.example.com : 443', mapping: '第三方接口映射（共 1 个）', recent: '2025-04-24 14:26:10', failures: '0', retry: '失败后 3 次重发，间隔 5 秒', points: '436', note: '向第三方平台转发标准化数据与运行状态。' } },
+]

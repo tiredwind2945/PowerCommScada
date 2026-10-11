@@ -1,0 +1,39 @@
+include_guard(GLOBAL)
+
+# Only this dependency boundary knows the external Framework checkout. Products
+# consume its public targets; the Framework sources remain independently owned.
+set(POWERCOMMFRAMEWORK_SOURCE_DIR "${PROJECT_SOURCE_DIR}/../powercommframework"
+    CACHE PATH "PowerCommFramework checkout; empty selects installed packages")
+
+function(powercomm_resolve_framework_app)
+    if(TARGET PowerComm::App)
+        return()
+    endif()
+    if(POWERCOMMFRAMEWORK_SOURCE_DIR AND EXISTS "${POWERCOMMFRAMEWORK_SOURCE_DIR}/app/CMakeLists.txt")
+        set(POWERCOMM_FRAMEWORK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_FRAMEWORK_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_PROFILE QT6_LIBIEC61850 CACHE STRING "" FORCE)
+        set(POWERCOMM_QT_MAJOR 6 CACHE STRING "" FORCE)
+        set(POWERCOMM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_TIMESYNC OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_DATA ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_SCL_DATA ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_XLSX ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_IEC103 OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_IEC104 ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_FILETRANSFER OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_IEC61850 ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_IEC61850_CLIENT ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_IEC61850_SERVER ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_IEC61850_SERVER_BACKEND LIBIEC61850 CACHE STRING "" FORCE)
+        set(POWERCOMM_BUILD_GOOSE OFF CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_MODBUS ON CACHE BOOL "" FORCE)
+        set(POWERCOMM_BUILD_UDP ON CACHE BOOL "" FORCE)
+        add_subdirectory("${POWERCOMMFRAMEWORK_SOURCE_DIR}/core"
+            "${PROJECT_BINARY_DIR}/framework/core" EXCLUDE_FROM_ALL)
+        add_subdirectory("${POWERCOMMFRAMEWORK_SOURCE_DIR}/app"
+            "${PROJECT_BINARY_DIR}/framework/app" EXCLUDE_FROM_ALL)
+    else()
+        find_package(PowerCommApp 0.7 CONFIG REQUIRED COMPONENTS App)
+    endif()
+endfunction()

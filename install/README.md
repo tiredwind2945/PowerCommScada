@@ -17,3 +17,21 @@
 如果已有自己的数据库配置，可使用 `install/server.json`、`config/local/server.identity.json` 或 `POWERCOMMSCADA_CONFIG` 指定；这时脚本不会改动该数据库或口令。可通过 `POWERCOMMSCADA_SERVER_BIN` 指定可执行文件。配置中显式设置的 HTTP 端口优先于默认的 `8000`。
 
 源码构建增加 Node.js/npm 作为 Web 构建工具。CMake 自动使用 `web/package-lock.json` 安装依赖，将共享通道组件构建到 `.build/<preset>/server/app/web/` 并编入服务端；`start-server.sh` 的源码构建路径会自动执行该步骤。安装后的服务端运行不依赖 Node.js。
+
+
+## 独立转发启动
+
+迁移后的转发版从本仓构建，启动脚本不会创建 SCADA MySQL 库或账号：
+
+```sh
+cmake --preset linux-forward -DQt6_ROOT=/path/to/Qt/6.10.0/gcc_64
+cmake --build --preset linux-forward --parallel 2
+./install/start-forward.sh
+```
+
+默认回环管理入口为 `127.0.0.1:8080`，运行数据为忽略目录 `data/forward/`。
+管理令牌由原有服务逻辑首次生成，读取该目录的 `management.token` 后连接管理页面。
+可直接传原 Forward CLI 参数；`POWERCOMM_FORWARD_BUILD_DIR` 和
+`POWERCOMM_FORWARD_EXECUTABLE` 可选择另一统一构建或已安装服务。
+生产安装/纳管配置按 [Forward 交付说明](../packaging/forward/README.md)，
+迁移不改变配置归属登记和旧数据的显式升级要求。

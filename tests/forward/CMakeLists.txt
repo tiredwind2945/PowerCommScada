@@ -1,0 +1,155 @@
+# Forward runtime, persistence and process tests for the unified source tree.
+find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
+
+add_executable(powercommforwarder_runtime_tests runtime_tests.cpp)
+set_target_properties(powercommforwarder_runtime_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_runtime_tests PRIVATE powercommforwarder_core Qt6::Test)
+target_compile_definitions(powercommforwarder_runtime_tests PRIVATE
+    FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>")
+set(POWERCOMMSCADA_FORWARD_CONTRACT_DIR
+    "${PROJECT_SOURCE_DIR}/contracts/forward/v1"
+    CACHE PATH "Forward v1 contract directory for service contract tests")
+if(NOT EXISTS "${POWERCOMMSCADA_FORWARD_CONTRACT_DIR}/examples/forward-hello.json")
+    message(FATAL_ERROR "Forward contract examples are required: ${POWERCOMMSCADA_FORWARD_CONTRACT_DIR}")
+endif()
+target_compile_definitions(powercommforwarder_runtime_tests PRIVATE
+    SCADA_FORWARD_CONTRACT_DIR="${POWERCOMMSCADA_FORWARD_CONTRACT_DIR}")
+add_dependencies(powercommforwarder_runtime_tests powercommforwarder)
+add_test(NAME powercommforwarder_runtime_tests COMMAND powercommforwarder_runtime_tests)
+set_tests_properties(powercommforwarder_runtime_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_durable_event_queue_tests durable_event_queue_tests.cpp)
+set_target_properties(powercommforwarder_durable_event_queue_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_durable_event_queue_tests PRIVATE powercommforwarder_scada Qt6::Test)
+add_test(NAME powercommforwarder_durable_event_queue_tests COMMAND powercommforwarder_durable_event_queue_tests)
+set_tests_properties(powercommforwarder_durable_event_queue_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_durable_forward_queue_tests durable_forward_queue_tests.cpp)
+set_target_properties(powercommforwarder_durable_forward_queue_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_durable_forward_queue_tests PRIVATE powercommforwarder_runtime Qt6::Test)
+add_test(NAME powercommforwarder_durable_forward_queue_tests COMMAND powercommforwarder_durable_forward_queue_tests)
+set_tests_properties(powercommforwarder_durable_forward_queue_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_storagepolicy_tests storagepolicy_tests.cpp)
+set_target_properties(powercommforwarder_storagepolicy_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_storagepolicy_tests PRIVATE powercommforwarder_core Qt6::Test)
+add_test(NAME powercommforwarder_storagepolicy_tests COMMAND powercommforwarder_storagepolicy_tests)
+set_tests_properties(powercommforwarder_storagepolicy_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_pointtableimport_tests pointtableimport_tests.cpp)
+set_target_properties(powercommforwarder_pointtableimport_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_pointtableimport_tests PRIVATE powercommforwarder_configuration Qt6::Test)
+add_test(NAME powercommforwarder_pointtableimport_tests COMMAND powercommforwarder_pointtableimport_tests)
+set_tests_properties(powercommforwarder_pointtableimport_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_xlsxpointtable_tests xlsxpointtable_tests.cpp)
+set_target_properties(powercommforwarder_xlsxpointtable_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_xlsxpointtable_tests PRIVATE powercommforwarder_configuration Qt6::Test ZLIB::ZLIB)
+add_test(NAME powercommforwarder_xlsxpointtable_tests COMMAND powercommforwarder_xlsxpointtable_tests)
+set_tests_properties(powercommforwarder_xlsxpointtable_tests PROPERTIES TIMEOUT 30)
+
+if(UNIX)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME powercommforwarder_management_api_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/management_api_test.py
+            --executable $<TARGET_FILE:powercommforwarder>
+            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+    set_tests_properties(powercommforwarder_management_api_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_point_import_api_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/point_import_api_test.py
+            --executable $<TARGET_FILE:powercommforwarder>
+            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+    set_tests_properties(powercommforwarder_point_import_api_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_forward_policy_api_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/forward_policy_api_test.py
+            --executable $<TARGET_FILE:powercommforwarder>)
+    set_tests_properties(powercommforwarder_forward_policy_api_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_storage_api_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/storage_api_test.py
+            --executable $<TARGET_FILE:powercommforwarder>
+            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+    set_tests_properties(powercommforwarder_storage_api_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_forward_queue_maintenance_api_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/forward_queue_maintenance_api_test.py
+            --executable $<TARGET_FILE:powercommforwarder>
+            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+    set_tests_properties(powercommforwarder_forward_queue_maintenance_api_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_iec61850_api_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/iec61850_api_test.py
+            --executable $<TARGET_FILE:powercommforwarder>
+            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+    set_tests_properties(powercommforwarder_iec61850_api_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_config_authority_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/config_authority_test.py
+            --executable $<TARGET_FILE:powercommforwarder>)
+    set_tests_properties(powercommforwarder_config_authority_tests PROPERTIES TIMEOUT 120)
+    add_test(NAME powercommforwarder_packaging_tests
+        COMMAND ${Python3_EXECUTABLE} -m unittest discover
+            -s ${PROJECT_SOURCE_DIR}/packaging/forward/tests -v)
+    set_tests_properties(powercommforwarder_packaging_tests PROPERTIES TIMEOUT 60)
+endif()
+
+add_executable(powercommforwarder_iec104_acceptance iec104_acceptance.cpp)
+set_target_properties(powercommforwarder_iec104_acceptance PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_iec104_acceptance PRIVATE powercommforwarder_core Qt6::Test)
+target_compile_definitions(powercommforwarder_iec104_acceptance PRIVATE
+    FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
+    FORWARDER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web/forward/dist/client")
+add_dependencies(powercommforwarder_iec104_acceptance powercommforwarder)
+add_test(NAME powercommforwarder_iec104_acceptance COMMAND powercommforwarder_iec104_acceptance)
+set_tests_properties(powercommforwarder_iec104_acceptance PROPERTIES TIMEOUT 180)
+
+add_executable(powercommforwarder_iec61850resources_tests iec61850resources_tests.cpp)
+set_target_properties(powercommforwarder_iec61850resources_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_iec61850resources_tests PRIVATE powercommforwarder_configuration Qt6::Test)
+target_compile_definitions(powercommforwarder_iec61850resources_tests PRIVATE
+    FORWARDER_IEC61850_SCD="${CMAKE_CURRENT_SOURCE_DIR}/data/iec61850_minimal.scd")
+add_test(NAME powercommforwarder_iec61850resources_tests COMMAND powercommforwarder_iec61850resources_tests)
+set_tests_properties(powercommforwarder_iec61850resources_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_iec61850_fixture iec61850_fixture.cpp)
+target_link_libraries(powercommforwarder_iec61850_fixture PRIVATE powercommforwarder_core)
+target_compile_definitions(powercommforwarder_iec61850_fixture PRIVATE
+    FORWARDER_IEC61850_SCD="${CMAKE_CURRENT_SOURCE_DIR}/data/iec61850_minimal.scd")
+
+add_executable(powercommforwarder_iec61850_soe_tests iec61850_soe_tests.cpp)
+set_target_properties(powercommforwarder_iec61850_soe_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_iec61850_soe_tests PRIVATE powercommforwarder_scada Qt6::Test)
+target_compile_definitions(powercommforwarder_iec61850_soe_tests PRIVATE
+    FORWARDER_IEC61850_SCD="${CMAKE_CURRENT_SOURCE_DIR}/data/iec61850_minimal.scd")
+add_test(NAME powercommforwarder_iec61850_soe_tests COMMAND powercommforwarder_iec61850_soe_tests)
+set_tests_properties(powercommforwarder_iec61850_soe_tests PROPERTIES TIMEOUT 60)
+
+add_executable(powercommforwarder_scada_managed_iec61850_tests scada_managed_iec61850_tests.cpp)
+set_target_properties(powercommforwarder_scada_managed_iec61850_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_scada_managed_iec61850_tests PRIVATE powercommforwarder_scada Qt6::Test)
+add_test(NAME powercommforwarder_scada_managed_iec61850_tests COMMAND powercommforwarder_scada_managed_iec61850_tests)
+set_tests_properties(powercommforwarder_scada_managed_iec61850_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_iec61850_acceptance iec61850_acceptance.cpp)
+set_target_properties(powercommforwarder_iec61850_acceptance PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_iec61850_acceptance PRIVATE powercommforwarder_core Qt6::Test)
+target_compile_definitions(powercommforwarder_iec61850_acceptance PRIVATE
+    FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
+    FORWARDER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web/forward/dist/client"
+    FORWARDER_IEC61850_SCD="${CMAKE_CURRENT_SOURCE_DIR}/data/iec61850_minimal.scd")
+add_dependencies(powercommforwarder_iec61850_acceptance powercommforwarder)
+add_test(NAME powercommforwarder_iec61850_acceptance COMMAND powercommforwarder_iec61850_acceptance)
+set_tests_properties(powercommforwarder_iec61850_acceptance PROPERTIES TIMEOUT 180)
+
+# Test-only actual IEC104 source and saved-model generator for systemd managed-mode acceptance.
+add_executable(powercommforwarder_managed_systemd_fixture managed_systemd_fixture.cpp)
+target_link_libraries(powercommforwarder_managed_systemd_fixture PRIVATE powercommforwarder_core)
+
+add_executable(powercommforwarder_configuration_repository_tests local_configuration_repository_tests.cpp)
+set_target_properties(powercommforwarder_configuration_repository_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_configuration_repository_tests PRIVATE
+    powercommforwarder_configuration_repository Qt6::Test Qt6::Sql)
+add_test(NAME powercommforwarder_configuration_repository_tests COMMAND powercommforwarder_configuration_repository_tests)
+set_tests_properties(powercommforwarder_configuration_repository_tests PROPERTIES TIMEOUT 30)
+
+add_test(NAME powercommforwarder_web_management_tests
+    COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web/forward" run test:management)
+add_test(NAME powercommforwarder_web_sites_tests
+    COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web/forward" run test:sites)
+set_tests_properties(powercommforwarder_web_management_tests powercommforwarder_web_sites_tests PROPERTIES TIMEOUT 60)

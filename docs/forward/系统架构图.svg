@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1100" viewBox="0 0 1600 1100" role="img" aria-labelledby="title description">
+  <title id="title">PowerCommForwarder 与 PowerCommManager Web 系统架构图</title>
+  <desc id="description">浏览器管理端通过同源 REST 和 WebSocket 管理 Linux Forwarder 服务。数据从采集适配器进入统一数据层，再经转发适配器发送到目标系统。PowerCommCore 作为独立协议能力依赖，不拥有产品配置和运行状态。</desc>
+  <defs>
+    <linearGradient id="pageBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fbff"/><stop offset="1" stop-color="#edf6ff"/></linearGradient>
+    <linearGradient id="serviceBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbfdff"/><stop offset="1" stop-color="#eef7ff"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#163b66" flood-opacity="0.10"/></filter>
+    <marker id="arrowNavy" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#173b66"/></marker>
+    <marker id="arrowBlue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1677d2"/></marker>
+    <marker id="arrowPurple" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7554c9"/></marker>
+    <style>
+      text{font-family:"Microsoft YaHei","Noto Sans SC",Arial,sans-serif;fill:#163657}.title{font-size:34px;font-weight:700;letter-spacing:1px}.subtitle{font-size:17px;fill:#58718d}.service-title{font-size:22px;font-weight:700;fill:#0d3764}.section-label{font-size:15px;font-weight:700;letter-spacing:1px;fill:#55708d}.node-title{font-size:18px;font-weight:700}.node-copy{font-size:14px;fill:#58718d}.small{font-size:12px;fill:#607892}.chip-title{font-size:13px;font-weight:700}.chip-copy{font-size:11px;fill:#607892}.outer-title{font-size:17px;font-weight:700}.outer-copy{font-size:13px;fill:#607892}.legend{font-size:13px;fill:#496581}.center{text-anchor:middle}
+    </style>
+  </defs>
+
+  <rect width="1600" height="1100" fill="url(#pageBg)"/>
+  <circle cx="130" cy="92" r="72" fill="#2a8ee8" opacity="0.05"/><circle cx="1480" cy="120" r="105" fill="#2a8ee8" opacity="0.04"/>
+  <text x="800" y="54" class="title center">PowerCommForwarder / PowerCommManager Web 系统架构</text>
+  <text x="800" y="84" class="subtitle center">两个逻辑产品 · 一个 Linux 常驻服务 · 管理面与数据面隔离</text>
+
+  <!-- Browser product -->
+  <g filter="url(#shadow)"><rect x="390" y="112" width="820" height="118" rx="18" fill="#fff" stroke="#71a9df" stroke-width="1.5"/></g>
+  <rect x="414" y="136" width="58" height="58" rx="14" fill="#e8f4ff"/>
+  <rect x="426" y="147" width="34" height="24" rx="3" fill="none" stroke="#1677d2" stroke-width="3"/><path d="M434 179H452M443 171V179" stroke="#1677d2" stroke-width="3" stroke-linecap="round"/>
+  <text x="496" y="155" class="node-title">PowerCommManager Web</text>
+  <text x="496" y="181" class="node-copy">React / Vite · 配置、状态、点表、日志与诊断</text>
+  <text x="496" y="205" class="small">页面运行在浏览器中；关闭、刷新或断网不影响后台采集与转发</text>
+  <rect x="900" y="137" width="280" height="67" rx="12" fill="#f0f7ff" stroke="#bdd8f2"/>
+  <text x="1040" y="160" class="chip-title center">同源管理通道</text>
+  <text x="1040" y="181" class="chip-copy center">/ 静态资源　/api/v1 REST</text><text x="1040" y="197" class="chip-copy center">/api/v1/events WebSocket</text>
+  <path d="M800 230V273" stroke="#173b66" stroke-width="2.5" marker-end="url(#arrowNavy)"/>
+  <rect x="680" y="240" width="240" height="25" rx="12" fill="#e6eef7"/><text x="800" y="257" class="small center">HTTP / HTTPS（生产默认同源）</text>
+
+  <!-- Forwarder service -->
+  <g filter="url(#shadow)"><rect x="185" y="282" width="1230" height="700" rx="24" fill="url(#serviceBg)" stroke="#3f8fd8" stroke-width="2"/></g>
+  <rect x="185" y="282" width="1230" height="54" rx="24" fill="#dceeff"/><path d="M185 314Q185 336 209 336H1391Q1415 336 1415 314" fill="#dceeff"/>
+  <text x="220" y="317" class="service-title">PowerCommForwarder</text><text x="1380" y="316" class="node-copy" text-anchor="end">C++17 · Qt Core/Network · Linux/systemd · 唯一运行状态权威</text>
+
+  <!-- Management plane -->
+  <text x="230" y="366" class="section-label">管理控制面</text>
+  <rect x="230" y="382" width="1140" height="92" rx="14" fill="#eef6ff" stroke="#86b8e7" stroke-width="1.5"/>
+  <rect x="252" y="399" width="252" height="58" rx="10" fill="#fff" stroke="#a7caeb"/>
+  <text x="378" y="423" class="node-title center">HTTP 边界</text><text x="378" y="445" class="small center">Static Web · API · 鉴权 · 限流 · 输入校验</text>
+  <path d="M504 428H548" stroke="#173b66" stroke-width="2" marker-end="url(#arrowNavy)"/>
+  <rect x="556" y="399" width="334" height="58" rx="10" fill="#fff" stroke="#a7caeb"/>
+  <text x="723" y="423" class="node-title center">Application Service</text><text x="723" y="445" class="small center">配置应用 · 导入任务 · 通道启停 · 查询与诊断</text>
+  <path d="M890 428H934" stroke="#7554c9" stroke-width="2" marker-end="url(#arrowPurple)"/>
+  <rect x="942" y="399" width="406" height="58" rx="10" fill="#f8f4ff" stroke="#bca9ea"/>
+  <text x="1145" y="421" class="chip-title center">配置生命周期</text><text x="1145" y="445" class="small center">草稿 → 校验通过 → 已应用 → 当前运行　｜　失败保留旧版本 · 支持回滚</text>
+  <path d="M723 457V568" stroke="#7554c9" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrowPurple)"/>
+  <rect x="635" y="486" width="176" height="24" rx="12" fill="#f1ebff"/><text x="723" y="502" class="small center">应用 / 启停 / 查询</text>
+
+  <!-- Data plane -->
+  <text x="230" y="552" class="section-label">核心数据面</text><text x="1370" y="552" class="small" text-anchor="end">采集协议与转发协议解耦 · 一个采集通道可路由到多个转发通道</text>
+
+  <g filter="url(#shadow)"><rect x="18" y="594" width="146" height="172" rx="16" fill="#fff" stroke="#9eb6cd"/></g>
+  <circle cx="91" cy="628" r="22" fill="#eaf3fb"/><path d="M77 620H105V637H77ZM83 626H87M94 626H99M83 632H87M94 632H99" fill="none" stroke="#355d82" stroke-width="2" stroke-linecap="round"/>
+  <text x="91" y="670" class="outer-title center">数据来源</text><text x="91" y="697" class="outer-copy center">网关机</text><text x="91" y="717" class="outer-copy center">二次设备</text><text x="91" y="737" class="outer-copy center">串口设备</text>
+
+  <rect x="230" y="580" width="294" height="210" rx="16" fill="#eef7ff" stroke="#4b9ce3" stroke-width="1.5"/>
+  <text x="377" y="612" class="node-title center">采集适配层</text><text x="377" y="635" class="small center">通道配置、会话适配、解析结果映射</text>
+  <rect x="250" y="653" width="118" height="49" rx="9" fill="#fff" stroke="#8cbce8"/><text x="309" y="673" class="chip-title center">IEC104 Client</text><text x="309" y="691" class="chip-copy center">基础能力已有</text>
+  <rect x="386" y="653" width="118" height="49" rx="9" fill="#fff" stroke="#8cbce8"/><text x="445" y="673" class="chip-title center">IEC61850 Client</text><text x="445" y="691" class="chip-copy center">基础能力已有</text>
+  <rect x="250" y="716" width="118" height="49" rx="9" fill="#fff" stroke="#c0cfdd"/><text x="309" y="736" class="chip-title center">Modbus RTU</text><text x="309" y="754" class="chip-copy center">待产品化验收</text>
+  <rect x="386" y="716" width="118" height="49" rx="9" fill="#fff" stroke="#c0cfdd" stroke-dasharray="5 4"/><text x="445" y="736" class="chip-title center">其他协议</text><text x="445" y="754" class="chip-copy center">验收后开放</text>
+
+  <rect x="610" y="580" width="380" height="210" rx="16" fill="#effbf5" stroke="#4ab77a" stroke-width="1.5"/>
+  <text x="800" y="612" class="node-title center">统一数据层</text><text x="800" y="635" class="small center">与协议无关的产品数据语义</text>
+  <rect x="632" y="653" width="158" height="49" rx="9" fill="#fff" stroke="#9bd3b4"/><text x="711" y="673" class="chip-title center">统一点模型</text><text x="711" y="691" class="chip-copy center">PointId · 类型 · 品质 · 时标</text>
+  <rect x="808" y="653" width="158" height="49" rx="9" fill="#fff" stroke="#9bd3b4"/><text x="887" y="673" class="chip-title center">点表与映射</text><text x="887" y="691" class="chip-copy center">源地址 → PointId → 目标地址</text>
+  <rect x="632" y="716" width="158" height="49" rx="9" fill="#fff" stroke="#9bd3b4"/><text x="711" y="736" class="chip-title center">实时状态</text><text x="711" y="754" class="chip-copy center">当前值缓存 · SOE · 序号</text>
+  <rect x="808" y="716" width="158" height="49" rx="9" fill="#fff" stroke="#9bd3b4"/><text x="887" y="736" class="chip-title center">路由与发送策略</text><text x="887" y="754" class="chip-copy center">过滤 · 映射组 · 一对多分发</text>
+
+  <rect x="1076" y="580" width="294" height="210" rx="16" fill="#fff7ed" stroke="#e9953f" stroke-width="1.5"/>
+  <text x="1223" y="612" class="node-title center">转发适配层</text><text x="1223" y="635" class="small center">目标映射、队列策略、发送结果反馈</text>
+  <rect x="1096" y="653" width="118" height="49" rx="9" fill="#fff" stroke="#efb16f"/><text x="1155" y="673" class="chip-title center">IEC104 Server</text><text x="1155" y="691" class="chip-copy center">基础能力已有</text>
+  <rect x="1232" y="653" width="118" height="49" rx="9" fill="#fff" stroke="#efb16f"/><text x="1291" y="673" class="chip-title center">IEC61850 Server</text><text x="1291" y="691" class="chip-copy center">基础能力已有</text>
+  <rect x="1096" y="716" width="118" height="49" rx="9" fill="#fff" stroke="#d8c2a9"/><text x="1155" y="736" class="chip-title center">UDP</text><text x="1155" y="754" class="chip-copy center">Schema 待冻结</text>
+  <rect x="1232" y="716" width="118" height="49" rx="9" fill="#fff" stroke="#d8c2a9" stroke-dasharray="5 4"/><text x="1291" y="736" class="chip-title center">MQTT / 其他</text><text x="1291" y="754" class="chip-copy center">后续里程碑</text>
+
+  <g filter="url(#shadow)"><rect x="1436" y="594" width="146" height="172" rx="16" fill="#fff" stroke="#9eb6cd"/></g>
+  <circle cx="1509" cy="628" r="22" fill="#eaf3fb"/><path d="M1495 618H1523V636H1495ZM1501 642H1517M1509 636V642" fill="none" stroke="#355d82" stroke-width="2" stroke-linecap="round"/>
+  <text x="1509" y="670" class="outer-title center">数据接收方</text><text x="1509" y="697" class="outer-copy center">巡视系统</text><text x="1509" y="717" class="outer-copy center">SCADA</text><text x="1509" y="737" class="outer-copy center">数据平台</text>
+
+  <path d="M164 685H222" stroke="#1677d2" stroke-width="3" marker-end="url(#arrowBlue)"/><path d="M524 685H602" stroke="#1677d2" stroke-width="3" marker-end="url(#arrowBlue)"/><path d="M990 685H1068" stroke="#1677d2" stroke-width="3" marker-end="url(#arrowBlue)"/><path d="M1370 685H1428" stroke="#1677d2" stroke-width="3" marker-end="url(#arrowBlue)"/>
+
+  <!-- Runtime, infrastructure, dependency -->
+  <rect x="230" y="836" width="470" height="110" rx="15" fill="#f6f2ff" stroke="#9b81dc" stroke-width="1.5"/>
+  <text x="465" y="866" class="node-title center">Runtime / 运行编排</text><text x="465" y="894" class="node-copy center">有界队列 · 调度 · 自动重连 · 通道隔离 · Watchdog · 优雅停止</text><text x="465" y="919" class="small center">运行命令与配置修改分别处理、分别审计</text>
+  <rect x="730" y="836" width="290" height="110" rx="15" fill="#f5f8fb" stroke="#92aac0" stroke-width="1.5"/>
+  <text x="875" y="866" class="node-title center">基础设施</text><text x="875" y="894" class="node-copy center">SQLite · 配置版本 · 日志轮转</text><text x="875" y="919" class="small center">审计 · 备份迁移 · 静态资源</text>
+  <rect x="1050" y="836" width="290" height="110" rx="15" fill="#eef6ff" stroke="#5599d6" stroke-width="1.5" stroke-dasharray="8 5"/>
+  <text x="1195" y="866" class="node-title center">PowerCommCore</text><text x="1195" y="894" class="node-copy center">协议编解码 · 会话状态机 · 通用解析</text><text x="1195" y="919" class="small center">仅通过安装后的公共 C++ API 依赖</text>
+
+  <path d="M465 836V811H800V790" fill="none" stroke="#7554c9" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrowPurple)"/><text x="610" y="824" class="small center">调度 / 队列 / 健康 / 隔离</text>
+  <path d="M875 836V811H800V790" fill="none" stroke="#68819a" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrowNavy)"/><path d="M875 836V812H1030V494H1145V474" fill="none" stroke="#68819a" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrowNavy)"/>
+  <path d="M1195 836V814H377V790" fill="none" stroke="#1677d2" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#arrowBlue)"/><path d="M1195 836V814H1223V790" fill="none" stroke="#1677d2" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#arrowBlue)"/>
+  <rect x="1063" y="798" width="264" height="24" rx="12" fill="#e4f1fd"/><text x="1195" y="814" class="small center">公共协议能力（不拥有产品状态）</text>
+
+  <!-- Legend -->
+  <line x1="230" y1="1030" x2="280" y2="1030" stroke="#1677d2" stroke-width="3" marker-end="url(#arrowBlue)"/><text x="295" y="1035" class="legend">主数据流</text>
+  <line x1="410" y1="1030" x2="460" y2="1030" stroke="#7554c9" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrowPurple)"/><text x="475" y="1035" class="legend">控制、观测或依赖关系</text>
+  <rect x="705" y="1017" width="18" height="18" rx="4" fill="#fff" stroke="#899caf" stroke-dasharray="4 3"/><text x="734" y="1033" class="legend">规划/依赖边界</text>
+  <text x="1370" y="1035" class="legend" text-anchor="end">协议进入能力矩阵并完成集成验收后，才在 Web 中开放配置</text>
+  <text x="800" y="1074" class="small center">生产部署：目标设备仅运行 powercomm-forwarderd；Web 构建产物由该服务同源提供，无需 Node.js 或 Nginx</text>
+</svg>

@@ -1,0 +1,53 @@
+[Unit]
+Description=PowerCommForwarder management and forwarding service
+Conflicts=powercomm-forwarder-managed.service
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=30
+WatchdogSignal=SIGABRT
+User=powercomm
+Group=powercomm
+Environment=POWERCOMM_MANAGEMENT_ADDRESS=127.0.0.1
+Environment=POWERCOMM_MANAGEMENT_PORT=8080
+Environment=POWERCOMM_READY_URL=http://127.0.0.1:8080/api/v1/health/ready
+EnvironmentFile=-/etc/powercomm/forwarder.env
+WorkingDirectory=/var/lib/powercomm
+StateDirectory=powercomm
+StateDirectoryMode=0700
+RuntimeDirectory=powercomm
+RuntimeDirectoryMode=0700
+ExecStart=/opt/powercomm/current/bin/powercomm-launch --management-address ${POWERCOMM_MANAGEMENT_ADDRESS} --management-port ${POWERCOMM_MANAGEMENT_PORT} --data-dir /var/lib/powercomm --web-root /opt/powercomm/current/web --management-token-file /var/lib/powercomm/management.token
+ExecStartPost=/opt/powercomm/current/bin/powercomm-launch --runtime-probe --ready-url ${POWERCOMM_READY_URL}
+KillSignal=SIGTERM
+TimeoutStartSec=25
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=65536
+TasksMax=256
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

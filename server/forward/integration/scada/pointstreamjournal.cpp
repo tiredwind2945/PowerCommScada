@@ -1,0 +1,251 @@
+#include "pointstreamjournal.h"
+
+#include "pointobservationprojector.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+namespace PowerCommForwarder::Scada {
+namespace {
+
+bool fail(QString *error, const QString &reason)
+{
+    if (error) *error = reason;
+    return false;
+}
+
+bool validId(const QString &id)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    return pattern.match(id).hasMatch();
+}
+
+} // namespace
+
+PointStreamJournal::PointStreamJournal(int pendingCapacity)
+    : m_pendingCapacity(std::clamp(pendingCapacity, 1, MaximumPendingUpdates))
+{
+}
+
+bool PointStreamJournal::begin(
+    PointSnapshotIdentity identity,
+    QHash<QString, PowerComm::App::PointBinding> bindings,
+    quint64 lastStoreSequence, QString *error)
+{
+    using namespace PowerComm::App;
+    if (identity.streamId == m_lastStreamId
+        || !validId(identity.projectId) || !validId(identity.nodeId)
+        || !validId(identity.instanceId) || !validId(identity.configRevision)
+        || !validId(identity.streamId) || !validId(identity.snapshotId)
+        || bindings.size() > PointSnapshotEncoder::MaximumPoints
+        || lastStoreSequence == std::numeric_limits<quint64>::max())
+        return fail(error, QStringLiteral("STREAM_CONTEXT_INVALID"));
+    QSet<QString> bindingIds;
+    for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) {
+        const PointBinding &binding = it.value();
+        if (it.key() != binding.pointId.value
+            || !validId(it.key()) || !validId(binding.id.value)
+            || !validId(binding.channelId.value)
+            || !binding.enabled || binding.mode != BindingMode::DataInput
+            || (!std::holds_alternative<Iec104Address>(binding.address)
+                && (!std::holds_alternative<Iec61850Address>(binding.address)
+                    || std::get<Iec61850Address>(binding.address).access
+                        != Iec61850Access::Observe))
+            || bindingIds.contains(binding.id.value))
+            return fail(error, QStringLiteral("STREAM_BINDINGS_INVALID"));
+        bindingIds.insert(binding.id.value);
+    }
+    m_identity = std::move(identity);
+    m_lastStreamId = m_identity.streamId;
+    m_bindings = std::move(bindings);
+    m_latest.clear();
+    m_generations.clear();
+    m_pending.clear();
+    m_nextStoreSequence = lastStoreSequence + 1;
+    m_nextStreamSequence = 1;
+    m_previewCount = 0;
+    m_state = State::Collecting;
+    if (error) error->clear();
+    return true;
+}
+
+bool PointStreamJournal::resync(const QString &reason, QString *error)
+{
+    m_state = State::ResyncRequired;
+    m_pending.clear();
+    m_previewCount = 0;
+    return fail(error, reason);
+}
+
+bool PointStreamJournal::seed(
+    const QHash<QString, PowerComm::App::PointStoreEvent> &latest,
+    QString *error)
+{
+    if (m_state != State::Collecting || !m_latest.isEmpty()
+        || latest.size() > m_bindings.size())
+        return fail(error, QStringLiteral("STREAM_SEED_INVALID"));
+    QHash<QString, PowerComm::App::PointStoreEvent> accepted;
+    QHash<QString, quint64> generations;
+    for (auto it = latest.cbegin(); it != latest.cend(); ++it) {
+        const auto binding = m_bindings.constFind(it.key());
+        if (binding == m_bindings.cend()
+            || it.value().current.pointId.value != it.key()
+            || !it.value().sequence
+            || it.value().sequence >= m_nextStoreSequence)
+            return fail(error, QStringLiteral("STREAM_SEED_INVALID"));
+        QJsonObject update;
+        QString projectionError;
+        if (!PointObservationProjector::projectUpdate(
+                it.value(), *binding, 1, &update, &projectionError))
+            return fail(error, projectionError);
+        const auto generation = generations.constFind(binding->id.value);
+        if (generation != generations.cend()
+            && *generation != it.value().propagation.originGeneration)
+            return fail(error, QStringLiteral("SNAPSHOT_SOURCE_GENERATION_MISMATCH"));
+        generations.insert(binding->id.value,
+                           it.value().propagation.originGeneration);
+        accepted.insert(it.key(), it.value());
+    }
+    m_latest = std::move(accepted);
+    m_generations = std::move(generations);
+    if (error) error->clear();
+    return true;
+}
+
+bool PointStreamJournal::observe(const PowerComm::App::PointStoreEvent &event,
+                                 QString *error)
+{
+    if (m_state != State::Collecting && m_state != State::SnapshotReady)
+        return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
+    if (event.sequence != m_nextStoreSequence)
+        return resync(QStringLiteral("STORE_SEQUENCE_GAP"), error);
+    if (m_nextStoreSequence == std::numeric_limits<quint64>::max())
+        return resync(QStringLiteral("STORE_SEQUENCE_EXHAUSTED"), error);
+    ++m_nextStoreSequence;
+
+    const QString pointId = event.current.pointId.value;
+    const auto binding = m_bindings.constFind(pointId);
+    if (binding == m_bindings.cend()) {
+        if (error) error->clear();
+        return true;
+    }
+    const auto currentGeneration = m_generations.constFind(binding->id.value);
+    if (currentGeneration != m_generations.cend()
+        && event.propagation.originGeneration < *currentGeneration)
+        return resync(QStringLiteral("SOURCE_GENERATION_REGRESSION"), error);
+    if (m_state == State::SnapshotReady
+        && (m_pending.size() >= m_pendingCapacity
+            || m_nextStreamSequence == std::numeric_limits<quint64>::max()))
+        return resync(QStringLiteral("STREAM_QUEUE_OVERFLOW"), error);
+
+    QJsonObject update;
+    QString projectionError;
+    if (!PointObservationProjector::projectUpdate(
+            event, *binding, m_nextStreamSequence, &update, &projectionError))
+        return resync(projectionError, error);
+    m_generations.insert(binding->id.value,
+                         event.propagation.originGeneration);
+    m_latest.insert(pointId, event);
+    if (m_state == State::SnapshotReady) {
+        m_pending.enqueue(std::move(update));
+        ++m_nextStreamSequence;
+    }
+    if (error) error->clear();
+    return true;
+}
+
+bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
+                                        EncodedPointSnapshot *snapshot,
+                                        QString *error)
+{
+    if (m_state != State::Collecting || !snapshot)
+        return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
+    if (m_latest.size() != m_bindings.size())
+        return fail(error, QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE"));
+    QVector<PowerComm::App::PointStoreEvent> observations;
+    observations.reserve(m_latest.size());
+    for (auto it = m_latest.cbegin(); it != m_latest.cend(); ++it)
+        observations.push_back(it.value());
+    if (!PointSnapshotEncoder::encode(m_identity, m_bindings, observations,
+                                      m_nextStreamSequence, maxBatchBytes,
+                                      snapshot, error))
+        return false;
+    m_state = State::SnapshotReady;
+    if (error) error->clear();
+    return true;
+}
+
+QByteArray PointStreamJournal::encodePrefix(int count) const
+{
+    QJsonArray updates;
+    for (int i = 0; i < count; ++i) updates.append(m_pending.at(i));
+    const QJsonObject batch{
+        {QStringLiteral("protocolVersion"), QStringLiteral("1")},
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("messageType"), QStringLiteral("PointUpdateBatch")},
+        {QStringLiteral("projectId"), m_identity.projectId},
+        {QStringLiteral("nodeId"), m_identity.nodeId},
+        {QStringLiteral("instanceId"), m_identity.instanceId},
+        {QStringLiteral("configRevision"), m_identity.configRevision},
+        {QStringLiteral("streamId"), m_identity.streamId},
+        {QStringLiteral("updates"), updates}};
+    return QJsonDocument(batch).toJson(QJsonDocument::Compact);
+}
+
+bool PointStreamJournal::previewBatch(int maxBatchBytes, QByteArray *payload,
+                                      QString *error)
+{
+    if (m_state != State::SnapshotReady || !payload)
+        return fail(error, QStringLiteral("STREAM_SNAPSHOT_REQUIRED"));
+    m_previewCount = 0;
+    if (m_pending.isEmpty())
+        return fail(error, QStringLiteral("NO_PENDING_UPDATES"));
+    if (maxBatchBytes <= 0
+        || maxBatchBytes > PointSnapshotEncoder::MaximumMessageBytes)
+        return fail(error, QStringLiteral("BATCH_LIMIT_INVALID"));
+    const int maximum = std::min(int(m_pending.size()), MaximumBatchUpdates);
+    QByteArray candidate = encodePrefix(maximum);
+    int selected = maximum;
+    if (candidate.size() > maxBatchBytes) {
+        int lower = 1;
+        int upper = maximum - 1;
+        selected = 0;
+        while (lower <= upper) {
+            const int middle = lower + (upper - lower) / 2;
+            QByteArray trial = encodePrefix(middle);
+            if (trial.size() <= maxBatchBytes) {
+                selected = middle;
+                candidate = std::move(trial);
+                lower = middle + 1;
+            } else {
+                upper = middle - 1;
+            }
+        }
+    }
+    if (!selected)
+        return resync(QStringLiteral("POINT_UPDATE_TOO_LARGE"), error);
+    m_previewCount = selected;
+    *payload = std::move(candidate);
+    if (error) error->clear();
+    return true;
+}
+
+bool PointStreamJournal::confirmBatch(QString *error)
+{
+    if (m_state != State::SnapshotReady || m_previewCount <= 0
+        || m_previewCount > m_pending.size())
+        return fail(error, QStringLiteral("NO_PREVIEWED_BATCH"));
+    for (int i = 0; i < m_previewCount; ++i) m_pending.dequeue();
+    m_previewCount = 0;
+    if (error) error->clear();
+    return true;
+}
+
+} // namespace PowerCommForwarder::Scada

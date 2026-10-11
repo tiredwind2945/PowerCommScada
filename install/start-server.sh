@@ -35,6 +35,7 @@ server_bin="${POWERCOMMSCADA_SERVER_BIN:-}"
 if [[ -z "$server_bin" ]]; then
     for candidate in \
         "$install_dir/powercommscada-server" \
+        "$repo_dir/.build/linux-scada/server/app/powercommscada-server" \
         "$repo_dir/.build/linux-framework-validation/server/app/powercommscada-server" \
         "$repo_dir/.build/linux-local/server/app/powercommscada-server" \
         "$repo_dir/.build/linux-qt6/server/app/powercommscada-server"; do

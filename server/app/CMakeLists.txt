@@ -88,6 +88,12 @@ target_link_libraries(powercommscada_app
 
 add_executable(powercommscada-server src/main.cpp)
 target_link_libraries(powercommscada-server PRIVATE powercommscada_app)
+include(GNUInstallDirs)
+install(TARGETS powercommscada-server
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Scada)
+install(FILES "${PROJECT_SOURCE_DIR}/config/server.example.json"
+    "${PROJECT_SOURCE_DIR}/config/server.identity.example.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/config" COMPONENT Scada)
 
 target_compile_definitions(powercommscada-server PRIVATE
     POWERCOMMSCADA_VERSION="${PROJECT_VERSION}"

@@ -1,12 +1,12 @@
 # PowerCommSCADA 需求设计 · 完整合订版
 
-**版本：v1.1｜状态：需求修订基线，接口待分阶段冻结｜日期：2026-09-20**
+**版本：v1.1｜状态：需求修订基线，接口待分阶段冻结｜原基线日期：2026-09-20｜单仓修订：2026-10-11**
 
-沿用原文件名以保持已有链接有效，文件名中的 v1.0 不再表示内容版本。v1.1 修正外部能力假设，明确导入与激活、补发告警、系统主体控制、实施门槛及验收；不表示新增功能已经实现。当前架构图见 [架构视图](architecture/架构视图.md)，实施证据与前置门槛见 [实施评审与计划](architecture/实施评审与计划.md)。
+沿用原文件名以保持已有链接有效，文件名中的 v1.0 不再表示内容版本。v1.1 修正外部能力假设，明确导入与激活、补发告警、系统主体控制、实施门槛及验收；不表示新增功能已经实现。2026-10-11 按用户要求将 Forward 单源迁入本仓，按产品组合裁剪，旧 Forward 仓库不再维护，运行时仍为独立服务；见 [ADR-0003](architecture/ADR-0003-单仓模块化与Forward迁移.md)。当前架构图见 [架构视图](architecture/架构视图.md)，实施证据与前置门槛见 [实施评审与计划](architecture/实施评审与计划.md)。
 
 > 目标：复用 PowerCommFramework 的协议与运行编排库，补齐独立 Forward 服务，形成一套 C++ / Qt6 后台、统一 Web 入口的 SCADA。辅控与集控使用同一套功能和数据模型，按容量改变部署；独立转发复用同一通信后台及管理能力，而不是复制三套系统。
 >
-> 本文规定目标行为，不表示相关功能已实现、数据库已适配或百万点性能已经验证。外部仓库已做静态审计，尚未完成真实构建与最小连通验证。除 contracts 中明确登记的已冻结接口外，接口名、目录名和状态机仍需形成版本化契约并验证。
+> 本文规定目标行为，不表示相关功能已实现、数据库已适配或百万点性能已经验证。初版的外部能力表保留静态审计语境，后续真实构建、协议与数据库联调以对应实施记录的明确范围为准；Forward 原实现与验收资料见 [专项文档](forward/README.md)，迁移本身不构成新的环境验收。除 contracts 中明确登记的已冻结接口外，接口名、目录名和状态机仍需形成版本化契约并验证。
 
 <a id="main-design"></a>
 
@@ -37,24 +37,25 @@
 | BASE-06 | 统一持久化接口，目标支持 MySQL、人大金仓 KingbaseES、达梦 DM；各产品版本、兼容模式与驱动必须实测。 |
 | BASE-07 | 工程数据可完整导入、导出，覆盖通道、点表、用户、权限、画面、资源、规则等全部工程组成部分。另提供包含历史等全部持久化运行数据的完整备份。 |
 | BASE-08 | 规模覆盖几百点辅控到百万级集控；大规模能力按目标负载和故障恢复指标验收，不仅按点数声明。 |
+| BASE-09 | Forward 与 SCADA 产品代码统一在本仓维护，旧 Forward 仓库不再维护；产品构建只保留转发版与完整 SCADA 两种，完整构建的 Forward/Scada 安装组件可分机部署，Framework 仍为外部版本化依赖。 |
 
 本文“系统页面”统一称为**工作区**：运行监控、工程配置、调试维护。它们不是三个独立产品，不拥有三套用户数据库，不是按辅控/集控再分登录入口。
 
 ### 1.2 名称与已有能力
 
-文中 `PowerCore` 指同级 `PowerCommFramework/core` 协议库；该聚合仓库还包含 `app` 运行编排库和 `foundation` 基础库。`PowerForward` 是通信前置产品职责，现有产品仓库为 `powercommforwarder`；名称不代表服务能力已交付，不要求为命名重写代码。
+文中 `PowerCore` 指外部 `PowerCommFramework/core` 协议库；该聚合仓库还包含 `app` 运行编排库和 `foundation` 基础库。`PowerForward` 是通信前置产品职责，其已有产品实现从 `powercommforwarder` 单源迁至本仓 `server/forward`，旧仓不再维护；名称不代表所有服务能力已交付，不要求为命名重写代码。
 
 | 对象 | 可作为本次设计输入的能力 | 不能默认已经具备的能力 |
 |---|---|---|
 | PowerCommFramework/core | 静态审计发现 IEC104、IEC61850、Modbus 等协议与解析能力；以实际公共门面为准。 | 协议角色、控制模型、格式、线程与容量需逐项验证；不默认支持 IEC101 或完整 Modbus RTU 串口接入。 |
 | PowerCommFramework/app | 静态审计发现 ProjectRuntime、ChannelManager、MappingEngine、PointRuntimeStore 等可链接编排能力。 | 不是独立服务；不默认具备北向 API、配置持久化/热加载、纳管、持久事件缓冲或本项目点值线格式。 |
 | PowerCommFramework/foundation | 已有日志等基础能力，按实际模块复用。 | 不默认具备数据库、任务池、事件总线或完整升级器。 |
-| powercommforwarder | 服务入口骨架与 Web 演示原型，可作为独立 Forward 产品的建设位置。 | 采集/转发服务、管理 API、纳管、持久缓冲、控制幂等均不能视为已交付。 |
+| 本仓 server/forward | 原 Forward 采集/映射/转发、本地管理、SQLite 队列、显式配置归属及纳管实现迁入，范围与原证据见 docs/forward。 | 迁移不表示本轮生产/现场验收完成；完整多节点、控制、目标设备容量和长稳仍按专项证据判定。 |
 | 旧项目规则 | 已有 PointMatchGuide 规则体现协议门面、Store 分层、业务不依赖界面、数据库连接按线程管理。[C1](#ref-c1) | 该文件不是 PowerForward 源码说明；其 Qt5.15 / SQLite 配置不作为新系统技术限制。 |
 
 开工第一步完成“能力对照表”：已实现并验证、已有但待适配、缺失需新增、暂不支持。禁止将先前讨论中的建议类名当作现有 API。
 
-运行边界固定为 Forward 与 SCADA 两个独立进程，以满足 SCADA 停止后原始采集转发继续。优先在现有 `powercommforwarder` 仓库中链接版本化 `PowerCommFramework/app`，补服务生命周期、配置加载及北向契约；SCADA 仅经 `server/integration/` 接入。也可在 SCADA 仓库构建独立 Forward 目标，但不能因此把采集嵌入 SCADA 进程。仓库归属由实施 ADR 记录，两种位置都不得复制源码或重写已有编排层。
+运行边界固定为 Forward 与 SCADA 两个独立进程，以满足 SCADA 停止后原始采集转发继续。产品实现统一在本仓，Forward 链接版本化 `PowerCommFramework/app`，SCADA 仅经 `server/integration/forward` 接入；Forward 侧适配在 `server/forward/integration/scada`。禁止复制 Framework 源码后分叉或重写已有编排层，禁止把采集嵌入 SCADA 进程。原分仓方案由 ADR-0003 替代，历史 ADR 和记录保留原语境。
 
 ### 1.3 首版范围
 
@@ -79,6 +80,10 @@ REQ-PROD-02：启用功能与用户权限取交集。未安装的功能不显示
 REQ-PROD-03：“一个产品”不等于“一个进程”。安装包负责服务注册、依赖检查、启动次序和入口地址提示，现场人员不用手动拼接组件。
 
 REQ-PROD-04：独立转发不依赖 SCADA 告警、历史、组态引擎运行；被纳管后不能再出现第二套可独立改写正式通道配置的界面。
+
+REQ-PROD-05：本仓是 Forward 与 SCADA 的唯一源码维护位置。产品构建只保留 `POWERCOMM_PRODUCT_PROFILE=SCADA`（默认完整 SCADA，包含 Forward + SCADA Server 两进程）和 `FORWARD`（只转发）两种；每种组合须有明确依赖和构建/测试预设。完整构建通过 `Forward` / `Scada` 安装组件支持分机部署，不另设仅中心后端产品预设。未知 profile 拒绝配置；独立转发不配置、编译或链接 SCADA 身份、工程、告警、历史、画面等业务目标，不要求 SCADA 业务数据库，同时保留自身配置归属、管理鉴权、审计与有界持久队列。
+
+REQ-PROD-06：产品裁剪不改变唯一采集、配置权威、控制授权、点值/事件恢复和工程格式的语义。只转发部署使用本仓既有 Forward 管理端，完整 SCADA 的统一登录与三工作区继续由 SCADA 提供；共享组件从本仓版本化包复用。未来进一步裁剪服务内模块时，同步能力注册、API/工作区装配、权限与测试，不以隐藏菜单替代构建裁剪或授权。
 
 ## 3. 总体逻辑架构
 
@@ -126,7 +131,7 @@ PowerForward（一个或多个独立服务）
 
 建议 C++17 起步、CMake 构建；Qt6 使用 Core、Network、Sql、WebSockets 等必要模块。服务入口使用 `QCoreApplication`，不链接 Widgets、QML 或 Qt WebEngine 作为服务器运行的前提。
 
-Web 建议 TypeScript + Vue3 单前端仓库、同一应用外壳、按工作区拆路由和按需加载。具体图表、组态渲染和组件库需做性能、许可证、离线部署验证；这些是实现建议，不改变用户确定的 Web 技术形态。
+Web 实施路线按 ADR-0002/0003 统一为 React/Vite，长期采用 TypeScript；SCADA 当前原生 JS 外壳按切片渐进迁移。完整 SCADA 保持同一应用外壳、按工作区拆路由和按需加载；独立 Forward 管理端源码位于同仓 `web/forward`，共享输入与 UI 包位于 `web/shared`。具体图表、组态渲染和组件库需做性能、许可证、离线部署验证；这些实现选择不改变用户确定的 Web 技术形态。
 
 构建 Web 使用的工具链不等于现场需要 Node.js。发布包包含编译好的静态资源，不依赖外网 CDN、在线字体、云登录或在线构建服务。
 
@@ -584,7 +589,7 @@ REQ-DEP-05：操作系统/数据库/驱动/Qt/证书环境检查结果在调试�
 
 ## 18. 建议代码目录
 
-不要求现在迁移全部仓库。可保留 PowerCore、PowerForward 的仓库，PowerCommSCADA 内用适配器连接；共享管理与 Web 组件通过版本化库/包复用，禁止源码复制后分叉。
+Forward 产品源码单源迁入本仓，旧仓保留历史且不再维护。Framework 协议/编排/基础库仍为外部版本化依赖，不复制后分叉；SCADA 与 Forward 保留各自组合根和适配器。以下为单仓职责目录，现行构建组合见 ADR-0003。
 
 ```text
 PowerCommSCADA/
@@ -593,6 +598,12 @@ PowerCommSCADA/
 ├─ contracts/                   Web / Forward 契约、schema、错误码
 ├─ server/
 │  ├─ app/                      QCoreApplication、组合根、生命周期
+│  ├─ forward/                  独立 Forward 服务，不链接 SCADA 业务模块
+│  │  ├─ app/  api/             CLI/组合根；本地管理 HTTP/TLS/WebSocket
+│  │  ├─ application/           校验/应用/恢复、导入、指标和维护用例
+│  │  ├─ infrastructure/        配置归属、SQLite 队列与自身迁移
+│  │  ├─ runtime/               Framework/app 装配、恢复、Watchdog
+│  │  └─ integration/scada/     Forward 侧纳管契约与传输
 │  ├─ identity/                 认证、角色、数据范围、会话
 │  ├─ project/                  工程、版本、发布、包任务
 │  ├─ realtime/                 数据分区、状态、订阅
@@ -615,12 +626,18 @@ PowerCommSCADA/
 │  ├─ workspaces/ops/
 │  ├─ workspaces/engineering/
 │  ├─ workspaces/diagnostics/
+│  ├─ forward/                  独立转发 React/Vite 管理端
+│  ├─ shared/                   同仓版本化输入与 UI 组件
 │  └─ features/                 通道/点表/转发/图元等共享业务组件
-├─ tests/                       单元、契约、集成、E2E、故障、性能
+├─ tests/                       SCADA 单元、契约、集成、E2E、故障、性能
+│  └─ forward/                  Forward 专项测试
 └─ packaging/                   Windows/Linux 打包与部署检查
+   └─ forward/                  Forward 依赖锁、打包、安装升级与恢复
 ```
 
 生产模块中的 SqlAdapter、接口名字和目录均为建议，不是对现有仓库结构的宣称。
+
+Forward 本地管理契约位于 `contracts/forward/management/v1`，SCADA/Forward 内部契约位于 `contracts/forward/v1`；两者不能互相替代授权或混用确认语义。SCADA 业务持久化仍按 Repository/UnitOfWork 与三库规则实现；迁入 Forward 的专用 SQLite 配置/队列保留自身事务和迁移边界，不要求转换为 SCADA 三库实体。
 
 ## 19. 实施阶段与交付门槛
 
@@ -652,7 +669,7 @@ M1 不代表整个需求已经完成。三数据库是最终基线要求，不�
 
 | 门槛 | 需冻结/验证的内容 | 阻塞范围 |
 |---|---|---|
-| D1 复用与服务形态 | Framework 版本/public API/线程模型，Forward 仓库 ADR、独立进程、最小连通 | W3 服务化和纳管验收 |
+| D1 复用与服务形态 | Framework 版本/public API/线程模型，单仓模块/profile ADR、独立进程、最小连通；仓库归属已由 ADR-0003 决定 | W3 服务化和纳管验收；迁移本身不关闭未验收范围 |
 | D2 技术与许可 | Qt/编译器/OS/CPU、HTTP入口、构建profile、依赖许可 | 对应依赖锁定与生产发布；外部库必须实际构建 |
 | D3 数据契约 | 点值类型、时标/质量、序号代次、恢复边界、持久确认与缺口表示 | W3 数据接入实现 |
 | D4 持久化语义 | Repository/事务、三库类型差异、驱动探针与恢复语义 | 首个核心持久化模块实现；真实三库通过后才能声明适配 |
@@ -1614,9 +1631,9 @@ RTO/RPO 需要分别针对工程配置、历史、SOE、活动告警、控制记
 
 `AGENTS_精简AI规则版.md`：用户 Library 中的 PointMatchGuide 规则文档。参考其中“共享业务与基础设施”“ProjectData 与 Report”“Store 与数据库”“协议与通信”：协议/解析复用 PowerCommCore、业务不依赖 UI、SQL 通过 Store、连接按线程管理。该文档技术栈为 Qt5.15/C++17/SQLite，并非当前 PowerForward 源码或新 SCADA 的选型。
 
-BASE-01～08 记录已确认的产品约束：C++/Qt6 Server、Web 三工作区、统一登录权限分流、辅控/集控同功能、Forward 可独立/可纳管、多数据库、完整工程导入导出。变更需更新基线及验收，不以未归档的对话作为实现细节的唯一依据。
+BASE-01～09 记录已确认的产品约束：C++/Qt6 Server、Web 三工作区、统一登录权限分流、辅控/集控同功能、Forward 可独立/可纳管、多数据库、完整工程导入导出，以及单仓维护和模块化产品裁剪。变更需更新基线及验收，不以未归档的对话作为实现细节的唯一依据。
 
-初稿未取得外部源码；随后已对本地 PowerCommFramework 与 powercommforwarder 进行静态审计，证据见实施评审。尚未完成外部仓库真实构建和协议行为验证，不把静态发现写成已验证能力。
+初稿未取得外部源码；随后对本地 PowerCommFramework 与 powercommforwarder 的静态审计及后续实际验证见实施评审和专项记录，静态发现不作为已验证能力。2026-10-11 用户授权将 Forward 核心、Web、契约、测试和打包迁入本仓，旧仓不再维护；来源与当前边界见 ADR-0003，原验收资料保留在 docs/forward，不改写为本轮证据。
 
 <a id="ref-t1"></a>
 

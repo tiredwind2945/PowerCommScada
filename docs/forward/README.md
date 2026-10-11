@@ -1,0 +1,49 @@
+# Forward 模块与迁移资料
+
+2026-10-11 起，Forward 的产品源码统一在 PowerCommSCADA 本仓维护。旧 `powercommforwarder` 不再作为后续开发或构建依赖；迁移来源为提交 `01fb0ae142f85e3eac4d5ee7e2173e758a7418f4`。本轮本机开发验证的 Framework HEAD 为 `bb2a37ada500439c87c26f0f1df5dd12d4d8f4e1`；release lock 仍保留原 `954a6ed50f6c85c591efa8ffce0fb07985d24f72`，`releaseBaseline=development-migration`，不能将本机验证称为新发布冻结。决定与约束见 [ADR-0003](../architecture/ADR-0003-单仓模块化与Forward迁移.md)。
+
+本目录收纳专项需求、维护流程及旧仓验收记录。验收文件的原提交、包摘要、计数、日期和环境保持历史语境；其中原三仓锁与 `linux-ci` 命令描述原执行过程，不能当作当前单仓的复现命令或本轮验收结论。
+
+## 当前源码路径
+
+| 旧 Forward 路径 | 本仓路径 |
+| --- | --- |
+| `src/` | `server/forward/` |
+| `api/` | `contracts/forward/management/v1/` |
+| `web/` | `web/forward/` |
+| `tests/` | `tests/forward/` |
+| `packaging/` | `packaging/forward/` |
+| `ARCHITECTURE.md` | `docs/forward/ARCHITECTURE.md` |
+| `docs/` | `docs/forward/` |
+
+Forward 的 `integration/scada` 是节点侧适配；`server/integration/forward` 是中心 SCADA 侧适配。两者通过本仓 `contracts/forward/v1` 通信，仍是独立进程，不共享运行对象、数据库连接或采集来源。`PowerCommFramework/core`、`app` 和 `foundation` 继续从外部版本化链接，不复制其源码。
+
+迁入后按 storage、configuration_repository、configuration、runtime、scada_protocol、scada、application、transport 拆编译目标。管理 SQL、连接和事务收敛在 `server/forward/infrastructure/repositories`，ManagementService 与自动维护用例只依赖领域返回值和仓储操作；迁移不是所有 C++ 文件的逐字复制承诺。CLI、存储格式和线格式仍保留既有兼容边界。
+
+## 只构建转发服务
+
+```sh
+export QT_ROOT=/path/to/Qt/6.10/gcc_64
+cmake --preset linux-forward
+cmake --build --preset linux-forward --parallel 2
+ctest --preset linux-forward
+```
+
+Windows 对应预设为 `windows-forward`；完整 SCADA 两服务为 `linux-scada` / `windows-scada`。产品只保留转发版和完整 SCADA 两种，完整构建通过 `Forward` / `Scada` 安装组件分机部署，不另设仅中心后端预设。外部 Framework 路径或已安装的 `PowerComm::App` 由根依赖装配配置。`FORWARD` 不编译 SCADA 告警、历史、画面、用户等业务模块，运行无需 SCADA 业务数据库；自身 SQLite、管理鉴权、归属审计和有界队列继续保留。
+
+管理端在 `web/forward/` 执行 `npm ci`、`npm run build`、`npm run test:management` 和 `npm run test:sites`；后者在构建后执行。输出为 `web/forward/dist/client/`，共享包从本仓 `web/shared/` 引用；见 [Web 说明](../../web/forward/README.md)。交付流程见 [打包说明](../../packaging/forward/README.md)，专项测试见 [测试说明](../../tests/forward/README.md)。本次源码迁移保留 CLI、数据库和契约格式，不自动迁移或启动现场部署。
+
+本机单转发入口为 [install/start-forward.sh](../../install/start-forward.sh)，默认只启动 Forward，无需创建或连接 MySQL；SCADA 与 Forward 的 CMake 安装组件分别选择对应服务产物。当前实际执行结果见 [单仓迁移验证记录](../architecture/Forward单仓迁移验证记录.md)，文档中列出预设不构成全部目标平台已验证。
+
+## 文档入口
+
+- [服务架构及既有能力边界](ARCHITECTURE.md)
+- [独立 Forward 与 Web 专项需求](PowerCommForwarder需求设计文档.md)
+- [配置归属维护](configuration-authority.md)：本地/纳管模式、停服接管、显式迁移与解绑
+- [独立 IEC104 首版验收](acceptance/standalone-iec104.md)
+- [SCADA 纳管与 systemd 验收](acceptance/managed-systemd.md)
+- [原干净源码发布验收](acceptance/clean-release.md)
+- [高优先级收尾验收](acceptance/high-priority-2026-10-03.md)
+- [需求审核历史](prototype/requirements-audit.md) 与 [浏览器设计 QA 历史](prototype/design-qa.md)
+
+现行产品基线仍是 [SCADA 需求](../PowerCommSCADA_需求设计_完整合订版_v1.0.md)。专项文档中的目录/分仓描述按迁移路径表与 ADR-0003 阅读；历史图仅作存档。真实设备、现场数据库、物理断电、目标硬件容量、168 小时长稳和生产发布仍需各自的实测证据。

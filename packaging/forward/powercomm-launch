@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+package_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+export LD_LIBRARY_PATH="$package_root/lib"
+export QT_PLUGIN_PATH="$package_root/plugins"
+if [ "${1:-}" = "--runtime-probe" ]; then
+    shift
+    exec "$package_root/bin/powercomm-runtime-probe" "$@"
+fi
+exec "$package_root/bin/powercomm-forwarderd" "$@"

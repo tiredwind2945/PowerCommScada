@@ -1,0 +1,24 @@
+{
+  "name": "powercommmanager-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node scripts/prepare-sites-build.mjs",
+    "preview": "vite preview",
+    "test:sites": "node --test tests/sites-worker.test.mjs",
+    "test:management": "node --preserve-symlinks --test tests/management-api.test.mjs tests/mapping-draft.test.mjs tests/channel-draft.test.mjs tests/point-draft.test.mjs tests/point-import.test.mjs tests/storage-maintenance.test.mjs tests/iec61850-draft.test.mjs tests/forward-queue-management.test.mjs"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "@vitejs/plugin-react": "5.0.4",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "vite": "6.4.2",
+    "@powercomm/communication-inputs": "file:../shared/communication-inputs",
+    "@powercomm/channel-ui": "file:../shared/channel-ui",
+    "@powercomm/point-ui": "file:../shared/point-ui",
+    "@powercomm/binding-ui": "file:../shared/binding-ui"
+  }
+}

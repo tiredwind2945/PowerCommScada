@@ -2,7 +2,7 @@
 """Validate the selected SCADA/Forward/Framework source and contract combination.
 
 This is a structural release prerequisite, not evidence of runtime interoperability.
-Forward's existing release gate additionally requires exact, clean Git revisions and CTest.
+The single product release gate additionally requires clean product and exact Framework inputs.
 """
 from __future__ import annotations
 
@@ -62,10 +62,10 @@ def require_equal(label: str, actual, expected) -> None:
         raise ValueError(f"{label} mismatch: expected {expected!r}, found {actual!r}")
 
 
-def verify(scada: Path, forwarder: Path, framework: Path) -> dict:
+def verify(scada: Path, framework: Path) -> dict:
     matrix = load(scada / "contracts/compatibility/matrix.json")
     require_equal("matrix schema", matrix.get("schemaVersion"), 1)
-    selection = load(forwarder / "packaging/dependencies.lock.json").get("compatibility")
+    selection = load(scada / "packaging/forward/dependencies.lock.json").get("compatibility")
     if not isinstance(selection, dict):
         raise ValueError("Forward dependency lock has no compatibility selection")
     rows = [row for row in matrix.get("combinations", []) if row.get("id") == selection.get("matrixId")]
@@ -75,7 +75,7 @@ def verify(scada: Path, forwarder: Path, framework: Path) -> dict:
     require_equal("upgrade policy", row.get("upgradePolicy"), "matched-release")
     for key, path, name in [
         ("scadaVersion", scada / "CMakeLists.txt", "PowerCommSCADA"),
-        ("forwarderVersion", forwarder / "CMakeLists.txt", "PowerCommForwarder"),
+        ("forwarderVersion", scada / "CMakeLists.txt", "PowerCommSCADA"),
         ("frameworkAppVersion", framework / "app/CMakeLists.txt", "PowerCommApp"),
     ]:
         require_equal(key, project_version(path, name), row[key])
@@ -93,33 +93,33 @@ def verify(scada: Path, forwarder: Path, framework: Path) -> dict:
     require_equal("shared Web package", package["name"], "@powercomm/communication-inputs")
     require_equal("shared Web version", package["version"], row["sharedWebVersion"])
     # A local versioned package is a build input; runtime never accesses the other checkout.
-    dependency = load(forwarder / "web/package.json")["dependencies"].get(package["name"], "")
+    dependency = load(scada / "web/forward/package.json")["dependencies"].get(package["name"], "")
     if not dependency.startswith("file:"):
         raise ValueError("Shared Web contract must select the reviewed local package")
-    if (forwarder / "web" / dependency[5:]).resolve() != shared.resolve():
+    if (scada / "web/forward" / dependency[5:]).resolve() != shared.resolve():
         raise ValueError("Shared Web dependency does not point to the selected SCADA checkout")
     channel_ui = scada / "web/shared/channel-ui"
     ui_package = load(channel_ui / "package.json")
     require_equal("shared channel UI package", ui_package["name"], "@powercomm/channel-ui")
     require_equal("shared channel UI version", ui_package["version"], row["sharedChannelUiVersion"])
-    ui_dependency = load(forwarder / "web/package.json")["dependencies"].get(ui_package["name"], "")
-    if not ui_dependency.startswith("file:") or (forwarder / "web" / ui_dependency[5:]).resolve() != channel_ui.resolve():
+    ui_dependency = load(scada / "web/forward/package.json")["dependencies"].get(ui_package["name"], "")
+    if not ui_dependency.startswith("file:") or (scada / "web/forward" / ui_dependency[5:]).resolve() != channel_ui.resolve():
         raise ValueError("Shared channel UI dependency does not point to the selected SCADA checkout")
     require_equal("lock shared channel UI version", selection.get("sharedChannelUiVersion"), row["sharedChannelUiVersion"])
     point_ui = scada / "web/shared/point-ui"
     point_package = load(point_ui / "package.json")
     require_equal("shared point UI package", point_package["name"], "@powercomm/point-ui")
     require_equal("shared point UI version", point_package["version"], row["sharedPointUiVersion"])
-    point_dependency = load(forwarder / "web/package.json")["dependencies"].get(point_package["name"], "")
-    if not point_dependency.startswith("file:") or (forwarder / "web" / point_dependency[5:]).resolve() != point_ui.resolve():
+    point_dependency = load(scada / "web/forward/package.json")["dependencies"].get(point_package["name"], "")
+    if not point_dependency.startswith("file:") or (scada / "web/forward" / point_dependency[5:]).resolve() != point_ui.resolve():
         raise ValueError("Shared point UI dependency does not point to the selected SCADA checkout")
     require_equal("lock shared point UI version", selection.get("sharedPointUiVersion"), row["sharedPointUiVersion"])
     binding_ui = scada / "web/shared/binding-ui"
     binding_package = load(binding_ui / "package.json")
     require_equal("shared binding UI package", binding_package["name"], "@powercomm/binding-ui")
     require_equal("shared binding UI version", binding_package["version"], row["sharedBindingUiVersion"])
-    binding_dependency = load(forwarder / "web/package.json")["dependencies"].get(binding_package["name"], "")
-    if not binding_dependency.startswith("file:") or (forwarder / "web" / binding_dependency[5:]).resolve() != binding_ui.resolve():
+    binding_dependency = load(scada / "web/forward/package.json")["dependencies"].get(binding_package["name"], "")
+    if not binding_dependency.startswith("file:") or (scada / "web/forward" / binding_dependency[5:]).resolve() != binding_ui.resolve():
         raise ValueError("Shared binding UI dependency does not point to the selected SCADA checkout")
     require_equal("lock shared binding UI version", selection.get("sharedBindingUiVersion"), row["sharedBindingUiVersion"])
     require_equal("point UI binding peer version", point_package.get("peerDependencies", {}).get("@powercomm/binding-ui"), row["sharedBindingUiVersion"])
@@ -140,7 +140,6 @@ def verify(scada: Path, forwarder: Path, framework: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scada-dir", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--forwarder-dir", type=Path)
     parser.add_argument("--framework-dir", type=Path)
     parser.add_argument("--print-digests", action="store_true", help="Print candidate digests for explicit review; does not approve compatibility")
     args = parser.parse_args()
@@ -148,9 +147,9 @@ def main() -> int:
     if args.print_digests:
         result = digests(scada)
     else:
-        if not args.forwarder_dir or not args.framework_dir:
-            parser.error("--forwarder-dir and --framework-dir are required for verification")
-        result = verify(scada, args.forwarder_dir.resolve(), args.framework_dir.resolve())
+        if not args.framework_dir:
+            parser.error("--framework-dir is required for verification")
+        result = verify(scada, args.framework_dir.resolve())
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0
 

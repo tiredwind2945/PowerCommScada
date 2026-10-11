@@ -1,0 +1,69 @@
+name: Forward Linux release verification
+
+# This runner holds the independent Framework dependency. It must only execute manually
+# requested, trusted revisions; do not enable pull_request on an untrusted fork.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: powercomm-forward-linux-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: [self-hosted, linux, x64, powercomm-qt610]
+    timeout-minutes: 30
+    env:
+      POWERCOMM_QT_PREFIX: ${{ vars.POWERCOMM_QT_PREFIX }}
+      POWERCOMM_FRAMEWORK_DIR: ${{ vars.POWERCOMM_FRAMEWORK_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check configured dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$POWERCOMM_QT_PREFIX"
+          test -n "$POWERCOMM_FRAMEWORK_DIR"
+          test -f "$POWERCOMM_QT_PREFIX/lib/cmake/Qt6/Qt6Config.cmake"
+          test -f "contracts/forward/v1/examples/forward-hello.json"
+          command -v cmake ninja node npm python3 openssl
+          python3 packaging/forward/verify_dependencies.py --framework-dir "$POWERCOMM_FRAMEWORK_DIR"
+          python3 tests/contracts/test_compatibility.py
+      - name: Build and verify Web
+        run: |
+          npm --prefix web/forward ci
+          npm --prefix web/forward run build
+          npm --prefix web/forward run test:sites
+          npm --prefix web/forward run test:management
+          node --test tests/web/test_communication_inputs.mjs
+      - name: Verify delivery tools
+        run: python3 -m unittest discover -s packaging/forward/tests -v
+      - name: Build and test service
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --preset linux-forward -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$POWERCOMM_QT_PREFIX" -DPOWERCOMMFRAMEWORK_SOURCE_DIR="$POWERCOMM_FRAMEWORK_DIR"
+          cmake --build --preset linux-forward --parallel 2
+          export LD_LIBRARY_PATH="$POWERCOMM_QT_PREFIX/lib"
+          ctest --preset linux-forward --verbose | tee .build/linux-forward/ctest.log
+          if grep -E 'SKIP[[:space:]]*:|[1-9][0-9]* skipped' .build/linux-forward/ctest.log; then
+            echo "Release verification may not skip required tests" >&2
+            exit 1
+          fi
+      - name: Build and verify relocatable package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh packaging/forward/build-linux-package.sh --build-dir .build/linux-forward --output-dir .build/delivery-artifacts --framework-dir "$POWERCOMM_FRAMEWORK_DIR" --qt-prefix "$POWERCOMM_QT_PREFIX" --release
+          for package in .build/delivery-artifacts/*.tar.gz; do
+            python3 packaging/forward/deploy.py verify --package "$package"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powercomm-forward-linux-package
+          path: .build/delivery-artifacts/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 14

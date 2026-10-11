@@ -29,12 +29,9 @@ set_tests_properties(powercommscada_integration_application PROPERTIES
     LABELS "integration;http"
 )
 
-# Opt-in cross-repository process test. The Forward executable is built in its
-# own repository; SCADA never copies or recompiles its implementation.
-set(POWERCOMMFORWARDER_TEST_EXECUTABLE "" CACHE FILEPATH
-    "Built powercomm-forwarderd executable for the managed publication process test")
-if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
-   AND EXISTS "${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
+# The complete SCADA product always tests its own Forward target.
+set(_forwarder_test_executable "$<TARGET_FILE:powercommforwarder>")
+if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     add_executable(powercommscada_integration_forward_process_publication
         test_forward_process_publication.cpp)
     target_link_libraries(powercommscada_integration_forward_process_publication PRIVATE
@@ -42,7 +39,7 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
         powercommscada_integration_forward powercommscada_transport_qttlsframe
         PowerComm::App Qt6::Test)
     target_compile_definitions(powercommscada_integration_forward_process_publication PRIVATE
-        FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
+        FORWARDER_TEST_EXECUTABLE="${_forwarder_test_executable}")
     add_test(NAME powercommscada_integration_forward_process_publication
         COMMAND powercommscada_integration_forward_process_publication)
     set_tests_properties(powercommscada_integration_forward_process_publication PROPERTIES
@@ -55,7 +52,7 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
         powercommscada_app powercommscada_project powercommscada_persistence_mysql
         powercommscada_integration_forward PowerComm::App Qt6::Test)
     target_compile_definitions(powercommscada_integration_forward_event_delivery PRIVATE
-        FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}")
+        FORWARDER_TEST_EXECUTABLE="${_forwarder_test_executable}")
     add_test(NAME powercommscada_integration_forward_event_delivery COMMAND powercommscada_integration_forward_event_delivery)
     set_tests_properties(powercommscada_integration_forward_event_delivery PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;forward;events")
 
@@ -64,9 +61,12 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
         powercommscada_app powercommscada_persistence_mysql
         PowerComm::App Qt6::HttpServer Qt6::Network Qt6::Sql)
     target_compile_definitions(powercommscada_minimal_loop_fixture PRIVATE
-        FORWARDER_TEST_EXECUTABLE="${POWERCOMMFORWARDER_TEST_EXECUTABLE}"
+        FORWARDER_TEST_EXECUTABLE="${_forwarder_test_executable}"
         SCADA_SERVER_EXECUTABLE="$<TARGET_FILE:powercommscada-server>")
     add_dependencies(powercommscada_minimal_loop_fixture powercommscada-server)
+    add_dependencies(powercommscada_integration_forward_process_publication powercommforwarder)
+    add_dependencies(powercommscada_integration_forward_event_delivery powercommforwarder)
+    add_dependencies(powercommscada_minimal_loop_fixture powercommforwarder)
     find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
     if(POWERCOMMSCADA_NODE_EXECUTABLE)
         add_test(NAME powercommscada_integration_minimal_loop
@@ -76,16 +76,13 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
         set_tests_properties(powercommscada_integration_minimal_loop PROPERTIES
             SKIP_RETURN_CODE 77 TIMEOUT 180
             LABELS "integration;mysql;database;forward;browser;minimal-loop")
-        get_filename_component(_forwarder_binary_directory "${POWERCOMMFORWARDER_TEST_EXECUTABLE}" DIRECTORY)
-        set(POWERCOMMFORWARDER_IEC61850_TEST_FIXTURE
-            "${_forwarder_binary_directory}/../tests/powercommforwarder_iec61850_fixture"
-            CACHE FILEPATH "Real MMS source fixture from matching Forwarder build")
+        add_dependencies(powercommscada_minimal_loop_fixture powercommforwarder_iec61850_fixture)
         add_test(NAME powercommscada_integration_managed_iec61850
             COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
                 "${PROJECT_SOURCE_DIR}/tests/e2e/managed_iec61850.cjs"
                 "$<TARGET_FILE:powercommscada_minimal_loop_fixture>"
-                "${POWERCOMMFORWARDER_IEC61850_TEST_FIXTURE}"
-                "${PROJECT_SOURCE_DIR}/../powercommforwarder/tests/data/iec61850_minimal.scd")
+                "$<TARGET_FILE:powercommforwarder_iec61850_fixture>"
+                "${PROJECT_SOURCE_DIR}/tests/forward/data/iec61850_minimal.scd")
         set_tests_properties(powercommscada_integration_managed_iec61850 PROPERTIES
             SKIP_RETURN_CODE 77 TIMEOUT 180
             LABELS "integration;mysql;database;forward;iec61850")

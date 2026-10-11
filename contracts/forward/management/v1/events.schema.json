@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "examples": [
+        "resync.required",
+        "runtime.state",
+        "runtime.recovery-failed",
+        "config.applying",
+        "config.result",
+        "config.draft",
+        "config.validated",
+        "channel.state",
+        "channel.command",
+        "event.error",
+        "storage.policy",
+        "storage.maintenance",
+        "forward-queue.disposition",
+        "storage.warning"
+      ]
+    },
+    "serviceTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "resourceId": {
+      "type": "string",
+      "description": "相关资源 ID；无特定资源的运行时事件可为空字符串。"
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "十进制字符串；连接起始 resync.required 为0，普通通知使用进程内递增序号，不能据此持久续传。"
+    },
+    "configRevision": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "普通通知为当前已提交配置版本，尚未应用时为null；初始resync.required始终为null，必须读取REST。"
+    }
+  },
+  "required": [
+    "type",
+    "serviceTime",
+    "resourceId",
+    "sequence",
+    "configRevision"
+  ],
+  "description": "WebSocket 管理状态通知，每条消息直接是此对象，没有 data 包裹，不传 SOE 正文。首次连接发送 resync.required，sequence=\"0\"、resourceId=\"system\"、configRevision=null；随后序号在服务进程内递增，进程重启会重置。所有事件均应触发重新读取相关 REST 快照。 点表导入进度、预览与错误报告通过REST读取；导入确认创建草稿后沿用config.draft通知，不发送文件或逐行数据。 XLSX沿用相同任务REST和config.draft通知；工作表、表头及阶段元数据不引入新WebSocket消息。 留存策略更新与维护完成发送storage.policy/storage.maintenance通知，客户端重新读取/storage；普通转发队列通过有界REST快照查询，不发送逐点WebSocket记录。 IEC61850 SCL检查只读，不发通知；MMS Read受理沿用channel.command，随后读取点值和日志，通知不代表请求完成。 队列处置发送forward-queue.disposition、低空间预警变化发送storage.warning，均仅触发REST重读，不传原文。"
+}

@@ -26,8 +26,12 @@ try {
 }
 
 $mysqlSettingsPath = Join-Path $repositoryRoot 'config\local\mysql-test.ps1'
-$releaseServerPath = Join-Path $repositoryRoot '.build\windows-msvc-qt6\server\app\Release\powercommscada-server.exe'
-$debugServerPath = Join-Path $repositoryRoot '.build\windows-msvc-qt6\server\app\Debug\powercommscada-server.exe'
+$serverCandidates = @()
+foreach ($presetName in @('windows-scada', 'windows-msvc-qt6')) {
+    foreach ($configuration in @('Release', 'Debug')) {
+        $serverCandidates += Join-Path $repositoryRoot ".build\$presetName\server\app\$configuration\powercommscada-server.exe"
+    }
+}
 $sqlPluginPath = Join-Path $repositoryRoot '.build\qsqlmysql-install\plugins'
 
 if (-not (Test-Path -LiteralPath $mysqlSettingsPath -PathType Leaf)) {
@@ -38,12 +42,9 @@ if (-not (Test-Path -LiteralPath $serverConfigPath -PathType Leaf)) {
     throw "Missing local server configuration: $serverConfigPath"
 }
 
-if (Test-Path -LiteralPath $releaseServerPath -PathType Leaf) {
-    $serverPath = $releaseServerPath
-} elseif (Test-Path -LiteralPath $debugServerPath -PathType Leaf) {
-    $serverPath = $debugServerPath
-} else {
-    throw 'Server executable is missing. Build the project before using start-server.bat.'
+$serverPath = $serverCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $serverPath) {
+    throw 'Server executable is missing. Build windows-scada before using start-server.bat.'
 }
 
 $qtRoot = if ($env:QT_ROOT) { $env:QT_ROOT } else { 'C:\Qt\6.10.3\msvc2022_64' }

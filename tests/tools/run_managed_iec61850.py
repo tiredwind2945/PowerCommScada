@@ -4,10 +4,10 @@ import argparse,os,shutil,socket,subprocess,tempfile,time
 from pathlib import Path
 
 def main(args):
-    build=Path(args.scada_build_dir).resolve();forward=Path(args.forwarder_build_dir).resolve()
+    build=Path(args.scada_build_dir).resolve();forward=Path(args.forwarder_build_dir or args.scada_build_dir).resolve()
     fixture=build/'tests/integration/powercommscada_minimal_loop_fixture'
-    source=forward/'tests/powercommforwarder_iec61850_fixture'
-    scd=Path(__file__).resolve().parents[3]/'powercommforwarder/tests/data/iec61850_minimal.scd'
+    source=forward/'tests/forward/powercommforwarder_iec61850_fixture'
+    scd=Path(__file__).resolve().parents[2]/'tests/forward/data/iec61850_minimal.scd'
     for path in (fixture,source,scd):
         if not path.is_file():raise RuntimeError(f'Missing acceptance artifact: {path}')
     version=subprocess.check_output([args.mysqld,'--version'],text=True)
@@ -41,5 +41,5 @@ def main(args):
         else:print(f'Preserved live MySQL datadir {directory}',flush=True)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--scada-build-dir',required=True);p.add_argument('--forwarder-build-dir',required=True);p.add_argument('--responses');p.add_argument('--mysqld',default='mysqld');p.add_argument('--mysql',default='mysql');p.add_argument('--node',default='node')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--scada-build-dir',required=True);p.add_argument('--forwarder-build-dir',help='Optional separate unified Forward build; defaults to --scada-build-dir');p.add_argument('--responses');p.add_argument('--mysqld',default='mysqld');p.add_argument('--mysql',default='mysql');p.add_argument('--node',default='node')
     main(p.parse_args())

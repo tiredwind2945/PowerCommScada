@@ -1,0 +1,6701 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PowerCommForwarder Local Management API",
+    "version": "1.0.0",
+    "description": "独立本地管理模式，与 SCADA 纳管模式互斥。Bearer 令牌授权管理 API；HTTP 仅允许回环地址，远程必须启用 TLS。同源 Host/Origin 检查；请求头上限 16384 字节，HTTP 正文上限 8389632 字节，紧凑编码工程 JSON 上限 8388608 字节。分页最多 100 条，每进程每秒 100 个请求，32 个 HTTP 连接，后台最多 32 个请求/16 MiB 排队，16 个事件连接。事件流重连后重新读取 REST 快照。"
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "managementToken": []
+    }
+  ],
+  "paths": {
+    "/system": {
+      "get": {
+        "summary": "真实服务快照",
+        "operationId": "get__system",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/System"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "真实运行窗口吞吐与内存请求积压",
+        "operationId": "get__metrics",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RuntimeMetrics"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_QUERY：metrics不接受查询参数。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "固定1秒采样、目标10秒实际窗口，最多保留12个样本；无查询参数。runtimeEpoch只在当前serviceInstanceId内单调。没有观测窗口、空工程及全禁用工程 rates=null。receivedPoints是有效代次端点事件，submittedPoints是端点接受Publish，不表示远端业务确认。"
+      }
+    },
+    "/config": {
+      "get": {
+        "summary": "当前草稿与已提交运行版本",
+        "operationId": "get__config",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Config"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/status": {
+      "get": {
+        "summary": "配置修订、应用操作与错误元信息，不含工程正文",
+        "operationId": "get__config_status",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ConfigStatus"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "与 GET /config 相同的修订、state、operation 和 lastError 字段，但省略 project；周期刷新使用此接口，进入工程编辑时才读取完整 /config。"
+      }
+    },
+    "/config/draft": {
+      "put": {
+        "summary": "乐观并发保存草稿，不影响运行",
+        "operationId": "put__config_draft",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Config"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedRevision": {
+                    "type": "string"
+                  },
+                  "project": {
+                    "$ref": "#/components/schemas/DraftProject"
+                  }
+                },
+                "required": [
+                  "expectedRevision",
+                  "project"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/validate": {
+      "post": {
+        "summary": "解码和运行预检，不打开通道",
+        "operationId": "post__config_validate",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "string"
+                        },
+                        "valid": {
+                          "const": true
+                        },
+                        "issues": {
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "valid",
+                        "issues"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/apply": {
+      "post": {
+        "summary": "异步停止旧工程、启动新工程；失败恢复旧版本",
+        "operationId": "post__config_apply",
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AcceptedOperation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "expectedActiveRevision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "expectedActiveRevision"
+                ]
+              }
+            }
+          }
+        },
+        "description": "HTTP 202 仅代表操作已创建。使用 operationId 查询最终结果。包含 enabled 通道的新版本必须全部进入 running 后才提交；无 enabled 通道的工程只装载为 ready 后提交。失败保留上一已提交版本，并尝试恢复旧运行时。"
+      }
+    },
+    "/config/rollback": {
+      "post": {
+        "summary": "异步恢复上一已提交版本",
+        "operationId": "post__config_rollback",
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AcceptedOperation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedActiveRevision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "expectedActiveRevision"
+                ]
+              }
+            }
+          }
+        },
+        "description": "HTTP 202 仅代表操作已创建。使用 operationId 查询最终结果。包含 enabled 通道的新版本必须全部进入 running 后才提交；无 enabled 通道的工程只装载为 ready 后提交。失败保留上一已提交版本，并尝试恢复旧运行时。"
+      }
+    },
+    "/config/history": {
+      "get": {
+        "summary": "配置历史，按修订倒序",
+        "operationId": "get__config_history",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/History"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    },
+    "/operations/{id}": {
+      "get": {
+        "summary": "操作最终结果，成功不等于设备现场验收",
+        "operationId": "get__operations_id",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Operation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/channels": {
+      "get": {
+        "summary": "实际已应用通道与当前状态",
+        "operationId": "get__channels",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Channel"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    },
+    "/channels/{id}/commands": {
+      "post": {
+        "summary": "通道启停或对已生效 IEC61850 采集绑定提交 MMS Read",
+        "operationId": "post__channels_id_commands",
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "accepted": {
+                              "const": true
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "accepted",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "accepted": {
+                              "const": true
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "bindingId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "requestId": {
+                              "type": "string",
+                              "pattern": "^[0-9]+$"
+                            }
+                          },
+                          "required": [
+                            "accepted",
+                            "id",
+                            "bindingId",
+                            "requestId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "command": {
+                        "enum": [
+                          "start",
+                          "stop",
+                          "restart"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "command": {
+                        "const": "read"
+                      },
+                      "bindingId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "command",
+                      "bindingId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "read只接受启用DataInput/Observe绑定。202仅排队，requestId是十进制uint64；后续通过点快照与日志观察完成。读取不组合q/t，质量Suspect且无sourceTime；连续数据使用已配置RCB报告。"
+      }
+    },
+    "/points": {
+      "get": {
+        "summary": "已应用点定义与当前值；服务端筛选、排序和分页",
+        "operationId": "get__points",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "current": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "description": "本次运行采集值；未采集为 null；整数以字符串保存精度。",
+                                "properties": {
+                                  "value": {
+                                    "type": [
+                                      "boolean",
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "valueType": {
+                                    "type": "string"
+                                  },
+                                  "receiveTime": {
+                                    "type": "string"
+                                  },
+                                  "sourceTime": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "quality": {
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "valueType",
+                                  "receiveTime",
+                                  "sourceTime",
+                                  "quality"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_QUERY：未知、重复、超限或非法筛选/排序参数；INVALID_PAGINATION：分页参数非法。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "在 id 或 name 中搜索；空字符串不筛选。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "description": "精确匹配点的任意方向绑定通道，包括禁用绑定；未知通道返回空列表。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          },
+          {
+            "name": "quality",
+            "in": "query",
+            "description": "按当前值品质筛选；unobserved 表示本次运行未观测到值（current=null）。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "good",
+                "bad",
+                "suspect",
+                "unobserved"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "确定排序字段；同名记录再按 id 排序，使用相同方向。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "id",
+                "name"
+              ]
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "排序方向；sort 存在时默认 asc。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          }
+        ],
+        "description": "所有筛选按 AND 组合，total 为筛选后总数，再应用 offset/limit。无排序参数时保留工程顺序；传 sort 时 order 默认 asc，单独传 order 时 sort 默认 id。文本使用 Unicode 大小写不敏感的字面包含。未知、重复、超限或非法筛选/排序参数返回 400 INVALID_QUERY。"
+      }
+    },
+    "/forward-rules": {
+      "get": {
+        "summary": "已应用转发规则，服务端分页",
+        "operationId": "get__forward_rules",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    },
+    "/audit-events": {
+      "get": {
+        "summary": "真实管理操作审计",
+        "operationId": "get__audit_events",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Audit"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    },
+    "/logs": {
+      "get": {
+        "summary": "服务端筛选、排序和分页查询有界持久运行日志",
+        "operationId": "get__logs",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/RuntimeLog"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "suppressed": {
+                          "type": "string",
+                          "pattern": "^[0-9]+$"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_QUERY：未知、重复、超限或非法筛选/排序参数；INVALID_PAGINATION：分页参数非法。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "在 resource 或 message 中搜索；空字符串不筛选。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "精确匹配日志级别。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "description": "精确匹配资源字符串；不能把未知资源推断为通道。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "包含此 UTC 时间边界；接受 Z 或 +00:00，毫秒可省略或为1至3位。",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 29,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,3})?(?:Z|\\+00:00)$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "排除此 UTC 时间边界；同 from 格式。",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 29,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,3})?(?:Z|\\+00:00)$"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段；id 按数值顺序比较。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "time",
+                "id"
+              ],
+              "default": "id"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "排序方向。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            }
+          }
+        ],
+        "description": "保留最近 2000 条，每秒最多写入 20 条。筛选按 AND 组合，total 为筛选后总数，再应用 offset/limit；suppressed 是本次运行全局省略计数。默认 sort=id、order=desc。按 time 排序时同一毫秒再按数值 id 排序，方向一致。q 使用 Unicode 大小写不敏感的字面包含，不解释通配符。from 包含边界、to 不包含边界，均为 UTC ISO8601；同时传入时要求 from<to。未知、重复、超限或非法查询参数返回 400 INVALID_QUERY。"
+      }
+    },
+    "/health/live": {
+      "get": {
+        "summary": "进程存活",
+        "operationId": "get__health_live",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "const": "live"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "管理就绪；应用、恢复或启用通道未全部运行时未就绪",
+        "operationId": "get__health_ready",
+        "responses": {
+          "200": {
+            "description": "已就绪",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "const": "ready"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "正常未就绪或服务/HTTP 层不可用；通过 data 与 error 区分",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "const": "not-ready"
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "200 表示配置状态 idle、无启动恢复，且尚无已应用工程，或已应用工程没有 enabled 通道，或包含 enabled 通道的运行时为 running。空工程和全禁用工程应用及重启后 runtimeState 为 ready，不伪装为 running。正常未就绪使用 503 data.status=not-ready；HTTP 层关闭、拥塞等失败仍使用 error 包裹。"
+      }
+    },
+    "/events-ticket": {
+      "post": {
+        "summary": "申请30秒有效单次事件票据",
+        "operationId": "post__events_ticket",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ticket": {
+                          "type": "string"
+                        },
+                        "expiresIn": {
+                          "const": 30
+                        }
+                      },
+                      "required": [
+                        "ticket",
+                        "expiresIn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            }
+          }
+        },
+        "description": "请求体为 JSON 对象。票据有效30秒，只允许一次 Upgrade 尝试；最多64个未使用票据。不能把管理Bearer令牌放入WebSocket URL。"
+      }
+    },
+    "/event-queue/status": {
+      "get": {
+        "summary": "本地持久 SOE 队列及采集器状态；事件上送尚未接通",
+        "operationId": "get__event_queue_status",
+        "responses": {
+          "200": {
+            "description": "队列与采集器当前快照",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EventQueueStatus"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/event-queue": {
+      "get": {
+        "summary": "只读导出持久事件；不会确认或删除",
+        "operationId": "get__event_queue",
+        "responses": {
+          "200": {
+            "description": "有界记录页",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EventQueuePage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "after/limit 无效；INVALID_PAGINATION 或 EVENT_PAGE_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "EVENT_QUEUE_NOT_READY / EVENT_QUEUE_STORAGE_FAILED / EVENT_QUEUE_BUSY / EVENT_QUEUE_UNAVAILABLE 或服务不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$",
+              "default": "0",
+              "description": "非负队列 ID，数值范围 0..9223372036854775807；超过范围返回 400。"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "description": "只读游标导出。默认 50、最多 100 条；after 按十进制字符串传输，允许 0 至 9223372036854775807。队列查询并发上限 64，忙碌或存储错误为 503 error；超出游标范围为 400 error。管理 API 不提供确认、清理或删除事件的接口。"
+      }
+    },
+    "/events": {
+      "get": {
+        "summary": "WebSocket Upgrade：?ticket=一次性票据；重连后重新获取REST快照",
+        "operationId": "get__events",
+        "responses": {
+          "101": {
+            "description": "WebSocket连接；消息结构见Event"
+          },
+          "401": {
+            "description": "票据无效、已使用、过期或连接达到上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误包裹；包括认证、同源、输入限制、忙碌、存储和关闭错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "只定义 WebSocket Upgrade。先通过 Bearer 认证 POST /events-ticket 取得 30 秒一次性票据；同源校验仍生效。最多16个连接，首次消息是resync.required；客户端不能发送业务消息。连接最长30分钟，发送积压超过64 KiB时关闭；断线后重新领票并读取REST快照。普通HTTP GET不是匿名事件查询。",
+        "x-websocket-message-schema": {
+          "$ref": "#/components/schemas/Event"
+        }
+      }
+    },
+    "/config/iec104-preview": {
+      "post": {
+        "summary": "服务端解析 CSV，预览一个 IEC104 采集与一个转发通道；不保存、不应用",
+        "operationId": "previewIec104Configuration",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "object"
+                        },
+                        "pointCount": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "project",
+                        "pointCount"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "remoteAddress",
+                  "listenAddress",
+                  "pointsCsv",
+                  "remotePort",
+                  "listenPort",
+                  "remoteCommonAddress",
+                  "localCommonAddress"
+                ],
+                "properties": {
+                  "remoteAddress": {
+                    "type": "string"
+                  },
+                  "listenAddress": {
+                    "type": "string"
+                  },
+                  "pointsCsv": {
+                    "type": "string"
+                  },
+                  "remotePort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "listenPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "remoteCommonAddress": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65534
+                  },
+                  "localCommonAddress": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65534
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/diagnostics": {
+      "get": {
+        "summary": "导出诊断快照，不含管理令牌；通道与日志、审计各最多 100 条",
+        "operationId": "getDiagnostics",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "createdAt",
+                        "system",
+                        "configuration",
+                        "channels",
+                        "logs",
+                        "audit-events"
+                      ],
+                      "properties": {
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "system": {
+                          "$ref": "#/components/schemas/System"
+                        },
+                        "configuration": {
+                          "type": "object"
+                        },
+                        "channels": {
+                          "type": "object"
+                        },
+                        "logs": {
+                          "type": "object"
+                        },
+                        "audit-events": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证、409版本冲突/忙、422校验失败、429限流、503存储或恢复异常、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/point-imports/inspect": {
+      "post": {
+        "summary": "识别CSV/TSV列与前5条记录，不创建草稿",
+        "operationId": "inspectPointImport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PointImportFile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PointImportInspection"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "XLSX不指定sheetName时仅发现工作表；指定时按headerRow（默认1）读取表头及样例。CSV/TSV拒绝Excel选择字段。只支持非加密、无宏的.xlsx。 XLSX归档受256条目/32MiB总展开/16MiB单项限制，不解压到磁盘，不访问外部关系。"
+      }
+    },
+    "/config/point-imports": {
+      "post": {
+        "summary": "异步预检追加到既有IEC104通道的点表",
+        "operationId": "createPointImport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PointImportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PointImportJob"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "最多10000数据记录/64列/单字段2048 UTF16单元；TI1 Boolean、TI13 Real。追加点及in-/out-绑定，不覆盖任何已有定义、关系、通道或路由。检测文件内及既有ID/地址/绑定ID冲突，禁用绑定亦计入。任何错误均不得部分提交；最多保留1000条错误，并报告完整errorCount和截断。完整工程候选不得超过8MiB。"
+      }
+    },
+    "/config/point-imports/{jobId}": {
+      "parameters": [
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "查询实际导入进度与预检状态",
+        "operationId": "getPointImportJob",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PointImportJob"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/point-imports/{jobId}/rows": {
+      "parameters": [
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "分页查看归一化预览行",
+        "operationId": "getPointImportRows",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PointImportRow"
+                          },
+                          "maxItems": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/point-imports/{jobId}/errors": {
+      "parameters": [
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "分页查看有界错误报告",
+        "operationId": "getPointImportErrors",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PointImportIssue"
+                          },
+                          "maxItems": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/point-imports/{jobId}/cancel": {
+      "parameters": [
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "summary": "取消临时解析并释放大输入，不修改配置",
+        "operationId": "cancelPointImport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PointImportJob"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/point-imports/{jobId}/commit": {
+      "parameters": [
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "summary": "确认提交完整预检结果，创建新草稿与持久来源记录",
+        "operationId": "commitPointImport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  }
+                },
+                "required": [
+                  "expectedRevision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "job": {
+                          "$ref": "#/components/schemas/PointImportJob"
+                        },
+                        "configuration": {
+                          "$ref": "#/components/schemas/Config"
+                        }
+                      },
+                      "required": [
+                        "job",
+                        "configuration"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "expectedRevision须同时等于任务baseRevision和当前草稿。草稿、来源记录、config.point-import审计同事务提交；不会自动校验为validated或应用，继续既有校验/应用/失败恢复。重复提交不会重复追加。"
+      }
+    },
+    "/config/import-history": {
+      "get": {
+        "summary": "分页读取已提交导入的持久来源记录",
+        "operationId": "getPointImportHistory",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PointImportHistory"
+                          },
+                          "maxItems": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total",
+                        "offset",
+                        "limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401认证，400请求/查询，409修订冲突/状态不符，413大小超限，422格式/引用，429任务配额，503存储/停止，507低磁盘空间。错误报告与任务状态使用200 data，不以HTTP成功表示工程已应用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/forward-queue": {
+      "get": {
+        "summary": "普通点值持久转发队列诊断；只读，不提供删除或伪造确认",
+        "operationId": "get_ForwardQueueStatus",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ForwardQueueStatus"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401鉴权、409修订冲突或忙、422字段错误、503存储失败、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage": {
+      "get": {
+        "summary": "磁盘/数据库诊断、留存策略及当前清理预览",
+        "operationId": "get_StorageStatus",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/StorageStatus"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401鉴权、409修订冲突或忙、422字段错误、503存储失败、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/policy": {
+      "put": {
+        "summary": "基于双修订检查更新留存策略；不自动删除",
+        "operationId": "put_StorageStatus",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/StorageStatus"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401鉴权、409修订冲突或忙、422字段错误、503存储失败、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedDraftRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "expectedPolicyRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "policy": {
+                    "$ref": "#/components/schemas/StoragePolicy"
+                  }
+                },
+                "required": [
+                  "expectedDraftRevision",
+                  "expectedPolicyRevision",
+                  "policy"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/maintenance": {
+      "post": {
+        "summary": "确认执行历史清理和PASSIVE检查点；持久队列排除",
+        "operationId": "post_StorageStatus",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/StorageStatus"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误；401鉴权、409修订冲突或忙、422字段错误、503存储失败、507低磁盘空间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedDraftRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "expectedPolicyRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "confirm": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "expectedDraftRevision",
+                  "expectedPolicyRevision",
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/iec61850-resources/inspect": {
+      "post": {
+        "summary": "检查 IEC61850 SCL 模型并生成可写入工程的不可变资源",
+        "operationId": "inspectIec61850Resource",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "fileName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "contentBase64": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 2796204
+                  }
+                },
+                "required": [
+                  "fileName",
+                  "contentBase64"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "检查成功，不修改草稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Iec61850Inspection"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400字段/Base64/文件名错误，413原件大小，422 XML/模板展开限额、数组或模型无效，503临时快照失败；401认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/forward-queue/scopes": {
+      "get": {
+        "summary": "按当前归属分页查看配置作用域与内容水位",
+        "operationId": "getForwardQueueScopes",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ForwardQueueScopes"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400参数、401鉴权、404不存在、409水位或运行保护、503存储失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/forward-queue/records": {
+      "get": {
+        "summary": "按作用域分页导出原文；不是全库一致性快照",
+        "operationId": "getForwardQueueRecords",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ForwardQueueRecords"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400参数、401鉴权、404不存在、409水位或运行保护、503存储失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/forward-queue/dispositions": {
+      "get": {
+        "summary": "读取队列专用处置审计",
+        "operationId": "getForwardQueueDispositions",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ForwardQueueDispositions"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400参数、401鉴权、404不存在、409水位或运行保护、503存储失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "水位CAS及运行保护下明确丢弃旧作用域或保留原件隔离坏队首",
+        "operationId": "disposeForwardQueue",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForwardQueueDispositionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ForwardQueueDispositionResult"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400参数、401鉴权、404不存在、409水位或运行保护、503存储失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/history/{revision}": {
+      "get": {
+        "summary": "读取完整历史配置与补发作用域；损坏摘要拒绝",
+        "operationId": "getConfigurationRevision",
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ConfigurationRevision"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400参数、401鉴权、404不存在、409水位或运行保护、503存储失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/draft/restore": {
+      "post": {
+        "summary": "匹配作用域的历史配置恢复为新草稿；不自动运行或重绑补发",
+        "operationId": "restoreConfigurationDraft",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "expectedDraftRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "expectedScope": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "expectedDraftRevision",
+                  "expectedScope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "新草稿提交，仍须校验和应用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Config"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400参数、401鉴权、404不存在、409水位或运行保护、503存储失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "managementToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "本地0600 management.token 文件中的随机令牌；浏览器仅内存保存。"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string"
+              },
+              "traceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "resource",
+              "traceId"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "description": "PowerCommFramework ProjectModelJsonCodec schemaVersion 6；本地 Forwarder 可附带 iec61850Resources，加载前转换为公开 ResolvedProjectResources。所有引用与能力由服务端预检；保存无效草稿仍须校验后应用。",
+        "properties": {
+          "schemaVersion": {
+            "const": 6
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "mappingGroups": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "forwardRules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForwardRule"
+            }
+          },
+          "forwardConflictPolicy": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ]
+          },
+          "channelFailurePolicy": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ]
+          },
+          "iec61850Resources": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/Iec61850Resource"
+            },
+            "description": "总原始字节≤4 MiB；不允许重复 id。随配置保存、导出、恢复和回滚，纳管模式显式拒绝。"
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ]
+      },
+      "Operation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "error"
+        ]
+      },
+      "AcceptedOperation": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string"
+          },
+          "state": {
+            "const": "running"
+          }
+        },
+        "required": [
+          "operationId",
+          "state"
+        ]
+      },
+      "Config": {
+        "type": "object",
+        "properties": {
+          "draftRevision": {
+            "type": "string"
+          },
+          "validatedRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "activeRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "$ref": "#/components/schemas/DraftProject"
+          },
+          "state": {
+            "enum": [
+              "idle",
+              "applying",
+              "recovering",
+              "error"
+            ]
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Operation"
+              }
+            ]
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "draftRevision",
+          "validatedRevision",
+          "activeRevision",
+          "previousRevision",
+          "project",
+          "state",
+          "operation",
+          "lastError"
+        ]
+      },
+      "System": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "apiVersion": {
+            "const": "1"
+          },
+          "mode": {
+            "const": "standalone"
+          },
+          "runtimeState": {
+            "enum": [
+              "empty",
+              "ready",
+              "starting",
+              "running",
+              "degraded",
+              "stopping",
+              "stopped",
+              "error"
+            ],
+            "description": "empty 表示尚无已应用工程；无 enabled 通道的已应用工程为 ready；只有实际启动的运行时才会为 running。"
+          },
+          "uptimeSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activeRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "configurationState": {
+            "enum": [
+              "idle",
+              "applying",
+              "recovering",
+              "error"
+            ]
+          },
+          "channelCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pointCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "suppressedRuntimeLogs": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "apiVersion",
+          "mode",
+          "runtimeState",
+          "uptimeSeconds",
+          "activeRevision",
+          "configurationState",
+          "channelCount",
+          "pointCount"
+        ]
+      },
+      "Channel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "iec104",
+              "iec61850",
+              "modbus-tcp",
+              "udp"
+            ]
+          },
+          "role": {
+            "enum": [
+              "client",
+              "server",
+              "sender",
+              "receiver"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "starting",
+              "connecting",
+              "initializing",
+              "running",
+              "disconnected",
+              "stopping",
+              "error"
+            ]
+          },
+          "config": {
+            "type": "object"
+          },
+          "statistics": {
+            "type": "object",
+            "properties": {
+              "receivedPoints": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "submittedPoints": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "receivedBytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "sentBytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "failedRequests": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "timedOutRequests": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "droppedRequests": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "reconnects": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "queued": {
+                "type": "integer"
+              },
+              "inFlight": {
+                "type": "integer"
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "generation": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "queueCapacity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "rates": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MetricRates"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rateStatus": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "warmup",
+                  "measured"
+                ]
+              },
+              "rateWindowMs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "description": "累计计数为本运行实例的实时快照，通道restart/reconnect保留；rates/rateWindowMs为服务端定时采样窗口，以GET /metrics sampledAt和serviceInstanceId/runtimeEpoch判定。queued与inFlight共同占用queueCapacity；droppedRequests也包含积压旧值合并，不能称为全部网络丢包。禁用通道无运行统计对象。"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "role",
+          "enabled",
+          "state",
+          "config"
+        ]
+      },
+      "Audit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "time",
+          "action",
+          "resource",
+          "result",
+          "traceId"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "examples": [
+              "resync.required",
+              "runtime.state",
+              "runtime.recovery-failed",
+              "config.applying",
+              "config.result",
+              "config.draft",
+              "config.validated",
+              "channel.state",
+              "channel.command",
+              "event.error",
+              "storage.policy",
+              "storage.maintenance",
+              "forward-queue.disposition",
+              "storage.warning"
+            ]
+          },
+          "serviceTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "相关资源 ID；无特定资源的运行时事件可为空字符串。"
+          },
+          "sequence": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "十进制字符串；连接起始 resync.required 为0，普通通知使用进程内递增序号，不能据此持久续传。"
+          },
+          "configRevision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "普通通知为当前已提交配置版本，尚未应用时为null；初始resync.required始终为null，必须读取REST。"
+          }
+        },
+        "required": [
+          "type",
+          "serviceTime",
+          "resourceId",
+          "sequence",
+          "configRevision"
+        ],
+        "description": "WebSocket 管理状态通知，每条消息直接是此对象，没有 data 包裹，不传 SOE 正文。首次连接发送 resync.required，sequence=\"0\"、resourceId=\"system\"、configRevision=null；随后序号在服务进程内递增，进程重启会重置。所有事件均应触发重新读取相关 REST 快照。"
+      },
+      "History": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "status",
+          "createdAt",
+          "sha256"
+        ]
+      },
+      "DraftProject": {
+        "type": "object",
+        "description": "草稿原始 JSON 对象。保存接口允许保存尚未通过校验的工程，包括不合法 schemaVersion/字段；GET /config 原样返回。只有 POST /config/validate 才承诺按 schemaVersion 6 解码和预检，通过后才允许应用。",
+        "examples": [
+          {
+            "schemaVersion": 6,
+            "channels": []
+          }
+        ]
+      },
+      "CollectorStatus": {
+        "type": "object",
+        "properties": {
+          "attached": {
+            "type": "boolean"
+          },
+          "supportedBindings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unsupportedBindings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queuedEvents": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "rejectedEvents": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "effectiveConfigRevision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attached",
+          "supportedBindings",
+          "unsupportedBindings",
+          "queuedEvents",
+          "rejectedEvents",
+          "effectiveConfigRevision"
+        ],
+        "description": "当前只订阅 enabled IEC104 Client DataInput 绑定的 SOE。queuedEvents 表示被异步写队列接纳，不是落盘确认；queuedEvents/rejectedEvents 是当前进程累计十进制字符串，换配置不重置。effectiveConfigRevision 未订阅时为空字符串。"
+      },
+      "EventQueueStatus": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maximumEvents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "maximumBytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 1073741824
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastErrorMessage": {
+            "type": "string"
+          },
+          "failedOperations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transportEnabled": {
+            "const": false
+          },
+          "pendingWrites": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pendingRequests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maximumPendingRequests": {
+            "const": 64
+          },
+          "collector": {
+            "$ref": "#/components/schemas/CollectorStatus"
+          },
+          "transport": {
+            "const": "not-integrated"
+          }
+        },
+        "required": [
+          "ready",
+          "count",
+          "bytes",
+          "maximumEvents",
+          "maximumBytes",
+          "lastError",
+          "failedOperations",
+          "transportEnabled",
+          "pendingWrites",
+          "pendingRequests",
+          "maximumPendingRequests",
+          "collector",
+          "transport"
+        ],
+        "description": "本地SQLite持久队列；IEC104及IEC61850报告SOE经过源绑定/时标校验后采集。count/bytes仅已提交记录，transportEnabled=false只描述本地管理模式。"
+      },
+      "EventTime": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "string",
+            "pattern": "^-?[0-9]+$"
+          },
+          "nanos": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999999999
+          }
+        },
+        "required": [
+          "seconds",
+          "nanos"
+        ]
+      },
+      "SourceEventTime": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventTime"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "precision": {
+                "enum": [
+                  "millisecond",
+                  "unknown"
+                ]
+              },
+              "trust": {
+                "enum": [
+                  "trusted",
+                  "untrusted"
+                ]
+              }
+            },
+            "required": [
+              "precision",
+              "trust"
+            ]
+          }
+        ]
+      },
+      "EventValue": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "singlePoint"
+              },
+              "value": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "doublePoint"
+              },
+              "value": {
+                "enum": [
+                  "intermediate",
+                  "off",
+                  "on",
+                  "indeterminate"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "int64"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^-?[0-9]+$"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "float64"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          }
+        ]
+      },
+      "EventQuality": {
+        "type": "object",
+        "properties": {
+          "validity": {
+            "enum": [
+              "good",
+              "suspect",
+              "bad"
+            ]
+          },
+          "freshness": {
+            "enum": [
+              "fresh",
+              "stale"
+            ]
+          },
+          "test": {
+            "type": "boolean"
+          },
+          "substituted": {
+            "type": "boolean"
+          },
+          "raw": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "protocol": {
+                "enum": [
+                  "iec104",
+                  "iec61850"
+                ]
+              },
+              "bits": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "required": [
+              "protocol",
+              "bits"
+            ]
+          }
+        },
+        "required": [
+          "validity",
+          "freshness",
+          "test",
+          "substituted",
+          "raw"
+        ]
+      },
+      "PersistedSoeEvent": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "eventKind": {
+            "const": "pointTransition"
+          },
+          "sequence": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "effectiveConfigRevision": {
+            "type": "string"
+          },
+          "pointId": {
+            "type": "string"
+          },
+          "bindingId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "sourceGeneration": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "value": {
+            "$ref": "#/components/schemas/EventValue"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/EventQuality"
+          },
+          "sourceTime": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SourceEventTime"
+              }
+            ]
+          },
+          "receivedTime": {
+            "$ref": "#/components/schemas/EventTime"
+          },
+          "sourceEventId": {
+            "type": "null"
+          },
+          "sourceSequence": {
+            "type": "null"
+          },
+          "origin": {
+            "const": "live"
+          },
+          "_sourceProtocol": {
+            "type": "string",
+            "enum": [
+              "iec104",
+              "iec61850"
+            ],
+            "description": "仅本地持久记录的来源协议；sender发送严格wire事件前移除此字段。"
+          }
+        },
+        "required": [
+          "eventId",
+          "eventKind",
+          "sequence",
+          "effectiveConfigRevision",
+          "pointId",
+          "bindingId",
+          "channelId",
+          "sourceGeneration",
+          "value",
+          "quality",
+          "sourceTime",
+          "receivedTime",
+          "sourceEventId",
+          "sourceSequence",
+          "origin"
+        ],
+        "description": "IEC104或IEC61850原始报告SOE。稳定eventId/sequence在持久事务分配，原生sourceEventId/sourceSequence未提供时为null；派生映射不重复采集。"
+      },
+      "EventQueueItem": {
+        "type": "object",
+        "properties": {
+          "queueId": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "streamId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "configRevision": {
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/PersistedSoeEvent"
+          },
+          "storedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "queueId",
+          "streamId",
+          "projectId",
+          "nodeId",
+          "configRevision",
+          "event",
+          "storedAt"
+        ]
+      },
+      "EventQueuePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventQueueItem"
+            },
+            "maxItems": 100
+          },
+          "nextAfterId": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "nextAfterId",
+          "hasMore"
+        ],
+        "description": "按全队列 queueId 升序，严格返回 queueId > after 的记录。nextAfterId 是本页最后 queueId；空页保持输入 after。hasMore 表示仍有后续记录。没有 total/offset/limit 字段，不确认或删除事件。limit 是记录上限，不是字节上限；入队原始事件上限 16 KiB，持久化后还含分配的 eventId/sequence 和导出信封，因此不是 16 KiB 响应上限。"
+      },
+      "RuntimeLog": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "time",
+          "level",
+          "resource",
+          "message"
+        ]
+      },
+      "ConfigStatus": {
+        "type": "object",
+        "properties": {
+          "draftRevision": {
+            "type": "string"
+          },
+          "validatedRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "activeRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "idle",
+              "applying",
+              "recovering",
+              "error"
+            ]
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Operation"
+              }
+            ]
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "draftRevision",
+          "validatedRevision",
+          "activeRevision",
+          "previousRevision",
+          "state",
+          "operation",
+          "lastError"
+        ],
+        "additionalProperties": false,
+        "description": "当前配置元信息；工程正文只通过 GET /config 获取。"
+      },
+      "MetricRates": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "receivedPointsPerSecond": {
+            "type": "number",
+            "minimum": 0
+          },
+          "submittedPointsPerSecond": {
+            "type": "number",
+            "minimum": 0
+          },
+          "receivedBytesPerSecond": {
+            "type": "number",
+            "minimum": 0
+          },
+          "sentBytesPerSecond": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "receivedPointsPerSecond",
+          "submittedPointsPerSecond",
+          "receivedBytesPerSecond",
+          "sentBytesPerSecond"
+        ],
+        "description": "计数差除以实际单调窗口秒数；提交转发速率不代表远端接收或持久确认，字节包含协议控制帧。"
+      },
+      "MetricCounters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "receivedPoints": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "submittedPoints": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "receivedBytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "sentBytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "receivedPoints",
+          "submittedPoints",
+          "receivedBytes",
+          "sentBytes"
+        ]
+      },
+      "RuntimeMetrics": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "serviceInstanceId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "当前服务进程身份；与 runtimeEpoch 联合判断统计实例。"
+          },
+          "runtimeEpoch": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "当前进程内单调统计代次；新工程运行实例、成员变化或计数下降时递增。重连/通道独立启停不清零。"
+          },
+          "activeRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtimeState": {
+            "enum": [
+              "empty",
+              "ready",
+              "starting",
+              "running",
+              "degraded",
+              "stopping",
+              "stopped",
+              "error"
+            ],
+            "description": "empty 表示尚无已应用工程；无 enabled 通道的已应用工程为 ready；只有实际启动的运行时才会为 running。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "no-runtime",
+              "idle",
+              "warmup",
+              "measured",
+              "overflow"
+            ]
+          },
+          "sampledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "sampleAgeMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "targetWindowMs": {
+            "const": 10000
+          },
+          "elapsedWindowMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "最近采样与窗口基线之间的实际单调时长；目标10秒，启动可较短，调度延迟可较长。"
+          },
+          "counters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricCounters"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricRates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "counterOverflow": {
+            "type": "boolean",
+            "description": "累计量聚合超出 uint64 时为 true，counters/rates 为 null，不回绕。"
+          },
+          "queue": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "queued": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "inFlight": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "capacity": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "utilization": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1,
+                "description": "(queued+inFlight)/启用通道容量总和；零容量返回 null。"
+              }
+            },
+            "required": [
+              "queued",
+              "inFlight",
+              "capacity",
+              "utilization"
+            ],
+            "description": "HTTP 查询时的即时内存请求队列快照，包括各类运行请求；不是 SOE 持久补发积压。"
+          }
+        },
+        "required": [
+          "serviceInstanceId",
+          "runtimeEpoch",
+          "activeRevision",
+          "runtimeState",
+          "status",
+          "sampledAt",
+          "sampleAgeMs",
+          "targetWindowMs",
+          "elapsedWindowMs",
+          "counters",
+          "rates",
+          "counterOverflow",
+          "queue"
+        ],
+        "description": "管理 worker 每秒独立采样；HTTP读取不推进采样。累计量/速率以sampledAt为准，队列为读取时快照；没有工程 no-runtime、无启用通道 idle，均 rates=null。启用通道初始单样本 warmup；有效窗口 measured。仅覆盖本地管理运行时，不是 SCADA 纳管传输指标或端到端延迟。"
+      },
+      "PointImportSource": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv",
+              "xlsx"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2097152
+          },
+          "sheetName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "工作表名称，精确匹配工作簿中的名称。"
+          },
+          "headerRow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Excel 中实际表头行号（1开始）；此前行不作为点数据。"
+          }
+        },
+        "required": [
+          "fileName",
+          "format",
+          "sha256",
+          "bytes"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "xlsx"
+                }
+              },
+              "required": [
+                "format"
+              ]
+            },
+            "then": {},
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "sheetName"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "headerRow"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "PointImportMapping": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "name": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "type": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "inputIoa": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "outputIoa": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "unit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 63
+          },
+          "description": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 63
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "inputIoa",
+          "outputIoa"
+        ],
+        "additionalProperties": false
+      },
+      "PointImportFile": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv",
+              "xlsx"
+            ]
+          },
+          "contentBase64": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 2796204,
+            "contentEncoding": "base64",
+            "description": "标准带padding的canonical base64，原始CSV/TSV UTF-8文件或XLSX压缩文件不超过2MiB；仅处理上传内容，不接受服务端路径。"
+          },
+          "sheetName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "工作表名称，精确匹配工作簿中的名称。"
+          },
+          "headerRow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Excel 中实际表头行号（1开始）；此前行不作为点数据。"
+          }
+        },
+        "required": [
+          "fileName",
+          "format",
+          "contentBase64"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "xlsx"
+                }
+              },
+              "required": [
+                "format"
+              ]
+            },
+            "then": {},
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "sheetName"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "headerRow"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "XLSX不指定sheetName时仅发现工作表；指定时按headerRow（默认1）读取表头及样例。CSV/TSV拒绝Excel选择字段。只支持非加密、无宏的.xlsx。"
+      },
+      "PointImportInspection": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/PointImportSource"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 63
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "name"
+              ]
+            },
+            "maxItems": 64
+          },
+          "sampleRows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "minimum": 2
+                },
+                "cells": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 64
+                }
+              },
+              "required": [
+                "row",
+                "cells"
+              ]
+            },
+            "maxItems": 5
+          },
+          "sheets": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "工作表名称，精确匹配工作簿中的名称。"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "visible",
+                    "hidden",
+                    "veryHidden"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "selectedSheet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "headerRow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Excel 中实际表头行号（1开始）；此前行不作为点数据。"
+          }
+        },
+        "required": [
+          "source",
+          "headers",
+          "sampleRows"
+        ],
+        "description": "CSV/TSV检查表头及前5条逻辑记录；XLSX先发现工作表，再显式选择工作表/表头行读取最多5条非空样例。完整校验由异步任务完成。空XLSX表头可返回headers=[]供用户调整行号；重复名称用列index选择。Excel样例和报告行号为实际物理行。",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "source": {
+                  "properties": {
+                    "format": {
+                      "const": "xlsx"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                }
+              },
+              "required": [
+                "source"
+              ]
+            },
+            "then": {
+              "required": [
+                "sheets",
+                "selectedSheet",
+                "headerRow"
+              ]
+            }
+          }
+        ]
+      },
+      "PointImportCreate": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv",
+              "xlsx"
+            ]
+          },
+          "contentBase64": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 2796204,
+            "contentEncoding": "base64",
+            "description": "标准带padding的canonical base64，原始CSV/TSV UTF-8文件或XLSX压缩文件不超过2MiB；仅处理上传内容，不接受服务端路径。"
+          },
+          "expectedRevision": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "mapping": {
+            "$ref": "#/components/schemas/PointImportMapping"
+          },
+          "inputChannelId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outputChannelId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sheetName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "工作表名称，精确匹配工作簿中的名称。"
+          },
+          "headerRow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Excel 中实际表头行号（1开始）；此前行不作为点数据。"
+          }
+        },
+        "required": [
+          "fileName",
+          "format",
+          "contentBase64",
+          "expectedRevision",
+          "mapping",
+          "inputChannelId",
+          "outputChannelId"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "xlsx"
+                }
+              },
+              "required": [
+                "format"
+              ]
+            },
+            "then": {
+              "required": [
+                "sheetName",
+                "headerRow"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "sheetName"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "headerRow"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "XLSX必须显式提供工作表和表头行；最多256个ZIP条目、32个工作表、100000条共享字符串；单项16MiB、总展开32MiB，64列、字段2048 UTF-16单元、10000条非空数据行。公式、错误、日期类型单元格及加密/宏/ZIP64等不支持，不能使用缓存公式值。候选点和绑定继续完整工程预检，任何错误都不可提交。"
+      },
+      "PointImportRow": {
+        "type": "object",
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 2
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ]
+          },
+          "inputIoa": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ]
+          },
+          "outputIoa": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "row",
+          "valid"
+        ],
+        "description": "行号按逻辑CSV/TSV记录计数，表头为1，多行引号仍是一条记录。非法字段可保留原始文本。"
+      },
+      "PointImportIssue": {
+        "type": "object",
+        "properties": {
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "column": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "row",
+          "column",
+          "code",
+          "message"
+        ],
+        "description": "column为0-based列index；记录/全局错误可以为null。"
+      },
+      "PointImportJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "parsing",
+              "validating",
+              "ready",
+              "failed",
+              "cancelling",
+              "cancelled",
+              "committed"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "baseRevision": {
+            "type": "string"
+          },
+          "committedRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/PointImportSource"
+          },
+          "mapping": {
+            "$ref": "#/components/schemas/PointImportMapping"
+          },
+          "inputChannelId": {
+            "type": "string"
+          },
+          "outputChannelId": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "bytesRead": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytesTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rowsRead": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "archive",
+                  "workbook",
+                  "strings",
+                  "worksheet",
+                  "rows",
+                  "complete"
+                ],
+                "description": "实际解析阶段；bytesRead始终为上传原始字节进度，不是解压XML字节。"
+              }
+            },
+            "required": [
+              "bytesRead",
+              "bytesTotal",
+              "rowsRead"
+            ]
+          },
+          "statistics": {
+            "type": "object",
+            "properties": {
+              "rowCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "validRows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "invalidRows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "errorCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "errorsTruncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "rowCount",
+              "validRows",
+              "invalidRows",
+              "errorCount",
+              "errorsTruncated"
+            ]
+          },
+          "preflight": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "passed",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "createdAt",
+          "updatedAt",
+          "expiresAt",
+          "baseRevision",
+          "committedRevision",
+          "source",
+          "mapping",
+          "inputChannelId",
+          "outputChannelId",
+          "progress",
+          "statistics",
+          "preflight",
+          "error"
+        ],
+        "description": "解析任务仅在内存中，最多4个、15分钟TTL，旧终态可被驱逐，进程重启后404。单独有界解析pool，实际字节/记录进度；完整工程预检在管理worker。仅ready且无任何行错误和预检通过才可提交，取消不删除草稿或运行配置。",
+        "allOf": [
+          {
+            "properties": {
+              "source": {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "xlsx"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "sheetName",
+                    "headerRow"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PointImportHistory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "baseRevision": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string",
+            "const": "single-admin-token"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PointImportSource"
+          },
+          "mapping": {
+            "$ref": "#/components/schemas/PointImportMapping"
+          },
+          "inputChannelId": {
+            "type": "string"
+          },
+          "outputChannelId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "preflight": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "passed"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "rowCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "jobId",
+          "revision",
+          "baseRevision",
+          "operator",
+          "source",
+          "mapping",
+          "inputChannelId",
+          "outputChannelId",
+          "createdAt",
+          "preflight",
+          "rowCount"
+        ],
+        "description": "与新草稿及审计同SQLite事务持久保存的来源记录，单一管理令牌不代表实名多账号。原文件与临时错误报告不持久保存。",
+        "allOf": [
+          {
+            "properties": {
+              "source": {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "xlsx"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "sheetName",
+                    "headerRow"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ForwardFilter": {
+        "type": "object",
+        "properties": {
+          "pointIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "qualities": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "good",
+                "suspect",
+                "bad"
+              ]
+            }
+          },
+          "minimum": {
+            "type": "number"
+          },
+          "maximum": {
+            "type": "number"
+          }
+        },
+        "required": []
+      },
+      "ForwardSendPolicy": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "onChange",
+              "everyUpdate",
+              "periodic",
+              "changeOrPeriodic"
+            ]
+          },
+          "deadband": {
+            "type": "number",
+            "minimum": 0
+          },
+          "intervalMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 86400000
+          },
+          "durable": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "ForwardRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceChannelId": {
+            "type": "string"
+          },
+          "targetChannelId": {
+            "type": "string"
+          },
+          "mappingGroupId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ForwardFilter"
+          },
+          "sendPolicy": {
+            "$ref": "#/components/schemas/ForwardSendPolicy"
+          }
+        },
+        "required": [
+          "id",
+          "sourceChannelId",
+          "targetChannelId",
+          "mappingGroupId"
+        ]
+      },
+      "ForwardQueueStatus": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          },
+          "maximumRequests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maximumPerTarget": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maximumBytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "rejectedThisProcess": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "activeScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "activeCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "quarantinedCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "lastCompletion": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ForwardCompletion"
+              }
+            ]
+          },
+          "inFlight": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "targets": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/ForwardQueueTarget"
+            }
+          },
+          "semantics": {
+            "type": "string"
+          },
+          "isolatedCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "ready",
+          "maximumRequests",
+          "maximumPerTarget",
+          "maximumBytes",
+          "rejectedThisProcess",
+          "lastError",
+          "activeScope",
+          "count",
+          "bytes",
+          "activeCount",
+          "quarantinedCount",
+          "lastCompletion",
+          "inFlight",
+          "targets",
+          "semantics",
+          "isolatedCount"
+        ]
+      },
+      "StoragePolicy": {
+        "type": "object",
+        "properties": {
+          "revisionCount": {
+            "type": "integer",
+            "default": 20,
+            "minimum": 2,
+            "maximum": 1000
+          },
+          "operationsDays": {
+            "type": "integer",
+            "default": 30,
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "operationsCount": {
+            "type": "integer",
+            "default": 2000,
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "auditDays": {
+            "type": "integer",
+            "default": 90,
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "auditCount": {
+            "type": "integer",
+            "default": 10000,
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "importHistoryDays": {
+            "type": "integer",
+            "default": 90,
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "importHistoryCount": {
+            "type": "integer",
+            "default": 2000,
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "logsDays": {
+            "type": "integer",
+            "default": 7,
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "logsCount": {
+            "type": "integer",
+            "default": 2000,
+            "minimum": 1,
+            "maximum": 2000
+          },
+          "autoMaintenanceEnabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "autoMaintenanceIntervalMinutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 1440,
+            "default": 60
+          },
+          "autoMaintenanceBatchRows": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 1000,
+            "default": 200
+          },
+          "lowSpaceWarningMiB": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 8192,
+            "default": 256
+          }
+        },
+        "required": [
+          "revisionCount",
+          "operationsDays",
+          "operationsCount",
+          "auditDays",
+          "auditCount",
+          "importHistoryDays",
+          "importHistoryCount",
+          "logsDays",
+          "logsCount",
+          "autoMaintenanceEnabled",
+          "autoMaintenanceIntervalMinutes",
+          "autoMaintenanceBatchRows",
+          "lowSpaceWarningMiB"
+        ],
+        "additionalProperties": false
+      },
+      "StorageStatus": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 3
+          },
+          "policyRevision": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/StoragePolicy"
+          },
+          "policyUpdatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "availableDiskBytes": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[0-9]+$"
+              },
+              "lowDiskSpace": {
+                "type": "boolean"
+              },
+              "minimumFreeBytes": {
+                "const": "67108864"
+              },
+              "database": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "const": "forwarder.db"
+                  },
+                  "databaseBytes": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "walBytes": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "shmBytes": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "pageSizeBytes": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "pageCount": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "freePages": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "maximumPages": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "maximumDatabaseBytes": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  }
+                },
+                "required": [
+                  "file",
+                  "databaseBytes",
+                  "walBytes",
+                  "shmBytes",
+                  "pageSizeBytes",
+                  "pageCount",
+                  "freePages",
+                  "maximumPages",
+                  "maximumDatabaseBytes"
+                ],
+                "additionalProperties": false
+              },
+              "queues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "pattern": "^(?:events(?:-authority-[0-9]+)?|forwarding-authority-[0-9]+)\\.db$"
+                    },
+                    "databaseBytes": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "walBytes": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "shmBytes": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "databaseBytes",
+                    "walBytes",
+                    "shmBytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "queuesExcludedFromMaintenance": {
+                "const": true
+              },
+              "warningDiskSpace": {
+                "type": "boolean"
+              },
+              "warningFreeBytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "required": [
+              "availableDiskBytes",
+              "lowDiskSpace",
+              "minimumFreeBytes",
+              "database",
+              "queues",
+              "queuesExcludedFromMaintenance",
+              "warningDiskSpace",
+              "warningFreeBytes"
+            ],
+            "additionalProperties": false
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "revisions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "operations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "audit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "importHistory": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "logs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "revisions",
+              "operations",
+              "audit",
+              "importHistory",
+              "logs"
+            ]
+          },
+          "preview": {
+            "type": "object",
+            "properties": {
+              "asOf": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "delete": {
+                "type": "object",
+                "properties": {
+                  "revisions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "operations": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "audit": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "importHistory": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "logs": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "revisions",
+                  "operations",
+                  "audit",
+                  "importHistory",
+                  "logs"
+                ],
+                "additionalProperties": false
+              },
+              "protectedRevisionCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "protectedRevisions": {
+                "type": "object",
+                "properties": {
+                  "draft": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9]+$"
+                  },
+                  "active": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9]+$"
+                  },
+                  "previous": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9]+$"
+                  },
+                  "validated": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9]+$"
+                  },
+                  "nonterminalOperations": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "retainedImportHistory": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "queueSourceRevisionCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "draft",
+                  "active",
+                  "previous",
+                  "validated",
+                  "nonterminalOperations",
+                  "retainedImportHistory",
+                  "queueSourceRevisionCount"
+                ],
+                "additionalProperties": false
+              },
+              "nonterminalOperations": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "asOf",
+              "delete",
+              "protectedRevisionCount",
+              "protectedRevisions",
+              "nonterminalOperations"
+            ],
+            "additionalProperties": false
+          },
+          "lastMaintenance": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "executedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "policyRevision": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "draftRevision": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "removed": {
+                "type": "object",
+                "properties": {
+                  "revisions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "operations": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "audit": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "importHistory": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "logs": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "revisions",
+                  "operations",
+                  "audit",
+                  "importHistory",
+                  "logs"
+                ],
+                "additionalProperties": false
+              },
+              "checkpoint": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "const": "PASSIVE"
+                  },
+                  "stage": {
+                    "const": "beforeMaintenance"
+                  },
+                  "busy": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "logFrames": {
+                    "type": "integer",
+                    "minimum": -1
+                  },
+                  "checkpointedFrames": {
+                    "type": "integer",
+                    "minimum": -1
+                  }
+                },
+                "required": [
+                  "mode",
+                  "stage",
+                  "busy",
+                  "logFrames",
+                  "checkpointedFrames"
+                ],
+                "additionalProperties": false
+              },
+              "mode": {
+                "enum": [
+                  "manual",
+                  "automatic"
+                ]
+              },
+              "batchRows": {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 1000
+              },
+              "limited": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "executedAt",
+              "policyRevision",
+              "draftRevision",
+              "removed",
+              "checkpoint"
+            ],
+            "additionalProperties": false
+          },
+          "autoMaintenance": {
+            "$ref": "#/components/schemas/StorageAutoMaintenance"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "policyRevision",
+          "policy",
+          "policyUpdatedAt",
+          "usage",
+          "counts",
+          "preview",
+          "lastMaintenance",
+          "autoMaintenance"
+        ]
+      },
+      "ForwardQueueTarget": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "storedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastError": {
+            "type": "string"
+          },
+          "inFlight": {
+            "type": "boolean"
+          },
+          "retryInMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "channelId",
+          "valid",
+          "attempts",
+          "storedAt",
+          "lastError",
+          "inFlight",
+          "retryInMs"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardCompletion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "evidence": {
+            "enum": [
+              "localModelUpdated",
+              "protocolSubmitted",
+              "protocolConfirmed"
+            ]
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "channelId",
+          "evidence",
+          "time"
+        ],
+        "additionalProperties": false
+      },
+      "Iec61850Resource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "contentBase64": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 2796204
+          }
+        },
+        "required": [
+          "id",
+          "fileName",
+          "sha256",
+          "contentBase64"
+        ],
+        "additionalProperties": false,
+        "description": "Forwarder 本地工程扩展：id 必须等于原始 SCL 字节 SHA-256；仅 .scd/.icd/.cid/.scl basename；严格 Base64，单资源≤2 MiB；绑定随工程修订保留。Forward v1 纳管发布不支持此扩展。"
+      },
+      "Iec61850CatalogPoint": {
+        "type": "object",
+        "properties": {
+          "ied": {
+            "type": "string"
+          },
+          "accessPoint": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "valueReference": {
+            "type": "string"
+          },
+          "fc": {
+            "enum": [
+              "ST",
+              "MX"
+            ]
+          },
+          "kind": {
+            "enum": [
+              0,
+              1
+            ]
+          },
+          "valueType": {
+            "enum": [
+              0,
+              1,
+              2
+            ]
+          },
+          "qualityReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timestampReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ied",
+          "accessPoint",
+          "domain",
+          "valueReference",
+          "fc",
+          "kind",
+          "valueType",
+          "qualityReference",
+          "timestampReference"
+        ],
+        "additionalProperties": false
+      },
+      "Iec61850CatalogReport": {
+        "type": "object",
+        "properties": {
+          "ied": {
+            "type": "string"
+          },
+          "accessPoint": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "reportControlReference": {
+            "type": "string"
+          },
+          "dataset": {
+            "type": "string"
+          },
+          "buffered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ied",
+          "accessPoint",
+          "domain",
+          "reportControlReference",
+          "dataset",
+          "buffered"
+        ],
+        "additionalProperties": false
+      },
+      "Iec61850Inspection": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "$ref": "#/components/schemas/Iec61850Resource"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2097152
+          },
+          "catalog": {
+            "type": "object",
+            "properties": {
+              "ieds": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "accessPoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "accessPoints"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "points": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": {
+                  "$ref": "#/components/schemas/Iec61850CatalogPoint"
+                }
+              },
+              "reports": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": {
+                  "$ref": "#/components/schemas/Iec61850CatalogReport"
+                }
+              },
+              "totals": {
+                "type": "object",
+                "properties": {
+                  "ieds": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "points": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reports": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unsupported": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "ieds",
+                  "points",
+                  "reports",
+                  "unsupported"
+                ],
+                "additionalProperties": false
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ieds",
+              "points",
+              "reports",
+              "totals",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "resource",
+          "bytes",
+          "catalog"
+        ],
+        "additionalProperties": false,
+        "description": "仅检查模型，不创建草稿、不保存文件。目录最多返回每类1000项；truncated时可手填完整模型中的引用。XML深度≤64、节点≤100000、展开节点≤100000、叶≤10000；禁止DTD、实体和模板递归。Read只读值，质量为Suspect且无源时间；报告才能组合q/t。 当前仅标量，声明count数组显式422拒绝；模板深度≤32、展开字符串/DA复制子树预算16MiB。"
+      },
+      "StorageAutoMaintenance": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "disabled",
+              "waiting",
+              "busy",
+              "running",
+              "failed"
+            ]
+          },
+          "policyRevision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastAttemptAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "skippedBusy": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "lastResult": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "traceId": {
+                    "type": "string"
+                  },
+                  "time": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "removed": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "revisions": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "operations": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "audit": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "importHistory": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "logs": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "revisions",
+                          "operations",
+                          "audit",
+                          "importHistory",
+                          "logs"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "status",
+                  "code",
+                  "message",
+                  "traceId",
+                  "time",
+                  "removed"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "state",
+          "policyRevision",
+          "nextRunAt",
+          "lastAttemptAt",
+          "skippedBusy",
+          "lastResult"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueScope": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "isolatedCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "firstId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          },
+          "lastId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          },
+          "oldestAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "newestAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "contentWatermark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "scope",
+          "active",
+          "count",
+          "bytes",
+          "isolatedCount",
+          "firstId",
+          "lastId",
+          "oldestAt",
+          "newestAt",
+          "contentWatermark"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueScopes": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ForwardQueueScope"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activeScope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "total",
+          "activeScope"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "payloadBase64": {
+            "type": "string",
+            "maxLength": 43692
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "actualSha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "storedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isolated": {
+            "type": "boolean"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "head": {
+            "type": "boolean"
+          },
+          "exportTruncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "channelId",
+          "payloadBase64",
+          "sha256",
+          "actualSha256",
+          "bytes",
+          "storedAt",
+          "attempts",
+          "lastError",
+          "isolated",
+          "valid",
+          "head",
+          "exportTruncated"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueRecords": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "after": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ForwardQueueRecord"
+            }
+          },
+          "nextAfter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          },
+          "contentWatermark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "exportBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1048576
+          },
+          "consistentSnapshot": {
+            "const": false
+          }
+        },
+        "required": [
+          "scope",
+          "after",
+          "limit",
+          "items",
+          "nextAfter",
+          "contentWatermark",
+          "exportBytes",
+          "consistentSnapshot"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueDisposition": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "enum": [
+              "discardScope",
+              "quarantineHead"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "channelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watermark": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "actor": {
+            "const": "single-admin-token"
+          },
+          "records": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "firstId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          },
+          "lastId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "id",
+          "time",
+          "action",
+          "scope",
+          "channelId",
+          "watermark",
+          "reason",
+          "traceId",
+          "actor",
+          "records",
+          "bytes",
+          "firstId",
+          "lastId"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueDispositions": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ForwardQueueDisposition"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "total"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueDispositionResult": {
+        "type": "object",
+        "properties": {
+          "disposition": {
+            "$ref": "#/components/schemas/ForwardQueueDisposition"
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "contentWatermark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "remainingCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "remainingBytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "disposition",
+          "scope",
+          "contentWatermark",
+          "remainingCount",
+          "remainingBytes"
+        ],
+        "additionalProperties": false
+      },
+      "ForwardQueueDispositionRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "discardScope"
+              },
+              "scope": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "expectedWatermark": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "confirm": {
+                "const": true
+              }
+            },
+            "required": [
+              "action",
+              "scope",
+              "expectedWatermark",
+              "reason",
+              "confirm"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "quarantineHead"
+              },
+              "scope": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "expectedWatermark": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "confirm": {
+                "const": true
+              },
+              "channelId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "action",
+              "scope",
+              "expectedWatermark",
+              "reason",
+              "confirm",
+              "channelId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ConfigurationRevision": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "project": {
+            "type": "object"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "status": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "forwardScope": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "revision",
+          "project",
+          "sha256",
+          "status",
+          "createdAt",
+          "forwardScope"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

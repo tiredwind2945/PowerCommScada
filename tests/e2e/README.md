@@ -8,7 +8,7 @@ SCADA 和 Forward 均使用独立服务进程，MySQL 使用真实的临时 MySQ
 
 - Linux、非 root 用户；本机有 MySQL 8 的 `mysqld` / `mysql`、OpenSSL、Python 3.10+、Node 20+。
 - Qt6 的 QMYSQL 插件及客户端运行库可用；需要额外插件目录时设置 `QT_PLUGIN_PATH`。
-- 独立构建的 Forward 可执行文件，以及已安装的 Framework/app CMake 包。Forward 须包含 `ManagedPointSource` 恢复修复，并协商 `configReplace`、实现运行子集替换和失败恢复（见验收记录）。
+- 本仓 `linux-scada` 构建的两个服务与 Framework/app 链接依赖。Forward 须包含 `ManagedPointSource` 恢复修复，并协商 `configReplace`、实现运行子集替换和失败恢复（见验收记录）。
 - 安装浏览器测试依赖：`npm ci --prefix tests/e2e`。可用已安装的 Chrome，或在 `tests/e2e` 执行 `npx playwright install chromium`。
 
 ## 构建与运行
@@ -16,14 +16,9 @@ SCADA 和 Forward 均使用独立服务进程，MySQL 使用真实的临时 MySQ
 在仓库根目录执行，以下环境变量由本机依赖位置提供：
 
 ```bash
-cmake -S . -B .build/minimal-loop -G Ninja \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_PREFIX_PATH="$QT_ROOT;$POWERCOMM_APP_PREFIX" \
-  -DPOWERCOMMSCADA_BUILD_TESTS=ON \
-  -DPOWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION=ON \
-  -DPOWERCOMMFORWARDER_TEST_EXECUTABLE="$POWERCOMMFORWARDER_TEST_EXECUTABLE"
-cmake --build .build/minimal-loop -j 2
-python3 tests/tools/run_minimal_loop.py --build-dir .build/minimal-loop \
+cmake --preset linux-scada -DQt6_ROOT="$QT_ROOT"
+cmake --build --preset linux-scada --parallel 2
+python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-scada \
   --browser /usr/bin/google-chrome
 ```
 
@@ -63,9 +58,9 @@ CTest 中的 `powercommscada_integration_minimal_loop` 为显式启用项：未�
 完整复现本轮增量：
 
 ```sh
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-framework-validation \
+python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-scada \
   --browser /usr/bin/google-chrome --events --reconcile
-python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux-framework-validation
+python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux-scada
 ```
 
 事件确认仍为 `locallyPersisted`；此处历史消费者恢复不代表告警/通知或 `targetCommitted` 已交付。
@@ -75,12 +70,11 @@ python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux-framewor
 
 `managed_iec61850.cjs` 使用真实生产 SCADA/Forwarder、双向 TLS 和真实 MySQL 8，设备为独立 MMS 测试进程。通过实际草稿 HTTP 创建 MMS 通道与逻辑点，再经有界 `runtimeModelBase64` 提交含 SCL 的 schema6 模型；没有绕过权限、节点归属、双版本检查或发布任务。它使用 Playwright 的 API 请求客户端，浏览器界面人工验证另记，不能把 API 请求称为浏览器操作。
 
-先按上述 Framework/app 验证构建方式生成 SCADA，并构建 Forwarder 的启用测试 `linux-ci` 目录（含 `powercommforwarder_iec61850_fixture`），再运行：
+先按上述 `linux-scada` 预设生成两个服务与 MMS 源夹具（`tests/forward/powercommforwarder_iec61850_fixture`），再运行：
 
 ```sh
 python3 tests/tools/run_managed_iec61850.py \
-  --scada-build-dir .build/linux-framework-validation \
-  --forwarder-build-dir ../powercommforwarder/.build/linux-ci \
+  --scada-build-dir .build/linux-scada \
   --responses /tmp/mms-managed-responses.json
 python3 tests/contracts/validate_managed_iec61850.py /tmp/mms-managed-responses.json
 ```

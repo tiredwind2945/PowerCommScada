@@ -1,3 +1,10 @@
+# Forward owns the sole protocol runtime and has no dependency on SCADA business
+# targets. A forwarding-only build does not even configure those targets.
+add_subdirectory(forward)
+if(NOT POWERCOMMSCADA_BUILD_SERVER)
+    return()
+endif()
+
 # SCADA 后端模块（需求文档 §18）。每个业务目标当前只导出模块工厂，
 # 不包含尚未实现的领域服务。组合根通过模块描述验证依赖和生命周期。
 include(cmake/AddPowerCommScadaModule.cmake)
