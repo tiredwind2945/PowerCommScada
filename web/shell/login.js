@@ -142,6 +142,8 @@ function routeAfterLogin() {
 }
 
 function showLogin() {
+  document.querySelector("body").setAttribute("data-view", "login");
+  document.querySelector("#header-session").hidden = true;
   loginView.hidden = false;
   shellView.hidden = true;
   passwordInput.value = "";
@@ -150,14 +152,15 @@ function showLogin() {
 
 function workspaceDescription(id) {
   return {
-    ops: "实时画面、告警、SOE 与趋势",
-    engineering: "工程草稿、点表、规则与发布",
-    diagnostics: "系统健康、链路与受控诊断"
+    ops: "查看接线图、设备状态和告警",
+    engineering: "配置采集设备、点表和转发",
+    diagnostics: "检查连接、查看日志、排查故障"
   }[id] || "进入授权工作区";
 }
 
 function renderWorkspaceCards(items) {
   workspaceList.replaceChildren();
+  workspaceList.setAttribute("data-count", String(items.length));
   items.forEach((workspace, index) => {
     const link = document.createElement("a");
     link.className = "workspace-card";
@@ -167,19 +170,34 @@ function renderWorkspaceCards(items) {
       navigate(workspace.entryPath);
     });
 
-    const number = document.createElement("span");
-    number.className = "number";
-    number.textContent = String(index + 1).padStart(2, "0");
+    const icon = document.createElement("span");
+    icon.className = "workspace-icon";
+    icon.setAttribute("aria-hidden", "true");
+    const iconImage = document.createElement("img");
+    const iconName = {ops: "monitor", engineering: "gear", diagnostics: "wrench"}[workspace.id] || "buildings";
+    iconImage.src = `/assets/home/${iconName}.svg`;
+    iconImage.alt = "";
+    iconImage.width = 32;
+    iconImage.height = 32;
+    icon.append(iconImage);
     const copy = document.createElement("div");
+    copy.className = "workspace-copy";
     const title = document.createElement("h2");
     title.textContent = workspace.name;
     const description = document.createElement("p");
     description.textContent = workspaceDescription(workspace.id);
-    const arrow = document.createElement("b");
-    arrow.textContent = "→";
-    arrow.setAttribute("aria-hidden", "true");
+    const action = document.createElement("span");
+    action.className = "workspace-entry-action";
+    const actionLabel = document.createElement("span");
+    actionLabel.textContent = `进入${workspace.name}`;
+    const arrow = document.createElement("img");
+    arrow.src = `/assets/home/${index === 0 ? "arrow-right-white" : "arrow-right"}.svg`;
+    arrow.alt = "";
+    arrow.width = 20;
+    arrow.height = 20;
+    action.append(actionLabel, arrow);
     copy.append(title, description);
-    link.append(number, copy, arrow);
+    link.append(icon, copy, action);
     workspaceList.append(link);
   });
 }
@@ -1609,13 +1627,20 @@ function renderRoute() {
 
   loginView.hidden = true;
   shellView.hidden = false;
+  document.querySelector("#header-session").hidden = false;
   passwordPanel.hidden = window.location.pathname !== "/password";
   const user = state.session.user || {};
+  document.querySelector("#session-user-name").textContent = user.displayName || user.username || "用户";
   document.querySelector("#welcome-copy").textContent =
-    `${user.displayName || user.username || "用户"}，请选择本次工作的入口。`;
+    "选择你要做的工作。";
 
   const items = workspaces();
+  document.querySelector("#home-context-status").textContent = `${items.length} 个工作区`;
+  document.querySelector("#home-context").hidden = true;
+  document.querySelector("#workspace-note").hidden = true;
   if (window.location.pathname === "/password") {
+    document.querySelector("body").setAttribute("data-view", "password");
+    document.querySelector("#welcome-copy").textContent = "管理你的账户密码。";
     workspaceList.hidden = true;
     emptyWorkspaces.hidden = true;
     workspacePanel.hidden = true;
@@ -1624,6 +1649,8 @@ function renderRoute() {
   }
   const active = items.find(item => item.entryPath === window.location.pathname);
   if (active) {
+    document.querySelector("body").setAttribute("data-view", "workspace");
+    document.querySelector("#welcome-copy").textContent = `当前工作区：${active.name}`;
     workspaceList.hidden = true;
     emptyWorkspaces.hidden = true;
     workspacePanel.hidden = false;
@@ -1643,11 +1670,21 @@ function renderRoute() {
     return;
   }
 
+  if (items.length === 1) {
+    navigate(items[0].entryPath, true);
+    return;
+  }
+
   if (state.ops.active) stopOpsMonitor();
   if (window.location.pathname !== "/workspaces")
     window.history.replaceState({}, "", "/workspaces");
   workspacePanel.hidden = true;
-  document.querySelector("#shell-title").textContent = "选择工作区";
+  document.querySelector("body").setAttribute("data-view", "workspaces");
+  document.querySelector("#home-context").hidden = false;
+  document.querySelector("#workspace-note").hidden = !items.some(item => item.id === "engineering");
+  document.querySelector("#shell-title").textContent = items.length ? "选择工作区" : "工作区入口";
+  if (!items.length)
+    document.querySelector("#welcome-copy").textContent = "当前账号没有可用工作区。";
   workspaceList.hidden = items.length === 0;
   emptyWorkspaces.hidden = items.length !== 0;
   renderWorkspaceCards(items);

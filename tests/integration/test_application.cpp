@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -70,7 +71,8 @@ QJsonObject requestJson(QNetworkAccessManager *client, const QByteArray &method,
 
 QByteArray requestBytes(QNetworkAccessManager *client, const QUrl &url,
                         int *statusCode, QByteArray *contentType = nullptr,
-                        QByteArray *contentSecurityPolicy = nullptr)
+                        QByteArray *contentSecurityPolicy = nullptr,
+                        QHash<QByteArray, QByteArray> *responseHeaders = nullptr)
 {
     QNetworkReply *reply = client->get(QNetworkRequest(url));
     QSignalSpy finished(reply, &QNetworkReply::finished);
@@ -85,6 +87,11 @@ QByteArray requestBytes(QNetworkAccessManager *client, const QUrl &url,
     if (contentSecurityPolicy) {
         *contentSecurityPolicy = reply->rawHeader(
             QByteArrayLiteral("Content-Security-Policy"));
+    }
+    if (responseHeaders) {
+        responseHeaders->clear();
+        for (const QByteArray &name : reply->rawHeaderList())
+            responseHeaders->insert(name.toLower(), reply->rawHeader(name));
     }
     const QByteArray body = reply->readAll();
     reply->deleteLater();
@@ -173,6 +180,7 @@ class TestApplication : public QObject
 private slots:
     void servesHealthAndStopsCleanly();
     void servesEmbeddedWebLoginPage();
+    void servesOnlyRegisteredWorkspaceHomeAssets();
     void servesStableErrorPayloads();
     void exposesActualTcpPeerToApplicationRoutes();
     void servesAsynchronousRoutesWithoutBlocking();
@@ -481,6 +489,13 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("connect-src 'self' ws: wss:")));
 
+    const QByteArray passwordHtml = requestBytes(
+        &client, QUrl(baseUrl + QStringLiteral("/password")), &statusCode,
+        &contentType, &contentSecurityPolicy);
+    QCOMPARE(statusCode, 200);
+    QCOMPARE(passwordHtml, html);
+    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
+
     const QByteArray script = requestBytes(
         &client, QUrl(baseUrl + QStringLiteral("/assets/login.js")),
         &statusCode, &contentType);
@@ -502,6 +517,77 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/css")));
     QVERIFY(channelStyles.contains(QByteArrayLiteral("pc-channel-table")));
 
+    application.stop();
+}
+
+void TestApplication::servesOnlyRegisteredWorkspaceHomeAssets()
+{
+    AppConfig config;
+    config.http.listenAddress = QStringLiteral("127.0.0.1");
+    config.http.port = 0;
+    Application application(config);
+    QString error;
+    QVERIFY2(application.start(&error), qPrintable(error));
+
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1")
+                                .arg(application.listeningPort());
+    QNetworkAccessManager client;
+    int statusCode = 0;
+    QByteArray contentType;
+    QHash<QByteArray, QByteArray> headers;
+    const QStringList names = {
+        QStringLiteral("home-brand.png"), QStringLiteral("buildings.svg"),
+        QStringLiteral("monitor.svg"), QStringLiteral("gear.svg"),
+        QStringLiteral("wrench.svg"), QStringLiteral("user.svg"),
+        QStringLiteral("arrow-right.svg"), QStringLiteral("arrow-right-white.svg"),
+        QStringLiteral("info.svg"),
+    };
+    for (const QString &name : names) {
+        const QByteArray body = requestBytes(
+            &client, QUrl(baseUrl + QStringLiteral("/assets/home/") + name),
+            &statusCode, &contentType, nullptr, &headers);
+        QCOMPARE(statusCode, 200);
+        QVERIFY(!body.isEmpty());
+        if (name.endsWith(QStringLiteral(".png"))) {
+            QCOMPARE(contentType, QByteArrayLiteral("image/png"));
+            QVERIFY(body.startsWith(QByteArray::fromHex("89504e470d0a1a0a")));
+        } else {
+            QCOMPARE(contentType, QByteArrayLiteral("image/svg+xml"));
+            QVERIFY(body.contains(QByteArrayLiteral("<svg")));
+        }
+        QCOMPARE(headers.value(QByteArrayLiteral("cache-control")), QByteArrayLiteral("no-store"));
+        QCOMPARE(headers.value(QByteArrayLiteral("x-content-type-options")), QByteArrayLiteral("nosniff"));
+        QCOMPARE(headers.value(QByteArrayLiteral("referrer-policy")), QByteArrayLiteral("no-referrer"));
+        QCOMPARE(headers.value(QByteArrayLiteral("cross-origin-resource-policy")), QByteArrayLiteral("same-origin"));
+    }
+
+    const QByteArray styles = requestBytes(
+        &client, QUrl(baseUrl + QStringLiteral("/assets/login.css")),
+        &statusCode, &contentType, nullptr, &headers);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/css")));
+    QFile originalStyles(QStringLiteral(":/powercommscada/web/shell/login.css"));
+    QFile homeStyles(QStringLiteral(":/powercommscada/web/shell/workspace-home.css"));
+    QVERIFY(originalStyles.open(QIODevice::ReadOnly));
+    QVERIFY(homeStyles.open(QIODevice::ReadOnly));
+    const QByteArray originalStyleBytes = originalStyles.readAll();
+    const QByteArray homeStyleBytes = homeStyles.readAll();
+    QVERIFY(!originalStyleBytes.isEmpty());
+    QVERIFY(!homeStyleBytes.isEmpty());
+    QVERIFY(styles.startsWith(originalStyleBytes));
+    QVERIFY(styles.endsWith(homeStyleBytes));
+    QCOMPARE(headers.value(QByteArrayLiteral("x-content-type-options")), QByteArrayLiteral("nosniff"));
+    QCOMPARE(headers.value(QByteArrayLiteral("cross-origin-resource-policy")), QByteArrayLiteral("same-origin"));
+
+    for (const QString &path : {
+             QStringLiteral("/assets/home/unknown.svg"),
+             QStringLiteral("/assets/home/index.html"),
+             QStringLiteral("/assets/home/home-brand.png/extra"),
+             QStringLiteral("/assets/home/%2e%2e%2flogin.js"),
+             QStringLiteral("/assets/workspace-home.css")}) {
+        requestBytes(&client, QUrl(baseUrl + path), &statusCode, &contentType);
+        QCOMPARE(statusCode, 404);
+    }
     application.stop();
 }
 

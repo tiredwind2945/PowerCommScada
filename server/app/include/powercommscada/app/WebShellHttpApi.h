@@ -12,6 +12,11 @@ namespace powercommscada::app {
 class WebShellHttpApi final
 {
 public:
+    enum class HomeAsset {
+        Brand, Buildings, Monitor, Gear, Wrench, User,
+        ArrowRight, ArrowRightWhite, Info
+    };
+
     WebShellHttpApi();
 
     transport::HttpResponse index() const;
@@ -19,6 +24,7 @@ public:
     transport::HttpResponse script() const;
     transport::HttpResponse channelScript() const;
     transport::HttpResponse channelStylesheet() const;
+    transport::HttpResponse homeAsset(HomeAsset asset) const;
 
 private:
     static transport::HttpResponse resource(QStringView path,

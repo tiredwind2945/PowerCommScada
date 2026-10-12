@@ -79,6 +79,7 @@ const QString kPublicationDispatchPath =
 const QString kWebRootPath = QStringLiteral("/");
 const QString kLoginPagePath = QStringLiteral("/login");
 const QString kWorkspacePagePath = QStringLiteral("/workspaces");
+const QString kPasswordPagePath = QStringLiteral("/password");
 const QString kOpsPagePath = QStringLiteral("/ops");
 const QString kEngineeringPagePath = QStringLiteral("/engineering");
 const QString kDiagnosticsPagePath = QStringLiteral("/diagnostics");
@@ -577,7 +578,7 @@ void Application::registerRoutes()
     m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
     const std::array shellPaths = {
         kWebRootPath, kLoginPagePath, kWorkspacePagePath, kOpsPagePath,
-        kEngineeringPagePath, kDiagnosticsPagePath,
+        kEngineeringPagePath, kDiagnosticsPagePath, kPasswordPagePath,
     };
     for (const QString &path : shellPaths) {
         m_transport->addRoute(
@@ -600,7 +601,25 @@ void Application::registerRoutes()
         [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelScript(); });
     m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/channel-ui.css"),
         [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelStylesheet(); });
-
+    using HomeAsset = WebShellHttpApi::HomeAsset;
+    struct HomeAssetRoute { QString path; HomeAsset asset; };
+    const std::array homeAssets = {
+        HomeAssetRoute{QStringLiteral("/assets/home/home-brand.png"), HomeAsset::Brand},
+        HomeAssetRoute{QStringLiteral("/assets/home/buildings.svg"), HomeAsset::Buildings},
+        HomeAssetRoute{QStringLiteral("/assets/home/monitor.svg"), HomeAsset::Monitor},
+        HomeAssetRoute{QStringLiteral("/assets/home/gear.svg"), HomeAsset::Gear},
+        HomeAssetRoute{QStringLiteral("/assets/home/wrench.svg"), HomeAsset::Wrench},
+        HomeAssetRoute{QStringLiteral("/assets/home/user.svg"), HomeAsset::User},
+        HomeAssetRoute{QStringLiteral("/assets/home/arrow-right.svg"), HomeAsset::ArrowRight},
+        HomeAssetRoute{QStringLiteral("/assets/home/arrow-right-white.svg"), HomeAsset::ArrowRightWhite},
+        HomeAssetRoute{QStringLiteral("/assets/home/info.svg"), HomeAsset::Info},
+    };
+    for (const HomeAssetRoute &route : homeAssets) {
+        m_transport->addRoute(QStringLiteral("GET"), route.path,
+            [this, asset = route.asset](const transport::HttpRequest &) {
+                return m_webShellHttpApi->homeAsset(asset);
+            });
+    }
 
     m_health.addCheck(QStringLiteral("module-lifecycle"), [this]() {
         if (m_modules.isStarted()) {

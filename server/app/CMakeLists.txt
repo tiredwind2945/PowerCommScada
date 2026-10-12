@@ -140,6 +140,18 @@ set(_powercommscada_web_shell_index
     "${PROJECT_SOURCE_DIR}/web/shell/index.html")
 set(_powercommscada_web_shell_styles
     "${PROJECT_SOURCE_DIR}/web/shell/login.css")
+set(_powercommscada_web_workspace_styles
+    "${PROJECT_SOURCE_DIR}/web/shell/workspace-home.css")
+set(_powercommscada_web_home_assets)
+foreach(_powercommscada_home_asset IN ITEMS
+        home-brand.png buildings.svg monitor.svg gear.svg wrench.svg user.svg
+        arrow-right.svg arrow-right-white.svg info.svg)
+    set(_powercommscada_home_asset_path
+        "${PROJECT_SOURCE_DIR}/web/shell/assets/${_powercommscada_home_asset}")
+    set_source_files_properties("${_powercommscada_home_asset_path}" PROPERTIES
+        QT_RESOURCE_ALIAS "home/${_powercommscada_home_asset}")
+    list(APPEND _powercommscada_web_home_assets "${_powercommscada_home_asset_path}")
+endforeach()
 set(_powercommscada_web_communication_inputs
     "${PROJECT_SOURCE_DIR}/web/shared/communication-inputs/browser.js")
 set(_powercommscada_web_shell_script
@@ -148,6 +160,8 @@ set_source_files_properties("${_powercommscada_web_shell_index}" PROPERTIES
     QT_RESOURCE_ALIAS "index.html")
 set_source_files_properties("${_powercommscada_web_shell_styles}" PROPERTIES
     QT_RESOURCE_ALIAS "login.css")
+set_source_files_properties("${_powercommscada_web_workspace_styles}" PROPERTIES
+    QT_RESOURCE_ALIAS "workspace-home.css")
 set_source_files_properties("${_powercommscada_web_shell_script}" PROPERTIES
     QT_RESOURCE_ALIAS "login.js")
 set_source_files_properties("${_powercommscada_web_communication_inputs}" PROPERTIES
@@ -160,6 +174,8 @@ qt_add_resources(powercommscada_app
         "${_powercommscada_channel_styles}"
         "${_powercommscada_web_shell_index}"
         "${_powercommscada_web_shell_styles}"
+        "${_powercommscada_web_workspace_styles}"
+        ${_powercommscada_web_home_assets}
         "${_powercommscada_web_shell_script}"
         "${_powercommscada_web_communication_inputs}"
 )

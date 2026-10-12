@@ -3,26 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>PowerComm SCADA</title>
   <link rel="stylesheet" href="/assets/login.css">
   <link rel="stylesheet" href="/assets/channel-ui.css">
   <script src="/assets/channel-ui.js" defer></script>
   <script src="/assets/login.js" defer></script>
 </head>
-<body>
-  <div class="ambient ambient-one" aria-hidden="true"></div>
-  <div class="ambient ambient-two" aria-hidden="true"></div>
-
+<body data-view="login">
   <header class="brand-bar">
-    <a class="brand" href="/login" aria-label="PowerComm SCADA 登录页">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span>
-        <strong>PowerComm</strong>
-        <small>SCADA CONTROL PLATFORM</small>
-      </span>
+    <a class="brand" href="/workspaces" aria-label="PowerCommSCADA 工作区入口">
+      <img src="/assets/home/home-brand.png" width="32" height="38" alt="">
+      <strong>PowerCommSCADA</strong>
+      <span class="brand-subtitle">电力监控平台</span>
     </a>
-    <div class="system-state"><span></span> 本地安全接入</div>
+    <div id="header-session" class="header-session" hidden>
+      <button id="change-password-button" class="session-user" type="button" title="修改账户密码">
+        <img src="/assets/home/user.svg" width="20" height="20" alt="">
+        <span id="session-user-name"></span>
+        <small>修改密码</small>
+      </button>
+      <button id="logout-button" class="session-logout" type="button">退出登录</button>
+    </div>
   </header>
 
   <main>
@@ -72,20 +74,26 @@
     </section>
 
     <section id="shell-view" class="shell-view" hidden aria-labelledby="shell-title">
+      <div id="home-context" class="home-context">
+        <span class="home-context-icon" aria-hidden="true"><img src="/assets/home/buildings.svg" width="32" height="32" alt=""></span>
+        <div class="home-context-copy">
+          <p class="context-label">当前系统</p>
+          <h2 class="context-title">PowerCommSCADA</h2>
+        </div>
+        <span id="home-context-status" class="home-context-status"></span>
+      </div>
       <div class="shell-topline">
         <div>
-          <p class="eyebrow">AUTHORIZED SESSION</p>
           <h1 id="shell-title">选择工作区</h1>
           <p id="welcome-copy" class="shell-copy"></p>
         </div>
-        <div class="session-actions">
-          <button id="change-password-button" class="secondary-button" type="button">修改密码</button>
-          <button id="logout-button" class="secondary-button" type="button">退出登录</button>
-        </div>
       </div>
       <div id="workspace-list" class="workspace-grid"></div>
+      <div id="workspace-note" class="workspace-note" hidden>
+        <img class="note-icon" src="/assets/home/info.svg" width="20" height="20" alt="">
+        <p class="note-copy">采集和转发设置，在“工程配置”中统一管理。</p>
+      </div>
       <div id="empty-workspaces" class="empty-state" hidden>
-        <span>00</span>
         <h2>暂无可用工作区</h2>
         <p>账户已通过认证，但当前没有生效的工作区授权，请联系系统管理员。</p>
       </div>
@@ -263,6 +271,6 @@
     </section>
   </main>
 
-  <footer><span>PowerCommSCADA</span><span>统一身份 · 单向控制链路 · 全程审计</span></footer>
+  <footer><span>PowerCommSCADA</span><span id="footer-status">统一工作区入口</span></footer>
 </body>
 </html>
