@@ -8,6 +8,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_mysql_migrations);
     Q_INIT_RESOURCE(powercommscada_event_migrations);
     Q_INIT_RESOURCE(powercommscada_event_consumer_migrations);
+    Q_INIT_RESOURCE(powercommscada_screen_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -266,6 +267,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         return DbResult<QVector<MigrationDefinition>>::failure(!consumers ? consumers.error() : eventHistory.error());
     migrations.push_back(MigrationDefinition{18, QStringLiteral("0018-event-consumer-history"), MigrationPhase::Expand,
         {consumers.value(), eventHistory.value()}, QStringLiteral("保留事件输入、历史样本与消费者状态；恢复时从原始输入重建检查点，不信任领先水位"), true});
+    const auto scenes = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0019_screen_scenes.sql"));
+    if (!scenes) return DbResult<QVector<MigrationDefinition>>::failure(scenes.error());
+    migrations.push_back(MigrationDefinition{19, QStringLiteral("0019-screen-scenes"), MigrationPhase::Expand,
+        {scenes.value()}, QStringLiteral("保留画面、资源及工程修订，核对新表和迁移审计后重试"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

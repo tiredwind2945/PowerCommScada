@@ -29,6 +29,24 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_point_client
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/point-client.test.mjs")
+    add_test(NAME powercommscada_web_screens_model
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-model.test.mjs")
+    add_test(NAME powercommscada_web_screens_live
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-live.test.mjs")
+    add_test(NAME powercommscada_web_screens_geometry
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-geometry.test.mjs")
+    add_test(NAME powercommscada_web_screens_drawicon_geometry
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-drawicon-geometry.test.mjs")
+    add_test(NAME powercommscada_web_screens_symbols
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-symbols.test.mjs")
+    add_test(NAME powercommscada_web_screens_presentation
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-presentation.test.mjs")
     add_test(NAME powercommscada_web_point_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/point-model.test.mjs")

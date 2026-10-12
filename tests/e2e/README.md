@@ -86,3 +86,13 @@ python3 tests/contracts/validate_managed_iec61850.py /tmp/mms-managed-responses.
 需要临时手工页面复核时，可在运行器前设置 `POWERCOMMSCADA_MMS_PREVIEW_SECONDS=600 POWERCOMMSCADA_LOOP_LIFETIME_MS=900000`。脚本在功能断言之后打印独立 URL、测试账号、草稿/节点范围和 `/tmp/mms-managed-model.json`；最多保留十分钟后清理。HTTPS 代理使用独立自签测试证书，机器双向 TLS 仍严格验证。浏览器无法使用该证书时，夹具专用 `POWERCOMMSCADA_LOOP_HTTP_PREVIEW=1` 仅添加该次随机 `http://127.0.0.1:端口` 的精确 Origin；不禁用校验，也不改变产品或其他测试的 Origin 与 Cookie 策略。
 
 当前高级入口限定单节点 MMS Observe、Boolean/Real 草稿类型，普通生成器仍仅生成 IEC104 工件。现场 IED、控制/GOOSE、多节点补偿、7×24、异常断电、真实 systemd 和国产数据库不在本项短测范围内。详细结果见 [IEC61850纳管验证记录](../../docs/architecture/IEC61850纳管验证记录.md)。
+
+## 图形编辑与运行闭环（2026-10-12）
+
+```sh
+python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-scada \
+  --only-browser --screens --browser /usr/bin/google-chrome
+python3 tests/tools/run_screen_scene_mysql.py --build-dir .build/linux-scada
+```
+
+`--screens` 在原真实链路中从页面创建接线图、选择授权点位、保存草稿、验证预览与草稿/运行隔离，随后经授权激活读取运行图及真实点流，并检查画面继承和二次发布。测试不拦截接口，不注入页面状态。截图默认在 `/tmp/powercommscada-screen-browser/`，可通过 `POWERCOMMSCADA_SCREEN_ARTIFACT_DIR` 指定输出目录。第二条命令是独立真实 MySQL 场景仓储/CAS/引用保护与资源继承验证。两者均只创建一次性本地测试库和模拟进程；国产库、现场设备及完整工程包验收范围见 [图形功能实现记录](../../docs/architecture/图形功能实现记录.md)。

@@ -26,3 +26,5 @@ v18 增加 `event_consumer_checkpoints` 与 `history_event_samples`：消费者�
 Kingbase/达梦提供对应 DDL 和独立查询索引迁移输入，仍须真实目标库验收。
 完整备份包含两个实体；恢复先还原输入/样本，检查点归零到 nextSequence=1/空状态重新消费，
 不能导入单独领先水位。工程导入/克隆丢弃这些运行记录；重建不触发通知或控制。
+
+v19 增加 `screen_scenes`：画面按工程修订保存版本化场景 JSON，包含图元、稳定逻辑点绑定与内嵌图片资源。草稿保存使用画面/修订双 CAS，创建新草稿复制场景；`screens.scenes` 包参与器覆盖完整工程、完整备份和脱敏模板。MySQL 仓储及实际验证范围见 [图形功能实现记录](../../../docs/architecture/图形功能实现记录.md)。KingbaseES/DM 提供对应迁移输入，尚未完成真实目标库验收。

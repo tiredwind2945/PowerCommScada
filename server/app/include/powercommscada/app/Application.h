@@ -23,6 +23,7 @@ namespace powercommscada::app {
 class ISecretProvider;
 class AuthenticationHttpApi;
 class ProjectHttpApi;
+class ScreenHttpApi;
 class WebShellHttpApi;
 class ForwardIngress;
 class PointCheckpointService;
@@ -75,6 +76,7 @@ private:
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<ProjectHttpApi> m_projectHttpApi;
+    std::unique_ptr<ScreenHttpApi> m_screenHttpApi;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     std::unique_ptr<ForwardIngress> m_forwardIngress;
     std::unique_ptr<PointCheckpointService> m_pointCheckpointService;

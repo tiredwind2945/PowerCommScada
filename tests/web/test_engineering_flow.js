@@ -187,7 +187,12 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   single.element("#project-select").value = "project-2";
   single.element("#project-select").trigger("change"); await flush();
   assert.equal(single.evaluate("state.engineering.selectedProjectId"), "project-1", "pending editing preserves project scope");
+  single.evaluate("engineeringPendingChanged(true, 'screens')");
   single.acquisition.onPendingChange(false);
+  assert.equal(single.evaluate("state.engineering.pendingEdits"), true, "saving acquisition keeps unsaved screen locked");
+  assert.equal(single.element("#project-select").disabled, true);
+  single.evaluate("engineeringPendingChanged(false, 'screens')");
+  assert.equal(single.evaluate("state.engineering.pendingEdits"), false, "only all editors saved/canceled releases scope");
 
   const empty = await harness(createEngineeringWorkflow);
   assert.equal(empty.writes("/api/v1/draft-revisions").length, 0, "loading an empty directory cannot create a draft");

@@ -345,6 +345,35 @@ async function main() {
     assert.equal((await status()).clients, 0, "draft must not connect the device");
     assert.equal((await readPoint()).status, 404);
 
+    if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      await page.setViewportSize({width: 1600, height: 1200});
+      await page.locator("#engineering-nav-screens").click();
+      await page.getByRole("button", {name: "新建画面", exact: true}).click();
+      const newScene = page.locator("form.sc-new");
+      await newScene.getByLabel(/^画面 ID/).fill("loop-screen");
+      await newScene.getByLabel("名称", {exact: true}).fill("10kV 主接线监控图");
+      await newScene.getByRole("button", {name: "创建", exact: true}).click();
+      assert.ok(await page.locator("#screen-management-root svg.sc-scene").isVisible());
+      await page.locator('#screen-management-root [data-element-kind="breaker"]').first().click();
+      await clickApi(".sc-properties button:has-text('读取点目录')", "/api/v1/screens/points", "GET");
+      await page.getByLabel("绑定逻辑点", {exact: true}).selectOption(JSON.stringify(["loop-point", "loop-node"]));
+      const storedScreen = await clickApi("button.sc-primary:has-text('保存草稿')", "/api/v1/screens/draft", "PUT");
+      assert.equal(storedScreen.scene.screenId, "loop-screen");
+      assert.equal(storedScreen.scene.elements.filter(element => element.binding).length, 1);
+      assert.equal(await page.getByLabel("绑定逻辑点", {exact: true}).inputValue(), JSON.stringify(["loop-point", "loop-node"]), "saved binding remains selected while picker pages reload");
+      assert.equal((await status()).clients, 0, "saving graphics must not start collection");
+      const beforePublish = await context.request.get(`${origin}/api/v1/screens/published?projectId=default-project&screenId=loop-screen`);
+      assert.equal(beforePublish.status(), 404, "draft is unavailable as running screen");
+      await page.getByRole("button", {name: "只读预览", exact: true}).click();
+      assert.ok(await page.locator(".sc-preview").isVisible());
+      assert.equal(await page.locator(".sc-palette").getByRole("button", {name: "断路器", exact: true}).isDisabled(), true);
+      await page.getByRole("button", {name: "返回编辑", exact: true}).click();
+      const graphicsDir = process.env.POWERCOMMSCADA_SCREEN_ARTIFACT_DIR || "/tmp/powercommscada-screen-browser";
+      fs.mkdirSync(graphicsDir, {recursive: true});
+      await page.locator("#screen-management-root").screenshot({path: `${graphicsDir}/editor.png`});
+      console.log("PASS: real browser scene template → point selector → MySQL draft save → isolated preview");
+    }
+
     await showPublication();
     await page.locator("#publication-create-id").fill("loop-publication");
     await page.locator("#publication-create-revision").fill("loop-revision");
@@ -372,6 +401,22 @@ async function main() {
     await until(readPoint, value => value.availability === "current"
       && value.point?.value.value === true, "first live snapshot");
     await page.goto(`${origin}/ops`);
+    if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      await page.getByLabel("画面工程 ID", {exact: true}).fill("default-project");
+      await clickApi('#screen-runtime-root [aria-label="读取已发布画面"]', "/api/v1/screens/published", "GET");
+      const waitingScreen = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/screens/published" && new URL(response.url()).searchParams.get("screenId") === "loop-screen");
+      await page.getByLabel("已发布画面", {exact: true}).selectOption("loop-screen");
+      assert.equal((await waitingScreen).status(), 200);
+      await until(() => page.locator(".sc-runtime-metric").first().locator("strong").textContent(), value => value.replace(/\s/g, "") === "1/1", "screen live binding confirmation");
+      const graphicsDir = process.env.POWERCOMMSCADA_SCREEN_ARTIFACT_DIR || "/tmp/powercommscada-screen-browser";
+      await page.locator("#screen-runtime-root").screenshot({path: `${graphicsDir}/runtime.png`});
+      await clickApi('#screen-runtime-root [aria-label="读取已发布画面"]', "/api/v1/screens/published", "GET");
+      await until(() => page.getByLabel("已发布画面", {exact: true}).inputValue(), value => value === "loop-screen", "single published scene reauthorized and selected after refresh");
+      await page.getByLabel("已发布画面", {exact: true}).selectOption("loop-screen");
+      await until(() => page.locator(".sc-runtime-metric").first().locator("strong").textContent(), value => value.replace(/\s/g, "") === "1/1", "same scene selectable after list refresh");
+      console.log("PASS: published graphics → authorized real HTTP/WS point state → shared SVG renderer");
+    }
+    if (await page.locator("#ops-point-tools").count()) await openDetails("#ops-point-tools");
     await page.locator("#ops-project-id").fill("default-project");
     await page.locator("#ops-node-id").fill("loop-node");
     await page.locator("#ops-point-id").fill("loop-point");
@@ -382,6 +427,10 @@ async function main() {
     await control("update", {value: false});
     await until(() => page.locator("#ops-value").textContent(),
       value => value !== previousValue, "real WebSocket update");
+    if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      await until(() => page.locator("#screen-runtime-root svg").textContent(), value => value.includes("分闸"), "breaker state follows real point update");
+    }
+
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#ops-history-source").selectOption("events");
     await until(async () => {
@@ -403,6 +452,11 @@ async function main() {
     await page.locator("#draft-create-id").fill("loop-revision-2");
     const secondDraft = await clickApi("#draft-create-button", "/api/v1/draft-revisions", "POST", [201]);
     assert.equal(secondDraft.basedOnRevisionId, "loop-revision");
+    if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      const inherited = await context.request.get(`${origin}/api/v1/screens/draft?projectId=default-project&revisionId=loop-revision-2&screenId=loop-screen`);
+      assert.equal(inherited.status(), 200);
+      assert.equal((await inherited.json()).scene.name, "10kV 主接线监控图");
+    }
     await until(() => page.locator("#draft-channel-revision").inputValue(),
       value => value === "loop-revision-2", "second draft selects the shared acquisition context");
     await selectDevice("loop-channel");
@@ -434,6 +488,7 @@ async function main() {
     const monitor = await context.newPage();
     monitor.on("pageerror", error => pageErrors.push(error.message));
     await monitor.goto(`${origin}/ops`);
+    await monitor.locator("#ops-point-tools summary").click();
     await monitor.locator("#ops-project-id").fill("default-project");
     await monitor.locator("#ops-node-id").fill("loop-node");
     await monitor.locator("#ops-point-id").fill("loop-point");
@@ -515,6 +570,7 @@ async function main() {
     }
     await until(() => readPoint("loop-point-2"), value => value.availability === "current"
       && value.configRevision === "loop-revision-2", "second revision includes new point");
+
     await until(() => monitor.locator("#ops-revision").textContent(),
       value => value === "loop-revision-2", "existing subscription follows committed revision");
     await control("update", {ioa: 1002, value: true});
@@ -523,11 +579,17 @@ async function main() {
     assert.equal((await status()).clients, 1, "replacement must leave exactly one collector");
     await monitor.close();
     await page.goto(`${origin}/ops`);
+    await openDetails("#ops-point-tools");
     await page.locator("#ops-project-id").fill("default-project");
     await page.locator("#ops-node-id").fill("loop-node");
     await page.locator("#ops-point-id").fill("loop-point");
     await page.locator("#ops-monitor-button").click();
     await textIs("#ops-revision", "loop-revision-2");
+    if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      const published = await context.request.get(`${origin}/api/v1/screens/published?projectId=default-project&screenId=loop-screen`);
+      assert.equal(published.status(), 200);
+      assert.equal((await published.json()).revisionId, "loop-revision-2");
+    }
 
     await control("scada-stop");
     assert.equal((await status()).clients, 1, "SCADA outage must not stop collection");
@@ -545,6 +607,7 @@ async function main() {
     assert.equal(restored.availability, "stale", "database checkpoint is never current on restart");
     assert.equal(restored.point.value.value, false);
     assert.equal(restored.configRevision, "loop-revision-2");
+
     await control("forward-start");
     await until(status, value => value.clients === 1, "Forward applied-snapshot restart");
     await control("update", {value: true});

@@ -7,6 +7,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IChannelRepository.h
     include/powercommscada/project/Channel.h
     include/powercommscada/project/ChannelPackageCodec.h
+    include/powercommscada/project/ScreenScenePackageCodec.h
     include/powercommscada/project/LogicalPoint.h
     include/powercommscada/project/LogicalPointPackageCodec.h
     include/powercommscada/project/AuthorizationPackageCodec.h
@@ -56,6 +57,7 @@ target_sources(powercommscada_project PRIVATE
     src/LogicalPoint.cpp
     src/Channel.cpp
     src/ChannelPackageCodec.cpp
+    src/ScreenScenePackageCodec.cpp
     src/LogicalPointPackageCodec.cpp
     src/ProjectRevisionPackageCodec.cpp
     src/ProjectPackageCodec.cpp
@@ -65,3 +67,4 @@ target_sources(powercommscada_project PRIVATE
 target_link_libraries(powercommscada_project
     PUBLIC powercommscada_persistence powercommscada_identity
            powercommscada_integration_forward powercommscada_history powercommscada_event)
+target_link_libraries(powercommscada_project PUBLIC powercommscada_screens)

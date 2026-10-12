@@ -6,6 +6,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ForwardEventInputService.h
     include/powercommscada/app/DraftArtifactComposition.h
     include/powercommscada/app/ProjectHttpApi.h
+    include/powercommscada/app/ScreenHttpApi.h
     include/powercommscada/app/SessionHttpSecurity.h
     include/powercommscada/app/AuthenticationHttpApi.h
     include/powercommscada/app/AuthenticationHttpMapping.h
@@ -33,6 +34,7 @@ add_library(powercommscada_app STATIC
     src/ForwardEventInputService.cpp
     src/DraftArtifactComposition.cpp
     src/ProjectHttpApi.cpp
+    src/ScreenHttpApi.cpp
     src/SessionHttpSecurity.cpp
     src/AuthenticationHttpApi.cpp
     src/AuthenticationHttpMapping.cpp
@@ -109,6 +111,7 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/src/bindings/*"
     "${_powercommscada_web_root}/src/common/*"
     "${_powercommscada_web_root}/src/engineering/*"
+    "${_powercommscada_web_root}/features/screens/*"
     "${_powercommscada_web_root}/workspaces/engineering/review-assets/*"
     "${_powercommscada_web_root}/shared/channel-ui/*"
     "${_powercommscada_web_root}/shared/point-ui/*"

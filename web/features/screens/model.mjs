@@ -1,0 +1,402 @@
+import { elementBounds } from './geometry.mjs';
+import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
+
+// Scene v1 is shared by the editor and read-only monitoring renderer.
+// It contains configuration only: no control command, executable expression, or URL.
+export const kinds = Object.freeze([
+  ['rectangle', '矩形'], ['ellipse', '椭圆'], ['text', '文字'], ['value', '数值'],
+  ['breaker', '断路器'], ['disconnector', '隔离开关'], ['transformer', '变压器'],
+  ['earthingSwitch', '接地开关'], ['loadSwitch', '负荷开关'], ['fuse', '熔断器'],
+  ['currentTransformer', '电流互感器'], ['voltageTransformer', '电压互感器'],
+  ['threeWindingTransformer', '三绕组变压器'], ['capacitor', '电容器'], ['reactor', '电抗器'],
+  ['surgeArrester', '避雷器'], ['battery', '蓄电池'], ['acSource', '交流电源'],
+  ['dcSource', '直流电源'], ['relay', '保护继电器'], ['terminal', '连接端子'],
+  ['busbar', '母线'], ['ground', '接地'], ['generator', '发电机'], ['motor', '电动机'],
+  ['indicator', '状态灯'], ['wire', '连线'], ['image', '图片'],
+  ...drawiconCatalog.symbols.map(({kind, label}) => [kind, label]),
+].map(([kind, label]) => Object.freeze({kind, label})));
+
+const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const colorPattern = /^#[0-9a-fA-F]{6}$/;
+const kindSet = new Set(kinds.map(item => item.kind));
+// Electrical geometry and terminals are built-in assets, never scene-supplied SVG or code.
+const drawiconSizes = new Map(drawiconCatalog.symbols.map(({kind, defaultSize}) =>
+  [kind, [defaultSize.width, defaultSize.height]]));
+const own = (object, key) => Object.hasOwn(object, key);
+const clone = value => structuredClone(value);
+let idCounter = 0;
+const uniqueId = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${(++idCounter).toString(36)}`}`;
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const inRange = (value, min, max, integer = false) => typeof value === 'number' && Number.isFinite(value)
+  && value >= min && value <= max && (!integer || Number.isInteger(value));
+const isColor = (value, none = false) => typeof value === 'string' && (colorPattern.test(value) || (none && value === 'none'));
+const isText = (value, max, min = 0) => typeof value === 'string' && value.length >= min && value.length <= max;
+
+function rasterDimensionsValid(data, png) {
+  const bigEndian = (at, size) => {
+    let value = 0;
+    for (let index = 0; index < size; index++) value = value * 256 + data.charCodeAt(at + index);
+    return value;
+  };
+  const allowed = (width, height) => width > 0 && height > 0 && width <= 4096 && height <= 4096
+    && width * height <= 16 * 1024 * 1024;
+  if (png) return data.length >= 33 && bigEndian(8, 4) === 13 && allowed(bigEndian(16, 4), bigEndian(20, 4));
+  // Match the server's bounded JPEG frame-header walk without decompressing pixels.
+  let at = 2;
+  while (at + 4 <= data.length) {
+    if (data.charCodeAt(at++) !== 0xff) return false;
+    while (at < data.length && data.charCodeAt(at) === 0xff) at++;
+    if (at >= data.length) return false;
+    const marker = data.charCodeAt(at++);
+    if ([0xd9, 0xda, 0x00].includes(marker)) return false;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (at + 2 > data.length) return false;
+    const length = bigEndian(at, 2);
+    if (length < 2 || at + length > data.length) return false;
+    if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)
+      || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf))
+      return length >= 8 && allowed(bigEndian(at + 5, 2), bigEndian(at + 3, 2));
+    at += length;
+  }
+  return false;
+}
+
+export function createElement(kind, x = 100, y = 100) {
+  if (!kindSet.has(kind)) throw new RangeError('未知图元类型');
+  const sizes = {text: [180, 32], value: [150, 48], breaker: [44, 64], disconnector: [44, 64],
+    earthingSwitch: [44, 64], loadSwitch: [44, 64], fuse: [44, 64],
+    currentTransformer: [72, 88], voltageTransformer: [72, 88], threeWindingTransformer: [92, 104],
+    capacitor: [56, 80], reactor: [56, 80], surgeArrester: [56, 80],
+    battery: [64, 72], acSource: [64, 72], dcSource: [64, 72], relay: [68, 76], terminal: [32, 32],
+    transformer: [72, 92], busbar: [340, 8], ground: [44, 52], generator: [64, 64],
+    motor: [64, 64], indicator: [32, 32], wire: [120, 80], image: [180, 120]};
+  const [width, height] = drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
+  const element = {id: uniqueId('element'), kind, x, y, width, height, rotation: 0, layer: 0,
+    templateVersion: 1, stroke: '#64748b', fill: ['rectangle', 'ellipse', 'indicator'].includes(kind) ? '#f1f5f9' : 'none',
+    strokeWidth: kind === 'busbar' ? 4 : 2, text: kind === 'value' ? '—' : ''};
+  if (kind === 'wire') element.points = [{x: 0, y: 0}, {x: width, y: 0}, {x: width, y: height}];
+  // An image must receive a validated resourceId before it can be saved.
+  return element;
+}
+
+export function createScene(projectId, screenId, name, template = 'blank') {
+  const scene = {schemaVersion: 1, projectId, screenId, name, width: 1200, height: 720,
+    background: '#ffffff', gridSize: 20, elements: [], resources: []};
+  const add = (kind, x, y, fields = {}) => {
+    const item = {...createElement(kind, x, y), layer: scene.elements.length, ...fields};
+    scene.elements.push(item);
+    return item;
+  };
+  if (template === 'electrical') {
+    add('rectangle', 0, 0, {width: 1200, height: 108, fill: '#f8fafc', stroke: 'none', strokeWidth: 0});
+    add('text', 52, 26, {text: '10 kV 配电系统', width: 430, height: 42, stroke: '#0f172a'});
+    add('text', 52, 70, {text: '单母线 · 三回出线 · 电气主接线图', width: 500, height: 26, stroke: '#64748b'});
+    add('rectangle', 904, 34, {width: 244, height: 38, fill: '#ffffff', stroke: '#e2e8f0'});
+    add('text', 918, 38, {text: '静态模板 / 点位待绑定', width: 218, height: 30, stroke: '#64748b'});
+    for (const [index, label] of ['母线电压', '进线电流', '有功功率'].entries()) {
+      const x = 52 + index * 376;
+      add('rectangle', x, 132, {width: 344, height: 64, fill: '#f8fafc', stroke: '#e2e8f0'});
+      add('text', x + 16, 150, {text: label, width: 150, height: 28, stroke: '#64748b'});
+      add('value', x + 182, 143, {text: `— ${['kV', 'A', 'MW'][index]}`, width: 142, height: 42, stroke: '#475569'});
+    }
+    add('busbar', 182, 252, {width: 730, height: 8, stroke: '#334155', strokeWidth: 6});
+    add('text', 932, 235, {text: 'Ⅰ段母线', width: 190, height: 28, stroke: '#334155'});
+    add('text', 932, 265, {text: '10 kV / 50 Hz', width: 190, height: 24, stroke: '#64748b'});
+    for (const [index, x] of [300, 568, 836].entries()) {
+      const code = 101 + index;
+      const conductor = (y, length) => add('wire', x, y, {width: 1, height: length,
+        points: [{x: 0, y: 0}, {x: 0, y: length}], stroke: '#475569'});
+      conductor(256, 54);
+      add('disconnector', x - 22, 310, {height: 52, stroke: '#475569'});
+      add('text', x + 30, 322, {text: `${code} QS`, width: 100, height: 26, stroke: '#475569'});
+      conductor(362, 27);
+      add('breaker', x - 22, 389, {height: 60, stroke: '#475569'});
+      add('text', x + 30, 406, {text: `${code} QF`, width: 100, height: 26, stroke: '#475569'});
+      conductor(449, 35);
+      add(index === 1 ? 'transformer' : 'motor', x - (index === 1 ? 36 : 32), 484,
+        {height: index === 1 ? 82 : 64, stroke: '#475569'});
+      add('text', x - 94, 581, {text: ['101 · 动力出线', '102 · 1# 变压器', '103 · 辅机出线'][index],
+        width: 188, height: 28, stroke: '#334155'});
+      add('value', x - 62, 615, {text: '— A', width: 124, height: 34, stroke: '#64748b'});
+    }
+    add('wire', 52, 674, {width: 1096, height: 1, points: [{x: 0, y: 0}, {x: 1096, y: 0}], stroke: '#e2e8f0', strokeWidth: 1});
+    add('text', 52, 687, {text: '图例：合 / 分状态由点位绑定决定 · 灰色表示待同步、陈旧或异常质量', width: 720, height: 22, stroke: '#64748b'});
+    add('text', 864, 687, {text: '数值占位 · 不代表现场状态', width: 284, height: 22, stroke: '#64748b'});
+  } else if (template === 'monitor') {
+    scene.background = '#f8fafc';
+    add('text', 52, 26, {text: '设备运行总览', width: 480, height: 44, stroke: '#0f172a'});
+    add('text', 52, 78, {text: '电气量测与状态 · 绑定逻辑点后显示实时值、质量和时标', width: 800, height: 28, stroke: '#64748b'});
+    add('rectangle', 938, 38, {width: 210, height: 36, fill: '#ffffff', stroke: '#e2e8f0'});
+    add('text', 952, 43, {text: '静态模板 / 未绑定', width: 184, height: 26, stroke: '#64748b'});
+    for (const [index, title] of ['母线电压', '运行电流', '有功功率', '设备状态'].entries()) {
+      const x = 52 + (index % 2) * 568;
+      const y = 148 + Math.floor(index / 2) * 240;
+      const groupId = uniqueId('group');
+      add('rectangle', x, y, {width: 528, height: 208, fill: '#ffffff', stroke: '#e2e8f0', groupId});
+      add('rectangle', x + 24, y + 24, {width: 4, height: 26, fill: '#94a3b8', stroke: 'none', strokeWidth: 0, groupId});
+      add('text', x + 40, y + 21, {text: title, width: 336, height: 32, stroke: '#334155', groupId});
+      add('text', x + 408, y + 25, {text: `0${index + 1}`, width: 90, height: 24, stroke: '#94a3b8', groupId});
+      add(index === 3 ? 'indicator' : 'value', x + 28, y + 80,
+        {text: index === 3 ? '' : `— ${['kV', 'A', 'MW'][index]}`, width: index === 3 ? 40 : 420,
+          height: index === 3 ? 40 : 62, stroke: '#475569', fill: index === 3 ? '#e2e8f0' : 'none', groupId});
+      if (index === 3) add('text', x + 86, y + 83, {text: '状态待绑定', width: 350, height: 36, stroke: '#64748b', groupId});
+      add('wire', x + 28, y + 159, {width: 472, height: 1, points: [{x: 0, y: 0}, {x: 472, y: 0}], stroke: '#f1f5f9', strokeWidth: 1, groupId});
+      add('text', x + 28, y + 174, {text: index === 3 ? '未绑定 · 无实时状态' : '未绑定 · 等待配置逻辑点与来源节点',
+        width: 472, height: 23, stroke: '#64748b', groupId});
+    }
+    add('text', 52, 654, {text: '说明：模板仅包含可编辑图元和数值占位；质量、源时间与接收时间在实时绑定后分别呈现。',
+      width: 1096, height: 28, stroke: '#64748b'});
+  } else if (template !== 'blank') throw new RangeError('未知画面模板');
+  return scene;
+}
+
+export function validateScene(scene) {
+  const errors = [];
+  const error = (path, message) => { if (errors.length < 100) errors.push(`${path}：${message}`); };
+  const fields = (object, required, optional, path) => {
+    if (!isObject(object)) { error(path, '必须是对象'); return false; }
+    for (const key of required) if (!own(object, key)) error(`${path}.${key}`, '缺少必需字段');
+    for (const key of Object.keys(object)) if (!required.includes(key) && !optional.includes(key)) error(`${path}.${key}`, '未知字段');
+    return true;
+  };
+  const checkId = (value, path) => { if (typeof value !== 'string' || !idPattern.test(value)) error(path, 'ID 格式不合法'); };
+  const number = (value, min, max, path, integer = false) => {
+    if (!inRange(value, min, max, integer)) error(path, `需要 ${min}～${max} 的有限${integer ? '整数' : '数值'}`);
+  };
+  const text = (value, max, path, min = 0) => { if (!isText(value, max, min)) error(path, `文字长度必须在 ${min}～${max} 内`); };
+  const color = (value, path, none = false) => { if (!isColor(value, none)) error(path, '颜色必须是 #RRGGBB' + (none ? ' 或 none' : '')); };
+  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], [], '场景')) return errors;
+  if (scene.schemaVersion !== 1) error('schemaVersion', '仅支持版本 1');
+  checkId(scene.projectId, 'projectId'); checkId(scene.screenId, 'screenId'); text(scene.name, 128, 'name', 1);
+  if (typeof scene.name === 'string' && !scene.name.trim()) error('name', '画面名称不能为空白');
+  number(scene.width, 100, 10000, 'width'); number(scene.height, 100, 10000, 'height');
+  color(scene.background, 'background'); number(scene.gridSize, 1, 100, 'gridSize', true);
+  const resourceIds = new Set();
+  if (!Array.isArray(scene.resources) || scene.resources.length > 16) error('resources', '资源数组最多 16 项');
+  if (Array.isArray(scene.resources)) for (const [index, resource] of scene.resources.slice(0, 16).entries()) {
+    const path = `resources[${index}]`;
+    if (!fields(resource, ['id', 'mediaType', 'sha256', 'dataBase64'], [], path)) continue;
+    checkId(resource.id, `${path}.id`);
+    if (resourceIds.has(resource.id)) error(`${path}.id`, '资源 ID 重复');
+    resourceIds.add(resource.id);
+    if (!['image/png', 'image/jpeg'].includes(resource.mediaType)) error(`${path}.mediaType`, '仅支持 PNG/JPEG');
+    if (typeof resource.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(resource.sha256)) error(`${path}.sha256`, '需要 64 位小写十六进制摘要');
+    const encoded = resource.dataBase64;
+    if (typeof encoded !== 'string' || encoded.length < 4 || encoded.length > 699052
+      || encoded.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+      error(`${path}.dataBase64`, '需要规范 Base64，单图最多 512 KiB');
+    } else {
+      try {
+        const data = atob(encoded);
+        if (btoa(data) !== encoded || data.length > 524288) error(`${path}.dataBase64`, '编码不规范或超过 512 KiB');
+        const png = '\x89PNG\r\n\x1a\n';
+        if (resource.mediaType === 'image/png' && (data.length < 24 || !data.startsWith(png) || data.slice(12, 16) !== 'IHDR')) error(path, 'PNG 签名不匹配');
+        if (resource.mediaType === 'image/jpeg' && !(data.startsWith('\xff\xd8\xff') && data.endsWith('\xff\xd9'))) error(path, 'JPEG 签名不匹配');
+        if (!rasterDimensionsValid(data, resource.mediaType === 'image/png')) error(path, '位图尺寸需要 1～4096，像素总量不超过 16 Mi；图片头必须完整');
+      } catch { error(`${path}.dataBase64`, '无法解码资源'); }
+    }
+  }
+  if (!Array.isArray(scene.elements) || scene.elements.length > 2000) error('elements', '图元数组最多 2000 项');
+  const ids = new Set();
+  if (Array.isArray(scene.elements)) for (const [index, element] of scene.elements.slice(0, 2000).entries()) {
+    const path = `elements[${index}]`;
+    if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
+      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId'], path)) continue;
+    checkId(element.id, `${path}.id`);
+    if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
+    ids.add(element.id);
+    if (!kindSet.has(element.kind)) error(`${path}.kind`, '未知图元类型');
+    number(element.x, -100000, 100000, `${path}.x`); number(element.y, -100000, 100000, `${path}.y`);
+    number(element.width, 1, 10000, `${path}.width`); number(element.height, 1, 10000, `${path}.height`);
+    number(element.rotation, -360, 360, `${path}.rotation`); number(element.layer, -10000, 10000, `${path}.layer`, true);
+    if (element.templateVersion !== 1) error(`${path}.templateVersion`, '仅支持图元版本 1');
+    color(element.stroke, `${path}.stroke`, true); color(element.fill, `${path}.fill`, true);
+    number(element.strokeWidth, 0, 20, `${path}.strokeWidth`); text(element.text, 512, `${path}.text`);
+    for (const key of ['groupId', 'linkScreenId']) if (own(element, key)) checkId(element[key], `${path}.${key}`);
+    if (element.kind === 'wire') {
+      if (!Array.isArray(element.points) || element.points.length < 2 || element.points.length > 128) error(`${path}.points`, '连线需要 2～128 个相对坐标点');
+      if (Array.isArray(element.points)) for (const [pointIndex, point] of element.points.slice(0, 128).entries()) {
+        const pointPath = `${path}.points[${pointIndex}]`;
+        if (fields(point, ['x', 'y'], [], pointPath)) {
+          number(point.x, -100000, 100000, `${pointPath}.x`); number(point.y, -100000, 100000, `${pointPath}.y`);
+        }
+      }
+    } else if (own(element, 'points')) error(`${path}.points`, '只有连线可设置坐标点');
+    if (element.kind === 'image') {
+      checkId(element.resourceId, `${path}.resourceId`);
+      if (!resourceIds.has(element.resourceId)) error(`${path}.resourceId`, '图片资源不存在');
+    } else if (own(element, 'resourceId')) error(`${path}.resourceId`, '只有图片可引用资源');
+    if (own(element, 'binding')) {
+      const binding = element.binding;
+      if (!fields(binding, ['pointId', 'nodeId', 'property', 'unit', 'decimals', 'states'], [], `${path}.binding`)) continue;
+      checkId(binding.pointId, `${path}.binding.pointId`); checkId(binding.nodeId, `${path}.binding.nodeId`);
+      if (!['value', 'state'].includes(binding.property)) error(`${path}.binding.property`, '需要 value 或 state');
+      text(binding.unit, 32, `${path}.binding.unit`); number(binding.decimals, 0, 6, `${path}.binding.decimals`, true);
+      if (!Array.isArray(binding.states) || binding.states.length > 32) error(`${path}.binding.states`, '状态映射最多 32 项');
+      const values = new Set();
+      if (Array.isArray(binding.states)) for (const [stateIndex, state] of binding.states.slice(0, 32).entries()) {
+        const statePath = `${path}.binding.states[${stateIndex}]`;
+        if (!fields(state, ['value', 'color', 'label'], [], statePath)) continue;
+        text(state.value, 128, `${statePath}.value`); color(state.color, `${statePath}.color`); text(state.label, 512, `${statePath}.label`);
+        if (values.has(state.value)) error(`${statePath}.value`, '状态值重复');
+        values.add(state.value);
+      }
+    }
+  }
+  try { if (new TextEncoder().encode(JSON.stringify(scene)).length > 2097152) error('场景', '完整场景超过 2 MiB'); }
+  catch { error('场景', '必须是可序列化的场景数据'); }
+  return errors;
+}
+
+export function collectBindings(scene) {
+  const bindings = new Map();
+  for (const element of scene.elements) if (element.binding) {
+    const {nodeId, pointId} = element.binding;
+    bindings.set(`${nodeId}\0${pointId}`, {nodeId, pointId});
+  }
+  return [...bindings.values()];
+}
+
+export const createHistory = scene => ({past: [], present: clone(scene), future: []});
+export function commit(history, scene) {
+  if (JSON.stringify(history.present) === JSON.stringify(scene)) return history;
+  return {past: [...history.past, clone(history.present)].slice(-60), present: clone(scene), future: []};
+}
+export function undo(history) {
+  if (!history.past.length) return history;
+  return {past: history.past.slice(0, -1), present: clone(history.past.at(-1)), future: [clone(history.present), ...history.future]};
+}
+export function redo(history) {
+  if (!history.future.length) return history;
+  return {past: [...history.past, clone(history.present)].slice(-60), present: clone(history.future[0]), future: history.future.slice(1)};
+}
+
+function selectedElements(scene, ids) {
+  const selected = new Set(ids);
+  const groups = new Set(scene.elements.filter(item => selected.has(item.id) && item.groupId).map(item => item.groupId));
+  return scene.elements.filter(item => selected.has(item.id) || groups.has(item.groupId));
+}
+const mapSelected = (scene, selected, transform) => {
+  const ids = new Set(selected.map(item => item.id));
+  return {...scene, elements: scene.elements.map(item => ids.has(item.id) ? transform(item) : item)};
+};
+export function moveElements(scene, ids, dx, dy, snap = true) {
+  const selected = selectedElements(scene, ids);
+  if (!selected.length || !Number.isFinite(dx) || !Number.isFinite(dy)) return scene;
+  if (snap) {
+    const boxes = selected.map(elementBounds);
+    const left = Math.min(...boxes.map(box => box.left)); const top = Math.min(...boxes.map(box => box.top));
+    dx = Math.round((left + dx) / scene.gridSize) * scene.gridSize - left;
+    dy = Math.round((top + dy) / scene.gridSize) * scene.gridSize - top;
+  }
+  dx = Math.min(100000 - Math.max(...selected.map(item => item.x)), Math.max(-100000 - Math.min(...selected.map(item => item.x)), dx));
+  dy = Math.min(100000 - Math.max(...selected.map(item => item.y)), Math.max(-100000 - Math.min(...selected.map(item => item.y)), dy));
+  return mapSelected(scene, selected, item => ({...item, x: item.x + dx, y: item.y + dy}));
+}
+export function alignElements(scene, ids, mode) {
+  if (!['left', 'right', 'top', 'bottom', 'center', 'middle'].includes(mode)) throw new RangeError('未知对齐方式');
+  const selected = selectedElements(scene, ids);
+  const units = new Map();
+  for (const item of selected) {
+    const key = item.groupId ? `group:${item.groupId}` : `element:${item.id}`;
+    if (!units.has(key)) units.set(key, []);
+    units.get(key).push(item);
+  }
+  if (units.size < 2) return scene;
+  const bounds = items => {
+    const boxes = items.map(elementBounds);
+    return {left: Math.min(...boxes.map(box => box.left)), top: Math.min(...boxes.map(box => box.top)),
+      right: Math.max(...boxes.map(box => box.right)), bottom: Math.max(...boxes.map(box => box.bottom))};
+  };
+  const all = bounds(selected); const offsets = new Map();
+  for (const items of units.values()) {
+    const box = bounds(items); let dx = 0; let dy = 0;
+    if (mode === 'left') dx = all.left - box.left;
+    if (mode === 'right') dx = all.right - box.right;
+    if (mode === 'top') dy = all.top - box.top;
+    if (mode === 'bottom') dy = all.bottom - box.bottom;
+    if (mode === 'center') dx = (all.left + all.right - box.left - box.right) / 2;
+    if (mode === 'middle') dy = (all.top + all.bottom - box.top - box.bottom) / 2;
+    dx = Math.min(100000 - Math.max(...items.map(item => item.x)), Math.max(-100000 - Math.min(...items.map(item => item.x)), dx));
+    dy = Math.min(100000 - Math.max(...items.map(item => item.y)), Math.max(-100000 - Math.min(...items.map(item => item.y)), dy));
+    for (const item of items) offsets.set(item.id, {dx, dy});
+  }
+  return mapSelected(scene, selected, item => ({...item, x: item.x + offsets.get(item.id).dx, y: item.y + offsets.get(item.id).dy}));
+}
+export function groupElements(scene, ids) {
+  const selected = selectedElements(scene, ids);
+  if (selected.length < 2) return scene;
+  const groupId = uniqueId('group');
+  return mapSelected(scene, selected, item => ({...item, groupId}));
+}
+export function ungroupElements(scene, ids) {
+  return mapSelected(scene, selectedElements(scene, ids), item => { const result = {...item}; delete result.groupId; return result; });
+}
+export function duplicateElements(scene, ids) {
+  const selected = selectedElements(scene, ids);
+  if (!selected.length || selected.length + scene.elements.length > 2000) return scene;
+  const groups = new Map(); const offset = scene.gridSize * 2;
+  const layer = Math.max(0, ...scene.elements.map(item => item.layer));
+  const copied = selected.map((item, index) => {
+    const copy = {...clone(item), id: uniqueId('element'), x: item.x + offset, y: item.y + offset, layer: Math.min(10000, layer + index + 1)};
+    if (copy.groupId) { if (!groups.has(copy.groupId)) groups.set(copy.groupId, uniqueId('group')); copy.groupId = groups.get(copy.groupId); }
+    return copy;
+  });
+  return {...scene, elements: [...scene.elements, ...copied]};
+}
+export function deleteElements(scene, ids) {
+  const removed = new Set(selectedElements(scene, ids).map(item => item.id));
+  const elements = scene.elements.filter(item => !removed.has(item.id));
+  const usedResources = new Set(elements.filter(item => item.kind === 'image').map(item => item.resourceId));
+  return {...scene, elements, resources: scene.resources.filter(resource => usedResources.has(resource.id))};
+}
+
+function valueText(value, decimals) {
+  if (!isObject(value)) return {key: '', text: '—', valid: false};
+  if (value.kind === 'singlePoint' && typeof value.value === 'boolean') return {key: String(value.value), text: value.value ? '合' : '分', valid: true};
+  if (value.kind === 'doublePoint' && ['on', 'off', 'intermediate', 'indeterminate'].includes(value.value))
+    return {key: value.value, text: {on: '合', off: '分', intermediate: '中间态', indeterminate: '不确定'}[value.value], valid: true};
+  if (['int64', 'uint64'].includes(value.kind) && typeof value.value === 'string'
+    && (value.kind === 'uint64' ? /^(0|[1-9][0-9]*)$/ : /^-?(0|[1-9][0-9]*)$/).test(value.value))
+    return {key: value.value, text: value.value, valid: true};
+  if (value.kind === 'float64' && typeof value.value === 'number' && Number.isFinite(value.value))
+    return {key: String(value.value), text: value.value.toFixed(decimals), valid: true};
+  if (value.kind === 'enumeration' && typeof value.code === 'string') return {key: value.code, text: value.code, valid: true};
+  if (value.kind === 'text' && typeof value.value === 'string') return {key: value.value, text: value.value, valid: true};
+  if (value.kind === 'decimal' && typeof value.coefficient === 'string' && /^-?(0|[1-9][0-9]*)$/.test(value.coefficient) && Number.isInteger(value.scale)) {
+    const negative = value.coefficient.startsWith('-'); const digits = value.coefficient.replace(/^-/, '');
+    let text;
+    if (Math.abs(value.scale) > 64) text = `${value.coefficient} × 10^${-value.scale}`;
+    else if (value.scale <= 0) text = digits + '0'.repeat(-value.scale);
+    else { const padded = digits.padStart(value.scale + 1, '0'); text = `${padded.slice(0, -value.scale)}.${padded.slice(-value.scale)}`; }
+    if (negative && Math.abs(value.scale) <= 64) text = `-${text}`;
+    return {key: text, text, valid: true};
+  }
+  return {key: '', text: '—', valid: false};
+}
+
+export function displayState(element, pointState, confirmed = true) {
+  const binding = element.binding;
+  const base = {text: element.text, color: element.stroke, status: 'static', quality: null, sourceTime: null, receivedTime: null};
+  if (!binding) return base;
+  const point = pointState?.point;
+  const quality = point?.quality ?? null;
+  const value = valueText(point?.value, binding.decimals ?? 2);
+  let status = 'current';
+  if (!confirmed || !point || pointState.availability !== 'current') status = pointState?.availability === 'stale' ? 'stale' : 'unknown';
+  else if (!value.valid || !quality || !['good', 'suspect', 'bad'].includes(quality.validity) || quality.freshness === 'unknown') status = 'unknown';
+  else if (quality.freshness !== 'fresh') status = 'stale';
+  else if (quality.validity === 'bad') status = 'bad';
+  else if (quality.test) status = 'test';
+  else if (quality.substituted) status = 'substituted';
+  else if (quality.validity === 'suspect') status = 'suspect';
+  else if (point.value.kind === 'doublePoint' && ['intermediate', 'indeterminate'].includes(value.key)) status = value.key;
+  const mapped = binding.states?.find(state => state.value === value.key);
+  let color = mapped?.color ?? element.stroke;
+  if (binding.property === 'state' && !mapped) color = ['true', 'on', '1'].includes(value.key) ? '#dc2626'
+    : ['false', 'off', '0'].includes(value.key) ? '#16a34a' : '#64748b';
+  if (status !== 'current') color = '#64748b';
+  const text = mapped?.label ?? value.text;
+  return {text: binding.property === 'value' && binding.unit && value.valid ? `${text} ${binding.unit}` : text,
+    color, status, quality, sourceTime: point?.sourceTime ?? null, receivedTime: point?.receivedTime ?? null};
+}

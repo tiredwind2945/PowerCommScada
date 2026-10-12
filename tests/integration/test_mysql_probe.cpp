@@ -243,9 +243,9 @@ int main(int argc, char *argv[])
         const auto repeat = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
-        if (migration.value().versionAfter != 18
-            || !repeat || repeat.value().versionAfter != 18) {
-            qCritical() << "MySQL schema 未到达事件消费者版本 18";
+        if (migration.value().versionAfter != 19
+            || !repeat || repeat.value().versionAfter != 19) {
+            qCritical() << "MySQL schema 未到达画面场景版本 19";
             return 1;
         }
 

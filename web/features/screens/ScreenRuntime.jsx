@@ -1,0 +1,166 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {createScadaRequester} from '../../src/common/scada-http.mjs';
+import {createScreenClient} from './client.mjs';
+import {subscribeScene} from './live.mjs';
+import {collectBindings, displayState, kinds} from './model.mjs';
+import {fitZoom} from './geometry.mjs';
+import {statusLabel, qualityLabel, formatPointTime, exactPointTime, pointKindLabel} from './presentation.mjs';
+import {SceneSvg} from './SceneSvg.jsx';
+import {Icon} from './ScreenUI.jsx';
+import './screens.css';
+const bindingKey = binding => JSON.stringify([binding.nodeId, binding.pointId]);
+const validId = id => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
+const kindLabels = Object.fromEntries(kinds.map(({kind, label}) => [kind, label]));
+export function ScreenRuntime({context}) {
+  const [projectId,setProjectId]=useState(''), [projects,setProjects]=useState([]), [directoryNote,setDirectoryNote]=useState('');
+  const [selected,setSelected]=useState(''), [page,setPage]=useState(null), [document,setDocument]=useState(null), [readings,setReadings]=useState({});
+  const [message,setMessage]=useState('选择工程，读取已发布画面。'), [busy,setBusy]=useState(false), [failure,setFailure]=useState(false);
+  const [zoom,setZoom]=useState(1), [fitted,setFitted]=useState(true), [foreground,setForeground]=useState(!globalThis.document.hidden);
+  const [sidebar,setSidebar]=useState(true), [focus,setFocus]=useState(false), [activeElement,setActiveElement]=useState(''), [query,setQuery]=useState(''), [lastUpdated,setLastUpdated]=useState(null);
+  const request=useRef(0), abort=useRef(null), callbacks=useRef(context), sceneRef=useRef(document), projectRef=useRef(projectId), autoRead=useRef(''), viewport=useRef(null), previousReadings=useRef({});
+  callbacks.current=context;sceneRef.current=document;projectRef.current=projectId;
+  const client=useMemo(()=>createScreenClient({projectId}),[projectId]);
+  function error(reason) {
+    setFailure(true);setMessage(reason.message||'画面暂不可用，请重新读取。');setDocument(null);setReadings({});setLastUpdated(null);
+    if(reason.status===401)callbacks.current.onSessionExpired?.();
+  }
+  useEffect(()=>{
+    const visibility=()=>{setForeground(!globalThis.document.hidden);setReadings({});setLastUpdated(null);};
+    globalThis.document.addEventListener('visibilitychange',visibility);
+    return()=>globalThis.document.removeEventListener('visibilitychange',visibility);
+  },[]);
+  useEffect(()=>()=>{request.current++;abort.current?.abort();},[]);
+  // The directory is server-authorized. Users without project.read can still
+  // enter an ID and read through the independently authorized screens endpoint.
+  useEffect(()=>{
+    if(!context.visible||!foreground)return;
+    let stopped=false;const controller=new AbortController();const requester=createScadaRequester();
+    void requester('/api/v1/projects?limit=20',{signal:controller.signal}).then(result=>{
+      if(stopped)return;
+      if(result.schemaVersion!=='1'||!Array.isArray(result.projects))throw new Error('工程目录格式异常。');
+      const authorized=result.projects.filter(item=>item&&validId(item.projectId)&&typeof item.name==='string');
+      setProjects(authorized);setDirectoryNote(result.nextAfterProjectId?'目录显示首批授权工程，可输入其他工程 ID。':'');
+      if(!projectRef.current&&authorized.length===1&&!result.nextAfterProjectId){autoRead.current=authorized[0].projectId;setProjectId(authorized[0].projectId);}
+    }).catch(reason=>{
+      if(stopped)return;setProjects([]);
+      if(reason.status===401){callbacks.current.onSessionExpired?.();return;}
+      setDirectoryNote(reason.status===403?'可输入工程 ID，按画面权限读取。':'工程目录暂不可用，可输入工程 ID。');
+    });
+    return()=>{stopped=true;controller.abort();};
+  },[context.visible,foreground]);
+  useEffect(()=>{
+    request.current++;abort.current?.abort();setBusy(false);setDocument(null);setPage(null);setSelected('');setReadings({});setLastUpdated(null);setActiveElement('');setQuery('');setFailure(false);setMessage('选择已发布画面，开始运行监视。');
+    if(autoRead.current===projectId&&projectId){autoRead.current='';void list();}
+  },[projectId]);
+  function applyDocument(result,id,preserveView=false){
+    setSelected(id);
+    if(!sceneRef.current||JSON.stringify(result)!==JSON.stringify(sceneRef.current)){
+      // A new active revision must never briefly render the previous revision's
+      // confirmed readings before the subscription effect has cleaned them up.
+      setReadings({});setLastUpdated(null);setDocument(result);
+      if(!preserveView){setActiveElement('');setQuery('');setFitted(true);}
+    }
+    setFailure(false);setMessage('已发布画面已就绪。');
+  }
+  async function list(event){
+    event?.preventDefault();if(!context.visible||!foreground)return;
+    if(!validId(projectId)){setFailure(true);setMessage('请输入有效工程 ID。');return;}
+    abort.current?.abort();abort.current=new AbortController();const n=++request.current;
+    setBusy(true);setFailure(false);setDocument(null);setPage(null);setReadings({});setLastUpdated(null);setSelected('');
+    try{
+      const result=await client.list(true,abort.current.signal);if(n!==request.current)return;
+      setPage(result);setMessage(result.screens.length?'选择已发布画面。':'当前工程尚无已发布画面。');
+      if(result.screens.length===1){const detail=await client.get(result.screens[0].screenId,true,abort.current.signal);if(n===request.current)applyDocument(detail,result.screens[0].screenId);}
+    }catch(reason){if(n===request.current)error(reason);}finally{if(n===request.current)setBusy(false);}
+  }
+  async function load(id,quiet=false){
+    if(!id||!context.visible||!foreground)return;
+    abort.current?.abort();abort.current=new AbortController();const n=++request.current;
+    if(!quiet){setBusy(true);setDocument(null);setReadings({});setLastUpdated(null);}
+    try{const result=await client.get(id,true,abort.current.signal);if(n===request.current)applyDocument(result,id,quiet);}
+    catch(reason){if(n===request.current)error(reason);}finally{if(n===request.current)setBusy(false);}
+  }
+  // Visibility restoration reauthorizes the published scene before subscribing;
+  // cached grants cannot resume an existing connection.
+  useEffect(()=>{
+    if(!context.visible||!foreground){request.current++;abort.current?.abort();setBusy(false);setDocument(null);setReadings({});setLastUpdated(null);return;}
+    if(selected&&page?.projectId===projectId)void load(selected,true);
+    const timer=setInterval(()=>{if(selected&&page?.projectId===projectId)void load(selected,true);},10000);
+    return()=>clearInterval(timer);
+  },[context.visible,foreground,client,selected]);
+  useEffect(()=>{
+    if(!document||!context.visible||!foreground)return;
+    setReadings({});setLastUpdated(null);previousReadings.current={};
+    return subscribeScene(document.scene,document.revisionId,next=>{
+      const advanced=Object.entries(next).some(([key,item])=>item.confirmed&&item.state!==previousReadings.current[key]?.state);
+      previousReadings.current=next;setReadings(next);if(advanced)setLastUpdated(new Date());
+    },error);
+  },[document,context.visible,foreground]);
+  const scene=document?.scene;
+  useEffect(()=>{
+    const canvas=viewport.current;if(!scene||!canvas||!fitted)return;
+    const resize=()=>setZoom(fitZoom(scene,canvas.clientWidth,canvas.clientHeight,24));resize();
+    const observer=new ResizeObserver(resize);observer.observe(canvas);return()=>observer.disconnect();
+  },[scene,fitted,sidebar,focus]);
+  const bindings=scene?collectBindings(scene):[];
+  const rows=bindings.map(binding=>{
+    const element=scene.elements.find(item=>item.binding?.pointId===binding.pointId&&item.binding?.nodeId===binding.nodeId);
+    const reading=readings[bindingKey(binding)];
+    return{binding,element,reading,state:displayState(element,reading?.state,reading?.confirmed??false)};
+  });
+  const current=rows.filter(row=>row.reading?.confirmed&&row.reading.state?.availability==='current').length;
+  const abnormal=rows.filter(row=>row.reading?.confirmed&&row.reading?.state?.point&&row.state.status!=='current').length;
+  const valid=rows.filter(row=>row.state.status==='current').length;
+  const active=scene?.elements.find(element=>element.id===activeElement);
+  const activeReading=active?.binding?readings[bindingKey(active.binding)]:null;
+  const activeState=active?displayState(active,activeReading?.state,activeReading?.confirmed??false):null;
+  const shown=rows.filter(row=>`${row.element.text} ${row.binding.pointId} ${row.binding.nodeId}`.toLowerCase().includes(query.toLowerCase()));
+  const projectName=projects.find(item=>item.projectId===projectId)?.name;
+  const connectionText=!foreground||!context.visible?'已暂停 · 返回后重新同步':bindings.length===0?'静态场景':current===bindings.length?(abnormal?'已同步 · 请核查质量':'实时同步'):'正在同步';
+  function selectElement(event,element){event?.stopPropagation();setActiveElement(element.id);setSidebar(true);}
+  function adjustZoom(factor){setFitted(false);setZoom(value=>Math.max(.05,Math.min(3,value*factor)));}
+  function fit(){setFitted(true);if(scene&&viewport.current)setZoom(fitZoom(scene,viewport.current.clientWidth,viewport.current.clientHeight,24));}
+  return <section className={`sc-app sc-runtime${focus?' sc-runtime-focus':''}`} aria-label="已发布监控画面">
+    <header className="sc-runtime-heading"><div><span className="sc-runtime-breadcrumb">运行监控 / 图形画面</span><h2>监控画面</h2></div><span className="sc-runtime-badge"><Icon name="monitor" size={15}/>运行只读</span></header>
+    <form className="sc-runtime-toolbar" onSubmit={list}>
+      {projects.length>0&&<label>工程<select aria-label="授权画面工程" value={projects.some(item=>item.projectId===projectId)?projectId:''} onChange={event=>{autoRead.current=event.target.value;setProjectId(event.target.value);}}><option value="">输入工程 ID</option>{projects.map(item=><option key={item.projectId} value={item.projectId}>{item.name}</option>)}</select></label>}
+      <label className="sc-runtime-project-id">工程 ID<input aria-label="画面工程 ID" required maxLength="64" placeholder="输入工程 ID" value={projectId} onChange={event=>setProjectId(event.target.value)}/></label>
+      <button className="sc-primary" disabled={busy||!context.visible} aria-label="读取已发布画面"><Icon name="refresh" size={15}/>{busy?'读取中…':'读取画面'}</button>
+      <label className="sc-runtime-screen-select">已发布画面<select aria-label="已发布画面" value={selected} disabled={!page||busy} onChange={event=>void load(event.target.value)}><option value="">选择画面</option>{selected&&scene&&!page?.screens.some(item=>item.screenId===selected)&&<option value={selected}>{scene.name}</option>}{page?.screens.map(item=><option key={item.screenId} value={item.screenId}>{item.name}</option>)}</select></label>
+      {scene&&<><button type="button" disabled={busy} aria-label="重新同步" title="重新读取已发布画面并同步点值" onClick={()=>void load(selected)}><Icon name="refresh" size={16}/>重新同步</button><button type="button" aria-pressed={focus} onClick={()=>setFocus(value=>!value)}><Icon name={focus?'back':'expand'} size={16}/>{focus?'退出专注':'专注画面'}</button></>}
+    </form>
+    {(failure||!scene)&&<p role={failure?'alert':'status'} className={failure?'sc-message sc-error':'sc-message'}>{message}</p>}
+    {!scene&&directoryNote&&<p className="sc-runtime-directory-note">{directoryNote}</p>}
+    {scene?<>
+      <div className="sc-runtime-metrics" aria-label="画面运行概览">
+        <div className="sc-runtime-metric" data-tone="normal"><Icon name="monitor" size={18}/><strong>{current}<small> / {bindings.length}</small></strong><span>点位已同步</span></div>
+        <div className="sc-runtime-metric" data-tone="waiting"><Icon name="history" size={18}/><strong>{bindings.length-current}</strong><span>待同步 / 陈旧</span></div>
+        <div className="sc-runtime-metric" data-tone={abnormal?'warning':'normal'}><Icon name="layers" size={18}/><strong>{abnormal}</strong><span>待核查质量 / 状态</span></div>
+        <div className="sc-runtime-metric" data-tone="normal"><Icon name="layers" size={18}/><strong>{scene.elements.length}</strong><span>场景图元</span></div>
+      </div>
+      <div className="sc-runtime-body" data-sidebar={sidebar?'open':'closed'}>
+        <div className="sc-runtime-stage">
+          <div className="sc-runtime-stage-header"><div><strong>{scene.name}</strong><span>{projectName||projectId}</span></div><div><span className="sc-runtime-connection" data-current={valid===bindings.length&&bindings.length>0}>{connectionText}</span><button type="button" title={sidebar?'收起点值明细':'显示点值明细'} aria-label={sidebar?'收起点值明细':'显示点值明细'} aria-pressed={sidebar} onClick={()=>setSidebar(value=>!value)}><Icon name="layers" size={17}/></button></div></div>
+          <div ref={viewport} className="sc-canvas sc-runtime-canvas"><SceneSvg scene={scene} readings={readings} zoom={zoom} selection={activeElement?[activeElement]:[]} onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div>
+          <div className="sc-runtime-zoom" aria-label="监控画布缩放"><button type="button" aria-label="缩小监控画面" onClick={()=>adjustZoom(1/1.2)}><Icon name="zoomOut" size={17}/></button><span>{Math.round(zoom*100)}%</span><button type="button" aria-label="放大监控画面" onClick={()=>adjustZoom(1.2)}><Icon name="zoomIn" size={17}/></button><button type="button" aria-pressed={fitted} aria-label="适应监控画布" onClick={fit}><Icon name="fit" size={17}/>适应画布</button></div>
+        </div>
+        {sidebar&&<aside className="sc-runtime-sidebar" aria-label="点值明细">
+          <div className="sc-runtime-sidebar-header"><h3>点值明细 <span>{bindings.length}</span></h3><button type="button" aria-label="关闭点值明细" onClick={()=>setSidebar(false)}><Icon name="close" size={16}/></button></div>
+          <label className="sc-runtime-point-search"><Icon name="search" size={16}/><input aria-label="搜索画面点位" placeholder="搜索名称、逻辑点或节点" value={query} onChange={event=>setQuery(event.target.value)}/></label>
+          <div className="sc-runtime-point-list">{shown.map(({binding,element,state})=><button type="button" className="sc-runtime-point" key={bindingKey(binding)} aria-pressed={activeElement===element.id} onClick={()=>setActiveElement(element.id)}><div><strong>{element.text||binding.pointId}</strong><span className="sc-quality-chip" data-status={state.status}>{statusLabel(state.status)}</span></div><div><small>{binding.pointId}</small><span className="sc-runtime-point-value" data-status={state.status}>{state.text||'—'}</span></div></button>)}{!shown.length&&<p className="sc-runtime-list-empty">{bindings.length?'没有匹配的点位。':'此画面尚未绑定点位。'}</p>}</div>
+          <div className="sc-runtime-detail">{active?<>
+            <span className="sc-runtime-detail-eyebrow">{kindLabels[active.kind]||'图元'}详情</span><h4>{active.text||kindLabels[active.kind]||active.id}</h4>
+            {active.binding?<><span className="sc-quality-chip" data-status={activeState.status}>{statusLabel(activeState.status)}</span><div className="sc-runtime-detail-value" data-status={activeState.status}>{activeState.text||'—'}</div>
+              {activeState.status!=='current'&&<p className="sc-runtime-value-note">{activeReading?.state?.point?'该数值仅供核查，当前不可视为有效实时值。':'尚未取得经实时订阅确认的值。'}</p>}
+              <dl><dt>逻辑点 ID</dt><dd>{active.binding.pointId}</dd><dt>来源节点</dt><dd>{active.binding.nodeId}</dd><dt>数值类型</dt><dd>{pointKindLabel(activeReading?.state?.point?.value?.kind)}</dd><dt>质量</dt><dd>{qualityLabel(activeState.quality)}</dd>
+                {activeState.quality?.raw&&<><dt>协议原始质量</dt><dd>{activeState.quality.raw.protocol} · {activeState.quality.raw.bits}</dd></>}
+                <dt>源时间</dt><dd>{formatPointTime(activeState.sourceTime)}<small>{exactPointTime(activeState.sourceTime)}</small></dd><dt>接收时间</dt><dd>{formatPointTime(activeState.receivedTime)}<small>{exactPointTime(activeState.receivedTime)}</small></dd></dl>
+            </>:<p className="sc-runtime-value-note">静态图元，未配置点位绑定。</p>}
+            {active.linkScreenId&&<button type="button" disabled={busy} onClick={()=>void load(active.linkScreenId)}><Icon name="link" size={16}/>打开关联画面</button>}
+          </>:<div className="sc-runtime-detail-placeholder"><Icon name="monitor" size={28}/><strong>选择图元查看详情</strong><p>点击画面图元或点值列表，查看状态、质量及来源时间。</p></div>}</div>
+        </aside>}
+      </div>
+      <footer className="sc-runtime-foot"><div className="sc-runtime-legend" aria-label="内置状态图例"><span data-state="closed">合位</span><span data-state="open">分位</span><span data-state="invalid">待同步 / 无效</span><small>内置配色，图元可自定义映射</small></div><div className="sc-runtime-sync"><span>{lastUpdated?`最近更新 ${lastUpdated.toLocaleTimeString('zh-CN',{hour12:false})}`:bindings.length?'等待实时确认':'静态场景'}</span><details><summary>发布信息</summary><span>已发布修订 {document.revisionId}</span><span>场景版本 {document.rowVersion}</span></details></div></footer>
+    </>:<div className="sc-runtime-empty"><Icon name="monitor" size={44}/><h3>{busy?'正在读取已发布画面':'开始查看监控画面'}</h3><p>{page&&!page.screens.length?'工程画面发布后，将在此处显示。':'选择工程和已发布画面，设备状态与点位数据将按当前权限同步。'}</p><span>监控图 · 电气接线图 · 点值与质量</span></div>}
+  </section>;
+}

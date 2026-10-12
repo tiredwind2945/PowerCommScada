@@ -1,0 +1,447 @@
+#include "powercommscada/app/ScreenHttpApi.h"
+#include "powercommscada/identity/Session.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutexLocker>
+#include <QSemaphore>
+#include <QTest>
+#include <QThread>
+
+#include <atomic>
+#include <memory>
+
+using namespace powercommscada;
+namespace {
+template<typename T> persistence::DbResult<T> okay(T value) { return persistence::DbResult<T>::success(std::move(value)); }
+template<typename T> persistence::DbResult<T> conflict()
+{ return persistence::DbResult<T>::failure({persistence::DbErrorCode::Conflict, {}, {}, false}); }
+
+struct State
+{
+    QMutex mutex;
+    identity::UserAccount user;
+    identity::AuthorizationSnapshot authorization;
+    identity::IssuedSession session;
+    bool revoked = false;
+    bool pointExists = true;
+    bool revokeDuringBinding = false;
+    bool revokeDuringNodes = false;
+    bool conflictOnSave = false;
+    bool unknownCommit = false;
+    project::Project project;
+    project::ProjectRevision draft;
+    project::ProjectRevision published;
+    QHash<QString, screens::ScreenSceneRecord> records;
+    QList<project::LogicalPoint> points;
+    std::atomic<int> factories{0};
+    std::atomic<int> saves{0};
+    std::atomic<int> authentications{0};
+    std::atomic<int> nodeReads{0};
+    std::atomic<bool> wrongThread{false};
+    QThread *mainThread = QThread::currentThread();
+    QSemaphore *gate = nullptr;
+};
+
+identity::RoleBinding binding(QString permission, identity::ScopeType scope, QString scopeId)
+{
+    identity::RoleBinding result;
+    result.subjectId = QStringLiteral("user-1");
+    result.roleId = QStringLiteral("role-1");
+    result.projectId = QStringLiteral("project-1");
+    result.scopeType = scope;
+    result.scopeId = std::move(scopeId);
+    result.permissions.insert(std::move(permission));
+    return result;
+}
+
+QJsonObject element(QString pointId = {})
+{
+    QJsonObject result{{"id", "element-1"}, {"kind", "value"}, {"x", 10}, {"y", 20},
+        {"width", 80}, {"height", 40}, {"rotation", 0}, {"layer", 0}, {"templateVersion", 1},
+        {"stroke", "#ffffff"}, {"fill", "none"}, {"strokeWidth", 1}, {"text", "电压"}};
+    if (!pointId.isEmpty()) result.insert("binding", QJsonObject{{"pointId", pointId}, {"nodeId", "node-1"},
+        {"property", "value"}, {"unit", "kV"}, {"decimals", 2}, {"states", QJsonArray{}}});
+    return result;
+}
+
+QJsonObject scene(QString id = QStringLiteral("screen-1"), QString point = {})
+{
+    return {{"schemaVersion", 1}, {"projectId", "project-1"}, {"screenId", id}, {"name", "主接线图"},
+        {"width", 1280}, {"height", 720}, {"background", "#17212b"}, {"gridSize", 10},
+        {"elements", QJsonArray{element(point)}}, {"resources", QJsonArray{}}};
+}
+
+screens::ScreenSceneRecord record(QString revisionId, const QJsonObject &payload)
+{
+    screens::ScreenSceneRecord result;
+    result.projectId = QStringLiteral("project-1");
+    result.revisionId = std::move(revisionId);
+    result.screenId = payload.value("screenId").toString();
+    result.rowVersion = 1;
+    result.sceneJson = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    return result;
+}
+
+class IdentityBackend final : public identity::IIdentityBackend
+{
+public:
+    explicit IdentityBackend(std::shared_ptr<State> state) : m_state(std::move(state)) {}
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest) override { return {}; }
+    identity::LogoutResult logout(identity::LogoutRequest) override { return {}; }
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest request) override
+    {
+        ++m_state->authentications;
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->revoked || request.rawToken != m_state->session.rawToken)
+            return {identity::CurrentSessionOutcome::InvalidSession,
+                identity::CurrentSessionDiagnostic::SessionNotFound, std::nullopt};
+        identity::CurrentSessionSuccess success;
+        success.user = m_state->user;
+        success.session = m_state->session.record;
+        success.authorization = m_state->authorization;
+        return {identity::CurrentSessionOutcome::Success, identity::CurrentSessionDiagnostic::None,
+            std::move(success), request.nowUtc};
+    }
+private:
+    std::shared_ptr<State> m_state;
+};
+
+class ScreenBackend final : public app::IScreenHttpBackend
+{
+public:
+    explicit ScreenBackend(std::shared_ptr<State> state) : m_state(std::move(state)), m_thread(QThread::currentThread())
+    {
+        ++m_state->factories;
+        if (m_thread == m_state->mainThread) m_state->wrongThread = true;
+        if (m_state->gate) m_state->gate->acquire();
+    }
+    ~ScreenBackend() override { if (m_thread != QThread::currentThread()) m_state->wrongThread = true; }
+    persistence::DbResult<std::optional<project::Project>> project(QStringView id) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        return okay(id == m_state->project.projectId ? std::optional{m_state->project} : std::nullopt);
+    }
+    persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        if (id == m_state->draft.revisionId) return okay(std::optional{m_state->draft});
+        if (id == m_state->published.revisionId) return okay(std::optional{m_state->published});
+        return okay(std::optional<project::ProjectRevision>{});
+    }
+    persistence::DbResult<QList<screens::ScreenSceneRecord>> list(QStringView projectId, QStringView revisionId) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        QList<screens::ScreenSceneRecord> rows;
+        for (const auto &record : m_state->records)
+            if (record.projectId == projectId && record.revisionId == revisionId) rows.append(record);
+        return okay(std::move(rows));
+    }
+    persistence::DbResult<std::optional<screens::ScreenSceneRecord>> find(QStringView projectId, QStringView revisionId, QStringView screenId) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        for (const auto &record : m_state->records)
+            if (record.projectId == projectId && record.revisionId == revisionId && record.screenId == screenId)
+                return okay(std::optional{record});
+        return okay(std::optional<screens::ScreenSceneRecord>{});
+    }
+    persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &candidate, quint64 expectedScreen, quint64 expectedRevision) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->conflictOnSave || expectedRevision != m_state->draft.rowVersion) return conflict<screens::ScreenSaveResult>();
+        if (m_state->unknownCommit) return persistence::DbResult<screens::ScreenSaveResult>::failure(
+            {persistence::DbErrorCode::CommitResultUnknown, QStringLiteral("sensitive SQL path"), {}, false});
+        const auto key = candidate.revisionId + u'/' + candidate.screenId;
+        if (m_state->records.value(key).rowVersion != expectedScreen && m_state->records.contains(key))
+            return conflict<screens::ScreenSaveResult>();
+        if (!m_state->records.contains(key) && expectedScreen != 0) return conflict<screens::ScreenSaveResult>();
+        ++m_state->saves;
+        auto saved = candidate;
+        saved.rowVersion = expectedScreen + 1;
+        m_state->records.insert(key, saved);
+        ++m_state->draft.rowVersion;
+        return okay(screens::ScreenSaveResult{saved, m_state->draft.rowVersion});
+    }
+    persistence::DbResult<bool> containsPoint(QStringView, QStringView, const screens::ScreenPointReference &reference) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->revokeDuringBinding) m_state->authorization.bindings.clear();
+        return okay(m_state->pointExists && reference.nodeId == QStringLiteral("node-1"));
+    }
+    persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView after, int limit) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        QList<project::LogicalPoint> rows;
+        for (const auto &point : m_state->points) {
+            if (point.revisionId == revisionId && point.pointId > after && rows.size() < limit) rows.append(point);
+        }
+        return okay(std::move(rows));
+    }
+    persistence::DbResult<QStringList> pointNodes(const project::LogicalPoint &) override
+    {
+        ++m_state->nodeReads;
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->revokeDuringNodes) m_state->authorization.bindings.clear();
+        return okay(QStringList{QStringLiteral("node-1")});
+    }
+private:
+    std::shared_ptr<State> m_state;
+    QThread *m_thread;
+};
+
+std::shared_ptr<State> initialState()
+{
+    auto state = std::make_shared<State>();
+    const auto now = QDateTime::currentDateTimeUtc();
+    state->user.userId = QStringLiteral("user-1");
+    state->user.username = QStringLiteral("operator");
+    state->user.normalizedUsername = QStringLiteral("operator");
+    state->user.displayName = QStringLiteral("Operator");
+    state->user.authzVersion = 2;
+    state->user.rowVersion = 1;
+    state->user.createdAtUtc = now.addDays(-1);
+    state->user.updatedAtUtc = now;
+    state->authorization.authzVersion = 2;
+    state->authorization.bindings = {
+        binding(QStringLiteral("screen.edit"), identity::ScopeType::Project, QStringLiteral("project-1")),
+        binding(QStringLiteral("screen.view"), identity::ScopeType::Project, QStringLiteral("project-1")),
+        binding(QStringLiteral("point.read"), identity::ScopeType::Project, QStringLiteral("project-1"))};
+    state->session = *identity::SessionTokenService{}.issue(state->user, now);
+    state->project.projectId = QStringLiteral("project-1");
+    state->project.name = QStringLiteral("工程");
+    state->project.status = project::ProjectStatus::Active;
+    state->project.activeRevisionId = QStringLiteral("revision-live");
+    state->draft.projectId = QStringLiteral("project-1");
+    state->draft.revisionId = QStringLiteral("revision-draft");
+    state->draft.basedOnRevisionId = QStringLiteral("revision-live");
+    state->draft.rowVersion = 4;
+    state->published = state->draft;
+    state->published.revisionId = QStringLiteral("revision-live");
+    state->published.status = project::ProjectRevisionStatus::Published;
+    for (const QString pointId : {QStringLiteral("point-1"), QStringLiteral("point-2"), QStringLiteral("point-3")}) {
+        project::LogicalPoint point;
+        point.projectId = state->project.projectId;
+        point.revisionId = state->draft.revisionId;
+        point.pointId = pointId;
+        point.name = pointId;
+        point.unit = QStringLiteral("kV");
+        state->points.append(point);
+    }
+    return state;
+}
+
+struct Harness
+{
+    std::shared_ptr<State> state = initialState();
+    identity::BoundedAuthenticationWorker auth{[state = state](QString *) {
+        return std::make_unique<IdentityBackend>(state);
+    }};
+    app::AuthenticationHttpPolicy policy{{QStringLiteral("https://scada.example.com")}};
+    app::ScreenHttpApi api{auth, policy, [state = state] { return std::make_unique<ScreenBackend>(state); }};
+    Harness() { if (!auth.start()) qFatal("authentication worker failed to start"); }
+    ~Harness() { api.stop(); auth.stop(); }
+    transport::HttpRequest request(bool save = false, bool published = false, QString screenId = {})
+    {
+        transport::HttpRequest request;
+        request.method = save ? QStringLiteral("PUT") : QStringLiteral("GET");
+        request.path = published ? QStringLiteral("/api/v1/screens/published") : QStringLiteral("/api/v1/screens/draft");
+        request.headers.insert(QStringLiteral("cookie"), QString::fromLatin1(app::session_http::kSessionCookieName) + u'=' + state->session.rawToken);
+        request.headers.insert(QStringLiteral("origin"), QStringLiteral("https://scada.example.com"));
+        request.headers.insert(QStringLiteral("x-csrf-token"), QString::fromLatin1(app::session_http::csrfToken(state->session.rawToken.toLatin1())));
+        request.headers.insert(QStringLiteral("content-type"), QStringLiteral("application/json"));
+        if (!save) {
+            request.query = QStringLiteral("projectId=project-1");
+            if (!published) request.query += QStringLiteral("&revisionId=revision-draft");
+            if (!screenId.isEmpty()) request.query += QStringLiteral("&screenId=") + screenId;
+        }
+        return request;
+    }
+    transport::HttpRequest saveRequest(QJsonObject payload = scene(), QString revisionVersion = QStringLiteral("4"), QString screenVersion = QStringLiteral("0"))
+    {
+        auto request = this->request(true);
+        request.body = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"projectId", "project-1"},
+            {"revisionId", "revision-draft"}, {"expectedRevisionRowVersion", revisionVersion},
+            {"expectedScreenRowVersion", screenVersion}, {"scene", payload}}).toJson(QJsonDocument::Compact);
+        return request;
+    }
+    void addRecord(const QString &revision, const QJsonObject &payload)
+    { state->records.insert(revision + u'/' + payload.value("screenId").toString(), record(revision, payload)); }
+};
+
+transport::HttpResponse wait(QFuture<transport::HttpResponse> future)
+{ future.waitForFinished(); return future.result(); }
+QJsonObject json(const transport::HttpResponse &response) { return QJsonDocument::fromJson(response.body).object(); }
+} // namespace
+
+class ScreenHttpApiTest final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void requiresCurrentSessionBeforeStorage()
+    {
+        Harness h;
+        auto request = h.request();
+        request.headers.remove("cookie");
+        QCOMPARE(wait(h.api.draft(request)).status, 401);
+        QCOMPARE(h.state->factories.load(), 0);
+        h.state->revoked = true;
+        QCOMPARE(wait(h.api.draft(h.request())).status, 401);
+        QCOMPARE(h.state->factories.load(), 0);
+    }
+    void requiresOriginAndCsrf()
+    {
+        Harness h;
+        auto request = h.saveRequest();
+        request.headers.insert("origin", "https://attacker.example");
+        QCOMPARE(wait(h.api.saveDraft(request)).status, 403);
+        request = h.saveRequest();
+        request.headers.remove("x-csrf-token");
+        QCOMPARE(wait(h.api.saveDraft(request)).status, 403);
+        QCOMPARE(h.state->factories.load(), 0);
+        QCOMPARE(h.state->saves.load(), 0);
+    }
+    void rejectsOversizeAndUnknownFields()
+    {
+        Harness h;
+        auto request = h.saveRequest();
+        request.body.append(QByteArray(app::ScreenHttpApi::MaximumBodyBytes, ' '));
+        QCOMPARE(wait(h.api.saveDraft(request)).status, 400);
+        auto invalidScene = scene();
+        invalidScene.insert("script", "return true");
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(invalidScene))).status, 400);
+        QCOMPARE(h.state->factories.load(), 0);
+    }
+    void doesNotUnionActionAndScopeBindings()
+    {
+        Harness h;
+        h.addRecord("revision-draft", scene("screen-1", "point-2"));
+        h.state->authorization.bindings = {
+            binding("screen.edit", identity::ScopeType::Project, "project-1"),
+            binding("point.read", identity::ScopeType::Point, "point-1"),
+            binding("history.read", identity::ScopeType::Point, "point-2")};
+        QCOMPARE(wait(h.api.draft(h.request(false, false, "screen-1"))).status, 403);
+        const auto response = wait(h.api.draft(h.request()));
+        QCOMPARE(response.status, 200);
+        QVERIFY(json(response).value("screens").toArray().isEmpty());
+        QVERIFY(!response.body.contains("screen-1"));
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(scene("screen-2", "point-2")))).status, 403);
+        QCOMPARE(h.state->saves.load(), 0);
+    }
+    void rejectsStaleDraftAndSeparatesPublishedRevision()
+    {
+        Harness h;
+        h.addRecord("revision-live", scene("live-screen"));
+        h.addRecord("revision-draft", scene("draft-screen"));
+        auto request = h.request(false, true);
+        const auto published = wait(h.api.published(request));
+        QCOMPARE(published.status, 200);
+        QCOMPARE(json(published).value("revisionId").toString(), QStringLiteral("revision-live"));
+        QVERIFY(published.body.contains("live-screen"));
+        QVERIFY(!published.body.contains("draft-screen"));
+        request.query += "&revisionId=revision-draft";
+        QCOMPARE(wait(h.api.published(request)).status, 400);
+        request = h.request();
+        request.query = "projectId=project-1&revisionId=revision-live";
+        QCOMPARE(wait(h.api.draft(request)).status, 409);
+        h.state->draft.basedOnRevisionId = "old-revision";
+        QCOMPARE(wait(h.api.draft(h.request())).status, 409);
+    }
+    void savesDraftWithBothCasVersionsAndKeepsActiveRevision()
+    {
+        Harness h;
+        auto response = wait(h.api.saveDraft(h.saveRequest(scene("screen-1", "point-1"))));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(json(response).value("rowVersion").toString(), QStringLiteral("1"));
+        QCOMPARE(json(response).value("revisionRowVersion").toString(), QStringLiteral("5"));
+        QCOMPARE(h.state->project.activeRevisionId, QStringLiteral("revision-live"));
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status, 409);
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(scene(), "5", "0"))).status, 409);
+        auto edited = scene(); edited.insert("name", "修改画面");
+        response = wait(h.api.saveDraft(h.saveRequest(edited, "5", "1")));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(json(response).value("rowVersion").toString(), QStringLiteral("2"));
+        QCOMPARE(json(response).value("revisionRowVersion").toString(), QStringLiteral("6"));
+        QCOMPARE(h.state->saves.load(), 2);
+        QVERIFY(!h.state->wrongThread.load());
+    }
+    void reauthorizesImmediatelyBeforeSaving()
+    {
+        Harness h;
+        h.state->revokeDuringBinding = true;
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(scene("screen-1", "point-1")))).status, 403);
+        QCOMPARE(h.state->saves.load(), 0);
+        QCOMPARE(h.state->authentications.load(), 2);
+    }
+    void rejectsPointNodeMismatchAndDanglingLinks()
+    {
+        Harness h;
+        h.state->pointExists = false;
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(scene("screen-1", "point-1")))).status, 400);
+        auto linked = scene();
+        auto linkedElement = element(); linkedElement.insert("linkScreenId", "missing-screen");
+        linked.insert("elements", QJsonArray{linkedElement});
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(linked))).status, 400);
+        QCOMPARE(h.state->saves.load(), 0);
+    }
+    void pointOptionsUsePointScopeWithoutChannelEdit()
+    {
+        Harness h;
+        h.state->authorization.bindings = {
+            binding("screen.edit", identity::ScopeType::Project, "project-1"),
+            binding("point.read", identity::ScopeType::Point, "point-1"),
+            binding("point.read", identity::ScopeType::Point, "point-3")};
+        auto request = h.request();
+        request.query += "&afterPointId=&limit=1";
+        auto response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 200);
+        const auto first = json(response);
+        QCOMPARE(first.value("points").toArray().size(), 1);
+        QCOMPARE(first.value("nextAfterPointId").toString(), QStringLiteral("point-1"));
+        QVERIFY(!response.body.contains("point-2"));
+        QCOMPARE(first.value("points").toArray().first().toObject().value("nodes").toArray().first().toString(), QStringLiteral("node-1"));
+        request.query = "projectId=project-1&revisionId=revision-draft&afterPointId=point-1&limit=1";
+        response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(json(response).value("points").toArray().first().toObject().value("pointId").toString(), QStringLiteral("point-3"));
+        QVERIFY(json(response).value("nextAfterPointId").isNull());
+        QCOMPARE(h.state->nodeReads.load(), 2);
+    }
+    void pointOptionsRecheckAuthorizationAfterNodeLookup()
+    {
+        Harness h;
+        h.state->revokeDuringNodes = true;
+        QCOMPARE(wait(h.api.pointOptions(h.request())).status, 403);
+    }
+    void mapsRepositoryConflictAndUnknownCommitWithoutInternalDetails()
+    {
+        Harness h;
+        h.state->conflictOnSave = true;
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status, 409);
+        h.state->conflictOnSave = false;
+        h.state->unknownCommit = true;
+        const auto response = wait(h.api.saveDraft(h.saveRequest()));
+        QCOMPARE(response.status, 503);
+        QVERIFY(response.body.contains("SCREEN_SAVE_RESULT_UNKNOWN"));
+        QVERIFY(!response.body.contains("sensitive SQL path"));
+        QCOMPARE(h.state->saves.load(), 0);
+    }
+    void boundedCapacityRejectsOverflowAndResumesAfterStop()
+    {
+        Harness h;
+        QSemaphore gate;
+        h.state->gate = &gate;
+        QList<QFuture<transport::HttpResponse>> futures;
+        for (int i = 0; i < app::ScreenHttpApi::MaximumInFlight; ++i) futures.append(h.api.draft(h.request()));
+        QCOMPARE(wait(h.api.draft(h.request())).status, 503);
+        QCOMPARE(h.api.rejectedCount(), quint64(1));
+        gate.release(app::ScreenHttpApi::MaximumInFlight);
+        for (const auto &future : futures) QCOMPARE(wait(future).status, 200);
+        h.api.stop();
+        QCOMPARE(wait(h.api.draft(h.request())).status, 503);
+        h.state->gate = nullptr;
+        h.api.resume();
+        QCOMPARE(wait(h.api.draft(h.request())).status, 200);
+    }
+};
+QTEST_GUILESS_MAIN(ScreenHttpApiTest)
+#include "test_screen_http_api.moc"

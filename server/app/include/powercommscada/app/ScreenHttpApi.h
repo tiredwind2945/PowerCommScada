@@ -1,0 +1,70 @@
+#pragma once
+
+#include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/SecretProvider.h"
+#include "powercommscada/app/SessionHttpSecurity.h"
+#include "powercommscada/identity/AuthenticationWorker.h"
+#include "powercommscada/project/Project.h"
+#include "powercommscada/project/ProjectRevision.h"
+#include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/screens/ScreenScene.h"
+
+#include <QMutex>
+#include <QThreadPool>
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace powercommscada::app {
+
+/// Domain facade owned by one screen worker task; no database handles cross this boundary.
+class IScreenHttpBackend
+{
+public:
+    virtual ~IScreenHttpBackend() = default;
+    virtual persistence::DbResult<std::optional<project::Project>> project(QStringView projectId) = 0;
+    virtual persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView revisionId) = 0;
+    virtual persistence::DbResult<QList<screens::ScreenSceneRecord>> list(QStringView projectId, QStringView revisionId) = 0;
+    virtual persistence::DbResult<std::optional<screens::ScreenSceneRecord>> find(QStringView projectId, QStringView revisionId, QStringView screenId) = 0;
+    virtual persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &screen, quint64 expectedScreenRowVersion, quint64 expectedRevisionRowVersion) = 0;
+    virtual persistence::DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) = 0;
+    virtual persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView afterPointId, int limit) = 0;
+    virtual persistence::DbResult<QStringList> pointNodes(const project::LogicalPoint &point) = 0;
+};
+
+using ScreenHttpBackendFactory = std::function<std::unique_ptr<IScreenHttpBackend>()>;
+ScreenHttpBackendFactory createMySqlScreenHttpBackendFactory(
+    AppConfig::IdentitySettings settings, std::shared_ptr<const ISecretProvider> secrets);
+
+/// Current authorization is evaluated inside a bounded task, before reads and again
+/// before writes/response. Connections are created, used and released in that task.
+class ScreenHttpApi final
+{
+public:
+    static constexpr qsizetype MaximumInFlight = 16;
+    static constexpr qsizetype MaximumBodyBytes = 2 * 1024 * 1024 + 4096;
+    ScreenHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
+                  ScreenHttpBackendFactory backend);
+    ~ScreenHttpApi();
+    QFuture<transport::HttpResponse> draft(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> published(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> pointOptions(const transport::HttpRequest &request);
+    void resume();
+    void stop();
+    qsizetype inFlight() const;
+    quint64 rejectedCount() const;
+
+private:
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false);
+    identity::BoundedAuthenticationWorker &m_auth;
+    AuthenticationHttpPolicy m_policy;
+    ScreenHttpBackendFactory m_backend;
+    mutable QMutex m_mutex;
+    QThreadPool m_pool;
+    qsizetype m_inFlight = 0;
+    quint64 m_rejected = 0;
+    bool m_stopping = false;
+};
+
+} // namespace powercommscada::app

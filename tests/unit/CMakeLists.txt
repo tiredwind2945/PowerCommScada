@@ -157,6 +157,10 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     target_compile_definitions(powercommscada_unit_forward_runtime_model_validator PRIVATE
         POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 endif()
+
+powercommscada_add_unit_test(powercommscada_unit_screen_scene test_screen_scene.cpp)
+target_link_libraries(powercommscada_unit_screen_scene PRIVATE
+    powercommscada_screens powercommscada_project)
 target_compile_definitions(powercommscada_unit_forward_config_publication PRIVATE
     FORWARD_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/contracts/forward/v1")
 
@@ -224,6 +228,10 @@ target_link_libraries(powercommscada_unit_config_state PRIVATE powercommscada_in
 
 powercommscada_add_unit_test(powercommscada_unit_event_history_consumer test_event_history_consumer.cpp)
 target_link_libraries(powercommscada_unit_event_history_consumer PRIVATE powercommscada_project)
+
+powercommscada_add_unit_test(powercommscada_unit_screen_http_api test_screen_http_api.cpp)
+target_link_libraries(powercommscada_unit_screen_http_api PRIVATE
+    powercommscada_app powercommscada_screens powercommscada_project)
 
 if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     powercommscada_add_unit_test(powercommscada_unit_forward_iec61850 test_forward_iec61850.cpp)

@@ -340,6 +340,19 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(error);
         }
         copyPoints.finish();
+        QSqlQuery copyScreens(m_impl->database);
+        copyScreens.prepare(QStringLiteral(
+            "INSERT INTO project_screen_scenes (revision_id, screen_id, row_version, scene_json) "
+            "SELECT ?, screen_id, 1, scene_json FROM project_screen_scenes WHERE revision_id=?"));
+        copyScreens.addBindValue(draft.revisionId);
+        copyScreens.addBindValue(draft.basedOnRevisionId);
+        if (!copyScreens.exec()) {
+            const DbError error = sqlError(QStringLiteral("无法复制基线画面及资源"),
+                copyScreens.lastError(), QStringLiteral("MYSQL_REVISION_SCREEN_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(error);
+        }
+        copyScreens.finish();
     }
     QSqlQuery bump(m_impl->database);
     bump.prepare(QStringLiteral(

@@ -327,6 +327,33 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
             QStringLiteral("MYSQL_CHANNEL_UPDATE_BEGIN_FAILED")));
     const auto locked = lockDraft(candidate, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::Channel>::failure(locked.error()); }
+    // A node move must not orphan a point reference in a draft scene. Another
+    // input on the original node may still satisfy the scene binding.
+    QSqlQuery screenReferences(m_impl->database);
+    screenReferences.prepare(QStringLiteral(
+        "SELECT 1 FROM project_channels c JOIN logical_points p ON p.revision_id=c.revision_id "
+        "JOIN project_screen_scenes s ON s.revision_id=p.revision_id "
+        "WHERE c.revision_id=? AND c.channel_id=? AND c.node_id<>? "
+        "AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', c.channel_id))=1 "
+        "AND JSON_CONTAINS(JSON_EXTRACT(CONVERT(s.scene_json USING utf8mb4), '$.elements[*].binding'), "
+        "JSON_OBJECT('pointId', p.point_id, 'nodeId', c.node_id))=1 "
+        "AND NOT EXISTS (SELECT 1 FROM project_channels other WHERE other.revision_id=p.revision_id "
+        "AND other.channel_id<>c.channel_id AND other.node_id=c.node_id "
+        "AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', other.channel_id))=1) LIMIT 1"));
+    screenReferences.addBindValue(candidate.revisionId);
+    screenReferences.addBindValue(candidate.channelId);
+    screenReferences.addBindValue(candidate.nodeId);
+    if (!screenReferences.exec()) {
+        const auto failure = sqlError(QStringLiteral("无法核对通道的画面引用"), screenReferences.lastError(), QStringLiteral("MYSQL_CHANNEL_SCREEN_REFERENCES_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::Channel>::failure(failure);
+    }
+    if (screenReferences.next()) {
+        m_impl->database.rollback();
+        return DbResult<project::Channel>::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("原节点逻辑点仍被画面引用，请先调整画面绑定再改变通道节点"), QStringLiteral("DRAFT_CHANNEL_REFERENCED")));
+    }
+    screenReferences.finish();
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE project_channels SET node_id=?, channel_role=?, protocol_id=?, "

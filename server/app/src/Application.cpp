@@ -2,6 +2,7 @@
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/ProjectHttpApi.h"
+#include "powercommscada/app/ScreenHttpApi.h"
 #include "powercommscada/app/DraftArtifactComposition.h"
 #include "powercommscada/app/EventInputComposition.h"
 #include "powercommscada/app/SecretProvider.h"
@@ -438,6 +439,7 @@ bool Application::start(QString *error)
         m_routesRegistered = true;
     }
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
+    if (m_screenHttpApi) m_screenHttpApi->resume();
 
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
         if (m_publicationDispatch) {
@@ -446,6 +448,7 @@ bool Application::start(QString *error)
         if (m_forwardIngress) m_forwardIngress->stop();
         stopHistoryBatches();
         if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
+        if (m_screenHttpApi) m_screenHttpApi->stop();
         stopPointCheckpoints();
         if (m_publicationPreparation) m_publicationPreparation->stop();
         if (m_draftArtifacts) m_draftArtifacts->stop();
@@ -483,6 +486,7 @@ void Application::stop()
     stopHistoryBatches();
     if (m_eventHistoryRecovery) m_eventHistoryRecovery->stop();
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
+    if (m_screenHttpApi) m_screenHttpApi->stop();
     stopPointCheckpoints();
     if (m_publicationPreparation) {
         QString publicationError;
@@ -707,6 +711,20 @@ void Application::registerRoutes()
         const QSet<QString> allowedOrigins = policy.allowedOrigins;
         m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
             *m_authentication, policy);
+        m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
+            createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/draft"),
+            [this](const transport::HttpRequest &request) { return m_screenHttpApi->draft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/screens/draft"),
+            [this](const transport::HttpRequest &request) { return m_screenHttpApi->saveDraft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/published"),
+            [this](const transport::HttpRequest &request) { return m_screenHttpApi->published(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/points"),
+            [this](const transport::HttpRequest &request) { return m_screenHttpApi->pointOptions(request); });
+        m_health.addCheck(QStringLiteral("screen-tasks"), [this] {
+            return HealthCheckResult{m_screenHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("inFlight=%1; rejected=%2").arg(m_screenHttpApi->inFlight()).arg(m_screenHttpApi->rejectedCount())};
+        });
         m_projectHttpApi = std::make_unique<ProjectHttpApi>(
             *m_authentication, std::move(policy),
             m_publicationPreparation.get(),

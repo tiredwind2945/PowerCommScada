@@ -1,0 +1,193 @@
+#include "powercommscada/persistence/mysql/MySqlScreenSceneRepository.h"
+#include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
+#include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QTest>
+
+using namespace powercommscada;
+using namespace persistence;
+using namespace persistence::mysql;
+namespace {
+QJsonObject scene(QString screenId = QStringLiteral("main"))
+{
+    const auto bytes = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvSQAAAAASUVORK5CYII=");
+    return {{"schemaVersion", 1}, {"projectId", "screen-project"}, {"screenId", screenId},
+        {"name", "主接线图"}, {"width", 1200}, {"height", 800}, {"background", "#101827"}, {"gridSize", 10},
+        {"elements", QJsonArray{QJsonObject{{"id", "symbol-1"}, {"kind", "breaker"},
+            {"x", 100}, {"y", 100}, {"width", 40}, {"height", 60}, {"rotation", 0}, {"layer", 1},
+            {"templateVersion", 1}, {"stroke", "#ff4444"}, {"fill", "none"}, {"strokeWidth", 2}, {"text", "QF-1"},
+            {"binding", QJsonObject{{"pointId", "point-1"}, {"nodeId", "node-1"}, {"property", "state"},
+                {"unit", ""}, {"decimals", 0}, {"states", QJsonArray{}}}}}}},
+        {"resources", QJsonArray{QJsonObject{{"id", "logo"}, {"mediaType", "image/png"},
+            {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())},
+            {"dataBase64", QString::fromLatin1(bytes.toBase64())}}}}};
+}
+QByteArray encode(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+}
+
+class MySqlScreenSceneTest final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void draftCasReferencesPublishedReadOnlyCloneAndRestart();
+};
+
+void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_screen_scene_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable screen-scene MySQL database is required");
+    MySqlProbeConfig config;
+    config.host = QStringLiteral("127.0.0.1");
+    config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    config.databaseName = database;
+    config.username = QStringLiteral("root");
+    const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options;
+    options.connection = config; options.actor = QStringLiteral("screen-scene-test"); options.backupConfirmed = true;
+    const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
+    QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
+    QCOMPARE(applied.value().versionAfter, quint64(19));
+    QVERIFY(MySqlMigrationRunner::apply(options, {}, migrations.value()));
+    auto projects = MySqlProjectRepository::connect(config, {}); QVERIFY(projects);
+    project::Project p; p.projectId = "screen-project"; p.name = "屏幕回归";
+    p.status = project::ProjectStatus::PendingActivation;
+    QVERIFY(projects.value()->create(p));
+    auto revisions = MySqlProjectRevisionRepository::connect(config, {}); QVERIFY(revisions);
+    project::ProjectRevision draft; draft.projectId = p.projectId; draft.revisionId = "draft-1";
+    QVERIFY(revisions.value()->createDraft(draft, 1, 0));
+    auto channels = MySqlChannelRepository::connect(config, {}); QVERIFY(channels);
+    project::Channel c; c.projectId = p.projectId; c.revisionId = draft.revisionId;
+    c.channelId = "input-1"; c.nodeId = "node-1"; c.protocolId = "iec104";
+    QVERIFY(channels.value()->createInDraft(c, 1));
+    auto points = MySqlLogicalPointRepository::connect(config, {}); QVERIFY(points);
+    project::LogicalPoint point; point.projectId = p.projectId; point.revisionId = draft.revisionId;
+    point.pointId = "point-1"; point.name = "断路器状态";
+    point.iec104Inputs = {{"binding-1", c.channelId, 100, 1, false}};
+    const auto pointCreated = points.value()->createInDraft(point, 2); QVERIFY(pointCreated);
+    auto connected = MySqlScreenSceneRepository::connect(config, {}); QVERIFY(connected);
+    auto repository = connected.takeValue();
+    screens::ScreenSceneRecord record{p.projectId, draft.revisionId, "main", 1, encode(scene())};
+    auto saved = repository->saveDraft(record, 0, 3);
+    QVERIFY2(saved, saved ? "" : qPrintable(saved.error().diagnosticCode));
+    QCOMPARE(saved.value().screen.rowVersion, quint64(1)); QCOMPARE(saved.value().revisionRowVersion, quint64(4));
+    QCOMPARE(saved.value().screen.sceneJson, record.sceneJson);
+    auto conflict = repository->saveDraft(record, 0, 4);
+    QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
+    auto changed = scene(); changed["name"] = "已修改主接线图"; record.sceneJson = encode(changed);
+    saved = repository->saveDraft(record, 1, 4); QVERIFY(saved);
+    QCOMPARE(saved.value().screen.rowVersion, quint64(2)); QCOMPARE(saved.value().revisionRowVersion, quint64(5));
+    conflict = repository->saveDraft(record, 1, 5);
+    QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
+    conflict = repository->saveDraft(record, 2, 4);
+    QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
+    auto bad = changed; auto badSymbol = bad["elements"].toArray().first().toObject();
+    auto badBinding = badSymbol["binding"].toObject(); badBinding["nodeId"] = "other-node";
+    badSymbol["binding"] = badBinding; bad["elements"] = QJsonArray{badSymbol};
+    auto invalid = record; invalid.sceneJson = encode(bad);
+    auto rejected = repository->saveDraft(invalid, 2, 5);
+    QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("SCREEN_POINT_REFERENCE_INVALID"));
+    bad = changed; badSymbol = bad["elements"].toArray().first().toObject(); badSymbol["linkScreenId"] = "missing-screen";
+    bad["elements"] = QJsonArray{badSymbol}; invalid.sceneJson = encode(bad);
+    rejected = repository->saveDraft(invalid, 2, 5);
+    QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("SCREEN_LINK_REFERENCE_INVALID"));
+    const auto hidden = repository->find(u"another-project", draft.revisionId, u"main");
+    QVERIFY(hidden); QVERIFY(!hidden.value());
+    auto detached = pointCreated.value(); detached.iec104Inputs.clear();
+    auto pointRejected = points.value()->updateInDraft(detached, 5, 1);
+    QVERIFY(!pointRejected); QCOMPARE(pointRejected.error().diagnosticCode, QStringLiteral("DRAFT_POINT_REFERENCED"));
+    auto moved = c; moved.nodeId = "node-2";
+    const auto channelRejected = channels.value()->updateInDraft(moved, 5, 1);
+    QVERIFY(!channelRejected); QCOMPARE(channelRejected.error().diagnosticCode, QStringLiteral("DRAFT_CHANNEL_REFERENCED"));
+    point = pointCreated.value(); point.name = "仍保持绑定";
+    QVERIFY(points.value()->updateInDraft(point, 5, 1));
+    auto actualDraft = revisions.value()->findById(draft.revisionId);
+    QVERIFY(actualDraft && actualDraft.value()); QCOMPARE(actualDraft.value()->rowVersion, quint64(6));
+    const auto listed = repository->list(p.projectId, draft.revisionId);
+    QVERIFY(listed); QCOMPARE(listed.value().size(), 1);
+    QCOMPARE(listed.value().first().sceneJson, record.sceneJson);
+
+    // Seed published status only for repository invariants; this is not an
+    // end-to-end publication acceptance test or a device activation.
+    const auto fixtureName = QStringLiteral("screen-scene-published-fixture");
+    {
+        auto fixture = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), fixtureName);
+        fixture.setHostName(config.host); fixture.setPort(config.port); fixture.setDatabaseName(database);
+        QVERIFY(fixture.open(config.username, {}));
+        QSqlQuery query(fixture);
+        QVERIFY(query.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='draft-1'"));
+        QVERIFY(query.exec("UPDATE projects SET active_revision_id='draft-1',project_status='active' WHERE project_id='screen-project'"));
+        query.finish(); fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureName);
+    conflict = repository->saveDraft(record, 2, 6);
+    QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
+    project::ProjectRevision next; next.projectId = p.projectId; next.revisionId = "draft-2"; next.basedOnRevisionId = draft.revisionId;
+    const auto cloned = revisions.value()->createDraft(next, 2, 6); QVERIFY(cloned);
+    const auto inherited = repository->find(p.projectId, next.revisionId, record.screenId);
+    QVERIFY(inherited && inherited.value()); QCOMPARE(inherited.value()->rowVersion, quint64(1));
+    QCOMPARE(inherited.value()->sceneJson, record.sceneJson);
+    record.revisionId = next.revisionId; changed["name"] = "新草稿画面"; record.sceneJson = encode(changed);
+    saved = repository->saveDraft(record, 1, 1); QVERIFY(saved);
+    const auto published = repository->find(p.projectId, draft.revisionId, record.screenId);
+    QVERIFY(published && published.value());
+    QCOMPARE(QJsonDocument::fromJson(published.value()->sceneJson).object()["name"].toString(), QStringLiteral("已修改主接线图"));
+    repository.reset(); connected = MySqlScreenSceneRepository::connect(config, {}); QVERIFY(connected);
+    repository = connected.takeValue();
+    const auto restored = repository->find(p.projectId, next.revisionId, u"main");
+    QVERIFY(restored && restored.value()); QCOMPARE(restored.value()->sceneJson, record.sceneJson);
+    QCOMPARE(restored.value()->rowVersion, quint64(2));
+    quint64 revisionVersion = 2;
+    for (int index = 1; index < 100; ++index) {
+        const auto screenId = QStringLiteral("screen-%1").arg(index);
+        auto blank = scene(screenId); blank["elements"] = QJsonArray{}; blank["resources"] = QJsonArray{};
+        screens::ScreenSceneRecord added{p.projectId, next.revisionId, screenId, 1, encode(blank)};
+        saved = repository->saveDraft(added, 0, revisionVersion); QVERIFY(saved);
+        revisionVersion = saved.value().revisionRowVersion;
+    }
+    auto over = scene("over-limit"); over["elements"] = QJsonArray{};
+    screens::ScreenSceneRecord overflow{p.projectId, next.revisionId, "over-limit", 1, encode(over)};
+    rejected = repository->saveDraft(overflow, 0, revisionVersion);
+    QVERIFY(!rejected); QCOMPARE(rejected.error().code, DbErrorCode::CapacityExceeded);
+    const auto full = repository->list(p.projectId, next.revisionId); QVERIFY(full);
+    QCOMPARE(full.value().size(), 100);
+    {
+        auto fixture = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), fixtureName);
+        fixture.setHostName(config.host); fixture.setPort(config.port); fixture.setDatabaseName(database);
+        QVERIFY(fixture.open(config.username, {}));
+        QSqlQuery query(fixture);
+        QVERIFY(query.exec("UPDATE projects SET project_status='disabled' WHERE project_id='screen-project'"));
+        conflict = repository->saveDraft(record, 2, revisionVersion);
+        QVERIFY(!conflict); QCOMPARE(conflict.error().diagnosticCode, QStringLiteral("SCREEN_PROJECT_UNAVAILABLE"));
+        QVERIFY(query.exec("UPDATE projects SET project_status='active' WHERE project_id='screen-project'"));
+        query.finish(); fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureName);
+    project::ProjectRevision replacement; replacement.projectId = p.projectId;
+    replacement.revisionId = "replacement"; replacement.basedOnRevisionId = draft.revisionId;
+    QVERIFY(revisions.value()->createDraft(replacement, 3, 6));
+    {
+        auto fixture = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), fixtureName);
+        fixture.setHostName(config.host); fixture.setPort(config.port); fixture.setDatabaseName(database);
+        QVERIFY(fixture.open(config.username, {}));
+        QSqlQuery query(fixture);
+        QVERIFY(query.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='replacement'"));
+        QVERIFY(query.exec("UPDATE projects SET active_revision_id='replacement' WHERE project_id='screen-project'"));
+        query.finish(); fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureName);
+    conflict = repository->saveDraft(record, 2, revisionVersion);
+    QVERIFY(!conflict); QCOMPARE(conflict.error().diagnosticCode, QStringLiteral("SCREEN_REVISION_CONFLICT"));
+}
+QTEST_GUILESS_MAIN(MySqlScreenSceneTest)
+#include "test_mysql_screen_scene.moc"

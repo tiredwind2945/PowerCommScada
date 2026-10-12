@@ -1,0 +1,32 @@
+#pragma once
+
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include "powercommscada/screens/IScreenSceneRepository.h"
+
+#include <memory>
+
+namespace powercommscada::persistence::mysql {
+
+class MySqlScreenSceneRepository final : public screens::IScreenSceneRepository
+{
+public:
+    ~MySqlScreenSceneRepository() override;
+    MySqlScreenSceneRepository(const MySqlScreenSceneRepository &) = delete;
+    MySqlScreenSceneRepository &operator=(const MySqlScreenSceneRepository &) = delete;
+    static DbResult<std::unique_ptr<MySqlScreenSceneRepository>> connect(
+        const MySqlProbeConfig &config, QStringView password);
+    DbResult<std::optional<screens::ScreenSceneRecord>> find(
+        QStringView projectId, QStringView revisionId, QStringView screenId) override;
+    DbResult<QList<screens::ScreenSceneRecord>> list(
+        QStringView projectId, QStringView revisionId) override;
+    DbResult<screens::ScreenSaveResult> saveDraft(
+        const screens::ScreenSceneRecord &record, quint64 expectedScreenRowVersion,
+        quint64 expectedRevisionRowVersion) override;
+
+private:
+    class Impl;
+    explicit MySqlScreenSceneRepository(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> m_impl;
+};
+
+}  // namespace powercommscada::persistence::mysql

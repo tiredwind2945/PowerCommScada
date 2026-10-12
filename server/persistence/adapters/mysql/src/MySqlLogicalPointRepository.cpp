@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/ProjectRevision.h"
+#include "powercommscada/screens/ScreenScene.h"
 
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -540,6 +541,51 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
     const auto inputs = validateInputChannels(point);
     if (!inputs) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(inputs.error()); }
+    // Preserve scene references while changing a logical point's physical input
+    // assignments. Screen writes use this same draft lock, so the check and write
+    // cannot race with a new scene binding.
+    QSet<QString> candidateNodes;
+    for (const auto &binding : point.iec104Inputs) {
+        QSqlQuery channel(m_impl->database);
+        channel.prepare(QStringLiteral("SELECT node_id FROM project_channels WHERE revision_id=? AND channel_id=? LIMIT 1"));
+        channel.addBindValue(point.revisionId);
+        channel.addBindValue(binding.channelId);
+        if (!channel.exec()) {
+            const auto failure = sqlError(QStringLiteral("无法核对画面引用来源"), channel.lastError(), QStringLiteral("MYSQL_POINT_SCREEN_CHANNEL_CHECK_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::LogicalPoint>::failure(failure);
+        }
+        if (channel.next()) candidateNodes.insert(channel.value(0).toString());
+    }
+    QSqlQuery scenes(m_impl->database);
+    scenes.prepare(QStringLiteral(
+        "SELECT scene_json FROM project_screen_scenes WHERE revision_id=? "
+        "AND JSON_CONTAINS(JSON_EXTRACT(CONVERT(scene_json USING utf8mb4), '$.elements[*].binding.pointId'), JSON_QUOTE(?))=1 LIMIT 101"));
+    scenes.addBindValue(point.revisionId);
+    scenes.addBindValue(point.pointId);
+    if (!scenes.exec()) {
+        const auto failure = sqlError(QStringLiteral("无法核对逻辑点的画面引用"), scenes.lastError(), QStringLiteral("MYSQL_POINT_SCREEN_REFERENCES_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(failure);
+    }
+    qsizetype sceneCount = 0;
+    while (scenes.next()) {
+        QJsonObject scene;
+        if (++sceneCount > screens::MaximumRevisionScreens
+            || !screens::decodeScreenScene(scenes.value(0).toByteArray(), &scene)) {
+            m_impl->database.rollback();
+            return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("草稿画面引用记录无效"), QStringLiteral("DRAFT_SCREEN_REFERENCE_INVALID")));
+        }
+        for (const auto &reference : screens::screenPointReferences(scene)) {
+            if (reference.pointId == point.pointId && !candidateNodes.contains(reference.nodeId)) {
+                m_impl->database.rollback();
+                return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,
+                    QStringLiteral("逻辑点仍被画面引用，请先调整画面绑定再移除或改变节点来源"), QStringLiteral("DRAFT_POINT_REFERENCED")));
+            }
+        }
+    }
+    scenes.finish();
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE logical_points SET point_type=?, point_name=?, unit=?, iec104_inputs=?, "

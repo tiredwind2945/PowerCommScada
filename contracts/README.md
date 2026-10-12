@@ -13,6 +13,7 @@ contracts/
 │   ├── v2/         工程修订、通道、逻辑点记录 v2 schema
 │   └── v3/         带逐点历史策略的逻辑点记录 v3 schema
 ├── project/v1/     草稿协议参数、输入绑定与历史策略 schema
+├── screens/v1/     版本化监控/电气场景、图元与内嵌 PNG/JPEG 资源 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
 
@@ -314,3 +315,13 @@ Prepare 只校验；Activate 对同一工程全量停启，无无缝热更新承
 ### 2026-10-03 IEC61850 MMS 协商增量
 
 Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢迎可含 negotiatedCapabilities。含 schema6 SCL 的工件要求 iec61850ResourcesV1 和 iec61850DataV1 同时接受，资源项契约见 `forward/v1/iec61850-resource.schema.json`。HTTP 草稿可选 MMS协议与高级 runtimeModelBase64，仅经现有账号授权、双CAS和节点/点范围核验保存。完整行为见 [IEC61850 纳管契约](../docs/interfaces/IEC61850纳管契约.md)。
+
+## 2026-10-12 监控图与电气场景
+
+`screens/v1/scene.schema.json` 冻结 `schemaVersion=1` 的二维场景，编辑与运行共用；包含稳定图元 ID、布局、点位绑定、状态映射、模板版本、跳转及内嵌 PNG/JPEG 原始资源。未知字段、执行代码、外部 URL、非法绑定/资源和超限输入拒绝。场景 2 MiB、图元 2000 项、资源 16 项/单个压缩文件 512 KiB；图片头声明宽高最多 4096、总像素最多 16 Mi，字节内尺寸由前后端校验，非 JSON schema 的字段约束。实时页面最多订阅 32 个不同绑定点。
+
+`GET/PUT /api/v1/screens/draft` 使用同工程 `screen.edit`，PUT 使用 Origin/CSRF 和工程修订/画面双 CAS；`GET /api/v1/screens/published` 使用 `screen.view` 并由服务端选择当前 `activeRevision`；`GET /api/v1/screens/points` 提供按 `point.read` 过滤的有界点位选择器。画面里的每个绑定点另核 `point.read`，列表省略含无权绑定的画面，详情拒绝。保存草稿不修改运行工程，也不产生控制。
+
+新增画面业务错误 `SCREEN_INVALID`、`SCREEN_BINDING_INVALID`、`SCREEN_LINK_INVALID`（400），`SCREEN_ACCESS_DENIED`（403），`SCREEN_NOT_FOUND`、`SCREEN_NOT_PUBLISHED`（404），`SCREEN_REVISION_CONFLICT`、`SCREEN_VERSION_CONFLICT`（409），`SCREEN_POINT_SCAN_LIMIT`、`SCREEN_SAVE_RESULT_UNKNOWN`（503）。提交结果未知需读取核验，不自动重试。身份、同源和容量复用现有认证错误。
+
+`screens.scenes` v1 包记录参与器覆盖完整工程、完整备份与脱敏模板，原始场景与资源一同编解码，克隆重写引用；不是完整工程包任务已验收的声明。具体载荷、版本、授权、资源与验证边界见 [图形场景接口](../docs/interfaces/图形场景与画面接口.md)与[实现记录](../docs/architecture/图形功能实现记录.md)。

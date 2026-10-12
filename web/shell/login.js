@@ -24,7 +24,7 @@ const API = Object.freeze({
 function emptyEngineering() {
   return { projects: [], projectCursor: null, selectedProjectId: "",
     users: [], userCursor: null, userMessage: "", loaded: false,
-    view: "acquisition", pendingEdits: false, draftPanelRevision: null, sealedRevisionId: "",
+    view: "acquisition", pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "",
     loadingProjects: false, loadingUsers: false, message: "",
     publication: null, publicationMessage: "", loadingPublication: false,
     dispatchingPublication: false, creatingPublication: false,
@@ -36,6 +36,7 @@ function emptyEngineering() {
     channelRevisionId: "", channelRefreshVersion: 0,
     pointRevisionId: "", pointRefreshVersion: 0,
     bindingRevisionId: "", bindingRefreshVersion: 0,
+    screenRevisionId: "", screenRefreshVersion: 0,
     publicationLookupSerial: 0, publicationCreateSerial: 0,
     publicationSourceSerial: 0,
     draftCandidates: [], draftNext: null, draftsLoaded: false,
@@ -211,7 +212,7 @@ function renderWorkspaceCards(items) {
   });
 }
 
-const engineeringViews = ["acquisition", "forwarding", "publication", "users"];
+const engineeringViews = ["acquisition", "forwarding", "screens", "publication", "users"];
 function renderEngineeringView() {
   const view = state.engineering.view;
   if (state.engineering.renderedView !== view) {
@@ -225,17 +226,20 @@ function renderEngineeringView() {
     document.querySelector(`#engineering-nav-${id}`).setAttribute("aria-current", id === view ? "page" : "false");
   }
 }
-function engineeringPendingChanged(pending) {
-  if (state.engineering.pendingEdits === pending) return;
-  state.engineering.pendingEdits = pending;
-  if (!pending) retirePublishedDraft();
+function engineeringPendingChanged(pending, source = "acquisition") {
+  const data = state.engineering;
+  data.pendingSources[source] = pending;
+  const anyPending = Object.values(data.pendingSources).some(Boolean);
+  if (data.pendingEdits === anyPending) return;
+  data.pendingEdits = anyPending;
+  if (!anyPending) retirePublishedDraft();
   renderEngineering();
 }
 function retirePublishedDraft() {
   const data = state.engineering;
   if (!data.sealedRevisionId || data.pendingEdits) return;
   const revisionId = data.sealedRevisionId;
-  for (const editor of ["channel", "point", "binding"]) {
+  for (const editor of ["channel", "point", "binding", "screen"]) {
     if (data[`${editor}RevisionId`] === revisionId) {
       data[`${editor}RevisionId`] = "";
       data[`${editor}RefreshVersion`]++;
@@ -327,7 +331,10 @@ function renderEngineering() {
   const epoch = state.epoch;
   const current = () => state.epoch === epoch && state.engineering.selectedProjectId === projectId;
   const changed = (source, revisionId) => {
-    if (current() && state.engineering[`${source}RevisionId`] === revisionId) draftChanged(source, revisionId);
+    if (current() && state.engineering[`${source}RevisionId`] === revisionId) {
+      draftChanged(source, revisionId);
+      renderEngineering();
+    }
   };
   const commonContext = {projectId,
     csrfToken: state.csrfToken, epoch: state.epoch, editable: !!canEditProject && !data.creatingDraft && !data.sealedRevisionId && !flowLocked && !data.discoveringDrafts,
@@ -342,6 +349,9 @@ function renderEngineering() {
       refreshVersion: data.bindingRefreshVersion, onChanged: revisionId => changed('binding', revisionId)},
     onPendingChange: engineeringPendingChanged,
     editingNotice: data.sealedRevisionId ? '当前修订已发布，未提交的编辑已保留。请取消当前编辑，再从已发布版本创建新草稿。' : ''});
+  window.PowerCommChannelUI?.updateScreens?.({...commonContext, revisionId: data.screenRevisionId,
+    refreshVersion: data.screenRefreshVersion, visible: data.view === "screens",
+    onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: revisionId => changed("screen", revisionId)});
   document.querySelector("#draft-prepare-check").disabled =
     !canCreate || data.loadingDraftArtifact || data.savingDraftArtifact;
   document.querySelector("#draft-prepare-save").disabled =
@@ -461,6 +471,8 @@ async function loadProjects(append = false) {
       data.pointRevisionId = "";
       data.pointRefreshVersion++;
       data.bindingRevisionId = "";
+      data.screenRevisionId = "";
+      data.screenRefreshVersion++;
       data.bindingRefreshVersion++;
       document.querySelector("#draft-prepare-revision-version").value = "";
       document.querySelector("#draft-prepare-artifact-version").value = "";
@@ -678,6 +690,7 @@ async function createDraftRevision() {
     data.pointRevisionId = revisionId;
     data.pointRefreshVersion++;
     data.bindingRevisionId = revisionId;
+    data.screenRevisionId = revisionId;
     data.bindingRefreshVersion++;
     clearPublicationSource();
     data.draftCreateMessage = `草稿 ${revisionId} 已创建；可继续录入配置。`;
@@ -739,6 +752,7 @@ async function findDraftRevision() {
     data.pointRevisionId = revisionId;
     data.pointRefreshVersion++;
     data.bindingRevisionId = revisionId;
+    data.screenRevisionId = revisionId;
     data.bindingRefreshVersion++;
     clearPublicationSource();
     data.draftCreateMessage = `草稿 ${revisionId} 已存在，当前版本 ${payload.rowVersion}。`;
@@ -761,7 +775,7 @@ function draftChanged(source, revisionId) {
   if (!data.savedChangeKinds.includes(source)) data.savedChangeKinds.push(source);
   data.editingMessage = "修改已保存，发布后生效。";
   if (data.flow.review) cancelSimpleReview(false);
-  for (const editor of ["channel", "point", "binding"]) {
+  for (const editor of ["channel", "point", "binding", "screen"]) {
     if (editor === source) continue;
     data[`${editor}RevisionId`] = revisionId;
     data[`${editor}RefreshVersion`]++;
@@ -1145,7 +1159,7 @@ function flowFailure(error, fallback) {
 function adoptEngineeringDraft(draft) {
   const data = state.engineering;
   if (data.pendingEdits || simpleFlowLocked(data)) return false;
-  for (const editor of ["channel", "point", "binding"]) {
+  for (const editor of ["channel", "point", "binding", "screen"]) {
     data[`${editor}RevisionId`] = draft.revisionId;
     data[`${editor}RefreshVersion`]++;
   }
@@ -1513,7 +1527,7 @@ function renderSimpleEngineering() {
       add(`${channel.channelId} · ${channel.protocolId} · ${settings ? `${settings.remoteAddress}:${settings.port}` : "高级运行模型"} · ${channel.enabled ? "配置启用" : "配置停用"}`);
     }
     if (flow.review.channels.length > 8) add(`另有 ${flow.review.channels.length - 8} 个通道，发布范围包含该节点全部配置。`);
-    if (data.savedChangeKinds.length) add(`本次会话保存：${data.savedChangeKinds.map(kind => ({channel: "采集连接", point: "点表", binding: "输入绑定"})[kind]).join("、")}。`);
+    if (data.savedChangeKinds.length) add(`本次会话保存：${data.savedChangeKinds.map(kind => ({channel: "采集连接", point: "点表", binding: "输入绑定", screen: "监控画面"})[kind]).join("、")}。`);
     add(flow.review.activationRequired ? "首次启用：确认后将应用节点配置，可能开始连接已启用设备。" : "连接参数变化可能引起重连。确认后仅派发此任务，不自动重复下发。");
     document.querySelector("#publication-dispatch-button").hidden = true;
   }
@@ -2142,6 +2156,7 @@ async function syncOpsPoint(generation) {
 }
 
 function renderRoute() {
+  window.PowerCommChannelUI?.updateScreenRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session, onSessionExpired: expireSession});
   if (window.location.pathname !== "/ops" && state.ops.active) stopOpsMonitor();
   if (!state.session) {
     if (window.location.pathname !== "/login")
@@ -2271,6 +2286,9 @@ document.querySelector("#logout-button").addEventListener("click", async () => {
   }
 });
 
+document.querySelector("#ops-point-tools")?.addEventListener("toggle", () => {
+  if (!document.querySelector("#ops-point-tools")?.open && state.ops.active) stopOpsMonitor();
+});
 document.querySelector("#ops-point-form").addEventListener("submit", event => {
   event.preventDefault();
   const key = {
@@ -2317,7 +2335,7 @@ for (const id of engineeringViews) {
     if (["preparing", "submitting"].includes(state.engineering.flow.phase)) return;
     if (id !== "publication" && state.engineering.flow.phase === "review") cancelSimpleReview(false);
     state.engineering.view = id;
-    renderEngineeringView();
+    renderEngineering();
     if (id === "users") void loadUsers(false);
   });
 }
@@ -2382,6 +2400,7 @@ document.querySelector("#project-select").addEventListener("change", event => {
   state.engineering.pointRevisionId = "";
   state.engineering.pointRefreshVersion++;
   state.engineering.bindingRevisionId = "";
+  state.engineering.screenRevisionId = "";
   state.engineering.bindingRefreshVersion++;
   document.querySelector("#draft-prepare-revision-version").value = "";
   document.querySelector("#draft-prepare-artifact-version").value = "";

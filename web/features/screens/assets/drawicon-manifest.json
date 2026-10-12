@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "origin": "redrawn",
+  "catalogVersion": 1,
+  "sampleCount": 18,
+  "catalogSha256": "4287b0cbacc93b1496a5994e4e577a69d59fe84a99ebe5b9f8a87f8cf0b0d8f2",
+  "description": "New code-native electrical geometry; drawicon category names serve as references only.",
+  "excluded": [
+    "Legacy file outlines",
+    "Legacy database IDs and bindings",
+    "Decision expressions and state selection",
+    "SCADA and network paths",
+    "Actions and controls",
+    "External images"
+  ],
+  "invalidTerminalCount": 0,
+  "symbols": [
+    {
+      "kind": "drawiconSwitch",
+      "referenceCategory": "开关",
+      "geometrySha256": "70b50d75403b5d0dd28bbedd9355b01ee86ea02271df99bdd2e22d3f0cfb8514",
+      "primitiveCount": 4,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconDisconnector",
+      "referenceCategory": "刀闸",
+      "geometrySha256": "ba7a64f58516a84a07677ba7fb950c4cb7a7ddb35c949d7da891c2c8929c6eb3",
+      "primitiveCount": 5,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconEarthSwitch",
+      "referenceCategory": "地刀",
+      "geometrySha256": "f94b0576b198489eeab3049627e013f3b94fb0ef84a90ea970abf9639e434361",
+      "primitiveCount": 8,
+      "terminalCount": 1
+    },
+    {
+      "kind": "drawiconTruckSwitch",
+      "referenceCategory": "小车开关",
+      "geometrySha256": "abb34f38da3e3b082f9111ec525047ad4c04764019096cdb3337fed489fe29cc",
+      "primitiveCount": 6,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconBusTieSwitch",
+      "referenceCategory": "母联开关",
+      "geometrySha256": "2b49db1ab233aa6cb2bd70c4932aebc5c68fff25cecf0c9f74f14e29e1fce333",
+      "primitiveCount": 4,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconYY",
+      "referenceCategory": "Y-Y",
+      "geometrySha256": "7dbba151ec5cac8272f7892c1ccacafe349474b0348bb60ec9408e8d8ad4b7eb",
+      "primitiveCount": 5,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconYD",
+      "referenceCategory": "Y-D",
+      "geometrySha256": "31f2bc6700458a9e4ce31ecfeea3bfdca9a802fe0a90cb3bf7d64edd775d2ada",
+      "primitiveCount": 5,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconDD",
+      "referenceCategory": "D-D",
+      "geometrySha256": "de07874f952bef45fd595fd18ee1b81c012833f769b686b7836af459a7c702d8",
+      "primitiveCount": 5,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconYYD",
+      "referenceCategory": "Y-Y-D",
+      "geometrySha256": "45c772633b6a2f128c26d8317388a393afafe5641b8c603cce2861418ebd7e5b",
+      "primitiveCount": 7,
+      "terminalCount": 3
+    },
+    {
+      "kind": "drawiconAutotransformer",
+      "referenceCategory": "自耦变",
+      "geometrySha256": "51e694ca695a9b0300929d2ea86bd97c3b473f723064fe10a40bcf88fcfab134",
+      "primitiveCount": 2,
+      "terminalCount": 3
+    },
+    {
+      "kind": "drawiconPT1",
+      "referenceCategory": "PT1",
+      "geometrySha256": "c61b8d73c89cad7409aa4d78986355e352010e49a9568e4aaa8c07954aac80a9",
+      "primitiveCount": 6,
+      "terminalCount": 3
+    },
+    {
+      "kind": "drawiconPT5",
+      "referenceCategory": "PT5",
+      "geometrySha256": "b37bef7773e5569a79f3519348a0d55ea0ca60041a6018bf4e6f6ba150d09101",
+      "primitiveCount": 10,
+      "terminalCount": 3
+    },
+    {
+      "kind": "drawiconCapacitorStar",
+      "referenceCategory": "电容器星型",
+      "geometrySha256": "cd1fcfe693c33b3b1fff9aca98339d09250d690964c1a14656b2a25c82144edc",
+      "primitiveCount": 13,
+      "terminalCount": 3
+    },
+    {
+      "kind": "drawiconCapacitorDelta",
+      "referenceCategory": "电容器三角形",
+      "geometrySha256": "3930c1f3736994997adfb2f6897096d7397316f26a549ce1acdf15ae0374dd12",
+      "primitiveCount": 13,
+      "terminalCount": 3
+    },
+    {
+      "kind": "drawiconSeriesCapacitor",
+      "referenceCategory": "串联电容器",
+      "geometrySha256": "38f5bd00bcb3fe0943fbb79de1a9731f6a8d8cd78d660962a992e2b353164cb5",
+      "primitiveCount": 1,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconSeriesReactor",
+      "referenceCategory": "串联电抗器",
+      "geometrySha256": "b55071c51e42f651cd3c7a4a65102c0d946919230b13ddd2744f9785b8e87339",
+      "primitiveCount": 2,
+      "terminalCount": 2
+    },
+    {
+      "kind": "drawiconArcSuppressionCoil",
+      "referenceCategory": "消弧线圈2",
+      "geometrySha256": "2a89fbb371847f4a62e2fdd529f6cdc07fe74d7d9b616a293190c4e98c740198",
+      "primitiveCount": 5,
+      "terminalCount": 1
+    },
+    {
+      "kind": "drawiconLoad",
+      "referenceCategory": "负荷",
+      "geometrySha256": "0a368857b319a77482b53f646e027bbd1119f4e9de679f78d951ddbea4db9145",
+      "primitiveCount": 2,
+      "terminalCount": 1
+    }
+  ]
+}

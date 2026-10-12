@@ -12,6 +12,7 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h
     include/powercommscada/persistence/mysql/MySqlLogicalPointRepository.h
     include/powercommscada/persistence/mysql/MySqlChannelRepository.h
+    include/powercommscada/persistence/mysql/MySqlScreenSceneRepository.h
     include/powercommscada/persistence/mysql/MySqlSessionRepository.h
     include/powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h
     include/powercommscada/persistence/mysql/MySqlHistorySampleRepository.h
@@ -28,6 +29,7 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlPublicationTaskRepository.cpp
     src/MySqlLogicalPointRepository.cpp
     src/MySqlChannelRepository.cpp
+    src/MySqlScreenSceneRepository.cpp
     src/MySqlSessionRepository.cpp
     src/MySqlPointCheckpointRepository.cpp
     src/MySqlEventInboxRepository.cpp
@@ -46,6 +48,7 @@ target_link_libraries(powercommscada_persistence_mysql
     PUBLIC powercommscada_persistence powercommscada_identity powercommscada_project
            powercommscada_realtime powercommscada_history powercommscada_event
            powercommscada_integration_forward
+           powercommscada_screens
     PRIVATE Qt6::Sql
 )
 
@@ -165,3 +168,7 @@ set_source_files_properties("${_event_migrations}/0018_event_consumer_checkpoint
 set_source_files_properties("${_event_migrations}/0018_history_event_samples.sql" PROPERTIES QT_RESOURCE_ALIAS "0018_history_event_samples.sql")
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_event_consumer_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0018_event_consumer_checkpoints.sql" "${_event_migrations}/0018_history_event_samples.sql")
+
+set_source_files_properties("${_event_migrations}/0019_screen_scenes.sql" PROPERTIES QT_RESOURCE_ALIAS "0019_screen_scenes.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_screen_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0019_screen_scenes.sql")

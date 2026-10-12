@@ -77,6 +77,8 @@ def run(args):
             if not args.only_browser:
                 env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_probe"
                 subprocess.run([str(probe)], env=env, check=True, timeout=120)
+            if args.screens:
+                env["POWERCOMMSCADA_LOOP_SCREENS"] = "1"
             if args.reconcile:
                 env["POWERCOMMSCADA_LOOP_RECONCILE"] = "1"
             if args.events:
@@ -110,6 +112,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--screens", action="store_true", help="Also verify the shipped graphic editor, authorized point selector, draft save, published runtime and inherited scene")
     parser.add_argument("--reconcile", action="store_true", help="Inject failed publication commit and verify authenticated recovery after both processes restart")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
