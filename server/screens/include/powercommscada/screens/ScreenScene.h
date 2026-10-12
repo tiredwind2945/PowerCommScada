@@ -10,6 +10,8 @@ namespace powercommscada::screens {
 inline constexpr qsizetype MaximumScreenSceneBytes = 2 * 1024 * 1024;
 inline constexpr qsizetype MaximumScreenResourceBytes = 512 * 1024;
 inline constexpr qsizetype MaximumScreenElements = 2000;
+inline constexpr qsizetype MaximumScreenComponentTemplates = 32;
+inline constexpr qsizetype MaximumScreenComponentElements = 200;
 inline constexpr qsizetype MaximumRevisionScreens = 100;
 inline constexpr qsizetype MaximumScreenListBytes = 16 * 1024 * 1024;
 

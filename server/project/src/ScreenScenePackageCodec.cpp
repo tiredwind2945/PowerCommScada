@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QSet>
 
 namespace powercommscada::project {
@@ -24,6 +25,49 @@ void clearNodeAssignments(QJsonObject *scene)
         }
     }
     (*scene)["elements"] = elements;
+}
+
+QString componentLocalId(QStringView kind, const QJsonObject &scene,
+                         const QString &templateId, const QString &localId)
+{
+    // Component identities are local configuration inside an existing scene,
+    // not separate package entities. Include every namespace boundary in the
+    // hash so equal resource/element/group IDs in different templates stay local.
+    const auto identity = QJsonDocument(QJsonArray{kind.toString(), scene.value("projectId"),
+        scene.value("screenId"), templateId, localId}).toJson(QJsonDocument::Compact);
+    return kind.toString() + QChar(u'-')
+        + QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex().left(40));
+}
+
+void cloneComponentIdentities(QJsonObject *scene)
+{
+    if (!scene->contains("componentTemplates")) return;
+    auto templates = scene->value("componentTemplates").toArray();
+    for (qsizetype index = 0; index < templates.size(); ++index) {
+        auto component = templates.at(index).toObject();
+        const auto sourceId = component.value("id").toString();
+        component["id"] = componentLocalId(u"ct", *scene, sourceId, sourceId);
+        auto resources = component.value("resources").toArray();
+        for (qsizetype resourceIndex = 0; resourceIndex < resources.size(); ++resourceIndex) {
+            auto resource = resources.at(resourceIndex).toObject();
+            resource["id"] = componentLocalId(u"cr", *scene, sourceId, resource.value("id").toString());
+            resources[resourceIndex] = resource;
+        }
+        component["resources"] = resources;
+        auto elements = component.value("elements").toArray();
+        for (qsizetype elementIndex = 0; elementIndex < elements.size(); ++elementIndex) {
+            auto element = elements.at(elementIndex).toObject();
+            element["id"] = componentLocalId(u"ce", *scene, sourceId, element.value("id").toString());
+            if (element.contains("groupId"))
+                element["groupId"] = componentLocalId(u"cg", *scene, sourceId, element.value("groupId").toString());
+            if (element.contains("resourceId"))
+                element["resourceId"] = componentLocalId(u"cr", *scene, sourceId, element.value("resourceId").toString());
+            elements[elementIndex] = element;
+        }
+        component["elements"] = elements;
+        templates[index] = component;
+    }
+    (*scene)["componentTemplates"] = templates;
 }
 }
 PackageParticipantDescriptor ScreenScenePackageCodec::descriptor()
@@ -116,6 +160,7 @@ bool ScreenScenePackageCodec::decode(QByteArrayView payload, ProjectPackageImpor
             elements[index] = element;
         }
         scene["elements"] = elements;
+        cloneComponentIdentities(&scene);
     }
     if (mode != ProjectPackageImportMode::BackupRestore) {
         result.rowVersion = 1;

@@ -32,6 +32,22 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_screens_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-model.test.mjs")
+    add_test(NAME powercommscada_web_screens_components
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-components.test.mjs")
+    add_test(NAME powercommscada_web_screens_editing
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-editing.test.mjs")
+    add_test(NAME powercommscada_web_screens_measurements COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/screens-measurements.test.mjs")
+    add_test(NAME powercommscada_web_screens_widgets
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-widgets.test.mjs")
+    add_test(NAME powercommscada_web_screens_isometric_model
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-isometric-model.test.mjs")
+    add_test(NAME powercommscada_web_screens_isometric_render
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-isometric-render.test.mjs")
     add_test(NAME powercommscada_web_screens_live
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-live.test.mjs")

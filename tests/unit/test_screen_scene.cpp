@@ -7,7 +7,10 @@
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTest>
+
+#include <limits>
 
 using namespace powercommscada;
 namespace {
@@ -27,6 +30,18 @@ QStringList additionalElectricalKinds()
     result.append(drawiconKinds());
     return result;
 }
+QStringList isometricKinds()
+{
+    return {"isoPowerTransformer", "isoDryTransformer", "isoStationTransformer",
+        "isoCircuitBreaker", "isoDisconnector", "isoEarthingSwitch", "isoCurrentTransformer",
+        "isoVoltageTransformer", "isoCvt", "isoSurgeArrester", "isoInsulator", "isoCapacitorBank",
+        "isoReactor", "isoArcSuppressionCoil", "isoGisBay", "isoBusDuct", "isoSwitchgear",
+        "isoRingMainUnit", "isoLowVoltageCabinet", "isoProtectionPanel", "isoControlPanel",
+        "isoDcCharger", "isoBatteryBank", "isoUps", "isoCommunicationCabinet", "isoCoolingFan",
+        "isoWaterPump", "isoAirConditioner", "isoDieselGenerator", "isoWaterTank", "isoValve",
+        "isoCamera", "isoFireCabinet", "isoLightingPole", "isoDoor", "isoBuilding", "isoFence",
+        "isoCableTrench", "isoGantry", "isoOilPit"};
+}
 QJsonObject element(QString kind = QStringLiteral("breaker"))
 {
     QJsonObject value{{"id", "symbol-1"}, {"kind", kind}, {"x", 100}, {"y", 50},
@@ -34,6 +49,7 @@ QJsonObject element(QString kind = QStringLiteral("breaker"))
         {"templateVersion", 1}, {"stroke", "#00cc88"}, {"fill", "none"},
         {"strokeWidth", 2}, {"text", "QF-1"}};
     if (kind == "wire") value["points"] = QJsonArray{QJsonObject{{"x", 0}, {"y", 0}}, QJsonObject{{"x", 48}, {"y", 80}}};
+    if (kind == "bar" || kind == "gauge") value["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
     return value;
 }
 QJsonObject binding()
@@ -59,6 +75,26 @@ QJsonObject imageResource()
         {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())},
         {"dataBase64", QString::fromLatin1(bytes.toBase64())}};
 }
+
+QJsonObject componentTemplate()
+{
+    const QJsonObject stateSlot{{"key", "status"}, {"label", "设备状态"}, {"property", "state"},
+        {"unit", ""}, {"decimals", 0}};
+    const QJsonObject valueSlot{{"key", "load"}, {"label", "负载率"}, {"property", "value"},
+        {"unit", "%"}, {"decimals", 1}};
+    QJsonArray symbols;
+    for (const auto &kind : {"drawiconSwitch", "indicator", "bar", "gauge", "trend", "image"}) {
+        auto symbol = element(kind);
+        symbol["id"] = kind;
+        symbol["groupId"] = "panel-body";
+        if (kind == QStringLiteral("image")) symbol["resourceId"] = "logo";
+        else symbol["bindingSlot"] = kind == QStringLiteral("drawiconSwitch") || kind == QStringLiteral("indicator")
+            ? stateSlot : valueSlot;
+        symbols.append(symbol);
+    }
+    return {{"schemaVersion", 1}, {"id", "equipment-panel"}, {"name", "设备面板"},
+        {"width", 180}, {"height", 240}, {"elements", symbols}, {"resources", QJsonArray{imageResource()}}};
+}
 }
 
 class ScreenSceneTest final : public QObject
@@ -70,10 +106,20 @@ private slots:
     void additionalElectricalSymbolsRoundTrip();
     void drawiconSymbolsRejectLegacyFields_data();
     void drawiconSymbolsRejectLegacyFields();
+    void isometricSymbolsRoundTrip_data();
+    void isometricSymbolsRoundTrip();
+    void isometricSymbolsRejectExecutableAndThreeDimensionalFields_data();
+    void isometricSymbolsRejectExecutableAndThreeDimensionalFields();
     void rejectsUnsafeAndAmbiguousInput();
     void resourcesRequireIntegrityAndLocalReferences();
     void packagePreservesEveryResourceByteAndRewritesReferences();
     void participantCoversProjectsTemplatesAndBackups();
+    void componentTemplatesKeepSlotsStaticAndResourceReferencesLocal();
+    void componentTemplatesRejectUnsafeMetadata_data();
+    void componentTemplatesRejectUnsafeMetadata();
+    void componentTemplateLimitsAreBounded();
+    void componentTemplatesRoundTripEveryImportMode();
+    void measurementWidgetsRequireOnlyTheirOwnOrderedRanges();
 };
 
 void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
@@ -81,8 +127,9 @@ void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
     auto input = scene();
     QJsonArray elements;
     QStringList kinds{"rectangle", "ellipse", "text", "value", "breaker", "disconnector",
-        "transformer", "busbar", "ground", "generator", "motor", "indicator", "wire"};
+        "transformer", "busbar", "ground", "generator", "motor", "indicator", "wire", "bar", "gauge", "trend"};
     kinds.append(additionalElectricalKinds());
+    kinds.append(isometricKinds());
     for (const auto &kind : kinds) {
         auto symbol = element(kind);
         symbol["id"] = kind;
@@ -227,6 +274,174 @@ void ScreenSceneTest::drawiconSymbolsRejectLegacyFields()
     QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
 }
 
+void ScreenSceneTest::isometricSymbolsRoundTrip_data()
+{
+    QTest::addColumn<QString>("kind");
+    for (const auto &kind : isometricKinds())
+        QTest::newRow(qPrintable(kind)) << kind;
+}
+
+void ScreenSceneTest::isometricSymbolsRoundTrip()
+{
+    QFETCH(QString, kind);
+    auto input = scene();
+    const QJsonObject stateSlot{{"key", "status"}, {"label", "设备状态"}, {"property", "state"},
+        {"unit", ""}, {"decimals", 0}};
+    const QJsonObject valueSlot{{"key", "measurement"}, {"label", "设备量测"}, {"property", "value"},
+        {"unit", "kV"}, {"decimals", 3}};
+    auto stateSymbol = element(kind);
+    stateSymbol["binding"] = binding();
+    stateSymbol["bindingSlot"] = stateSlot;
+    stateSymbol["groupId"] = "bay-1";
+    stateSymbol["linkScreenId"] = "detail";
+    auto valueBinding = binding();
+    valueBinding["pointId"] = "point-2";
+    valueBinding["property"] = "value";
+    valueBinding["unit"] = "kV";
+    valueBinding["decimals"] = 3;
+    valueBinding["states"] = QJsonArray{};
+    auto valueSymbol = element(kind);
+    valueSymbol["id"] = "symbol-2";
+    valueSymbol["x"] = 250;
+    valueSymbol["rotation"] = 90;
+    valueSymbol["binding"] = valueBinding;
+    valueSymbol["bindingSlot"] = valueSlot;
+    input["elements"] = QJsonArray{stateSymbol, valueSymbol};
+    auto templateState = stateSymbol;
+    templateState.remove("binding"); templateState.remove("linkScreenId");
+    auto templateValue = valueSymbol; templateValue.remove("binding");
+    auto image = element("image"); image["id"] = "template-image"; image["resourceId"] = "logo";
+    auto component = componentTemplate();
+    component["elements"] = QJsonArray{templateState, templateValue, image};
+    input["componentTemplates"] = QJsonArray{component};
+
+    QString error;
+    QJsonObject decoded;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, input);
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 2);
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 8, encode(input)};
+    QVERIFY2(screens::validateScreenSceneRecord(source, &error), qPrintable(error));
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"screen", u"detail", u"detail-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-1-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-2", u"point-2-copy"));
+    for (const auto coverage : {project::PackageCoverage::FullProject,
+             project::PackageCoverage::FullBackup, project::PackageCoverage::SanitizedTemplate}) {
+        const auto bytes = project::ScreenScenePackageCodec::encode(source, coverage);
+        QVERIFY(!bytes.isEmpty());
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QVERIFY2(project::ScreenScenePackageCodec::decode(bytes, mode, rewrites, &restored, &error), qPrintable(error));
+            QVERIFY2(screens::validateScreenSceneRecord(restored, &error), qPrintable(error));
+            const auto restoredScene = QJsonDocument::fromJson(restored.sceneJson).object();
+            const auto symbols = restoredScene["elements"].toArray();
+            QCOMPARE(symbols.size(), 2);
+            for (qsizetype index = 0; index < symbols.size(); ++index) {
+                auto symbol = symbols[index].toObject();
+                auto expected = input["elements"].toArray()[index].toObject();
+                auto expectedBinding = expected["binding"].toObject();
+                if (coverage == project::PackageCoverage::SanitizedTemplate
+                    || mode != project::ProjectPackageImportMode::BackupRestore)
+                    expectedBinding["nodeId"] = "unassigned";
+                if (mode == project::ProjectPackageImportMode::Clone) {
+                    expectedBinding["pointId"] = expectedBinding["pointId"].toString() + "-copy";
+                    if (expected.contains("linkScreenId")) expected["linkScreenId"] = "detail-copy";
+                }
+                expected["binding"] = expectedBinding;
+                QCOMPARE(symbol, expected);
+            }
+            const auto restoredTemplates = restoredScene["componentTemplates"].toArray();
+            QCOMPARE(restoredTemplates.size(), 1);
+            auto restoredTemplate = restoredTemplates.first().toObject();
+            if (mode != project::ProjectPackageImportMode::Clone) QCOMPARE(restoredTemplate, component);
+            else {
+                QVERIFY(restoredTemplate["id"] != component["id"]);
+                const auto templateSymbols = restoredTemplate["elements"].toArray();
+                QCOMPARE(templateSymbols.size(), 3);
+                const auto resource = restoredTemplate["resources"].toArray().first().toObject();
+                QCOMPARE(resource["sha256"], imageResource()["sha256"]);
+                QCOMPARE(resource["dataBase64"], imageResource()["dataBase64"]);
+                QVERIFY(resource["id"] != imageResource()["id"]);
+                for (qsizetype index = 0; index < templateSymbols.size(); ++index) {
+                    auto symbol = templateSymbols[index].toObject();
+                    const auto original = component["elements"].toArray()[index].toObject();
+                    QVERIFY(symbol["id"] != original["id"]);
+                    if (original.contains("groupId")) QVERIFY(symbol["groupId"] != original["groupId"]);
+                    if (original.contains("resourceId")) QCOMPARE(symbol["resourceId"], resource["id"]);
+                    symbol["id"] = original["id"];
+                    if (original.contains("groupId")) symbol["groupId"] = original["groupId"];
+                    if (original.contains("resourceId")) symbol["resourceId"] = original["resourceId"];
+                    QCOMPARE(symbol, original);
+                }
+                screens::ScreenSceneRecord repeated;
+                QVERIFY(project::ScreenScenePackageCodec::decode(bytes, mode, rewrites, &repeated));
+                QCOMPARE(repeated.sceneJson, restored.sceneJson);
+            }
+            QCOMPARE(restored.projectId, mode == project::ProjectPackageImportMode::Clone
+                ? QStringLiteral("project-2") : source.projectId);
+            QCOMPARE(restored.screenId, mode == project::ProjectPackageImportMode::Clone
+                ? QStringLiteral("main-copy") : source.screenId);
+            QCOMPARE(restored.rowVersion, coverage == project::PackageCoverage::SanitizedTemplate
+                || mode != project::ProjectPackageImportMode::BackupRestore ? quint64(1) : source.rowVersion);
+        }
+    }
+}
+
+void ScreenSceneTest::isometricSymbolsRejectExecutableAndThreeDimensionalFields_data()
+{
+    QTest::addColumn<QString>("kind");
+    for (const auto &kind : isometricKinds())
+        QTest::newRow(qPrintable(kind)) << kind;
+}
+
+void ScreenSceneTest::isometricSymbolsRejectExecutableAndThreeDimensionalFields()
+{
+    QFETCH(QString, kind);
+    auto input = scene();
+    QJsonObject decoded;
+    // Fixed-view illustrations do not authorize user SVG, 3D models or executable data.
+    for (const auto &field : {"svg", "markup", "html", "geometry", "script", "onclick", "url",
+             "href", "src", "model", "modelUrl", "gltf", "glb", "z", "depth", "camera",
+             "rotationX", "rotationY", "position3d", "action", "control", "path", "terminals"}) {
+        auto symbol = element(kind); symbol[field] = "user-input";
+        input["elements"] = QJsonArray{symbol};
+        QVERIFY2(!screens::decodeScreenScene(encode(input), &decoded), field);
+        const screens::ScreenSceneRecord unsafe{"project-1", "revision-1", "main", 1, encode(input)};
+        QVERIFY(project::ScreenScenePackageCodec::encode(unsafe, project::PackageCoverage::FullProject).isEmpty());
+        const QJsonObject package{{"recordType", "screenScene"}, {"schemaVersion", 1},
+            {"projectId", "project-1"}, {"revisionId", "revision-1"}, {"screenId", "main"},
+            {"rowVersion", "1"}, {"scene", input}};
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QVERIFY(!project::ScreenScenePackageCodec::decode(encode(package), mode, {}, &restored));
+        }
+        input = scene();
+        auto component = componentTemplate(); component["elements"] = QJsonArray{symbol};
+        input["componentTemplates"] = QJsonArray{component};
+        QVERIFY2(!screens::decodeScreenScene(encode(input), &decoded), field);
+    }
+    for (const auto &field : {"binding", "linkScreenId"}) {
+        auto symbol = element(kind);
+        if (field == QStringLiteral("binding")) symbol[field] = binding();
+        else symbol[field] = "other-screen";
+        auto component = componentTemplate(); component["elements"] = QJsonArray{symbol};
+        input = scene(); input["componentTemplates"] = QJsonArray{component};
+        QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+    }
+    auto symbol = element(kind); symbol["templateVersion"] = 2;
+    input = scene(); input["elements"] = QJsonArray{symbol};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+    auto svg = imageResource(); svg["mediaType"] = "image/svg+xml";
+    input = scene(); input["elements"] = QJsonArray{element(kind)}; input["resources"] = QJsonArray{svg};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
 void ScreenSceneTest::rejectsUnsafeAndAmbiguousInput()
 {
     QJsonObject out;
@@ -356,5 +571,254 @@ void ScreenSceneTest::participantCoversProjectsTemplatesAndBackups()
         QCOMPARE(ordered.last().participantId, QStringLiteral("screens.scenes"));
     }
 }
+void ScreenSceneTest::componentTemplatesKeepSlotsStaticAndResourceReferencesLocal()
+{
+    auto input = scene();
+    input["componentTemplates"] = QJsonArray{componentTemplate()};
+    auto instance = input["elements"].toArray().first().toObject();
+    instance["bindingSlot"] = componentTemplate()["elements"].toArray().first().toObject()["bindingSlot"];
+    input["elements"] = QJsonArray{instance};
+    QJsonObject decoded;
+    QString error;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, input);
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 1);
+    auto component = componentTemplate();
+    component["width"] = 1;
+    component["height"] = 1;
+    input["componentTemplates"] = QJsonArray{component};
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    // A template cannot borrow a resource from the surrounding scene.
+    component["resources"] = QJsonArray{};
+    input["resources"] = QJsonArray{imageResource()};
+    input["componentTemplates"] = QJsonArray{component};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+    input["componentTemplates"] = QJsonArray{};
+    QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::componentTemplatesRejectUnsafeMetadata_data()
+{
+    QTest::addColumn<QString>("scenario");
+    for (const auto &scenario : {"real-binding", "screen-link", "script", "path", "nested-template",
+             "slot-point", "slot-empty-label", "slot-invalid-key", "slot-invalid-property", "slot-decimals",
+             "slot-mismatch", "duplicate-element", "duplicate-template", "unknown-version",
+             "wrong-array", "empty-elements", "wrong-resource", "resource-corrupt"})
+        QTest::newRow(scenario) << QString::fromLatin1(scenario);
+}
+
+void ScreenSceneTest::componentTemplatesRejectUnsafeMetadata()
+{
+    QFETCH(QString, scenario);
+    auto input = scene();
+    auto component = componentTemplate();
+    auto elements = component["elements"].toArray();
+    auto first = elements.first().toObject();
+    auto slot = first["bindingSlot"].toObject();
+    if (scenario == "real-binding") first["binding"] = binding();
+    else if (scenario == "screen-link") first["linkScreenId"] = "other-screen";
+    else if (scenario == "script") component["script"] = "execute()";
+    else if (scenario == "path") component["path"] = "/legacy/panel.icoxml";
+    else if (scenario == "nested-template") component["componentTemplates"] = QJsonArray{};
+    else if (scenario == "slot-point") slot["pointId"] = "point-1";
+    else if (scenario == "slot-empty-label") slot["label"] = "  ";
+    else if (scenario == "slot-invalid-key") slot["key"] = "key with spaces";
+    else if (scenario == "slot-invalid-property") slot["property"] = "control";
+    else if (scenario == "slot-decimals") slot["decimals"] = 1.5;
+    else if (scenario == "slot-mismatch") slot["unit"] = "A";
+    else if (scenario == "unknown-version") component["schemaVersion"] = 2;
+    else if (scenario == "wrong-resource") component["resources"] = QJsonArray{};
+    else if (scenario == "resource-corrupt") {
+        auto resource = imageResource(); resource["sha256"] = QString(64, QChar('0'));
+        component["resources"] = QJsonArray{resource};
+    }
+    first["bindingSlot"] = slot;
+    elements[0] = first;
+    if (scenario == "duplicate-element") elements.append(first);
+    if (scenario == "empty-elements") elements = QJsonArray{};
+    component["elements"] = elements;
+    input["componentTemplates"] = scenario == "duplicate-template" ? QJsonArray{component, component} : QJsonArray{component};
+    if (scenario == "wrong-array") input["componentTemplates"] = QJsonObject{};
+    QJsonObject decoded;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+    const screens::ScreenSceneRecord invalid{"project-1", "revision-1", "main", 1, encode(input)};
+    QVERIFY(project::ScreenScenePackageCodec::encode(invalid, project::PackageCoverage::FullProject).isEmpty());
+    const QJsonObject package{{"recordType", "screenScene"}, {"schemaVersion", 1},
+        {"projectId", "project-1"}, {"revisionId", "revision-1"}, {"screenId", "main"},
+        {"rowVersion", "1"}, {"scene", input}};
+    for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+             project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+        screens::ScreenSceneRecord restored;
+        QVERIFY(!project::ScreenScenePackageCodec::decode(encode(package), mode, {}, &restored));
+    }
+}
+
+void ScreenSceneTest::componentTemplateLimitsAreBounded()
+{
+    auto input = scene();
+    QJsonObject decoded;
+    QString error;
+    auto simple = componentTemplate();
+    simple["elements"] = QJsonArray{element()};
+    simple["resources"] = QJsonArray{};
+    QJsonArray templates;
+    for (int index = 0; index < 32; ++index) {
+        auto component = simple; component["id"] = QStringLiteral("component-%1").arg(index);
+        templates.append(component);
+    }
+    input["componentTemplates"] = templates;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    auto excess = simple; excess["id"] = "component-excess"; templates.append(excess);
+    input["componentTemplates"] = templates;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+
+    QJsonArray elements;
+    for (int index = 0; index < 200; ++index) {
+        auto symbol = element(); symbol["id"] = QStringLiteral("element-%1").arg(index); elements.append(symbol);
+    }
+    simple["elements"] = elements;
+    templates = QJsonArray{};
+    for (int index = 0; index < 10; ++index) {
+        auto component = simple; component["id"] = QStringLiteral("component-%1").arg(index); templates.append(component);
+    }
+    input["componentTemplates"] = templates;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    excess = simple; excess["id"] = "component-total-excess"; templates.append(excess);
+    input["componentTemplates"] = templates;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+    auto extraSymbol = element(); extraSymbol["id"] = "element-excess"; elements.append(extraSymbol);
+    simple["elements"] = elements;
+    input["componentTemplates"] = QJsonArray{simple};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+
+    QJsonArray resources;
+    for (int index = 0; index < 17; ++index) {
+        auto resource = imageResource(); resource["id"] = QStringLiteral("resource-%1").arg(index); resources.append(resource);
+    }
+    simple["elements"] = QJsonArray{element()};
+    simple["resources"] = resources;
+    input["componentTemplates"] = QJsonArray{simple};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::componentTemplatesRoundTripEveryImportMode()
+{
+    auto input = scene();
+    auto second = componentTemplate(); second["id"] = "second-panel";
+    // Repeated local element/group/resource IDs in distinct templates are legal.
+    input["componentTemplates"] = QJsonArray{componentTemplate(), second};
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 8, encode(input)};
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-copy"));
+    QString error;
+    for (const auto coverage : {project::PackageCoverage::FullProject,
+             project::PackageCoverage::FullBackup, project::PackageCoverage::SanitizedTemplate}) {
+        const auto bytes = project::ScreenScenePackageCodec::encode(source, coverage);
+        QVERIFY(!bytes.isEmpty());
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QVERIFY2(project::ScreenScenePackageCodec::decode(bytes, mode, rewrites, &restored, &error), qPrintable(error));
+            QVERIFY2(screens::validateScreenSceneRecord(restored, &error), qPrintable(error));
+            const auto restoredScene = QJsonDocument::fromJson(restored.sceneJson).object();
+            const auto templates = restoredScene["componentTemplates"].toArray();
+            QCOMPARE(templates.size(), 2);
+            if (mode != project::ProjectPackageImportMode::Clone) {
+                QCOMPARE(templates, input["componentTemplates"].toArray());
+            } else {
+                const auto originals = input["componentTemplates"].toArray();
+                QSet<QString> templateIds, resourceIds, groupIds;
+                for (qsizetype index = 0; index < templates.size(); ++index) {
+                    const auto old = originals[index].toObject();
+                    auto component = templates[index].toObject();
+                    QVERIFY(component["id"] != old["id"]);
+                    QVERIFY(screens::isScreenIdentifier(component["id"].toString()));
+                    QVERIFY(!templateIds.contains(component["id"].toString()));
+                    templateIds.insert(component["id"].toString());
+                    auto resource = component["resources"].toArray().first().toObject();
+                    const auto oldResource = old["resources"].toArray().first().toObject();
+                    const auto resourceId = resource["id"].toString();
+                    QVERIFY(resource["id"] != oldResource["id"]);
+                    QVERIFY(!resourceIds.contains(resourceId)); resourceIds.insert(resourceId);
+                    resource["id"] = oldResource["id"];
+                    QCOMPARE(resource, oldResource);
+                    auto symbols = component["elements"].toArray();
+                    const auto oldSymbols = old["elements"].toArray();
+                    const auto group = symbols.first().toObject()["groupId"].toString();
+                    QVERIFY(!groupIds.contains(group)); groupIds.insert(group);
+                    for (qsizetype elementIndex = 0; elementIndex < symbols.size(); ++elementIndex) {
+                        auto symbol = symbols[elementIndex].toObject();
+                        const auto oldSymbol = oldSymbols[elementIndex].toObject();
+                        QVERIFY(symbol["id"] != oldSymbol["id"]);
+                        QCOMPARE(symbol["groupId"].toString(), group);
+                        if (symbol.contains("resourceId")) QCOMPARE(symbol["resourceId"].toString(), resourceId);
+                        symbol["id"] = oldSymbol["id"]; symbol["groupId"] = oldSymbol["groupId"];
+                        if (symbol.contains("resourceId")) symbol["resourceId"] = oldSymbol["resourceId"];
+                        QCOMPARE(symbol, oldSymbol);
+                    }
+                    component["id"] = old["id"]; component["elements"] = oldSymbols;
+                    component["resources"] = old["resources"];
+                    QCOMPARE(component, old);
+                }
+                screens::ScreenSceneRecord repeated;
+                QVERIFY(project::ScreenScenePackageCodec::decode(bytes, mode, rewrites, &repeated));
+                QCOMPARE(repeated.sceneJson, restored.sceneJson);
+            }
+            const auto stateBinding = restoredScene["elements"].toArray().first().toObject()["binding"].toObject();
+            QCOMPARE(stateBinding["nodeId"].toString(), coverage == project::PackageCoverage::SanitizedTemplate
+                || mode != project::ProjectPackageImportMode::BackupRestore ? QStringLiteral("unassigned") : QStringLiteral("node-1"));
+            QCOMPARE(stateBinding["pointId"].toString(), mode == project::ProjectPackageImportMode::Clone
+                ? QStringLiteral("point-copy") : QStringLiteral("point-1"));
+        }
+    }
+}
+
+void ScreenSceneTest::measurementWidgetsRequireOnlyTheirOwnOrderedRanges()
+{
+    auto input = scene();
+    QJsonObject decoded;
+    for (const auto &kind : {"bar", "gauge", "trend"}) {
+        auto symbol = element(kind); symbol["binding"] = binding();
+        input["elements"] = QJsonArray{symbol};
+        QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+        if (kind == QStringLiteral("trend")) {
+            symbol["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
+            input["elements"] = QJsonArray{symbol};
+            QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+            continue;
+        }
+        symbol.remove("range"); input["elements"] = QJsonArray{symbol};
+        QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+        for (const auto &range : {QJsonObject{{"minimum", 10}, {"maximum", 10}},
+                 QJsonObject{{"minimum", 100}, {"maximum", 0}},
+                 QJsonObject{{"minimum", -1e12 - 1}, {"maximum", 100}},
+                 QJsonObject{{"minimum", 0}, {"maximum", 1e12 + 1}},
+                 QJsonObject{{"minimum", std::numeric_limits<double>::quiet_NaN()}, {"maximum", 100}},
+                 QJsonObject{{"minimum", 0}, {"maximum", std::numeric_limits<double>::infinity()}},
+                 QJsonObject{{"minimum", "0"}, {"maximum", 100}},
+                 QJsonObject{{"minimum", 0}, {"maximum", 100}, {"expression", "script()"}}}) {
+            symbol["range"] = range; input["elements"] = QJsonArray{symbol};
+            QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+        }
+        symbol["range"] = QJsonObject{{"minimum", -1e12}, {"maximum", 1e12}};
+        input["elements"] = QJsonArray{symbol};
+        QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+        symbol.remove("binding");
+        auto component = componentTemplate(); component["elements"] = QJsonArray{symbol};
+        input["componentTemplates"] = QJsonArray{component};
+        QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+        symbol.remove("range"); component["elements"] = QJsonArray{symbol};
+        input["componentTemplates"] = QJsonArray{component};
+        QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+        input.remove("componentTemplates");
+    }
+    auto symbol = element("breaker"); symbol["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
+    input["elements"] = QJsonArray{symbol};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
 QTEST_GUILESS_MAIN(ScreenSceneTest)
 #include "test_screen_scene.moc"

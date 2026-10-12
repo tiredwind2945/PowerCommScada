@@ -419,3 +419,101 @@ body:has(.sc-editor-focus) > footer { display: none; }
 .sc-palette-subcategory { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 12px 9px; color: #8293ab; font-size: 10px; }
 .sc-palette-subcategory select { flex: 1; min-width: 0; height: 28px; padding: 4px 6px; font-size: 10px; background: #f8fafd; }
 @media (max-width: 1040px) { .sc-palette-subcategory { margin-left: 8px; margin-right: 8px; flex-wrap: wrap; } }
+
+/* Reusable device components share the compact palette and the existing dialog style. */
+.sc-app .sc-palette > .sc-component-library { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.sc-component-library > .sc-search-field { flex: 0 0 auto; margin: 10px 10px 8px; }
+.sc-component-library .sc-search-field input { padding-left: 10px !important; font-size: 11px; }
+.sc-component-library > button { flex: 0 0 auto; margin: 0 10px 8px; padding: 6px 8px; white-space: normal; font-size: 11px; line-height: 1.5; }
+.sc-component-library-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 0 10px 10px; border-bottom: 1px solid #edf1f7; }
+.sc-component-library-actions .sc-upload { display: inline-flex; justify-content: center; width: 100%; margin: 0; padding: 5px 8px; font-size: 10px; border: 1px solid var(--sc-border); border-radius: 5px; color: #7389a8; background: #f8fafd; }
+.sc-component-cards { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 9px; padding: 10px; min-height: 0; overflow-y: auto; scrollbar-width: thin; flex: 1 1 auto; }
+.sc-component-card { min-width: 0; overflow: hidden; border: 1px solid #e2e8f1; border-radius: 7px; background: #fff; }
+.sc-component-card:has(.sc-component-insert:hover:enabled) { border-color: #b7cff4; box-shadow: 0 2px 8px #1768e80c; }
+.sc-app .sc-component-insert { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; width: 100%; padding: 0; border: 0; border-radius: 0; text-align: left; white-space: normal; background: white; }
+.sc-app .sc-component-insert:hover:enabled { color: var(--sc-ink); background: #f8fbff; }
+.sc-component-thumbnail { display: grid; place-items: center; box-sizing: border-box; height: 100px; padding: 7px 10px; overflow: hidden; border-bottom: 1px solid #edf1f7; background: #f8fafd; }
+.sc-component-thumbnail .sc-scene, .sc-component-preview .sc-scene { width: 100%; height: 100%; margin: 0; box-shadow: none; background: transparent; }
+.sc-component-insert strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 8px 9px 3px; font-size: 11px; font-weight: 600; color: #3f587a; line-height: 1.5; overflow-wrap: anywhere; }
+.sc-component-insert > span { margin: 0 9px 9px; color: #8e9fb6; font-size: 9px; }
+.sc-component-card-actions { display: flex; align-items: center; gap: 3px; padding: 5px 7px; background: #fbfcfe; border-top: 1px solid #edf1f7; }
+.sc-component-card-actions > span { flex: 1; min-width: 0; color: #99a8bc; font-size: 9px; }
+.sc-component-card-actions button { min-height: 24px; border-color: transparent; padding: 2px 4px; font-size: 9px; color: #7c92b1; background: transparent; }
+.sc-component-card-actions button[aria-label^='删除组件'] { color: #b5717c; }
+.sc-component-library > .sc-field-hint { flex: 0 0 auto; margin: 0; padding: 9px 11px; font-size: 9px; border-top: 1px solid #edf1f7; background: #fbfcfe; }
+.sc-component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0; }
+.sc-component-actions button { min-height: 29px; font-size: 11px; padding: 5px 7px; }
+
+.sc-component-dialog { box-sizing: border-box; display: flex; flex-direction: column; width: min(780px, 100%); max-height: 86dvh; min-height: 0; margin: 0; overflow: hidden; border: 1px solid #dfe7f2; border-radius: 12px; background: white; box-shadow: 0 20px 60px #14223830; }
+.sc-component-dialog > .sc-dialog-heading { flex: 0 0 auto; align-items: flex-start; gap: 14px; margin: 0; padding: 20px 22px 16px; border-bottom: 1px solid #e7edf5; }
+.sc-component-dialog .sc-dialog-heading h2 { font-size: 18px; font-weight: 650; color: #233c5e; }
+.sc-component-dialog .sc-dialog-heading p { margin-top: 5px; font-size: 11px; line-height: 1.7; }
+.sc-component-dialog .sc-dialog-heading > button { width: 30px; min-height: 30px; padding: 0; flex: 0 0 auto; border-color: transparent; color: #8495ac; font-size: 21px; font-weight: 400; }
+.sc-component-dialog > .sc-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 22px; scrollbar-width: thin; overscroll-behavior: contain; }
+.sc-component-dialog label { display: grid; gap: 5px; margin: 0 0 12px; font-size: 11px; line-height: 1.5; color: #71849f; }
+.sc-component-dialog label input:not([type='checkbox']), .sc-component-dialog label select { width: 100%; min-height: 33px; padding: 7px 9px; font-size: 12px; }
+.sc-component-dialog input[type='checkbox'] { accent-color: var(--sc-blue); }
+.sc-component-dialog h3 { margin: 17px 0 6px; font-size: 12px; font-weight: 600; color: #4d678a; }
+.sc-component-dialog .sc-field-hint { font-size: 10px; color: #889ab3; }
+.sc-component-preview { display: grid; place-items: center; box-sizing: border-box; height: 176px; padding: 12px; margin: 14px 0 17px; overflow: hidden; background: #f8fafd; border: 1px solid #e1e8f2; border-radius: 7px; }
+.sc-component-dialog > .sc-dialog-footer { flex: 0 0 auto; padding: 13px 22px; margin: 0; background: #fcfdff; }
+.sc-component-dialog .sc-dialog-footer button { min-height: 33px; padding: 7px 12px; font-size: 12px; }
+.sc-slot-editor { display: grid; gap: 8px; }
+.sc-slot-row { padding: 10px 12px; border: 1px solid #e4eaf2; border-radius: 7px; background: #fff; }
+.sc-slot-row:has(.sc-slot-toggle input:checked) { background: #f8fbff; border-color: #c9daf3; }
+.sc-component-dialog .sc-slot-toggle { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #536c8e; font-size: 11px; overflow-wrap: anywhere; }
+.sc-slot-toggle input { flex: 0 0 auto; width: 14px; height: 14px; margin: 2px 0 0; }
+.sc-slot-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 82px 76px 62px; gap: 9px; margin-top: 11px; }
+.sc-component-dialog .sc-slot-fields label { min-width: 0; margin: 0; font-size: 10px; }
+.sc-slot-fields label:first-child input { font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.sc-binding-directory-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0 0 14px; padding: 10px 11px; background: #f5f8fd; border: 1px solid #e2eaf6; border-radius: 6px; }
+.sc-binding-directory-tools button { min-height: 28px; padding: 5px 8px; font-size: 10px; }
+.sc-binding-directory-tools > span { margin-left: auto; color: #8297b4; font-size: 10px; font-variant-numeric: tabular-nums; }
+.sc-batch-binding-rows { display: grid; gap: 10px; margin: 14px 0 0; }
+.sc-batch-binding-row { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(0, 1.55fr) minmax(100px, .8fr); align-items: center; gap: 12px; padding: 12px; border: 1px solid #e1e8f2; border-radius: 7px; background: #fbfcff; }
+.sc-batch-binding-row > div { min-width: 0; }
+.sc-batch-binding-row strong { display: block; color: #455e80; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.sc-batch-binding-row small { display: block; margin-top: 3px; color: #8e9fb5; font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.sc-component-dialog .sc-batch-binding-row label { min-width: 0; margin: 0; font-size: 10px; }
+.sc-batch-binding-row > label:last-child:nth-child(2) { grid-column: 2 / -1; }
+
+.sc-history-menu { position: relative; flex: 0 0 auto; color: #7087a8; }
+.sc-history-menu > summary { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: 30px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; font-size: 11px; cursor: pointer; list-style: none; }
+.sc-history-menu > summary::-webkit-details-marker { display: none; }
+.sc-history-menu > summary:hover, .sc-history-menu[open] > summary { background: #edf4ff; border-color: #c9dbf8; color: var(--sc-blue); }
+.sc-history-menu > summary:focus-visible { outline: 2px solid #83adf5; outline-offset: 2px; }
+.sc-history-menu > :is(div, ol, ul) { position: absolute; z-index: 35; top: calc(100% + 6px); left: 0; width: 270px; max-width: calc(100vw - 40px); max-height: min(300px, 50dvh); margin: 0; padding: 6px; box-sizing: border-box; overflow-y: auto; list-style: none; scrollbar-width: thin; background: white; border: 1px solid #dbe5f3; border-radius: 8px; box-shadow: 0 10px 30px #1f3c6224; }
+.sc-editbar .sc-history-menu button { display: flex; width: 100%; justify-content: flex-start; padding: 7px 8px; gap: 7px; font-size: 11px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.sc-history-menu button:is([aria-current='step'], [aria-current='true'], [aria-pressed='true']), .sc-history-menu button.is-current { background: #edf4ff; border-color: #c3d8f8; color: #246bc9; }
+.sc-history-menu button small { color: #93a4bd; font-size: 9px; }
+.sc-layout-reference { display: inline-flex; align-items: center; gap: 4px; max-width: 200px; min-width: 0; padding: 0 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; color: #7d94b5; }
+.sc-layout-reference > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-app .sc-clipboard-text, .sc-app .sc-clipboard-text textarea { box-sizing: border-box; width: 100%; min-height: 150px; max-height: 42dvh; padding: 11px; overflow: auto; resize: vertical; font: 11px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre; border: 1px solid #dce5f1; border-radius: 6px; color: #5d7495; background: #f8fafd; }
+
+@media (max-width: 760px) {
+  .sc-component-dialog { max-height: 90dvh; border-radius: 9px; }
+  .sc-component-dialog > .sc-dialog-heading { padding: 16px 15px 12px; }
+  .sc-component-dialog > .sc-dialog-body { padding: 14px 15px; }
+  .sc-component-dialog > .sc-dialog-footer { padding: 11px 15px; flex-wrap: wrap; }
+  .sc-component-dialog .sc-dialog-footer button { font-size: 11px; }
+  .sc-slot-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .sc-batch-binding-row { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .sc-batch-binding-row > label:last-child:nth-child(2) { grid-column: auto; }
+  .sc-component-preview { height: 150px; }
+  .sc-app .sc-palette > .sc-component-library > button { margin: 0 7px 7px; padding: 5px; font-size: 10px; }
+  .sc-component-library > .sc-search-field { margin: 8px 7px; }
+  .sc-component-library-actions, .sc-component-cards { padding: 7px; }
+  .sc-component-thumbnail { height: 96px; padding: 6px; }
+  .sc-component-card-actions { padding: 4px; gap: 0; flex-wrap: wrap; }
+  .sc-component-card-actions > span { width: 100%; flex: 0 0 auto; }
+  .sc-component-library > .sc-field-hint { padding: 7px; font-size: 9px; }
+  .sc-palette .sc-panel-tabs { padding: 8px 7px 0; gap: 9px; }
+  .sc-layout-reference { max-width: 130px; }
+  .sc-component-actions button { font-size: 10px; }
+}
+
+/* Fixed-view vector equipment preserves thin mechanical edges at any canvas zoom. */
+[data-isometric-kind] :is(path, rect, circle, ellipse, line, polyline, polygon) { vector-effect: non-scaling-stroke; }
+.sc-isometric-library-note { background: #f0f6ff; border: 1px solid #e2ebf8; border-radius: 6px; margin: 0 10px 10px; }
+.sc-template-grid:has(.sc-template-substation) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 760px) { .sc-template-grid:has(.sc-template-substation) { grid-template-columns: minmax(0, 1fr); } }

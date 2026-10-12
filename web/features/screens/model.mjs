@@ -1,5 +1,6 @@
 import { elementBounds } from './geometry.mjs';
 import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
+import {isometricSymbols, isometricSymbolMap} from './isometric/catalog.mjs';
 
 // Scene v1 is shared by the editor and read-only monitoring renderer.
 // It contains configuration only: no control command, executable expression, or URL.
@@ -13,7 +14,9 @@ export const kinds = Object.freeze([
   ['dcSource', '直流电源'], ['relay', '保护继电器'], ['terminal', '连接端子'],
   ['busbar', '母线'], ['ground', '接地'], ['generator', '发电机'], ['motor', '电动机'],
   ['indicator', '状态灯'], ['wire', '连线'], ['image', '图片'],
+  ['bar', '量程条'], ['gauge', '环形仪表'], ['trend', '实时小趋势'],
   ...drawiconCatalog.symbols.map(({kind, label}) => [kind, label]),
+  ...isometricSymbols.map(({kind, label}) => [kind, `立体 · ${label}`]),
 ].map(([kind, label]) => Object.freeze({kind, label})));
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -69,12 +72,15 @@ export function createElement(kind, x = 100, y = 100) {
     capacitor: [56, 80], reactor: [56, 80], surgeArrester: [56, 80],
     battery: [64, 72], acSource: [64, 72], dcSource: [64, 72], relay: [68, 76], terminal: [32, 32],
     transformer: [72, 92], busbar: [340, 8], ground: [44, 52], generator: [64, 64],
-    motor: [64, 64], indicator: [32, 32], wire: [120, 80], image: [180, 120]};
-  const [width, height] = drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
+    motor: [64, 64], indicator: [32, 32], wire: [120, 80], image: [180, 120],
+    bar: [190, 72], gauge: [140, 140], trend: [240, 110]};
+  const iso = isometricSymbolMap.get(kind);
+  const [width, height] = iso ? [iso.width, iso.height] : drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
   const element = {id: uniqueId('element'), kind, x, y, width, height, rotation: 0, layer: 0,
-    templateVersion: 1, stroke: '#64748b', fill: ['rectangle', 'ellipse', 'indicator'].includes(kind) ? '#f1f5f9' : 'none',
+    templateVersion: 1, stroke: '#64748b', fill: iso ? iso.defaultFill : ['rectangle', 'ellipse', 'indicator'].includes(kind) ? '#f1f5f9' : 'none',
     strokeWidth: kind === 'busbar' ? 4 : 2, text: kind === 'value' ? '—' : ''};
   if (kind === 'wire') element.points = [{x: 0, y: 0}, {x: width, y: 0}, {x: width, y: height}];
+  if (['bar', 'gauge'].includes(kind)) element.range = {minimum: 0, maximum: 100};
   // An image must receive a validated resourceId before it can be saved.
   return element;
 }
@@ -146,6 +152,36 @@ export function createScene(projectId, screenId, name, template = 'blank') {
     }
     add('text', 52, 654, {text: '说明：模板仅包含可编辑图元和数值占位；质量、源时间与接收时间在实时绑定后分别呈现。',
       width: 1096, height: 28, stroke: '#64748b'});
+  } else if (template === 'substation') {
+    scene.width = 1400;scene.height = 940;scene.background = '#f8fafc';
+    add('text', 48, 26, {text: '变电站设备总览', width: 800, height: 46, stroke: '#0f172a'});
+    add('text', 48, 78, {text: '立体设备 · 通过绑定槽配置状态与量测', width: 1000, height: 28, stroke: '#64748b'});
+    const equipment = [
+      ['isoPowerTransformer', '1# 主变压器', '主变油温', '°C', 'value'],
+      ['isoCircuitBreaker', '户外断路器', '开关位置', '', 'state'],
+      ['isoDisconnector', '隔离开关', '刀闸位置', '', 'state'],
+      ['isoGisBay', 'GIS 间隔', '气体压力', 'MPa', 'value'],
+      ['isoSwitchgear', '高压开关柜', '柜内温度', '°C', 'value'],
+      ['isoDcCharger', '直流充电屏', '直流电压', 'V', 'value'],
+      ['isoBatteryBank', '蓄电池组', '电池电压', 'V', 'value'],
+      ['isoCoolingFan', '冷却风机', '风机运行', '', 'state'],
+      ['isoWaterPump', '排水泵', '水泵运行', '', 'state']
+    ];
+    for (const [index, [kind, title, label, unit, property]] of equipment.entries()) {
+      const x = 48 + index % 3 * 446, y = 136 + Math.floor(index / 3) * 256;
+      const groupId = uniqueId('group');
+      add('rectangle', x, y, {width: 412, height: 234, fill: '#ffffff', stroke: '#e2e8f0', groupId});
+      add('text', x + 20, y + 16, {text: title, width: 372, height: 30, stroke: '#334155', groupId});
+      const size = isometricSymbolMap.get(kind), scale = Math.min(174 / size.width, 150 / size.height);
+      const slot = {key: `equipment-${index + 1}`, label, property, unit, decimals: property === 'value' ? 1 : 0};
+      add(kind, x + 16, y + 57, {width: size.width * scale, height: size.height * scale, groupId,
+        ...(property === 'state' ? {bindingSlot: {...slot}} : {})});
+      add('text', x + 214, y + 82, {text: label, width: 178, height: 26, stroke: '#64748b', groupId});
+      add(property === 'value' ? 'value' : 'text', x + 214, y + 116,
+        {text: property === 'value' ? `— ${unit}` : '状态待绑定', width: 178, height: 38, stroke: '#475569', groupId, bindingSlot: {...slot}});
+      add('text', x + 214, y + 181, {text: '逻辑点待配置', width: 178, height: 24, stroke: '#94a3b8', groupId});
+    }
+    add('text', 48, 910, {text: '模板仅包含静态图元和占位显示；批量绑定后保存草稿，随工程发布生效。', width: 1280, height: 24, stroke: '#64748b'});
   } else if (template !== 'blank') throw new RangeError('未知画面模板');
   return scene;
 }
@@ -165,7 +201,7 @@ export function validateScene(scene) {
   };
   const text = (value, max, path, min = 0) => { if (!isText(value, max, min)) error(path, `文字长度必须在 ${min}～${max} 内`); };
   const color = (value, path, none = false) => { if (!isColor(value, none)) error(path, '颜色必须是 #RRGGBB' + (none ? ' 或 none' : '')); };
-  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], [], '场景')) return errors;
+  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates'], '场景')) return errors;
   if (scene.schemaVersion !== 1) error('schemaVersion', '仅支持版本 1');
   checkId(scene.projectId, 'projectId'); checkId(scene.screenId, 'screenId'); text(scene.name, 128, 'name', 1);
   if (typeof scene.name === 'string' && !scene.name.trim()) error('name', '画面名称不能为空白');
@@ -201,7 +237,7 @@ export function validateScene(scene) {
   if (Array.isArray(scene.elements)) for (const [index, element] of scene.elements.slice(0, 2000).entries()) {
     const path = `elements[${index}]`;
     if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
-      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId'], path)) continue;
+      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range'], path)) continue;
     checkId(element.id, `${path}.id`);
     if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
     ids.add(element.id);
@@ -213,6 +249,22 @@ export function validateScene(scene) {
     color(element.stroke, `${path}.stroke`, true); color(element.fill, `${path}.fill`, true);
     number(element.strokeWidth, 0, 20, `${path}.strokeWidth`); text(element.text, 512, `${path}.text`);
     for (const key of ['groupId', 'linkScreenId']) if (own(element, key)) checkId(element[key], `${path}.${key}`);
+    if (own(element, 'bindingSlot')) {
+      const slot = element.bindingSlot, slotPath = `${path}.bindingSlot`;
+      if (fields(slot, ['key', 'label', 'property', 'unit', 'decimals'], [], slotPath)) {
+        checkId(slot.key, `${slotPath}.key`); text(slot.label, 128, `${slotPath}.label`, 1);
+        if (typeof slot.label === 'string' && !slot.label.trim()) error(`${slotPath}.label`, '插槽名称不能为空白');
+        if (!['value', 'state'].includes(slot.property)) error(`${slotPath}.property`, '需要 value 或 state');
+        text(slot.unit, 32, `${slotPath}.unit`); number(slot.decimals, 0, 6, `${slotPath}.decimals`, true);
+      }
+    }
+    if (['bar', 'gauge'].includes(element.kind)) {
+      if (fields(element.range, ['minimum', 'maximum'], [], `${path}.range`)) {
+        number(element.range.minimum, -1e12, 1e12, `${path}.range.minimum`);
+        number(element.range.maximum, -1e12, 1e12, `${path}.range.maximum`);
+        if (!(element.range.minimum < element.range.maximum)) error(`${path}.range`, '量程下限必须小于上限');
+      }
+    } else if (own(element, 'range')) error(`${path}.range`, '仅量程条和环形仪表支持量程');
     if (element.kind === 'wire') {
       if (!Array.isArray(element.points) || element.points.length < 2 || element.points.length > 128) error(`${path}.points`, '连线需要 2～128 个相对坐标点');
       if (Array.isArray(element.points)) for (const [pointIndex, point] of element.points.slice(0, 128).entries()) {
@@ -243,6 +295,39 @@ export function validateScene(scene) {
       }
     }
   }
+  let templateElements = 0;
+  const templateIds = new Set();
+  let resourceBytes = (Array.isArray(scene.resources) ? scene.resources : []).reduce((sum, resource) => sum + (typeof resource?.dataBase64 === 'string' ? resource.dataBase64.length / 4 * 3 - (resource.dataBase64.endsWith('==') ? 2 : resource.dataBase64.endsWith('=') ? 1 : 0) : 0), 0);
+  if (own(scene, 'componentTemplates')) {
+    if (!Array.isArray(scene.componentTemplates) || scene.componentTemplates.length > 32) error('componentTemplates', '组件模板最多 32 个');
+    if (Array.isArray(scene.componentTemplates)) for (const [index, template] of scene.componentTemplates.slice(0, 32).entries()) {
+      const path = `componentTemplates[${index}]`;
+      if (!fields(template, ['schemaVersion', 'id', 'name', 'width', 'height', 'elements', 'resources'], [], path)) continue;
+      checkId(template.id, `${path}.id`);
+      if (templateIds.has(template.id)) error(`${path}.id`, '模板 ID 重复');
+      templateIds.add(template.id);
+      if (template.schemaVersion !== 1) error(`${path}.schemaVersion`, '仅支持组件版本 1');
+      text(template.name, 128, `${path}.name`, 1);
+      number(template.width, 1, 10000, `${path}.width`); number(template.height, 1, 10000, `${path}.height`);
+      if (!Array.isArray(template.elements) || template.elements.length < 1 || template.elements.length > 200) error(`${path}.elements`, '每个模板需要 1～200 个图元');
+      templateElements += Array.isArray(template.elements) ? template.elements.length : 0;
+      const slots = new Map();
+      if (Array.isArray(template.elements)) for (const element of template.elements) {
+        if (element && (own(element, 'binding') || own(element, 'linkScreenId'))) error(path, '组件模板不保存实际点位绑定或画面跳转');
+        if (element?.bindingSlot) {
+          const slot = element.bindingSlot, signature = JSON.stringify([slot.label, slot.property, slot.unit, slot.decimals]);
+          if (slots.has(slot.key) && slots.get(slot.key) !== signature) error(path, '相同插槽的显示设置必须一致');
+          slots.set(slot.key, signature);
+        }
+      }
+      for (const message of validateScene({schemaVersion: 1, projectId: 'template', screenId: template.id, name: template.name,
+        width: Math.max(100, template.width), height: Math.max(100, template.height), background: '#ffffff', gridSize: 1,
+        elements: template.elements, resources: template.resources})) error(path, message);
+      if (Array.isArray(template.resources)) resourceBytes += template.resources.reduce((sum, resource) => sum + (typeof resource?.dataBase64 === 'string' ? resource.dataBase64.length / 4 * 3 - (resource.dataBase64.endsWith('==') ? 2 : resource.dataBase64.endsWith('=') ? 1 : 0) : 0), 0);
+    }
+    if (templateElements > 2000) error('componentTemplates', '模板图元合计超过 2000 个');
+  }
+  if (resourceBytes > 2097152) error('resources', '场景及模板资源解码后合计超过 2 MiB');
   try { if (new TextEncoder().encode(JSON.stringify(scene)).length > 2097152) error('场景', '完整场景超过 2 MiB'); }
   catch { error('场景', '必须是可序列化的场景数据'); }
   return errors;
@@ -257,18 +342,53 @@ export function collectBindings(scene) {
   return [...bindings.values()];
 }
 
-export const createHistory = scene => ({past: [], present: clone(scene), future: []});
-export function commit(history, scene) {
+const historyLabel = (label, fallback = '编辑') => typeof label === 'string' && label.trim()
+  ? label.trim().slice(0, 128) : fallback;
+const labelsFor = (items, labels) => items.map((_, index) => historyLabel(labels?.[index]));
+export const createHistory = (scene, label = '初始状态') => ({past: [], present: clone(scene), future: [],
+  pastLabels: [], presentLabel: historyLabel(label, '初始状态'), futureLabels: [], mergeKey: '', mergeAt: 0});
+
+/** Labels are local editor metadata. Optional merging only joins consecutive edits with the same explicit key. */
+export function commit(history, scene, label = '编辑', options = {}) {
   if (JSON.stringify(history.present) === JSON.stringify(scene)) return history;
-  return {past: [...history.past, clone(history.present)].slice(-60), present: clone(scene), future: []};
+  const mergeKey = typeof options.mergeKey === 'string' && options.mergeKey.length <= 128 ? options.mergeKey : '';
+  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+  const mergeWindow = typeof options.mergeWindowMs === 'number' && Number.isFinite(options.mergeWindowMs)
+    ? Math.max(0, Math.min(5000, options.mergeWindowMs)) : 750;
+  const canMerge = mergeKey && history.mergeKey === mergeKey && !history.future.length
+    && typeof history.mergeAt === 'number' && now >= history.mergeAt && now - history.mergeAt <= mergeWindow;
+  const pastLabels = labelsFor(history.past, history.pastLabels);
+  return {past: canMerge ? history.past : [...history.past, clone(history.present)].slice(-60),
+    present: clone(scene), future: [],
+    pastLabels: canMerge ? pastLabels : [...pastLabels, historyLabel(history.presentLabel)].slice(-60),
+    presentLabel: historyLabel(label), futureLabels: [], mergeKey, mergeAt: now};
 }
 export function undo(history) {
   if (!history.past.length) return history;
-  return {past: history.past.slice(0, -1), present: clone(history.past.at(-1)), future: [clone(history.present), ...history.future]};
+  const pastLabels = labelsFor(history.past, history.pastLabels);
+  return {past: history.past.slice(0, -1), present: clone(history.past.at(-1)), future: [clone(history.present), ...history.future],
+    pastLabels: pastLabels.slice(0, -1), presentLabel: pastLabels.at(-1),
+    futureLabels: [historyLabel(history.presentLabel), ...labelsFor(history.future, history.futureLabels)], mergeKey: '', mergeAt: 0};
 }
 export function redo(history) {
   if (!history.future.length) return history;
-  return {past: [...history.past, clone(history.present)].slice(-60), present: clone(history.future[0]), future: history.future.slice(1)};
+  const futureLabels = labelsFor(history.future, history.futureLabels);
+  return {past: [...history.past, clone(history.present)].slice(-60), present: clone(history.future[0]), future: history.future.slice(1),
+    pastLabels: [...labelsFor(history.past, history.pastLabels), historyLabel(history.presentLabel)].slice(-60),
+    presentLabel: futureLabels[0], futureLabels: futureLabels.slice(1), mergeKey: '', mergeAt: 0};
+}
+export function historySteps(history) {
+  const labels = [...labelsFor(history.past, history.pastLabels), historyLabel(history.presentLabel),
+    ...labelsFor(history.future, history.futureLabels)];
+  return labels.map((label, index) => ({index, label, current: index === history.past.length}));
+}
+export function jumpHistory(history, index) {
+  const count = history.past.length + 1 + history.future.length;
+  if (count > 61 || !Number.isInteger(index) || index < 0 || index >= count) throw new RangeError('历史位置不在可恢复范围内。');
+  let result = history;
+  while (result.past.length > index) result = undo(result);
+  while (result.past.length < index) result = redo(result);
+  return result;
 }
 
 function selectedElements(scene, ids) {
@@ -392,11 +512,14 @@ export function displayState(element, pointState, confirmed = true) {
   else if (quality.validity === 'suspect') status = 'suspect';
   else if (point.value.kind === 'doublePoint' && ['intermediate', 'indeterminate'].includes(value.key)) status = value.key;
   const mapped = binding.states?.find(state => state.value === value.key);
+  const genericEquipment = (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
+    || (!!element.bindingSlot && !isometricSymbolMap.get(element.kind)?.contact && !['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch', 'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(element.kind));
   let color = mapped?.color ?? element.stroke;
-  if (binding.property === 'state' && !mapped) color = ['true', 'on', '1'].includes(value.key) ? '#dc2626'
+  if (binding.property === 'state' && !mapped && !genericEquipment) color = ['true', 'on', '1'].includes(value.key) ? '#dc2626'
     : ['false', 'off', '0'].includes(value.key) ? '#16a34a' : '#64748b';
   if (status !== 'current') color = '#64748b';
-  const text = mapped?.label ?? value.text;
+  const plainText = genericEquipment && ['singlePoint', 'doublePoint'].includes(point?.value?.kind) && ['true', 'false', 'on', 'off'].includes(value.key) ? value.key : value.text;
+  const text = mapped?.label ?? plainText;
   return {text: binding.property === 'value' && binding.unit && value.valid ? `${text} ${binding.unit}` : text,
     color, status, quality, sourceTime: point?.sourceTime ?? null, receivedTime: point?.receivedTime ?? null};
 }

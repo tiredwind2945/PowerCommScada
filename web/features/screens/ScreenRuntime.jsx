@@ -7,6 +7,7 @@ import {fitZoom} from './geometry.mjs';
 import {statusLabel, qualityLabel, formatPointTime, exactPointTime, pointKindLabel} from './presentation.mjs';
 import {SceneSvg} from './SceneSvg.jsx';
 import {Icon} from './ScreenUI.jsx';
+import {advanceMeasurementReadings} from './measurements.mjs';
 import './screens.css';
 const bindingKey = binding => JSON.stringify([binding.nodeId, binding.pointId]);
 const validId = id => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
@@ -93,7 +94,8 @@ export function ScreenRuntime({context}) {
     setReadings({});setLastUpdated(null);previousReadings.current={};
     return subscribeScene(document.scene,document.revisionId,next=>{
       const advanced=Object.entries(next).some(([key,item])=>item.confirmed&&item.state!==previousReadings.current[key]?.state);
-      previousReadings.current=next;setReadings(next);if(advanced)setLastUpdated(new Date());
+      const displayed=advanceMeasurementReadings(previousReadings.current,next);
+      previousReadings.current=displayed;setReadings(displayed);if(advanced)setLastUpdated(new Date());
     },error);
   },[document,context.visible,foreground]);
   const scene=document?.scene;

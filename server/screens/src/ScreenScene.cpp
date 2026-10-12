@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QJsonArray>
+#include <QHash>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
@@ -120,6 +121,181 @@ bool bindingValid(const QJsonObject &binding)
     }
     return true;
 }
+
+bool bindingSlotValid(const QJsonObject &slot)
+{
+    return fields(slot, {QStringLiteral("key"), QStringLiteral("label"),
+            QStringLiteral("property"), QStringLiteral("unit"), QStringLiteral("decimals")})
+        && id(slot.value("key")) && text(slot.value("label"), 128, true)
+        && (slot.value("property") == QStringLiteral("value")
+            || slot.value("property") == QStringLiteral("state"))
+        && text(slot.value("unit"), 32) && number(slot.value("decimals"), 0, 6, true);
+}
+
+bool displayRangeValid(const QJsonObject &range)
+{
+    return fields(range, {QStringLiteral("minimum"), QStringLiteral("maximum")})
+        && number(range.value("minimum"), -1e12, 1e12)
+        && number(range.value("maximum"), -1e12, 1e12)
+        && range.value("minimum").toDouble() < range.value("maximum").toDouble();
+}
+
+bool resourcesValid(const QJsonArray &resources, QSet<QString> *resourceIds,
+                    qsizetype *resourceBytes, QString *error)
+{
+    if (resources.size() > 16) return fail(u"画面资源超过 16 个上限", error);
+    resourceIds->clear();
+    static const QRegularExpression digestPattern(QStringLiteral("^[0-9a-f]{64}$"));
+    for (const auto &value : resources) {
+        if (!value.isObject()) return fail(u"资源必须为对象", error);
+        const auto resource = value.toObject();
+        const auto resourceId = resource.value("id").toString();
+        if (!fields(resource, {QStringLiteral("id"), QStringLiteral("mediaType"),
+                QStringLiteral("sha256"), QStringLiteral("dataBase64")})
+            || !id(resource.value("id")) || resourceIds->contains(resourceId)
+            || !resource.value("sha256").isString()
+            || !digestPattern.match(resource.value("sha256").toString()).hasMatch()
+            || !text(resource.value("dataBase64"), 699052, true)
+            || (resource.value("mediaType") != QStringLiteral("image/png")
+                && resource.value("mediaType") != QStringLiteral("image/jpeg")))
+            return fail(u"资源字段、标识或媒体类型无效", error);
+        const auto encoded = resource.value("dataBase64").toString().toLatin1();
+        const auto bytes = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
+        if (bytes.isEmpty() || bytes.size() > MaximumScreenResourceBytes
+            || bytes.toBase64() != encoded
+            || QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())
+                != resource.value("sha256").toString())
+            return fail(u"资源内容、大小或 SHA-256 摘要无效", error);
+        const bool png = resource.value("mediaType") == QStringLiteral("image/png");
+        if ((png && (bytes.size() < 24 || !bytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a"))
+                    || bytes.mid(12, 4) != QByteArrayLiteral("IHDR")))
+            || (!png && (bytes.size() < 4 || !bytes.startsWith(QByteArray::fromHex("ffd8ff"))
+                         || !bytes.endsWith(QByteArray::fromHex("ffd9")))))
+            return fail(u"资源文件标识与 PNG/JPEG 媒体类型不一致", error);
+        if (!rasterDimensionsValid(bytes, png))
+            return fail(u"位图头部无效或尺寸超过 4096 × 4096 上限", error);
+        *resourceBytes += bytes.size();
+        if (*resourceBytes > MaximumScreenSceneBytes)
+            return fail(u"画面及组件的资源合计超过 2 MiB 上限", error);
+        resourceIds->insert(resourceId);
+    }
+    return true;
+}
+
+bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
+                   qsizetype maximumElements, bool component, QString *error)
+{
+    if (elements.size() > maximumElements || (component && elements.isEmpty()))
+        return fail(u"画面或组件图元数量超过限制，组件至少包含一个图元", error);
+    static const QSet<QString> kinds{QStringLiteral("rectangle"), QStringLiteral("ellipse"),
+        QStringLiteral("text"), QStringLiteral("value"), QStringLiteral("breaker"),
+        QStringLiteral("disconnector"), QStringLiteral("transformer"), QStringLiteral("busbar"),
+        QStringLiteral("ground"), QStringLiteral("generator"), QStringLiteral("motor"),
+        QStringLiteral("earthingSwitch"), QStringLiteral("loadSwitch"), QStringLiteral("fuse"),
+        QStringLiteral("currentTransformer"), QStringLiteral("voltageTransformer"),
+        QStringLiteral("threeWindingTransformer"), QStringLiteral("capacitor"),
+        QStringLiteral("reactor"), QStringLiteral("surgeArrester"), QStringLiteral("battery"),
+        QStringLiteral("acSource"), QStringLiteral("dcSource"), QStringLiteral("relay"),
+        QStringLiteral("terminal"),
+        QStringLiteral("drawiconSwitch"), QStringLiteral("drawiconDisconnector"),
+        QStringLiteral("drawiconEarthSwitch"), QStringLiteral("drawiconTruckSwitch"),
+        QStringLiteral("drawiconBusTieSwitch"), QStringLiteral("drawiconYY"),
+        QStringLiteral("drawiconYD"), QStringLiteral("drawiconDD"), QStringLiteral("drawiconYYD"),
+        QStringLiteral("drawiconAutotransformer"), QStringLiteral("drawiconPT1"),
+        QStringLiteral("drawiconPT5"), QStringLiteral("drawiconCapacitorStar"),
+        QStringLiteral("drawiconCapacitorDelta"), QStringLiteral("drawiconSeriesCapacitor"),
+        QStringLiteral("drawiconSeriesReactor"), QStringLiteral("drawiconArcSuppressionCoil"),
+        QStringLiteral("drawiconLoad"),
+        QStringLiteral("isoPowerTransformer"), QStringLiteral("isoDryTransformer"),
+        QStringLiteral("isoStationTransformer"), QStringLiteral("isoCircuitBreaker"),
+        QStringLiteral("isoDisconnector"), QStringLiteral("isoEarthingSwitch"),
+        QStringLiteral("isoCurrentTransformer"), QStringLiteral("isoVoltageTransformer"),
+        QStringLiteral("isoCvt"), QStringLiteral("isoSurgeArrester"),
+        QStringLiteral("isoInsulator"), QStringLiteral("isoCapacitorBank"),
+        QStringLiteral("isoReactor"), QStringLiteral("isoArcSuppressionCoil"),
+        QStringLiteral("isoGisBay"), QStringLiteral("isoBusDuct"),
+        QStringLiteral("isoSwitchgear"), QStringLiteral("isoRingMainUnit"),
+        QStringLiteral("isoLowVoltageCabinet"), QStringLiteral("isoProtectionPanel"),
+        QStringLiteral("isoControlPanel"), QStringLiteral("isoDcCharger"),
+        QStringLiteral("isoBatteryBank"), QStringLiteral("isoUps"),
+        QStringLiteral("isoCommunicationCabinet"), QStringLiteral("isoCoolingFan"),
+        QStringLiteral("isoWaterPump"), QStringLiteral("isoAirConditioner"),
+        QStringLiteral("isoDieselGenerator"), QStringLiteral("isoWaterTank"),
+        QStringLiteral("isoValve"), QStringLiteral("isoCamera"),
+        QStringLiteral("isoFireCabinet"), QStringLiteral("isoLightingPole"),
+        QStringLiteral("isoDoor"), QStringLiteral("isoBuilding"),
+        QStringLiteral("isoFence"), QStringLiteral("isoCableTrench"),
+        QStringLiteral("isoGantry"), QStringLiteral("isoOilPit"),
+        QStringLiteral("indicator"), QStringLiteral("wire"), QStringLiteral("image"),
+        QStringLiteral("bar"), QStringLiteral("gauge"), QStringLiteral("trend")};
+    QSet<QString> elementIds;
+    QHash<QString, QJsonObject> slotMetadata;
+    for (const auto &value : elements) {
+        if (!value.isObject()) return fail(u"图元必须为对象", error);
+        const auto element = value.toObject();
+        const auto elementId = element.value("id").toString();
+        const auto kind = element.value("kind").toString();
+        if (component && (element.contains("binding") || element.contains("linkScreenId")))
+            return fail(u"组件模板不得包含实际点位绑定或画面跳转", error);
+        if (!fields(element, {QStringLiteral("id"), QStringLiteral("kind"), QStringLiteral("x"),
+                QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height"),
+                QStringLiteral("rotation"), QStringLiteral("layer"), QStringLiteral("templateVersion"),
+                QStringLiteral("stroke"), QStringLiteral("fill"), QStringLiteral("strokeWidth"),
+                QStringLiteral("text")}, {QStringLiteral("groupId"), QStringLiteral("linkScreenId"),
+                QStringLiteral("binding"), QStringLiteral("points"), QStringLiteral("resourceId"),
+                QStringLiteral("bindingSlot"), QStringLiteral("range")})
+            || !id(element.value("id")) || elementIds.contains(elementId)
+            || !element.value("kind").isString() || !kinds.contains(kind)
+            || !number(element.value("x"), -100000, 100000)
+            || !number(element.value("y"), -100000, 100000)
+            || !number(element.value("width"), 1, 10000)
+            || !number(element.value("height"), 1, 10000)
+            || !number(element.value("rotation"), -360, 360)
+            || !number(element.value("layer"), -10000, 10000, true)
+            || !number(element.value("templateVersion"), 1, 1, true)
+            || !color(element.value("stroke"), true) || !color(element.value("fill"), true)
+            || !number(element.value("strokeWidth"), 0, 20)
+            || !text(element.value("text"), 512)
+            || (element.contains("groupId") && !id(element.value("groupId")))
+            || (element.contains("linkScreenId") && !id(element.value("linkScreenId")))
+            || (element.contains("bindingSlot") && (!element.value("bindingSlot").isObject()
+                || !bindingSlotValid(element.value("bindingSlot").toObject())))
+            || (element.contains("binding") && (!element.value("binding").isObject()
+                || !bindingValid(element.value("binding").toObject()))))
+            return fail(u"图元字段、模板版本、样式或点位绑定无效", error);
+        const bool ranged = kind == QStringLiteral("bar") || kind == QStringLiteral("gauge");
+        if ((ranged && (!element.value("range").isObject()
+                || !displayRangeValid(element.value("range").toObject())))
+            || (!ranged && element.contains("range")))
+            return fail(u"只有条形量测和仪表图元允许且必须提供有效的递增显示范围", error);
+        if (kind == QStringLiteral("image")) {
+            if (!id(element.value("resourceId"))
+                || !resourceIds.contains(element.value("resourceId").toString()))
+                return fail(u"图像图元引用的资源不存在", error);
+        } else if (element.contains("resourceId"))
+            return fail(u"只有图像图元允许资源引用", error);
+        if (kind == QStringLiteral("wire")) {
+            if (!element.value("points").isArray()) return fail(u"接线图元缺少折线点", error);
+            const auto points = element.value("points").toArray();
+            if (points.size() < 2 || points.size() > 128) return fail(u"接线折线点数必须为 2 至 128", error);
+            for (const auto &point : points) {
+                if (!point.isObject() || !fields(point.toObject(), {QStringLiteral("x"), QStringLiteral("y")})
+                    || !number(point.toObject().value("x"), -100000, 100000)
+                    || !number(point.toObject().value("y"), -100000, 100000))
+                    return fail(u"接线折线坐标无效", error);
+            }
+        } else if (element.contains("points")) return fail(u"只有接线图元允许折线点", error);
+        if (component && element.contains("bindingSlot")) {
+            const auto slot = element.value("bindingSlot").toObject();
+            const auto key = slot.value("key").toString();
+            if (slotMetadata.contains(key) && slotMetadata.value(key) != slot)
+                return fail(u"同一组件内相同插槽键的元数据必须一致", error);
+            slotMetadata.insert(key, slot);
+        }
+        elementIds.insert(elementId);
+    }
+    return true;
+}
 }
 
 bool isScreenIdentifier(QStringView value)
@@ -142,7 +318,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             QStringLiteral("screenId"), QStringLiteral("name"), QStringLiteral("width"),
             QStringLiteral("height"), QStringLiteral("background"),
             QStringLiteral("gridSize"), QStringLiteral("elements"),
-            QStringLiteral("resources")})
+            QStringLiteral("resources")}, {QStringLiteral("componentTemplates")})
         || !number(object.value("schemaVersion"), 1, 1, true)
         || !id(object.value("projectId")) || !id(object.value("screenId"))
         || !text(object.value("name"), 128, true)
@@ -152,109 +328,43 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
         || !number(object.value("gridSize"), 1, 100, true)
         || !object.value("elements").isArray() || !object.value("resources").isArray())
         return fail(u"画面字段、版本或画布参数无效", error);
-    const auto resources = object.value("resources").toArray();
-    if (resources.size() > 16) return fail(u"画面资源超过 16 个上限", error);
+    qsizetype resourceBytes = 0;
     QSet<QString> resourceIds;
-    static const QRegularExpression digestPattern(QStringLiteral("^[0-9a-f]{64}$"));
-    for (const auto &value : resources) {
-        if (!value.isObject()) return fail(u"资源必须为对象", error);
-        const auto resource = value.toObject();
-        const auto resourceId = resource.value("id").toString();
-        if (!fields(resource, {QStringLiteral("id"), QStringLiteral("mediaType"),
-                QStringLiteral("sha256"), QStringLiteral("dataBase64")})
-            || !id(resource.value("id")) || resourceIds.contains(resourceId)
-            || !resource.value("sha256").isString()
-            || !digestPattern.match(resource.value("sha256").toString()).hasMatch()
-            || !text(resource.value("dataBase64"), 699052, true)
-            || (resource.value("mediaType") != QStringLiteral("image/png")
-                && resource.value("mediaType") != QStringLiteral("image/jpeg")))
-            return fail(u"资源字段、标识或媒体类型无效", error);
-        const auto encoded = resource.value("dataBase64").toString().toLatin1();
-        const auto bytes = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
-        if (bytes.isEmpty() || bytes.size() > MaximumScreenResourceBytes
-            || bytes.toBase64() != encoded
-            || QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())
-                != resource.value("sha256").toString())
-            return fail(u"资源内容、大小或 SHA-256 摘要无效", error);
-        const bool png = resource.value("mediaType") == QStringLiteral("image/png");
-        if ((png && (bytes.size() < 24 || !bytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a"))
-                    || bytes.mid(12, 4) != QByteArrayLiteral("IHDR")))
-            || (!png && (bytes.size() < 4 || !bytes.startsWith(QByteArray::fromHex("ffd8ff"))
-                         || !bytes.endsWith(QByteArray::fromHex("ffd9")))))
-            return fail(u"资源文件标识与 PNG/JPEG 媒体类型不一致", error);
-        if (!rasterDimensionsValid(bytes, png))
-            return fail(u"位图头部无效或尺寸超过 4096 × 4096 上限", error);
-        resourceIds.insert(resourceId);
-    }
-    const auto elements = object.value("elements").toArray();
-    if (elements.size() > MaximumScreenElements) return fail(u"画面超过 2000 图元上限", error);
-    static const QSet<QString> kinds{QStringLiteral("rectangle"), QStringLiteral("ellipse"),
-        QStringLiteral("text"), QStringLiteral("value"), QStringLiteral("breaker"),
-        QStringLiteral("disconnector"), QStringLiteral("transformer"), QStringLiteral("busbar"),
-        QStringLiteral("ground"), QStringLiteral("generator"), QStringLiteral("motor"),
-        QStringLiteral("earthingSwitch"), QStringLiteral("loadSwitch"), QStringLiteral("fuse"),
-        QStringLiteral("currentTransformer"), QStringLiteral("voltageTransformer"),
-        QStringLiteral("threeWindingTransformer"), QStringLiteral("capacitor"),
-        QStringLiteral("reactor"), QStringLiteral("surgeArrester"), QStringLiteral("battery"),
-        QStringLiteral("acSource"), QStringLiteral("dcSource"), QStringLiteral("relay"),
-        QStringLiteral("terminal"),
-        QStringLiteral("drawiconSwitch"), QStringLiteral("drawiconDisconnector"),
-        QStringLiteral("drawiconEarthSwitch"), QStringLiteral("drawiconTruckSwitch"),
-        QStringLiteral("drawiconBusTieSwitch"), QStringLiteral("drawiconYY"),
-        QStringLiteral("drawiconYD"), QStringLiteral("drawiconDD"), QStringLiteral("drawiconYYD"),
-        QStringLiteral("drawiconAutotransformer"), QStringLiteral("drawiconPT1"),
-        QStringLiteral("drawiconPT5"), QStringLiteral("drawiconCapacitorStar"),
-        QStringLiteral("drawiconCapacitorDelta"), QStringLiteral("drawiconSeriesCapacitor"),
-        QStringLiteral("drawiconSeriesReactor"), QStringLiteral("drawiconArcSuppressionCoil"),
-        QStringLiteral("drawiconLoad"),
-        QStringLiteral("indicator"), QStringLiteral("wire"), QStringLiteral("image")};
-    QSet<QString> elementIds;
-    for (const auto &value : elements) {
-        if (!value.isObject()) return fail(u"图元必须为对象", error);
-        const auto element = value.toObject();
-        const auto elementId = element.value("id").toString();
-        const auto kind = element.value("kind").toString();
-        if (!fields(element, {QStringLiteral("id"), QStringLiteral("kind"), QStringLiteral("x"),
-                QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height"),
-                QStringLiteral("rotation"), QStringLiteral("layer"), QStringLiteral("templateVersion"),
-                QStringLiteral("stroke"), QStringLiteral("fill"), QStringLiteral("strokeWidth"),
-                QStringLiteral("text")}, {QStringLiteral("groupId"), QStringLiteral("linkScreenId"),
-                QStringLiteral("binding"), QStringLiteral("points"), QStringLiteral("resourceId")})
-            || !id(element.value("id")) || elementIds.contains(elementId)
-            || !element.value("kind").isString() || !kinds.contains(kind)
-            || !number(element.value("x"), -100000, 100000)
-            || !number(element.value("y"), -100000, 100000)
-            || !number(element.value("width"), 1, 10000)
-            || !number(element.value("height"), 1, 10000)
-            || !number(element.value("rotation"), -360, 360)
-            || !number(element.value("layer"), -10000, 10000, true)
-            || !number(element.value("templateVersion"), 1, 1, true)
-            || !color(element.value("stroke"), true) || !color(element.value("fill"), true)
-            || !number(element.value("strokeWidth"), 0, 20)
-            || !text(element.value("text"), 512)
-            || (element.contains("groupId") && !id(element.value("groupId")))
-            || (element.contains("linkScreenId") && !id(element.value("linkScreenId")))
-            || (element.contains("binding") && (!element.value("binding").isObject()
-                || !bindingValid(element.value("binding").toObject()))))
-            return fail(u"图元字段、模板版本、样式或点位绑定无效", error);
-        if (kind == QStringLiteral("image")) {
-            if (!id(element.value("resourceId"))
-                || !resourceIds.contains(element.value("resourceId").toString()))
-                return fail(u"图像图元引用的资源不存在", error);
-        } else if (element.contains("resourceId"))
-            return fail(u"只有图像图元允许资源引用", error);
-        if (kind == QStringLiteral("wire")) {
-            if (!element.value("points").isArray()) return fail(u"接线图元缺少折线点", error);
-            const auto points = element.value("points").toArray();
-            if (points.size() < 2 || points.size() > 128) return fail(u"接线折线点数必须为 2 至 128", error);
-            for (const auto &point : points) {
-                if (!point.isObject() || !fields(point.toObject(), {QStringLiteral("x"), QStringLiteral("y")})
-                    || !number(point.toObject().value("x"), -100000, 100000)
-                    || !number(point.toObject().value("y"), -100000, 100000))
-                    return fail(u"接线折线坐标无效", error);
-            }
-        } else if (element.contains("points")) return fail(u"只有接线图元允许折线点", error);
-        elementIds.insert(elementId);
+    if (!resourcesValid(object.value("resources").toArray(), &resourceIds, &resourceBytes, error)
+        || !elementsValid(object.value("elements").toArray(), resourceIds, MaximumScreenElements, false, error))
+        return false;
+    if (object.contains("componentTemplates")) {
+        if (!object.value("componentTemplates").isArray())
+            return fail(u"组件模板必须为数组", error);
+        const auto templates = object.value("componentTemplates").toArray();
+        if (templates.size() > MaximumScreenComponentTemplates)
+            return fail(u"画面组件模板超过 32 个上限", error);
+        QSet<QString> templateIds;
+        qsizetype templateElements = 0;
+        for (const auto &value : templates) {
+            if (!value.isObject()) return fail(u"组件模板必须为对象", error);
+            const auto component = value.toObject();
+            const auto componentId = component.value("id").toString();
+            if (!fields(component, {QStringLiteral("schemaVersion"), QStringLiteral("id"),
+                    QStringLiteral("name"), QStringLiteral("width"), QStringLiteral("height"),
+                    QStringLiteral("elements"), QStringLiteral("resources")})
+                || !number(component.value("schemaVersion"), 1, 1, true)
+                || !id(component.value("id")) || templateIds.contains(componentId)
+                || !text(component.value("name"), 128, true)
+                || !number(component.value("width"), 1, 10000)
+                || !number(component.value("height"), 1, 10000)
+                || !component.value("elements").isArray() || !component.value("resources").isArray())
+                return fail(u"组件模板标识、版本、尺寸或字段无效", error);
+            const auto elements = component.value("elements").toArray();
+            templateElements += elements.size();
+            if (templateElements > MaximumScreenElements)
+                return fail(u"所有组件模板的图元合计超过 2000 个上限", error);
+            QSet<QString> componentResourceIds;
+            if (!resourcesValid(component.value("resources").toArray(), &componentResourceIds, &resourceBytes, error)
+                || !elementsValid(elements, componentResourceIds, MaximumScreenComponentElements, true, error))
+                return false;
+            templateIds.insert(componentId);
+        }
     }
     *scene = object;
     if (error) error->clear();

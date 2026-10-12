@@ -4,6 +4,9 @@ import { elementBounds, resizeHandles, selectedElementIds, selectionBounds } fro
 import { formatPointTime, qualityLabel, statusLabel } from './presentation.mjs';
 import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
 import { DrawiconGraphic } from './DrawiconGraphic.jsx';
+import { MeasurementGraphic } from './MeasurementGraphic.jsx';
+import {IsometricGraphic} from './IsometricGraphic.jsx';
+import {isometricSymbolMap} from './isometric/catalog.mjs';
 
 const labels = Object.fromEntries(kinds.map(({kind, label}) => [kind, label]));
 const drawiconSymbols = new Map(drawiconCatalog.symbols.map(symbol => [symbol.kind, symbol]));
@@ -21,19 +24,25 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   const shape = {stroke: color, strokeWidth: e.strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round',
     fill: e.binding && e.fill !== 'none' ? color : e.fill, vectorEffect: 'non-scaling-stroke'};
   const switchKind = ['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch',
-    'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(e.kind);
+    'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(e.kind) || isometricSymbolMap.get(e.kind)?.contact;
   const switchValue = reading?.state?.point?.value;
   const contactKey = String(switchValue?.kind === 'enumeration' ? switchValue.code : switchValue?.value);
+  const contactSourceSupported = !isometricSymbolMap.get(e.kind)?.contact || ['singlePoint', 'doublePoint', 'enumeration'].includes(switchValue?.kind);
   // Analog display bindings carry values; only a state binding can indicate a contact position.
-  const contactState = !e.binding ? 'static' : e.binding.property !== 'state' || state?.status !== 'current' ? 'unknown'
+  const contactState = !e.binding ? 'static' : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
     : ['true', 'on', '1', 'closed'].includes(contactKey) ? 'closed'
       : ['false', 'off', '0', 'open'].includes(contactKey) ? 'open' : 'unknown';
   const contactShape = {...shape, stroke: contactState === 'unknown' ? '#64748b' : color, fill: 'none'};
   const closed = contactState === 'closed';
+  const captionColor = isometricSymbolMap.get(e.kind)?.contact && contactState === 'unknown' ? '#64748b' : color;
   const displayText = state?.text ?? (e.text || (compact ? e.kind === 'value' ? '123.4' : 'Aa' : ''));
   let graphic;
   const symbol = drawiconSymbols.get(e.kind);
-  if (symbol) {
+  if (isometricSymbolMap.has(e.kind)) {
+    graphic = <IsometricGraphic element={e} state={state} contactState={contactState} compact={compact} />;
+  } else if (['bar', 'gauge', 'trend'].includes(e.kind)) {
+    graphic = <MeasurementGraphic element={e} reading={reading} color={color} compact={compact} />;
+  } else if (symbol) {
     graphic = <DrawiconGraphic symbol={symbol} element={e} color={switchKind && contactState === 'unknown' ? '#64748b' : color}
       contactState={contactState} showTerminals={showTerminals} compact={compact} />;
   } else switch (e.kind) {
@@ -208,12 +217,14 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
     data-switch-state={switchKind ? contactState : undefined}>
     {!compact && <title>{title}</title>}
     {graphic}
-    {!compact && e.binding && !['value', 'text'].includes(e.kind) && <>
-      <text x={w / 2} y={h + 18} textAnchor="middle" fill={color} fontSize="12" fontWeight="500">{state?.text}</text>
+    {!compact && e.binding && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
+      <text x={w / 2} y={h + 18} textAnchor="middle" fill={captionColor} fontSize="12" fontWeight="500">{state?.text}</text>
       {state?.status !== 'current' && <text x={w / 2} y={h + 33} textAnchor="middle" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
     </>}
     {!compact && e.binding && ['value', 'text'].includes(e.kind) && state?.status !== 'current'
       && <circle cx={w - 4} cy={4} r="3" fill="#64748b"><title>{statusLabel(state?.status)}</title></circle>}
+    {!compact && e.binding && ['bar', 'gauge', 'trend'].includes(e.kind) && state?.status !== 'current'
+      && <text x={w / 2} y={h + 14} textAnchor="middle" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
   </g>;
 }
 

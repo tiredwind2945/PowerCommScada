@@ -20,16 +20,67 @@ namespace {
 QJsonObject scene(QString screenId = QStringLiteral("main"))
 {
     const auto bytes = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvSQAAAAASUVORK5CYII=");
-    return {{"schemaVersion", 1}, {"projectId", "screen-project"}, {"screenId", screenId},
+    const QJsonObject resource{{"id", "logo"}, {"mediaType", "image/png"},
+        {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())},
+        {"dataBase64", QString::fromLatin1(bytes.toBase64())}};
+    const QJsonObject stateSlot{{"key", "breaker"}, {"label", "断路器状态"},
+        {"property", "state"}, {"unit", ""}, {"decimals", 0}};
+    const QJsonObject valueSlot{{"key", "current"}, {"label", "回路电流"},
+        {"property", "value"}, {"unit", "A"}, {"decimals", 1}};
+    const auto measurement = [&valueSlot](const QString &id, const QString &kind, int x, int layer) {
+        QJsonObject element{{"id", id}, {"kind", kind}, {"x", x}, {"y", 200},
+            {"width", 120}, {"height", 80}, {"rotation", 0}, {"layer", layer},
+            {"templateVersion", 1}, {"stroke", "#475569"}, {"fill", "none"},
+            {"strokeWidth", 2}, {"text", ""}, {"bindingSlot", valueSlot}};
+        if (kind != QStringLiteral("trend"))
+            element["range"] = QJsonObject{{"minimum", 0}, {"maximum", 1000}};
+        return element;
+    };
+    const QJsonObject component{{"schemaVersion", 1}, {"id", "measurement-unit"},
+        {"name", "量测组件"}, {"width", 180}, {"height", 80},
+        {"elements", QJsonArray{
+            QJsonObject{{"id", "local-image"}, {"kind", "image"}, {"x", 10}, {"y", 10},
+                {"width", 40}, {"height", 40}, {"rotation", 0}, {"layer", 0},
+                {"templateVersion", 1}, {"stroke", "#475569"}, {"fill", "none"},
+                {"strokeWidth", 2}, {"text", ""}, {"resourceId", "logo"}},
+            QJsonObject{{"id", "local-value"}, {"kind", "isoPowerTransformer"}, {"x", 60}, {"y", 10},
+                {"width", 100}, {"height", 40}, {"rotation", 0}, {"layer", 1},
+                {"templateVersion", 1}, {"stroke", "#475569"}, {"fill", "none"},
+                {"strokeWidth", 2}, {"text", "— A"}, {"bindingSlot", valueSlot}}}},
+        // Equal image IDs in the outer scene and template must remain separate
+        // local namespaces, with the template carrying its own raw resource.
+        {"resources", QJsonArray{resource}}};
+    QJsonObject result{{"schemaVersion", 1}, {"projectId", "screen-project"}, {"screenId", screenId},
         {"name", "主接线图"}, {"width", 1200}, {"height", 800}, {"background", "#101827"}, {"gridSize", 10},
         {"elements", QJsonArray{QJsonObject{{"id", "symbol-1"}, {"kind", "breaker"},
             {"x", 100}, {"y", 100}, {"width", 40}, {"height", 60}, {"rotation", 0}, {"layer", 1},
             {"templateVersion", 1}, {"stroke", "#ff4444"}, {"fill", "none"}, {"strokeWidth", 2}, {"text", "QF-1"},
+            {"bindingSlot", stateSlot},
             {"binding", QJsonObject{{"pointId", "point-1"}, {"nodeId", "node-1"}, {"property", "state"},
-                {"unit", ""}, {"decimals", 0}, {"states", QJsonArray{}}}}}}},
-        {"resources", QJsonArray{QJsonObject{{"id", "logo"}, {"mediaType", "image/png"},
-            {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())},
-            {"dataBase64", QString::fromLatin1(bytes.toBase64())}}}}};
+                {"unit", ""}, {"decimals", 0}, {"states", QJsonArray{}}}}},
+            measurement(QStringLiteral("bar-1"), QStringLiteral("bar"), 200, 2),
+            measurement(QStringLiteral("gauge-1"), QStringLiteral("gauge"), 360, 3),
+            measurement(QStringLiteral("trend-1"), QStringLiteral("trend"), 520, 4)}},
+        {"resources", QJsonArray{resource}}, {"componentTemplates", QJsonArray{component}}};
+    const QStringList isometricKinds{"isoPowerTransformer", "isoDryTransformer", "isoStationTransformer",
+        "isoCircuitBreaker", "isoDisconnector", "isoEarthingSwitch", "isoCurrentTransformer",
+        "isoVoltageTransformer", "isoCvt", "isoSurgeArrester", "isoInsulator", "isoCapacitorBank",
+        "isoReactor", "isoArcSuppressionCoil", "isoGisBay", "isoBusDuct", "isoSwitchgear",
+        "isoRingMainUnit", "isoLowVoltageCabinet", "isoProtectionPanel", "isoControlPanel",
+        "isoDcCharger", "isoBatteryBank", "isoUps", "isoCommunicationCabinet", "isoCoolingFan",
+        "isoWaterPump", "isoAirConditioner", "isoDieselGenerator", "isoWaterTank", "isoValve",
+        "isoCamera", "isoFireCabinet", "isoLightingPole", "isoDoor", "isoBuilding", "isoFence",
+        "isoCableTrench", "isoGantry", "isoOilPit"};
+    auto elements = result["elements"].toArray();
+    for (qsizetype index = 0; index < isometricKinds.size(); ++index) {
+        const auto &kind = isometricKinds[index];
+        elements.append(QJsonObject{{"id", kind}, {"kind", kind}, {"x", int(index % 8) * 140},
+            {"y", 300 + int(index / 8) * 100}, {"width", 120}, {"height", 80}, {"rotation", 0},
+            {"layer", 5 + int(index)}, {"templateVersion", 1}, {"stroke", "#475569"},
+            {"fill", "#dbe5f1"}, {"strokeWidth", 2}, {"text", ""}, {"bindingSlot", valueSlot}});
+    }
+    result["elements"] = elements;
+    return result;
 }
 QByteArray encode(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
 }
@@ -82,6 +133,14 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     QVERIFY2(saved, saved ? "" : qPrintable(saved.error().diagnosticCode));
     QCOMPARE(saved.value().screen.rowVersion, quint64(1)); QCOMPARE(saved.value().revisionRowVersion, quint64(4));
     QCOMPARE(saved.value().screen.sceneJson, record.sceneJson);
+    const auto storedScene = QJsonDocument::fromJson(saved.value().screen.sceneJson).object();
+    QCOMPARE(storedScene.value("elements").toArray().size(), 44);
+    QCOMPARE(storedScene.value("elements").toArray().first().toObject().value("bindingSlot").toObject().value("key").toString(),
+        QStringLiteral("breaker"));
+    const auto storedComponents = storedScene.value("componentTemplates").toArray();
+    QCOMPARE(storedComponents.size(), 1);
+    QCOMPARE(storedComponents.first().toObject().value("resources").toArray().first().toObject().value("id").toString(),
+        QStringLiteral("logo"));
     auto conflict = repository->saveDraft(record, 0, 4);
     QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
     auto changed = scene(); changed["name"] = "已修改主接线图"; record.sceneJson = encode(changed);

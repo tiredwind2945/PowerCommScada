@@ -122,7 +122,50 @@
               "drawiconSeriesCapacitor",
               "drawiconSeriesReactor",
               "drawiconArcSuppressionCoil",
-              "drawiconLoad"
+              "drawiconLoad",
+              "bar",
+              "gauge",
+              "trend",
+              "isoPowerTransformer",
+              "isoDryTransformer",
+              "isoStationTransformer",
+              "isoCircuitBreaker",
+              "isoDisconnector",
+              "isoEarthingSwitch",
+              "isoCurrentTransformer",
+              "isoVoltageTransformer",
+              "isoCvt",
+              "isoSurgeArrester",
+              "isoInsulator",
+              "isoCapacitorBank",
+              "isoReactor",
+              "isoArcSuppressionCoil",
+              "isoGisBay",
+              "isoBusDuct",
+              "isoSwitchgear",
+              "isoRingMainUnit",
+              "isoLowVoltageCabinet",
+              "isoProtectionPanel",
+              "isoControlPanel",
+              "isoDcCharger",
+              "isoBatteryBank",
+              "isoUps",
+              "isoCommunicationCabinet",
+              "isoCoolingFan",
+              "isoWaterPump",
+              "isoAirConditioner",
+              "isoDieselGenerator",
+              "isoWaterTank",
+              "isoValve",
+              "isoCamera",
+              "isoFireCabinet",
+              "isoLightingPole",
+              "isoDoor",
+              "isoBuilding",
+              "isoFence",
+              "isoCableTrench",
+              "isoGantry",
+              "isoOilPit"
             ],
             "description": "Version 1 fixed builtin catalog. drawicon kinds are redrawn electrical symbols whose equipment categories refer to drawicon; legacy XML, decisions, scripts, paths and control actions are not scene fields."
           },
@@ -276,6 +319,30 @@
                 }
               }
             }
+          },
+          "bindingSlot": {
+            "$ref": "#/$defs/BindingSlot"
+          },
+          "range": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "minimum",
+              "maximum"
+            ],
+            "properties": {
+              "minimum": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              },
+              "maximum": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              }
+            },
+            "description": "Display range for bar/gauge only; minimum must be strictly less than maximum. All values must be finite."
           }
         },
         "allOf": [
@@ -320,6 +387,30 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "bar",
+                    "gauge"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "range"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "range"
+                ]
+              }
+            }
           }
         ]
       }
@@ -359,9 +450,130 @@
           }
         }
       }
+    },
+    "componentTemplates": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/ComponentTemplate"
+      },
+      "description": "Optional embedded component definitions; at most 2000 elements across all templates. Resources are local to each template. The entire scene including all definitions is still bounded by 2 MiB, with a total decoded resource budget of 2 MiB."
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:powercommscada:screens:scene:v1",
-  "title": "SCADA versioned monitoring and electrical scene"
+  "title": "SCADA versioned monitoring and electrical scene",
+  "$defs": {
+    "BindingSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "property",
+        "unit",
+        "decimals"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "property": {
+          "enum": [
+            "value",
+            "state"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        }
+      },
+      "description": "Typed metadata for a reusable component binding slot. This is not a real point binding and never subscribes or controls a device."
+    },
+    "ComponentTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "id",
+        "name",
+        "width",
+        "height",
+        "elements",
+        "resources"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "width": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "height": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "elements": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/properties/elements/items"
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "binding"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "linkScreenId"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "resources": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/properties/resources/items"
+          }
+        }
+      },
+      "description": "Static reusable component whose elements may carry bindingSlot metadata. Duplicate slot keys within one template must have identical metadata. IDs are local to the template; real point bindings, screen links, scripts and nested templates are forbidden."
+    }
+  }
 }
