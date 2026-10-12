@@ -79,6 +79,27 @@ QJsonObject scene(QString screenId = QStringLiteral("main"))
             {"layer", 5 + int(index)}, {"templateVersion", 1}, {"stroke", "#475569"},
             {"fill", "#dbe5f1"}, {"strokeWidth", 2}, {"text", ""}, {"bindingSlot", valueSlot}});
     }
+    const QStringList monitoringKinds{"arrowLine", "flowLine", "tagMaintenance", "tagGrounded",
+        "tagBlocked", "tagLocal", "tagRemote", "tagWarning", "thermometer", "liquidLevel",
+        "dialGauge", "comparisonColumn", "feederLine", "tieLine", "stationNode", "deviceNode",
+        "bayNode", "polygon", "arc", "roundRectangle"};
+    for (qsizetype index = 0; index < monitoringKinds.size(); ++index) {
+        const auto &kind = monitoringKinds[index];
+        QJsonObject element{{"id", kind}, {"kind", kind}, {"x", int(index % 8) * 140},
+            {"y", 800 + int(index / 8) * 100}, {"width", 120}, {"height", 80}, {"rotation", 25},
+            {"layer", 45 + int(index)}, {"templateVersion", 1}, {"stroke", "#475569"},
+            {"fill", "#f8fafc"}, {"strokeWidth", 2}, {"text", "监控图元"}, {"bindingSlot", valueSlot}};
+        if (kind == "thermometer" || kind == "liquidLevel" || kind == "dialGauge" || kind == "comparisonColumn")
+            element["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
+        if (kind == "thermometer" || kind == "liquidLevel" || kind == "dialGauge")
+            element["zones"] = QJsonObject{{"warning", 70}, {"danger", 90}};
+        if (kind == "flowLine") element["flow"] = QJsonObject{{"mode", "value"}, {"animated", true}};
+        if (kind == "arc") element["arc"] = QJsonObject{{"startAngle", 30}, {"spanAngle", 270}};
+        if (kind == "roundRectangle") element["cornerRadius"] = 18;
+        if (kind == "polygon") element["points"] = QJsonArray{QJsonObject{{"x", 0}, {"y", 0}},
+            QJsonObject{{"x", 120}, {"y", 0}}, QJsonObject{{"x", 60}, {"y", 80}}};
+        elements.append(element);
+    }
     result["elements"] = elements;
     return result;
 }
@@ -134,7 +155,7 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     QCOMPARE(saved.value().screen.rowVersion, quint64(1)); QCOMPARE(saved.value().revisionRowVersion, quint64(4));
     QCOMPARE(saved.value().screen.sceneJson, record.sceneJson);
     const auto storedScene = QJsonDocument::fromJson(saved.value().screen.sceneJson).object();
-    QCOMPARE(storedScene.value("elements").toArray().size(), 44);
+    QCOMPARE(storedScene.value("elements").toArray().size(), 64);
     QCOMPARE(storedScene.value("elements").toArray().first().toObject().value("bindingSlot").toObject().value("key").toString(),
         QStringLiteral("breaker"));
     const auto storedComponents = storedScene.value("componentTemplates").toArray();

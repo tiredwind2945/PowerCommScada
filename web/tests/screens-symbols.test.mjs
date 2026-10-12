@@ -16,7 +16,7 @@ import {drawiconCatalog} from '../features/screens/assets/drawicon-catalog.mjs';
 const require = createRequire(import.meta.url);
 const compiled = await build({
   entryPoints: [new URL('../features/screens/SceneSvg.jsx', import.meta.url).pathname],
-  bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent',
+  outdir: 'unused-symbol-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent',
   plugins: [{name: 'shared-react', setup(builder) {
     builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));
   }}],
@@ -25,7 +25,7 @@ const temporary = await mkdtemp(join(tmpdir(), 'powercomm-symbol-test-'));
 let ElementGraphic;
 try {
   const modulePath = join(temporary, 'renderer.mjs');
-  await writeFile(modulePath, compiled.outputFiles[0].text);
+  await writeFile(modulePath, compiled.outputFiles.find(output => output.path.endsWith('.js')).text);
   ({ElementGraphic} = await import(pathToFileURL(modulePath).href));
 } finally { await rm(temporary, {recursive: true, force: true}); }
 const electricalKinds = ['earthingSwitch', 'loadSwitch', 'fuse', 'currentTransformer', 'voltageTransformer',

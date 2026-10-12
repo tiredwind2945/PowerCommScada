@@ -1,0 +1,9 @@
+.sc-monitoring-toggle {display: flex !important; align-items: center; gap: 8px; margin: 8px 0;}
+.sc-monitoring-toggle input[type=checkbox] {width: auto; min-height: auto; margin: 0;}
+.sc-polygon-points {display: grid; gap: 7px; max-height: 320px; overflow: auto; margin-bottom: 10px;}
+.sc-polygon-point {display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1fr) 26px; gap: 5px; align-items: end;}
+.sc-polygon-point > span {align-self: center; color: #64748b; font-size: 11px;}
+.sc-polygon-point label {min-width: 0; margin: 0 !important; font-size: 10px !important;}
+.sc-polygon-point input {width: 100%; min-width: 0; padding: 6px 4px;}
+.sc-polygon-point button {height: 30px; padding: 3px; align-self: end;}
+.sc-property-section h3 small {font-weight: 400; color: #64748b;}

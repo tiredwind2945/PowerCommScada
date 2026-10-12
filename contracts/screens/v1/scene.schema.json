@@ -165,7 +165,27 @@
               "isoFence",
               "isoCableTrench",
               "isoGantry",
-              "isoOilPit"
+              "isoOilPit",
+              "arrowLine",
+              "flowLine",
+              "tagMaintenance",
+              "tagGrounded",
+              "tagBlocked",
+              "tagLocal",
+              "tagRemote",
+              "tagWarning",
+              "thermometer",
+              "liquidLevel",
+              "dialGauge",
+              "comparisonColumn",
+              "feederLine",
+              "tieLine",
+              "stationNode",
+              "deviceNode",
+              "bayNode",
+              "polygon",
+              "arc",
+              "roundRectangle"
             ],
             "description": "Version 1 fixed builtin catalog. drawicon kinds are redrawn electrical symbols whose equipment categories refer to drawicon; legacy XML, decisions, scripts, paths and control actions are not scene fields."
           },
@@ -318,7 +338,8 @@
                   "maximum": 100000
                 }
               }
-            }
+            },
+            "description": "Wire: 2..128 relative points. Polygon: 3..64 points, each inside 0..width and 0..height, enforced by Web/Server validation."
           },
           "bindingSlot": {
             "$ref": "#/$defs/BindingSlot"
@@ -342,7 +363,77 @@
                 "maximum": 1000000000000.0
               }
             },
-            "description": "Display range for bar/gauge only; minimum must be strictly less than maximum. All values must be finite."
+            "description": "Display range for bar, gauge, thermometer, liquidLevel, dialGauge and comparisonColumn. Bounds must be finite and minimum < maximum; enforced by Web/Server validation."
+          },
+          "flow": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "animated"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "forward",
+                  "reverse",
+                  "both",
+                  "value"
+                ]
+              },
+              "animated": {
+                "type": "boolean"
+              }
+            }
+          },
+          "zones": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "warning",
+              "danger"
+            ],
+            "properties": {
+              "warning": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              },
+              "danger": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              }
+            },
+            "description": "Display-only warning/danger zones: range.minimum <= warning < danger <= range.maximum. Does not create alarm rules."
+          },
+          "arc": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "startAngle",
+              "spanAngle"
+            ],
+            "properties": {
+              "startAngle": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 360
+              },
+              "spanAngle": {
+                "type": "number",
+                "minimum": -360,
+                "maximum": 360,
+                "not": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          "cornerRadius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
           }
         },
         "allOf": [
@@ -350,7 +441,10 @@
             "if": {
               "properties": {
                 "kind": {
-                  "const": "wire"
+                  "enum": [
+                    "wire",
+                    "polygon"
+                  ]
                 }
               }
             },
@@ -394,7 +488,11 @@
                 "kind": {
                   "enum": [
                     "bar",
-                    "gauge"
+                    "gauge",
+                    "thermometer",
+                    "liquidLevel",
+                    "dialGauge",
+                    "comparisonColumn"
                   ]
                 }
               }
@@ -409,6 +507,127 @@
                 "required": [
                   "range"
                 ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "flowLine"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "flow"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "flow"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "arc"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "arc"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "arc"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "roundRectangle"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "cornerRadius"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "cornerRadius"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "thermometer",
+                    "liquidLevel",
+                    "dialGauge"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "zones"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "polygon"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "points": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 64,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 10000
+                      }
+                    }
+                  }
+                }
               }
             }
           }

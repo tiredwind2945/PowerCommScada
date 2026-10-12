@@ -80,6 +80,13 @@ export function resizeElement(scene, id, handle, dx, dy, snap = true) {
   } else {
     resized = {...element, x: clamp(left, -100000, 100000), y: clamp(top, -100000, 100000),
       width: right - left, height: bottom - top};
+    if (element.kind === 'polygon' && Array.isArray(element.points)) {
+      // Keep boundary vertices exact; fractional dimensions must not round one ULP outside the box.
+      const scaleCoordinate = (coordinate, previous, next) => coordinate === previous ? next
+        : clamp(coordinate / previous * next, 0, next);
+      resized.points = element.points.map(point => ({x: scaleCoordinate(point.x, element.width, resized.width),
+        y: scaleCoordinate(point.y, element.height, resized.height)}));
+    }
   }
   if (resized.width > 10000 || resized.height > 10000) return scene;
   return {...scene, elements: scene.elements.map(e => e.id === id ? resized : e)};

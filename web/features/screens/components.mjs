@@ -262,4 +262,53 @@ export const builtInComponents = freeze([
     add('text', 195, 190, 166, 24, {text: '本次连接趋势', stroke: '#64748b'});
     add('text', 20, 216, 340, 20, {text: '本次连接 · 最近 64 次有效更新', stroke: '#64748b'});
   }),
+  stockComponent('component-three-phase-measurements', '三相电压电流表', 460, 270, add => {
+    add('text', 24, 58, 90, 24, {text: '相别', stroke: '#64748b'});
+    add('text', 138, 58, 140, 24, {text: '电压 / kV', stroke: '#64748b'});
+    add('text', 304, 58, 134, 24, {text: '电流 / A', stroke: '#64748b'});
+    for (const [index, phase, color] of [[0, 'A', '#b45309'], [1, 'B', '#15803d'], [2, 'C', '#be123c']]) {
+      const y = 91 + index * 48;
+      add('roundRectangle', 18, y, 424, 42, {fill: '#f8fafc', stroke: '#e2e8f0', strokeWidth: 1, cornerRadius: 12});
+      add('text', 34, y + 6, 72, 30, {text: `${phase} 相`, stroke: color});
+      add('value', 138, y + 4, 144, 32, {text: '— kV', bindingSlot: slot(`voltage-${phase.toLowerCase()}`, `${phase} 相电压`, 'value', 'kV', 2)});
+      add('value', 304, y + 4, 132, 32, {text: '— A', bindingSlot: slot(`current-${phase.toLowerCase()}`, `${phase} 相电流`, 'value', 'A', 1)});
+    }
+    add('text', 24, 240, 412, 20, {text: '6 个独立量测槽 · 各相保留独立数据质量', stroke: '#64748b'});
+  }),
+  stockComponent('component-feeder-comparison', '馈线负荷对比', 520, 320, add => {
+    for (let index = 0; index < 4; index++) {
+      const x = 30 + index * 124, key = `feeder-${index + 1}`, label = `${index + 1} 号馈线`;
+      add('comparisonColumn', x, 69, 84, 188, {text: '— %', range: {minimum: 0, maximum: 100},
+        bindingSlot: slot(key, `${label}负载率`, 'value', '%', 1)});
+      add('text', x - 8, 267, 100, 24, {text: label});
+    }
+    add('text', 22, 294, 474, 20, {text: '统一量程 0～100% · 未绑定显示占位', stroke: '#64748b'});
+  }),
+  stockComponent('component-network-overview', '厂站与间隔导航', 540, 332, add => {
+    add('stationNode', 178, 56, 180, 78, {text: '厂站', fill: '#f8fafc', bindingSlot: slot('station', '厂站状态', 'state', '', 0)});
+    add('tieLine', 115, 134, 306, 76, {text: '', rotation: 180});
+    add('deviceNode', 35, 210, 160, 78, {text: '保护装置', fill: '#f8fafc', bindingSlot: slot('device', '装置状态', 'state', '', 0)});
+    add('bayNode', 336, 210, 166, 78, {text: '馈线间隔', fill: '#f8fafc', bindingSlot: slot('bay', '间隔状态', 'state', '', 0)});
+    wire(add, 115, 172, 0, 38);
+    wire(add, 421, 172, 0, 38);
+    add('text', 22, 303, 498, 20, {text: '插入后 Alt 点击节点，可配置当前工程内画面跳转', stroke: '#64748b'});
+  }),
+  stockComponent('component-transformer-temperature', '主变温度与挂牌', 450, 304, add => {
+    add('thermometer', 28, 66, 88, 186, {text: '— °C', range: {minimum: -20, maximum: 120}, zones: {warning: 80, danger: 100},
+      bindingSlot: slot('oil-temperature', '主变油温', 'value', '°C', 1)});
+    add('text', 140, 65, 276, 23, {text: '绕组温度', stroke: '#64748b'});
+    add('dialGauge', 140, 96, 166, 137, {text: '— °C', range: {minimum: -20, maximum: 160}, zones: {warning: 110, danger: 130},
+      bindingSlot: slot('winding-temperature', '绕组温度', 'value', '°C', 1)});
+    add('tagMaintenance', 138, 244, 138, 42, {text: '检修', fill: '#fff7ed', bindingSlot: slot('maintenance', '检修状态', 'state', '', 0)});
+    add('tagBlocked', 291, 244, 138, 42, {text: '闭锁', fill: '#fef2f2', bindingSlot: slot('blocked', '闭锁状态', 'state', '', 0)});
+  }),
+  stockComponent('component-water-level-flow', '水位与流向监测', 390, 282, add => {
+    add('liquidLevel', 24, 65, 130, 179, {text: '— %', range: {minimum: 0, maximum: 100}, zones: {warning: 70, danger: 90},
+      bindingSlot: slot('water-level', '液位', 'value', '%', 1)});
+    add('text', 176, 76, 190, 26, {text: '管路流量', stroke: '#64748b'});
+    add('value', 176, 112, 190, 40, {text: '— m³/h', bindingSlot: slot('flow', '管路流量', 'value', 'm³/h', 1)});
+    add('flowLine', 176, 164, 190, 36, {text: '', flow: {mode: 'value', animated: true},
+      bindingSlot: slot('flow', '管路流量', 'value', 'm³/h', 1)});
+    add('text', 22, 252, 346, 20, {text: '流向由绑定值正负决定 · 质量失效时未知', stroke: '#64748b'});
+  }),
 ]);

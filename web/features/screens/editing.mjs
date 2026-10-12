@@ -95,6 +95,10 @@ export function arrangeElements(scene, ids, mode, referenceId = ids?.[0]) {
           const changed = {...element, x: unit.box.left + (element.x - unit.box.left) * sx,
             y: unit.box.top + (element.y - unit.box.top) * sy,
             width: element.width * sx, height: element.height * sy};
+          if (element.kind === 'polygon') changed.points = element.points.map(point => ({
+            x: Math.max(0, Math.min(changed.width, point.x === element.width ? changed.width : point.x / element.width * changed.width)),
+            y: Math.max(0, Math.min(changed.height, point.y === element.height ? changed.height : point.y / element.height * changed.height)),
+          }));
           if (element.kind === 'wire') {
             changed.points = element.points.map(point => ({x: point.x * sx, y: point.y * sy}));
             changed.width = Math.max(1, Math.max(...changed.points.map(point => point.x)) - Math.min(...changed.points.map(point => point.x)));

@@ -140,6 +140,33 @@ bool displayRangeValid(const QJsonObject &range)
         && range.value("minimum").toDouble() < range.value("maximum").toDouble();
 }
 
+bool flowValid(const QJsonObject &flow)
+{
+    static const QSet<QString> modes{QStringLiteral("forward"), QStringLiteral("reverse"),
+        QStringLiteral("both"), QStringLiteral("value")};
+    return fields(flow, {QStringLiteral("mode"), QStringLiteral("animated")})
+        && flow.value("mode").isString() && modes.contains(flow.value("mode").toString())
+        && flow.value("animated").isBool();
+}
+
+bool arcValid(const QJsonObject &arc)
+{
+    return fields(arc, {QStringLiteral("startAngle"), QStringLiteral("spanAngle")})
+        && number(arc.value("startAngle"), 0, 360)
+        && number(arc.value("spanAngle"), -360, 360)
+        && arc.value("spanAngle").toDouble() != 0;
+}
+
+bool displayZonesValid(const QJsonObject &zones, const QJsonObject &range)
+{
+    return fields(zones, {QStringLiteral("warning"), QStringLiteral("danger")})
+        && number(zones.value("warning"), -1e12, 1e12)
+        && number(zones.value("danger"), -1e12, 1e12)
+        && range.value("minimum").toDouble() <= zones.value("warning").toDouble()
+        && zones.value("warning").toDouble() < zones.value("danger").toDouble()
+        && zones.value("danger").toDouble() <= range.value("maximum").toDouble();
+}
+
 bool resourcesValid(const QJsonArray &resources, QSet<QString> *resourceIds,
                     qsizetype *resourceBytes, QString *error)
 {
@@ -227,7 +254,17 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
         QStringLiteral("isoFence"), QStringLiteral("isoCableTrench"),
         QStringLiteral("isoGantry"), QStringLiteral("isoOilPit"),
         QStringLiteral("indicator"), QStringLiteral("wire"), QStringLiteral("image"),
-        QStringLiteral("bar"), QStringLiteral("gauge"), QStringLiteral("trend")};
+        QStringLiteral("bar"), QStringLiteral("gauge"), QStringLiteral("trend"),
+        QStringLiteral("arrowLine"), QStringLiteral("flowLine"),
+        QStringLiteral("tagMaintenance"), QStringLiteral("tagGrounded"),
+        QStringLiteral("tagBlocked"), QStringLiteral("tagLocal"),
+        QStringLiteral("tagRemote"), QStringLiteral("tagWarning"),
+        QStringLiteral("thermometer"), QStringLiteral("liquidLevel"),
+        QStringLiteral("dialGauge"), QStringLiteral("comparisonColumn"),
+        QStringLiteral("feederLine"), QStringLiteral("tieLine"),
+        QStringLiteral("stationNode"), QStringLiteral("deviceNode"),
+        QStringLiteral("bayNode"), QStringLiteral("polygon"),
+        QStringLiteral("arc"), QStringLiteral("roundRectangle")};
     QSet<QString> elementIds;
     QHash<QString, QJsonObject> slotMetadata;
     for (const auto &value : elements) {
@@ -243,7 +280,9 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
                 QStringLiteral("stroke"), QStringLiteral("fill"), QStringLiteral("strokeWidth"),
                 QStringLiteral("text")}, {QStringLiteral("groupId"), QStringLiteral("linkScreenId"),
                 QStringLiteral("binding"), QStringLiteral("points"), QStringLiteral("resourceId"),
-                QStringLiteral("bindingSlot"), QStringLiteral("range")})
+                QStringLiteral("bindingSlot"), QStringLiteral("range"),
+                QStringLiteral("flow"), QStringLiteral("zones"), QStringLiteral("arc"),
+                QStringLiteral("cornerRadius")})
             || !id(element.value("id")) || elementIds.contains(elementId)
             || !element.value("kind").isString() || !kinds.contains(kind)
             || !number(element.value("x"), -100000, 100000)
@@ -263,28 +302,49 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || (element.contains("binding") && (!element.value("binding").isObject()
                 || !bindingValid(element.value("binding").toObject()))))
             return fail(u"图元字段、模板版本、样式或点位绑定无效", error);
-        const bool ranged = kind == QStringLiteral("bar") || kind == QStringLiteral("gauge");
+        const bool zoned = kind == QStringLiteral("thermometer") || kind == QStringLiteral("liquidLevel")
+            || kind == QStringLiteral("dialGauge");
+        const bool ranged = zoned || kind == QStringLiteral("bar") || kind == QStringLiteral("gauge")
+            || kind == QStringLiteral("comparisonColumn");
         if ((ranged && (!element.value("range").isObject()
                 || !displayRangeValid(element.value("range").toObject())))
             || (!ranged && element.contains("range")))
-            return fail(u"只有条形量测和仪表图元允许且必须提供有效的递增显示范围", error);
+            return fail(u"只有量程条、环形/指针仪表、温度计、液位和对比柱允许且必须提供有效的递增显示范围", error);
+        if (element.contains("zones") && (!zoned || !element.value("zones").isObject()
+                || !displayZonesValid(element.value("zones").toObject(), element.value("range").toObject())))
+            return fail(u"只有温度计、液位和指针仪表允许警戒区间，必须在显示量程内且警戒值小于危险值", error);
+        if ((kind == QStringLiteral("flowLine") && (!element.value("flow").isObject()
+                || !flowValid(element.value("flow").toObject())))
+            || (kind != QStringLiteral("flowLine") && element.contains("flow")))
+            return fail(u"只有动态流向线允许且必须提供固定模式与布尔动画设置", error);
+        if ((kind == QStringLiteral("arc") && (!element.value("arc").isObject()
+                || !arcValid(element.value("arc").toObject())))
+            || (kind != QStringLiteral("arc") && element.contains("arc")))
+            return fail(u"只有圆弧图元允许且必须提供有效的起始角与非零跨度", error);
+        if ((kind == QStringLiteral("roundRectangle") && !number(element.value("cornerRadius"), 0, 50))
+            || (kind != QStringLiteral("roundRectangle") && element.contains("cornerRadius")))
+            return fail(u"只有圆角矩形允许且必须提供 0 至 50 的圆角百分比", error);
         if (kind == QStringLiteral("image")) {
             if (!id(element.value("resourceId"))
                 || !resourceIds.contains(element.value("resourceId").toString()))
                 return fail(u"图像图元引用的资源不存在", error);
         } else if (element.contains("resourceId"))
             return fail(u"只有图像图元允许资源引用", error);
-        if (kind == QStringLiteral("wire")) {
-            if (!element.value("points").isArray()) return fail(u"接线图元缺少折线点", error);
+        if (kind == QStringLiteral("wire") || kind == QStringLiteral("polygon")) {
+            const bool polygon = kind == QStringLiteral("polygon");
+            if (!element.value("points").isArray()) return fail(u"连线或多边形图元缺少坐标点", error);
             const auto points = element.value("points").toArray();
-            if (points.size() < 2 || points.size() > 128) return fail(u"接线折线点数必须为 2 至 128", error);
+            if (points.size() < (polygon ? 3 : 2) || points.size() > (polygon ? 64 : 128))
+                return fail(u"连线点数必须为 2 至 128，多边形点数必须为 3 至 64", error);
             for (const auto &point : points) {
                 if (!point.isObject() || !fields(point.toObject(), {QStringLiteral("x"), QStringLiteral("y")})
-                    || !number(point.toObject().value("x"), -100000, 100000)
-                    || !number(point.toObject().value("y"), -100000, 100000))
-                    return fail(u"接线折线坐标无效", error);
+                    || !number(point.toObject().value("x"), polygon ? 0 : -100000,
+                        polygon ? element.value("width").toDouble() : 100000)
+                    || !number(point.toObject().value("y"), polygon ? 0 : -100000,
+                        polygon ? element.value("height").toDouble() : 100000))
+                    return fail(u"连线或多边形坐标无效，多边形相对坐标须位于图元宽高内", error);
             }
-        } else if (element.contains("points")) return fail(u"只有接线图元允许折线点", error);
+        } else if (element.contains("points")) return fail(u"只有接线和多边形图元允许坐标点", error);
         if (component && element.contains("bindingSlot")) {
             const auto slot = element.value("bindingSlot").toObject();
             const auto key = slot.value("key").toString();

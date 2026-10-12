@@ -1,6 +1,7 @@
 import { elementBounds } from './geometry.mjs';
 import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
 import {isometricSymbols, isometricSymbolMap} from './isometric/catalog.mjs';
+import {monitoringSymbols, monitoringSymbolMap, monitoringRangeKinds, monitoringZoneKinds} from './monitoring-catalog.mjs';
 
 // Scene v1 is shared by the editor and read-only monitoring renderer.
 // It contains configuration only: no control command, executable expression, or URL.
@@ -17,6 +18,7 @@ export const kinds = Object.freeze([
   ['bar', '量程条'], ['gauge', '环形仪表'], ['trend', '实时小趋势'],
   ...drawiconCatalog.symbols.map(({kind, label}) => [kind, label]),
   ...isometricSymbols.map(({kind, label}) => [kind, `立体 · ${label}`]),
+  ...monitoringSymbols.map(({kind, label}) => [kind, label]),
 ].map(([kind, label]) => Object.freeze({kind, label})));
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -74,13 +76,14 @@ export function createElement(kind, x = 100, y = 100) {
     transformer: [72, 92], busbar: [340, 8], ground: [44, 52], generator: [64, 64],
     motor: [64, 64], indicator: [32, 32], wire: [120, 80], image: [180, 120],
     bar: [190, 72], gauge: [140, 140], trend: [240, 110]};
-  const iso = isometricSymbolMap.get(kind);
-  const [width, height] = iso ? [iso.width, iso.height] : drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
+  const iso = isometricSymbolMap.get(kind), monitoring = monitoringSymbolMap.get(kind);
+  const [width, height] = monitoring ? [monitoring.width, monitoring.height] : iso ? [iso.width, iso.height] : drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
   const element = {id: uniqueId('element'), kind, x, y, width, height, rotation: 0, layer: 0,
     templateVersion: 1, stroke: '#64748b', fill: iso ? iso.defaultFill : ['rectangle', 'ellipse', 'indicator'].includes(kind) ? '#f1f5f9' : 'none',
     strokeWidth: kind === 'busbar' ? 4 : 2, text: kind === 'value' ? '—' : ''};
   if (kind === 'wire') element.points = [{x: 0, y: 0}, {x: width, y: 0}, {x: width, y: height}];
   if (['bar', 'gauge'].includes(kind)) element.range = {minimum: 0, maximum: 100};
+  if (monitoring) Object.assign(element, clone(monitoring.defaults));
   // An image must receive a validated resourceId before it can be saved.
   return element;
 }
@@ -237,7 +240,7 @@ export function validateScene(scene) {
   if (Array.isArray(scene.elements)) for (const [index, element] of scene.elements.slice(0, 2000).entries()) {
     const path = `elements[${index}]`;
     if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
-      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range'], path)) continue;
+      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius'], path)) continue;
     checkId(element.id, `${path}.id`);
     if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
     ids.add(element.id);
@@ -258,22 +261,49 @@ export function validateScene(scene) {
         text(slot.unit, 32, `${slotPath}.unit`); number(slot.decimals, 0, 6, `${slotPath}.decimals`, true);
       }
     }
-    if (['bar', 'gauge'].includes(element.kind)) {
+    if (['bar', 'gauge', ...monitoringRangeKinds].includes(element.kind)) {
       if (fields(element.range, ['minimum', 'maximum'], [], `${path}.range`)) {
         number(element.range.minimum, -1e12, 1e12, `${path}.range.minimum`);
         number(element.range.maximum, -1e12, 1e12, `${path}.range.maximum`);
         if (!(element.range.minimum < element.range.maximum)) error(`${path}.range`, '量程下限必须小于上限');
       }
-    } else if (own(element, 'range')) error(`${path}.range`, '仅量程条和环形仪表支持量程');
-    if (element.kind === 'wire') {
-      if (!Array.isArray(element.points) || element.points.length < 2 || element.points.length > 128) error(`${path}.points`, '连线需要 2～128 个相对坐标点');
-      if (Array.isArray(element.points)) for (const [pointIndex, point] of element.points.slice(0, 128).entries()) {
+    } else if (own(element, 'range')) error(`${path}.range`, '仅量测仪表支持量程');
+    if (own(element, 'zones')) {
+      if (!monitoringZoneKinds.includes(element.kind)) error(`${path}.zones`, '该图元不支持警戒区间');
+      else if (fields(element.zones, ['warning', 'danger'], [], `${path}.zones`)) {
+        number(element.zones.warning, -1e12, 1e12, `${path}.zones.warning`);
+        number(element.zones.danger, -1e12, 1e12, `${path}.zones.danger`);
+        if (!(element.range?.minimum <= element.zones.warning && element.zones.warning < element.zones.danger
+          && element.zones.danger <= element.range?.maximum)) error(`${path}.zones`, '警戒值需要在量程内且小于危险值');
+      }
+    }
+    if (element.kind === 'flowLine') {
+      if (fields(element.flow, ['mode', 'animated'], [], `${path}.flow`)) {
+        if (!['forward', 'reverse', 'both', 'value'].includes(element.flow.mode)) error(`${path}.flow.mode`, '未知流向模式');
+        if (typeof element.flow.animated !== 'boolean') error(`${path}.flow.animated`, '需要布尔值');
+      }
+    } else if (own(element, 'flow')) error(`${path}.flow`, '仅动态流向线支持流向设置');
+    if (element.kind === 'arc') {
+      if (fields(element.arc, ['startAngle', 'spanAngle'], [], `${path}.arc`)) {
+        number(element.arc.startAngle, 0, 360, `${path}.arc.startAngle`);
+        number(element.arc.spanAngle, -360, 360, `${path}.arc.spanAngle`);
+        if (element.arc.spanAngle === 0) error(`${path}.arc.spanAngle`, '圆弧角度不能为零');
+      }
+    } else if (own(element, 'arc')) error(`${path}.arc`, '仅圆弧支持角度设置');
+    if (element.kind === 'roundRectangle') number(element.cornerRadius, 0, 50, `${path}.cornerRadius`);
+    else if (own(element, 'cornerRadius')) error(`${path}.cornerRadius`, '仅圆角矩形支持圆角比例');
+    if (['wire', 'polygon'].includes(element.kind)) {
+      const polygon = element.kind === 'polygon', minimum = polygon ? 3 : 2, maximum = polygon ? 64 : 128;
+      if (!Array.isArray(element.points) || element.points.length < minimum || element.points.length > maximum)
+        error(`${path}.points`, `坐标点需要 ${minimum}～${maximum} 项`);
+      if (Array.isArray(element.points)) for (const [pointIndex, point] of element.points.slice(0, maximum).entries()) {
         const pointPath = `${path}.points[${pointIndex}]`;
         if (fields(point, ['x', 'y'], [], pointPath)) {
-          number(point.x, -100000, 100000, `${pointPath}.x`); number(point.y, -100000, 100000, `${pointPath}.y`);
+          number(point.x, polygon ? 0 : -100000, polygon ? element.width : 100000, `${pointPath}.x`);
+          number(point.y, polygon ? 0 : -100000, polygon ? element.height : 100000, `${pointPath}.y`);
         }
       }
-    } else if (own(element, 'points')) error(`${path}.points`, '只有连线可设置坐标点');
+    } else if (own(element, 'points')) error(`${path}.points`, '仅连线和多边形支持坐标点');
     if (element.kind === 'image') {
       checkId(element.resourceId, `${path}.resourceId`);
       if (!resourceIds.has(element.resourceId)) error(`${path}.resourceId`, '图片资源不存在');
@@ -512,7 +542,7 @@ export function displayState(element, pointState, confirmed = true) {
   else if (quality.validity === 'suspect') status = 'suspect';
   else if (point.value.kind === 'doublePoint' && ['intermediate', 'indeterminate'].includes(value.key)) status = value.key;
   const mapped = binding.states?.find(state => state.value === value.key);
-  const genericEquipment = (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
+  const genericEquipment = monitoringSymbolMap.has(element.kind) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
     || (!!element.bindingSlot && !isometricSymbolMap.get(element.kind)?.contact && !['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch', 'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(element.kind));
   let color = mapped?.color ?? element.stroke;
   if (binding.property === 'state' && !mapped && !genericEquipment) color = ['true', 'on', '1'].includes(value.key) ? '#dc2626'

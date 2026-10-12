@@ -7,6 +7,8 @@ import { DrawiconGraphic } from './DrawiconGraphic.jsx';
 import { MeasurementGraphic } from './MeasurementGraphic.jsx';
 import {IsometricGraphic} from './IsometricGraphic.jsx';
 import {isometricSymbolMap} from './isometric/catalog.mjs';
+import {MonitoringGraphic} from './MonitoringGraphic.jsx';
+import {monitoringSymbolMap} from './monitoring-catalog.mjs';
 
 const labels = Object.fromEntries(kinds.map(({kind, label}) => [kind, label]));
 const drawiconSymbols = new Map(drawiconCatalog.symbols.map(symbol => [symbol.kind, symbol]));
@@ -38,7 +40,9 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   const displayText = state?.text ?? (e.text || (compact ? e.kind === 'value' ? '123.4' : 'Aa' : ''));
   let graphic;
   const symbol = drawiconSymbols.get(e.kind);
-  if (isometricSymbolMap.has(e.kind)) {
+  if (monitoringSymbolMap.has(e.kind)) {
+    graphic = <MonitoringGraphic element={e} reading={reading} state={state} color={color} compact={compact} showTerminals={showTerminals} />;
+  } else if (isometricSymbolMap.has(e.kind)) {
     graphic = <IsometricGraphic element={e} state={state} contactState={contactState} compact={compact} />;
   } else if (['bar', 'gauge', 'trend'].includes(e.kind)) {
     graphic = <MeasurementGraphic element={e} reading={reading} color={color} compact={compact} />;
@@ -217,7 +221,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
     data-switch-state={switchKind ? contactState : undefined}>
     {!compact && <title>{title}</title>}
     {graphic}
-    {!compact && e.binding && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
+    {!compact && e.binding && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
       <text x={w / 2} y={h + 18} textAnchor="middle" fill={captionColor} fontSize="12" fontWeight="500">{state?.text}</text>
       {state?.status !== 'current' && <text x={w / 2} y={h + 33} textAnchor="middle" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
     </>}

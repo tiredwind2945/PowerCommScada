@@ -27,6 +27,7 @@ const temporary = await mkdtemp(join(tmpdir(), 'powercomm-widget-test-'));
 let MeasurementGraphic, SceneSvg;
 try {
   for (const output of bundle.outputFiles) {
+    if (!output.path.endsWith('.js')) continue;
     const filename = output.path.endsWith('/widget.js') ? 'widget.mjs' : 'scene.mjs';
     await writeFile(join(temporary, filename), output.text);
   }

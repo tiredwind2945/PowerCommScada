@@ -42,6 +42,13 @@ QStringList isometricKinds()
         "isoCamera", "isoFireCabinet", "isoLightingPole", "isoDoor", "isoBuilding", "isoFence",
         "isoCableTrench", "isoGantry", "isoOilPit"};
 }
+QStringList monitoringKinds()
+{
+    return {"arrowLine", "flowLine", "tagMaintenance", "tagGrounded", "tagBlocked",
+        "tagLocal", "tagRemote", "tagWarning", "thermometer", "liquidLevel", "dialGauge",
+        "comparisonColumn", "feederLine", "tieLine", "stationNode", "deviceNode", "bayNode",
+        "polygon", "arc", "roundRectangle"};
+}
 QJsonObject element(QString kind = QStringLiteral("breaker"))
 {
     QJsonObject value{{"id", "symbol-1"}, {"kind", kind}, {"x", 100}, {"y", 50},
@@ -49,7 +56,16 @@ QJsonObject element(QString kind = QStringLiteral("breaker"))
         {"templateVersion", 1}, {"stroke", "#00cc88"}, {"fill", "none"},
         {"strokeWidth", 2}, {"text", "QF-1"}};
     if (kind == "wire") value["points"] = QJsonArray{QJsonObject{{"x", 0}, {"y", 0}}, QJsonObject{{"x", 48}, {"y", 80}}};
-    if (kind == "bar" || kind == "gauge") value["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
+    if (kind == "bar" || kind == "gauge" || kind == "thermometer" || kind == "liquidLevel"
+        || kind == "dialGauge" || kind == "comparisonColumn")
+        value["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
+    if (kind == "thermometer" || kind == "liquidLevel" || kind == "dialGauge")
+        value["zones"] = QJsonObject{{"warning", 70}, {"danger", 90}};
+    if (kind == "flowLine") value["flow"] = QJsonObject{{"mode", "value"}, {"animated", true}};
+    if (kind == "arc") value["arc"] = QJsonObject{{"startAngle", 0}, {"spanAngle", 180}};
+    if (kind == "roundRectangle") value["cornerRadius"] = 12;
+    if (kind == "polygon") value["points"] = QJsonArray{QJsonObject{{"x", 0}, {"y", 0}},
+        QJsonObject{{"x", 48}, {"y", 0}}, QJsonObject{{"x", 48}, {"y", 80}}};
     return value;
 }
 QJsonObject binding()
@@ -110,6 +126,13 @@ private slots:
     void isometricSymbolsRoundTrip();
     void isometricSymbolsRejectExecutableAndThreeDimensionalFields_data();
     void isometricSymbolsRejectExecutableAndThreeDimensionalFields();
+    void monitoringSymbolsRoundTrip_data();
+    void monitoringSymbolsRoundTrip();
+    void monitoringSymbolsRejectUnsafeFields_data();
+    void monitoringSymbolsRejectUnsafeFields();
+    void monitoringConfigurationsAreBounded_data();
+    void monitoringConfigurationsAreBounded();
+    void monitoringConfigurationBoundaryValuesRemainValid();
     void rejectsUnsafeAndAmbiguousInput();
     void resourcesRequireIntegrityAndLocalReferences();
     void packagePreservesEveryResourceByteAndRewritesReferences();
@@ -120,6 +143,8 @@ private slots:
     void componentTemplateLimitsAreBounded();
     void componentTemplatesRoundTripEveryImportMode();
     void measurementWidgetsRequireOnlyTheirOwnOrderedRanges();
+private:
+    void symbolRoundTrip(const QString &kind);
 };
 
 void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
@@ -130,6 +155,7 @@ void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
         "transformer", "busbar", "ground", "generator", "motor", "indicator", "wire", "bar", "gauge", "trend"};
     kinds.append(additionalElectricalKinds());
     kinds.append(isometricKinds());
+    kinds.append(monitoringKinds());
     for (const auto &kind : kinds) {
         auto symbol = element(kind);
         symbol["id"] = kind;
@@ -284,6 +310,23 @@ void ScreenSceneTest::isometricSymbolsRoundTrip_data()
 void ScreenSceneTest::isometricSymbolsRoundTrip()
 {
     QFETCH(QString, kind);
+    symbolRoundTrip(kind);
+}
+
+void ScreenSceneTest::monitoringSymbolsRoundTrip_data()
+{
+    QTest::addColumn<QString>("kind");
+    for (const auto &kind : monitoringKinds()) QTest::newRow(qPrintable(kind)) << kind;
+}
+
+void ScreenSceneTest::monitoringSymbolsRoundTrip()
+{
+    QFETCH(QString, kind);
+    symbolRoundTrip(kind);
+}
+
+void ScreenSceneTest::symbolRoundTrip(const QString &kind)
+{
     auto input = scene();
     const QJsonObject stateSlot{{"key", "status"}, {"label", "设备状态"}, {"property", "state"},
         {"unit", ""}, {"decimals", 0}};
@@ -818,6 +861,193 @@ void ScreenSceneTest::measurementWidgetsRequireOnlyTheirOwnOrderedRanges()
     auto symbol = element("breaker"); symbol["range"] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
     input["elements"] = QJsonArray{symbol};
     QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::monitoringSymbolsRejectUnsafeFields_data()
+{
+    QTest::addColumn<QString>("kind");
+    for (const auto &kind : monitoringKinds()) QTest::newRow(qPrintable(kind)) << kind;
+}
+
+void ScreenSceneTest::monitoringSymbolsRejectUnsafeFields()
+{
+    QFETCH(QString, kind);
+    auto input = scene();
+    QJsonObject decoded;
+    for (const auto &field : {"svg", "markup", "html", "geometry", "script", "onclick", "url",
+             "href", "src", "modelUrl", "gltf", "glb", "z", "action", "control", "terminals"}) {
+        auto symbol = element(kind); symbol[field] = "untrusted";
+        input["elements"] = QJsonArray{symbol};
+        QVERIFY2(!screens::decodeScreenScene(encode(input), &decoded), field);
+        const screens::ScreenSceneRecord unsafe{"project-1", "revision-1", "main", 1, encode(input)};
+        QVERIFY(project::ScreenScenePackageCodec::encode(unsafe, project::PackageCoverage::FullProject).isEmpty());
+        const QJsonObject package{{"recordType", "screenScene"}, {"schemaVersion", 1},
+            {"projectId", "project-1"}, {"revisionId", "revision-1"}, {"screenId", "main"},
+            {"rowVersion", "1"}, {"scene", input}};
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QVERIFY(!project::ScreenScenePackageCodec::decode(encode(package), mode, {}, &restored));
+        }
+        auto component = componentTemplate(); component["elements"] = QJsonArray{symbol};
+        input["elements"] = QJsonArray{}; input["componentTemplates"] = QJsonArray{component};
+        QVERIFY2(!screens::decodeScreenScene(encode(input), &decoded), field);
+        input.remove("componentTemplates");
+    }
+    auto symbol = element(kind); symbol["templateVersion"] = 2;
+    input["elements"] = QJsonArray{symbol};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::monitoringConfigurationsAreBounded_data()
+{
+    QTest::addColumn<QJsonObject>("symbol");
+    const auto add = [](const QString &label, const QJsonObject &symbol) {
+        QTest::newRow(qPrintable(label)) << symbol;
+    };
+    for (const auto &kind : monitoringKinds()) {
+        const auto valid = element(kind);
+        for (const auto &field : {"range", "zones", "points", "flow", "arc", "cornerRadius"}) {
+            // Required type-specific fields cannot disappear; every other configuration
+            // is rejected on types that do not declare it. Optional zones may disappear.
+            auto bad = valid;
+            if (bad.contains(field)) {
+                if (QString::fromLatin1(field) == QStringLiteral("zones")) continue;
+                bad.remove(field);
+            } else if (QString::fromLatin1(field) == QStringLiteral("zones")) {
+                bad[field] = QJsonObject{{"warning", 70}, {"danger", 90}};
+            } else if (QString::fromLatin1(field) == QStringLiteral("range")) {
+                bad[field] = QJsonObject{{"minimum", 0}, {"maximum", 100}};
+            } else if (QString::fromLatin1(field) == QStringLiteral("points")) {
+                bad[field] = QJsonArray{QJsonObject{{"x", 0}, {"y", 0}}, QJsonObject{{"x", 1}, {"y", 1}}};
+            } else if (QString::fromLatin1(field) == QStringLiteral("flow")) {
+                bad[field] = QJsonObject{{"mode", "value"}, {"animated", false}};
+            } else if (QString::fromLatin1(field) == QStringLiteral("arc")) {
+                bad[field] = QJsonObject{{"startAngle", 0}, {"spanAngle", 180}};
+            } else bad[field] = 12;
+            add(kind + "-wrong-or-missing-" + field, bad);
+        }
+        if (valid.contains("range")) {
+            const QList<QJsonObject> ranges{
+                {{"minimum", 10}, {"maximum", 10}}, {{"minimum", 100}, {"maximum", 0}},
+                {{"minimum", -1e12 - 1}, {"maximum", 100}}, {{"minimum", 0}, {"maximum", 1e12 + 1}},
+                {{"minimum", std::numeric_limits<double>::quiet_NaN()}, {"maximum", 100}},
+                {{"minimum", 0}, {"maximum", std::numeric_limits<double>::infinity()}},
+                {{"minimum", "0"}, {"maximum", 100}}, {{"minimum", 0}},
+                {{"minimum", 0}, {"maximum", 100}, {"script", "run()"}}};
+            for (qsizetype index = 0; index < ranges.size(); ++index) {
+                auto bad = valid; bad["range"] = ranges[index];
+                add(kind + "-range-" + QString::number(index), bad);
+            }
+        }
+        if (valid.contains("zones")) {
+            const QList<QJsonObject> zones{
+                {{"warning", 80}, {"danger", 80}}, {{"warning", 90}, {"danger", 70}},
+                {{"warning", -1}, {"danger", 90}}, {{"warning", 70}, {"danger", 101}},
+                {{"warning", -1e12 - 1}, {"danger", 90}}, {{"warning", 70}, {"danger", 1e12 + 1}},
+                {{"warning", std::numeric_limits<double>::quiet_NaN()}, {"danger", 90}},
+                {{"warning", 70}, {"danger", std::numeric_limits<double>::infinity()}},
+                {{"warning", "70"}, {"danger", 90}}, {{"warning", 70}},
+                {{"warning", 70}, {"danger", 90}, {"colorExpression", "eval()"}}};
+            for (qsizetype index = 0; index < zones.size(); ++index) {
+                auto bad = valid; bad["zones"] = zones[index];
+                add(kind + "-zones-" + QString::number(index), bad);
+            }
+        }
+    }
+    const QList<QJsonObject> flows{{{"mode", "script()"}, {"animated", true}},
+        {{"mode", "forward"}, {"animated", 1}}, {{"mode", "forward"}, {"animated", "true"}},
+        {{"mode", "forward"}}, {{"animated", true}},
+        {{"mode", "forward"}, {"animated", true}, {"speedExpression", "run()"}}};
+    for (qsizetype index = 0; index < flows.size(); ++index) {
+        auto bad = element("flowLine"); bad["flow"] = flows[index];
+        add("flowLine-mode-" + QString::number(index), bad);
+    }
+    const QList<QJsonObject> arcs{{{"startAngle", -0.1}, {"spanAngle", 90}},
+        {{"startAngle", 360.1}, {"spanAngle", 90}}, {{"startAngle", 0}, {"spanAngle", 0}},
+        {{"startAngle", 0}, {"spanAngle", -360.1}}, {{"startAngle", 0}, {"spanAngle", 360.1}},
+        {{"startAngle", "0"}, {"spanAngle", 90}}, {{"startAngle", 0}},
+        {{"startAngle", 0}, {"spanAngle", std::numeric_limits<double>::infinity()}},
+        {{"startAngle", 0}, {"spanAngle", 90}, {"path", "M0 0"}}};
+    for (qsizetype index = 0; index < arcs.size(); ++index) {
+        auto bad = element("arc"); bad["arc"] = arcs[index];
+        add("arc-angles-" + QString::number(index), bad);
+    }
+    const QList<QJsonValue> radii{-0.1, 50.1, "12", QJsonValue::Null,
+        std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()};
+    for (qsizetype index = 0; index < radii.size(); ++index) {
+        auto bad = element("roundRectangle"); bad["cornerRadius"] = radii[index];
+        add("roundRectangle-radius-" + QString::number(index), bad);
+    }
+    for (const auto count : {2, 65}) {
+        auto bad = element("polygon"); QJsonArray points;
+        for (int index = 0; index < count; ++index) points.append(QJsonObject{{"x", index % 48}, {"y", index % 80}});
+        bad["points"] = points; add("polygon-count-" + QString::number(count), bad);
+    }
+    const QList<QJsonObject> coordinates{{{"x", -0.1}, {"y", 0}}, {{"x", 48.1}, {"y", 0}},
+        {{"x", 0}, {"y", -0.1}}, {{"x", 0}, {"y", 80.1}}, {{"x", "0"}, {"y", 0}},
+        {{"x", 0}}, {{"x", 0}, {"y", 0}, {"z", 0}},
+        {{"x", std::numeric_limits<double>::quiet_NaN()}, {"y", 0}},
+        {{"x", 0}, {"y", std::numeric_limits<double>::infinity()}}};
+    for (qsizetype index = 0; index < coordinates.size(); ++index) {
+        auto bad = element("polygon"); auto points = bad["points"].toArray();
+        points[0] = coordinates[index]; bad["points"] = points;
+        add("polygon-coordinate-" + QString::number(index), bad);
+    }
+}
+
+void ScreenSceneTest::monitoringConfigurationsAreBounded()
+{
+    QFETCH(QJsonObject, symbol);
+    auto input = scene(); input["elements"] = QJsonArray{symbol};
+    QJsonObject decoded;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+    const screens::ScreenSceneRecord unsafe{"project-1", "revision-1", "main", 1, encode(input)};
+    QVERIFY(project::ScreenScenePackageCodec::encode(unsafe, project::PackageCoverage::FullProject).isEmpty());
+    auto component = componentTemplate(); component["elements"] = QJsonArray{symbol};
+    input["elements"] = QJsonArray{}; input["componentTemplates"] = QJsonArray{component};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::monitoringConfigurationBoundaryValuesRemainValid()
+{
+    auto input = scene(); QJsonObject decoded; QString error;
+    const auto valid = [&](const QJsonObject &symbol) {
+        input["elements"] = QJsonArray{symbol};
+        return screens::decodeScreenScene(encode(input), &decoded, &error);
+    };
+    for (const auto &mode : {"forward", "reverse", "both", "value"})
+        for (const auto animated : {false, true}) {
+            auto symbol = element("flowLine"); symbol["flow"] = QJsonObject{{"mode", mode}, {"animated", animated}};
+            QVERIFY2(valid(symbol), qPrintable(error));
+        }
+    for (const auto start : {0.0, 360.0}) for (const auto span : {-360.0, -0.1, 0.1, 360.0}) {
+        auto symbol = element("arc"); symbol["arc"] = QJsonObject{{"startAngle", start}, {"spanAngle", span}};
+        QVERIFY2(valid(symbol), qPrintable(error));
+    }
+    for (const auto radius : {0.0, 50.0}) {
+        auto symbol = element("roundRectangle"); symbol["cornerRadius"] = radius;
+        QVERIFY2(valid(symbol), qPrintable(error));
+    }
+    for (const auto &kind : {"thermometer", "liquidLevel", "dialGauge", "comparisonColumn"}) {
+        auto symbol = element(kind); symbol["range"] = QJsonObject{{"minimum", -1e12}, {"maximum", 1e12}};
+        if (symbol.contains("zones")) {
+            symbol["zones"] = QJsonObject{{"warning", -1e12}, {"danger", 1e12}};
+            QVERIFY2(valid(symbol), qPrintable(error));
+            symbol.remove("zones");
+        }
+        QVERIFY2(valid(symbol), qPrintable(error));
+    }
+    auto polygon = element("polygon"); QJsonArray polygonPoints;
+    for (int index = 0; index < 64; ++index)
+        polygonPoints.append(QJsonObject{{"x", index % 2 ? 48 : 0}, {"y", index % 3 ? 80 : 0}});
+    polygon["points"] = polygonPoints; QVERIFY2(valid(polygon), qPrintable(error));
+    auto wire = element("wire"); QJsonArray wirePoints;
+    for (int index = 0; index < 128; ++index)
+        wirePoints.append(QJsonObject{{"x", index % 2 ? 100000 : -100000}, {"y", index % 3 ? 100000 : -100000}});
+    wire["points"] = wirePoints; QVERIFY2(valid(wire), qPrintable(error));
+    wirePoints.append(QJsonObject{{"x", 0}, {"y", 0}}); wire["points"] = wirePoints;
+    QVERIFY(!valid(wire));
 }
 
 QTEST_GUILESS_MAIN(ScreenSceneTest)

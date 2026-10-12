@@ -135,7 +135,7 @@ test('drawicon scene instances preserve catalog dimensions and stable identities
     assert.match(validateScene({...scene(), resources: [resource()], elements: [{...element, resourceId: 'image-1'}]}).join('\n'),
       /只有图片可引用资源/, element.kind);
     assert.match(validateScene({...scene(), elements: [{...element, points: [{x: 0, y: 0}, {x: 1, y: 1}]}]}).join('\n'),
-      /只有连线可设置坐标点/, element.kind);
+      /仅连线和多边形支持坐标点/, element.kind);
   }
 });
 

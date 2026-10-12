@@ -26,6 +26,7 @@ const temporary = await mkdtemp(join(tmpdir(), 'powercomm-isometric-render-'));
 let ElementGraphic, SceneSvg, IsometricGraphic;
 try {
   for (const output of compiled.outputFiles) {
+    if (!output.path.endsWith('.js')) continue;
     const name = basename(output.path) === 'SceneSvg.js' ? 'scene.mjs' : 'isometric.mjs';
     await writeFile(join(temporary, name), output.text);
   }

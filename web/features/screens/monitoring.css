@@ -1,0 +1,16 @@
+.sc-monitoring-flow-active {
+  animation: sc-monitoring-flow 1.5s linear infinite;
+}
+.sc-monitoring-flow-reverse {
+  animation-direction: reverse;
+}
+@keyframes sc-monitoring-flow {
+  from { stroke-dashoffset: 40; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-monitoring-flow-active { animation: none; }
+}
+[data-monitoring-kind] :is(path, rect, circle, ellipse, line, polyline, polygon) {
+  vector-effect: non-scaling-stroke;
+}
