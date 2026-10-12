@@ -41,6 +41,8 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> draftRevision(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> draftRevisionList(
+        const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createDraftChannel(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> updateDraftChannel(

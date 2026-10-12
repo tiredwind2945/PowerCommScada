@@ -396,6 +396,36 @@ public:
             std::move(draft));
     }
 
+    persistence::DbResult<project::DraftRevisionPage> listDrafts(
+        const project::DraftRevisionListRequest &request) override
+    {
+        ++*m_reads;
+        using Result = persistence::DbResult<project::DraftRevisionPage>;
+        if (request.beforeRevisionNumber == 1000)
+            return Result::failure({persistence::DbErrorCode::NotFound, {}, {}, false});
+        if (request.beforeRevisionNumber == 1001)
+            return Result::failure({persistence::DbErrorCode::Conflict, {}, {}, false});
+        if (request.beforeRevisionNumber == 1002)
+            return Result::failure({persistence::DbErrorCode::Unavailable, {}, {}, true});
+        project::DraftRevisionPage page;
+        page.projectId = request.projectId;
+        page.activeRevisionId = QStringLiteral("published-base");
+        page.projectRowVersion = 9007199254740993ULL;
+        for (const auto number : {quint64{10}, quint64{8}, quint64{3}}) {
+            if (request.beforeRevisionNumber && number >= request.beforeRevisionNumber) continue;
+            page.drafts.append({request.projectId, QStringLiteral("draft-%1").arg(number),
+                page.activeRevisionId, number, 9007199254740995ULL,
+                QStringLiteral("设备点表草稿"), QDateTime::currentDateTimeUtc()});
+        }
+        if (page.drafts.size() > request.limit) {
+            page.drafts = page.drafts.mid(0, request.limit);
+            page.nextBeforeRevisionNumber = page.drafts.last().revisionNumber;
+        }
+        if (request.beforeRevisionNumber == 1003)
+            page.drafts.first().basedOnRevisionId = QStringLiteral("wrong-base");
+        return Result::success(std::move(page));
+    }
+
     persistence::DbResult<project::Channel> createChannel(
         const project::DraftChannelCreateRequest &request) override
     {
@@ -555,6 +585,13 @@ public:
         const project::DraftArtifactSaveRequest &request) override
     {
         ++*m_writes;
+        if (request.nodeId.startsWith(QStringLiteral("MODEL_")))
+            return persistence::DbResult<project::NodeRuntimeArtifact>::failure({
+                persistence::DbErrorCode::InvalidData,
+                QStringLiteral("unsafe backend detail at /private/backend/source.cpp"),
+                request.nodeId == u"MODEL_UNKNOWN"
+                    ? QStringLiteral("MODEL_INPUT_CHANNEL_INVALID:/private/backend/source.cpp")
+                    : request.nodeId, false});
         if (request.projectId != u"project-1"
             || request.revisionId != u"revision-1"
             || request.nodeId != u"node-1"
@@ -592,6 +629,8 @@ private slots:
     void publicationTaskRequiresCurrentProjectPublish();
     void publicationTaskCreationRequiresCsrfAndCurrentAuthorization();
     void draftArtifactRequiresEditAndCurrentVersions();
+    void draftModelFailuresAreSafeAndActionable();
+    void draftRevisionListIsReadOnlyAndScoped();
     void realtimePointRequiresExactScopeAndPreservesStaleTypedValue();
     void historyQueryRequiresCurrentPointScopeAndPreservesSamples();
     void eventHistoryRequiresCurrentScopeAndPreservesEventCursor();
@@ -1327,6 +1366,203 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 403);
     QCOMPARE(dispatches->load(), 2);
     QVERIFY(publications.stop());
+    QVERIFY(identities.stop());
+}
+
+void TestAuthenticationHttpApi::draftModelFailuresAreSafeAndActionable()
+{
+    const auto backendState = state();
+    backendState->loggedIn = true;
+    identity::BoundedAuthenticationWorker identities(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    auto reads = std::make_shared<std::atomic<int>>(0);
+    auto writes = std::make_shared<std::atomic<int>>(0);
+    auto creates = std::make_shared<std::atomic<int>>(0);
+    auto channels = std::make_shared<std::atomic<int>>(0);
+    project::BoundedDraftArtifactWorker drafts(
+        [reads, writes, creates, channels](QString *) -> std::unique_ptr<project::IDraftArtifactOperations> {
+            return std::make_unique<FakeDraftArtifacts>(reads, writes, creates, channels);
+        });
+    QVERIFY(identities.start());
+    QVERIFY(drafts.start());
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued);
+    backendState->issued = *issued;
+    identity::RoleBinding binding;
+    binding.subjectId = backendState->user.userId;
+    binding.roleId = QStringLiteral("editor");
+    binding.projectId = QStringLiteral("project-1");
+    binding.scopeType = identity::ScopeType::Project;
+    binding.scopeId = binding.projectId;
+    binding.permissions.insert(QStringLiteral("project.edit"));
+    backendState->authorization.bindings.append(binding);
+    app::AuthenticationHttpPolicy policy;
+    policy.allowedOrigins = {QStringLiteral("https://scada.example.com")};
+    app::ProjectHttpApi api(identities, policy, nullptr, {}, &drafts);
+    const QString cookieValue = QString::fromLatin1(
+        app::AuthenticationHttpApi::sessionCookieName() + '=' + issued->rawToken.toLatin1());
+    auto me = request(QStringLiteral("GET"), QStringLiteral("/api/v1/auth/me"));
+    me.headers.insert(QStringLiteral("cookie"), cookieValue);
+    app::AuthenticationHttpApi identityApi(identities, policy);
+    const auto meResponse = waitFor(identityApi.currentSession(me));
+    QCOMPARE(meResponse.status, 200);
+    auto save = request(QStringLiteral("POST"), QStringLiteral("/api/v1/draft-artifacts"));
+    save.headers.insert(QStringLiteral("cookie"), cookieValue);
+    save.headers.insert(QStringLiteral("content-type"), QStringLiteral("application/json"));
+    save.headers.insert(QStringLiteral("x-csrf-token"), QJsonDocument::fromJson(meResponse.body)
+        .object().value(QStringLiteral("csrfToken")).toString());
+    const QList<QPair<QString, QString>> failures{
+        {QStringLiteral("MODEL_INPUT_CHANNEL_INVALID"), QStringLiteral("启用的输入引用了停用或不存在的采集设备。请检查设备启用状态或停用相关输入。")},
+        {QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS"), QStringLiteral("目标节点没有启用的采集通道。请检查设备启用状态和负责节点。")},
+        {QStringLiteral("MODEL_DUPLICATE_ACQUISITION"), QStringLiteral("启用设备的地址、端口和公共地址重复。请核对采集来源。")},
+        {QStringLiteral("MODEL_POINT_MULTIPLE_WRITERS"), QStringLiteral("一个逻辑点有多个启用来源。请只保留一个启用输入后重试。")},
+        {QStringLiteral("MODEL_UNKNOWN"), QStringLiteral("节点草稿模型无效")}};
+    for (const auto &failure : failures) {
+        save.body = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("projectId"), QStringLiteral("project-1")},
+            {QStringLiteral("revisionId"), QStringLiteral("revision-1")},
+            {QStringLiteral("nodeId"), failure.first},
+            {QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("2")},
+            {QStringLiteral("expectedArtifactRowVersion"), QStringLiteral("0")}}).toJson(QJsonDocument::Compact);
+        const auto response = waitFor(api.saveDraftArtifact(save));
+        QCOMPARE(response.status, 400);
+        const auto payload = QJsonDocument::fromJson(response.body).object();
+        QCOMPARE(payload.value(QStringLiteral("code")), QJsonValue(QStringLiteral("DRAFT_ARTIFACT_INVALID")));
+        QCOMPARE(payload.value(QStringLiteral("message")), QJsonValue(failure.second));
+        QVERIFY(!response.body.contains("/private/"));
+        QVERIFY(!response.body.contains("unsafe backend detail"));
+        QVERIFY(!response.body.contains("MODEL_"));
+    }
+    QCOMPARE(writes->load(), failures.size());
+    QCOMPARE(creates->load(), 0);
+    QVERIFY(drafts.stop());
+    QVERIFY(identities.stop());
+}
+
+void TestAuthenticationHttpApi::draftRevisionListIsReadOnlyAndScoped()
+{
+    const auto backendState = state();
+    identity::BoundedAuthenticationWorker identities(
+        [backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+            return std::make_unique<FakeIdentityBackend>(backendState);
+        });
+    auto reads = std::make_shared<std::atomic<int>>(0);
+    auto writes = std::make_shared<std::atomic<int>>(0);
+    auto creates = std::make_shared<std::atomic<int>>(0);
+    auto channels = std::make_shared<std::atomic<int>>(0);
+    project::BoundedDraftArtifactWorker drafts(
+        [reads, writes, creates, channels](QString *) -> std::unique_ptr<project::IDraftArtifactOperations> {
+            return std::make_unique<FakeDraftArtifacts>(reads, writes, creates, channels);
+        });
+    QVERIFY(identities.start());
+    QVERIFY(drafts.start());
+    app::AuthenticationHttpPolicy policy;
+    app::ProjectHttpApi api(identities, policy, nullptr, {}, &drafts);
+    auto query = request(QStringLiteral("GET"), QStringLiteral("/api/v1/draft-revisions/list"));
+    query.query = QStringLiteral("projectId=project-1");
+    QCOMPARE(waitFor(api.draftRevisionList(query)).status, 401);
+    backendState->loggedIn = true;
+    const auto issued = identity::SessionTokenService{}.issue(
+        backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued);
+    backendState->issued = *issued;
+    query.headers.insert(QStringLiteral("cookie"), QString::fromLatin1(
+        app::AuthenticationHttpApi::sessionCookieName() + '=' + issued->rawToken.toLatin1()));
+    QCOMPARE(waitFor(api.draftRevisionList(query)).status, 403);
+    QCOMPARE(reads->load(), 0);
+    identity::RoleBinding binding;
+    binding.subjectId = backendState->user.userId;
+    binding.roleId = QStringLiteral("editor");
+    binding.projectId = QStringLiteral("project-1");
+    binding.scopeType = identity::ScopeType::Project;
+    binding.scopeId = binding.projectId;
+    binding.permissions.insert(QStringLiteral("project.edit"));
+    backendState->authorization.bindings.append(binding);
+    const auto response = waitFor(api.draftRevisionList(query));
+    QCOMPARE(response.status, 200);
+    const auto payload = QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(payload.value(QStringLiteral("schemaVersion")), QJsonValue(QStringLiteral("1")));
+    QCOMPARE(payload.value(QStringLiteral("activeRevisionId")), QJsonValue(QStringLiteral("published-base")));
+    QCOMPARE(payload.value(QStringLiteral("projectRowVersion")), QJsonValue(QStringLiteral("9007199254740993")));
+    const auto items = payload.value(QStringLiteral("drafts")).toArray();
+    QCOMPARE(items.size(), 3);
+    QCOMPARE(items[0].toObject().value(QStringLiteral("revisionNumber")), QJsonValue(QStringLiteral("10")));
+    QCOMPARE(items[0].toObject().value(QStringLiteral("rowVersion")), QJsonValue(QStringLiteral("9007199254740995")));
+    QCOMPARE(items[0].toObject().value(QStringLiteral("changeNote")), QJsonValue(QStringLiteral("设备点表草稿")));
+    QVERIFY(items[0].toObject().value(QStringLiteral("updatedAtUtc")).toString().endsWith('Z'));
+    QVERIFY(!items[0].toObject().contains(QStringLiteral("forwardRuntimeModelJson")));
+    QVERIFY(payload.value(QStringLiteral("nextBeforeRevisionNumber")).isNull());
+    QVERIFY(responseHeaders(response, QByteArrayLiteral("Cache-Control"))
+        .contains(QByteArrayLiteral("no-store")));
+    query.query = QStringLiteral("projectId=project-1&limit=1");
+    const auto first = QJsonDocument::fromJson(waitFor(api.draftRevisionList(query)).body).object();
+    QCOMPARE(first.value(QStringLiteral("drafts")).toArray().size(), 1);
+    QCOMPARE(first.value(QStringLiteral("nextBeforeRevisionNumber")), QJsonValue(QStringLiteral("10")));
+    query.query = QStringLiteral("projectId=project-1&limit=1&beforeRevisionNumber=10");
+    const auto second = QJsonDocument::fromJson(waitFor(api.draftRevisionList(query)).body).object();
+    QCOMPARE(second.value(QStringLiteral("drafts")).toArray()[0].toObject()
+        .value(QStringLiteral("revisionNumber")), QJsonValue(QStringLiteral("8")));
+    QCOMPARE(second.value(QStringLiteral("nextBeforeRevisionNumber")), QJsonValue(QStringLiteral("8")));
+    query.query = QStringLiteral("projectId=project-1&beforeRevisionNumber=3");
+    const auto empty = QJsonDocument::fromJson(waitFor(api.draftRevisionList(query)).body).object();
+    QVERIFY(empty.value(QStringLiteral("drafts")).toArray().isEmpty());
+    QVERIFY(empty.value(QStringLiteral("nextBeforeRevisionNumber")).isNull());
+    const int beforeInvalid = reads->load();
+    for (const auto &invalid : {QStringLiteral(""), QStringLiteral("limit=1"),
+            QStringLiteral("projectId=project-1&projectId=project-1"),
+            QStringLiteral("projectId=project-1&admin=true"),
+            QStringLiteral("projectId=project-1&limit=0"), QStringLiteral("projectId=project-1&limit=51"),
+            QStringLiteral("projectId=project-1&limit=01"), QStringLiteral("projectId=project-1&limit=1&limit=1"),
+            QStringLiteral("projectId=project-1&beforeRevisionNumber="),
+            QStringLiteral("projectId=project-1&beforeRevisionNumber=0"),
+            QStringLiteral("projectId=project-1&beforeRevisionNumber=-1"),
+            QStringLiteral("projectId=project-1&beforeRevisionNumber=18446744073709551616"),
+            QStringLiteral("projectId=project-1&beforeRevisionNumber=3&beforeRevisionNumber=3")}) {
+        query.query = invalid;
+        QCOMPARE(waitFor(api.draftRevisionList(query)).status, 400);
+    }
+    QCOMPARE(reads->load(), beforeInvalid);
+    query.query = QStringLiteral("projectId=project-1");
+    auto unexpectedBody = query;
+    unexpectedBody.body = QByteArrayLiteral("{}");
+    QCOMPARE(waitFor(api.draftRevisionList(unexpectedBody)).status, 400);
+    for (const auto &failure : {QPair<quint64, int>{1000, 404}, {1001, 409}, {1002, 503}, {1003, 503}}) {
+        query.query = QStringLiteral("projectId=project-1&beforeRevisionNumber=%1").arg(failure.first);
+        QCOMPARE(waitFor(api.draftRevisionList(query)).status, failure.second);
+    }
+    const int beforeScope = reads->load();
+    auto otherBinding = binding;
+    otherBinding.projectId = QStringLiteral("project-2");
+    otherBinding.scopeId = otherBinding.projectId;
+    otherBinding.permissions = {QStringLiteral("channel.edit")};
+    backendState->authorization.bindings.append(otherBinding);
+    query.query = QStringLiteral("projectId=project-2");
+    QCOMPARE(waitFor(api.draftRevisionList(query)).status, 403);
+    backendState->authorization.bindings.clear();
+    query.query = QStringLiteral("projectId=project-1");
+    QCOMPARE(waitFor(api.draftRevisionList(query)).status, 403);
+    QCOMPARE(reads->load(), beforeScope);
+    QCOMPARE(writes->load(), 0);
+    QCOMPARE(creates->load(), 0);
+    QCOMPARE(channels->load(), 0);
+    backendState->authorization.bindings.append(binding);
+    identity::CurrentSessionRequest sessionRequest;
+    sessionRequest.rawToken = issued->rawToken;
+    sessionRequest.nowUtc = QDateTime::currentDateTimeUtc();
+    auto staleSession = FakeIdentityBackend(backendState).currentSession(sessionRequest);
+    staleSession.evaluatedAtUtc = QDateTime::currentDateTimeUtc().addSecs(-3);
+    auto staleRead = drafts.submitListDrafts({QStringLiteral("project-1"), 0, 50}, staleSession);
+    QVERIFY(staleRead.accepted());
+    QTRY_VERIFY_WITH_TIMEOUT(staleRead.result.isFinished(), 3000);
+    QVERIFY(!staleRead.result.result());
+    QCOMPARE(staleRead.result.result().error().code, persistence::DbErrorCode::PermissionDenied);
+    QCOMPARE(reads->load(), beforeScope);
+    QVERIFY(drafts.stop());
+    QCOMPARE(waitFor(api.draftRevisionList(query)).status, 503);
     QVERIFY(identities.stop());
 }
 

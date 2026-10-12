@@ -1,0 +1,177 @@
+const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const versionPattern = /^[1-9][0-9]*$/;
+const statuses = new Set(['pending_authorization', 'preparing', 'prepared', 'activating', 'node_applied_pending_commit', 'completed', 'rejected', 'failed', 'actual_unknown', 'expired']);
+export class EngineeringFlowError extends Error {
+  constructor(message, status = 0, details = {}) {super(message); this.status = status; Object.assign(this, details);}
+}
+const validId = value => typeof value === 'string' && idPattern.test(value);
+const validVersion = value => typeof value === 'string' && versionPattern.test(value) && value.length <= 20 && BigInt(value) <= 18446744073709551615n;
+const validBase = value => value === null || validId(value);
+function requireValid(condition) {if (!condition) throw new EngineeringFlowError('服务响应无法核验，请重新读取。', 502);}
+
+// This only orchestrates existing, separately authorized server operations.
+// A review never dispatches, and uncertain writes are never replayed.
+export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fetch, isCurrent = () => true,
+  makeId = prefix => prefix + '-' + crypto.randomUUID(), onProgress = () => {}, requestTimeoutMs = 15000}) {
+  requireValid(validId(projectId) && typeof csrfToken === 'string' && !!csrfToken);
+  const reviews = new WeakSet();
+  const consumed = new WeakSet();
+  function current() {if (!isCurrent()) throw new EngineeringFlowError('工程或会话已切换，本次操作已停止。', 0, {stale: true});}
+  function progress(message) {current(); onProgress(message);}
+  async function request(path, body) {
+    current();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+    try {
+      const response = await fetchImpl(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+        signal: controller.signal, ...(body ? {headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken}, body: JSON.stringify(body)} : {})});
+      current();
+      let payload;
+      try {payload = await response.json();} catch {throw new EngineeringFlowError('响应结果待核验，请重新读取。', response.ok ? 502 : response.status);}
+      current();
+      if (!response.ok) throw new EngineeringFlowError(payload?.message || (response.status === 409
+        ? '配置或版本已变化，请重新读取并检查。' : response.status === 403 ? '当前没有执行此操作的权限。' : '操作未完成，请重新核验。'), response.status, {code: payload?.code});
+      requireValid(payload?.schemaVersion === '1' && payload.projectId === projectId);
+      return payload;
+    } catch (error) {
+      if (error instanceof EngineeringFlowError) throw error;
+      throw new EngineeringFlowError('请求结果待核验，请重新读取；系统不会自动重复下发。', 0);
+    } finally {clearTimeout(timer);}
+  }
+  function get(path, parameters) {return request(path + '?' + new URLSearchParams({projectId, ...parameters}));}
+  function post(path, fields) {return request(path, {schemaVersion: '1', projectId, ...fields});}
+  function draftValid(draft, revisionId) {
+    requireValid(draft.status === 'draft' && draft.revisionId === revisionId && validBase(draft.basedOnRevisionId)
+      && validVersion(draft.rowVersion) && validVersion(draft.revisionNumber));
+    return draft;
+  }
+  async function readDraft(revisionId) {requireValid(validId(revisionId)); return draftValid(await get('/api/v1/draft-revisions', {revisionId}), revisionId);}
+  async function listDrafts(beforeRevisionNumber) {
+    if (beforeRevisionNumber) requireValid(validVersion(beforeRevisionNumber));
+    const payload = await get('/api/v1/draft-revisions/list', {limit: '50', ...(beforeRevisionNumber ? {beforeRevisionNumber} : {})});
+    requireValid(validBase(payload.activeRevisionId) && validVersion(payload.projectRowVersion)
+      && Array.isArray(payload.drafts) && payload.drafts.length <= 50
+      && (payload.nextBeforeRevisionNumber === null || validVersion(payload.nextBeforeRevisionNumber)));
+    let previous = beforeRevisionNumber;
+    const known = new Set();
+    for (const draft of payload.drafts) {
+      requireValid(draft.schemaVersion === '1' && draft.projectId === projectId && validId(draft.revisionId)
+        && draft.basedOnRevisionId === payload.activeRevisionId && typeof draft.changeNote === 'string'
+        && typeof draft.updatedAtUtc === 'string' && Number.isFinite(Date.parse(draft.updatedAtUtc)) && /Z$/.test(draft.updatedAtUtc)
+        && !known.has(draft.revisionId));
+      draftValid(draft, draft.revisionId);
+      if (previous) requireValid(BigInt(draft.revisionNumber) < BigInt(previous));
+      previous = draft.revisionNumber; known.add(draft.revisionId);
+    }
+    requireValid(payload.nextBeforeRevisionNumber === null || (payload.drafts.length > 0 && payload.nextBeforeRevisionNumber === previous));
+    return payload;
+  }
+  async function createDraft(project) {
+    requireValid(project.projectId === projectId && validVersion(project.rowVersion)
+      && validBase(project.activeRevisionId ?? null) && ['active', 'pending_activation'].includes(project.status));
+    const revisionId = makeId('draft'); requireValid(validId(revisionId));
+    const basedOnRevisionId = project.activeRevisionId ?? null;
+    let draft;
+    try {draft = draftValid(await post('/api/v1/draft-revisions', {revisionId, expectedActiveRevisionId: basedOnRevisionId,
+      expectedProjectRowVersion: project.rowVersion, changeNote: '工程配置修改'}), revisionId);}
+    catch (error) {
+      if (error.stale || ![0, 502, 503].includes(error.status)) throw error;
+      try {draft = await readDraft(revisionId);} catch (lookup) {
+        throw new EngineeringFlowError('编辑版本创建结果待核验，请在高级草稿中按 ID 查询。', lookup.status, {revisionId, stale: lookup.stale});
+      }
+    }
+    requireValid(draft.basedOnRevisionId === basedOnRevisionId);
+    return draft;
+  }
+  async function targets(revisionId) {
+    requireValid(validId(revisionId));
+    const channels = []; const seen = new Set(); let cursor; let revisionRowVersion;
+    do {
+      const payload = await get('/api/v1/draft-channels/list', {revisionId, limit: '50', ...(cursor ? {afterChannelId: cursor} : {})});
+      requireValid(payload.revisionId === revisionId && validVersion(payload.revisionRowVersion)
+        && Array.isArray(payload.channels) && payload.channels.length <= 50
+        && (payload.nextAfterChannelId === null || validId(payload.nextAfterChannelId)));
+      if (revisionRowVersion && revisionRowVersion !== payload.revisionRowVersion) throw new EngineeringFlowError('配置在读取期间变化，请重新检查。', 409);
+      revisionRowVersion = payload.revisionRowVersion;
+      let previousChannelId = cursor || '';
+      for (const channel of payload.channels) {
+        requireValid(validId(channel.channelId) && validId(channel.nodeId) && typeof channel.enabled === 'boolean'
+          && typeof channel.protocolId === 'string' && !seen.has(channel.channelId) && channel.channelId > previousChannelId);
+        previousChannelId = channel.channelId;
+        seen.add(channel.channelId); channels.push(channel);
+      }
+      requireValid(payload.nextAfterChannelId === null || (payload.channels.length > 0 && payload.nextAfterChannelId === previousChannelId));
+      cursor = payload.nextAfterChannelId;
+      if (channels.length > 256 || (cursor && channels.length >= 256)) throw new EngineeringFlowError('自动发布仅处理至多256个通道，请使用高级发布核验。', 422);
+    } while (cursor);
+    return {channels, revisionRowVersion, nodes: [...new Set(channels.filter(channel => channel.nodeId !== 'unassigned').map(channel => channel.nodeId))].sort()};
+  }
+  function taskValid(task, identity) {
+    requireValid(task.publicationId === identity.publicationId && task.revisionId === identity.revisionId
+      && task.nodeId === identity.nodeId && statuses.has(task.status) && typeof task.updatedAt === 'string');
+    return task;
+  }
+  async function query(task) {
+    requireValid(validId(task.publicationId) && validId(task.revisionId) && validId(task.nodeId));
+    return taskValid(await get('/api/v1/publication-tasks', {publicationId: task.publicationId}), task);
+  }
+  async function prepare({revisionId, nodeId, channels, revisionRowVersion, projectStatus, expectedActiveRevisionId, runtimeModelBase64}) {
+    requireValid(validId(revisionId) && validId(nodeId) && Array.isArray(channels) && validVersion(revisionRowVersion)
+      && validBase(expectedActiveRevisionId));
+    const nodeChannels = channels.filter(channel => channel.nodeId === nodeId);
+    if (!nodeChannels.length) throw new EngineeringFlowError('此编辑版本没有属于该节点的通道。', 422);
+    if (!runtimeModelBase64 && nodeChannels.some(channel => channel.protocolId !== 'iec104'))
+      throw new EngineeringFlowError('此节点包含高级协议，请在高级详情中选择完整运行模型后检查。', 422);
+    progress('正在检查配置并生成节点配置…');
+    const artifact = await get('/api/v1/draft-artifacts', {revisionId, nodeId});
+    requireValid(artifact.revisionId === revisionId && artifact.nodeId === nodeId && validVersion(artifact.revisionRowVersion)
+      && (artifact.artifactRowVersion === '0' || validVersion(artifact.artifactRowVersion)) && typeof artifact.artifactCurrent === 'boolean');
+    if (artifact.revisionRowVersion !== revisionRowVersion) throw new EngineeringFlowError('配置已变化，请重新检查。', 409);
+    let artifactRowVersion = artifact.artifactRowVersion;
+    if (!artifact.artifactCurrent || runtimeModelBase64) {
+      const saved = await post('/api/v1/draft-artifacts', {revisionId, nodeId, expectedRevisionRowVersion: revisionRowVersion,
+        expectedArtifactRowVersion: artifactRowVersion, ...(runtimeModelBase64 ? {runtimeModelBase64} : {})});
+      requireValid(saved.revisionId === revisionId && saved.nodeId === nodeId && saved.sourceRowVersion === revisionRowVersion && validVersion(saved.artifactRowVersion));
+      artifactRowVersion = saved.artifactRowVersion;
+    }
+    progress('正在核对发布版本与授权…');
+    const source = await get('/api/v1/publication-sources', {revisionId, nodeId});
+    requireValid(source.revisionId === revisionId && source.nodeId === nodeId && source.sourceRowVersion === revisionRowVersion
+      && source.artifactRowVersion === artifactRowVersion && typeof source.activationRequired === 'boolean'
+      && source.activationRequired === (projectStatus === 'pending_activation')
+      && (source.activationRequired ? source.expectedActualRevision === null : validId(source.expectedActualRevision)));
+    if (source.expectedActualRevision !== expectedActiveRevisionId)
+      throw new EngineeringFlowError('工程已发布版本已变化，请重新读取工程并检查配置。', 409);
+    const publicationId = makeId('publish'); requireValid(validId(publicationId));
+    const identity = {projectId, publicationId, revisionId, nodeId};
+    const fields = {...identity, sourceRowVersion: source.sourceRowVersion, artifactRowVersion, expectedActualRevision: source.expectedActualRevision};
+    let task;
+    try {task = taskValid(await post(source.activationRequired ? '/api/v1/activation-tasks' : '/api/v1/publication-tasks', fields), identity);}
+    catch (error) {
+      if (error.stale || ![0, 502, 503].includes(error.status)) throw error;
+      try {task = await query(identity);} catch (lookup) {
+        throw new EngineeringFlowError('发布任务创建结果待核验，请查询此任务；系统不会重复创建或下发。', lookup.status, {task: identity, stale: lookup.stale});
+      }
+    }
+    requireValid(task.status === 'pending_authorization' && task.expectedActualRevision === source.expectedActualRevision);
+    const review = Object.freeze({task: Object.freeze(task), source: Object.freeze(source), channels: Object.freeze(structuredClone(nodeChannels)),
+      revisionRowVersion, artifactRowVersion, activationRequired: source.activationRequired});
+    reviews.add(review); progress('检查通过，请核对配置后确认发布。');
+    return review;
+  }
+  async function dispatch(review) {
+    current();
+    if (!reviews.has(review) || consumed.has(review)) throw new EngineeringFlowError('请重新检查配置，再确认发布。', 409);
+    consumed.add(review);
+    const task = review.task;
+    const accepted = await post('/api/v1/publication-tasks/dispatch', {publicationId: task.publicationId, nodeId: task.nodeId});
+    requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
+    return task;
+  }
+  async function reconcile(task) {
+    if (task.status !== 'actual_unknown') throw new EngineeringFlowError('此状态不能执行节点实际配置核查。', 409);
+    const accepted = await post('/api/v1/publication-tasks/reconcile', {publicationId: task.publicationId, nodeId: task.nodeId});
+    requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
+  }
+  return {listDrafts, readDraft, createDraft, targets, prepare, dispatch, query, reconcile};
+}

@@ -27,6 +27,9 @@ public:
         QStringView revisionId) override;
     DbResult<std::optional<project::ProjectRevision>> latestForProject(
         QStringView projectId) override;
+    DbResult<project::DraftRevisionPage> listCurrentDrafts(
+        QStringView projectId, quint64 beforeRevisionNumber = 0,
+        int limit = 50) override;
     DbResult<project::DraftRuntimeModelSource> loadDraftRuntimeModelSource(
         QStringView revisionId) override;
     DbResult<project::ProjectRevision> updateDraftNote(

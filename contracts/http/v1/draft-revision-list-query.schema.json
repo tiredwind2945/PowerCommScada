@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-revision-list-query.schema.json",
+  "title": "GET /api/v1/draft-revisions/list 查询参数",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId"],
+  "properties": {
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 50},
+    "beforeRevisionNumber": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20}
+  }
+}

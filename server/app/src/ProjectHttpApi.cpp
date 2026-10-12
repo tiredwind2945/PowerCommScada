@@ -16,6 +16,21 @@ namespace powercommscada::app {
 using namespace session_http;
 namespace {
 
+QString draftModelFailureMessage(QStringView diagnostic)
+{
+    // Only exact, curated diagnostics become public guidance. Raw database or
+    // Framework errors, paths and arbitrary diagnostics stay inside the server.
+    if (diagnostic == u"MODEL_INPUT_CHANNEL_INVALID")
+        return QStringLiteral("启用的输入引用了停用或不存在的采集设备。请检查设备启用状态或停用相关输入。");
+    if (diagnostic == u"MODEL_NODE_NO_ENABLED_CHANNELS")
+        return QStringLiteral("目标节点没有启用的采集通道。请检查设备启用状态和负责节点。");
+    if (diagnostic == u"MODEL_DUPLICATE_ACQUISITION")
+        return QStringLiteral("启用设备的地址、端口和公共地址重复。请核对采集来源。");
+    if (diagnostic == u"MODEL_POINT_MULTIPLE_WRITERS")
+        return QStringLiteral("一个逻辑点有多个启用来源。请只保留一个启用输入后重试。");
+    return QStringLiteral("节点草稿模型无效");
+}
+
 QJsonObject projectDirectoryJson(
     const identity::AuthorizedProjectSummary &project)
 {
@@ -278,6 +293,40 @@ transport::HttpResponse draftRevisionResponse(
         {QStringLiteral("status"), QStringLiteral("draft")}}, status);
     disableCaching(&response);
     return response;
+}
+
+std::optional<project::DraftRevisionListRequest> parseDraftRevisionList(
+    const transport::HttpRequest &request)
+{
+    if (!request.body.isEmpty() || request.query.size() > 420) return std::nullopt;
+    const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+    if (fields.isEmpty() || fields.size() > 3) return std::nullopt;
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    static const QRegularExpression numberPattern(QStringLiteral("^[1-9][0-9]*$"));
+    QSet<QString> seen;
+    project::DraftRevisionListRequest result;
+    for (const auto &field : fields) {
+        if (seen.contains(field.first)) return std::nullopt;
+        seen.insert(field.first);
+        if (field.first == QStringLiteral("projectId")) {
+            if (!idPattern.match(field.second).hasMatch()) return std::nullopt;
+            result.projectId = field.second;
+        } else if (field.first == QStringLiteral("limit")
+                   || field.first == QStringLiteral("beforeRevisionNumber")) {
+            if (field.second.size() > 20 || !numberPattern.match(field.second).hasMatch())
+                return std::nullopt;
+            bool okay = false;
+            const quint64 number = field.second.toULongLong(&okay);
+            if (!okay || !number) return std::nullopt;
+            if (field.first == QStringLiteral("limit")) {
+                if (number > 50) return std::nullopt;
+                result.limit = static_cast<int>(number);
+            } else result.beforeRevisionNumber = number;
+        } else return std::nullopt;
+    }
+    if (result.projectId.isEmpty()) return std::nullopt;
+    return result;
 }
 
 std::optional<project::DraftChannelCreateRequest> parseDraftChannelCreate(
@@ -1033,6 +1082,107 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftRevision(
     const transport::HttpRequest &request)
 {
     return draftRevisionWithAccess(request, false);
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::draftRevisionList(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    const auto query = parseDraftRevisionList(request);
+    if (!query) return ready(publicError(context, 400,
+        QStringLiteral("DRAFT_LIST_QUERY_INVALID"), QStringLiteral("草稿列表查询参数无效")));
+    auto session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted()) return ready(unavailableResponse(context,
+        current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, query = *query, drafts](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts) return ready(unavailableResponse(context, false));
+            auto listed = drafts->submitListDrafts(query, std::move(result));
+            if (!listed.accepted()) return ready(unavailableResponse(context,
+                listed.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return listed.result.then(QtFuture::Launch::Sync,
+                [context, query](persistence::DbResult<project::DraftRevisionPage> stored) {
+                    if (!stored) {
+                        switch (stored.error().code) {
+                        case persistence::DbErrorCode::PermissionDenied:
+                            return publicError(context, 403, QStringLiteral("DRAFT_ACCESS_DENIED"),
+                                QStringLiteral("无权读取该工程草稿"));
+                        case persistence::DbErrorCode::NotFound:
+                            return publicError(context, 404, QStringLiteral("PROJECT_NOT_FOUND"),
+                                QStringLiteral("工程不存在"));
+                        case persistence::DbErrorCode::Conflict:
+                            return publicError(context, 409, QStringLiteral("DRAFT_PROJECT_NOT_EDITABLE"),
+                                QStringLiteral("工程不可编辑或生效基线已变化"));
+                        default: return unavailableResponse(context, false);
+                        }
+                    }
+                    const auto &page = stored.value();
+                    static const QRegularExpression idPattern(
+                        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+                    if (page.projectId != query.projectId || !page.projectRowVersion
+                        || (!page.activeRevisionId.isEmpty()
+                            && !idPattern.match(page.activeRevisionId).hasMatch())
+                        || page.drafts.size() > query.limit
+                        || (page.nextBeforeRevisionNumber
+                            && (page.drafts.size() != query.limit
+                                || page.drafts.last().revisionNumber != page.nextBeforeRevisionNumber)))
+                        return unavailableResponse(context, false);
+                    QJsonArray items;
+                    quint64 previous = query.beforeRevisionNumber;
+                    for (const auto &draft : page.drafts) {
+                        if (draft.projectId != query.projectId
+                            || draft.basedOnRevisionId != page.activeRevisionId
+                            || !idPattern.match(draft.revisionId).hasMatch()
+                            || draft.revisionId == draft.basedOnRevisionId
+                            || !draft.revisionNumber || !draft.rowVersion
+                            || (previous && draft.revisionNumber >= previous)
+                            || draft.changeNote.size() > 500 || !draft.updatedAtUtc.isValid()
+                            || draft.updatedAtUtc.timeSpec() != Qt::UTC)
+                            return unavailableResponse(context, false);
+                        previous = draft.revisionNumber;
+                        items.append(QJsonObject{
+                            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                            {QStringLiteral("projectId"), draft.projectId},
+                            {QStringLiteral("revisionId"), draft.revisionId},
+                            {QStringLiteral("basedOnRevisionId"), draft.basedOnRevisionId.isEmpty()
+                                ? QJsonValue(QJsonValue::Null) : QJsonValue(draft.basedOnRevisionId)},
+                            {QStringLiteral("revisionNumber"), QString::number(draft.revisionNumber)},
+                            {QStringLiteral("rowVersion"), QString::number(draft.rowVersion)},
+                            {QStringLiteral("status"), QStringLiteral("draft")},
+                            {QStringLiteral("changeNote"), draft.changeNote},
+                            {QStringLiteral("updatedAtUtc"), draft.updatedAtUtc.toString(Qt::ISODateWithMs)}});
+                    }
+                    auto response = transport::HttpResponse::json(QJsonObject{
+                        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                        {QStringLiteral("projectId"), page.projectId},
+                        {QStringLiteral("activeRevisionId"), page.activeRevisionId.isEmpty()
+                            ? QJsonValue(QJsonValue::Null) : QJsonValue(page.activeRevisionId)},
+                        {QStringLiteral("projectRowVersion"), QString::number(page.projectRowVersion)},
+                        {QStringLiteral("drafts"), items},
+                        {QStringLiteral("nextBeforeRevisionNumber"), page.nextBeforeRevisionNumber
+                            ? QJsonValue(QString::number(page.nextBeforeRevisionNumber)) : QJsonValue(QJsonValue::Null)}});
+                    disableCaching(&response);
+                    return response;
+                });
+        }).unwrap();
 }
 
 QFuture<transport::HttpResponse> ProjectHttpApi::draftChannelRevision(
@@ -1905,7 +2055,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
                         if (stored.error().code == persistence::DbErrorCode::InvalidData)
                             return publicError(context, 400,
                                 QStringLiteral("DRAFT_ARTIFACT_INVALID"),
-                                QStringLiteral("节点草稿模型无效"));
+                                draftModelFailureMessage(stored.error().diagnosticCode));
                         if (stored.error().code == persistence::DbErrorCode::CommitResultUnknown)
                             return publicError(context, 503,
                                 QStringLiteral("DRAFT_ARTIFACT_RESULT_UNKNOWN"),

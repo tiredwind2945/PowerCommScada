@@ -561,6 +561,19 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 修订序号/基线/活动版本边界失败";
             return 1;
         }
+        const auto initialDraftList = revisions->listCurrentDrafts(projectId);
+        const auto initialListProject = repository->findById(projectId);
+        if (!initialDraftList || initialDraftList.value().projectRowVersion != 4
+            || !initialDraftList.value().activeRevisionId.isEmpty()
+            || initialDraftList.value().drafts.size() != 1
+            || initialDraftList.value().drafts.first().revisionId != firstDraft.revisionId
+            || initialDraftList.value().drafts.first().changeNote != QStringLiteral("修订说明已更新")
+            || initialDraftList.value().nextBeforeRevisionNumber != 0
+            || !initialListProject || !initialListProject.value()
+            || !(initialListProject.value() == projectAfterSecondDraft.value())) {
+            qCritical() << "MySQL 草稿发现未按当前空基线精确过滤，或读取修改了工程";
+            return 1;
+        }
         Project otherProject;
         otherProject.projectId = QStringLiteral("other-it-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
@@ -2208,6 +2221,78 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        const QUrl draftListUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/draft-revisions/list?projectId=%2&limit=1")
+            .arg(httpApplication.listeningPort()).arg(projectId));
+        const auto deniedDraftList = sendHttp(&httpClient, QByteArrayLiteral("GET"), draftListUrl, {},
+            {{QByteArrayLiteral("Cookie"), cookieHeader}});
+        QNetworkAccessManager administratorClient;
+        const QByteArray administratorLoginBody = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+            {QStringLiteral("username"), QStringLiteral("admin")},
+            {QStringLiteral("password"), QStringLiteral("admin123")},
+            {QStringLiteral("returnPath"), QStringLiteral("/engineering")}}).toJson(QJsonDocument::Compact);
+        const auto administratorLogin = sendHttp(&administratorClient, QByteArrayLiteral("POST"),
+            loginUrl, administratorLoginBody, browserHeaders);
+        const auto administratorCookie = cookieFromResponse(administratorLogin,
+            powercommscada::app::AuthenticationHttpApi::sessionCookieName());
+        // The bootstrap administrator is scoped to default-project; its role
+        // must not become a shortcut into the unrelated test projects.
+        const QUrl administratorDraftListUrl(QStringLiteral(
+            "http://127.0.0.1:%1/api/v1/draft-revisions/list?projectId=default-project&limit=1")
+            .arg(httpApplication.listeningPort()));
+        const auto initiallyEmptyList = sendHttp(&administratorClient, QByteArrayLiteral("GET"), administratorDraftListUrl, {},
+            {{QByteArrayLiteral("Cookie"), administratorCookie}});
+        const auto initialDraftPayload = QJsonDocument::fromJson(initiallyEmptyList.body).object();
+        const auto defaultAfterRead = repository->findById(QStringLiteral("default-project"));
+        const QString httpDraftId = QStringLiteral("http-list-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const QUrl httpDraftCreateUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/draft-revisions")
+            .arg(httpApplication.listeningPort()));
+        const auto httpDraftCreate = sendHttp(&administratorClient, QByteArrayLiteral("POST"), httpDraftCreateUrl,
+            QJsonDocument(QJsonObject{
+                {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                {QStringLiteral("projectId"), QStringLiteral("default-project")},
+                {QStringLiteral("revisionId"), httpDraftId},
+                {QStringLiteral("expectedActiveRevisionId"), QJsonValue(QJsonValue::Null)},
+                {QStringLiteral("expectedProjectRowVersion"), initialDraftPayload.value(QStringLiteral("projectRowVersion"))},
+                {QStringLiteral("changeNote"), QStringLiteral("")}}).toJson(QJsonDocument::Compact),
+            {{QByteArrayLiteral("Cookie"), administratorCookie},
+             {QByteArrayLiteral("Origin"), QByteArrayLiteral("https://scada.example.com")},
+             {QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/json")},
+             {QByteArrayLiteral("X-CSRF-Token"), QJsonDocument::fromJson(administratorLogin.body).object()
+                 .value(QStringLiteral("csrfToken")).toString().toLatin1()}});
+        const auto actualDraftList = sendHttp(&administratorClient, QByteArrayLiteral("GET"), administratorDraftListUrl, {},
+            {{QByteArrayLiteral("Cookie"), administratorCookie}});
+        const auto actualDraftPayload = QJsonDocument::fromJson(actualDraftList.body).object();
+        const auto actualDraftRows = actualDraftPayload.value(QStringLiteral("drafts")).toArray();
+        const auto actualListProject = repository->findById(QStringLiteral("default-project"));
+        if (!deniedDraftList.completed || deniedDraftList.status != 403
+            || !administratorLogin.completed || administratorLogin.status != 200 || administratorCookie.isEmpty()
+            || !initiallyEmptyList.completed || initiallyEmptyList.status != 200
+            || !initialDraftPayload.value(QStringLiteral("drafts")).toArray().isEmpty()
+            || !defaultAfterRead || !defaultAfterRead.value() || defaultAfterRead.value()->rowVersion != 1
+            || !httpDraftCreate.completed || httpDraftCreate.status != 201
+            || !actualDraftList.completed || actualDraftList.status != 200 || actualDraftRows.size() != 1
+            || actualDraftPayload.value(QStringLiteral("projectId")).toString() != QStringLiteral("default-project")
+            || !actualDraftPayload.value(QStringLiteral("activeRevisionId")).isNull()
+            || !actualDraftPayload.value(QStringLiteral("nextBeforeRevisionNumber")).isNull()
+            || actualDraftRows.first().toObject().value(QStringLiteral("revisionId")).toString() != httpDraftId
+            || !actualDraftRows.first().toObject().value(QStringLiteral("changeNote")).toString().isEmpty()
+            || actualDraftRows.first().toObject().value(QStringLiteral("status")).toString() != QStringLiteral("draft")
+            || !actualListProject || !actualListProject.value()
+            || actualDraftPayload.value(QStringLiteral("projectRowVersion")).toString()
+                != QString::number(actualListProject.value()->rowVersion)
+            || actualDraftList.body.contains("forwardRuntimeModel")) {
+            qCritical() << "MySQL 真实草稿列表 HTTP 路由、授权或轻元数据失败"
+                << "denied=" << deniedDraftList.status << "login=" << administratorLogin.status
+                << "initial=" << initiallyEmptyList.status << "created=" << httpDraftCreate.status
+                << "listed=" << actualDraftList.status;
+            httpApplication.stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+
         const QUrl projectsUrl(QStringLiteral(
             "http://127.0.0.1:%1/api/v1/projects?limit=1")
             .arg(httpApplication.listeningPort()));
@@ -2681,6 +2766,111 @@ int main(int argc, char *argv[])
             || publishedDelete || publishedDelete.error().code != powercommscada::persistence::DbErrorCode::Conflict) {
             qCritical() << "MySQL 删除事务、工件失效、基线隔离或已发布版本保护失败";
             return 1;
+        }
+        // Discovery pagination has its own disposable project so these writes do
+        // not alter the version expectations of the preceding repository tests.
+        {
+            Project discoveryProject;
+            discoveryProject.projectId = QStringLiteral("draft-list-it-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            discoveryProject.name = QStringLiteral("草稿列表分页测试");
+            const auto discoveryCreated = repository->create(discoveryProject);
+            if (!discoveryCreated) return 1;
+            QList<QString> discoveryIds;
+            for (quint64 number = 1; number <= 3; ++number) {
+                powercommscada::project::ProjectRevision candidate;
+                candidate.projectId = discoveryProject.projectId;
+                candidate.revisionId = QStringLiteral("list-draft-%1")
+                    .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+                candidate.changeNote = QStringLiteral("草稿 %1").arg(number);
+                const auto created = revisions->createDraft(candidate, number, 0);
+                if (!created || created.value().revisionNumber != number) return 1;
+                discoveryIds.append(candidate.revisionId);
+            }
+            const auto discoveryBefore = repository->findById(discoveryProject.projectId);
+            const auto allDrafts = revisions->listCurrentDrafts(discoveryProject.projectId);
+            const auto firstPage = revisions->listCurrentDrafts(discoveryProject.projectId, 0, 1);
+            const auto secondPage = revisions->listCurrentDrafts(discoveryProject.projectId, 3, 1);
+            const auto lastPage = revisions->listCurrentDrafts(discoveryProject.projectId, 2, 1);
+            const auto noPage = revisions->listCurrentDrafts(discoveryProject.projectId, 1, 1);
+            const auto discoveryAfter = repository->findById(discoveryProject.projectId);
+            const auto missingDraftProject = revisions->listCurrentDrafts(QStringLiteral("missing-draft-list-it"));
+            const auto invalidDraftLimit = revisions->listCurrentDrafts(discoveryProject.projectId, 0, 51);
+            const auto zeroDraftLimit = revisions->listCurrentDrafts(discoveryProject.projectId, 0, 0);
+            const auto otherDrafts = revisions->listCurrentDrafts(otherProject.projectId);
+            if (!allDrafts || allDrafts.value().drafts.size() != 3 || allDrafts.value().projectRowVersion != 4
+                || allDrafts.value().drafts[0].revisionId != discoveryIds[2]
+                || allDrafts.value().drafts[1].revisionId != discoveryIds[1]
+                || allDrafts.value().drafts[2].revisionId != discoveryIds[0]
+                || allDrafts.value().nextBeforeRevisionNumber != 0
+                || !firstPage || firstPage.value().drafts.size() != 1
+                || firstPage.value().drafts.first().revisionNumber != 3 || firstPage.value().nextBeforeRevisionNumber != 3
+                || !secondPage || secondPage.value().drafts.size() != 1
+                || secondPage.value().drafts.first().revisionNumber != 2 || secondPage.value().nextBeforeRevisionNumber != 2
+                || !lastPage || lastPage.value().drafts.size() != 1
+                || lastPage.value().drafts.first().revisionNumber != 1 || lastPage.value().nextBeforeRevisionNumber != 0
+                || !noPage || !noPage.value().drafts.isEmpty() || noPage.value().nextBeforeRevisionNumber != 0
+                || !discoveryBefore || !discoveryBefore.value() || !discoveryAfter
+                || !(discoveryAfter.value() == discoveryBefore.value())
+                || missingDraftProject || missingDraftProject.error().code != powercommscada::persistence::DbErrorCode::NotFound
+                || invalidDraftLimit || invalidDraftLimit.error().code != powercommscada::persistence::DbErrorCode::InvalidData
+                || zeroDraftLimit || zeroDraftLimit.error().code != powercommscada::persistence::DbErrorCode::InvalidData
+                || !otherDrafts || !otherDrafts.value().drafts.isEmpty()) {
+                qCritical() << "MySQL 草稿列表分页、空态、跨工程或只读边界失败";
+                return 1;
+            }
+            const auto publishedDiscoveryBefore = repository->findById(soloProject.projectId);
+            const auto currentBase = revisions->findById(nextSoloDraft.revisionId);
+            const auto oldBase = revisions->findById(soloDraft.revisionId);
+            if (!publishedDiscoveryBefore || !publishedDiscoveryBefore.value()
+                || !currentBase || !currentBase.value() || !oldBase || !oldBase.value()) return 1;
+            powercommscada::project::ProjectRevision oldBaseCandidate;
+            oldBaseCandidate.projectId = soloProject.projectId;
+            oldBaseCandidate.revisionId = QStringLiteral("old-list-base-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            oldBaseCandidate.basedOnRevisionId = soloDraft.revisionId;
+            const auto oldBaseDraft = revisions->createDraft(oldBaseCandidate,
+                publishedDiscoveryBefore.value()->rowVersion, oldBase.value()->rowVersion);
+            auto currentBaseCandidate = oldBaseCandidate;
+            currentBaseCandidate.revisionId = QStringLiteral("current-list-base-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            currentBaseCandidate.basedOnRevisionId = nextSoloDraft.revisionId;
+            const auto currentBaseDraft = revisions->createDraft(currentBaseCandidate,
+                publishedDiscoveryBefore.value()->rowVersion + 1, currentBase.value()->rowVersion);
+            const auto currentDrafts = revisions->listCurrentDrafts(soloProject.projectId);
+            const auto publishedDiscoveryAfter = repository->findById(soloProject.projectId);
+            const auto corruptList = revisions->listCurrentDrafts(corruptProject.projectId);
+            const auto wrongOwnerList = revisions->listCurrentDrafts(wrongOwner.projectId);
+            Project disabledDiscovery;
+            disabledDiscovery.projectId = QStringLiteral("disabled-list-%1")
+                .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            disabledDiscovery.name = QStringLiteral("禁用工程草稿发现");
+            disabledDiscovery.status = ProjectStatus::Disabled;
+            const auto disabledCreated = repository->create(disabledDiscovery);
+            const auto disabledList = revisions->listCurrentDrafts(disabledDiscovery.projectId);
+            if (!oldBaseDraft || !currentBaseDraft || !currentDrafts || currentDrafts.value().drafts.size() != 1
+                || currentDrafts.value().activeRevisionId != nextSoloDraft.revisionId
+                || currentDrafts.value().drafts.first().revisionId != currentBaseCandidate.revisionId
+                || !publishedDiscoveryAfter || !publishedDiscoveryAfter.value()
+                || publishedDiscoveryAfter.value()->activeRevisionId != publishedDiscoveryBefore.value()->activeRevisionId
+                || publishedDiscoveryAfter.value()->rowVersion != publishedDiscoveryBefore.value()->rowVersion + 2
+                || currentDrafts.value().projectRowVersion != publishedDiscoveryAfter.value()->rowVersion
+                || corruptList || corruptList.error().code != powercommscada::persistence::DbErrorCode::Conflict
+                || wrongOwnerList || wrongOwnerList.error().code != powercommscada::persistence::DbErrorCode::Conflict
+                || !disabledCreated || disabledList
+                || disabledList.error().code != powercommscada::persistence::DbErrorCode::Conflict) {
+                qCritical() << "MySQL 当前发布基线草稿发现、已发布排除或禁用工程保护失败";
+                qCritical() << "draft-list diagnostics"
+                    << "oldDraft=" << (oldBaseDraft ? QStringLiteral("ok") : oldBaseDraft.error().diagnosticCode)
+                    << "currentDraft=" << (currentBaseDraft ? QStringLiteral("ok") : currentBaseDraft.error().diagnosticCode)
+                    << "list=" << (currentDrafts ? QStringLiteral("ok") : currentDrafts.error().diagnosticCode)
+                    << "count=" << (currentDrafts ? currentDrafts.value().drafts.size() : -1)
+                    << "corrupt=" << (corruptList ? QStringLiteral("unexpected-success") : corruptList.error().diagnosticCode)
+                    << "owner=" << (wrongOwnerList ? QStringLiteral("unexpected-success") : wrongOwnerList.error().diagnosticCode)
+                    << "disabled=" << (disabledList ? QStringLiteral("unexpected-success") : disabledList.error().diagnosticCode);
+                return 1;
+            }
+            qInfo() << "MySQL current-baseline draft discovery, bounded pagination and read-only snapshots ok";
         }
         qInfo() << "MySQL point pagination, typed fields, disabled references and safe detach ok";
         qInfo() << "MySQL draft channel deletion and reference protection ok";

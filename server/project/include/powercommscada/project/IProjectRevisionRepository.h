@@ -6,6 +6,7 @@
 #include "powercommscada/project/LogicalPoint.h"
 
 #include <optional>
+#include <QList>
 
 namespace powercommscada::project {
 
@@ -14,6 +15,35 @@ struct DraftRuntimeModelSource
     ProjectRevision revision;
     QVector<Channel> channels;
     QVector<LogicalPoint> points;
+};
+
+// Read-only discovery metadata; runtime model bytes and database handles are
+// deliberately absent from this bounded page.
+struct DraftRevisionSummary
+{
+    QString projectId;
+    QString revisionId;
+    QString basedOnRevisionId;
+    quint64 revisionNumber = 0;
+    quint64 rowVersion = 0;
+    QString changeNote;
+    QDateTime updatedAtUtc;
+};
+
+struct DraftRevisionListRequest
+{
+    QString projectId;
+    quint64 beforeRevisionNumber = 0;
+    int limit = 50;
+};
+
+struct DraftRevisionPage
+{
+    QString projectId;
+    QString activeRevisionId;
+    quint64 projectRowVersion = 0;
+    QList<DraftRevisionSummary> drafts;
+    quint64 nextBeforeRevisionNumber = 0;
 };
 
 class IProjectRevisionRepository
@@ -31,6 +61,11 @@ public:
         QStringView revisionId) = 0;
     virtual persistence::DbResult<std::optional<ProjectRevision>> latestForProject(
         QStringView projectId) = 0;
+    /// 同一只读快照中的可编辑工程与其当前生效基线草稿；降序、排他游标，最多 50 条。
+    /// 不创建草稿、不修改工程或运行配置，不加载派生运行模型。
+    virtual persistence::DbResult<DraftRevisionPage> listCurrentDrafts(
+        QStringView projectId, quint64 beforeRevisionNumber = 0,
+        int limit = 50) = 0;
     /// 单个一致性快照；按固定上限读取完整草稿，超限拒绝，不截断。
     virtual persistence::DbResult<DraftRuntimeModelSource> loadDraftRuntimeModelSource(
         QStringView revisionId) = 0;

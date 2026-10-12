@@ -108,6 +108,8 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/src/points/*"
     "${_powercommscada_web_root}/src/bindings/*"
     "${_powercommscada_web_root}/src/common/*"
+    "${_powercommscada_web_root}/src/engineering/*"
+    "${_powercommscada_web_root}/workspaces/engineering/review-assets/*"
     "${_powercommscada_web_root}/shared/channel-ui/*"
     "${_powercommscada_web_root}/shared/point-ui/*"
     "${_powercommscada_web_root}/shared/binding-ui/*"
@@ -126,6 +128,7 @@ add_custom_command(
     WORKING_DIRECTORY "${_powercommscada_web_root}"
     DEPENDS ${_powercommscada_channel_sources}
             "${_powercommscada_web_root}/vite.config.mjs"
+            "${_powercommscada_web_root}/src/engineering-review/engineering-review.css"
             "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
     COMMENT "Build shared channel, point and binding management Web resources")
 add_custom_target(powercommscada_channel_web

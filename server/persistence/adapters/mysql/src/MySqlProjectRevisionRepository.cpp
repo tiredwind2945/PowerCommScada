@@ -1,11 +1,13 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
+#include "powercommscada/project/Project.h"
 
 #include <QSqlDatabase>
 #include <QCryptographicHash>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QRegularExpression>
 #include <QTimeZone>
 #include <QUuid>
 
@@ -287,7 +289,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         "INSERT INTO project_revisions (revision_id, project_id, "
         "based_on_revision_id, revision_number, revision_status, change_note, "
         "row_version, created_at, updated_at) VALUES (?, ?, NULLIF(?, ''), "
-        "?, 'draft', ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+        "?, 'draft', COALESCE(?, ''), 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
     insert.addBindValue(draft.revisionId);
     insert.addBindValue(draft.projectId);
     insert.addBindValue(draft.basedOnRevisionId);
@@ -388,6 +390,127 @@ DbResult<std::optional<project::ProjectRevision>>
 MySqlProjectRevisionRepository::latestForProject(QStringView projectId)
 {
     return findOne(QStringLiteral("project_id"), projectId, true);
+}
+
+DbResult<project::DraftRevisionPage>
+MySqlProjectRevisionRepository::listCurrentDrafts(
+    QStringView projectId, quint64 beforeRevisionNumber, int limit)
+{
+    using Result = DbResult<project::DraftRevisionPage>;
+    const auto thread = m_impl->verifyThread();
+    if (!thread) return Result::failure(thread.error());
+    static const QRegularExpression idPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    if (!idPattern.match(projectId.toString()).hasMatch() || limit < 1 || limit > 50)
+        return Result::failure(simpleError(DbErrorCode::InvalidData,
+            QStringLiteral("草稿列表分页参数无效"),
+            QStringLiteral("DRAFT_REVISION_LIST_INVALID")));
+    QSqlQuery isolation(m_impl->database);
+    if (!isolation.exec(QStringLiteral(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")))
+        return Result::failure(sqlError(QStringLiteral("无法设置草稿列表快照"),
+            isolation.lastError(), QStringLiteral("DRAFT_LIST_ISOLATION_FAILED")));
+    isolation.finish();
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始草稿列表快照"),
+            m_impl->database.lastError(), QStringLiteral("DRAFT_LIST_BEGIN_FAILED")));
+    const auto fail = [this](DbError error) -> Result {
+        m_impl->database.rollback();
+        return Result::failure(std::move(error));
+    };
+    project::DraftRevisionPage page;
+    page.projectId = projectId.toString();
+    {
+        QSqlQuery query(m_impl->database);
+        query.prepare(QStringLiteral(
+            "SELECT p.project_status, p.active_revision_id, p.row_version, "
+            "r.project_id, r.revision_status FROM projects p "
+            "LEFT JOIN project_revisions r ON r.revision_id=p.active_revision_id "
+            "WHERE p.project_id=? LIMIT 1"));
+        query.addBindValue(page.projectId);
+        if (!query.exec())
+            return fail(sqlError(QStringLiteral("无法读取工程草稿基线"),
+                query.lastError(), QStringLiteral("DRAFT_LIST_PROJECT_FAILED")));
+        if (!query.next())
+            return fail(simpleError(DbErrorCode::NotFound,
+                QStringLiteral("工程不存在"), QStringLiteral("PROJECT_NOT_FOUND")));
+        project::ProjectStatus status;
+        page.activeRevisionId = query.value(1).toString();
+        page.projectRowVersion = query.value(2).toULongLong();
+        if (!project::parseProjectStatus(query.value(0).toString(), &status)
+            || !page.projectRowVersion
+            || (!page.activeRevisionId.isEmpty()
+                && !idPattern.match(page.activeRevisionId).hasMatch()))
+            return fail(simpleError(DbErrorCode::InvalidData,
+                QStringLiteral("工程状态或基线记录无效"),
+                QStringLiteral("DRAFT_LIST_PROJECT_INVALID")));
+        if (status == project::ProjectStatus::Disabled
+            || (status == project::ProjectStatus::Active
+                && (page.activeRevisionId.isEmpty()
+                    || query.value(3).toString() != page.projectId
+                    || query.value(4).toString() != QStringLiteral("published")))
+            || (status == project::ProjectStatus::PendingActivation
+                && !page.activeRevisionId.isEmpty()))
+            return fail(simpleError(DbErrorCode::Conflict,
+                QStringLiteral("工程不可编辑或生效基线不可用"),
+                QStringLiteral("DRAFT_PROJECT_NOT_EDITABLE")));
+    }
+    {
+        // The bounded list never selects runtime model, digest or resource bytes.
+        QSqlQuery query(m_impl->database);
+        QString statement = QStringLiteral(
+            "SELECT revision_id, project_id, based_on_revision_id, revision_number, "
+            "revision_status, change_note, row_version, created_at, updated_at "
+            "FROM project_revisions WHERE project_id=? AND revision_status='draft' "
+            "AND based_on_revision_id <=> NULLIF(?, '') ");
+        if (beforeRevisionNumber) statement.append(QStringLiteral("AND revision_number<? "));
+        statement.append(QStringLiteral("ORDER BY revision_number DESC LIMIT ?"));
+        query.prepare(statement);
+        query.addBindValue(page.projectId);
+        query.addBindValue(page.activeRevisionId);
+        if (beforeRevisionNumber) query.addBindValue(QVariant::fromValue(beforeRevisionNumber));
+        query.addBindValue(limit + 1);
+        if (!query.exec())
+            return fail(sqlError(QStringLiteral("无法读取工程草稿列表"),
+                query.lastError(), QStringLiteral("DRAFT_LIST_QUERY_FAILED")));
+        quint64 previous = beforeRevisionNumber;
+        while (query.next()) {
+            project::ProjectRevision revision;
+            revision.revisionId = query.value(0).toString();
+            revision.projectId = query.value(1).toString();
+            revision.basedOnRevisionId = query.value(2).toString();
+            revision.revisionNumber = query.value(3).toULongLong();
+            revision.changeNote = query.value(5).toString();
+            revision.rowVersion = query.value(6).toULongLong();
+            revision.createdAtUtc = utcDateTime(query.value(7));
+            revision.updatedAtUtc = utcDateTime(query.value(8));
+            if (query.value(4).toString() != QStringLiteral("draft")
+                || revision.projectId != page.projectId
+                || revision.basedOnRevisionId != page.activeRevisionId
+                || (previous && revision.revisionNumber >= previous)
+                || !revision.createdAtUtc.isValid() || !revision.updatedAtUtc.isValid()
+                || !project::validateProjectRevision(revision)
+                || page.drafts.size() >= limit + 1)
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("工程草稿列表记录无效"),
+                    QStringLiteral("DRAFT_LIST_RECORD_INVALID")));
+            previous = revision.revisionNumber;
+            page.drafts.append({revision.projectId, revision.revisionId,
+                revision.basedOnRevisionId, revision.revisionNumber, revision.rowVersion,
+                revision.changeNote, revision.updatedAtUtc});
+        }
+    }
+    if (page.drafts.size() > limit) {
+        page.drafts.removeLast();
+        page.nextBeforeRevisionNumber = page.drafts.last().revisionNumber;
+    }
+    if (!m_impl->database.commit()) {
+        const auto error = m_impl->database.lastError();
+        m_impl->database.rollback();
+        return Result::failure(sqlError(QStringLiteral("无法结束草稿列表快照"),
+            error, QStringLiteral("DRAFT_LIST_COMMIT_FAILED")));
+    }
+    return Result::success(std::move(page));
 }
 
 DbResult<project::DraftRuntimeModelSource>

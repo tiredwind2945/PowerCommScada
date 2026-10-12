@@ -11,3 +11,5 @@ SCADA 与 PowerCommManager 共用的 React 19 通道列表、详情、IEC104 参
 配置与状态分列。SCADA 草稿通道不得伪装为已连接；Forward 实际状态取服务快照。
 数值边界复用 `@powercomm/communication-inputs/v1`。破坏性 props 变更发布新主版本。
 CSS 使用 `pc-channel-` 作用域，不替换两个产品的工作区和认证。
+
+`ChannelEditor` 可选 `compact=true` 将重连、本地地址与时区放入原生 `details`；默认仍完整展开，保持现有 Forward 宿主行为。`Iec104Fields` 的 `basicOnly` / `advancedOnly` 只裁剪显示字段，编辑回调始终在完整 settings 上更新单项，不截断未展开参数。

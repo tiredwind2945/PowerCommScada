@@ -869,6 +869,11 @@ void Application::registerRoutes()
                 return m_projectHttpApi->draftRevision(request);
             });
         m_transport->addAsyncRoute(
+            QStringLiteral("GET"), QStringLiteral("/api/v1/draft-revisions/list"),
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->draftRevisionList(request);
+            });
+        m_transport->addAsyncRoute(
             QStringLiteral("POST"), kDraftChannelPath,
             [this](const transport::HttpRequest &request) {
                 return m_projectHttpApi->createDraftChannel(request);

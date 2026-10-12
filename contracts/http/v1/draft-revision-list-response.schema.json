@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/draft-revision-list-response.schema.json",
+  "title": "GET /api/v1/draft-revisions/list 成功响应",
+  "description": "同一一致性快照中的可编辑工程基线与草稿轻元数据，按 revisionNumber 降序。仅返回 status=draft 且 basedOnRevisionId 精确匹配 activeRevisionId 的草稿；不存在时返回空数组，不创建草稿。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "activeRevisionId", "projectRowVersion", "drafts", "nextBeforeRevisionNumber"],
+  "properties": {
+    "schemaVersion": {"const": "1"},
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "activeRevisionId": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}]},
+    "projectRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20},
+    "drafts": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/draft"}},
+    "nextBeforeRevisionNumber": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20}]}
+  },
+  "$defs": {
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "projectId", "revisionId", "basedOnRevisionId", "revisionNumber", "rowVersion", "status", "changeNote", "updatedAtUtc"],
+      "properties": {
+        "schemaVersion": {"const": "1"},
+        "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+        "revisionId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+        "basedOnRevisionId": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}]},
+        "revisionNumber": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20},
+        "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20},
+        "status": {"const": "draft"},
+        "changeNote": {"type": "string", "maxLength": 500},
+        "updatedAtUtc": {"type": "string", "format": "date-time", "pattern": "Z$"}
+      }
+    }
+  }
+}

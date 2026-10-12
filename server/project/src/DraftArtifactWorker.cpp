@@ -60,6 +60,8 @@ public:
         QString nodeId;
         DraftArtifactSaveRequest saveRequest;
         DraftCreateRequest createRequest;
+        DraftRevisionListRequest revisionListRequest;
+        std::shared_ptr<QPromise<persistence::DbResult<DraftRevisionPage>>> revisionList;
         DraftChannelCreateRequest channelRequest;
         DraftChannelListRequest channelListRequest;
         DraftChannelDeleteRequest channelDeleteRequest;
@@ -120,6 +122,12 @@ public:
                         ? operations->versions(item.projectId, item.revisionId, item.nodeId)
                         : denied<DraftArtifactVersions>());
                     item.versions->finish();
+                } else if (item.revisionList) {
+                    item.revisionList->addResult(authorized(item.session,
+                            item.revisionListRequest.projectId, u"project.edit")
+                        ? operations->listDrafts(item.revisionListRequest)
+                        : denied<DraftRevisionPage>());
+                    item.revisionList->finish();
                 } else if (item.found) {
                     item.found->addResult(authorized(item.session, item.projectId,
                             item.readScope == DraftReadScope::ChannelEdit
@@ -192,6 +200,9 @@ public:
                 if (item.versions) {
                     item.versions->addResult(unavailable<DraftArtifactVersions>());
                     item.versions->finish();
+                } else if (item.revisionList) {
+                    item.revisionList->addResult(unavailable<DraftRevisionPage>());
+                    item.revisionList->finish();
                 } else if (item.found) {
                     item.found->addResult(unavailable<std::optional<ProjectRevision>>());
                     item.found->finish();
@@ -240,6 +251,9 @@ public:
             if (item.versions) {
                 item.versions->addResult(unavailable<DraftArtifactVersions>());
                 item.versions->finish();
+            } else if (item.revisionList) {
+                item.revisionList->addResult(unavailable<DraftRevisionPage>());
+                item.revisionList->finish();
             } else if (item.found) {
                 item.found->addResult(unavailable<std::optional<ProjectRevision>>());
                 item.found->finish();
@@ -456,6 +470,30 @@ BoundedDraftArtifactWorker::submitFindDraft(
     item.session = std::move(session);
     item.readScope = scope;
     item.found = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<DraftRevisionPage> BoundedDraftArtifactWorker::submitListDrafts(
+    DraftRevisionListRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16
+            ? DraftArtifactSubmitStatus::CapacityExceeded
+            : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<DraftRevisionPage>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.revisionListRequest = std::move(request);
+    item.session = std::move(session);
+    item.revisionList = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();

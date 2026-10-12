@@ -6,6 +6,7 @@
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/project/IProjectRevisionRepository.h"
 
 #include <QFuture>
 
@@ -110,6 +111,8 @@ public:
         const DraftCreateRequest &request) = 0;
     virtual persistence::DbResult<std::optional<ProjectRevision>> findDraft(
         QStringView projectId, QStringView revisionId) = 0;
+    virtual persistence::DbResult<DraftRevisionPage> listDrafts(
+        const DraftRevisionListRequest &request) = 0;
     virtual persistence::DbResult<Channel> createChannel(
         const DraftChannelCreateRequest &request) = 0;
     virtual persistence::DbResult<Channel> updateChannel(
@@ -181,6 +184,9 @@ public:
         QString projectId, QString revisionId,
         identity::CurrentSessionResult session,
         DraftReadScope scope = DraftReadScope::ProjectEdit);
+    DraftArtifactSubmission<DraftRevisionPage> submitListDrafts(
+        DraftRevisionListRequest request,
+        identity::CurrentSessionResult session);
     DraftArtifactSubmission<Channel> submitCreateChannel(
         DraftChannelCreateRequest request, identity::CurrentSessionResult session,
         bool update = false);

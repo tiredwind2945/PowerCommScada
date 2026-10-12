@@ -127,6 +127,13 @@ public:
         return stored;
     }
 
+    persistence::DbResult<project::DraftRevisionPage> listDrafts(
+        const project::DraftRevisionListRequest &request) override
+    {
+        return m_revisions->listCurrentDrafts(request.projectId,
+            request.beforeRevisionNumber, request.limit);
+    }
+
     persistence::DbResult<project::Channel> createChannel(
         const project::DraftChannelCreateRequest &request) override
     {

@@ -168,89 +168,152 @@
             </div>
           </section>
         </section>
-        <section id="engineering-panel" class="engineering-panel" hidden aria-label="工程用户目录">
-          <p>选择已授权工程，查看该工程的账号目录。服务端会对每次查询重新校验权限。</p>
-          <div class="directory-controls">
-            <label for="project-select">工程</label>
-            <select id="project-select" aria-label="选择工程"></select>
-            <button id="reload-project-users" class="secondary-button" type="button">刷新用户</button>
-            <button id="load-more-projects" class="secondary-button" type="button" hidden>加载更多工程</button>
-          </div>
-          <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
-          <div class="directory-table-wrap">
-            <table class="directory-table">
-              <thead><tr><th scope="col">用户名</th><th scope="col">显示名称</th><th scope="col">状态</th><th scope="col">用户 ID</th></tr></thead>
-              <tbody id="project-users"></tbody>
-            </table>
-          </div>
-          <button id="load-more-users" class="secondary-button" type="button" hidden>加载更多用户</button>
-          <section class="publication-status" aria-labelledby="draft-create-title">
-            <h3 id="draft-create-title">创建工程草稿</h3>
-            <p>从当前已生效版本复制配置；待启用工程创建空草稿。保存草稿不会改变节点运行配置。</p>
-            <form id="draft-create-form" class="publication-create-form">
-              <label for="draft-create-id">新草稿修订 ID<input id="draft-create-id" type="text" maxlength="64" autocomplete="off" required></label>
-              <label for="draft-create-note">变更说明<input id="draft-create-note" type="text" maxlength="500" autocomplete="off"></label>
-              <button id="draft-create-button" class="secondary-button" type="submit">创建草稿</button>
-              <button id="draft-find-button" class="secondary-button" type="button">按 ID 核验草稿</button>
-            </form>
-            <p id="draft-create-message" class="directory-message" role="status" aria-live="polite"></p>
-          </section>
-          <section class="publication-status" aria-labelledby="draft-channel-title">
-            <h3 id="draft-channel-title">通道管理</h3>
-            <div id="channel-management-root"></div>
-          </section>
-          <section class="publication-status" aria-labelledby="draft-point-title">
-            <h3 id="draft-point-title">逻辑点与输入绑定</h3>
-            <div id="point-management-root"></div>
-          </section>
-          <section class="publication-status" aria-labelledby="draft-binding-title">
-            <h3 id="draft-binding-title">IEC104 输入绑定</h3>
-            <div id="binding-management-root"></div>
-          </section>
-          <section class="publication-status" aria-labelledby="publication-status-title">
-            <h3 id="publication-status-title">发布任务</h3>
-            <p>输入草稿修订和节点 ID，检查已保存工件，再创建待授权发布或首次激活任务。创建只保存任务，不会向节点发送配置。</p>
-            <div class="publication-create-form" aria-label="准备节点工件">
-              <label for="draft-prepare-revision-version">草稿当前版本<input id="draft-prepare-revision-version" type="text" readonly></label>
-              <label for="draft-prepare-artifact-version">已有工件版本<input id="draft-prepare-artifact-version" type="text" readonly></label>
-              <button id="draft-prepare-check" class="secondary-button" type="button">读取草稿版本</button>
-              <button id="draft-prepare-save" class="secondary-button" type="button">生成节点工件</button>
+        <section id="engineering-panel" class="engineering-panel eg-app" hidden aria-label="工程配置">
+          <div class="eg-layout">
+            <aside class="engineering-sidebar eg-sidebar">
+              <h2>工程配置</h2>
+              <nav class="engineering-navigation" aria-label="工程配置模块">
+                <button id="engineering-nav-acquisition" class="eg-nav-item" type="button" data-engineering-view="acquisition" aria-current="page"><img id="engineering-icon-acquisition" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>采集配置</span></button>
+                <button id="engineering-nav-forwarding" class="eg-nav-item" type="button" data-engineering-view="forwarding"><img id="engineering-icon-forwarding" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18"><span>转发配置</span></button>
+                <button id="engineering-nav-publication" class="eg-nav-item" type="button" data-engineering-view="publication"><img id="engineering-icon-publication" class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"><span>检查与发布</span></button>
+              </nav>
+              <details class="eg-more-settings" id="engineering-other-settings">
+                <summary><img id="engineering-icon-settings" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18">其他工程设置</summary>
+                <button id="engineering-nav-users" class="eg-nav-item" type="button" data-engineering-view="users">用户目录</button>
+              </details>
+              <button id="engineering-back-button" class="eg-sidebar-back" type="button"><img id="engineering-icon-back" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18">返回工作区</button>
+            </aside>
+            <div id="engineering-main" class="engineering-content eg-main eg-config-main">
+              <div class="engineering-project-bar eg-projectbar">
+                <div class="eg-project-name">
+                  <select id="project-select" class="eg-project-selector" aria-label="选择工程"></select>
+                  <span id="engineering-project-stage" class="eg-badge eg-badge-blue">待编辑</span>
+                </div>
+                <div class="eg-project-actions">
+                  <button id="load-more-projects" class="eg-button eg-button-secondary" type="button" hidden>加载更多工程</button>
+                  <button id="engineering-start-edit" class="eg-button eg-button-primary" type="button" disabled hidden>开始编辑</button>
+                  <details id="engineering-draft-selector" class="engineering-draft-create">
+                    <summary id="draft-create-title" class="eg-button eg-button-secondary">高级草稿</summary>
+                    <div class="eg-draft-popover">
+                      <div class="eg-draft-heading"><h2>高级草稿</h2><button id="engineering-draft-close" class="eg-icon-button" type="button" aria-label="关闭高级草稿"><img id="engineering-icon-draft-close" class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"></button></div>
+                      <p>按修订 ID 查找或创建指定草稿。常规编辑可直接使用“开始编辑”。</p>
+                      <form id="draft-create-form" class="publication-create-form">
+                        <label for="draft-create-id">草稿修订 ID<input id="draft-create-id" type="text" maxlength="64" autocomplete="off" required></label>
+                        <label for="draft-create-note">变更说明<input id="draft-create-note" type="text" maxlength="500" autocomplete="off"></label>
+                        <button id="draft-create-button" class="secondary-button" type="submit">创建指定草稿</button>
+                        <button id="draft-find-button" class="secondary-button" type="button">按 ID 核验草稿</button>
+                      </form>
+                      <p id="draft-create-message" class="directory-message" role="status" aria-live="polite"></p>
+                      <details class="eg-advanced engineering-version-details">
+                        <summary>高级详情</summary>
+                        <div class="engineering-version-strip eg-version-strip" aria-label="工程配置版本">
+                          <span>草稿：<strong id="engineering-draft-revision">未选择</strong></span>
+                          <span>已发布：<strong id="engineering-active-revision">尚未发布</strong></span>
+                          <span>节点生效：<strong id="engineering-node-status">待核验</strong></span>
+                        </div>
+                      </details>
+                    </div>
+                  </details>
+                  <button id="engineering-open-publication" class="eg-button eg-button-primary" type="button">发布配置</button>
+                </div>
+              </div>
+              <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
+              <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite">尚未开始编辑。</p>
+              <div id="engineering-draft-options" class="engineering-draft-options" role="group" aria-label="选择已保存草稿" hidden></div>
+              <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存只保留修改；发布配置并确认后，才会应用到节点。</span></div>
+              <section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
+                <div id="acquisition-management-root"></div>
+              </section>
+              <section id="engineering-forwarding-view" class="engineering-module-view" hidden aria-labelledby="engineering-forwarding-title">
+                <div class="eg-page-heading"><div><h1 id="engineering-forwarding-title">转发配置</h1><p>选择已有的点，配置转发去向和地址。</p></div></div>
+                <div class="eg-config-workspace">
+                  <section class="eg-config-list"><div class="eg-config-list-heading"><h2>转发去向</h2><span>尚未接入</span></div><div class="eg-empty"><strong>暂无可编辑去向</strong><p>中心转发接口尚未接入。</p></div></section>
+                  <div class="eg-config-workbench"><section class="eg-config-settings"><div class="eg-editor-heading"><h2>转发连接</h2></div><p class="eg-note">中心转发去向与输出映射接口尚未接入，当前不能编辑或发布这些配置。</p><p class="eg-note">纳管配置由工程授权发布；独立 Forward 继续保留现有运行能力。</p></section></div>
+                </div>
+              </section>
+              <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
+                <div class="eg-page-heading">
+                  <div><h1 id="publication-flow-title">发布配置</h1><p>检查已保存的配置，确认后发布到目标节点。</p></div>
+                </div>
+                <section class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
+                  <p id="publication-flow-status" class="eg-note" role="status" aria-live="polite">选择已保存的配置后，检查发布目标。</p>
+                  <div class="publication-flow-target">
+                    <label class="eg-field" for="publication-target-select"><span>发布目标节点</span><select id="publication-target-select" aria-label="发布目标节点"></select></label>
+                    <button id="publication-flow-prepare" class="eg-button eg-button-secondary" type="button" disabled>检查配置</button>
+                  </div>
+                  <section id="publication-flow-review" class="publication-flow-review" hidden aria-labelledby="publication-flow-review-title">
+                    <h2 id="publication-flow-review-title">核对发布内容</h2>
+                    <div id="publication-flow-summary" class="publication-flow-summary"></div>
+                  </section>
+                  <div class="eg-editor-actions publication-flow-actions">
+                    <button id="publication-flow-confirm" class="eg-button eg-button-primary" type="button" disabled hidden>确认发布</button>
+                    <button id="publication-flow-cancel" class="eg-button eg-button-secondary" type="button">返回编辑</button>
+                  </div>
+                </section>
+                <details id="publication-advanced" class="eg-advanced publication-advanced">
+                  <summary>高级详情</summary>
+                <section class="publication-status" aria-labelledby="publication-status-title">
+                  <h3 id="publication-status-title">发布任务</h3>
+                  <p>输入草稿修订和节点 ID，检查已保存工件，再创建待授权发布或首次激活任务。创建只保存任务，不会向节点发送配置。</p>
+                  <div class="publication-create-form" aria-label="准备节点工件">
+                    <label for="draft-prepare-revision-version">草稿当前版本<input id="draft-prepare-revision-version" type="text" readonly></label>
+                    <label for="draft-prepare-artifact-version">已有工件版本<input id="draft-prepare-artifact-version" type="text" readonly></label>
+                    <button id="draft-prepare-check" class="secondary-button" type="button">读取草稿版本</button>
+                    <button id="draft-prepare-save" class="secondary-button" type="button">生成节点工件</button>
+                  </div>
+                  <details class="publication-status">
+                    <summary>高级运行模型（IEC61850 MMS）</summary>
+                    <p>先保存 IEC61850 草稿通道与逻辑点，再选择含 SCL 资源的运行模型 JSON。模型将替换所选节点的完整工件，服务端核对草稿身份、启用状态、点类型与资源；保存后仍须检查并授权发布。</p>
+                    <label for="draft-runtime-model">运行模型 JSON（最多 8 MiB）<input id="draft-runtime-model" type="file" accept=".json,application/json"></label>
+                    <button id="draft-runtime-model-clear" class="secondary-button" type="button">清除所选文件，恢复普通生成</button>
+                    <p id="draft-runtime-model-summary" class="directory-message" role="status" aria-live="polite">未选择文件，使用普通 IEC104 工件生成。</p>
+                  </details>
+                  <p id="draft-prepare-message" class="directory-message" role="status" aria-live="polite"></p>
+                  <form id="publication-create-form" class="publication-create-form">
+                    <label for="publication-create-id">任务 ID<input id="publication-create-id" type="text" maxlength="64" autocomplete="off" required></label>
+                    <label for="publication-create-revision">草稿修订 ID<input id="publication-create-revision" type="text" maxlength="64" autocomplete="off" required></label>
+                    <label for="publication-create-node">节点 ID<input id="publication-create-node" type="text" maxlength="64" autocomplete="off" required></label>
+                    <label for="publication-create-source-version">草稿版本<input id="publication-create-source-version" type="text" readonly></label>
+                    <label for="publication-create-artifact-version">工件版本<input id="publication-create-artifact-version" type="text" readonly></label>
+                    <button id="publication-source-button" class="secondary-button" type="button">检查草稿工件</button>
+                    <button id="publication-create-button" class="secondary-button" type="submit">创建待授权任务</button>
+                  </form>
+                  <p id="publication-create-baseline" class="directory-message"></p>
+                  <p id="publication-create-message" class="directory-message" role="status" aria-live="polite"></p>
+                  <h3>查询任务状态</h3>
+                  <p>按任务 ID 查询当前工程的持久记录。查询需要该工程的发布权限。</p>
+                  <form id="publication-task-form" class="directory-controls">
+                    <label for="publication-task-id">任务 ID</label>
+                    <input id="publication-task-id" type="text" maxlength="64" autocomplete="off" required>
+                    <button id="publication-task-button" class="secondary-button" type="submit">查询状态</button>
+                  </form>
+                  <p id="publication-task-message" class="directory-message" role="status" aria-live="polite"></p>
+                  <dl id="publication-task-detail" class="publication-task-detail" hidden>
+                    <div><dt>状态</dt><dd id="publication-task-status"></dd></div>
+                    <div><dt>目标修订</dt><dd id="publication-task-revision"></dd></div>
+                    <div><dt>节点</dt><dd id="publication-task-node"></dd></div>
+                    <div><dt>更新时间</dt><dd id="publication-task-updated"></dd></div>
+                  </dl>
+                  <button id="publication-dispatch-button" class="secondary-button" type="button" hidden>派发此任务</button>
+                </section>
+                </details>
+              </section>
+              <section id="engineering-users-view" class="engineering-module-view" hidden aria-labelledby="engineering-users-title">
+                <div class="engineering-page-heading engineering-users-heading">
+                  <div><h3 id="engineering-users-title">用户目录</h3><p>查看当前工程的账号目录，每次查询均由服务端重新校验权限。</p></div>
+                  <button id="reload-project-users" class="secondary-button" type="button">刷新用户</button>
+                </div>
+                <p id="project-user-message" class="directory-message" role="status" aria-live="polite"></p>
+                <div class="directory-table-wrap">
+                  <table class="directory-table">
+                    <thead><tr><th scope="col">用户名</th><th scope="col">显示名称</th><th scope="col">状态</th><th scope="col">用户 ID</th></tr></thead>
+                    <tbody id="project-users"></tbody>
+                  </table>
+                </div>
+                <button id="load-more-users" class="secondary-button" type="button" hidden>加载更多用户</button>
+              </section>
             </div>
-            <details class="publication-status">
-              <summary>高级运行模型（IEC61850 MMS）</summary>
-              <p>先保存 IEC61850 草稿通道与逻辑点，再选择含 SCL 资源的运行模型 JSON。模型将替换所选节点的完整工件，服务端核对草稿身份、启用状态、点类型与资源；保存后仍须检查并授权发布。</p>
-              <label for="draft-runtime-model">运行模型 JSON（最多 8 MiB）<input id="draft-runtime-model" type="file" accept=".json,application/json"></label>
-              <button id="draft-runtime-model-clear" class="secondary-button" type="button">清除所选文件，恢复普通生成</button>
-              <p id="draft-runtime-model-summary" class="directory-message" role="status" aria-live="polite">未选择文件，使用普通 IEC104 工件生成。</p>
-            </details>
-            <p id="draft-prepare-message" class="directory-message" role="status" aria-live="polite"></p>
-            <form id="publication-create-form" class="publication-create-form">
-              <label for="publication-create-id">任务 ID<input id="publication-create-id" type="text" maxlength="64" autocomplete="off" required></label>
-              <label for="publication-create-revision">草稿修订 ID<input id="publication-create-revision" type="text" maxlength="64" autocomplete="off" required></label>
-              <label for="publication-create-node">节点 ID<input id="publication-create-node" type="text" maxlength="64" autocomplete="off" required></label>
-              <label for="publication-create-source-version">草稿版本<input id="publication-create-source-version" type="text" readonly></label>
-              <label for="publication-create-artifact-version">工件版本<input id="publication-create-artifact-version" type="text" readonly></label>
-              <button id="publication-source-button" class="secondary-button" type="button">检查草稿工件</button>
-              <button id="publication-create-button" class="secondary-button" type="submit">创建待授权任务</button>
-            </form>
-            <p id="publication-create-baseline" class="directory-message"></p>
-            <p id="publication-create-message" class="directory-message" role="status" aria-live="polite"></p>
-            <h3>查询任务状态</h3>
-            <p>按任务 ID 查询当前工程的持久记录。查询需要该工程的发布权限。</p>
-            <form id="publication-task-form" class="directory-controls">
-              <label for="publication-task-id">任务 ID</label>
-              <input id="publication-task-id" type="text" maxlength="64" autocomplete="off" required>
-              <button id="publication-task-button" class="secondary-button" type="submit">查询状态</button>
-            </form>
-            <p id="publication-task-message" class="directory-message" role="status" aria-live="polite"></p>
-            <dl id="publication-task-detail" class="publication-task-detail" hidden>
-              <div><dt>状态</dt><dd id="publication-task-status"></dd></div>
-              <div><dt>目标修订</dt><dd id="publication-task-revision"></dd></div>
-              <div><dt>节点</dt><dd id="publication-task-node"></dd></div>
-              <div><dt>更新时间</dt><dd id="publication-task-updated"></dd></div>
-            </dl>
-            <button id="publication-dispatch-button" class="secondary-button" type="button" hidden>派发此任务</button>
-          </section>
+          </div>
         </section>
       </article>
       <section id="password-panel" class="workspace-panel password-panel" hidden aria-labelledby="password-title">
