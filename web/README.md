@@ -1,6 +1,8 @@
 # Web 工作区
 
-Web 采用一个应用外壳、统一登录和三个工作区。首个纵向切片使用无第三方运行时依赖的 HTML/CSS/JavaScript，并作为 Qt Resource 随服务端打包：已实现 `/login`、会话恢复、零/单/多工作区分流、工作区占位外壳和安全退出。它只消费服务端身份契约，不在浏览器硬编码角色或权限，也不把会话/CSRF 令牌写入 localStorage。
+目标是一套完整 Web 应用，包含公共采集转发配置及 SCADA 页面；`FORWARD` 构建只装配公共模块，`SCADA` 构建加入 SCADA 业务。页面、外壳和视觉规范统一，宿主适配分别遵守独立 Forward 与 SCADA 的身份及配置权威。决定与待实现范围见 [ADR-0004](../docs/architecture/ADR-0004-统一Web与产品能力裁剪.md)。下述两个现有入口是过渡实现，尚未完成统一构建和能力装配。
+
+当前 SCADA Web 采用一个应用外壳、统一登录和三个工作区。首个纵向切片使用无第三方运行时依赖的 HTML/CSS/JavaScript，并作为 Qt Resource 随服务端打包：已实现 `/login`、会话恢复、零/单/多工作区分流、工作区占位外壳和安全退出。它只消费服务端身份契约，不在浏览器硬编码角色或权限，也不把会话/CSRF 令牌写入 localStorage。
 
 | 路径 | 入口 | 职责 |
 | --- | --- | --- |
@@ -22,4 +24,4 @@ Forward 的既有管理端已迁入 `forward/`，以后在本仓维护，依赖�
 Forward Web 的构建与测试见 [forward/README.md](forward/README.md)，输出为
 `forward/dist/client/`，与 SCADA 原生外壳及共享组件构建分开。
 
-长期实现路线为 TypeScript + React/Vite，与 Forward 正式管理端一致；当前原生 JS 外壳按切片迁移。先复用 `shared/communication-inputs/` 版本化无框架包：两端共享端口、公共地址和 IOA 约束，产品语义差异显式保留。共享包不持有身份、权限或配置写入状态。[ADR-0002](../docs/architecture/ADR-0002-跨仓兼容与Web复用.md) 记录了原跨仓复用背景；当前源码已在单仓维护。组件、图表、场景库仍须逐项锁定版本、许可证和离线资源策略，迁移保持登录契约、工作区数量分流与 CSP/同源安全边界。
+长期实现路线为 TypeScript + React/Vite，收敛为同一产品应用；当前原生 JS 外壳按切片迁移。先复用 `shared/communication-inputs/` 版本化无框架包：两个宿主共享端口、公共地址和 IOA 约束，身份、事务及发布语义差异通过适配显式保留。共享包不持有身份、权限或配置写入状态。[ADR-0002](../docs/architecture/ADR-0002-跨仓兼容与Web复用.md) 记录了原跨仓复用背景；当前源码已在单仓维护。组件、图表、场景库仍须逐项锁定版本、许可证和离线资源策略，迁移保持登录契约、工作区数量分流与 CSP/同源安全边界。

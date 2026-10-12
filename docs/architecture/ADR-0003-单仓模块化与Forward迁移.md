@@ -55,7 +55,7 @@ SCADA 停止、升级或重启不得停止已经独立运行的 Forward 原始�
 
 Forward 原单一编译目标拆为 `powercommforwarder_storage`、`powercommforwarder_configuration_repository`、`powercommforwarder_configuration`、`powercommforwarder_runtime`、`powercommforwarder_scada_protocol`、`powercommforwarder_scada`、`powercommforwarder_application`、`powercommforwarder_transport`。保留 `powercommforwarder_core` 接口聚合目标兼容已有使用者；组合根只装配这些明确依赖，不链接 SCADA 业务模块。协议快照编解码位于 storage 和纳管传输共同依赖的下层，避免配置归属检查产生循环依赖。
 
-Web 不重新设计。Forward 的 API 客户端、页面、样式和资源原样迁移，四个共享包改为 `file:../shared/*`。独立管理模式的凭据入口、显式演示与连接失败行为保留；SCADA 的统一登录与零/单/多工作区规则继续由其外壳和后端负责。未来应用外壳整合另行作为可验证业务切片推进。
+此次源码迁移未重新设计 Web。Forward 的 API 客户端、页面、样式和资源原样迁移，四个共享包改为 `file:../shared/*`。独立管理模式的凭据入口、显式演示与连接失败行为保留；SCADA 的统一登录与零/单/多工作区规则继续由其外壳和后端负责。用户随后明确统一 Web 目标：现有两个入口是过渡实现，后续按 [ADR-0004](ADR-0004-统一Web与产品能力裁剪.md) 收敛为同一应用，完整 SCADA 装配公共采集转发与 SCADA 业务模块，独立转发版裁剪 SCADA 部分；该整合尚未实现。
 
 ## 不变的运行与数据约束
 

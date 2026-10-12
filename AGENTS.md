@@ -6,6 +6,8 @@
 
 实施顺序、已核对的外部仓库能力、已实测的工具链与待决策事项，见 [`docs/architecture/实施评审与计划.md`](docs/architecture/实施评审与计划.md)，动手前先读该计划。2026-10-11 起 Forward 单源迁入本仓，旧仓不再维护；现行归属、模块和产品裁剪以 [`ADR-0003`](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md) 为准。旧验证记录保留原环境与提交语境，不表示迁移后重新验收。
 
+统一 Web 的目标以 [`ADR-0004`](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md) 为准：一套应用外壳与公共采集转发页面，完整 SCADA 装配其业务模块，独立转发版裁剪 SCADA 模块。当前两个前端入口是待整合的过渡实现，不作为长期双应用架构。
+
 ## 1. 项目一句话
 
 `PowerCommSCADA` 是采集转发与电力集控 / 辅控共用的模块化产品仓库：**C++17 / Qt6 服务端**，可只构建独立 Forward，也可构建 **Forward + SCADA Server**。SCADA 提供统一 Web 三工作区（运行监控 / 工程配置 / 调试维护）、统一登录与权限、多数据库适配、完整工程包导入导出与完整备份的目标能力。
@@ -16,6 +18,7 @@
 
 - **Framework 保持外部依赖，不复制后分叉。** `PowerCommFramework/core`（协议通信库，需求文档称 `PowerCore`）、`foundation`（基础库）、`app`（采集 / 转发运行编排库）继续版本化链接。用户授权的 Forward 一次性迁移已改变旧分仓约束：产品实现只在 `server/forward/`、`web/forward/` 等本仓目录维护，不再依赖或同步维护旧 `powercommforwarder` 仓库。SCADA 侧外部适配落在 `server/integration/`，Forward 侧纳管适配落在 `server/forward/integration/scada/`；业务模块不得直接调用协议对象，禁止为配合新命名重写协议栈。
 - **只保留两种产品构建。** `POWERCOMM_PRODUCT_PROFILE=SCADA` 默认构建完整 SCADA（Forward + SCADA Server 两进程），`FORWARD` 只构建转发版。完整构建可通过 `Forward` / `Scada` 安装组件分机部署，不另设仅中心后端产品预设。Forward 目标不得链接 SCADA 身份、工程、告警、历史、画面等业务目标，不能要求 SCADA 业务数据库；必须保留自身鉴权、配置归属、审计和专用持久队列。合仓不将采集嵌入 SCADA 进程。
+- **Web 统一，按能力装配。** 采集、点表、转发和通信维护属于公共模块，不继续维护独立 Forward/SCADA 两套应用外壳。完整 SCADA 页面只能通过 SCADA 工程权威与当前授权修改纳管配置；不能将本地 Forward 管理 API 嵌入统一外壳后直连节点。产品裁剪须覆盖前端产物、路由与服务端能力，不能只隐藏菜单；统一入口尚待实现，不因确定目标提升能力声明。
 - **不重复采集。** 同一采集来源由唯一 Forward 节点负责；SCADA 不因需要显示而再连一次设备。
 - **浏览器不直连设备、不绕过服务端执行控制、不直接访问数据库。** SCADA 路径经过 `server/transport` 与业务模块，独立 Forward 管理路径经过 `server/forward/api` 与 application；Web 不持有数据库账号，菜单隐藏不构成授权。设备控制仍收敛到下一条规定的中心授权路径。
 - **控制链路单向收敛：** `transport → control → integration/forward`。命令携带 `commandId`、`projectId`、目标绑定、类型化参数、`configRevision`、`sourceGeneration`、`deadline` 与授权上下文；客户端提交的 `approved=true` 之类字段**不构成授权**。上级平台经转发通道发来的遥控同样必须进入该路径。
@@ -64,8 +67,8 @@
 | `web/workspaces/engineering` | 工程配置工作区 |
 | `web/workspaces/diagnostics` | 调试维护工作区 |
 | `web/features` | 通道 / 点表 / 转发 / 图元等共享业务组件 |
-| `web/forward` | 独立 Forward React/Vite 管理端，保留真实连接与显式演示 |
-| `web/shared` | 本仓两个应用共同依赖的版本化输入与 UI 组件 |
+| `web/forward` | 迁入的独立管理实现，逐步收敛为统一 Web 的公共采集转发模块；当前仍保留真实连接与显式演示 |
+| `web/shared` | 统一 Web 复用的版本化输入与 UI 组件；过渡期间供现有入口共同使用 |
 | `contracts` | Web 与 Forward 契约、schema、版本、错误码 |
 | `contracts/forward/management/v1` | Forward 本地管理 OpenAPI 和事件 schema |
 | `config` | 脱敏示例配置（本仓库补充项，需求文档未单列） |

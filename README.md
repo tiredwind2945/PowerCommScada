@@ -4,6 +4,8 @@
 
 2026-10-11 起，旧 Forward 核心、管理端、契约、测试和打包工具迁入本仓，后续只在本仓维护。产品只保留两种：`POWERCOMM_PRODUCT_PROFILE=FORWARD` 只编译转发服务，不依赖 SCADA 告警、历史、画面或业务数据库；默认 `SCADA` 构建完整 SCADA 的两个独立服务，可通过 `Forward` / `Scada` 安装组件分机部署。决定与源码来源见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)，Forward 资料见 [模块说明](docs/forward/README.md)。以下既有联调记录保留原日期和环境，不构成迁移后重新验收。
 
+Web 目标为同一应用：采集、点表、转发和通信维护是公共模块，完整 SCADA 加入运行画面、告警、历史等业务页面，独立转发版只装配公共部分。现有 Forward 与 SCADA 两个入口尚未完成整合；统一构建、能力装配和配置权威要求见 [ADR-0004](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md)。
+
 > **当前状态：单节点 IEC104 首次激活、二次发布与失败恢复闭环已通过本地真实浏览器、独立 SCADA/Forward 进程和 MySQL 联调。** 可从登录、创建草稿、通道/点位录入、生成工件和显式激活，一直走到授权实时监视及单点历史查询；已验证设备重连、进程重启后的陈旧检查点恢复和会话退出。已增加克隆草稿、新增点位、运行子集替换和快照写入失败时自动恢复旧配置；换版会全工程停启。范围为模拟设备上的单节点配置闭环，持久确认/逐条补发及完整 SCADA 业务仍须分别验收，模块成熟度继续按对应验收证据判定。复现与限制见 [首次闭环验证记录](docs/architecture/M1单节点首次闭环验证记录.md) 、[二次发布验证记录](docs/architecture/M1单节点二次发布验证记录.md)和 [验收运行说明](tests/e2e/README.md)。目标架构继续按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
