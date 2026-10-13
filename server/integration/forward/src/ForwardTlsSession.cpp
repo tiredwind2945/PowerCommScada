@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
+#include <QUuid>
 
 namespace powercommscada::integration::forward_ {
 
@@ -108,6 +109,35 @@ bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
     return true;
 }
 
+bool ForwardTlsSession::sendControl(const QJsonObject &request)
+{
+    const auto *active = welcome();
+    const auto id = request.value("commandId").toString();
+    const auto project = request.value("projectId").toString();
+    if (m_stage != Stage::Ready || m_stateQuery || !active || id.isEmpty()
+        || m_controlPending.size() >= 16 || m_controlPending.contains(id)
+        || !active->negotiatedCapabilities.contains("controlSimulationV1")
+        || request.value("nodeId").toString() != active->nodeId
+        || request.value("instanceId").toString() != active->instanceId
+        || request.value("sessionEpoch").toString() != QString::number(active->sessionEpoch)
+        || !active->expectedConfigRevisions.contains(project)) return false;
+    const auto payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    if (payload.size() > 32 * 1024 || !m_connection->send(payload)) return false;
+    m_controlPending.insert(id, project);
+    m_controlHashes.insert(id, request.value("command").toObject().value("requestSha256").toString());
+    return true;
+}
+
+bool ForwardTlsSession::sendControlAuthorization(const QJsonObject &result)
+{
+    const auto *active=welcome();const auto id=result.value("commandId").toString();
+    if(!active || m_stage!=Stage::Ready || !m_controlPending.contains(id)
+        || result.value("projectId").toString()!=m_controlPending.value(id)
+        || result.value("requestSha256").toString()!=m_controlHashes.value(id)
+        || result.value("sessionEpoch").toString()!=QString::number(active->sessionEpoch))return false;
+    return m_connection->send(QJsonDocument(result).toJson(QJsonDocument::Compact));
+}
+
 std::shared_ptr<const realtime::PointPartitionSnapshot>
 ForwardTlsSession::pointSnapshot(QStringView projectId) const
 {
@@ -205,6 +235,32 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     const QJsonDocument document = QJsonDocument::fromJson(payload);
     const QJsonObject object = document.object();
     const QString type = object.value(QStringLiteral("messageType")).toString();
+    if (type == QStringLiteral("ControlAuthorizationCheck")) {
+        const auto *active=welcome();const auto id=object.value("commandId").toString();
+        if(!active || m_stage!=Stage::Ready || object.size()!=9 || object.value("protocolVersion")!=QJsonValue(1)
+            || !m_controlPending.contains(id) || object.value("projectId").toString()!=m_controlPending.value(id)
+            || object.value("requestSha256").toString()!=m_controlHashes.value(id)
+            || object.value("nodeId").toString()!=active->nodeId || object.value("instanceId").toString()!=active->instanceId
+            || object.value("sessionEpoch").toString()!=QString::number(active->sessionEpoch)
+            || QUuid(object.value("requestId").toString()).isNull()
+            || QUuid(object.value("requestId").toString()).toString(QUuid::WithoutBraces)!=object.value("requestId").toString()) {close();return;}
+        emit controlAuthorizationRequested(object);return;
+    }
+    if (type == QStringLiteral("ControlResult")) {
+        const auto *active = welcome();
+        const auto id = object.value("commandId").toString();
+        if (!active || !m_controlPending.contains(id) || object.value("protocolVersion") != QJsonValue(1)
+            || object.value("projectId").toString() != m_controlPending.value(id)
+            || object.value("nodeId").toString() != active->nodeId
+            || object.value("instanceId").toString() != active->instanceId
+            || object.value("sessionEpoch").toString() != QString::number(active->sessionEpoch)
+            || object.value("requestSha256").toString() != m_controlHashes.value(id)
+            || object.value("simulation") != QJsonValue(true)) { close(); return; }
+        m_controlPending.remove(id);
+        m_controlHashes.remove(id);
+        emit controlResultReceived(object);
+        return;
+    }
     if (type == QStringLiteral("ConfigState")) {
         ConfigState state;
         if (m_stage != Stage::Ready || !m_stateQuery || m_stateReplyReceived

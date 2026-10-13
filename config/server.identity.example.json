@@ -25,5 +25,8 @@
     "authenticationQueueCapacity": 64,
     "passwordWorkerCount": 2,
     "passwordMaximumInFlight": 8
+  },
+  "control": {
+    "enabled": false
   }
 }

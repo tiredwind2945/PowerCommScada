@@ -1,0 +1,53 @@
+#pragma once
+#include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/SecretProvider.h"
+#include "powercommscada/app/SessionHttpSecurity.h"
+#include "powercommscada/control/ControlService.h"
+#include "powercommscada/identity/AuthenticationWorker.h"
+#include <QMutex>
+#include <QThreadPool>
+namespace powercommscada::app {
+class IControlHttpBackend {
+public:
+    virtual ~IControlHttpBackend() = default;
+    virtual control::IControlRepository &repository() = 0;
+    virtual persistence::DbResult<void> recordRejected(const control::ControlActor &,QStringView project,QStringView targetId,QStringView commandId,QStringView action,QStringView reason,QStringView requestId) = 0;
+    virtual bool authorize(const control::ControlActor &, QStringView permission,
+        const control::ControlTarget &, QStringView project, const QDateTime &now) = 0;
+};
+using ControlHttpBackendFactory=std::function<std::unique_ptr<IControlHttpBackend>()>;
+ControlHttpBackendFactory createMySqlControlHttpBackendFactory(AppConfig::IdentitySettings,
+    std::shared_ptr<const ISecretProvider>);
+class ControlHttpApi final {
+public:
+    static constexpr qsizetype MaximumInFlight=16;
+    using RuntimeProvider=control::ControlService::RuntimeProvider;
+    using Dispatch=std::function<QJsonObject(const control::ControlCommand &,std::function<bool()>)>;
+    ControlHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,
+        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false);
+    ~ControlHttpApi();
+    QFuture<transport::HttpResponse> targets(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> saveTargets(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> targetOperation(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> commands(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> request(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> approve(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> cancel(const transport::HttpRequest &);
+    bool reconcile(QString *error);
+    void resume(); void stop();
+    qsizetype inFlight()const; quint64 rejectedCount()const;
+private:
+    enum class Mode{Targets,Save,Operation,Published,Commands,Request,Approve,Cancel};
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
+    identity::BoundedAuthenticationWorker &m_auth;
+    AuthenticationHttpPolicy m_policy;
+    ControlHttpBackendFactory m_backend;
+    RuntimeProvider m_runtime;
+    Dispatch m_dispatch;
+    bool m_enabled=false, m_stopping=false;
+    QThreadPool m_pool;
+    mutable QMutex m_mutex;
+    qsizetype m_inFlight=0;quint64 m_rejected=0;
+};
+}

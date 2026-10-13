@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v3/control-targets.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "contentSha256",
+    "record"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "controlTargets"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "contentSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "record": {
+      "description": "Row versions are positive in package records. Import disables every target and clears node assignment; clone also rewrites project, revision, target, equipment, logical-point and source-binding identities.",
+      "allOf": [
+        {
+          "$ref": "../../control/v1/target-set.schema.json"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rowVersion": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "revisionRowVersion": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

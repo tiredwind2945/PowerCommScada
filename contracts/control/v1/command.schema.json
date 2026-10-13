@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v1/command.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "commandId",
+    "idempotencyKey",
+    "target",
+    "parameter",
+    "actor",
+    "approver",
+    "deadline",
+    "requestSha256",
+    "createdAt",
+    "updatedAt",
+    "approvedAt",
+    "executionGeneration",
+    "rowVersion",
+    "status",
+    "reasonCode",
+    "archived"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "commandId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "idempotencyKey": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "target": {
+      "$ref": "target-set.schema.json#/$defs/target"
+    },
+    "parameter": {
+      "$ref": "command-request.schema.json#/properties/parameter"
+    },
+    "actor": {
+      "$ref": "#/$defs/actor"
+    },
+    "approver": {
+      "$ref": "#/$defs/actor"
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "requestSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "approvedAt": {
+      "anyOf": [
+        {
+          "const": ""
+        },
+        {
+          "type": "string",
+          "format": "date-time"
+        }
+      ]
+    },
+    "executionGeneration": {
+      "$ref": "target-set.schema.json#/$defs/version"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+    },
+    "status": {
+      "enum": [
+        "awaiting_approval",
+        "ready",
+        "dispatching",
+        "sent",
+        "protocol_completed",
+        "feedback_verified",
+        "rejected",
+        "expired",
+        "cancelled",
+        "result_unknown"
+      ]
+    },
+    "reasonCode": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "archived": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actorId",
+        "sessionId",
+        "authzVersion"
+      ],
+      "properties": {
+        "actorId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "authzVersion": {
+          "$ref": "target-set.schema.json#/$defs/version"
+        }
+      }
+    }
+  }
+}

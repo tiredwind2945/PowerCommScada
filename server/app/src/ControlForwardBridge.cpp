@@ -1,0 +1,77 @@
+#include "powercommscada/app/ControlForwardBridge.h"
+#include "powercommscada/app/ControlAuthorizationQueue.h"
+#include <QDeadlineTimer>
+#include <QJsonDocument>
+#include <QPromise>
+#include <QFuture>
+#include <QThread>
+#include <QTimer>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QQueue>
+#include <atomic>
+namespace powercommscada::app {
+namespace {
+std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStringView project,const control::ControlTarget &target) {
+    if(!ingress)return {};auto session=ingress->activeSession(target.nodeId);auto snapshot=ingress->pointSnapshot(target.nodeId,project);
+    if(!session||!session->welcome()||!snapshot)return {};auto it=snapshot->points.constFind(target.pointId);
+    if(it==snapshot->points.cend()||it->bindingId!=target.targetBindingId)return {};
+    control::ControlRuntimeState state;state.configRevision=snapshot->identity.configRevision;state.sourceGeneration=QString::number(it->sourceGeneration);
+    state.sessionEpoch=session->welcome()->sessionEpoch;state.nodeOnline=true;
+    state.supportsSimulation=session->welcome()->negotiatedCapabilities.contains("controlSimulationV1");
+    const auto now=QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
+    const auto seconds=now/1000;
+    const auto age=it->receivedTime.seconds>=seconds-30&&it->receivedTime.seconds<=seconds
+        ? now-(it->receivedTime.seconds*1000+it->receivedTime.nanos/1000000):qint64(-1);
+    state.current=age>=0&&age<=30000&&snapshot->availability==realtime::PartitionAvailability::Current&&snapshot->sessionEpoch==state.sessionEpoch
+        &&session->reportedActualRevision()==state.configRevision;
+    state.goodQuality=it->quality.validity==realtime::Validity::Good&&it->quality.freshness==realtime::Freshness::Fresh&&!it->quality.substituted&&!it->quality.test;
+    return state;
+}
+}
+std::optional<control::ControlRuntimeState> readControlRuntime(ForwardIngress *ingress,QStringView project,const control::ControlTarget &target) {
+    if(!ingress)return {};if(QThread::currentThread()==ingress->thread())return runtime(ingress,project,target);
+    auto p=std::make_shared<QPromise<std::optional<control::ControlRuntimeState>>>();p->start();auto f=p->future();const QPointer<ForwardIngress> owner(ingress);
+    QMetaObject::invokeMethod(ingress,[owner,project=project.toString(),target,p]{p->addResult(owner?runtime(owner,project,target):std::nullopt);p->finish();},Qt::QueuedConnection);
+    QDeadlineTimer deadline(2000);while(!f.isFinished()&&!deadline.hasExpired())QThread::msleep(2);return f.isFinished()?f.result():std::nullopt;
+}
+QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlCommand &command,std::function<bool()> authorize) {
+    if(!ingress)return {{"notSent",true}};
+    auto p=std::make_shared<QPromise<QJsonObject>>();p->start();auto f=p->future();const QPointer<ForwardIngress> owner(ingress);
+    auto cancelled=std::make_shared<std::atomic_bool>(false);
+    auto checks=std::make_shared<ControlAuthorizationQueue>();
+    QMetaObject::invokeMethod(ingress,[owner,command,p,cancelled,checks]{
+        const auto state=owner?runtime(owner,command.projectId,command.target):std::nullopt;
+        if(*cancelled || !state || !state->current || !state->goodQuality || !state->supportsSimulation
+            ||state->sessionEpoch!=command.executionGeneration||state->sourceGeneration!=command.target.sourceGeneration
+            ||state->configRevision!=command.target.configRevision||command.deadlineUtc<=QDateTime::currentDateTimeUtc()){
+            p->addResult(QJsonObject{{"notSent",true}});p->finish();return;}
+        QPointer<integration::forward_::ForwardTlsSession> session=owner->activeSession(command.target.nodeId);if(!session){p->addResult(QJsonObject{{"notSent",true}});p->finish();return;}
+        auto context=new QObject(owner);auto done=std::make_shared<bool>(false);
+        auto finish=[p,context,done](const QJsonObject&r){if(*done)return;*done=true;p->addResult(r);p->finish();context->deleteLater();};
+        QObject::connect(session,&integration::forward_::ForwardTlsSession::controlResultReceived,context,[finish,command](const QJsonObject&r){
+            if(r.value("commandId").toString()==command.commandId&&r.value("requestSha256").toString()==QString::fromLatin1(command.requestSha256))finish(r);});
+        QObject::connect(session,&integration::forward_::ForwardTlsSession::controlAuthorizationRequested,context,[checks,session,command](const QJsonObject&r){
+            if(checks->enqueue(command,r)==ControlAuthorizationQueue::Admission::Overloaded)session->revoke();
+        });
+        QObject::connect(session,&integration::forward_::ForwardTlsSession::closed,context,[finish]{finish(QJsonObject{});});
+        auto timer=new QTimer(context);timer->setSingleShot(true);
+        QObject::connect(timer,&QTimer::timeout,context,[finish,session]{finish(QJsonObject{});if(session)session->revoke();});timer->start(4000);
+        const auto*w=session->welcome();auto grant=std::min(command.deadlineUtc,QDateTime::currentDateTimeUtc().addSecs(2));
+        QJsonObject envelope{{"protocolVersion",1},{"messageType","ControlRequest"},{"commandId",command.commandId},{"projectId",command.projectId},
+            {"nodeId",w->nodeId},{"instanceId",w->instanceId},{"sessionEpoch",QString::number(w->sessionEpoch)},
+            {"command",control::controlCommandToJson(command)},{"grantUntil",grant.toString(Qt::ISODateWithMs)}};
+        if(!session->sendControl(envelope))finish(QJsonObject{{"notSent",true}});
+    },Qt::QueuedConnection);
+    QDeadlineTimer deadline(6000);
+    while(!f.isFinished()&&!deadline.hasExpired()) {
+        auto challenge=checks->take();
+        if(!challenge.isEmpty()){
+            const bool allowed=authorize&&authorize();challenge["messageType"]="ControlAuthorizationResult";challenge["authorized"]=allowed;
+            QMetaObject::invokeMethod(ingress,[owner,challenge]{if(owner)if(auto session=owner->activeSession(challenge.value("nodeId").toString()))session->sendControlAuthorization(challenge);},Qt::QueuedConnection);
+        } else QThread::msleep(2);
+    }
+    if(!f.isFinished()){*cancelled=true;return {};}
+    return f.result();
+}
+}

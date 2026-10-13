@@ -47,6 +47,10 @@ public:
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
     bool queryConfigState(const ConfigStateQuery &query);
+    // The caller persists send intent and reauthorizes before invoking this.
+    // Simulation is explicitly negotiated; this never uses data Publish.
+    bool sendControl(const QJsonObject &request);
+    bool sendControlAuthorization(const QJsonObject &result);
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
     void revoke() { close(); }
@@ -58,6 +62,8 @@ signals:
     void configResultReceived(const ForwardConfigResult &result);
     void configStateReceived(const ConfigState &state);
     void pointStateChanged(const QString &projectId);
+    void controlResultReceived(const QJsonObject &result);
+    void controlAuthorizationRequested(const QJsonObject &request);
     // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
     void pointBatchApplied(const realtime::PointPartitionBatch &batch);
     void closed();
@@ -80,6 +86,8 @@ private:
     ForwardConfigContext m_pending;
     std::optional<ConfigStateQuery> m_stateQuery;
     bool m_stateReplyReceived = false;
+    QHash<QString, QString> m_controlPending;
+    QHash<QString, QString> m_controlHashes;
     Stage m_stage = Stage::Hello;
     QTimer m_helloDeadline;
 };

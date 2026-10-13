@@ -1,0 +1,118 @@
+#include "powercommscada/project/ControlPackageCodec.h"
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QSet>
+
+namespace powercommscada::project {
+namespace {
+bool fail(QString *error) { if (error) *error = QStringLiteral("控制工程包记录无效或身份重写缺失"); return false; }
+QByteArray canonical(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+QByteArray digest(const QJsonObject &object) { return QCryptographicHash::hash(canonical(object),QCryptographicHash::Sha256).toHex(); }
+bool fields(const QJsonObject &object, const QSet<QString> &allowed) {
+    if (object.size() != allowed.size()) return false;
+    for (auto it = object.begin(); it != object.end(); ++it) if (!allowed.contains(it.key())) return false;
+    return true;
+}
+bool envelope(QByteArrayView payload, QStringView type, qsizetype limit, QJsonObject *out) {
+    if (payload.isEmpty() || payload.size() > limit) return false;
+    QJsonParseError error; const auto document = QJsonDocument::fromJson(payload.toByteArray(),&error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) return false;
+    const auto object = document.object();
+    if (!fields(object,{"recordType","schemaVersion","contentSha256","record"})
+        || object["recordType"].toString() != type || object["schemaVersion"] != QJsonValue(1)
+        || !object["record"].isObject() || !object["contentSha256"].isString()
+        || object["contentSha256"].toString().toLatin1() != digest(object["record"].toObject())) return false;
+    *out = object["record"].toObject(); return true;
+}
+QByteArray encodeEnvelope(QStringView type,const QJsonObject &record) {
+    return canonical({{"recordType",type.toString()},{"schemaVersion",1},
+        {"contentSha256",QString::fromLatin1(digest(record))},{"record",record}});
+}
+bool rewrite(const ReferenceRewriteMap &rewrites, QStringView type, QString *value) {
+    const auto replaced = rewrites.rewrite(type,*value);
+    if (!control::isControlIdentifier(replaced)) return false;
+    *value = replaced; return true;
+}
+bool validOperation(const ControlTargetOperationRecord &record) {
+    return control::isControlIdentifier(record.projectId) && control::isControlIdentifier(record.operationId)
+        && control::isControlIdentifier(record.actorId) && record.requestSha256.size() == 64
+        && QByteArray::fromHex(record.requestSha256).toHex() == record.requestSha256
+        && record.result.projectId == record.projectId && record.result.rowVersion && record.result.revisionRowVersion
+        && control::validateControlTargetSet(record.result) && record.createdAtUtc.isValid() && record.createdAtUtc.timeSpec() == Qt::UTC;
+}
+} // namespace
+PackageParticipantDescriptor ControlTargetPackageCodec::descriptor() {
+    return {QStringLiteral("control.targets"),QStringLiteral("control"),SchemaVersion,
+        {QStringLiteral("project.revisions"),QStringLiteral("project.logicalPoints"),QStringLiteral("project.channels"),QStringLiteral("equipment.directory")},
+        {PackageCoverage::FullProject,PackageCoverage::FullBackup}};
+}
+QByteArray ControlTargetPackageCodec::encode(const control::ControlTargetSet &set,PackageCoverage coverage) {
+    if (coverage == PackageCoverage::SanitizedTemplate || !set.rowVersion || !set.revisionRowVersion
+        || !control::validateControlTargetSet(set)) return {};
+    return encodeEnvelope(u"controlTargets",control::controlTargetSetToJson(set));
+}
+bool ControlTargetPackageCodec::decode(QByteArrayView payload,ProjectPackageImportMode mode,
+    const ReferenceRewriteMap &rewrites,control::ControlTargetSet *set,QString *error) {
+    QJsonObject record; control::ControlTargetSet result;
+    if (!set || !envelope(payload,u"controlTargets",control::MaximumControlTargetSetBytes+1024,&record)
+        || !control::decodeControlTargetSet(canonical(record),&result) || !result.rowVersion || !result.revisionRowVersion) return fail(error);
+    if (mode == ProjectPackageImportMode::Clone) {
+        if (!rewrite(rewrites,u"project",&result.projectId) || !rewrite(rewrites,u"projectRevision",&result.revisionId)) return fail(error);
+        for (auto &target : result.targets) {
+            if (!rewrite(rewrites,u"controlTarget",&target.targetId) || !rewrite(rewrites,u"logicalPoint",&target.pointId)
+                || !rewrite(rewrites,u"sourceBinding",&target.targetBindingId)
+                || (!target.equipmentId.isEmpty() && !rewrite(rewrites,u"equipment",&target.equipmentId))) return fail(error);
+            target.configRevision = result.revisionId;
+        }
+    }
+    if (mode != ProjectPackageImportMode::BackupRestore) {
+        result.rowVersion = result.revisionRowVersion = 1;
+        for (auto &target : result.targets) { target.enabled = false; target.nodeId.clear(); }
+    }
+    if (!control::validateControlTargetSet(result)) return fail(error);
+    *set = std::move(result); if (error) error->clear(); return true;
+}
+PackageParticipantDescriptor ControlCommandPackageCodec::descriptor() {
+    return {QStringLiteral("control.commands"),QStringLiteral("control"),SchemaVersion,
+        {QStringLiteral("control.targets"),QStringLiteral("identity.accounts")},{PackageCoverage::FullBackup}};
+}
+QByteArray ControlCommandPackageCodec::encode(const control::ControlCommand &command) {
+    if (!control::validateControlCommand(command)) return {};
+    return encodeEnvelope(u"controlCommand",control::controlCommandToJson(command));
+}
+bool ControlCommandPackageCodec::decode(QByteArrayView payload,ProjectPackageImportMode mode,
+    std::optional<control::ControlCommand> *command,QString *error) {
+    QJsonObject record; control::ControlCommand result;
+    if (!command || !envelope(payload,u"controlCommand",control::MaximumControlCommandBytes+1024,&record)
+        || !control::decodeControlCommand(canonical(record),&result)) return fail(error);
+    // Preserve original status, identity, parameters and approval evidence. An
+    // archived row is excluded from dispatch, reconciliation and pending capacity.
+    if (mode == ProjectPackageImportMode::BackupRestore) { result.archived = true; *command = std::move(result); }
+    else command->reset();
+    if (error) error->clear(); return true;
+}
+PackageParticipantDescriptor ControlTargetOperationPackageCodec::descriptor() {
+    return {QStringLiteral("control.targetOperations"),QStringLiteral("control"),SchemaVersion,
+        {QStringLiteral("control.targets"),QStringLiteral("identity.accounts")},{PackageCoverage::FullBackup}};
+}
+QByteArray ControlTargetOperationPackageCodec::encode(const ControlTargetOperationRecord &operation) {
+    if (!validOperation(operation)) return {};
+    return encodeEnvelope(u"controlTargetOperation",{{"projectId",operation.projectId},{"operationId",operation.operationId},
+        {"actorId",operation.actorId},{"requestSha256",QString::fromLatin1(operation.requestSha256)},
+        {"createdAt",operation.createdAtUtc.toString(Qt::ISODateWithMs)},{"result",control::controlTargetSetToJson(operation.result)}});
+}
+bool ControlTargetOperationPackageCodec::decode(QByteArrayView payload,ProjectPackageImportMode mode,
+    std::optional<ControlTargetOperationRecord> *operation,QString *error) {
+    QJsonObject record; ControlTargetOperationRecord result;
+    if (!operation || !envelope(payload,u"controlTargetOperation",control::MaximumControlTargetSetBytes+2048,&record)
+        || !fields(record,{"projectId","operationId","actorId","requestSha256","createdAt","result"})
+        || !record["result"].isObject()) return fail(error);
+    result.projectId=record["projectId"].toString(); result.operationId=record["operationId"].toString();
+    result.actorId=record["actorId"].toString();result.requestSha256=record["requestSha256"].toString().toLatin1();
+    result.createdAtUtc=QDateTime::fromString(record["createdAt"].toString(),Qt::ISODateWithMs);
+    if (!control::decodeControlTargetSet(canonical(record["result"].toObject()),&result.result)
+        || !validOperation(result) || result.createdAtUtc.toString(Qt::ISODateWithMs)!=record["createdAt"].toString()) return fail(error);
+    if (mode == ProjectPackageImportMode::BackupRestore) *operation=std::move(result); else operation->reset();
+    if (error) error->clear(); return true;
+}
+} // namespace powercommscada::project

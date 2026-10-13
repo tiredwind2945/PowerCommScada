@@ -112,7 +112,7 @@ bool ForwardSessionGuard::open(
     candidate.maxBatchBytes = admission.negotiatedMaxBatchBytes;
     if (hello.capabilities.contains("capabilityNegotiationV1")) {
         candidate.negotiatedCapabilities.insert("capabilityNegotiationV1");
-        for (const auto &name : {QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1")})
+        for (const auto &name : {QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("controlSimulationV1")})
             if (hello.capabilities.contains(name)) candidate.negotiatedCapabilities.insert(name);
     }
     for (const QString &projectId : admission.authorizedProjectIds)

@@ -9,6 +9,10 @@
 #include <QSslConfiguration>
 #include <QSslSocket>
 #include <QTimer>
+#include <QThreadPool>
+#include <atomic>
+#include <QPromise>
+#include <QFuture>
 
 #include <memory>
 #include <optional>
@@ -31,6 +35,7 @@ public:
                         const ForwardHello &hello,
                         ManagedConfigService *configService,
                         std::shared_ptr<PowerComm::App::EndpointFactory> factory = {});
+    void setControlSimulationJournal(QString path) { m_controlJournal = std::move(path); }
     void disconnectFromScada();
     const ForwardWelcome *welcome() const;
     bool isReady() const { return m_welcome.has_value(); }
@@ -46,6 +51,10 @@ private:
     void readFrames();
     void parseFrames();
     void receive(const QByteArray &payload);
+    bool controlAllowed(const QJsonObject &request) const;
+    void receiveControl(const QJsonObject &request);
+    void checkControlAuthorization(const QJsonObject &request,
+                                   std::shared_ptr<QPromise<bool>> promise);
     void startPointStream();
     void schedulePointPump();
     void pumpPointStream();
@@ -78,6 +87,12 @@ private:
     bool m_active = false;
     bool m_used = false;
     bool m_dataSuspendedByActivation = false;
+    QString m_controlJournal;
+    QThreadPool m_controlPool;
+    int m_pendingControls = 0;
+    std::atomic_bool m_controlStopping{false};
+    QHash<QString,std::shared_ptr<QPromise<bool>>> m_controlChecks;
+    QHash<QString,QJsonObject> m_controlCheckRequests;
 };
 
 } // namespace PowerCommForwarder::Scada

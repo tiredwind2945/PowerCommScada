@@ -1,5 +1,6 @@
 #include "MySqlDriverRegistration.h"
 #include "ForwardingArtifactPrivate.h"
+#include "ControlPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -381,6 +382,35 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(failure);
         }
         copyForwarding.finish();
+        QSqlQuery controlTargets(m_impl->database);
+        controlTargets.prepare(QStringLiteral("SELECT targets_json FROM project_control_targets WHERE revision_id=?"));
+        controlTargets.addBindValue(draft.basedOnRevisionId);
+        if (!controlTargets.exec()) {
+            const auto failure = sqlError(QStringLiteral("无法读取基线控制目标"),controlTargets.lastError(),
+                QStringLiteral("MYSQL_REVISION_CONTROL_READ_FAILED"));
+            m_impl->database.rollback(); return DbResult<project::ProjectRevision>::failure(failure);
+        }
+        if (controlTargets.next()) {
+            control::ControlTargetSet set;
+            if (!control::decodeControlTargetSet(controlTargets.value(0).toByteArray(),&set)
+                || set.projectId != draft.projectId || set.revisionId != draft.basedOnRevisionId) {
+                m_impl->database.rollback();
+                return DbResult<project::ProjectRevision>::failure(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("基线控制目标无效"),QStringLiteral("MYSQL_REVISION_CONTROL_INVALID")));
+            }
+            controlTargets.finish(); set.revisionId = draft.revisionId;
+            set.rowVersion = 1; set.revisionRowVersion = 1;
+            for (auto &target : set.targets) target.configRevision = draft.revisionId;
+            const auto bytes = control::encodeControlTargetSet(set);
+            controlTargets.prepare(QStringLiteral("INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES(?,1,?)"));
+            controlTargets.addBindValue(draft.revisionId); controlTargets.addBindValue(bytes);
+            if (bytes.isEmpty() || !controlTargets.exec()) {
+                const auto failure = sqlError(QStringLiteral("无法继承基线控制目标"),controlTargets.lastError(),
+                    QStringLiteral("MYSQL_REVISION_CONTROL_COPY_FAILED"));
+                m_impl->database.rollback(); return DbResult<project::ProjectRevision>::failure(failure);
+            }
+        }
+        controlTargets.finish();
     }
     QSqlQuery bump(m_impl->database);
     bump.prepare(QStringLiteral(
@@ -858,6 +888,8 @@ MySqlProjectRevisionRepository::saveDraftForwardRuntimeModel(
     const auto projectId=source.value(0).toString();source.finish();
     const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,projectId,revisionId,{},modelJson);
     if (!forwardingArtifact) {m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(forwardingArtifact.error());}
+    const auto controlReferences = validateControlReferences(m_impl->database,projectId,revisionId);
+    if (!controlReferences) {m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(controlReferences.error());}
     update.prepare(QStringLiteral(
         "UPDATE project_revisions SET forward_runtime_model=?, "
         "forward_runtime_sha256=?, forward_runtime_source_row_version=?, "

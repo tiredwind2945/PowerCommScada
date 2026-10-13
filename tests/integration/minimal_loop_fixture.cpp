@@ -145,6 +145,7 @@ int main(int argc, char **argv)
     qputenv("POWERCOMMSCADA_LOOP_PEPPER", pepper.toHex());
     config.identity.passwordPepperSecretRefs.insert(
         "identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER");
+    config.controlEnabled=qEnvironmentVariable("POWERCOMMSCADA_CONTROL_SIMULATION")==QStringLiteral("1");
     config.forwardIngress.enabled = true;
     config.forwardIngress.port = unusedPort();
     config.forwardIngress.serverCertificatePath = files.filePath("localhost.crt");
@@ -170,6 +171,7 @@ int main(int argc, char **argv)
             {"allowedOrigins", QJsonArray::fromStringList(config.identity.allowedOrigins)},
             {"mysql", mysql}, {"passwordPepperSecretRefs", QJsonObject{
                 {"identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER"}}}}},
+        {"control",QJsonObject{{"enabled",config.controlEnabled}}},
         {"forwardIngress", QJsonObject{{"enabled", true}, {"listenAddress", "127.0.0.1"},
             {"port", config.forwardIngress.port},
             {"serverCertificatePath", config.forwardIngress.serverCertificatePath},
@@ -216,7 +218,7 @@ int main(int argc, char **argv)
     forward.setStandardErrorFile(files.filePath("forward.log"), QIODevice::Append);
     const QString forwardData = files.filePath("forward-data");
     if (!QDir().mkdir(forwardData)) return 1;
-    const QStringList forwardArguments{
+    QStringList forwardArguments{
         "--data-dir", forwardData,
         "--managed-snapshot", files.filePath("forward-data/applied.json"),
         "--managed-node-id", "loop-node", "--managed-authority-id", "scada-loop", "--managed-machine-id", "loop-machine",
@@ -224,6 +226,7 @@ int main(int argc, char **argv)
         "--scada-peer-name", "localhost", "--scada-client-cert", files.filePath("client.crt"),
         "--scada-client-key", files.filePath("client.key"),
         "--scada-ca", files.filePath("localhost.crt"), "--allow-first-activation"};
+    if(config.controlEnabled) forwardArguments.append({"--control-simulation-journal",files.filePath("forward-data/control-simulation.sqlite")});
     auto stopForward = [&] {
         if (forward.state() == QProcess::NotRunning) return;
         forward.terminate();

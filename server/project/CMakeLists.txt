@@ -1,6 +1,11 @@
 powercommscada_add_module(powercommscada_project project)
 
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/ControlPackageCodec.h
+    src/ControlPackageCodec.cpp)
+target_link_libraries(powercommscada_project PUBLIC powercommscada_control)
+
+target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ForwardingConfiguration.h
     include/powercommscada/project/IForwardingRepository.h
     src/ForwardingConfiguration.cpp

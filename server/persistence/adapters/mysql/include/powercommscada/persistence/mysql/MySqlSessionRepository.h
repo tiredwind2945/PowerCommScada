@@ -22,6 +22,7 @@ public:
         const identity::SessionRecord &session) override;
     DbResult<std::optional<identity::SessionRecord>> findByTokenHash(
         QByteArrayView tokenHash) override;
+    DbResult<std::optional<identity::SessionRecord>> findById(QStringView sessionId) override;
     DbResult<identity::SessionRecord> recordActivity(
         QStringView sessionId, quint64 expectedRowVersion,
         const QDateTime &activityUtc, const QDateTime &idleExpiresAtUtc) override;

@@ -54,6 +54,8 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlEventConsumerRepository.cpp
     src/MySqlEventHistorySampleRepository.cpp
     src/MySqlHistorySampleRepository.cpp
+    include/powercommscada/persistence/mysql/MySqlControlRepository.h
+    src/MySqlControlRepository.cpp
 )
 
 add_executable(powercommscada-migrate-mysql
@@ -68,6 +70,7 @@ target_link_libraries(powercommscada_persistence_mysql
            powercommscada_integration_forward
            powercommscada_screens
            powercommscada_equipment
+           powercommscada_control
     PRIVATE Qt6::Sql
 )
 
@@ -266,3 +269,11 @@ target_sources(powercommscada_persistence_mysql PRIVATE
     src/MySqlAlarmRuntimeRepository.cpp
 )
 target_link_libraries(powercommscada_persistence_mysql PUBLIC powercommscada_alarm)
+
+set(_control_migrations)
+foreach(_control_migration IN ITEMS 0030_01_control_targets.sql 0030_02_control_operations.sql 0030_03_control_commands.sql)
+    set_source_files_properties("${_event_migrations}/${_control_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_control_migration}")
+    list(APPEND _control_migrations "${_event_migrations}/${_control_migration}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_control_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_control_migrations})

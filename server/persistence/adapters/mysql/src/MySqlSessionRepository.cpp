@@ -245,6 +245,17 @@ DbResult<identity::SessionRecord> MySqlSessionRepository::create(
     return DbResult<identity::SessionRecord>::success(*created.value());
 }
 
+DbResult<std::optional<identity::SessionRecord>> MySqlSessionRepository::findById(QStringView sessionId)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread) return DbResult<std::optional<identity::SessionRecord>>::failure(thread.error());
+    const auto uuid = QUuid::fromString(sessionId);
+    if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != sessionId)
+        return DbResult<std::optional<identity::SessionRecord>>::failure(fixedError(
+            DbErrorCode::InvalidData, QStringLiteral("会话 ID 必须为稳定 UUID"), QStringLiteral("SESSION_ID_INVALID")));
+    return findBySessionId(sessionId);
+}
+
 DbResult<std::optional<identity::SessionRecord>>
 MySqlSessionRepository::findByTokenHash(QByteArrayView tokenHash)
 {

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v1/command-request.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "commandId",
+    "idempotencyKey",
+    "targetId",
+    "parameter",
+    "configRevision",
+    "sourceGeneration",
+    "deadline"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "commandId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "idempotencyKey": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "targetId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "sourceGeneration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 40
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "value"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "none",
+            "boolean",
+            "int64",
+            "decimal"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    }
+  }
+}

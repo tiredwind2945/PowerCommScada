@@ -6,5 +6,8 @@
   },
   "forwardIngress": {
     "enabled": false
+  },
+  "control": {
+    "enabled": false
   }
 }

@@ -1,0 +1,65 @@
+#pragma once
+
+#include "powercommscada/control/IControlRepository.h"
+
+namespace powercommscada::control {
+
+enum class ControlOutcome {
+    Success, InvalidRequest, Disabled, Forbidden, NotFound, Conflict,
+    Unavailable, Unsupported, Expired, UnsafeState
+};
+struct ControlResult {
+    ControlOutcome outcome = ControlOutcome::Unavailable;
+    QString reasonCode;
+    std::optional<ControlCommand> command;
+    bool succeeded() const { return outcome == ControlOutcome::Success && command.has_value(); }
+};
+enum class ControlDispatchOutcome { NotSent, Sent, ResultUnknown };
+
+class ControlService final {
+public:
+    // Authorizer must re-read current user/session/role/authzVersion and evaluate
+    // one binding for this target's scope. The callback must never trust client flags.
+    using Authorizer = std::function<bool(const ControlActor &, QStringView permission,
+        const ControlTarget &, QStringView projectId, const QDateTime &nowUtc)>;
+    using RuntimeProvider = std::function<std::optional<ControlRuntimeState>(
+        QStringView projectId, const ControlTarget &)>;
+    using Dispatcher = std::function<ControlDispatchOutcome(const ControlCommand &)>;
+    using Clock = std::function<QDateTime()>;
+
+    ControlService(IControlRepository &repository, Authorizer authorize,
+        RuntimeProvider runtime, Dispatcher dispatch, bool enabled = false, Clock clock = {});
+    ControlResult request(const ControlRequest &request, const ControlActor &actor,
+                          const QDateTime &nowUtc);
+    ControlResult approve(QStringView projectId, QStringView commandId,
+        quint64 expectedRowVersion, const ControlActor &actor, const QDateTime &nowUtc);
+    ControlResult cancel(QStringView projectId, QStringView commandId,
+        quint64 expectedRowVersion, const ControlActor &actor, const QDateTime &nowUtc);
+    ControlResult dispatch(QStringView projectId, QStringView commandId,
+        quint64 expectedRowVersion, const QDateTime &nowUtc);
+    // Caller must authenticate the Forward node and match this exact TLS epoch.
+    // No simulation receipt can produce FeedbackVerified.
+    ControlResult receipt(QStringView projectId, QStringView commandId,
+        quint64 executionGeneration, ControlStatus result, QString reasonCode,
+        const QDateTime &nowUtc);
+    ControlResult expire(QStringView projectId, QStringView commandId,
+                         const QDateTime &nowUtc);
+
+private:
+    ControlResult load(QStringView projectId, QStringView commandId);
+    ControlResult transition(ControlCommand command, ControlStatus status,
+        QString reason, const QDateTime &nowUtc, std::function<bool()> authorize = {});
+    QString eligibility(const ControlCommand &command, const QDateTime &nowUtc,
+                        bool requireApproval, ControlRuntimeState *runtime = nullptr);
+    bool allowed(const ControlActor &actor, QStringView permission,
+                 const ControlCommand &command, const QDateTime &nowUtc);
+    QDateTime effectiveNow(const QDateTime &supplied) const;
+    IControlRepository &m_repository;
+    Authorizer m_authorize;
+    RuntimeProvider m_runtime;
+    Dispatcher m_dispatch;
+    Clock m_clock;
+    bool m_enabled = false;
+};
+
+} // namespace powercommscada::control

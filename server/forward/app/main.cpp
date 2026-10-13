@@ -85,6 +85,7 @@ int main(int argc, char *argv[])
         QStringLiteral("Configured local node ID for snapshot ownership check"),
         QStringLiteral("id"));
     parser.addOption(managedNodeOption);
+    parser.addOption({QStringLiteral("control-simulation-journal"), QStringLiteral("Explicit isolated control simulator SQLite journal; never sends device commands"), QStringLiteral("path")});
     const QStringList scadaOptions{
         QStringLiteral("scada-host"), QStringLiteral("scada-port"),
         QStringLiteral("scada-peer-name"), QStringLiteral("scada-client-cert"),
@@ -209,6 +210,10 @@ int main(int argc, char *argv[])
     const bool managed = parser.isSet(managedSnapshotOption);
     const bool scadaConnection = parser.isSet(scadaOptions.first());
     bool portValid = false;
+    if (parser.isSet("control-simulation-journal") && !parser.isSet("scada-host")) {
+        qCritical() << "Control simulation requires explicitly configured managed SCADA mode";
+        return 2;
+    }
     const uint requestedPort = parser.value(QStringLiteral("scada-port")).toUInt(&portValid);
     const bool allScadaOptions = std::all_of(scadaOptions.begin(), scadaOptions.end(),
         [&](const QString &name) { return parser.isSet(name) && !parser.value(name).isEmpty(); });
@@ -408,7 +413,9 @@ int main(int argc, char *argv[])
                 hello.sourceProtocols = {QStringLiteral("iec104"), QStringLiteral("iec61850")};
                 hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             }
+            if (parser.isSet("control-simulation-journal")) hello.capabilities.insert(QStringLiteral("controlSimulationV1"));
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
+            scadaClient->setControlSimulationJournal(parser.value("control-simulation-journal"));
             QObject::connect(scadaClient.get(),
                 &PowerCommForwarder::Scada::ManagedScadaTlsClient::admitted,
                 &app, [&] { reconnectDelayMs = 1000; managedWatchdog.start(); });

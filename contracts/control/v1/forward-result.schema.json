@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v1/forward-result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "messageType",
+    "commandId",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "sessionEpoch",
+    "requestSha256",
+    "state",
+    "reasonCode",
+    "simulation"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "const": "ControlResult"
+    },
+    "commandId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+    },
+    "requestSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+    },
+    "state": {
+      "enum": [
+        "protocol_completed",
+        "rejected",
+        "result_unknown"
+      ]
+    },
+    "reasonCode": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "simulation": {
+      "const": true
+    }
+  }
+}

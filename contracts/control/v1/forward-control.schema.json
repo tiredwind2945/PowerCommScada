@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/control/v1/forward-control.schema.json",
+  "description": "Authenticated managed TLS simulation-only command exchange. A server-generated two-second grant is never accepted from Web clients.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/result"
+    },
+    {
+      "$ref": "#/$defs/authorizationCheck"
+    },
+    {
+      "$ref": "#/$defs/authorizationResult"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "messageType",
+        "commandId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "command",
+        "grantUntil"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "messageType": {
+          "const": "ControlRequest"
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(?![\\s\\S])"
+        },
+        "command": {
+          "type": "object"
+        },
+        "grantUntil": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "messageType",
+        "commandId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "state",
+        "reasonCode",
+        "simulation",
+        "requestSha256"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "messageType": {
+          "const": "ControlResult"
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "protocol_completed",
+            "rejected",
+            "result_unknown"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "simulation": {
+          "const": true
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        }
+      }
+    },
+    "authorizationCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "commandId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "requestSha256",
+        "requestId",
+        "messageType"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(?![\\s\\S])"
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
+        },
+        "messageType": {
+          "const": "ControlAuthorizationCheck"
+        }
+      }
+    },
+    "authorizationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "commandId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "requestSha256",
+        "requestId",
+        "messageType",
+        "authorized"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(?![\\s\\S])"
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
+        },
+        "messageType": {
+          "const": "ControlAuthorizationResult"
+        },
+        "authorized": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

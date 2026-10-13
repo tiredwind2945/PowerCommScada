@@ -1,0 +1,83 @@
+"use strict";
+// Invoked by the disposable minimal-loop harness. All configuration and control
+// writes use shipped UI/API paths; no browser interception or device control.
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const {randomBytes}=require("node:crypto");
+const projectId="default-project",revisionId="loop-revision",pointId="loop-point";
+const evidence={};
+const artifactDir=()=>process.env.POWERCOMMSCADA_CONTROL_ARTIFACT_DIR || "/tmp/powercommscada-control-browser";
+function saveEvidence(){const filename=process.env.POWERCOMMSCADA_CONTROL_ARTIFACT;if(!filename)return;fs.mkdirSync(path.dirname(filename),{recursive:true});fs.writeFileSync(filename,JSON.stringify(evidence,null,2)+"\n");}
+function assertSafeView(command){assert.equal(Object.hasOwn(command.actor,"sessionId"),false);assert.equal(Object.hasOwn(command.approver,"sessionId"),false);assert.equal(command.target.executionMode,"simulation");assert.ok(Array.isArray(command.availableActions));}
+
+async function createDraft({page,context,origin,clickApi,until}){
+  await page.locator("#engineering-nav-control").click();const panel=page.locator("#control-management-root");
+  await until(()=>panel.getByRole("button",{name:"新增目标",exact:true}).isEnabled(),value=>value,"control target draft loads with current authorization");
+  const before=await context.request.get(`${origin}/api/v1/control/targets?projectId=${projectId}&revisionId=${revisionId}`);assert.equal(before.status(),200);evidence.draftBefore=await before.json();assert.equal(evidence.draftBefore.targetSet.targets.length,0);
+  for(const approvalRequired of [false,true]){
+    await panel.getByRole("button",{name:"新增目标",exact:true}).click();
+    for(const [label,value]of Object.entries({"负责节点 ID":"loop-node","逻辑点 ID":pointId,"目标绑定 ID":"loop-binding","来源代次":"1"}))await panel.getByLabel(label,{exact:true}).fill(value);
+    const approval=panel.getByLabel("要求另一身份审批",{exact:true});if(approvalRequired)await approval.check();else await approval.uncheck();await panel.getByLabel("工程发布后启用此目标",{exact:true}).check();
+  }
+  const sending=page.waitForRequest(request=>new URL(request.url()).pathname==="/api/v1/control/targets" && request.method()==="PUT");void sending.catch(()=>{});
+  const stored=await clickApi('#control-management-root button:text-is("保存目标草稿")',"/api/v1/control/targets","PUT");evidence.saveRequest=(await sending).postDataJSON();evidence.draftAfter=stored;
+  assert.equal(stored.targetSet.projectId,projectId);assert.equal(stored.targetSet.revisionId,revisionId);assert.equal(stored.targetSet.targets.length,2);assert.ok(stored.targetSet.targets.every(target=>target.enabled && target.executionMode==="simulation" && target.pointId===pointId));
+  evidence.directTargetId=stored.targetSet.targets.find(target=>!target.approvalRequired).targetId;evidence.dualTargetId=stored.targetSet.targets.find(target=>target.approvalRequired).targetId;
+  assert.ok(evidence.saveRequest.operationId);assert.equal(evidence.saveRequest.expectedRowVersion,evidence.draftBefore.targetSet.rowVersion);
+  const receipt=await context.request.get(`${origin}/api/v1/control/target-operations?projectId=${projectId}&operationId=${evidence.saveRequest.operationId}`);assert.equal(receipt.status(),200);evidence.saveReceipt=await receipt.json();assert.deepEqual(evidence.saveReceipt.targetSet,stored.targetSet);
+  const unpublished=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(unpublished.status(),404,"target draft save must not activate runtime controls");
+  const commands=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}`);assert.equal(commands.status(),200);assert.equal((await commands.json()).commands.length,0,"draft editing must not create a command");
+  await until(()=>panel.getByRole("button",{name:"保存目标草稿",exact:true}).isEnabled(),value=>!value,"committed target draft has no unsubmitted changes");fs.mkdirSync(artifactDir(),{recursive:true});await panel.getByRole("heading",{name:"控制目标",exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(artifactDir(),"editor.png"),fullPage:false});saveEvidence();
+}
+
+async function verifyPublished({page,context,origin,clickApi,until,control}){
+  const readPublished=async()=>{const response=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(response.status(),200);return response.json();};
+  const published=await until(readPublished,body=>body.runtime.some(item=>item.targetId===evidence.directTargetId && item.current),"published target gets trusted live simulation observation",20000);
+  evidence.published=published;assert.equal(published.enabled,true);assert.equal(published.simulationOnly,true);assert.equal(published.targetSet.revisionId,revisionId);
+  const runtime=published.runtime.find(item=>item.targetId===evidence.directTargetId);assert.ok(runtime.availableActions.includes("control.request"));
+  const pointUrl=`${origin}/api/v1/realtime/points/latest?projectId=${projectId}&nodeId=loop-node&pointId=${pointId}`;
+  const pointBefore=await(await context.request.get(pointUrl)).json();
+  await page.locator("#ops-tab-control").click();const panel=page.locator("#control-runtime-root");await panel.getByLabel("控制工程 ID",{exact:true}).fill(projectId);await panel.getByRole("button",{name:"读取工程",exact:true}).click();
+  const choose=async id=>{await until(()=>panel.locator(".pc-control-target-list button").filter({hasText:id}).count(),value=>value===1,"published control target appears in runtime");await panel.locator(".pc-control-target-list button").filter({hasText:id}).click();};
+  await choose(evidence.directTargetId);const prepare=panel.getByRole("button",{name:"核对并申请模拟分闸",exact:true});await until(()=>prepare.isEnabled(),value=>value,"authorized simulation control request is enabled");await prepare.click();
+  const dialog=panel.getByRole("dialog",{name:"确认模拟控制申请",exact:true});await dialog.waitFor();const confirmText=await dialog.textContent();assert.ok(confirmText.includes(projectId) && confirmText.includes(revisionId) && confirmText.includes("模拟执行器"));
+  const sending=page.waitForRequest(request=>new URL(request.url()).pathname==="/api/v1/control/commands" && request.method()==="POST");void sending.catch(()=>{});
+  const created=await clickApi('#control-runtime-root button:text-is("确认申请")',"/api/v1/control/commands","POST");evidence.directRequest=(await sending).postDataJSON();evidence.directResponse=created;assertSafeView(created.command);assert.equal(created.command.target.targetId,evidence.directTargetId);
+  const readCommand=async id=>{const response=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}&commandId=${id}`);assert.equal(response.status(),200);const body=await response.json();assert.equal(body.commands.length,1);assertSafeView(body.commands[0]);return body.commands[0];};
+  const completed=await until(()=>readCommand(created.command.commandId),command=>command.status==="protocol_completed","authenticated Forward simulation receipt becomes durable protocol completion",20000);evidence.completed=completed;assert.notEqual(completed.status,"feedback_verified");
+  await panel.getByLabel("查询控制命令 ID",{exact:true}).fill(completed.commandId);await clickApi('#control-runtime-root button:text-is("查询命令")',"/api/v1/control/commands","GET");await until(()=>panel.textContent(),value=>value.includes("协议已完成") && value.includes(completed.commandId),"runtime displays distinct protocol completion");
+  assert.equal(await panel.getByRole("button",{name:"取消未发送命令",exact:true}).isEnabled(),false,"a transmitted command cannot be cancelled");
+  const pointAfter=await(await context.request.get(pointUrl)).json();assert.deepEqual(pointAfter.point.value,pointBefore.point.value,"simulation result never mutates the live IEC104 input");evidence.pointUnchanged={before:pointBefore.point.value,after:pointAfter.point.value};
+  await panel.locator(".pc-control-state").last().screenshot({path:path.join(artifactDir(),"protocol-completed.png")});
+
+  const me=await(await context.request.get(`${origin}/api/v1/auth/me`)).json();assert.ok(me.csrfToken);
+  const temporaryPassword=randomBytes(24).toString("base64url"),reviewerPassword=randomBytes(24).toString("base64url");
+  const administration=async payload=>{const response=await context.request.post(`${origin}/api/v1/iam/administration`,{headers:{Origin:origin,"X-CSRF-Token":me.csrfToken},data:{schemaVersion:1,projectId,...payload}});assert.equal(response.status(),200,`reviewer identity setup: ${await response.text()}`);return response.json();};
+  await administration({operation:"createUser",user:{userId:"control-reviewer",username:"controlreviewer",displayName:"隔离控制审批员",enabled:true},password:temporaryPassword});
+  await administration({operation:"createRole",role:{roleId:"control-reviewer-role",name:"隔离模拟控制审批",permissions:["workspace.ops.enter","control.read","control.approve","point.read"],delegablePermissions:[],enabled:true}});
+  await administration({operation:"createBinding",binding:{bindingId:"control-reviewer-binding",subjectType:"human_user",subjectId:"control-reviewer",roleId:"control-reviewer-role",scopeType:"project",scopeId:projectId,validFrom:"",validUntil:"",enabled:true}});
+  const reviewerContext=await context.browser().newContext({ignoreHTTPSErrors:true}),reviewer=await reviewerContext.newPage();
+  try{
+    const reviewerApi=async(selector,route)=>{const waiting=reviewer.waitForResponse(response=>new URL(response.url()).pathname===route && response.request().method()==="POST");void waiting.catch(()=>{});await reviewer.locator(selector).click();const response=await waiting;assert.equal(response.status(),200,await response.text());return response.json();};
+    await reviewer.goto(`${origin}/login`);await reviewer.locator("#username").fill("controlreviewer");await reviewer.locator("#password").fill(temporaryPassword);const restricted=await reviewerApi("#login-button","/api/v1/auth/login");assert.equal(restricted.user.passwordChangeRequired,true);assert.equal(restricted.availableWorkspaces.length,0);
+    await reviewer.locator("#current-password").fill(temporaryPassword);await reviewer.locator("#new-password").fill(reviewerPassword);await reviewer.locator("#confirm-password").fill(reviewerPassword);await reviewerApi("#save-password-button","/api/v1/auth/password");await reviewer.locator("#username").fill("controlreviewer");await reviewer.locator("#password").fill(reviewerPassword);const secondLogin=await reviewerApi("#login-button","/api/v1/auth/login");assert.equal(secondLogin.user.userId,"control-reviewer");assert.equal(secondLogin.availableWorkspaces.length,1);
+    await reviewer.goto(`${origin}/ops`);await reviewer.locator("#ops-tab-control").click();const reviewPanel=reviewer.locator("#control-runtime-root");await reviewPanel.getByLabel("控制工程 ID",{exact:true}).fill(projectId);await reviewPanel.getByRole("button",{name:"读取工程",exact:true}).click();
+    if(control){await control("update",{value:false});await until(async()=>await(await context.request.get(pointUrl)).json(),state=>state.availability==="current" && state.point?.value.value===false,"fresh independent IEC104 observation before dual approval request");}
+    await choose(evidence.dualTargetId);await until(()=>prepare.isEnabled(),value=>value,"dual approval target request is enabled");await prepare.click();const dual=await clickApi('#control-runtime-root button:text-is("确认申请")',"/api/v1/control/commands","POST");assert.equal(dual.command.status,"awaiting_approval");assertSafeView(dual.command);evidence.awaitingApproval=dual.command;
+  const selfApproval=await context.request.post(`${origin}/api/v1/control/approve`,{headers:{Origin:origin,"X-CSRF-Token":me.csrfToken},data:{schemaVersion:1,projectId,commandId:dual.command.commandId,expectedRowVersion:dual.command.rowVersion}});assert.equal(selfApproval.status(),403);evidence.selfApproval={status:selfApproval.status(),body:await selfApproval.json()};assert.equal(evidence.selfApproval.body.code,"CONTROL_SELF_APPROVAL_FORBIDDEN");
+  await panel.getByLabel("查询控制命令 ID",{exact:true}).fill(dual.command.commandId);await clickApi('#control-runtime-root button:text-is("查询命令")',"/api/v1/control/commands","GET");assert.equal(await panel.getByRole("button",{name:"核对并审批",exact:true}).isEnabled(),false,"requester cannot approve own command in the shipped UI");
+    await reviewPanel.getByLabel("查询控制命令 ID",{exact:true}).fill(dual.command.commandId);await reviewPanel.getByRole("button",{name:"查询命令",exact:true}).click();const approvalButton=reviewPanel.getByRole("button",{name:"核对并审批",exact:true});await until(()=>approvalButton.isEnabled(),value=>value,"other current identity receives target-scoped approval capability");await approvalButton.click();await reviewer.getByRole("dialog",{name:"确认审批此命令",exact:true}).waitFor();const approving=reviewer.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/control/approve" && response.request().method()==="POST");void approving.catch(()=>{});await reviewPanel.getByRole("button",{name:"确认审批",exact:true}).click();const approvedResponse=await approving;assert.equal(approvedResponse.status(),200,await approvedResponse.text());evidence.approvalResponse=await approvedResponse.json();assertSafeView(evidence.approvalResponse.command);
+    const dualCompleted=await until(()=>readCommand(dual.command.commandId),command=>command.status==="protocol_completed","two distinct authenticated identities produce durable simulation protocol completion",20000);assert.equal(dualCompleted.approver.actorId,"control-reviewer");assert.notEqual(dualCompleted.actor.actorId,dualCompleted.approver.actorId);evidence.dualCompleted=dualCompleted;
+    await reviewPanel.locator(".pc-control-state").last().screenshot({path:path.join(artifactDir(),"dual-approval.png")});
+    if(control){await control("update",{value:true});await until(async()=>await(await context.request.get(pointUrl)).json(),state=>state.availability==="current" && state.point?.value.value===true,"fresh independent IEC104 observation before cancellation request");}
+    await until(()=>prepare.isEnabled(),value=>value,"original requester can create a separate pending command");await prepare.click();const next=await clickApi('#control-runtime-root button:text-is("确认申请")',"/api/v1/control/commands","POST");assert.equal(next.command.status,"awaiting_approval");evidence.pendingCancellation=next.command;
+    await panel.getByLabel("查询控制命令 ID",{exact:true}).fill(next.command.commandId);await clickApi('#control-runtime-root button:text-is("查询命令")',"/api/v1/control/commands","GET");
+  const cancel=panel.getByRole("button",{name:"取消未发送命令",exact:true});await until(()=>cancel.isEnabled(),value=>value,"currently authorized pending command may be cancelled");await cancel.click();const cancelled=await clickApi('#control-runtime-root button:text-is("确认取消")',"/api/v1/control/cancel","POST");assert.equal(cancelled.command.status,"cancelled");evidence.cancelled=cancelled.command;
+  const retained=await readCommand(next.command.commandId);assert.equal(retained.status,"cancelled");assert.equal(retained.actor.actorId,next.command.actor.actorId);evidence.cancelledRetained=retained;
+  await until(()=>panel.textContent(),value=>value.includes("发送前已取消"),"runtime renders durable pre-send cancellation");await panel.locator(".pc-control-state").last().screenshot({path:path.join(artifactDir(),"cancelled.png")});saveEvidence();
+  console.log("PASS: real MySQL/browser control target draft → publication → authenticated Forward simulation protocol completion → distinct identity browser approval → safe HTTP view → self-approval rejected → pending cancellation; live point unchanged");
+  }finally{await reviewerContext.close();}
+}
+async function guarded(name,scenario,args){try{return await scenario(args);}catch(error){fs.mkdirSync(artifactDir(),{recursive:true});try{await args.page.screenshot({path:path.join(artifactDir(),`${name}-failure.png`),fullPage:true});}catch{}saveEvidence();throw error;}}
+module.exports={createDraft:args=>guarded("editor",createDraft,args),verifyPublished:args=>guarded("runtime",verifyPublished,args)};

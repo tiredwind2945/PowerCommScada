@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v1/target-set.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "rowVersion",
+    "revisionRowVersion",
+    "targets"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "#/$defs/id"
+    },
+    "rowVersion": {
+      "$ref": "#/$defs/version"
+    },
+    "revisionRowVersion": {
+      "$ref": "#/$defs/version"
+    },
+    "targets": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/target"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}(?![\\s\\S])"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})(?![\\s\\S])"
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetId",
+        "equipmentId",
+        "nodeId",
+        "pointId",
+        "targetBindingId",
+        "action",
+        "parameterType",
+        "minimum",
+        "maximum",
+        "approvalRequired",
+        "configRevision",
+        "sourceGeneration",
+        "enabled",
+        "executionMode"
+      ],
+      "properties": {
+        "targetId": {
+          "$ref": "#/$defs/id"
+        },
+        "equipmentId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "targetBindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "action": {
+          "enum": [
+            "open",
+            "close",
+            "start",
+            "stop",
+            "setpoint"
+          ]
+        },
+        "parameterType": {
+          "enum": [
+            "none",
+            "boolean",
+            "int64",
+            "decimal"
+          ]
+        },
+        "minimum": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "maximum": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "approvalRequired": {
+          "type": "boolean"
+        },
+        "configRevision": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "executionMode": {
+          "enum": [
+            "simulation",
+            "protocol"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "nodeId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "open",
+                  "close",
+                  "start",
+                  "stop"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameterType": {
+                "const": "none"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "parameterType": {
+                "enum": [
+                  "boolean",
+                  "int64",
+                  "decimal"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parameterType": {
+                "enum": [
+                  "none",
+                  "boolean"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "minimum": {
+                "const": ""
+              },
+              "maximum": {
+                "const": ""
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

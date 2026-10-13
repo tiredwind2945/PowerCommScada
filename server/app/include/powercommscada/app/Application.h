@@ -26,6 +26,7 @@ class IdentityAdministrationHttpApi;
 class ProjectHttpApi;
 class ScreenHttpApi;
 class EquipmentHttpApi;
+class ControlHttpApi;
 class ForwardingHttpApi;
 class RuntimeCatalogHttpApi;
 class RealtimePointSetHttpApi;
@@ -85,6 +86,7 @@ private:
     std::unique_ptr<IdentityAdministrationHttpApi> m_identityAdministrationHttpApi;
     std::unique_ptr<ProjectHttpApi> m_projectHttpApi;
     std::unique_ptr<ScreenHttpApi> m_screenHttpApi;
+    std::unique_ptr<ControlHttpApi> m_controlHttpApi;
     std::unique_ptr<EquipmentHttpApi> m_equipmentHttpApi;
     std::unique_ptr<ForwardingHttpApi> m_forwardingHttpApi;
     std::unique_ptr<RuntimeCatalogHttpApi> m_runtimeCatalogHttpApi;

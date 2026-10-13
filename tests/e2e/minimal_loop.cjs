@@ -378,6 +378,7 @@ async function main() {
       await require("./equipment_scenario.cjs").createDraft({page, context, origin, clickApi, until});
       assert.equal((await status()).clients, 0, "equipment draft must not start collection");
     }
+    if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").createDraft({page,context,origin,clickApi,until});
     if(forwardingEnabled){
       await require("./forwarding_scenario.cjs").createDraft({page,context,origin,clickApi,until,forwardingUdpPort:info.forwardingUdpPort});
       const dormant=await status();assert.equal(dormant.clients,0);assert.equal(dormant.forwardingReceived,0,"saving forwarding draft must not transmit");
@@ -438,6 +439,7 @@ async function main() {
     await until(readPoint, value => value.availability === "current"
       && value.point?.value.value === true, "first live snapshot");
     await page.goto(`${origin}/ops`);
+    if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
     if(forwardingEnabled){await require("./forwarding_scenario.cjs").verifyPublished({page,context,origin});await forwarded(true);}
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});

@@ -20,6 +20,8 @@ constexpr std::array kPermissionKeys = {
     "history.read",
     "history.export",
     "control.request",
+    "control.read",
+    "control.edit",
     "control.approve",
     "control.cancel",
     "project.read",

@@ -35,6 +35,10 @@ add_library(powercommscada_app STATIC
     src/DraftArtifactComposition.cpp
     src/ProjectHttpApi.cpp
     src/ScreenHttpApi.cpp
+    src/ControlHttpApi.cpp
+    src/ControlForwardBridge.cpp
+    include/powercommscada/app/ControlHttpApi.h
+    include/powercommscada/app/ControlForwardBridge.h
     src/EquipmentHttpApi.cpp
     include/powercommscada/app/EquipmentHttpApi.h
     src/ForwardingHttpApi.cpp
@@ -124,6 +128,7 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/src/common/*"
     "${_powercommscada_web_root}/src/engineering/*"
     "${_powercommscada_web_root}/features/screens/*"
+    "${_powercommscada_web_root}/features/control/*"
     "${_powercommscada_web_root}/features/equipment/*"
     "${_powercommscada_web_root}/features/forwarding/*"
     "${_powercommscada_web_root}/features/data/*"

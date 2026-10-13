@@ -4,6 +4,8 @@
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
 #include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/ScreenHttpApi.h"
+#include "powercommscada/app/ControlHttpApi.h"
+#include "powercommscada/app/ControlForwardBridge.h"
 #include "powercommscada/app/EquipmentHttpApi.h"
 #include "powercommscada/app/ForwardingHttpApi.h"
 #include "powercommscada/app/RuntimeCatalogHttpApi.h"
@@ -443,11 +445,17 @@ bool Application::start(QString *error)
 
     if (!m_routesRegistered) {
         registerRoutes();
+        if (m_controlHttpApi && !m_controlHttpApi->reconcile(error)) {
+            if (m_forwardIngress) m_forwardIngress->stop();
+            if (m_authentication) m_authentication->stop();
+            return false;
+        }
         m_routesRegistered = true;
     }
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
     if (m_screenHttpApi) m_screenHttpApi->resume();
     if (m_equipmentHttpApi) m_equipmentHttpApi->resume();
+    if (m_controlHttpApi) m_controlHttpApi->resume();
     if (m_forwardingHttpApi) m_forwardingHttpApi->resume();
     if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->resume();
 
@@ -460,6 +468,7 @@ bool Application::start(QString *error)
         if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
         if (m_screenHttpApi) m_screenHttpApi->stop();
         if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
+        if (m_controlHttpApi) m_controlHttpApi->stop();
         if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
         if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
         stopPointCheckpoints();
@@ -501,6 +510,7 @@ void Application::stop()
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
     if (m_screenHttpApi) m_screenHttpApi->stop();
     if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
+    if (m_controlHttpApi) m_controlHttpApi->stop();
     if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
     if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
     stopPointCheckpoints();
@@ -755,6 +765,23 @@ void Application::registerRoutes()
             return HealthCheckResult{m_forwardingHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_forwardingHttpApi->inFlight()).arg(m_forwardingHttpApi->rejectedCount())};
         });
+        m_controlHttpApi = std::make_unique<ControlHttpApi>(*m_authentication, policy,
+            createMySqlControlHttpBackendFactory(m_config.identity,m_secrets),
+            [this](QStringView project,const control::ControlTarget &target) {
+                return readControlRuntime(m_forwardIngress.get(),project,target);
+            }, [this](const control::ControlCommand &command,std::function<bool()> authorize) {
+                return dispatchControl(m_forwardIngress.get(),command,std::move(authorize));
+            }, m_config.controlEnabled);
+        m_transport->addAsyncRoute("GET", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->targets(r);});
+        m_transport->addAsyncRoute("PUT", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->saveTargets(r);});
+        m_transport->addAsyncRoute("GET", "/api/v1/control/target-operations", [this](const auto &r){return m_controlHttpApi->targetOperation(r);});
+        m_transport->addAsyncRoute("GET", "/api/v1/control/published-targets", [this](const auto &r){return m_controlHttpApi->published(r);});
+        m_transport->addAsyncRoute("GET", "/api/v1/control/commands", [this](const auto &r){return m_controlHttpApi->commands(r);});
+        m_transport->addAsyncRoute("POST", "/api/v1/control/commands", [this](const auto &r){return m_controlHttpApi->request(r);});
+        m_transport->addAsyncRoute("POST", "/api/v1/control/approve", [this](const auto &r){return m_controlHttpApi->approve(r);});
+        m_transport->addAsyncRoute("POST", "/api/v1/control/cancel", [this](const auto &r){return m_controlHttpApi->cancel(r);});
+        m_health.addCheck("control-tasks",[this]{return HealthCheckResult{m_controlHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
+            QStringLiteral("enabled=%1; simulationOnly=true; inFlight=%2; rejected=%3").arg(m_config.controlEnabled).arg(m_controlHttpApi->inFlight()).arg(m_controlHttpApi->rejectedCount())};});
         m_equipmentHttpApi = std::make_unique<EquipmentHttpApi>(*m_authentication, policy,
             createMySqlEquipmentHttpBackendFactory(m_config.identity, m_secrets));
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/equipment/draft"),

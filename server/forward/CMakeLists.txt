@@ -19,6 +19,8 @@ endfunction()
 # Configuration authority reads the managed snapshot format, so its codecs sit
 # below both local storage and the SCADA transport rather than creating a cycle.
 powercomm_forward_library(powercommforwarder_scada_protocol
+    integration/scada/controlsimulationguard.cpp
+    integration/scada/controlsimulationguard.h
     integration/scada/forwardhandshake.cpp
     integration/scada/forwardhandshake.h
     integration/scada/configpublication.cpp
@@ -29,6 +31,8 @@ powercomm_forward_library(powercommforwarder_scada_protocol
 target_link_libraries(powercommforwarder_scada_protocol PUBLIC Qt6::Core)
 
 powercomm_forward_library(powercommforwarder_storage
+    infrastructure/repositories/controlsimulationrepository.cpp
+    infrastructure/repositories/controlsimulationrepository.h
     infrastructure/configauthority.cpp
     infrastructure/configauthority.h
     infrastructure/durableeventqueue.cpp

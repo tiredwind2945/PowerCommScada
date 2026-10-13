@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS control_commands (
+    project_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    command_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    actor_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    node_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    target_binding_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    idempotency_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    row_version BIGINT UNSIGNED NOT NULL,
+    command_status VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    deadline_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    archived BOOLEAN NOT NULL DEFAULT FALSE,
+    command_json MEDIUMBLOB NOT NULL,
+    PRIMARY KEY (project_id,command_id),
+    UNIQUE KEY uq_ctrl_cmd_idem (project_id,actor_id,idempotency_key),
+    INDEX ix_ctrl_cmd_target (project_id,node_id,target_binding_id,archived,command_status),
+    INDEX ix_ctrl_cmd_pending (project_id,archived,command_status,deadline_at),
+    CONSTRAINT fk_ctrl_cmd_proj FOREIGN KEY (project_id) REFERENCES projects(project_id),
+    CONSTRAINT chk_ctrl_cmd_ver CHECK (row_version > 0),
+    CONSTRAINT chk_ctrl_cmd_size CHECK (OCTET_LENGTH(command_json) BETWEEN 1 AND 32768)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs

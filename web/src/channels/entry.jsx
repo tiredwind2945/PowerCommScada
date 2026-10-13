@@ -1,3 +1,5 @@
+import {ControlEditor} from '../../features/control/ControlEditor.jsx';
+import {ControlRuntime} from '../../features/control/ControlRuntime.jsx';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ScadaChannels} from './ScadaChannels.jsx';
@@ -99,4 +101,7 @@ export function updateBindings(context) {
   bindingRoot ||= createRoot(element);
   bindingRoot.render(<ScadaBindings key={`${context.epoch}:${context.projectId}`} context={context}/>);
 }
-export function reset() {identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);dataBrowserRoot?.render(null);}
+let controlRoot,controlRuntimeRoot;
+export function updateControl(context){const element=document.getElementById("control-management-root");if(!element)return;controlRoot ||= createRoot(element);controlRoot.render(<ControlEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);}
+export function updateControlRuntime(context){const element=document.getElementById("control-runtime-root");if(!element)return;controlRuntimeRoot ||= createRoot(element);controlRuntimeRoot.render(<ControlRuntime key={context.epoch} context={context}/>);}
+export function reset() {controlRoot?.render(null);controlRuntimeRoot?.render(null);identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);dataBrowserRoot?.render(null);}

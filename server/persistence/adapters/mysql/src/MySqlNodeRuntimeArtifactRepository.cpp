@@ -1,6 +1,7 @@
 #include "MySqlDriverRegistration.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
+#include "ControlPersistencePrivate.h"
 #include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
@@ -169,6 +170,8 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
     const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
         model.projectId,model.revisionId,model.nodeId,model.modelJson);
     if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    const auto controlReferences = validateControlReferences(m_impl->database,model.projectId,model.revisionId);
+    if (!controlReferences) return fail(controlReferences.error());
     QSqlQuery owner(m_impl->database);
     owner.prepare(QStringLiteral(
         "SELECT 1 FROM project_channels WHERE revision_id=? AND node_id=? "

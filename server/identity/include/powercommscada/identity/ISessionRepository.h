@@ -14,6 +14,13 @@ public:
     virtual persistence::DbResult<SessionRecord> create(const SessionRecord &session) = 0;
     virtual persistence::DbResult<std::optional<SessionRecord>> findByTokenHash(
         QByteArrayView tokenHash) = 0;
+    /// Internal authorization lookup by stable session UUID; never returns a token.
+    virtual persistence::DbResult<std::optional<SessionRecord>> findById(QStringView)
+    {
+        return persistence::DbResult<std::optional<SessionRecord>>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("会话 ID 查证不可用"),
+            QStringLiteral("SESSION_ID_LOOKUP_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<SessionRecord> recordActivity(
         QStringView sessionId, quint64 expectedRowVersion,
         const QDateTime &activityUtc, const QDateTime &idleExpiresAtUtc) = 0;

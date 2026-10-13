@@ -1,0 +1,317 @@
+#include "powercommscada/control/Control.h"
+
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QRegularExpression>
+#include <QSet>
+#include <algorithm>
+
+namespace powercommscada::control {
+namespace {
+bool fail(QString text, QString *error) { if (error) *error = std::move(text); return false; }
+bool utc(const QDateTime &time) { return time.isValid() && time.timeSpec() == Qt::UTC; }
+QString date(const QDateTime &time) { return time.isValid() ? time.toString(Qt::ISODateWithMs) : QString{}; }
+bool version(const QJsonValue &value, quint64 *out) {
+    if (!value.isString()) return false;
+    bool ok = false; const auto text = value.toString(); const auto number = text.toULongLong(&ok);
+    if (!ok || QString::number(number) != text) return false;
+    *out = number; return true;
+}
+bool fields(const QJsonObject &object, const QSet<QString> &keys) {
+    if (object.size() != keys.size()) return false;
+    for (auto it = object.begin(); it != object.end(); ++it) if (!keys.contains(it.key())) return false;
+    return true;
+}
+bool strings(const QJsonObject &object, std::initializer_list<const char *> keys) {
+    for (const auto *key : keys) if (!object[QLatin1String(key)].isString()) return false;
+    return true;
+}
+bool integer(QStringView text, qint64 *out) {
+    static const QRegularExpression expression(QStringLiteral("\\A(0|-?[1-9][0-9]*)\\z"));
+    if (!expression.match(text.toString()).hasMatch()) return false;
+    bool ok = false; *out = text.toString().toLongLong(&ok); return ok;
+}
+struct ExactDecimal { bool negative=false; QString digits; int exponent=0; };
+bool decimal(QStringView text, ExactDecimal *out) {
+    static const QRegularExpression expression(QStringLiteral("\\A-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\z"));
+    if (text.isEmpty() || text.size() > 64 || !expression.match(text.toString()).hasMatch()) return false;
+    ExactDecimal number;auto mantissa=text.toString();number.negative=mantissa.startsWith('-');
+    if(number.negative)mantissa.remove(0,1);
+    const auto scientific=mantissa.indexOf(QRegularExpression(QStringLiteral("[eE]")));
+    if(scientific>=0){bool ok=false;number.exponent=mantissa.mid(scientific+1).toInt(&ok);
+        if(!ok||number.exponent < -308||number.exponent > 308)return false;mantissa.truncate(scientific);}
+    const auto dot=mantissa.indexOf('.');
+    if(dot>=0){number.exponent-=mantissa.size()-dot-1;mantissa.remove(dot,1);}
+    while(mantissa.size()>1&&mantissa.front()=='0')mantissa.remove(0,1);
+    if(mantissa=="0"){number.negative=false;number.exponent=0;}
+    else while(mantissa.size()>1&&mantissa.back()=='0'){mantissa.chop(1);++number.exponent;}
+    number.digits=mantissa;*out=std::move(number);return true;
+}
+int compare(const ExactDecimal &left,const ExactDecimal &right) {
+    if(left.negative!=right.negative)return left.negative?-1:1;
+    int result=0;
+    if(left.digits=="0"||right.digits=="0")result=left.digits==right.digits?0:left.digits=="0"?-1:1;
+    else {
+        const int leftMagnitude=left.digits.size()+left.exponent,rightMagnitude=right.digits.size()+right.exponent;
+        if(leftMagnitude!=rightMagnitude)result=leftMagnitude<rightMagnitude?-1:1;
+        else {const auto length=std::max(left.digits.size(),right.digits.size());
+            for(qsizetype i=0;i<length;++i){const QChar a=i<left.digits.size()?left.digits[i]:QChar('0');const QChar b=i<right.digits.size()?right.digits[i]:QChar('0');
+                if(a!=b){result=a<b?-1:1;break;}}
+        }
+    }
+    return left.negative?-result:result;
+}
+bool actorValid(const ControlActor &actor, bool optional = false) {
+    if (optional && actor.actorId.isEmpty() && actor.sessionId.isEmpty() && !actor.authzVersion) return true;
+    static const QRegularExpression uuid(QStringLiteral("\\A[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\z"));
+    return isControlIdentifier(actor.actorId) && uuid.match(actor.sessionId).hasMatch() && actor.authzVersion;
+}
+QJsonObject actorJson(const ControlActor &actor) {
+    return {{"actorId",actor.actorId},{"sessionId",actor.sessionId},{"authzVersion",QString::number(actor.authzVersion)}};
+}
+bool readActor(const QJsonValue &value, ControlActor *actor) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    if (!fields(object,{"actorId","sessionId","authzVersion"}) || !strings(object,{"actorId","sessionId"})
+        || !version(object["authzVersion"],&actor->authzVersion)) return false;
+    actor->actorId = object["actorId"].toString(); actor->sessionId = object["sessionId"].toString(); return true;
+}
+QJsonObject parameterJson(const ControlParameter &parameter) {
+    return {{"type",controlParameterTypeName(parameter.type)},{"value",parameter.value}};
+}
+bool readTarget(const QJsonValue &value, ControlTarget *target) {
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    if (!fields(object,{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType",
+            "minimum","maximum","approvalRequired","configRevision","sourceGeneration","enabled","executionMode"})
+        || !strings(object,{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType",
+            "minimum","maximum","configRevision","sourceGeneration","executionMode"})
+        || !object["enabled"].isBool() || !object["approvalRequired"].isBool()
+        || !parseControlAction(object["action"].toString(),&target->action)
+        || !parseControlParameterType(object["parameterType"].toString(),&target->parameterType)) return false;
+    target->targetId=object["targetId"].toString(); target->equipmentId=object["equipmentId"].toString();
+    target->nodeId=object["nodeId"].toString(); target->pointId=object["pointId"].toString();
+    target->targetBindingId=object["targetBindingId"].toString(); target->minimum=object["minimum"].toString();
+    target->maximum=object["maximum"].toString(); target->approvalRequired=object["approvalRequired"].toBool();
+    target->configRevision=object["configRevision"].toString(); target->sourceGeneration=object["sourceGeneration"].toString();
+    target->enabled=object["enabled"].toBool(); target->executionMode=object["executionMode"].toString();
+    return validateControlTarget(*target);
+}
+QJsonObject identityJson(const ControlCommand &command) {
+    return {{"schemaVersion",1},{"projectId",command.projectId},{"commandId",command.commandId},
+        {"idempotencyKey",command.idempotencyKey},{"target",controlTargetToJson(command.target)},
+        {"parameter",parameterJson(command.parameter)},{"actor",actorJson(command.actor)},
+        {"deadline",date(command.deadlineUtc)}};
+}
+}
+
+QString controlActionName(ControlAction value) {
+    switch(value) { case ControlAction::Open:return "open"; case ControlAction::Close:return "close";
+    case ControlAction::Start:return "start"; case ControlAction::Stop:return "stop"; case ControlAction::Setpoint:return "setpoint"; }
+    return {};
+}
+QString controlParameterTypeName(ControlParameterType value) {
+    switch(value) { case ControlParameterType::None:return "none"; case ControlParameterType::Boolean:return "boolean";
+    case ControlParameterType::Int64:return "int64"; case ControlParameterType::Decimal:return "decimal"; }
+    return {};
+}
+QString controlStatusName(ControlStatus value) {
+    switch(value) { case ControlStatus::AwaitingApproval:return "awaiting_approval"; case ControlStatus::Ready:return "ready";
+    case ControlStatus::Dispatching:return "dispatching"; case ControlStatus::Sent:return "sent";
+    case ControlStatus::ProtocolCompleted:return "protocol_completed"; case ControlStatus::FeedbackVerified:return "feedback_verified";
+    case ControlStatus::Rejected:return "rejected"; case ControlStatus::Expired:return "expired";
+    case ControlStatus::Cancelled:return "cancelled"; case ControlStatus::ResultUnknown:return "result_unknown"; }
+    return {};
+}
+bool parseControlAction(QStringView text, ControlAction *out) {
+    if (!out) return false;
+    for(auto value:{ControlAction::Open,ControlAction::Close,ControlAction::Start,ControlAction::Stop,ControlAction::Setpoint})
+        if(text==controlActionName(value)) { *out=value; return true; }
+    return false;
+}
+bool parseControlParameterType(QStringView text, ControlParameterType *out) {
+    if (!out) return false;
+    for(auto value:{ControlParameterType::None,ControlParameterType::Boolean,ControlParameterType::Int64,ControlParameterType::Decimal})
+        if(text==controlParameterTypeName(value)) { *out=value; return true; }
+    return false;
+}
+bool parseControlStatus(QStringView text, ControlStatus *out) {
+    if (!out) return false;
+    for(auto value:{ControlStatus::AwaitingApproval,ControlStatus::Ready,ControlStatus::Dispatching,ControlStatus::Sent,
+            ControlStatus::ProtocolCompleted,ControlStatus::FeedbackVerified,ControlStatus::Rejected,
+            ControlStatus::Expired,ControlStatus::Cancelled,ControlStatus::ResultUnknown})
+        if(text==controlStatusName(value)) { *out=value; return true; }
+    return false;
+}
+bool isControlIdentifier(QStringView text) {
+    static const QRegularExpression expression(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
+    return expression.match(text.toString()).hasMatch();
+}
+bool controlStatusTerminal(ControlStatus status) {
+    return status==ControlStatus::ProtocolCompleted || status==ControlStatus::FeedbackVerified
+        || status==ControlStatus::Rejected || status==ControlStatus::Expired
+        || status==ControlStatus::Cancelled || status==ControlStatus::ResultUnknown;
+}
+bool controlTransitionAllowed(ControlStatus previous, ControlStatus next) {
+    if(previous==next) return false;
+    if(previous==ControlStatus::AwaitingApproval)
+        return next==ControlStatus::Ready || next==ControlStatus::Rejected || next==ControlStatus::Expired || next==ControlStatus::Cancelled;
+    if(previous==ControlStatus::Ready)
+        return next==ControlStatus::Dispatching || next==ControlStatus::Rejected || next==ControlStatus::Expired || next==ControlStatus::Cancelled;
+    if(previous==ControlStatus::Dispatching)
+        return next==ControlStatus::Sent || next==ControlStatus::Rejected || next==ControlStatus::ResultUnknown;
+    if(previous==ControlStatus::Sent)
+        return next==ControlStatus::ProtocolCompleted || next==ControlStatus::Rejected || next==ControlStatus::ResultUnknown;
+    // A separate future readback verifier may permit ProtocolCompleted -> FeedbackVerified.
+    // No generic receipt or repository transition enables that path in v1.
+    return false;
+}
+bool validateControlTarget(const ControlTarget &target, QString *error) {
+    for(const auto &id:{target.targetId,target.pointId,target.targetBindingId,target.configRevision})
+        if(!isControlIdentifier(id)) return fail("控制目标缺少稳定身份或版本",error);
+    if((target.nodeId.isEmpty()&&target.enabled)||(!target.nodeId.isEmpty()&&!isControlIdentifier(target.nodeId)))
+        return fail("启用目标必须绑定执行节点",error);
+    bool generationOk=false;const auto generation=target.sourceGeneration.toULongLong(&generationOk);
+    if(!generationOk||!generation||QString::number(generation)!=target.sourceGeneration)
+        return fail("来源代次必须为正十进制整数",error);
+    if(!target.equipmentId.isEmpty()&&!isControlIdentifier(target.equipmentId)) return fail("设备标识无效",error);
+    if(target.executionMode!="simulation"&&target.executionMode!="protocol") return fail("控制执行模式无效",error);
+    if(controlActionName(target.action).isEmpty()||controlParameterTypeName(target.parameterType).isEmpty()) return fail("控制类型无效",error);
+    if(target.action!=ControlAction::Setpoint && target.parameterType!=ControlParameterType::None) return fail("离散动作不接受参数",error);
+    if(target.action==ControlAction::Setpoint && target.parameterType==ControlParameterType::None) return fail("设定值必须声明类型",error);
+    if(target.parameterType==ControlParameterType::None||target.parameterType==ControlParameterType::Boolean) {
+        if(!target.minimum.isEmpty()||!target.maximum.isEmpty()) return fail("非数值参数不能声明数值范围",error);
+    } else if(target.parameterType==ControlParameterType::Int64) {
+        qint64 minimum=0,maximum=0;
+        if(!integer(target.minimum,&minimum)||!integer(target.maximum,&maximum)||minimum>maximum) return fail("整数范围无效",error);
+    } else {
+        ExactDecimal minimum,maximum;
+        if(!decimal(target.minimum,&minimum)||!decimal(target.maximum,&maximum)||compare(minimum,maximum)>0) return fail("数值范围无效",error);
+    }
+    return true;
+}
+bool validateControlParameter(const ControlParameter &parameter,const ControlTarget &target,QString *error) {
+    if(parameter.type!=target.parameterType||parameter.value.size()>64) return fail("控制参数类型不匹配",error);
+    if(parameter.type==ControlParameterType::None) return parameter.value.isEmpty()||fail("无参数动作的值必须为空",error);
+    if(parameter.type==ControlParameterType::Boolean) return parameter.value=="true"||parameter.value=="false"||fail("布尔值无效",error);
+    if(parameter.type==ControlParameterType::Int64) {
+        qint64 value=0,minimum=0,maximum=0;
+        return (integer(parameter.value,&value)&&integer(target.minimum,&minimum)&&integer(target.maximum,&maximum)
+                &&value>=minimum&&value<=maximum)||fail("整数参数超出范围或格式无效",error);
+    }
+    ExactDecimal value,minimum,maximum;
+    return (decimal(parameter.value,&value)&&decimal(target.minimum,&minimum)&&decimal(target.maximum,&maximum)
+            &&compare(value,minimum)>=0&&compare(value,maximum)<=0)||fail("数值参数超出范围或格式无效",error);
+}
+bool compareControlDecimals(QStringView left,QStringView right,int *comparison) {
+    ExactDecimal a,b;if(!comparison||!decimal(left,&a)||!decimal(right,&b))return false;*comparison=compare(a,b);return true;
+}
+bool validateControlTargetSet(const ControlTargetSet &set,QString *error) {
+    if(!isControlIdentifier(set.projectId)||!isControlIdentifier(set.revisionId)||set.targets.size()>MaximumControlTargets)
+        return fail("控制目标集合无效或超出容量",error);
+    QSet<QString> ids;
+    for(const auto &target:set.targets) {
+        if(!validateControlTarget(target,error)||target.configRevision!=set.revisionId||ids.contains(target.targetId))
+            return fail("控制目标重复或修订不匹配",error);
+        ids.insert(target.targetId);
+    }
+    return true;
+}
+QJsonObject controlTargetToJson(const ControlTarget &target) {
+    return {{"targetId",target.targetId},{"equipmentId",target.equipmentId},{"nodeId",target.nodeId},
+        {"pointId",target.pointId},{"targetBindingId",target.targetBindingId},{"action",controlActionName(target.action)},
+        {"parameterType",controlParameterTypeName(target.parameterType)},{"minimum",target.minimum},{"maximum",target.maximum},
+        {"approvalRequired",target.approvalRequired},{"configRevision",target.configRevision},
+        {"sourceGeneration",target.sourceGeneration},{"enabled",target.enabled},{"executionMode",target.executionMode}};
+}
+QJsonObject controlTargetSetToJson(const ControlTargetSet &set) {
+    QJsonArray targets; for(const auto &target:set.targets) targets.append(controlTargetToJson(target));
+    return {{"schemaVersion",1},{"projectId",set.projectId},{"revisionId",set.revisionId},
+        {"rowVersion",QString::number(set.rowVersion)},{"revisionRowVersion",QString::number(set.revisionRowVersion)}, {"targets",targets}};
+}
+QByteArray encodeControlTargetSet(const ControlTargetSet &set) {
+    if(!validateControlTargetSet(set))return {};
+    auto bytes=QJsonDocument(controlTargetSetToJson(set)).toJson(QJsonDocument::Compact);
+    return bytes.size()<=MaximumControlTargetSetBytes?bytes:QByteArray{};
+}
+bool decodeControlTargetSet(QByteArrayView payload,ControlTargetSet *out,QString *error) {
+    if(!out||payload.size()>MaximumControlTargetSetBytes)return fail("控制目标载荷超限",error);
+    QJsonParseError parse;const auto document=QJsonDocument::fromJson(payload.toByteArray(),&parse);
+    if(parse.error!=QJsonParseError::NoError||!document.isObject())return fail("控制目标JSON无效",error);
+    const auto object=document.object(); ControlTargetSet set;
+    if(!fields(object,{"schemaVersion","projectId","revisionId","rowVersion","revisionRowVersion","targets"})
+        ||object["schemaVersion"]!=QJsonValue(1)||!strings(object,{"projectId","revisionId"})
+        ||!version(object["rowVersion"],&set.rowVersion)||!version(object["revisionRowVersion"],&set.revisionRowVersion)
+        ||!object["targets"].isArray()||object["targets"].toArray().size()>MaximumControlTargets)
+        return fail("控制目标字段集合无效",error);
+    set.projectId=object["projectId"].toString();set.revisionId=object["revisionId"].toString();
+    for(const auto &value:object["targets"].toArray()) { ControlTarget target;if(!readTarget(value,&target))return fail("控制目标无效",error);set.targets.append(target); }
+    if(!validateControlTargetSet(set,error))return false;*out=std::move(set);return true;
+}
+QByteArray controlCommandDigest(const ControlCommand &command) {
+    return QCryptographicHash::hash(QJsonDocument(identityJson(command)).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
+}
+bool sameControlCommandIdentity(const ControlCommand &previous,const ControlCommand &next) {
+    return previous.requestSha256==next.requestSha256&&previous.requestSha256==controlCommandDigest(next)
+        &&controlCommandDigest(previous)==controlCommandDigest(next)&&previous.createdAtUtc==next.createdAtUtc;
+}
+bool validateControlCommand(const ControlCommand &command,QString *error) {
+    if(!isControlIdentifier(command.projectId)||!isControlIdentifier(command.commandId)||!isControlIdentifier(command.idempotencyKey)
+        ||!validateControlTarget(command.target,error)||!validateControlParameter(command.parameter,command.target,error)
+        ||!actorValid(command.actor)||!actorValid(command.approver,true)||!command.rowVersion
+        ||controlStatusName(command.status).isEmpty()||!utc(command.createdAtUtc)||!utc(command.updatedAtUtc)||!utc(command.deadlineUtc)
+        ||command.updatedAtUtc<command.createdAtUtc||command.deadlineUtc<=command.createdAtUtc
+        ||command.deadlineUtc>command.createdAtUtc.addSecs(MaximumControlDeadlineSeconds)
+        ||(!command.reasonCode.isEmpty()&&!isControlIdentifier(command.reasonCode)))return fail("控制命令字段无效",error);
+    if(command.requestSha256.size()!=64||command.requestSha256!=controlCommandDigest(command)) return fail("命令绑定摘要不匹配",error);
+    const bool approved=!command.approver.actorId.isEmpty();
+    if(approved && (!utc(command.approvedAtUtc)||command.approver.actorId==command.actor.actorId
+        ||command.approvedAtUtc<command.createdAtUtc||command.approvedAtUtc>=command.deadlineUtc)) return fail("审批绑定无效",error);
+    if(!approved&&command.approvedAtUtc.isValid())return fail("审批时间缺少审批主体",error);
+    if(command.status==ControlStatus::AwaitingApproval&&(!command.target.approvalRequired||approved))return fail("待审批状态无效",error);
+    if(command.target.approvalRequired&&(command.status==ControlStatus::Ready||command.status==ControlStatus::Dispatching
+        ||command.status==ControlStatus::Sent||command.status==ControlStatus::ProtocolCompleted||command.status==ControlStatus::FeedbackVerified)
+        &&!approved)return fail("执行命令缺少审批",error);
+    if((command.status==ControlStatus::Dispatching||command.status==ControlStatus::Sent||command.status==ControlStatus::ProtocolCompleted
+        ||command.status==ControlStatus::FeedbackVerified||command.status==ControlStatus::ResultUnknown)&&!command.executionGeneration)
+        return fail("派发命令缺少执行代次",error);
+    if(command.target.executionMode=="simulation"&&command.status==ControlStatus::FeedbackVerified)return fail("模拟不能声明反馈验证",error);
+    return true;
+}
+QJsonObject controlCommandToJson(const ControlCommand &command) {
+    auto object=identityJson(command);object.insert("approver",actorJson(command.approver));
+    object.insert("requestSha256",QString::fromLatin1(command.requestSha256));
+    object.insert("createdAt",date(command.createdAtUtc));object.insert("updatedAt",date(command.updatedAtUtc));object.insert("approvedAt",date(command.approvedAtUtc));
+    object.insert("executionGeneration",QString::number(command.executionGeneration));object.insert("rowVersion",QString::number(command.rowVersion));
+    object.insert("status",controlStatusName(command.status));object.insert("reasonCode",command.reasonCode);object.insert("archived",command.archived);return object;
+}
+QByteArray encodeControlCommand(const ControlCommand &command) {
+    if(!validateControlCommand(command))return {};
+    const auto bytes=QJsonDocument(controlCommandToJson(command)).toJson(QJsonDocument::Compact);
+    return bytes.size()<=MaximumControlCommandBytes?bytes:QByteArray{};
+}
+bool decodeControlCommand(QByteArrayView payload,ControlCommand *out,QString *error) {
+    if(!out||payload.size()>MaximumControlCommandBytes)return fail("命令载荷超限",error);
+    QJsonParseError parse;const auto document=QJsonDocument::fromJson(payload.toByteArray(),&parse);
+    if(parse.error!=QJsonParseError::NoError||!document.isObject())return fail("命令JSON无效",error);
+    const auto object=document.object();ControlCommand command;
+    if(!fields(object,{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","approver",
+            "deadline","requestSha256","createdAt","updatedAt","approvedAt","executionGeneration","rowVersion","status","reasonCode","archived"})
+        ||object["schemaVersion"]!=QJsonValue(1)||!strings(object,{"projectId","commandId","idempotencyKey","deadline","requestSha256","createdAt","updatedAt","approvedAt","status","reasonCode"})
+        ||!readTarget(object["target"],&command.target)||!readActor(object["actor"],&command.actor)||!readActor(object["approver"],&command.approver)
+        ||!version(object["executionGeneration"],&command.executionGeneration)||!version(object["rowVersion"],&command.rowVersion)
+        ||!parseControlStatus(object["status"].toString(),&command.status)||!object["archived"].isBool()||!object["parameter"].isObject())
+        return fail("命令字段集合无效",error);
+    const auto parameter=object["parameter"].toObject();
+    if(!fields(parameter,{"type","value"})||!strings(parameter,{"type","value"})||!parseControlParameterType(parameter["type"].toString(),&command.parameter.type))
+        return fail("类型化命令参数无效",error);
+    command.parameter.value=parameter["value"].toString();command.projectId=object["projectId"].toString();command.commandId=object["commandId"].toString();
+    command.idempotencyKey=object["idempotencyKey"].toString();command.deadlineUtc=QDateTime::fromString(object["deadline"].toString(),Qt::ISODateWithMs);
+    command.createdAtUtc=QDateTime::fromString(object["createdAt"].toString(),Qt::ISODateWithMs);command.updatedAtUtc=QDateTime::fromString(object["updatedAt"].toString(),Qt::ISODateWithMs);
+    if(!object["approvedAt"].toString().isEmpty())command.approvedAtUtc=QDateTime::fromString(object["approvedAt"].toString(),Qt::ISODateWithMs);
+    command.requestSha256=object["requestSha256"].toString().toLatin1();command.reasonCode=object["reasonCode"].toString();command.archived=object["archived"].toBool();
+    if(!validateControlCommand(command,error))return false;*out=std::move(command);return true;
+}
+} // namespace powercommscada::control

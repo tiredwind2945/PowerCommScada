@@ -522,6 +522,15 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     readHttpSettings(root, &result.config, &result.errors);
     readIdentitySettings(root, &result.config, &result.errors);
     readForwardIngressSettings(root, &result.config, &result.errors);
+    const auto control = root.value(QStringLiteral("control"));
+    if (!control.isUndefined()) {
+        if (!control.isObject() || control.toObject().size() != 1
+            || !control.toObject().value(QStringLiteral("enabled")).isBool())
+            result.errors.append(QStringLiteral("control 仅接受 enabled 布尔字段"));
+        else result.config.controlEnabled = control.toObject().value(QStringLiteral("enabled")).toBool();
+    }
+    if (result.config.controlEnabled && (!result.config.identity.enabled || !result.config.forwardIngress.enabled))
+        result.errors.append(QStringLiteral("启用控制需要身份服务和受管 Forward 入口"));
 
     if (!result.errors.isEmpty())
         result.config = AppConfig{};  // 失败不返回部分生效的配置

@@ -82,6 +82,8 @@ struct AppConfig
     HttpSettings http;
     IdentitySettings identity;
     ForwardIngressSettings forwardIngress;
+    // Only an explicitly configured managed Forward simulator is supported.
+    bool controlEnabled = false;
 
     /// 默认配置路径：可执行文件同目录下的 server.json。
     static QString defaultPath();

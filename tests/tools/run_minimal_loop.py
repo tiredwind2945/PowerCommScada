@@ -81,6 +81,8 @@ def run(args):
                 env["POWERCOMMSCADA_LOOP_SCREENS"] = "1"
             if args.equipment:
                 env["POWERCOMMSCADA_LOOP_EQUIPMENT"] = "1"
+            if args.control:
+                env["POWERCOMMSCADA_CONTROL_SIMULATION"] = "1"
             if args.forwarding:
                 env["POWERCOMMSCADA_LOOP_FORWARDING"] = "1"
                 env["POWERCOMMSCADA_LOOP_EVENTS"] = "1"
@@ -118,6 +120,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--screens", action="store_true", help="Also verify the shipped graphic editor, authorized point selector, draft save, published runtime and inherited scene")
+    parser.add_argument("--control", action="store_true", help="Verify explicit managed control simulator, durable command status and shipped runtime UI")
     parser.add_argument("--equipment", action="store_true", help="Verify shipped station/area/manual-equipment editing, durable draft save, publication and live point navigation")
     parser.add_argument("--forwarding", action="store_true", help="Verify shipped center forwarding configuration and real loopback UDP output through publication, replacement and restart")
     parser.add_argument("--reconcile", action="store_true", help="Inject failed publication commit and verify authenticated recovery after both processes restart")

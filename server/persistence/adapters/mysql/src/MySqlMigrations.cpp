@@ -14,6 +14,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_identity_administration_migrations);
     Q_INIT_RESOURCE(powercommscada_identity_audit_hardening_migrations);
     Q_INIT_RESOURCE(powercommscada_forwarding_migrations);
+    Q_INIT_RESOURCE(powercommscada_control_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -345,6 +346,16 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{29, QStringLiteral("0029-identity-audit-hardening"), MigrationPhase::Expand,
         hardeningStatements, QStringLiteral("保留全部身份与审计，先核对兼容权限和委派回填，再核对审计context列；旧审计无摘要须标明证据缺口，禁止清空或伪造可信历史"), true});
+    QStringList controlStatements;
+    for (const QString &file : {QStringLiteral("0030_01_control_targets.sql"),
+                               QStringLiteral("0030_02_control_operations.sql"),
+                               QStringLiteral("0030_03_control_commands.sql")}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        controlStatements.push_back(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{30, QStringLiteral("0030-control-targets-commands"), MigrationPhase::Expand,
+        controlStatements, QStringLiteral("保留控制目标、命令、审批及审计证据；重启已派发未终结命令仅置结果未知，备份恢复命令只作归档，不恢复执行资格"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

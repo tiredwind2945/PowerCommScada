@@ -2,6 +2,7 @@
 #include "MySqlDriverRegistration.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
+#include "ControlPersistencePrivate.h"
 #include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -468,6 +469,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
         artifact.projectId,artifact.revisionId,artifact.nodeId,artifact.modelJson);
     if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    const auto controlReferences = validateControlReferences(m_impl->database,artifact.projectId,artifact.revisionId);
+    if (!controlReferences) return fail(controlReferences.error());
     const auto equipmentReferences = validateEquipmentReferences(m_impl->database,
         artifact.projectId, artifact.revisionId);
     if (!equipmentReferences) return fail(equipmentReferences.error());
@@ -862,6 +865,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
         projectId,revisionId,nodeId,candidateModel);
     if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    const auto controlReferences = validateControlReferences(m_impl->database,projectId,revisionId);
+    if (!controlReferences) return fail(controlReferences.error());
 
     QSqlQuery revisionUpdate(m_impl->database);
     revisionUpdate.prepare(QStringLiteral(

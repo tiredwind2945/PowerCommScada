@@ -153,3 +153,9 @@ add_test(NAME powercommforwarder_web_management_tests
 add_test(NAME powercommforwarder_web_sites_tests
     COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web/forward" run test:sites)
 set_tests_properties(powercommforwarder_web_management_tests powercommforwarder_web_sites_tests PROPERTIES TIMEOUT 60)
+
+add_executable(powercommforwarder_control_simulation_tests control_simulation_tests.cpp)
+set_target_properties(powercommforwarder_control_simulation_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_control_simulation_tests PRIVATE powercommforwarder_storage Qt6::Test Qt6::Sql)
+add_test(NAME powercommforwarder_control_simulation_tests COMMAND powercommforwarder_control_simulation_tests)
+set_tests_properties(powercommforwarder_control_simulation_tests PROPERTIES TIMEOUT 30)

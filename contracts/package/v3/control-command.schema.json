@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v3/control-command.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "contentSha256",
+    "record"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "controlCommand"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "contentSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "record": {
+      "description": "FullBackup evidence only. Backup decoding forces archived=true and preserves original state and approval evidence. Ordinary project import and clone discard this record; no restoration of execution eligibility.",
+      "allOf": [
+        {
+          "$ref": "../../control/v1/command.schema.json"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rowVersion": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

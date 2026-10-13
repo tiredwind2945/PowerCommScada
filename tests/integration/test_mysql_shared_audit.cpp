@@ -19,7 +19,7 @@ private slots:
     const auto migrations=persistence::mysql::loadMySqlMigrations();QVERIFY(migrations);
     persistence::mysql::MySqlMigrationOptions options;options.connection=config;options.actor="shared-audit-test";options.backupConfirmed=true;
     const auto applied=persistence::mysql::MySqlMigrationRunner::apply(options,password,migrations.value());QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));
-    QCOMPARE(applied.value().versionAfter,quint64(29));
+    QCOMPARE(applied.value().versionAfter,quint64(migrations.value().last().logicalVersion));
     auto projectRepo=persistence::mysql::MySqlProjectRepository::connect(config,password);QVERIFY(projectRepo);
     project::Project project;project.projectId="audit-project";project.name="Original";project.status=project::ProjectStatus::PendingActivation;
     QVERIFY(projectRepo.value()->create(project));

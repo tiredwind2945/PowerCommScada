@@ -1,4 +1,11 @@
 #include "managedscadatlsclient.h"
+#include "controlsimulationguard.h"
+#include "infrastructure/repositories/controlsimulationrepository.h"
+#include <QCryptographicHash>
+#include <QDeadlineTimer>
+#include <QPromise>
+#include <QFuture>
+#include <QThread>
 
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -18,6 +25,8 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
     : QObject(parent), m_pointAckTimeoutMs(qMax(1, pointAckTimeoutMs))
 {
     m_socket.setReadBufferSize(MaximumFrameBytes + 4);
+    m_controlPool.setMaxThreadCount(1);
+    m_controlPool.setExpiryTimeout(-1);
     m_welcomeDeadline.setSingleShot(true);
     m_welcomeDeadline.setInterval(5000);
     m_pointPumpTimer.setSingleShot(true);
@@ -49,6 +58,8 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
 
 ManagedScadaTlsClient::~ManagedScadaTlsClient()
 {
+    m_controlStopping = true;
+    m_controlPool.waitForDone();
     close();
 }
 
@@ -203,7 +214,20 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
         close();
         return;
     }
-    if (messageType == QStringLiteral("DataAck")) {
+    if (messageType == QStringLiteral("ControlAuthorizationResult")) {
+        const auto result=document.object();const auto id=result.value("requestId").toString();
+        if(!m_controlChecks.contains(id))return;
+        auto promise=m_controlChecks.take(id);const auto request=m_controlCheckRequests.take(id);
+        const bool allowed=result.size()==10&&result.value("protocolVersion")==QJsonValue(1)
+            &&result.value("commandId")==request.value("commandId")&&result.value("projectId")==request.value("projectId")
+            &&result.value("nodeId")==request.value("nodeId")&&result.value("instanceId")==request.value("instanceId")
+            &&result.value("sessionEpoch")==request.value("sessionEpoch")
+            &&result.value("requestSha256")==request.value("command").toObject().value("requestSha256")
+            &&result.value("authorized")==QJsonValue(true)&&controlAllowed(request);
+        promise->addResult(allowed);promise->finish();
+    } else if (messageType == QStringLiteral("ControlRequest")) {
+        receiveControl(document.object());
+    } else if (messageType == QStringLiteral("DataAck")) {
         const auto object = document.object();
         if (object.value(QStringLiteral("streamKind")) == QStringLiteral("event")) {
             if (!m_eventSender || !m_eventSender->acknowledge(object)) close();
@@ -224,6 +248,80 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     } else {
         close();
     }
+}
+
+bool ManagedScadaTlsClient::controlAllowed(const QJsonObject &r) const
+{
+    const auto now=QDateTime::currentDateTimeUtc();
+    const auto grant=QDateTime::fromString(r.value("grantUntil").toString(),Qt::ISODateWithMs);
+    const auto c=r.value("command").toObject(),t=c.value("target").toObject();
+    const auto deadline=QDateTime::fromString(c.value("deadline").toString(),Qt::ISODateWithMs);
+    if(!validSimulationControlCommand(c) || m_controlStopping || m_controlJournal.isEmpty() || !m_active || !m_socket.isEncrypted()
+        || !m_welcome || !m_configService || m_dataSuspendedByActivation
+        || !m_welcome->negotiatedCapabilities.contains("controlSimulationV1")
+        || r.value("protocolVersion")!=QJsonValue(1) || r.value("messageType")!=QJsonValue("ControlRequest")
+        || r.value("nodeId").toString()!=m_welcome->nodeId || r.value("instanceId").toString()!=m_welcome->instanceId
+        || r.value("sessionEpoch").toString()!=QString::number(m_welcome->sessionEpoch)
+        || c.value("executionGeneration").toString()!=QString::number(m_welcome->sessionEpoch)
+        || r.value("commandId")!=c.value("commandId") || r.value("projectId")!=c.value("projectId")
+        || r.value("projectId").toString()!=m_configService->activeProjectId()
+        || t.value("nodeId").toString()!=m_welcome->nodeId || t.value("executionMode")!=QJsonValue("simulation")
+        || t.value("enabled")!=QJsonValue(true) || c.value("status")!=QJsonValue("dispatching")
+        || c.value("archived")!=QJsonValue(false) || !grant.isValid() || grant<=now || grant>now.addSecs(2)
+        || !deadline.isValid() || deadline<=now || grant>deadline
+        || t.value("configRevision").toString()!=m_configService->actualRevision()
+        || m_welcome->expectedConfigRevisions.value(m_configService->activeProjectId())!=m_configService->actualRevision()
+        || !m_pointSource || !m_pointSource->canStream())return false;
+    QJsonObject immutable;for(const auto&key:{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline"})immutable.insert(key,c.value(key));
+    if(QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(immutable).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())!=c.value("requestSha256").toString())return false;
+    const auto actor=c.value("actor").toObject(),approver=c.value("approver").toObject();
+    if(actor.value("actorId").toString().isEmpty() || actor.value("sessionId").toString().isEmpty() || actor.value("authzVersion").toString().toULongLong()==0
+        || (t.value("approvalRequired").toBool() && (approver.value("actorId").toString().isEmpty()
+            || approver.value("actorId")==actor.value("actorId") || approver.value("authzVersion").toString().toULongLong()==0)))return false;
+    const auto point=t.value("pointId").toString();const auto binding=m_pointSource->bindings().constFind(point);
+    const auto observation=m_pointSource->latest().constFind(point);
+    if(binding==m_pointSource->bindings().cend() || observation==m_pointSource->latest().cend()
+        || binding->id.value!=t.value("targetBindingId").toString()
+        || QString::number(observation->propagation.originGeneration)!=t.value("sourceGeneration").toString())return false;
+    const auto &q=observation->current.quality;
+    return q.validity==PowerComm::App::Validity::Good && !q.oldData && !q.blocked && !q.substituted && !q.failure && !q.inconsistent && !q.test;
+}
+
+void ManagedScadaTlsClient::checkControlAuthorization(const QJsonObject &request,std::shared_ptr<QPromise<bool>> promise)
+{
+    if(m_controlChecks.size()>=16||!controlAllowed(request)){promise->addResult(false);promise->finish();return;}
+    const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject challenge{{"protocolVersion",1},{"messageType","ControlAuthorizationCheck"},{"requestId",id},
+        {"commandId",request.value("commandId")},{"projectId",request.value("projectId")},{"nodeId",request.value("nodeId")},
+        {"instanceId",request.value("instanceId")},{"sessionEpoch",request.value("sessionEpoch")},
+        {"requestSha256",request.value("command").toObject().value("requestSha256")}};
+    if(!send(QJsonDocument(challenge).toJson(QJsonDocument::Compact))){promise->addResult(false);promise->finish();return;}
+    m_controlChecks.insert(id,promise);m_controlCheckRequests.insert(id,request);
+    QTimer::singleShot(1500,this,[this,id]{if(!m_controlChecks.contains(id))return;auto p=m_controlChecks.take(id);m_controlCheckRequests.remove(id);p->addResult(false);p->finish();});
+}
+
+void ManagedScadaTlsClient::receiveControl(const QJsonObject &request)
+{
+    auto rejected=[&] {QJsonObject result{{"protocolVersion",1},{"messageType","ControlResult"},{"commandId",request.value("commandId")},
+        {"projectId",request.value("projectId")},{"nodeId",request.value("nodeId")},{"instanceId",request.value("instanceId")},
+        {"sessionEpoch",request.value("sessionEpoch")},{"requestSha256",request.value("command").toObject().value("requestSha256")},{"state","rejected"},{"reasonCode","CONTROL_FINAL_GUARD_REJECTED"},{"simulation",true}};
+        send(QJsonDocument(result).toJson(QJsonDocument::Compact));};
+    if(m_pendingControls>=16 || !controlAllowed(request)){rejected();return;}
+    ++m_pendingControls;
+    const QPointer<ManagedScadaTlsClient> self(this);const auto path=m_controlJournal;
+    m_controlPool.start([self,path,request]{
+        auto authorize=[self,request] {
+            auto p=std::make_shared<QPromise<bool>>();p->start();auto f=p->future();
+            if(!self)return false;
+            QMetaObject::invokeMethod(self,[self,request,p]{if(self)self->checkControlAuthorization(request,p);else{p->addResult(false);p->finish();}},Qt::QueuedConnection);
+            QDeadlineTimer deadline(1800);while(!f.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
+            return f.isFinished()&&f.result();
+        };
+        auto result=PowerCommForwarder::Infrastructure::ControlSimulationRepository::execute(path,request,authorize);
+        if(self)QMetaObject::invokeMethod(self,[self,result,request]{if(!self)return;--self->m_pendingControls;
+            if(self->m_welcome&&request.value("sessionEpoch").toString()==QString::number(self->m_welcome->sessionEpoch))
+                self->send(QJsonDocument(result).toJson(QJsonDocument::Compact));},Qt::QueuedConnection);
+    });
 }
 
 void ManagedScadaTlsClient::startPointStream()

@@ -1,0 +1,80 @@
+export const actionLabels=Object.freeze({open:'分闸',close:'合闸',start:'启动',stop:'停止',setpoint:'写入设定值'});
+export const parameterLabels=Object.freeze({none:'无参数',boolean:'布尔值',int64:'有符号 64 位整数',decimal:'十进制数'});
+export const stateLabels=Object.freeze({awaiting_approval:'待另一身份审批',ready:'已授权 · 待发送',dispatching:'发送准备中',sent:'已发送',protocol_completed:'协议已完成',feedback_verified:'反馈已核验',rejected:'已拒绝',expired:'已过期',cancelled:'发送前已取消',result_unknown:'结果未知 · 需查证'});
+export const validId=value=>typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\s\S])/.test(value);
+export const validVersion=value=>typeof value==='string' && /^(0|[1-9][0-9]{0,19})$(?![\s\S])/.test(value) && BigInt(value)<=18446744073709551615n;
+const signed=value=>typeof value==='string' && /^(0|-?[1-9][0-9]{0,18})$(?![\s\S])/.test(value) && BigInt(value)>=-9223372036854775808n && BigInt(value)<=9223372036854775807n;
+export function normalizeDecimal(value){
+  if(typeof value!=='string' || !value.length || value.length>64)return null;
+  const match=/^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$(?![\s\S])/.exec(value);if(!match)return null;
+  // Only the bounded integer exponent is converted to Number. The mantissa
+  // remains a digit string and never passes through binary floating point.
+  let exponent=match[4]===undefined?0:Number(match[4]);if(!Number.isInteger(exponent) || exponent<-308 || exponent>308)return null;
+  exponent-=(match[3] || '').length;let digits=(match[2]+(match[3] || '')).replace(/^0+/,'') || '0';
+  if(digits==='0')return {negative:false,digits:'0',exponent:0};
+  while(digits.length>1 && digits.endsWith('0')){digits=digits.slice(0,-1);exponent++;}
+  return {negative:match[1]==='-',digits,exponent};
+}
+export const decimal=value=>normalizeDecimal(value)!==null;
+export function compareDecimals(left,right){
+  const a=normalizeDecimal(left),b=normalizeDecimal(right);if(!a || !b)return null;
+  if(a.negative!==b.negative)return a.negative?-1:1;
+  let result=0;
+  if(a.digits==='0' || b.digits==='0')result=a.digits===b.digits?0:a.digits==='0'?-1:1;
+  else {
+    const aMagnitude=a.digits.length+a.exponent,bMagnitude=b.digits.length+b.exponent;
+    if(aMagnitude!==bMagnitude)result=aMagnitude<bMagnitude?-1:1;
+    else {const length=Math.max(a.digits.length,b.digits.length),aDigits=a.digits.padEnd(length,'0'),bDigits=b.digits.padEnd(length,'0');result=aDigits===bDigits?0:aDigits<bDigits?-1:1;}
+  }
+  return a.negative?-result:result;
+}
+export const exactKeys=(value,required,optional=[])=>!!value && typeof value==='object' && !Array.isArray(value) && required.every(key=>Object.hasOwn(value,key)) && Object.keys(value).every(key=>required.includes(key) || optional.includes(key));
+export const validActions=value=>Array.isArray(value) && value.length<=4 && new Set(value).size===value.length && value.every(action=>['control.read','control.request','control.approve','control.cancel'].includes(action));
+export const validParameter=value=>exactKeys(value,['type','value']) && Object.hasOwn(parameterLabels,value.type) && typeof value.value==='string' && (value.type==='none'?value.value==='':value.type==='boolean'?['true','false'].includes(value.value):value.type==='int64'?signed(value.value):decimal(value.value));
+export const parameterText=parameter=>!validParameter(parameter)?'参数格式无效':parameter.type==='none'?'无参数':parameter.type==='boolean'?parameter.value==='true'?'true / 真':'false / 假':parameter.value;
+export function initialParameter(target){return {type:target.parameterType,value:target.parameterType==='none'?'':target.parameterType==='boolean'?'false':target.minimum || '0'};}
+export function createTarget(revisionId){return {targetId:`target-${globalThis.crypto.randomUUID()}`,equipmentId:'',nodeId:'',pointId:'',targetBindingId:'',action:'open',parameterType:'none',minimum:'',maximum:'',approvalRequired:true,configRevision:revisionId,sourceGeneration:'1',enabled:false,executionMode:'simulation'};}
+export function validateTarget(target){
+  const fields=['targetId','equipmentId','nodeId','pointId','targetBindingId','action','parameterType','minimum','maximum','approvalRequired','configRevision','sourceGeneration','enabled','executionMode'];
+  if(!exactKeys(target,fields))return ['控制目标字段不完整或含未知字段。'];
+  if(['targetId','nodeId','pointId','targetBindingId','configRevision'].some(field=>!validId(target[field])) || !validVersion(target.sourceGeneration) || target.sourceGeneration==='0' || !(target.equipmentId==='' || validId(target.equipmentId)))return ['目标、设备、点位、绑定、版本或来源代次无效。'];
+  if(!Object.hasOwn(actionLabels,target.action) || !Object.hasOwn(parameterLabels,target.parameterType) || !['simulation','protocol'].includes(target.executionMode) || typeof target.enabled!=='boolean' || typeof target.approvalRequired!=='boolean')return ['控制动作、参数类型、模式或策略无效。'];
+  if(target.action!=='setpoint' && target.parameterType!=='none' || target.action==='setpoint' && target.parameterType==='none')return ['分合与启停不接受参数；设定值必须声明类型。'];
+  if(typeof target.minimum!=='string' || typeof target.maximum!=='string')return ['参数范围必须使用十进制文本。'];
+  if(['none','boolean'].includes(target.parameterType))return target.minimum==='' && target.maximum===''?[]:['无参数及布尔动作不填写数值范围。'];
+  const valid=target.parameterType==='int64'?signed:decimal;
+  if(!valid(target.minimum) || !valid(target.maximum) || (target.parameterType==='int64'?BigInt(target.minimum)>BigInt(target.maximum):compareDecimals(target.minimum,target.maximum)>0))return ['数值范围不完整、格式无效或最小值大于最大值。'];
+  return [];
+}
+export function validateParameterForTarget(parameter,target){
+  if(validateTarget(target).length || !validParameter(parameter) || parameter.type!==target.parameterType)return '参数类型或格式与已发布目标不匹配。';
+  if(['int64','decimal'].includes(parameter.type)){
+    const within=parameter.type==='int64'?BigInt(parameter.value)>=BigInt(target.minimum) && BigInt(parameter.value)<=BigInt(target.maximum):compareDecimals(parameter.value,target.minimum)>=0 && compareDecimals(parameter.value,target.maximum)<=0;
+    if(!within)return '参数超出已发布目标的允许范围。';
+  }
+  return '';
+}
+export function commandActions(command,actorUserId,enabled,preview=false){
+  if(!command || preview || command.archived || !validId(actorUserId))return {approve:false,cancel:false};
+  return {approve:enabled && command.availableActions?.includes('control.approve') && command.status==='awaiting_approval' && actorUserId!==command.actor.actorId,cancel:!!command.availableActions?.includes('control.cancel') && ['awaiting_approval','ready'].includes(command.status)};
+}
+export const uncertainError=error=>error?.status===0 || error?.status===502 || error?.status>=500;
+
+export function validateTargetSet(value,projectId,revisionId){
+  if(!exactKeys(value,['schemaVersion','projectId','revisionId','rowVersion','revisionRowVersion','targets']) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.revisionId) || revisionId && value.revisionId!==revisionId || !validVersion(value.rowVersion) || !validVersion(value.revisionRowVersion) || !Array.isArray(value.targets) || value.targets.length>64)return false;
+  return new Set(value.targets.map(target=>target.targetId)).size===value.targets.length && value.targets.every(target=>!validateTarget(target).length && target.configRevision===value.revisionId);
+}
+const instant=value=>typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$(?![\s\S])/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
+const actor=(value,empty=false)=>exactKeys(value,['actorId','authzVersion']) && validVersion(value.authzVersion) && (empty && value.actorId===''?value.authzVersion==='0':validId(value.actorId) && value.authzVersion!=='0');
+export function validateCommand(value,projectId,commandId){
+  const fields=['schemaVersion','projectId','commandId','idempotencyKey','target','parameter','actor','approver','requestSha256','deadline','createdAt','updatedAt','approvedAt','executionGeneration','rowVersion','status','reasonCode','archived','availableActions'];
+  if(!exactKeys(value,fields) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.commandId) || commandId && value.commandId!==commandId || !validId(value.idempotencyKey) || validateTarget(value.target).length || validateParameterForTarget(value.parameter,value.target)!=='' || !actor(value.actor) || !actor(value.approver,true))return false;
+  if(typeof value.requestSha256!=='string' || !/^[a-f0-9]{64}$(?![\s\S])/.test(value.requestSha256) || !['deadline','createdAt','updatedAt'].every(key=>instant(value[key])) || !(value.approvedAt===null || value.approvedAt==='' || instant(value.approvedAt)) || !validVersion(value.executionGeneration) || !validVersion(value.rowVersion) || value.rowVersion==='0' || !Object.hasOwn(stateLabels,value.status) || typeof value.reasonCode!=='string' || value.reasonCode.length>128 || typeof value.archived!=='boolean' || !validActions(value.availableActions))return false;
+  const created=Date.parse(value.createdAt),deadline=Date.parse(value.deadline),approved=!!value.approver.actorId;
+  if(Date.parse(value.updatedAt)<created || deadline<=created || deadline-created>300000)return false;
+  if(approved?(value.approver.actorId===value.actor.actorId || !instant(value.approvedAt) || Date.parse(value.approvedAt)<created || Date.parse(value.approvedAt)>=deadline):value.approvedAt!=='' && value.approvedAt!==null)return false;
+  if(value.status==='awaiting_approval' && (!value.target.approvalRequired || approved))return false;
+  if(value.target.approvalRequired && ['ready','dispatching','sent','protocol_completed','feedback_verified'].includes(value.status) && !approved)return false;
+  if(['dispatching','sent','protocol_completed','feedback_verified','result_unknown'].includes(value.status) && value.executionGeneration==='0')return false;
+  return !(value.target.executionMode==='simulation' && value.status==='feedback_verified');
+}
