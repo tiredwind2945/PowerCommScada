@@ -49,6 +49,34 @@ QStringList monitoringKinds()
         "comparisonColumn", "feederLine", "tieLine", "stationNode", "deviceNode", "bayNode",
         "polygon", "arc", "roundRectangle"};
 }
+QStringList stationKinds()
+{
+    return {"scClimateSensor", "scWaterLeak", "scSf6Sensor",
+        "scOxygenSensor", "scHydrogenSensor", "scWindSensor",
+        "scRainSensor", "scOilLeak", "scPressureSensor",
+        "scSmokeDetector", "scHeatDetector", "scFlameDetector",
+        "scAspiratingDetector", "scManualCallPoint", "scSounderBeacon",
+        "scFirePanel", "scFireZone", "scDoorContact",
+        "scCardReader", "scInfraredBeam", "scMotionDetector",
+        "scFenceDetector", "scPanicButton", "scCamera",
+        "scWithdrawableBreaker", "scThreePositionSwitch", "scTapChanger",
+        "scBatteryCell", "scRectifier", "scInverter",
+        "scStaticBypass", "scAts", "scSts",
+        "scInsulationMonitor", "scDcBranchMonitor", "scGasRelay",
+        "scPressureRelief", "scCoolingGroup", "scDgaMonitor",
+        "scPartialDischarge", "scBushingMonitor", "scCoreGroundMonitor",
+        "scSurgeCounter", "scProtectionIed", "scMergingUnit",
+        "scSmartTerminal", "scProcessSwitch", "scTimeClock",
+        "scGateway", "scServer", "scPmu",
+        "scSoftPlate", "scFiberPort", "scPump",
+        "scFan", "scValve", "scDamper",
+        "scAirFilter", "scDehumidifier", "scHeater",
+        "scHeatExchanger"};
+}
+QStringList secondaryStatusKeys()
+{
+    return {"racking", "earthing", "trip", "storedEnergy", "local", "blocked", "maintenance", "alarm"};
+}
 QJsonObject element(QString kind = QStringLiteral("breaker"))
 {
     QJsonObject value{{"id", "symbol-1"}, {"kind", kind}, {"x", 100}, {"y", 50},
@@ -133,6 +161,12 @@ private slots:
     void monitoringConfigurationsAreBounded_data();
     void monitoringConfigurationsAreBounded();
     void monitoringConfigurationBoundaryValuesRemainValid();
+    void stationSymbolsRoundTrip_data();
+    void stationSymbolsRoundTrip();
+    void secondaryStatesIncludeEveryAuthorizedReferenceAndPreserveMeaning();
+    void secondaryStatesRejectUnknownUnsafeAndNonStateBindings();
+    void secondaryBindingsShareTheSceneSourceCapacity();
+    void secondaryBindingsRoundTripAllPackageModes();
     void rejectsUnsafeAndAmbiguousInput();
     void resourcesRequireIntegrityAndLocalReferences();
     void packagePreservesEveryResourceByteAndRewritesReferences();
@@ -156,6 +190,7 @@ void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
     kinds.append(additionalElectricalKinds());
     kinds.append(isometricKinds());
     kinds.append(monitoringKinds());
+    kinds.append(stationKinds());
     for (const auto &kind : kinds) {
         auto symbol = element(kind);
         symbol["id"] = kind;
@@ -323,6 +358,212 @@ void ScreenSceneTest::monitoringSymbolsRoundTrip()
 {
     QFETCH(QString, kind);
     symbolRoundTrip(kind);
+}
+
+void ScreenSceneTest::stationSymbolsRoundTrip_data()
+{
+    QTest::addColumn<QString>("kind");
+    for (const auto &kind : stationKinds()) QTest::newRow(qPrintable(kind)) << kind;
+}
+
+void ScreenSceneTest::stationSymbolsRoundTrip()
+{
+    QFETCH(QString, kind);
+    symbolRoundTrip(kind);
+    auto input = scene();
+    QJsonObject decoded;
+    for (const auto &field : {"script", "url", "svg", "geometry", "action", "control", "terminals"}) {
+        auto symbol = element(kind); symbol[field] = "untrusted";
+        input["elements"] = QJsonArray{symbol};
+        QVERIFY2(!screens::decodeScreenScene(encode(input), &decoded), field);
+    }
+}
+
+void ScreenSceneTest::secondaryStatesIncludeEveryAuthorizedReferenceAndPreserveMeaning()
+{
+    auto input = scene();
+    auto symbol = element("scWithdrawableBreaker");
+    symbol["binding"] = binding();
+    QJsonObject statuses;
+    int index = 0;
+    for (const auto &key : secondaryStatusKeys()) {
+        auto stateBinding = binding();
+        stateBinding["pointId"] = QStringLiteral("point-%1").arg(++index);
+        // Same source in primary and racking is intentionally deduplicated.
+        statuses[key] = stateBinding;
+    }
+    auto racking = statuses["racking"].toObject();
+    racking["states"] = QJsonArray{
+        QJsonObject{{"value", "work"}, {"color", "#ff4444"}, {"label", "工作"}, {"meaning", "rackedIn"}},
+        QJsonObject{{"value", "test"}, {"color", "#ffaa00"}, {"label", "试验"}, {"meaning", "test"}},
+        QJsonObject{{"value", "out"}, {"color", "#00cc88"}, {"label", "移出"}, {"meaning", "rackedOut"}}};
+    statuses["racking"] = racking;
+    symbol["statusBindings"] = statuses;
+    input["elements"] = QJsonArray{symbol};
+    QJsonObject decoded;
+    QString error;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, input);
+    const auto refs = screens::screenPointReferences(decoded);
+    QCOMPARE(refs.size(), 8);
+    QSet<QString> expected;
+    for (int point = 1; point <= 8; ++point) expected.insert(QStringLiteral("point-%1/node-1").arg(point));
+    for (const auto &ref : refs) QVERIFY(expected.remove(ref.pointId + "/" + ref.nodeId));
+    QVERIFY(expected.isEmpty());
+    // Equal logical IDs on distinct node assignments are distinct references.
+    racking["nodeId"] = "node-2"; statuses["racking"] = racking;
+    symbol["statusBindings"] = statuses; input["elements"] = QJsonArray{symbol};
+    QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 9);
+    // Secondary-only equipment also enters the shared authorization/reference path.
+    symbol.remove("binding"); input["elements"] = QJsonArray{symbol};
+    QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 8);
+    for (const auto &meaning : {"open", "closed", "intermediate", "invalid", "earthed", "rackedIn",
+             "rackedOut", "test", "active", "inactive"}) {
+        auto b = binding(); auto states = b["states"].toArray();
+        auto state = states.first().toObject(); state["meaning"] = meaning;
+        states[0] = state; b["states"] = states; symbol["binding"] = b;
+        input["elements"] = QJsonArray{symbol};
+        QVERIFY2(screens::decodeScreenScene(encode(input), &decoded), meaning);
+    }
+    // Existing scenes remain valid without meaning or statusBindings.
+    QVERIFY(screens::decodeScreenScene(encode(scene()), &decoded));
+}
+
+void ScreenSceneTest::secondaryStatesRejectUnknownUnsafeAndNonStateBindings()
+{
+    const auto reject = [](const QJsonObject &symbol) {
+        auto input = scene(); input["elements"] = QJsonArray{symbol};
+        QJsonObject decoded;
+        return !screens::decodeScreenScene(encode(input), &decoded);
+    };
+    auto symbol = element("scThreePositionSwitch");
+    symbol["statusBindings"] = QJsonArray{binding()}; QVERIFY(reject(symbol));
+    symbol["statusBindings"] = QJsonObject{{"remoteCommand", binding()}}; QVERIFY(reject(symbol));
+    QJsonObject excess;
+    for (const auto &key : secondaryStatusKeys()) excess[key] = binding();
+    excess["script"] = binding(); symbol["statusBindings"] = excess; QVERIFY(reject(symbol));
+    for (const auto &badBinding : {QJsonValue(false), QJsonValue("point-1"), QJsonValue(QJsonObject{})}) {
+        symbol["statusBindings"] = QJsonObject{{"trip", badBinding}}; QVERIFY(reject(symbol));
+    }
+    for (const auto &field : {"property", "nodeId", "pointId", "states", "expression", "action"}) {
+        auto b = binding();
+        if (field == QStringLiteral("property")) b[field] = "value";
+        else if (field == QStringLiteral("nodeId")) b.remove(field);
+        else if (field == QStringLiteral("pointId")) b[field] = "invalid id";
+        else if (field == QStringLiteral("states")) b[field] = QJsonObject{};
+        else b[field] = "run()";
+        symbol["statusBindings"] = QJsonObject{{"trip", b}};
+        QVERIFY2(reject(symbol), field);
+    }
+    for (const auto &meaning : {QJsonValue("command"), QJsonValue(""), QJsonValue(1), QJsonValue(QJsonObject{})}) {
+        auto b = binding(); auto states = b["states"].toArray();
+        auto state = states.first().toObject(); state["meaning"] = meaning;
+        states[0] = state; b["states"] = states;
+        symbol["statusBindings"] = QJsonObject{{"trip", b}}; QVERIFY(reject(symbol));
+        symbol.remove("statusBindings"); symbol["binding"] = b; QVERIFY(reject(symbol));
+    }
+}
+
+void ScreenSceneTest::secondaryBindingsShareTheSceneSourceCapacity()
+{
+    auto input = scene();
+    QJsonArray elements;
+    for (int index = 1; index <= 31; ++index) {
+        auto symbol = element(); symbol["id"] = QStringLiteral("symbol-%1").arg(index);
+        auto b = binding(); b["pointId"] = QStringLiteral("point-%1").arg(index);
+        symbol["binding"] = b; elements.append(symbol);
+    }
+    auto last = element("scWithdrawableBreaker"); last["id"] = "secondary-only";
+    auto b = binding(); b["pointId"] = "point-32";
+    last["statusBindings"] = QJsonObject{{"racking", b}, {"trip", binding()}};
+    elements.append(last); input["elements"] = elements;
+    QJsonObject decoded;
+    QString error;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 32);
+    b["pointId"] = "point-33";
+    last["statusBindings"] = QJsonObject{{"racking", b}, {"trip", binding()}};
+    // Add primary point-32 so the secondary source crosses the shared limit.
+    auto primary = binding(); primary["pointId"] = "point-32"; last["binding"] = primary;
+    elements[elements.size() - 1] = last; input["elements"] = elements;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded, &error));
+    QVERIFY(error.contains("32"));
+    const screens::ScreenSceneRecord excess{"project-1", "revision-1", "main", 1, encode(input)};
+    QVERIFY(project::ScreenScenePackageCodec::encode(excess, project::PackageCoverage::FullProject).isEmpty());
+}
+
+void ScreenSceneTest::secondaryBindingsRoundTripAllPackageModes()
+{
+    auto input = scene();
+    auto symbol = element("scWithdrawableBreaker");
+    symbol["binding"] = binding();
+    auto trip = binding(); trip["pointId"] = "trip-point"; trip["nodeId"] = "trip-node";
+    auto states = trip["states"].toArray();
+    auto active = states.first().toObject(); active["meaning"] = "active";
+    states[0] = active; trip["states"] = states;
+    auto racking = binding(); racking["pointId"] = "racking-point"; racking["nodeId"] = "racking-node";
+    symbol["statusBindings"] = QJsonObject{{"trip", trip}, {"racking", racking}};
+    auto only = element("scFirePanel"); only["id"] = "secondary-only";
+    only["statusBindings"] = QJsonObject{{"alarm", trip}};
+    input["elements"] = QJsonArray{symbol, only};
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 8, encode(input)};
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"trip-point", u"trip-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"racking-point", u"racking-copy"));
+    QString error;
+    for (const auto coverage : {project::PackageCoverage::FullProject, project::PackageCoverage::FullBackup,
+             project::PackageCoverage::SanitizedTemplate}) {
+        const auto bytes = project::ScreenScenePackageCodec::encode(source, coverage);
+        QVERIFY(!bytes.isEmpty());
+        if (coverage == project::PackageCoverage::SanitizedTemplate) {
+            QVERIFY(!bytes.contains("trip-node")); QVERIFY(!bytes.contains("racking-node"));
+            QVERIFY(!bytes.contains("node-1"));
+        }
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QVERIFY2(project::ScreenScenePackageCodec::decode(bytes, mode, rewrites, &restored, &error), qPrintable(error));
+            auto expected = input;
+            auto elements = expected["elements"].toArray();
+            const auto rewriteBinding = [&](QJsonObject b) {
+                if (coverage == project::PackageCoverage::SanitizedTemplate
+                    || mode != project::ProjectPackageImportMode::BackupRestore) b["nodeId"] = "unassigned";
+                if (mode == project::ProjectPackageImportMode::Clone)
+                    b["pointId"] = rewrites.rewrite(u"logicalPoint", b["pointId"].toString());
+                return b;
+            };
+            for (qsizetype index = 0; index < elements.size(); ++index) {
+                auto e = elements[index].toObject();
+                if (e.contains("binding")) e["binding"] = rewriteBinding(e["binding"].toObject());
+                auto statuses = e["statusBindings"].toObject();
+                for (auto it = statuses.begin(); it != statuses.end(); ++it)
+                    it.value() = rewriteBinding(it.value().toObject());
+                e["statusBindings"] = statuses; elements[index] = e;
+            }
+            expected["elements"] = elements;
+            if (mode == project::ProjectPackageImportMode::Clone) {
+                expected["projectId"] = "project-2"; expected["screenId"] = "main-copy";
+            }
+            QCOMPARE(QJsonDocument::fromJson(restored.sceneJson).object(), expected);
+            QCOMPARE(screens::screenPointReferences(expected).size(), 3);
+        }
+        // An otherwise complete clone map cannot skip a secondary-only point.
+        project::ReferenceRewriteMap incomplete;
+        QVERIFY(incomplete.add(u"project", u"project-1", u"project-2"));
+        QVERIFY(incomplete.add(u"projectRevision", u"revision-1", u"revision-2"));
+        QVERIFY(incomplete.add(u"screen", u"main", u"main-copy"));
+        QVERIFY(incomplete.add(u"logicalPoint", u"point-1", u"point-copy"));
+        screens::ScreenSceneRecord restored;
+        QVERIFY(!project::ScreenScenePackageCodec::decode(bytes, project::ProjectPackageImportMode::Clone,
+            incomplete, &restored, &error));
+        QVERIFY(error.contains("附加状态"));
+    }
 }
 
 void ScreenSceneTest::symbolRoundTrip(const QString &kind)
@@ -643,7 +884,7 @@ void ScreenSceneTest::componentTemplatesKeepSlotsStaticAndResourceReferencesLoca
 void ScreenSceneTest::componentTemplatesRejectUnsafeMetadata_data()
 {
     QTest::addColumn<QString>("scenario");
-    for (const auto &scenario : {"real-binding", "screen-link", "script", "path", "nested-template",
+    for (const auto &scenario : {"real-binding", "real-status-binding", "empty-status-bindings", "screen-link", "script", "path", "nested-template",
              "slot-point", "slot-empty-label", "slot-invalid-key", "slot-invalid-property", "slot-decimals",
              "slot-mismatch", "duplicate-element", "duplicate-template", "unknown-version",
              "wrong-array", "empty-elements", "wrong-resource", "resource-corrupt"})
@@ -659,6 +900,8 @@ void ScreenSceneTest::componentTemplatesRejectUnsafeMetadata()
     auto first = elements.first().toObject();
     auto slot = first["bindingSlot"].toObject();
     if (scenario == "real-binding") first["binding"] = binding();
+    else if (scenario == "real-status-binding") first["statusBindings"] = QJsonObject{{"trip", binding()}};
+    else if (scenario == "empty-status-bindings") first["statusBindings"] = QJsonObject{};
     else if (scenario == "screen-link") first["linkScreenId"] = "other-screen";
     else if (scenario == "script") component["script"] = "execute()";
     else if (scenario == "path") component["path"] = "/legacy/panel.icoxml";

@@ -7,6 +7,8 @@
 #include <QSemaphore>
 #include <QTest>
 #include <QThread>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <atomic>
 #include <memory>
@@ -29,6 +31,8 @@ struct State
     bool revokeDuringNodes = false;
     bool conflictOnSave = false;
     bool unknownCommit = false;
+    bool ignorePointSearch = false;
+    QString lastPointSearch;
     project::Project project;
     project::ProjectRevision draft;
     project::ProjectRevision published;
@@ -38,6 +42,8 @@ struct State
     std::atomic<int> saves{0};
     std::atomic<int> authentications{0};
     std::atomic<int> nodeReads{0};
+    std::atomic<int> pointListReads{0};
+    std::atomic<int> pointSearchReads{0};
     std::atomic<bool> wrongThread{false};
     QThread *mainThread = QThread::currentThread();
     QSemaphore *gate = nullptr;
@@ -170,10 +176,25 @@ public:
     }
     persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView after, int limit) override
     {
+        ++m_state->pointListReads;
         QMutexLocker lock(&m_state->mutex);
         QList<project::LogicalPoint> rows;
         for (const auto &point : m_state->points) {
             if (point.revisionId == revisionId && point.pointId > after && rows.size() < limit) rows.append(point);
+        }
+        return okay(std::move(rows));
+    }
+    persistence::DbResult<QList<project::LogicalPoint>> searchPoints(
+        QStringView revisionId, QStringView after, QStringView search, int limit) override
+    {
+        ++m_state->pointSearchReads;
+        QMutexLocker lock(&m_state->mutex);
+        m_state->lastPointSearch = search.toString();
+        QList<project::LogicalPoint> rows;
+        for (const auto &point : m_state->points) {
+            if (point.revisionId == revisionId && point.pointId > after && rows.size() < limit
+                && (m_state->ignorePointSearch || point.pointId.contains(search, Qt::CaseInsensitive)
+                    || point.name.contains(search, Qt::CaseInsensitive))) rows.append(point);
         }
         return okay(std::move(rows));
     }
@@ -327,6 +348,69 @@ private slots:
         QCOMPARE(wait(h.api.saveDraft(h.saveRequest(scene("screen-2", "point-2")))).status, 403);
         QCOMPARE(h.state->saves.load(), 0);
     }
+    void secondaryBindingsCannotBypassPointScopeOnReadListOrSave()
+    {
+        for (const bool primary : {false, true}) {
+            Harness h;
+            auto payload = scene("status-screen", primary ? QStringLiteral("point-1") : QString{});
+            auto symbol = payload["elements"].toArray().first().toObject();
+            auto secondary = element("point-2")["binding"].toObject();
+            secondary["property"] = "state"; secondary["unit"] = "";
+            symbol["statusBindings"] = QJsonObject{{"trip", secondary}};
+            payload["elements"] = QJsonArray{symbol};
+            h.addRecord("revision-draft", payload);
+            h.addRecord("revision-live", payload);
+            h.state->authorization.bindings = {
+                binding("screen.edit", identity::ScopeType::Project, "project-1"),
+                binding("screen.view", identity::ScopeType::Project, "project-1"),
+                binding("point.read", identity::ScopeType::Point, "point-1"),
+                // Another action on the secondary point must not grant point.read.
+                binding("history.read", identity::ScopeType::Point, "point-2")};
+            QCOMPARE(wait(h.api.draft(h.request(false, false, "status-screen"))).status, 403);
+            QCOMPARE(wait(h.api.published(h.request(false, true, "status-screen"))).status, 403);
+            const auto draftList = wait(h.api.draft(h.request()));
+            QCOMPARE(draftList.status, 200);
+            QVERIFY(json(draftList)["screens"].toArray().isEmpty());
+            QVERIFY(!draftList.body.contains("status-screen"));
+            const auto publishedList = wait(h.api.published(h.request(false, true)));
+            QCOMPARE(publishedList.status, 200);
+            QVERIFY(json(publishedList)["screens"].toArray().isEmpty());
+            QVERIFY(!publishedList.body.contains("status-screen"));
+            QCOMPARE(wait(h.api.saveDraft(h.saveRequest(payload, "4", "1"))).status, 403);
+            QCOMPARE(h.state->saves.load(), 0);
+            // The authorized secondary reference enables the same existing routes.
+            h.state->authorization.bindings.append(
+                binding("point.read", identity::ScopeType::Point, "point-2"));
+            QCOMPARE(wait(h.api.draft(h.request(false, false, "status-screen"))).status, 200);
+            QCOMPARE(wait(h.api.published(h.request(false, true, "status-screen"))).status, 200);
+            QCOMPARE(wait(h.api.saveDraft(h.saveRequest(payload, "4", "1"))).status, 200);
+            QCOMPARE(h.state->saves.load(), 1);
+        }
+    }
+    void secondaryOnlyBindingsCheckNodeAndReauthorizeBeforeSaving()
+    {
+        auto payload = scene("secondary-only");
+        auto symbol = payload["elements"].toArray().first().toObject();
+        auto secondary = element("point-1")["binding"].toObject();
+        secondary["property"] = "state"; secondary["unit"] = "";
+        secondary["nodeId"] = "wrong-node";
+        symbol["statusBindings"] = QJsonObject{{"alarm", secondary}};
+        payload["elements"] = QJsonArray{symbol};
+        Harness h;
+        auto response = wait(h.api.saveDraft(h.saveRequest(payload)));
+        QCOMPARE(response.status, 400);
+        QVERIFY(response.body.contains("SCREEN_BINDING_INVALID"));
+        QCOMPARE(h.state->saves.load(), 0);
+        secondary["nodeId"] = "node-1";
+        symbol["statusBindings"] = QJsonObject{{"alarm", secondary}};
+        payload["elements"] = QJsonArray{symbol};
+        h.state->pointExists = false;
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(payload))).status, 400);
+        QCOMPARE(h.state->saves.load(), 0);
+        h.state->pointExists = true; h.state->revokeDuringBinding = true;
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(payload))).status, 403);
+        QCOMPARE(h.state->saves.load(), 0);
+    }
     void rejectsStaleDraftAndSeparatesPublishedRevision()
     {
         Harness h;
@@ -411,6 +495,116 @@ private slots:
         Harness h;
         h.state->revokeDuringNodes = true;
         QCOMPARE(wait(h.api.pointOptions(h.request())).status, 403);
+    }
+    void pointSearchUsesRepositoryCandidatesAndVisibleCursor()
+    {
+        Harness h;
+        const auto seed = h.state->points.first();
+        h.state->points.clear();
+        for (int n = 0; n < 1203; ++n) {
+            auto point = seed;
+            point.pointId = QStringLiteral("point-%1").arg(n, 4, 10, QLatin1Char('0'));
+            point.name = n >= 1200 ? QStringLiteral("主变 Temp 温度") : QStringLiteral("其他遥信");
+            h.state->points.append(point);
+        }
+        h.state->authorization.bindings = {
+            binding("screen.edit", identity::ScopeType::Project, "project-1"),
+            binding("point.read", identity::ScopeType::Point, "point-1200"),
+            binding("point.read", identity::ScopeType::Point, "point-1202")};
+        auto request = h.request();
+        request.query += "&search=%20temp%20&limit=1";
+        auto response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(h.state->lastPointSearch, QStringLiteral("temp"));
+        QCOMPARE(h.state->pointSearchReads.load(), 1);
+        QCOMPARE(h.state->pointListReads.load(), 0);
+        QCOMPARE(json(response).value("points").toArray().first().toObject().value("pointId").toString(), QStringLiteral("point-1200"));
+        QCOMPARE(json(response).value("nextAfterPointId").toString(), QStringLiteral("point-1200"));
+        QVERIFY(!response.body.contains("point-1201"));
+        request.query += "&afterPointId=point-1200";
+        response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(json(response).value("points").toArray().first().toObject().value("pointId").toString(), QStringLiteral("point-1202"));
+        QVERIFY(json(response).value("nextAfterPointId").isNull());
+    }
+    void pointSearchTreatsWildcardsAndUnicodeAsLiteralText()
+    {
+        Harness h;
+        h.state->points[0].name = QStringLiteral("烟感 A%_!\\B");
+        h.state->points[1].name = QStringLiteral("烟感 AXXB");
+        QUrlQuery query(h.request().query);
+        query.addQueryItem(QStringLiteral("search"), QStringLiteral("  A%_!\\B  "));
+        auto request = h.request();
+        request.query = query.toString(QUrl::FullyEncoded);
+        auto response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(json(response).value("points").toArray().size(), 1);
+        QCOMPARE(h.state->lastPointSearch, QStringLiteral("A%_!\\B"));
+        query.removeAllQueryItems(QStringLiteral("search"));
+        query.addQueryItem(QStringLiteral("search"), QStringLiteral("烟感"));
+        request.query = query.toString(QUrl::FullyEncoded);
+        QCOMPARE(json(wait(h.api.pointOptions(request))).value("points").toArray().size(), 2);
+        request.query = h.request().query + QStringLiteral("&search=POINT-3");
+        QCOMPARE(json(wait(h.api.pointOptions(request))).value("points").toArray().size(), 1);
+        h.state->points[2].name = QStringLiteral("温度 + A&B");
+        request.query = h.request().query + QStringLiteral("&search=%E6%B8%A9%E5%BA%A6+%2B+A%26B");
+        QCOMPARE(json(wait(h.api.pointOptions(request))).value("points").toArray().size(), 1);
+        QCOMPARE(h.state->lastPointSearch, QStringLiteral("温度 + A&B"));
+    }
+    void pointSearchBoundsUnicodeLengthAndRejectsDuplicateFields()
+    {
+        Harness h;
+        QUrlQuery query(h.request().query);
+        query.addQueryItem(QStringLiteral("search"), QString(128, QChar(0x6e29)));
+        auto request = h.request();
+        request.query = query.toString(QUrl::FullyEncoded);
+        QCOMPARE(wait(h.api.pointOptions(request)).status, 200);
+        QCOMPARE(h.state->pointSearchReads.load(), 1);
+        query.removeAllQueryItems(QStringLiteral("search"));
+        query.addQueryItem(QStringLiteral("search"), QString(129, QChar(0x6e29)));
+        request.query = query.toString(QUrl::FullyEncoded);
+        QCOMPARE(wait(h.api.pointOptions(request)).status, 400);
+        request.query = h.request().query + QStringLiteral("&search=one&search=two");
+        QCOMPARE(wait(h.api.pointOptions(request)).status, 400);
+        request.query = h.request().query + QStringLiteral("&search=%20%20");
+        QCOMPARE(wait(h.api.pointOptions(request)).status, 200);
+        QCOMPARE(h.state->pointSearchReads.load(), 1);
+        QCOMPARE(h.state->pointListReads.load(), 1);
+    }
+    void pointSearchRetainsScanBudgetAndRevocationChecks()
+    {
+        Harness h;
+        const auto seed = h.state->points.first();
+        h.state->points.clear();
+        for (int n = 0; n < 1001; ++n) {
+            auto point = seed;
+            point.pointId = QStringLiteral("point-%1").arg(n, 4, 10, QLatin1Char('0'));
+            point.name = QStringLiteral("匹配");
+            h.state->points.append(point);
+        }
+        h.state->authorization.bindings = {
+            binding("screen.edit", identity::ScopeType::Project, "project-1"),
+            binding("point.read", identity::ScopeType::Point, "point-1000")};
+        auto request = h.request();
+        request.query += QStringLiteral("&search=") + QString::fromLatin1(QUrl::toPercentEncoding(QStringLiteral("匹配")));
+        auto response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 503);
+        QVERIFY(response.body.contains("SCREEN_POINT_SCAN_LIMIT"));
+        QVERIFY(!response.body.contains("point-0000"));
+        QCOMPARE(h.state->pointSearchReads.load(), 10);
+        h.state->authorization.bindings.append(binding("point.read", identity::ScopeType::Project, "project-1"));
+        h.state->revokeDuringNodes = true;
+        QCOMPARE(wait(h.api.pointOptions(request)).status, 403);
+    }
+    void pointSearchRejectsBackendResultsOutsideRequestedSearch()
+    {
+        Harness h;
+        h.state->ignorePointSearch = true;
+        auto request = h.request();
+        request.query += "&search=missing";
+        auto response = wait(h.api.pointOptions(request));
+        QCOMPARE(response.status, 503);
+        QVERIFY(!response.body.contains("point-1"));
     }
     void mapsRepositoryConflictAndUnknownCommitWithoutInternalDetails()
     {

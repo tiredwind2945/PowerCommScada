@@ -1,3 +1,5 @@
+import {stationSymbols, stationSymbolMap} from './station/catalog.mjs';
+import {stateMeanings, statusRoleKeys} from './state-config.mjs';
 import { elementBounds } from './geometry.mjs';
 import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
 import {isometricSymbols, isometricSymbolMap} from './isometric/catalog.mjs';
@@ -19,6 +21,7 @@ export const kinds = Object.freeze([
   ...drawiconCatalog.symbols.map(({kind, label}) => [kind, label]),
   ...isometricSymbols.map(({kind, label}) => [kind, `立体 · ${label}`]),
   ...monitoringSymbols.map(({kind, label}) => [kind, label]),
+  ...stationSymbols.map(({kind, label}) => [kind, label]),
 ].map(([kind, label]) => Object.freeze({kind, label})));
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -76,14 +79,15 @@ export function createElement(kind, x = 100, y = 100) {
     transformer: [72, 92], busbar: [340, 8], ground: [44, 52], generator: [64, 64],
     motor: [64, 64], indicator: [32, 32], wire: [120, 80], image: [180, 120],
     bar: [190, 72], gauge: [140, 140], trend: [240, 110]};
-  const iso = isometricSymbolMap.get(kind), monitoring = monitoringSymbolMap.get(kind);
-  const [width, height] = monitoring ? [monitoring.width, monitoring.height] : iso ? [iso.width, iso.height] : drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
+  const iso = isometricSymbolMap.get(kind), monitoring = monitoringSymbolMap.get(kind), station = stationSymbolMap.get(kind);
+  const [width, height] = station ? [station.width, station.height] : monitoring ? [monitoring.width, monitoring.height] : iso ? [iso.width, iso.height] : drawiconSizes.get(kind) ?? sizes[kind] ?? [160, 90];
   const element = {id: uniqueId('element'), kind, x, y, width, height, rotation: 0, layer: 0,
     templateVersion: 1, stroke: '#64748b', fill: iso ? iso.defaultFill : ['rectangle', 'ellipse', 'indicator'].includes(kind) ? '#f1f5f9' : 'none',
     strokeWidth: kind === 'busbar' ? 4 : 2, text: kind === 'value' ? '—' : ''};
   if (kind === 'wire') element.points = [{x: 0, y: 0}, {x: width, y: 0}, {x: width, y: height}];
   if (['bar', 'gauge'].includes(kind)) element.range = {minimum: 0, maximum: 100};
   if (monitoring) Object.assign(element, clone(monitoring.defaults));
+  if (station) Object.assign(element, clone(station.defaults));
   // An image must receive a validated resourceId before it can be saved.
   return element;
 }
@@ -240,7 +244,7 @@ export function validateScene(scene) {
   if (Array.isArray(scene.elements)) for (const [index, element] of scene.elements.slice(0, 2000).entries()) {
     const path = `elements[${index}]`;
     if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
-      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius'], path)) continue;
+      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius', 'statusBindings'], path)) continue;
     checkId(element.id, `${path}.id`);
     if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
     ids.add(element.id);
@@ -308,23 +312,30 @@ export function validateScene(scene) {
       checkId(element.resourceId, `${path}.resourceId`);
       if (!resourceIds.has(element.resourceId)) error(`${path}.resourceId`, '图片资源不存在');
     } else if (own(element, 'resourceId')) error(`${path}.resourceId`, '只有图片可引用资源');
-    if (own(element, 'binding')) {
-      const binding = element.binding;
-      if (!fields(binding, ['pointId', 'nodeId', 'property', 'unit', 'decimals', 'states'], [], `${path}.binding`)) continue;
-      checkId(binding.pointId, `${path}.binding.pointId`); checkId(binding.nodeId, `${path}.binding.nodeId`);
-      if (!['value', 'state'].includes(binding.property)) error(`${path}.binding.property`, '需要 value 或 state');
-      text(binding.unit, 32, `${path}.binding.unit`); number(binding.decimals, 0, 6, `${path}.binding.decimals`, true);
-      if (!Array.isArray(binding.states) || binding.states.length > 32) error(`${path}.binding.states`, '状态映射最多 32 项');
+    const validateBinding = (binding, bindingPath, secondary = false) => {
+      if (!fields(binding, ['pointId', 'nodeId', 'property', 'unit', 'decimals', 'states'], [], bindingPath)) return;
+      checkId(binding.pointId, `${bindingPath}.pointId`); checkId(binding.nodeId, `${bindingPath}.nodeId`);
+      if (!(secondary ? binding.property === 'state' : ['value', 'state'].includes(binding.property)))
+        error(`${bindingPath}.property`, secondary ? '组合状态只接受 state 绑定' : '需要 value 或 state');
+      text(binding.unit, 32, `${bindingPath}.unit`); number(binding.decimals, 0, 6, `${bindingPath}.decimals`, true);
+      if (!Array.isArray(binding.states) || binding.states.length > 32) error(`${bindingPath}.states`, '状态映射最多 32 项');
       const values = new Set();
       if (Array.isArray(binding.states)) for (const [stateIndex, state] of binding.states.slice(0, 32).entries()) {
-        const statePath = `${path}.binding.states[${stateIndex}]`;
-        if (!fields(state, ['value', 'color', 'label'], [], statePath)) continue;
+        const statePath = `${bindingPath}.states[${stateIndex}]`;
+        if (!fields(state, ['value', 'color', 'label'], ['meaning'], statePath)) continue;
         text(state.value, 128, `${statePath}.value`); color(state.color, `${statePath}.color`); text(state.label, 512, `${statePath}.label`);
+        if (own(state, 'meaning') && !stateMeanings.includes(state.meaning)) error(`${statePath}.meaning`, '未知显示语义');
         if (values.has(state.value)) error(`${statePath}.value`, '状态值重复');
         values.add(state.value);
       }
+    };
+    if (own(element, 'binding')) validateBinding(element.binding, `${path}.binding`);
+    if (own(element, 'statusBindings') && fields(element.statusBindings, [], statusRoleKeys, `${path}.statusBindings`)) {
+      for (const [role, binding] of Object.entries(element.statusBindings))
+        validateBinding(binding, `${path}.statusBindings.${role}`, true);
     }
   }
+  if (Array.isArray(scene.elements) && collectBindings(scene).length > 32) error('elements', '整幅画面最多绑定 32 个不同来源点');
   let templateElements = 0;
   const templateIds = new Set();
   let resourceBytes = (Array.isArray(scene.resources) ? scene.resources : []).reduce((sum, resource) => sum + (typeof resource?.dataBase64 === 'string' ? resource.dataBase64.length / 4 * 3 - (resource.dataBase64.endsWith('==') ? 2 : resource.dataBase64.endsWith('=') ? 1 : 0) : 0), 0);
@@ -343,7 +354,7 @@ export function validateScene(scene) {
       templateElements += Array.isArray(template.elements) ? template.elements.length : 0;
       const slots = new Map();
       if (Array.isArray(template.elements)) for (const element of template.elements) {
-        if (element && (own(element, 'binding') || own(element, 'linkScreenId'))) error(path, '组件模板不保存实际点位绑定或画面跳转');
+        if (element && (own(element, 'binding') || own(element, 'statusBindings') || own(element, 'linkScreenId'))) error(path, '组件模板不保存实际点位绑定或画面跳转');
         if (element?.bindingSlot) {
           const slot = element.bindingSlot, signature = JSON.stringify([slot.label, slot.property, slot.unit, slot.decimals]);
           if (slots.has(slot.key) && slots.get(slot.key) !== signature) error(path, '相同插槽的显示设置必须一致');
@@ -365,9 +376,13 @@ export function validateScene(scene) {
 
 export function collectBindings(scene) {
   const bindings = new Map();
-  for (const element of scene.elements) if (element.binding) {
-    const {nodeId, pointId} = element.binding;
-    bindings.set(`${nodeId}\0${pointId}`, {nodeId, pointId});
+  for (const element of scene.elements) {
+    if (!element) continue;
+    for (const binding of [element.binding, ...Object.values(isObject(element.statusBindings) ? element.statusBindings : {})]) {
+      if (!isObject(binding)) continue;
+      const {nodeId, pointId} = binding;
+      bindings.set(`${nodeId}\0${pointId}`, {nodeId, pointId});
+    }
   }
   return [...bindings.values()];
 }
@@ -542,7 +557,7 @@ export function displayState(element, pointState, confirmed = true) {
   else if (quality.validity === 'suspect') status = 'suspect';
   else if (point.value.kind === 'doublePoint' && ['intermediate', 'indeterminate'].includes(value.key)) status = value.key;
   const mapped = binding.states?.find(state => state.value === value.key);
-  const genericEquipment = monitoringSymbolMap.has(element.kind) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
+  const genericEquipment = (stationSymbolMap.has(element.kind) && !stationSymbolMap.get(element.kind).contact) || monitoringSymbolMap.has(element.kind) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
     || (!!element.bindingSlot && !isometricSymbolMap.get(element.kind)?.contact && !['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch', 'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(element.kind));
   let color = mapped?.color ?? element.stroke;
   if (binding.property === 'state' && !mapped && !genericEquipment) color = ['true', 'on', '1'].includes(value.key) ? '#dc2626'

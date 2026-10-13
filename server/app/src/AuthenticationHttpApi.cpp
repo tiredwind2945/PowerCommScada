@@ -1,5 +1,6 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/AuthenticationHttpMapping.h"
+#include "powercommscada/app/SecretProvider.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -299,9 +300,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
                 sessionJson(success.user, success.authorization,
                             success.issuedSession.record,
                             success.workspaceAccess, requestToken,success.minimumPasswordCharacters));
-            response.headers.push_back(
-                {QByteArrayLiteral("Set-Cookie"),
-                 setCookie(kSessionCookieName, rawToken, true)});
+            addAuthenticatedSessionCookie(&response,rawToken);
             disableCaching(&response);
             qCInfo(lcAuthenticationAudit).noquote()
                 << QStringLiteral("login requestId=%1 outcome=success userId=%2")
@@ -327,8 +326,9 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::currentSession(
         return ready(std::move(response));
     }
     QByteArray requestToken = csrfToken(session.value);
+    SecretValue rawToken(std::move(session.value));
     auto submission = m_worker.submit(identity::CurrentSessionRequest{
-        QString::fromLatin1(session.value), {}, true});
+        QString::fromLatin1(rawToken.bytes()), {}, true});
     wipe(session.value);
     if (!submission.accepted()) {
         wipe(requestToken);
@@ -338,7 +338,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::currentSession(
     }
     return submission.result.then(
         QtFuture::Launch::Sync,
-        [context, requestToken = std::move(requestToken)](
+        [context, requestToken = std::move(requestToken), rawToken = std::move(rawToken)](
             identity::CurrentSessionResult result) mutable {
             if (result.outcome
                 == identity::CurrentSessionOutcome::InvalidSession) {
@@ -347,10 +347,12 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::currentSession(
                     QStringLiteral("登录会话无效或已过期"));
                 addClearedCookies(&response);
                 wipe(requestToken);
+                rawToken=SecretValue{};
                 return response;
             }
             if (!result.succeeded()) {
                 wipe(requestToken);
+                rawToken=SecretValue{};
                 return unavailableResponse(context, false);
             }
             const auto &success = *result.success;
@@ -358,7 +360,9 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::currentSession(
                 sessionJson(success.user, success.authorization,
                             success.session, success.workspaceAccess,
                             requestToken,success.minimumPasswordCharacters));
+            addAuthenticatedSessionCookie(&response,rawToken.bytes());
             wipe(requestToken);
+            rawToken=SecretValue{};
             disableCaching(&response);
             return response;
         });
@@ -389,9 +393,11 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::logout(
         qCInfo(lcAuthenticationAudit).noquote()
             << QStringLiteral("logout requestId=%1 outcome=csrf_rejected")
                    .arg(context.requestId);
-        return ready(publicError(
+        auto response=publicError(
             context, 403, QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
+            QStringLiteral("请求安全校验失败"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
     }
     QByteArray expectedCsrfToken = csrfToken(session.value);
     const bool csrfAccepted = canonicalToken(csrfHeader)

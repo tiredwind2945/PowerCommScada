@@ -10,6 +10,10 @@
 
 namespace powercommscada::integration::forward_ {
 
+// Optional v1 extensions implemented by this protocol adapter. Enabling them
+// also requires an explicitly assembled host and the peer's declaration.
+const QSet<QString> &knownOptionalForwardCapabilities();
+
 /// SCADA 权威授权范围与期望配置版本。空修订表示尚不可接收该工程的数据。
 struct ForwardWelcome
 {
@@ -45,7 +49,8 @@ public:
               const QSet<QString> &requiredValueKinds,
               const QSet<QString> &requiredSourceProtocols,
               const QHash<QString, QString> &trustedConfigRevisions,
-              quint64 sessionEpoch);
+              quint64 sessionEpoch,
+              const QSet<QString> &supportedOptionalCapabilities = {});
 
     const ForwardWelcome *welcome() const;
     bool allowsPointStream(const PointStreamIdentity &identity) const;

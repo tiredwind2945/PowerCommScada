@@ -36,6 +36,9 @@ QFuture<T> ready(T value)
 QByteArray csrfToken(QByteArrayView rawSessionToken);
 QByteArray setCookie(QByteArrayView name, QByteArrayView value, bool httpOnly);
 QByteArray clearCookie(QByteArrayView name, bool httpOnly);
+// Authenticated login/me migrates the old version-scoped cookie. Requests do
+// not carry cookie Path, so success always canonicalizes the browser jar.
+void addAuthenticatedSessionCookie(transport::HttpResponse *response, QByteArrayView rawToken);
 void addClearedCookies(transport::HttpResponse *response);
 enum class CookieState
 {

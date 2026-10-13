@@ -21,7 +21,10 @@ public:
     ~SoeEventCollector() override;
     bool attach(PowerComm::App::ProjectRuntime *runtime, DurableEventQueue *queue,
                 const QString &projectId, const QString &nodeId,
-                const QString &effectiveConfigRevision);
+                const QString &effectiveConfigRevision, bool externallyFed = false);
+    // External mode shares ManagedPointSource's ordered owner callback. It
+    // never installs a second Store subscription or captures mapped outputs.
+    void observe(const PowerComm::App::PointStoreEvent &event);
     void detach();
     QJsonObject status() const;
 
@@ -39,6 +42,7 @@ private:
     int m_unsupportedBindings = 0;
     quint64 m_queuedEvents = 0;
     quint64 m_rejectedEvents = 0;
+    bool m_externallyFed = false;
 };
 
 } // namespace PowerCommForwarder::Scada

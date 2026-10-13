@@ -185,9 +185,70 @@
               "bayNode",
               "polygon",
               "arc",
-              "roundRectangle"
+              "roundRectangle",
+              "scClimateSensor",
+              "scWaterLeak",
+              "scSf6Sensor",
+              "scOxygenSensor",
+              "scHydrogenSensor",
+              "scWindSensor",
+              "scRainSensor",
+              "scOilLeak",
+              "scPressureSensor",
+              "scSmokeDetector",
+              "scHeatDetector",
+              "scFlameDetector",
+              "scAspiratingDetector",
+              "scManualCallPoint",
+              "scSounderBeacon",
+              "scFirePanel",
+              "scFireZone",
+              "scDoorContact",
+              "scCardReader",
+              "scInfraredBeam",
+              "scMotionDetector",
+              "scFenceDetector",
+              "scPanicButton",
+              "scCamera",
+              "scWithdrawableBreaker",
+              "scThreePositionSwitch",
+              "scTapChanger",
+              "scBatteryCell",
+              "scRectifier",
+              "scInverter",
+              "scStaticBypass",
+              "scAts",
+              "scSts",
+              "scInsulationMonitor",
+              "scDcBranchMonitor",
+              "scGasRelay",
+              "scPressureRelief",
+              "scCoolingGroup",
+              "scDgaMonitor",
+              "scPartialDischarge",
+              "scBushingMonitor",
+              "scCoreGroundMonitor",
+              "scSurgeCounter",
+              "scProtectionIed",
+              "scMergingUnit",
+              "scSmartTerminal",
+              "scProcessSwitch",
+              "scTimeClock",
+              "scGateway",
+              "scServer",
+              "scPmu",
+              "scSoftPlate",
+              "scFiberPort",
+              "scPump",
+              "scFan",
+              "scValve",
+              "scDamper",
+              "scAirFilter",
+              "scDehumidifier",
+              "scHeater",
+              "scHeatExchanger"
             ],
-            "description": "Version 1 fixed builtin catalog. drawicon kinds are redrawn electrical symbols whose equipment categories refer to drawicon; legacy XML, decisions, scripts, paths and control actions are not scene fields."
+            "description": "Version 1 fixed builtin catalog. drawicon electrical categories are redrawn; sc kinds are original bounded 2D station symbols. Legacy XML, geometry, scripts, URLs and control actions are not scene fields."
           },
           "x": {
             "type": "number",
@@ -248,68 +309,7 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
           },
           "binding": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "pointId",
-              "nodeId",
-              "property",
-              "unit",
-              "decimals",
-              "states"
-            ],
-            "properties": {
-              "pointId": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
-              },
-              "nodeId": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
-              },
-              "property": {
-                "enum": [
-                  "value",
-                  "state"
-                ]
-              },
-              "unit": {
-                "type": "string",
-                "maxLength": 32
-              },
-              "decimals": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 6
-              },
-              "states": {
-                "type": "array",
-                "maxItems": 32,
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "value",
-                    "color",
-                    "label"
-                  ],
-                  "properties": {
-                    "value": {
-                      "type": "string",
-                      "maxLength": 128
-                    },
-                    "color": {
-                      "type": "string",
-                      "pattern": "^#[0-9a-fA-F]{6}$"
-                    },
-                    "label": {
-                      "type": "string",
-                      "maxLength": 512
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/$defs/PointBinding"
           },
           "resourceId": {
             "type": "string",
@@ -434,6 +434,38 @@
             "type": "number",
             "minimum": 0,
             "maximum": 50
+          },
+          "statusBindings": {
+            "type": "object",
+            "additionalProperties": false,
+            "maxProperties": 8,
+            "properties": {
+              "racking": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "earthing": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "trip": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "storedEnergy": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "local": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "blocked": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "maintenance": {
+                "$ref": "#/$defs/StateBinding"
+              },
+              "alarm": {
+                "$ref": "#/$defs/StateBinding"
+              }
+            },
+            "description": "Optional read-only secondary state points. Primary and all secondary point/node pairs share the scene limit of 32 unique sources, enforced by Web/Server validation. No commands, conditions or expressions."
           }
         },
         "allOf": [
@@ -777,6 +809,11 @@
                       "required": [
                         "linkScreenId"
                       ]
+                    },
+                    {
+                      "required": [
+                        "statusBindings"
+                      ]
                     }
                   ]
                 }
@@ -792,7 +829,100 @@
           }
         }
       },
-      "description": "Static reusable component whose elements may carry bindingSlot metadata. Duplicate slot keys within one template must have identical metadata. IDs are local to the template; real point bindings, screen links, scripts and nested templates are forbidden."
+      "description": "Static reusable component whose elements may carry bindingSlot metadata. Duplicate slot keys within one template must have identical metadata. IDs are local to the template; real primary/secondary point bindings, screen links, scripts and nested templates are forbidden."
+    },
+    "PointBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "nodeId",
+        "property",
+        "unit",
+        "decimals",
+        "states"
+      ],
+      "properties": {
+        "pointId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "property": {
+          "enum": [
+            "value",
+            "state"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "states": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "color",
+              "label"
+            ],
+            "properties": {
+              "value": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "meaning": {
+                "enum": [
+                  "open",
+                  "closed",
+                  "intermediate",
+                  "invalid",
+                  "earthed",
+                  "rackedIn",
+                  "rackedOut",
+                  "test",
+                  "active",
+                  "inactive"
+                ],
+                "description": "Optional display-only state meaning. Omitted meanings preserve legacy v1 mapping behavior; never authorize actions or change the source value."
+              }
+            }
+          }
+        }
+      }
+    },
+    "StateBinding": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/PointBinding"
+        },
+        {
+          "properties": {
+            "property": {
+              "const": "state"
+            }
+          }
+        }
+      ]
     }
   }
 }

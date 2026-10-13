@@ -20,7 +20,7 @@ const choices = [{pointId: 'temperature-1', nodes: ['node-1']}, {pointId: 'humid
 const insertedIds = (before, after) => { const ids = new Set(before.elements.map(e => e.id)); return after.elements.filter(e => !ids.has(e.id)).map(e => e.id); };
 
 test('built-in components are immutable, valid static definitions with usable typed slots and no live identities', () => {
-  assert.equal(builtInComponents.length, 10);
+  assert.equal(builtInComponents.length, 20);
   assert.equal(new Set(builtInComponents.map(component => component.id)).size, builtInComponents.length);
   const drawnKinds = new Set();
   for (const component of builtInComponents) {

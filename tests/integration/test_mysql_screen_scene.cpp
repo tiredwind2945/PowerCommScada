@@ -17,6 +17,20 @@ using namespace powercommscada;
 using namespace persistence;
 using namespace persistence::mysql;
 namespace {
+bool statusOnlyFixture()
+{
+    return qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_SCREEN_STATUS_ONLY") == 1;
+}
+QJsonObject fixtureBinding(const QJsonObject &element)
+{
+    return statusOnlyFixture() ? element.value("statusBindings").toObject().value("trip").toObject()
+                               : element.value("binding").toObject();
+}
+void setFixtureBinding(QJsonObject &element, const QJsonObject &binding)
+{
+    if (statusOnlyFixture()) element["statusBindings"] = QJsonObject{{"trip", binding}};
+    else element["binding"] = binding;
+}
 QJsonObject scene(QString screenId = QStringLiteral("main"))
 {
     const auto bytes = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvSQAAAAASUVORK5CYII=");
@@ -100,6 +114,16 @@ QJsonObject scene(QString screenId = QStringLiteral("main"))
             QJsonObject{{"x", 120}, {"y", 0}}, QJsonObject{{"x", 60}, {"y", 80}}};
         elements.append(element);
     }
+    if (statusOnlyFixture()) {
+        auto symbol = elements.first().toObject();
+        auto binding = symbol.take("binding").toObject();
+        binding["states"] = QJsonArray{
+            QJsonObject{{"value", "false"}, {"color", "#64748b"}, {"label", "未跳闸"}, {"meaning", "inactive"}},
+            QJsonObject{{"value", "true"}, {"color", "#b91c1c"}, {"label", "跳闸"}, {"meaning", "active"}}};
+        symbol["kind"] = "scWithdrawableBreaker";
+        setFixtureBinding(symbol, binding);
+        elements.replace(0, symbol);
+    }
     result["elements"] = elements;
     return result;
 }
@@ -155,6 +179,15 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     QCOMPARE(saved.value().screen.rowVersion, quint64(1)); QCOMPARE(saved.value().revisionRowVersion, quint64(4));
     QCOMPARE(saved.value().screen.sceneJson, record.sceneJson);
     const auto storedScene = QJsonDocument::fromJson(saved.value().screen.sceneJson).object();
+    const auto expectedBinding = fixtureBinding(scene().value("elements").toArray().first().toObject());
+    const auto storedSymbol = storedScene.value("elements").toArray().first().toObject();
+    QCOMPARE(fixtureBinding(storedSymbol), expectedBinding);
+    if (statusOnlyFixture()) {
+        QVERIFY(!storedSymbol.contains("binding"));
+        QCOMPARE(storedSymbol.value("kind").toString(), QStringLiteral("scWithdrawableBreaker"));
+        QCOMPARE(expectedBinding.value("property").toString(), QStringLiteral("state"));
+        QCOMPARE(expectedBinding.value("states").toArray().last().toObject().value("meaning").toString(), QStringLiteral("active"));
+    }
     QCOMPARE(storedScene.value("elements").toArray().size(), 64);
     QCOMPARE(storedScene.value("elements").toArray().first().toObject().value("bindingSlot").toObject().value("key").toString(),
         QStringLiteral("breaker"));
@@ -172,8 +205,8 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     conflict = repository->saveDraft(record, 2, 4);
     QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
     auto bad = changed; auto badSymbol = bad["elements"].toArray().first().toObject();
-    auto badBinding = badSymbol["binding"].toObject(); badBinding["nodeId"] = "other-node";
-    badSymbol["binding"] = badBinding; bad["elements"] = QJsonArray{badSymbol};
+    auto badBinding = fixtureBinding(badSymbol); badBinding["nodeId"] = "other-node";
+    setFixtureBinding(badSymbol, badBinding); bad["elements"] = QJsonArray{badSymbol};
     auto invalid = record; invalid.sceneJson = encode(bad);
     auto rejected = repository->saveDraft(invalid, 2, 5);
     QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("SCREEN_POINT_REFERENCE_INVALID"));
@@ -189,8 +222,26 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     auto moved = c; moved.nodeId = "node-2";
     const auto channelRejected = channels.value()->updateInDraft(moved, 5, 1);
     QVERIFY(!channelRejected); QCOMPARE(channelRejected.error().diagnosticCode, QStringLiteral("DRAFT_CHANNEL_REFERENCED"));
-    point = pointCreated.value(); point.name = "仍保持绑定";
+    point = pointCreated.value(); point.name = "仍保持 A%_!\\B 绑定";
     QVERIFY(points.value()->updateInDraft(point, 5, 1));
+    // Real adapter checks: parameters remain literal even for LIKE metacharacters,
+    // backslashes and SQL-looking text. These queries do not change the draft.
+    for (const QString text : {QStringLiteral("  a%_!\\b  "), QStringLiteral("仍保持"), QStringLiteral("POINT-1")}) {
+        const auto searched = points.value()->search(draft.revisionId, {}, text, 1);
+        QVERIFY2(searched, searched ? "" : qPrintable(searched.error().diagnosticCode));
+        QCOMPARE(searched.value().size(), 1);
+        QCOMPARE(searched.value().first().pointId, QStringLiteral("point-1"));
+    }
+    for (const QString text : {QStringLiteral("A_%"), QStringLiteral("' OR 1=1 --"), QStringLiteral("unmatched")}) {
+        const auto searched = points.value()->search(draft.revisionId, {}, text, 1);
+        QVERIFY(searched); QVERIFY(searched.value().isEmpty());
+    }
+    const auto afterPoint = points.value()->search(draft.revisionId, u"point-1", u"保持", 1);
+    QVERIFY(afterPoint); QVERIFY(afterPoint.value().isEmpty());
+    const auto anotherRevision = points.value()->search(u"another-revision", {}, u"保持", 1);
+    QVERIFY(anotherRevision); QVERIFY(anotherRevision.value().isEmpty());
+    const auto invalidSearch = points.value()->search(draft.revisionId, {}, QString(129, QLatin1Char('a')), 1);
+    QVERIFY(!invalidSearch); QCOMPARE(invalidSearch.error().code, DbErrorCode::InvalidData);
     auto actualDraft = revisions.value()->findById(draft.revisionId);
     QVERIFY(actualDraft && actualDraft.value()); QCOMPARE(actualDraft.value()->rowVersion, quint64(6));
     const auto listed = repository->list(p.projectId, draft.revisionId);
@@ -217,6 +268,8 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     const auto inherited = repository->find(p.projectId, next.revisionId, record.screenId);
     QVERIFY(inherited && inherited.value()); QCOMPARE(inherited.value()->rowVersion, quint64(1));
     QCOMPARE(inherited.value()->sceneJson, record.sceneJson);
+    QCOMPARE(fixtureBinding(QJsonDocument::fromJson(inherited.value()->sceneJson).object()
+        .value("elements").toArray().first().toObject()), expectedBinding);
     record.revisionId = next.revisionId; changed["name"] = "新草稿画面"; record.sceneJson = encode(changed);
     saved = repository->saveDraft(record, 1, 1); QVERIFY(saved);
     const auto published = repository->find(p.projectId, draft.revisionId, record.screenId);
@@ -227,6 +280,8 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     const auto restored = repository->find(p.projectId, next.revisionId, u"main");
     QVERIFY(restored && restored.value()); QCOMPARE(restored.value()->sceneJson, record.sceneJson);
     QCOMPARE(restored.value()->rowVersion, quint64(2));
+    QCOMPARE(fixtureBinding(QJsonDocument::fromJson(restored.value()->sceneJson).object()
+        .value("elements").toArray().first().toObject()), expectedBinding);
     quint64 revisionVersion = 2;
     for (int index = 1; index < 100; ++index) {
         const auto screenId = QStringLiteral("screen-%1").arg(index);

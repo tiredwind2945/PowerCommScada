@@ -20,14 +20,14 @@ add_subdirectory(integration)
 
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_web_identity_administration
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/identity-admin.test.mjs")
     foreach(_data_web_test IN ITEMS model client live poll)
         add_test(NAME powercommscada_web_data_${_data_web_test}
             COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
                 "${PROJECT_SOURCE_DIR}/web/tests/data-${_data_web_test}.test.mjs")
     endforeach()
-    add_test(NAME powercommscada_web_identity_administration
-        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
-            "${PROJECT_SOURCE_DIR}/web/tests/identity-admin.test.mjs")
     add_test(NAME powercommscada_web_communication_inputs
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_communication_inputs.mjs")
@@ -43,13 +43,6 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_screens_components
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-components.test.mjs")
-    add_test(NAME powercommscada_web_screens_editing
-        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
-            "${PROJECT_SOURCE_DIR}/web/tests/screens-editing.test.mjs")
-    add_test(NAME powercommscada_web_screens_measurements COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/screens-measurements.test.mjs")
-    add_test(NAME powercommscada_web_screens_widgets
-        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
-            "${PROJECT_SOURCE_DIR}/web/tests/screens-widgets.test.mjs")
     add_test(NAME powercommscada_web_screens_isometric_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-isometric-model.test.mjs")
@@ -71,15 +64,30 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_screens_geometry
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-geometry.test.mjs")
+    add_test(NAME powercommscada_web_screens_editing
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-editing.test.mjs")
     add_test(NAME powercommscada_web_screens_drawicon_geometry
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-drawicon-geometry.test.mjs")
     add_test(NAME powercommscada_web_screens_symbols
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-symbols.test.mjs")
+    add_test(NAME powercommscada_web_screens_widgets
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-widgets.test.mjs")
     add_test(NAME powercommscada_web_screens_presentation
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-presentation.test.mjs")
+    add_test(NAME powercommscada_web_screens_measurements COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/screens-measurements.test.mjs")
+    add_test(NAME powercommscada_web_alarms
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/alarms.test.mjs")
+    add_test(NAME powercommscada_web_point_diagnostics
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/diagnostics.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/diagnostics-query.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/diagnostics-render.test.mjs")
     add_test(NAME powercommscada_web_point_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/point-model.test.mjs")

@@ -1,11 +1,13 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
 #include <QJsonDocument>
+#include <QUuid>
 #include <QJsonObject>
 
 #include <QJsonDocument>
+#include <QUuid>
 #include <QJsonObject>
 #include <QThread>
-#include <QUuid>
+#include <QDebug>
 
 namespace powercommscada::integration::forward_ {
 
@@ -63,12 +65,14 @@ bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) con
 
 bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
-    if (m_stateQuery || m_stage != Stage::Ready || !matchingContext(request.context)
+    if (m_stateQuery || !m_anchorPending.isEmpty() || m_stage != Stage::Ready || !matchingContext(request.context)
         || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
                != request.expectedActualRevision
         || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
     for (const QString &capability : request.requiredCapabilities)
-        if (!m_hello.capabilities.contains(capability)) return false;
+        if (!m_hello.capabilities.contains(capability)
+            || (knownOptionalForwardCapabilities().contains(capability)
+                && !m_guard.welcome()->negotiatedCapabilities.contains(capability))) return false;
     if (QJsonDocument::fromJson(request.projectModelJson).object().contains("iec61850Resources")
         && (!m_guard.welcome()->negotiatedCapabilities.contains("iec61850ResourcesV1")
             || !m_guard.welcome()->negotiatedCapabilities.contains("iec61850DataV1")
@@ -97,7 +101,7 @@ bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
 bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
 {
     const auto *active = welcome();
-    if (m_stage != Stage::Ready || m_stateQuery || !active
+    if (m_stage != Stage::Ready || !m_anchorPending.isEmpty() || m_stateQuery || !active
         || !m_hello.capabilities.contains(QStringLiteral("configStateQuery"))
         || query.nodeId != active->nodeId || query.instanceId != active->instanceId
         || query.sessionEpoch != active->sessionEpoch
@@ -194,7 +198,7 @@ void ForwardTlsSession::receive(const QByteArray &payload)
                 hello, peer->registration.machineIdentityId, peer->registration,
                 peer->requiredCapabilities, peer->requiredValueKinds,
                 peer->requiredSourceProtocols, peer->trustedConfigRevisions,
-                m_sessionEpoch)) {
+                m_sessionEpoch, peer->supportedOptionalCapabilities)) {
             close();
             return;
         }
@@ -261,6 +265,27 @@ void ForwardTlsSession::receive(const QByteArray &payload)
         emit controlResultReceived(object);
         return;
     }
+    if (type == QStringLiteral("AlarmRecoveryAnchor")) {
+        AlarmRecoveryAnchor anchor;
+        const auto *active = m_guard.welcome();
+        if (m_stage != Stage::Ready || !active || m_stateQuery
+            || !active->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+            || !AlarmRecoveryAnchorCodec::decode(payload,&anchor)
+            || anchor.sessionEpoch != m_sessionEpoch || !m_guard.allowsPointStream(anchor.identity)
+            || m_anchorPending.contains(anchor.identity.projectId) || m_anchorProjects.contains(anchor.identity.projectId)) {
+            qWarning() << "ALARM_ANCHOR_CONTEXT_REJECTED";
+            close(); return;
+        }
+        const auto snapshot = pointSnapshot(anchor.identity.projectId);
+        if (!snapshot || !AlarmRecoveryAnchorCodec::matchesSnapshot(anchor,*snapshot,
+                m_snapshotHashes.value(anchor.identity.projectId))) {
+            qWarning() << "ALARM_ANCHOR_SNAPSHOT_REJECTED";
+            close(); return;
+        }
+        m_anchorPending.insert(anchor.identity.projectId,anchor);
+        emit alarmAnchorReceived(anchor,snapshot);
+        return;
+    }
     if (type == QStringLiteral("ConfigState")) {
         ConfigState state;
         if (m_stage != Stage::Ready || !m_stateQuery || m_stateReplyReceived
@@ -294,6 +319,14 @@ void ForwardTlsSession::receive(const QByteArray &payload)
             return;
         }
         const QString projectId = object.value(QStringLiteral("projectId")).toString();
+        if (type == QStringLiteral("BeginPointSnapshot") && m_guard.welcome()
+            && m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+            && (m_snapshotHashes.contains(projectId) || m_anchorPending.contains(projectId) || m_anchorProjects.contains(projectId))) {
+            close(); return;
+        }
+        if (type == QStringLiteral("PointUpdateBatch") && m_guard.welcome()
+            && m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+            && !m_anchorProjects.contains(projectId)) { close(); return; }
         const auto receiver = m_pointReceivers.value(projectId);
         if (!receiver) {
             close();
@@ -310,6 +343,14 @@ void ForwardTlsSession::receive(const QByteArray &payload)
         }
         if (outcome == PointStreamReceiver::Outcome::BatchApplied)
             emit pointBatchApplied(applied);
+        if (outcome == PointStreamReceiver::Outcome::SnapshotInstalled) {
+            PointSnapshotEnd end;
+            if (!PointSnapshotTransferCodec::decodeEnd(payload,&end)) { close(); return; }
+            // Legacy snapshot codec exposes the wire digest as hex text;
+            // the anchor value object uses the corresponding 32 digest bytes.
+            m_snapshotHashes.insert(projectId,QByteArray::fromHex(end.chunksSha256));
+            emit pointSnapshotInstalled(projectId);
+        }
         if (m_stage == Stage::Closed) return;
         if ((outcome == PointStreamReceiver::Outcome::SnapshotInstalled
              || outcome == PointStreamReceiver::Outcome::BatchApplied
@@ -352,12 +393,30 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     emit configResultReceived(result);
 }
 
+bool ForwardTlsSession::completeAlarmAnchor(QStringView projectId, QStringView anchorId)
+{
+    const auto pending = m_anchorPending.constFind(projectId.toString());
+    if (m_stage != Stage::Ready || pending == m_anchorPending.cend() || pending->anchorId != anchorId)
+        return false;
+    const auto snapshot = pointSnapshot(projectId);
+    if (!snapshot || !AlarmRecoveryAnchorCodec::matchesSnapshot(*pending,*snapshot,m_snapshotHashes.value(projectId.toString())))
+        return false;
+    const auto payload = AlarmRecoveryAnchorCodec::acknowledgement(*pending);
+    if (payload.isEmpty() || !m_connection || !m_connection->send(payload)) return false;
+    m_anchorProjects.insert(projectId.toString());
+    m_anchorPending.remove(projectId.toString());
+    return true;
+}
+
 void ForwardTlsSession::close()
 {
     if (m_stage == Stage::Closed) return;
     m_stage = Stage::Closed;
     m_helloDeadline.stop();
     m_guard.clear();
+    m_anchorPending.clear();
+    m_snapshotHashes.clear();
+    m_anchorProjects.clear();
     for (const auto &receiver : m_pointReceivers)
         receiver->disconnect();
     if (m_connection) m_connection->close();

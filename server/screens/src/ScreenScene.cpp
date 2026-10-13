@@ -97,6 +97,10 @@ bool rasterDimensionsValid(const QByteArray &bytes, bool png)
 
 bool bindingValid(const QJsonObject &binding)
 {
+    static const QSet<QString> meanings{QStringLiteral("open"), QStringLiteral("closed"),
+        QStringLiteral("intermediate"), QStringLiteral("invalid"), QStringLiteral("earthed"),
+        QStringLiteral("rackedIn"), QStringLiteral("rackedOut"), QStringLiteral("test"),
+        QStringLiteral("active"), QStringLiteral("inactive")};
     if (!fields(binding, {QStringLiteral("pointId"), QStringLiteral("nodeId"),
             QStringLiteral("property"), QStringLiteral("unit"),
             QStringLiteral("decimals"), QStringLiteral("states")})
@@ -113,11 +117,27 @@ bool bindingValid(const QJsonObject &binding)
         if (!value.isObject()) return false;
         const auto state = value.toObject();
         if (!fields(state, {QStringLiteral("value"), QStringLiteral("color"),
-                QStringLiteral("label")})
+                QStringLiteral("label")}, {QStringLiteral("meaning")})
+            || (state.contains("meaning") && (!state.value("meaning").isString()
+                || !meanings.contains(state.value("meaning").toString())))
             || !text(state.value("value"), 128)
             || !color(state.value("color")) || !text(state.value("label"), 512)
             || values.contains(state.value("value").toString())) return false;
         values.insert(state.value("value").toString());
+    }
+    return true;
+}
+
+bool statusBindingsValid(const QJsonObject &bindings)
+{
+    static const QSet<QString> keys{QStringLiteral("racking"), QStringLiteral("earthing"),
+        QStringLiteral("trip"), QStringLiteral("storedEnergy"), QStringLiteral("local"),
+        QStringLiteral("blocked"), QStringLiteral("maintenance"), QStringLiteral("alarm")};
+    if (bindings.size() > 8 || !fields(bindings, {}, keys)) return false;
+    for (auto it = bindings.begin(); it != bindings.end(); ++it) {
+        if (!it.value().isObject()) return false;
+        const auto binding = it.value().toObject();
+        if (binding.value("property") != QStringLiteral("state") || !bindingValid(binding)) return false;
     }
     return true;
 }
@@ -264,7 +284,28 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
         QStringLiteral("feederLine"), QStringLiteral("tieLine"),
         QStringLiteral("stationNode"), QStringLiteral("deviceNode"),
         QStringLiteral("bayNode"), QStringLiteral("polygon"),
-        QStringLiteral("arc"), QStringLiteral("roundRectangle")};
+        QStringLiteral("arc"), QStringLiteral("roundRectangle"),
+        QStringLiteral("scClimateSensor"), QStringLiteral("scWaterLeak"), QStringLiteral("scSf6Sensor"),
+        QStringLiteral("scOxygenSensor"), QStringLiteral("scHydrogenSensor"), QStringLiteral("scWindSensor"),
+        QStringLiteral("scRainSensor"), QStringLiteral("scOilLeak"), QStringLiteral("scPressureSensor"),
+        QStringLiteral("scSmokeDetector"), QStringLiteral("scHeatDetector"), QStringLiteral("scFlameDetector"),
+        QStringLiteral("scAspiratingDetector"), QStringLiteral("scManualCallPoint"), QStringLiteral("scSounderBeacon"),
+        QStringLiteral("scFirePanel"), QStringLiteral("scFireZone"), QStringLiteral("scDoorContact"),
+        QStringLiteral("scCardReader"), QStringLiteral("scInfraredBeam"), QStringLiteral("scMotionDetector"),
+        QStringLiteral("scFenceDetector"), QStringLiteral("scPanicButton"), QStringLiteral("scCamera"),
+        QStringLiteral("scWithdrawableBreaker"), QStringLiteral("scThreePositionSwitch"), QStringLiteral("scTapChanger"),
+        QStringLiteral("scBatteryCell"), QStringLiteral("scRectifier"), QStringLiteral("scInverter"),
+        QStringLiteral("scStaticBypass"), QStringLiteral("scAts"), QStringLiteral("scSts"),
+        QStringLiteral("scInsulationMonitor"), QStringLiteral("scDcBranchMonitor"), QStringLiteral("scGasRelay"),
+        QStringLiteral("scPressureRelief"), QStringLiteral("scCoolingGroup"), QStringLiteral("scDgaMonitor"),
+        QStringLiteral("scPartialDischarge"), QStringLiteral("scBushingMonitor"), QStringLiteral("scCoreGroundMonitor"),
+        QStringLiteral("scSurgeCounter"), QStringLiteral("scProtectionIed"), QStringLiteral("scMergingUnit"),
+        QStringLiteral("scSmartTerminal"), QStringLiteral("scProcessSwitch"), QStringLiteral("scTimeClock"),
+        QStringLiteral("scGateway"), QStringLiteral("scServer"), QStringLiteral("scPmu"),
+        QStringLiteral("scSoftPlate"), QStringLiteral("scFiberPort"), QStringLiteral("scPump"),
+        QStringLiteral("scFan"), QStringLiteral("scValve"), QStringLiteral("scDamper"),
+        QStringLiteral("scAirFilter"), QStringLiteral("scDehumidifier"), QStringLiteral("scHeater"),
+        QStringLiteral("scHeatExchanger")};
     QSet<QString> elementIds;
     QHash<QString, QJsonObject> slotMetadata;
     for (const auto &value : elements) {
@@ -272,14 +313,15 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
         const auto element = value.toObject();
         const auto elementId = element.value("id").toString();
         const auto kind = element.value("kind").toString();
-        if (component && (element.contains("binding") || element.contains("linkScreenId")))
+        if (component && (element.contains("binding") || element.contains("statusBindings")
+                || element.contains("linkScreenId")))
             return fail(u"组件模板不得包含实际点位绑定或画面跳转", error);
         if (!fields(element, {QStringLiteral("id"), QStringLiteral("kind"), QStringLiteral("x"),
                 QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height"),
                 QStringLiteral("rotation"), QStringLiteral("layer"), QStringLiteral("templateVersion"),
                 QStringLiteral("stroke"), QStringLiteral("fill"), QStringLiteral("strokeWidth"),
                 QStringLiteral("text")}, {QStringLiteral("groupId"), QStringLiteral("linkScreenId"),
-                QStringLiteral("binding"), QStringLiteral("points"), QStringLiteral("resourceId"),
+                QStringLiteral("binding"), QStringLiteral("statusBindings"), QStringLiteral("points"), QStringLiteral("resourceId"),
                 QStringLiteral("bindingSlot"), QStringLiteral("range"),
                 QStringLiteral("flow"), QStringLiteral("zones"), QStringLiteral("arc"),
                 QStringLiteral("cornerRadius")})
@@ -300,7 +342,9 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || (element.contains("bindingSlot") && (!element.value("bindingSlot").isObject()
                 || !bindingSlotValid(element.value("bindingSlot").toObject())))
             || (element.contains("binding") && (!element.value("binding").isObject()
-                || !bindingValid(element.value("binding").toObject()))))
+                || !bindingValid(element.value("binding").toObject())))
+            || (element.contains("statusBindings") && (!element.value("statusBindings").isObject()
+                || !statusBindingsValid(element.value("statusBindings").toObject()))))
             return fail(u"图元字段、模板版本、样式或点位绑定无效", error);
         const bool zoned = kind == QStringLiteral("thermometer") || kind == QStringLiteral("liquidLevel")
             || kind == QStringLiteral("dialGauge");
@@ -426,6 +470,8 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             templateIds.insert(componentId);
         }
     }
+    if (screenPointReferences(object).size() > 32)
+        return fail(u"画面主状态与附加状态绑定的不同来源合计超过 32 个上限", error);
     *scene = object;
     if (error) error->clear();
     return true;
@@ -448,14 +494,19 @@ QVector<ScreenPointReference> screenPointReferences(const QJsonObject &scene)
 {
     QVector<ScreenPointReference> references;
     QSet<QString> seen;
-    for (const auto &value : scene.value("elements").toArray()) {
-        const auto binding = value.toObject().value("binding").toObject();
-        if (binding.isEmpty()) continue;
+    const auto append = [&references, &seen](const QJsonObject &binding) {
+        if (binding.isEmpty()) return;
         const auto pointId = binding.value("pointId").toString();
         const auto nodeId = binding.value("nodeId").toString();
         const auto key = pointId + QChar(u'/') + nodeId;
         if (!seen.contains(key)) references.append({pointId, nodeId});
         seen.insert(key);
+    };
+    for (const auto &value : scene.value("elements").toArray()) {
+        const auto element = value.toObject();
+        append(element.value("binding").toObject());
+        const auto statuses = element.value("statusBindings").toObject();
+        for (auto it = statuses.begin(); it != statuses.end(); ++it) append(it.value().toObject());
     }
     return references;
 }

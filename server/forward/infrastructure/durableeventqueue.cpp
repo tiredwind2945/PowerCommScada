@@ -242,6 +242,60 @@ public:
         result.insert(QStringLiteral("hasMore"), more);
         emit owner->pageReady(requestId, result);
     }
+    void recoveryCursor(const QString &requestId, const QString &projectId,
+                        const QString &nodeId)
+    {
+        auto reject = [&](const QString &code) {
+            if (db.isOpen()) db.rollback();
+            owner->fail(code, QStringLiteral("事件恢复游标未持久确认"));
+            emit owner->recoveryCursorReady(requestId,
+                {{QStringLiteral("errorCode"), code}});
+        };
+        if (!available || !db.transaction()) {
+            reject(QStringLiteral("EVENT_QUEUE_NOT_READY"));
+            return;
+        }
+        QSqlQuery ensure(db);
+        ensure.prepare(QStringLiteral("INSERT OR IGNORE INTO streams"
+            "(stream_id,project_id,node_id,next_sequence,ack_next_sequence) VALUES(?,?,?,1,1)"));
+        ensure.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        ensure.addBindValue(projectId);
+        ensure.addBindValue(nodeId);
+        if (!ensure.exec()) { reject(QStringLiteral("EVENT_QUEUE_STORAGE_FAILED")); return; }
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral("SELECT stream_id,ack_next_sequence,next_sequence FROM streams"
+            " WHERE project_id=? AND node_id=?"));
+        query.addBindValue(projectId);
+        query.addBindValue(nodeId);
+        if (!query.exec() || !query.next()) { reject(QStringLiteral("EVENT_QUEUE_STORAGE_FAILED")); return; }
+        const QString stream = query.value(0).toString();
+        const quint64 from = query.value(1).toULongLong();
+        const quint64 next = query.value(2).toULongLong();
+        query.finish();
+        if (!validId(stream) || from < 1 || next < from || next - from > 10000) {
+            reject(QStringLiteral("EVENT_RECOVERY_CURSOR_INVALID")); return;
+        }
+        QSqlQuery retained(db);
+        retained.prepare(QStringLiteral("SELECT COUNT(*),MIN(sequence),MAX(sequence) FROM events"
+            " WHERE stream_id=? AND sequence>=? AND sequence<?"));
+        retained.addBindValue(stream);
+        retained.addBindValue(qint64(from));
+        retained.addBindValue(qint64(next));
+        if (!retained.exec() || !retained.next()
+            || retained.value(0).toULongLong() != next - from
+            || (next != from && (retained.value(1).toULongLong() != from
+                || retained.value(2).toULongLong() != next - 1))) {
+            reject(QStringLiteral("EVENT_RECOVERY_CURSOR_INVALID")); return;
+        }
+        retained.finish();
+        if (!db.commit()) { reject(QStringLiteral("EVENT_RECOVERY_CURSOR_INVALID")); return; }
+        emit owner->recoveryCursorReady(requestId,
+            {{QStringLiteral("streamId"), stream},
+             {QStringLiteral("replayFrom"), QString::number(from)},
+             {QStringLiteral("nextSequence"), QString::number(next)},
+             {QStringLiteral("failureGeneration"),
+                QString::number(owner->status().value(QStringLiteral("failedOperations")).toInteger())}});
+    }
     void acknowledge(const QString &streamId, quint64 nextSequence, const QString &level,
                      const QString &checkpointId, const QStringList &consumers)
     {
@@ -364,6 +418,22 @@ void DurableEventQueue::requestPage(const QString &requestId, quint64 afterQueue
         --m_pendingRequests;
         emit pageReady(requestId, {{QStringLiteral("errorCode"), QStringLiteral("EVENT_QUEUE_UNAVAILABLE")}});
     }
+}
+bool DurableEventQueue::requestRecoveryCursor(const QString &requestId,
+    const QString &projectId, const QString &nodeId)
+{
+    if (!validId(requestId) || !validId(projectId) || !validId(nodeId)) return false;
+    if (m_pendingRequests.fetch_add(1) >= MaximumPendingRequests) {
+        --m_pendingRequests;
+        return false;
+    }
+    const bool queued = QMetaObject::invokeMethod(m_impl->worker,
+        [this, requestId, projectId, nodeId] {
+            m_impl->recoveryCursor(requestId, projectId, nodeId);
+            --m_pendingRequests;
+        }, Qt::QueuedConnection);
+    if (!queued) --m_pendingRequests;
+    return queued;
 }
 void DurableEventQueue::acknowledge(const QString &streamId, quint64 nextSequence,
     const QString &level, const QString &checkpointId, const QStringList &consumers)

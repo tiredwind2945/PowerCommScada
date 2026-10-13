@@ -169,6 +169,7 @@ bool ForwardHandshakeCodec::matchesHello(const ForwardHello &hello,
 {
     return (welcome.negotiatedCapabilities.isEmpty()
         || (hello.capabilities.contains("capabilityNegotiationV1")
+            && welcome.negotiatedCapabilities.contains("capabilityNegotiationV1")
             && (welcome.negotiatedCapabilities - hello.capabilities).isEmpty()))
         && hello.mode == ForwardMode::Managed
         && welcome.nodeId == hello.nodeId

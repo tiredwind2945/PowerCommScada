@@ -29,23 +29,21 @@ Kingbase/达梦提供对应 DDL 和独立查询索引迁移输入，仍须真实
 
 v19 增加 `screen_scenes`：画面按工程修订保存版本化场景 JSON，包含图元、稳定逻辑点绑定与内嵌图片资源。草稿保存使用画面/修订双 CAS，创建新草稿复制场景；`screens.scenes` 包参与器覆盖完整工程、完整备份和脱敏模板。MySQL 仓储及实际验证范围见 [图形功能实现记录](../../../docs/architecture/图形功能实现记录.md)。KingbaseES/DM 提供对应迁移输入，尚未完成真实目标库验收。
 
-## 工程配置前置迁移
+v20 增加按工程修订保存的 `alarm_rules`，v21 增加 `alarm_runtime_states` 与不可变 `alarm_transitions`。规则定义保存完整类型化来源引用和条件；运行检查点/转换原子提交，转换关联具体发生实例并保留确认身份、原始值、质量和独立时间。三个数据库均提供迁移输入；2026-10-12 临时真实 MySQL 8.0.46 已从空库迁移到 v21 并完成规则/运行仓储和浏览器闭环，详见 [告警运行切片验证记录](../../../docs/architecture/SCADA告警运行切片验证记录.md)。KingbaseES/DM 没有此次实库结果，不因 DDL 存在提升支持声明；历史故障和完整迁移矩阵要求仍保留。
 
-设备 v26 与中心转发 v28 复用连续迁移目录，因此收录 v20～v25 与 v27 的三库数据库定义作为兼容前置。收录 DDL 不表示本提交装配告警或身份管理业务模块；国产库仍仅为迁移输入。
+v22 增加 `alarm_recovery_records`：原事件的隔离历史转换/缺口证据、原修订与规则指纹、稳定记录 ID 及跨修订按点 ordinal 查询索引。记录与既有 `alarm-events-v1` 消费检查点同事务推进；外键保护原输入，不能单独清理领先证据所依赖的输入。KingbaseES/DM 增加对应表和独立索引迁移输入，实库适配未验证。完整备份包含隔离记录及消费者身份，消费位置恢复从原始输入起点重新核验，不安装当前运行状态；实际验证见 [隔离重建记录](../../../docs/architecture/SCADA告警隔离重建验证记录.md)。
 
-v26 增加按修订保存的 `project_equipment_directories` 和工程内唯一操作 ID 的 `project_equipment_operations`。前者为有界设备目录快照，后者为小型持久回执/审计；同一事务执行修订/目录双 CAS、点类型/单位检查和操作落库。新草稿继承目录但不复制操作记录。MySQL 8.0.46 的临时实库回归通过；KingbaseES/DM 同步提供表和独立索引输入，仍待目标库验证。记录级完整工程/备份参与器与未完成范围见 [设备接口](../../../docs/interfaces/设备目录与手工设备接口.md)。
+v23 增加 `alarm_recovery_anchors` 与 `alarm_recovery_anchor_points`，原快照、SOE 游标、规则映射和带摘要的点范围索引原子写入。新空事件流只从序号 1 登记，不伪造已接收水位；查询分别呈现实际输入与告警消费位置。FullBackup 保存映射，普通工程导入/克隆丢弃，归档解码仍为陈旧证据。KingbaseES/DM 提供父表、子表和独立查询索引输入，尚无本轮实库结论。具体范围见 [恢复边界记录](../../../docs/architecture/SCADA告警恢复边界验证记录.md)。
 
-v28 增加按修订保存的 `project_forwarding_configs` 和工程内唯一 operationId 的 `project_forwarding_operations`，包含规范配置/摘要、版本及小型操作证据。保存以修订/配置双 CAS、点位/采集通道引用、生效基线和授权复核同事务提交；新草稿复制配置，不复制操作。工件保存、发布任务创建和完成再次匹配中心转发配置与采集来源。三库同步输入，DM 约束与索引使用短名称；KingbaseES/DM 实库适配仍待验证。配置记录参与 FullProject/FullBackup，操作仅作 FullBackup 证据，不等于完整包任务已交付，见 [中心转发接口](../../../docs/interfaces/中心转发配置接口.md)。
+v24 增加不可变 `alarm_recovery_checkpoints`，按 anchor/rule 唯一及 project/point/ordinal 查询。保存本次同步后完整原告警状态、原规则指纹和运行行版本；同一事务重核原字节并写父/点/状态，旧 anchor 禁止回填最新状态。单记录 128 KiB、每节点最多 256 个检查点，FullBackup 仅保留证据，不赋予当前同步资格。KingbaseES/DM 同步表及独立索引输入，真实适配仍待验证；实际证据见 [边界检查点记录](../../../docs/architecture/SCADA告警边界检查点验证记录.md)。
 
-
-
-
-v20～v25 与 v27 作为已经分配的迁移版本，保留三库 DDL 输入及 MySQL 资源注册，使 v26/v28 的迁移链连续。此兼容依赖不装配对应告警、身份管理或共享审计业务模块。
+v25 仅增加 `alarm_transitions(project_id,ordinal,config_revision,rule_id)` 工程扫描索引。原转换/确认载荷、ordinal 与 FullBackup 格式保持，不增加派生时标列或回填任务；按点检索经原发布规则限定并校验，时间/类型在领域层有界过滤。MySQL 实际验证见 [查询筛选记录](../../../docs/architecture/SCADA告警查询筛选验证记录.md)，KingbaseES/DM 仍只有索引输入，不能据此声明实库适配。
 
 v26 增加按修订保存的 `project_equipment_directories` 和工程内唯一操作 ID 的 `project_equipment_operations`。前者为有界设备目录快照，后者为小型持久回执/审计；同一事务执行修订/目录双 CAS、点类型/单位检查和操作落库。新草稿继承目录但不复制操作记录。MySQL 8.0.46 的临时实库回归通过；KingbaseES/DM 同步提供表和独立索引输入，仍待目标库验证。记录级完整工程/备份参与器与未完成范围见 [设备接口](../../../docs/interfaces/设备目录与手工设备接口.md)。
 
-v28 增加按修订保存的 `project_forwarding_configs` 和工程内唯一 operationId 的 `project_forwarding_operations`，包含规范配置/摘要、版本及小型操作证据。保存以修订/配置双 CAS、点位/采集通道引用、生效基线和授权复核同事务提交；新草稿复制配置，不复制操作。工件保存、发布任务创建和完成再次匹配中心转发配置与采集来源。三库同步输入，DM 约束与索引使用短名称；KingbaseES/DM 实库适配仍待验证。配置记录参与 FullProject/FullBackup，操作仅作 FullBackup 证据，不等于完整包任务已交付，见 [中心转发接口](../../../docs/interfaces/中心转发配置接口.md)。
 v27 增加系统主体、不可变身份管理/认证审计和工程用户/角色目录归属，并回填旧授权绑定中的归属。系统主体默认停用、信任登记不代表控制许可；全局账号变更须逐工程授权并保留各工程可用身份管理员。用户/角色/范围变更与成功审计在同一事务提交、更新授权版本及撤销会话；改密也在同一事务保留审计，失败回滚凭据。MySQL 8.0.46 隔离实库已验证首次/重复迁移到27、生产身份工作线程/API、首次改密、撤权、审计高水位分页和审计触发器故障回滚。KingbaseES/DM 仅为待实测的迁移输入。详情见 [用户管理与审计实施记录](../../../docs/architecture/用户管理与审计实施记录.md)。
+
+v28 增加按修订保存的 `project_forwarding_configs` 和工程内唯一 operationId 的 `project_forwarding_operations`，包含规范配置/摘要、版本及小型操作证据。保存以修订/配置双 CAS、点位/采集通道引用、生效基线和授权复核同事务提交；新草稿复制配置，不复制操作。工件保存、发布任务创建和完成再次匹配中心转发配置与采集来源。三库同步输入，DM 约束与索引使用短名称；KingbaseES/DM 实库适配仍待验证。配置记录参与 FullProject/FullBackup，操作仅作 FullBackup 证据，不等于完整包任务已交付，见 [中心转发接口](../../../docs/interfaces/中心转发配置接口.md)。
 
 v29 增加角色可授予权限上限与共享审计上下文/安全载荷摘要，兼容回填旧管理权限；旧审计无摘要明确未验证。角色执行与转授权分开，元数据与授权版本分开；三库提供输入，MySQL实库验证及审计留存边界见[用户管理与审计实施记录](../../../docs/architecture/用户管理与审计实施记录.md)。
 

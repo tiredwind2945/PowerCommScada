@@ -12,12 +12,13 @@ function element(selector) {
   if (!elements.has(selector)) {
     const listeners = new Map();
     elements.set(selector, {
-      hidden: false, value: "", textContent: "", disabled: false,
+      hidden: false, value: "", textContent: "", disabled: false, children: [],
       classList: { toggle() {} },
       addEventListener(type, fn) { listeners.set(type, fn); },
       trigger(type) { listeners.get(type)?.({ preventDefault() {}, currentTarget: this }); },
       querySelector() { return element(`${selector} span`); },
-      replaceChildren() {}, append() {}, setAttribute() {}
+      replaceChildren(...children) { this.children = children; },
+      append(...children) { this.children.push(...children); }, setAttribute() {}
     });
   }
   return elements.get(selector);
@@ -39,6 +40,7 @@ let fetchCount = 0;
 let historyStatus = 200;
 let historyFetchCount = 0;
 let historyUrl = "";
+let historyResponseHook = null;
 let trendStatus = 200;
 let trendFetchCount = 0;
 let trendUrl = "";
@@ -79,7 +81,7 @@ const context = vm.createContext({
       historyFetchCount++;
       const params = new URL(url, "http://127.0.0.1").searchParams;
       const nextPage = params.has("afterSequence");
-      return historyStatus === 200
+      const reply = historyStatus === 200
         ? {ok: true, status: 200, json: async () => ({schemaVersion: 1,
           projectId: "project-1", pointId: "point-1", truncated: !nextPage,
           from: {seconds: params.get("fromSeconds"), nanos: 0},
@@ -92,12 +94,14 @@ const context = vm.createContext({
               : pointState.point}]})}
         : {ok: false, status: historyStatus,
           json: async () => ({code: "HISTORY_ACCESS_DENIED"})};
+      return historyResponseHook ? historyResponseHook(reply) : reply;
     }
     if (url.startsWith("/api/v1/history/events?")) {
       historyUrl = url; historyFetchCount++;
       const params = new URL(url, "http://127.0.0.1").searchParams;
       const second = params.has("afterSequence");
-      return {ok: true, status: 200, json: async () => ({schemaVersion: 1,
+      const reply = historyStatus === 200
+        ? {ok: true, status: 200, json: async () => ({schemaVersion: 1,
         projectId: "project-1", pointId: "point-1", truncated: !second,
         from: {seconds: params.get("fromSeconds"), nanos: 0},
         through: {seconds: params.get("throughSeconds"), nanos: 0},
@@ -105,7 +109,10 @@ const context = vm.createContext({
           nodeId: "node-1", streamId: "events-1", sequence: "1"},
         samples: [{projectId: "project-1", nodeId: "node-1", streamId: "events-1",
           event: {...pointState.point, eventKind: "pointTransition", eventId: "event-1",
-            sequence: second ? "2" : "1", origin: "replay", effectiveConfigRevision: "old-revision"}}]})};
+            sequence: second ? "2" : "1", origin: "replay", effectiveConfigRevision: "old-revision"}}]})}
+        : {ok: false, status: historyStatus,
+          json: async () => ({code: "HISTORY_ACCESS_DENIED"})};
+      return historyResponseHook ? historyResponseHook(reply) : reply;
     }
     if (url.startsWith("/api/v1/history/trends?")) {
       trendUrl = url;
@@ -188,6 +195,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(historyFetchCount, 3);
   assert.match(element("#ops-history-message").textContent, /没有此点的历史读取权限/);
 
+  historyStatus = 200;
   element("#ops-history-source").value = "events";
   element("#ops-history-source").trigger("change");
   assert.equal(element("#ops-history-next").hidden, true);
@@ -261,6 +269,49 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.match(element("#ops-trend-message").textContent, /缩小时间窗或点集/);
   assert.equal(element("#ops-trend-chart").hidden, true);
 
+  const originalValue = pointState.point.value;
+  pointState.point.value = {kind: "float64", value: 3.75};
+  for (const source of ["realtime", "events"]) {
+    element("#ops-history-source").value = source;
+    element("#ops-history-source").trigger("change");
+    for (const failure of [403, 503, "network", "malformed"]) {
+      historyStatus = 200;
+      historyResponseHook = null;
+      element("#ops-history-load").trigger("click");
+      await tick();
+      assert.equal(vm.runInContext("state.ops.historySamples.length", context), 1);
+      assert.equal(element("#ops-history-rows").children.length, 1);
+      assert.equal(element("#ops-history-next").hidden, false);
+      assert.equal(element("#ops-history-chart").hidden, false);
+      historyStatus = typeof failure === "number" ? failure : 200;
+      if (failure === "network") historyResponseHook = () => {throw new Error("connection closed");};
+      if (failure === "malformed") historyResponseHook = () => ({ok: true, status: 200, json: async () => {throw new Error("invalid JSON");}});
+      const before = historyFetchCount;
+      element("#ops-history-next").trigger("click");
+      assert.equal(vm.runInContext("state.ops.historySamples.length", context), 0, `${source} ${failure}: clear the previous page while reading`);
+      assert.equal(vm.runInContext("state.ops.historyNextAfter", context), null);
+      assert.equal(element("#ops-history-rows").children.length, 0);
+      assert.equal(element("#ops-history-next").hidden, true);
+      assert.equal(element("#ops-history-chart").hidden, true);
+      await tick();
+      assert.equal(historyFetchCount, before + 1);
+      assert.match(historyUrl, /afterSequence=1/);
+      assert.equal(historyUrl.includes("/events?"), source === "events");
+      assert.equal(vm.runInContext("state.ops.historySamples.length", context), 0, `${source} ${failure}: a failed page must not restore previous samples`);
+      assert.equal(vm.runInContext("state.ops.historyNextAfter", context), null);
+      assert.equal(element("#ops-history-rows").children.length, 0);
+      assert.equal(element("#ops-history-next").hidden, true);
+      assert.equal(element("#ops-history-chart").hidden, true);
+      assert.equal(element("#ops-history-load").disabled, false);
+      assert.match(element("#ops-history-message").textContent, failure === 403 ? /没有此点的历史读取权限/ : /历史查询/);
+    }
+  }
+  pointState.point.value = originalValue;
+  historyStatus = 200;
+  historyResponseHook = null;
+  element("#ops-history-source").value = "realtime";
+  element("#ops-history-source").trigger("change");
+
   sockets[0].emit("message", JSON.stringify({schemaVersion: 1, messageType: "ResyncRequired", reason: "slowClient"}));
   assert.equal(element("#ops-availability").textContent, "待同步");
   assert.equal(timers.size, 1);
@@ -274,7 +325,21 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   sockets[1].emit("message", JSON.stringify({schemaVersion: 1, messageType: "PointState", state: pointState}));
   assert.equal(element("#ops-availability").textContent, "当前");
 
+  let releaseHistory;
+  historyResponseHook = reply => new Promise(resolve => {releaseHistory = () => resolve(reply);});
+  element("#ops-history-load").trigger("click");
+  assert.equal(typeof releaseHistory, "function");
+  assert.equal(vm.runInContext("state.ops.historyLoading", context), true);
   vm.runInContext('navigate("/workspaces")', context);
+  releaseHistory();
+  await tick();
+  historyResponseHook = null;
+  assert.equal(vm.runInContext("state.ops.historySamples.length", context), 0);
+  assert.equal(vm.runInContext("state.ops.historyNextAfter", context), null);
+  assert.equal(vm.runInContext("state.ops.historyLoading", context), false);
+  assert.equal(element("#ops-history-rows").children.length, 0);
+  assert.equal(element("#ops-history-chart").hidden, true);
+  assert.equal(element("#ops-history-next").hidden, true);
   assert.equal(sockets[1].closed, true);
   assert.equal(element("#ops-reading").hidden, true);
   assert.equal(element("#ops-history").hidden, true);

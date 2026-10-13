@@ -26,23 +26,8 @@
 #include <QTimer>
 #include <QUdpSocket>
 #include <QNetworkDatagram>
-#include <type_traits>
-#include <utility>
 
 using namespace powercommscada;
-namespace {
-template<typename Settings,typename=void> struct TestBootstrapReference {
-    static QString configure(Settings &) { return {}; }
-};
-template<typename Settings> struct TestBootstrapReference<Settings,
-    std::void_t<decltype(std::declval<Settings&>().bootstrapInitialPasswordSecretRef)>> {
-    static QString configure(Settings &settings) {
-        settings.bootstrapInitialPasswordSecretRef=QStringLiteral("env:POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD");
-        return settings.bootstrapInitialPasswordSecretRef;
-    }
-};
-}
-
 
 namespace {
 quint16 unusedPort()
@@ -129,7 +114,7 @@ int main(int argc, char **argv)
     app::AppConfig config;
     config.http.port = unusedPort();
     config.identity.enabled = true;
-    const auto bootstrapReference=TestBootstrapReference<app::AppConfig::IdentitySettings>::configure(config.identity);
+    config.identity.bootstrapInitialPasswordSecretRef = QStringLiteral("env:POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD");
     config.identity.allowedOrigins = {qEnvironmentVariable("POWERCOMMSCADA_LOOP_ORIGIN")};
     if (qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_HTTP_PREVIEW") == 1)
         config.identity.allowedOrigins.append(
@@ -164,10 +149,11 @@ int main(int argc, char **argv)
         {"databaseName", database}, {"username", connection.username}};
     if (password.isEmpty()) mysql.insert("allowEmptyPassword", true);
     else mysql.insert("passwordSecretRef", "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
-    QJsonObject startup{
+    const QJsonObject startup{
         {"schemaVersion", 1},
         {"http", QJsonObject{{"listenAddress", "127.0.0.1"}, {"port", config.http.port}}},
         {"identity", QJsonObject{{"enabled", true}, {"bootstrapDefaultAdministrator", true},
+            {"bootstrapInitialPasswordSecretRef", config.identity.bootstrapInitialPasswordSecretRef},
             {"allowedOrigins", QJsonArray::fromStringList(config.identity.allowedOrigins)},
             {"mysql", mysql}, {"passwordPepperSecretRefs", QJsonObject{
                 {"identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER"}}}}},
@@ -181,11 +167,6 @@ int main(int argc, char **argv)
                 {"nodeId", registration.nodeId}, {"machineIdentityId", registration.machineIdentityId},
                 {"certificateSha256", QString::fromLatin1(registration.certificateSha256)},
                 {"projectIds", QJsonArray::fromStringList(registration.projectIds)}}}}}}};
-    if(!bootstrapReference.isEmpty()) {
-        auto identity=startup.value("identity").toObject();
-        identity.insert("bootstrapInitialPasswordSecretRef",bootstrapReference);
-        startup.insert("identity",identity);
-    }
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -278,14 +259,24 @@ int main(int argc, char **argv)
         if (action == "update") {
             PowerComm::Iec104::DataUpdate update;
             update.ioa = input.value("ioa").toInt(1001);
-            if (update.ioa != 1001 && update.ioa != 1002)
+            const bool browserAnalog =
+                qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_DATA_BROWSER") == 1
+                && update.ioa >= 2001 && update.ioa <= 2036;
+            if (update.ioa != 1001 && update.ioa != 1002 && !browserAnalog)
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
-            update.typeId = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_EVENTS") == 1 ? 30 : 1;
-            if (update.typeId == 30) {
-                update.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
-                update.timestamp.date=QDate(2026,9,26);update.timestamp.time=QTime(12,0,0,345);
+            if (browserAnalog) {
+                if (!input.value("value").isDouble())
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+                update.typeId = 13;
+                update.value = QVariant(float(input.value("value").toDouble()));
+            } else {
+                update.typeId = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_EVENTS") == 1 ? 30 : 1;
+                if (update.typeId == 30) {
+                    update.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
+                    update.timestamp.date=QDate(2026,9,26);update.timestamp.time=QTime(12,0,0,345);
+                }
+                update.value = input.value("value").toBool();
             }
-            update.value = input.value("value").toBool();
             if (!device.requestPointUpdate(update))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
         } else if (action == "event-status") {
@@ -369,7 +360,6 @@ int main(int argc, char **argv)
         {"httpPort", config.http.port}, {"controlPort", controlListener.serverPort()},
         {"devicePort", devicePort}, {"controlToken", QString::fromLatin1(controlToken)},
         {"forwardingUdpPort",forwardingReceiver.localPort()},
-        {"bootstrapPasswordConfigured",!bootstrapReference.isEmpty()},
         {"certificate", config.forwardIngress.serverCertificatePath},
         {"key", config.forwardIngress.serverPrivateKeyPath},
         {"forwardLog", files.filePath("forward.log")},

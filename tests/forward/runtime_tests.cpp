@@ -317,6 +317,7 @@ private slots:
     void managedPointSourceStreamsInputsWhileDerivedEventsAdvanceStoreCursor();
     void managedPointSourceDoesNotSilentlySkipUnsupportedEnabledInputs();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
+    void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
 };
 
 void RuntimeTests::collectorCapturesOnlySourceSoeAndRejectsBindingMismatch()
@@ -640,6 +641,125 @@ void RuntimeTests::managedTlsPointSnapshotAndIncrementRespectAckBoundary()
         QVERIFY(!takeTlsFrame(serverSocket, &buffer).isEmpty());
     QTRY_VERIFY_WITH_TIMEOUT(stalledClient.isReady(), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(!stalledClient.isReady(), 3000);
+    QVERIFY(service.runtime().stop());
+}
+
+void RuntimeTests::managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt()
+{
+    if (!QSslSocket::supportsSsl()
+        || QStandardPaths::findExecutable(QStringLiteral("openssl")).isEmpty())
+        QSKIP("TLS backend or OpenSSL CLI unavailable");
+    QTemporaryDir directory;
+    QVERIFY(makeTestCertificate(directory.path(), "localhost"));
+    QVERIFY(makeTestCertificate(directory.path(), "client"));
+    PowerCommForwarder::DurableEventQueue queue;
+    QSignalSpy ready(&queue, &PowerCommForwarder::DurableEventQueue::ready);
+    QVERIFY(queue.open(directory.filePath("events.db")));
+    QTRY_COMPARE(ready.size(), 1); QVERIFY(ready.first().first().toBool());
+    ProjectModel model = project();
+    PointBinding binding = streamBinding(1); binding.channelId = {"input"};
+    PointDefinition point; point.id = binding.pointId; point.name = "Status";
+    point.kind = PointKind::Status; point.valueType = ValueType::Boolean;
+    model.points.append(point); model.bindings.append(binding);
+    const auto encoded = ProjectModelJsonCodec::encode(model); QVERIFY(encoded);
+    Scada::PrepareConfig prepared;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()), &prepared));
+    const QString path = directory.filePath("applied.json");
+    QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
+    Scada::ManagedConfigService service(5000, path); service.setEventQueue(&queue);
+    QSignalSpy restored(&service, &Scada::ManagedConfigService::restored);
+    QVERIFY(service.restore(QStringLiteral("node-1"), std::make_shared<SimulatedFactory>()));
+    QTRY_COMPARE(restored.size(), 1); QVERIFY(restored.first().first().toBool());
+    auto initial = streamEvent(binding, 1, 5, false);
+    initial.current.eventKind = PointEventKind::SequenceOfEvents;
+    QVERIFY(service.runtime().pointStore()->update(initial.current, initial.propagation));
+    QTRY_COMPARE(service.pointSource()->latest().size(), 1);
+    QTRY_COMPARE(queue.status().value("count").toInt(), 1);
+    QVERIFY(service.canRecoveryAnchor());
+    const QString capture = service.captureId();
+    QSslServer server;
+    server.setSslConfiguration(testTlsConfiguration(directory.path(), "localhost", "client"));
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QPointer<QSslSocket> socket;
+    QObject::connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [&] {
+        socket = qobject_cast<QSslSocket *>(server.nextPendingConnection());
+    });
+    auto hello = handshakeHello(); hello.appliedConfigRevision = "revision-4";
+    hello.capabilities.insert("capabilityNegotiationV1");
+    hello.capabilities.insert("alarmRecoveryAnchorV1");
+    auto welcome = QJsonDocument::fromJson(encodedWelcome()).object();
+    auto projects = welcome.value("projects").toArray();
+    auto registered = projects.first().toObject(); registered["expectedConfigRevision"] = "revision-4";
+    projects.replace(0, registered); welcome["projects"] = projects;
+    welcome["negotiatedCapabilities"] = QJsonArray{"alarmRecoveryAnchorV1", "capabilityNegotiationV1"};
+    Scada::ManagedScadaTlsClient client(nullptr, 1500);
+    QVERIFY(client.connectToScada("127.0.0.1", server.serverPort(), "localhost",
+        testTlsConfiguration(directory.path(), "client", "localhost"), hello, &service));
+    QTRY_VERIFY(socket);
+    QByteArray buffer;
+    QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    QVector<QJsonObject> frames;
+    for (int i = 0; i < 5; ++i) {
+        const auto bytes = takeTlsFrame(socket, &buffer); QVERIFY(!bytes.isEmpty());
+        frames.append(QJsonDocument::fromJson(bytes).object());
+    }
+    const auto anchor = frames.last();
+    QCOMPARE(anchor.value("messageType").toString(), QString("AlarmRecoveryAnchor"));
+    QCOMPARE(anchor.value("captureId").toString(), capture);
+    QCOMPARE(anchor.value("coverage").toString(), QString("soeOnly"));
+    QCOMPARE(anchor.value("eventReplayFrom").toString(), QString("1"));
+    QCOMPARE(anchor.value("eventNextSequence").toString(), QString("2"));
+    QCOMPARE(anchor.value("pointStreamId"), frames.first().value("streamId"));
+    QCOMPARE(anchor.value("snapshotId"), frames.first().value("snapshotId"));
+    QCOMPARE(anchor.value("snapshotChunksSha256"), frames.at(3).value("chunksSha256"));
+    auto update = streamEvent(binding, 2, 5, true);
+    QVERIFY(service.runtime().pointStore()->update(update.current, update.propagation));
+    QTest::qWait(50); QCOMPARE(socket->bytesAvailable(), qint64(0));
+    QJsonObject pointAck{{"protocolVersion", "1"}, {"schemaVersion", 1}, {"messageType", "DataAck"},
+        {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", hello.instanceId},
+        {"configRevision", "revision-4"}, {"streamId", anchor.value("pointStreamId")},
+        {"streamKind", "point"}, {"sessionEpoch", "7"}, {"nextSequence", "1"},
+        {"level", "received"}, {"checkpointId", QJsonValue::Null}, {"committedConsumers", QJsonArray{}}};
+    socket->write(tlsFrame(QJsonDocument(pointAck).toJson(QJsonDocument::Compact)));
+    QTest::qWait(50); QCOMPARE(socket->bytesAvailable(), qint64(0));
+    QJsonObject anchorAck{{"protocolVersion", "1"}, {"schemaVersion", 1},
+        {"messageType", "AlarmRecoveryAnchorAck"}, {"anchorId", anchor.value("anchorId")},
+        {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", hello.instanceId},
+        {"configRevision", "revision-4"}, {"sessionEpoch", "7"}, {"status", "locallyPersisted"}};
+    socket->write(tlsFrame(QJsonDocument(anchorAck).toJson(QJsonDocument::Compact)));
+    const auto batch = QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object();
+    QCOMPARE(batch.value("messageType").toString(), QString("PointUpdateBatch"));
+    QVERIFY(batch.value("updates").toArray().first().toObject().value("value").toObject().value("value").toBool());
+    QCOMPARE(queue.status().value("count").toInt(), 1); // Anchor receipt cannot clear SOE.
+    anchorAck["anchorId"] = "different-anchor";
+    socket->write(tlsFrame(QJsonDocument(anchorAck).toJson(QJsonDocument::Compact)));
+    QTRY_VERIFY(!client.isReady());
+    socket = nullptr; buffer.clear();
+    Scada::ManagedScadaTlsClient stalled(nullptr, 300);
+    QVERIFY(stalled.connectToScada("127.0.0.1", server.serverPort(), "localhost",
+        testTlsConfiguration(directory.path(), "client", "localhost"), hello, &service));
+    QTRY_VERIFY(socket); QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    for (int i = 0; i < 5; ++i) QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!stalled.isReady(), 3000);
+    socket = nullptr; buffer.clear();
+    Scada::ManagedScadaTlsClient changedGeneration(nullptr, 1500);
+    QVERIFY(changedGeneration.connectToScada("127.0.0.1", server.serverPort(), "localhost",
+        testTlsConfiguration(directory.path(), "client", "localhost"), hello, &service));
+    QTRY_VERIFY(socket); QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    for (int i = 0; i < 5; ++i) QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    const auto changed = streamEvent(binding, 3, 6, true);
+    QVERIFY(service.runtime().pointStore()->update(changed.current, changed.propagation));
+    QTRY_VERIFY(!changedGeneration.isReady());
+    QVERIFY(service.canRecoveryAnchor()); // A new snapshot may establish the new source generation.
+    const auto failed = streamEvent(binding, 4, 6, true);
+    auto invalid = failed.current; invalid.eventKind = PointEventKind::SequenceOfEvents;
+    invalid.quality.protocolRawCode.clear();
+    QVERIFY(service.runtime().pointStore()->update(invalid, failed.propagation));
+    QTRY_VERIFY(!service.canRecoveryAnchor());
+    QCOMPARE(service.captureId(), capture);
     QVERIFY(service.runtime().stop());
 }
 

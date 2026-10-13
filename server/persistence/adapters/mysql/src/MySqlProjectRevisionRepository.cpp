@@ -356,6 +356,21 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(error);
         }
         copyScreens.finish();
+        QSqlQuery copyAlarmRules(m_impl->database);
+        copyAlarmRules.prepare(QStringLiteral(
+            "INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,"
+            "point_id,binding_id,channel_id,enabled,row_version,conditions_json) "
+            "SELECT ?,rule_id,node_id,rule_version,point_id,binding_id,channel_id,"
+            "enabled,1,conditions_json FROM project_alarm_rules WHERE revision_id=?"));
+        copyAlarmRules.addBindValue(draft.revisionId);
+        copyAlarmRules.addBindValue(draft.basedOnRevisionId);
+        if (!copyAlarmRules.exec()) {
+            const auto failure = sqlError(QStringLiteral("无法复制基线告警规则"),
+                copyAlarmRules.lastError(), QStringLiteral("MYSQL_REVISION_ALARM_RULE_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(failure);
+        }
+        copyAlarmRules.finish();
         QSqlQuery copyEquipment(m_impl->database);
         copyEquipment.prepare(QStringLiteral(
             "INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) "

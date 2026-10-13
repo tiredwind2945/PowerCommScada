@@ -1,3 +1,5 @@
+import {getSymbolCapabilities} from './symbol-capabilities.mjs';
+
 // Geometry operates on scene configuration only; it never reads or writes live point data.
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -50,6 +52,39 @@ export function marqueeSelection(scene, area) {
 
 export const resizeHandles = Object.freeze(['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']);
 
+/** Keep fixed artwork's current ratio, including a nonstandard ratio in an older scene. */
+function resizeLockedElement(element, handle, dx, dy, snapEdge) {
+  const horizontal = handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0;
+  const vertical = handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0;
+  const {x, y, width, height} = element;
+  const draggedX = x + (horizontal < 0 ? 0 : width), draggedY = y + (vertical < 0 ? 0 : height);
+  const nextWidth = horizontal ? width + horizontal * (snapEdge(draggedX + dx) - draggedX) : width;
+  const nextHeight = vertical ? height + vertical * (snapEdge(draggedY + dy) - draggedY) : height;
+  // Corner drags follow the pointer's projection onto the permitted diagonal; side
+  // drags use their own axis. The opposite corner or opposite side's center stays fixed.
+  const sum = width * width + height * height;
+  const requestedScale = horizontal && vertical
+    ? nextWidth / width * (width * width / sum) + nextHeight / height * (height * height / sum)
+    : horizontal ? nextWidth / width : nextHeight / height;
+  if (Number.isNaN(requestedScale)) return null;
+  const anchorX = x + (horizontal < 0 ? width : horizontal > 0 ? 0 : width / 2);
+  const anchorY = y + (vertical < 0 ? height : vertical > 0 ? 0 : height / 2);
+  const originX = horizontal < 0 ? 1 : horizontal > 0 ? 0 : .5;
+  const originY = vertical < 0 ? 1 : vertical > 0 ? 0 : .5;
+  let minimum = Math.max(1 / width, 1 / height), maximum = Math.min(10000 / width, 10000 / height);
+  for (const [anchor, span] of [[anchorX, originX * width], [anchorY, originY * height]]) {
+    if (!span) continue;
+    minimum = Math.max(minimum, (anchor - 100000) / span);
+    maximum = Math.min(maximum, (anchor + 100000) / span);
+  }
+  if (minimum > maximum) return null;
+  const scale = clamp(requestedScale, minimum, maximum);
+  const resized = {...element, x: clamp(anchorX - originX * width * scale, -100000, 100000),
+    y: clamp(anchorY - originY * height * scale, -100000, 100000),
+    width: clamp(width * scale, 1, 10000), height: clamp(height * scale, 1, 10000)};
+  return [resized.x, resized.y, resized.width, resized.height].every(finite) ? resized : null;
+}
+
 /** Drag deltas are relative to the initial scene, in world units. Rotated resizing is disabled. */
 export function resizeElement(scene, id, handle, dx, dy, snap = true) {
   const element = scene.elements.find(e => e.id === id);
@@ -58,6 +93,11 @@ export function resizeElement(scene, id, handle, dx, dy, snap = true) {
   const box = elementBounds(element);
   const grid = scene.gridSize || 1;
   const snapEdge = edge => snap ? Math.round(edge / grid) * grid : edge;
+  if (getSymbolCapabilities(element).aspectLocked) {
+    const resized = resizeLockedElement(element, handle, dx, dy, snapEdge);
+    if (!resized) return scene;
+    return {...scene, elements: scene.elements.map(e => e.id === id ? resized : e)};
+  }
   let {left, top, right, bottom} = box;
   // Crossing the opposite edge stops at one unit; the graphic never flips unexpectedly.
   if (handle.includes('w')) left = clamp(snapEdge(left + dx), element.kind === 'wire' ? right - 10000 : Math.max(-100000, right - 10000),

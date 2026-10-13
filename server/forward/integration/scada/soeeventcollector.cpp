@@ -11,7 +11,8 @@ using namespace PowerComm::App;
 SoeEventCollector::~SoeEventCollector() { detach(); }
 
 bool SoeEventCollector::attach(ProjectRuntime *runtime, DurableEventQueue *queue,
-    const QString &projectId, const QString &nodeId, const QString &revision)
+    const QString &projectId, const QString &nodeId, const QString &revision,
+    bool externallyFed)
 {
     detach();
     static const QRegularExpression id(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
@@ -42,45 +43,53 @@ bool SoeEventCollector::attach(ProjectRuntime *runtime, DurableEventQueue *queue
         m_bindings.insert(binding.id.value, binding);
     }
     m_store = runtime->pointStore();
+    m_externallyFed = externallyFed;
+    if (externallyFed) return true;
     const auto subscription = m_store->subscribeAll(this,
         [this](PointStoreEventKind, const PointStoreEvent &event) {
-            if (event.current.eventKind != PointEventKind::SequenceOfEvents) return;
-            // Mapped outputs retain source provenance, but are not source SOE observations.
-            if (event.propagation.hopCount > 0) return;
-            const auto binding = m_bindings.constFind(event.propagation.originBindingId.value);
-            if (binding == m_bindings.cend()) return;
-            QJsonObject projected;
-            QString error;
-            if (!PointObservationProjector::projectSoe(event, *binding,
-                    QStringLiteral("pending"), m_revision, 1, &projected, &error)) {
-                ++m_rejectedEvents;
-                qWarning().noquote() << "SOE capture failed:" << error;
-                emit captureFailed(error, QStringLiteral("SOE无法按已发布绑定投影，未持久化"));
-                return;
-            }
-            projected.remove(QStringLiteral("eventId"));
-            projected.remove(QStringLiteral("sequence"));
-            // Local provenance survives missing q and configuration changes; wire encoders strip it.
-            projected.insert(QStringLiteral("_sourceProtocol"),
-                std::holds_alternative<Iec61850Address>(binding->address)
-                    ? QStringLiteral("iec61850") : QStringLiteral("iec104"));
-            if (!m_queue || !m_queue->enqueue(m_projectId, m_nodeId, projected)) {
-                ++m_rejectedEvents;
-                emit captureFailed(QStringLiteral("SOE_ENQUEUE_REJECTED"),
-                                   QStringLiteral("SOE未进入持久写入队列，请检查队列状态"));
-                return;
-            }
-            ++m_queuedEvents;
+            observe(event);
         });
     if (!subscription) { detach(); return false; }
     m_subscription = subscription.value();
     return true;
 }
 
+void SoeEventCollector::observe(const PointStoreEvent &event)
+{
+    if (!m_store || event.current.eventKind != PointEventKind::SequenceOfEvents) return;
+    // Mapped outputs retain source provenance, but are not source SOE observations.
+    if (event.propagation.hopCount > 0) return;
+    const auto binding = m_bindings.constFind(event.propagation.originBindingId.value);
+    if (binding == m_bindings.cend()) return;
+    QJsonObject projected;
+    QString error;
+    if (!PointObservationProjector::projectSoe(event, *binding,
+            QStringLiteral("pending"), m_revision, 1, &projected, &error)) {
+        ++m_rejectedEvents;
+        qWarning().noquote() << "SOE capture failed:" << error;
+        emit captureFailed(error, QStringLiteral("SOE无法按已发布绑定投影，未持久化"));
+        return;
+    }
+    projected.remove(QStringLiteral("eventId"));
+    projected.remove(QStringLiteral("sequence"));
+    // Local provenance survives missing q and configuration changes; wire encoders strip it.
+    projected.insert(QStringLiteral("_sourceProtocol"),
+        std::holds_alternative<Iec61850Address>(binding->address)
+            ? QStringLiteral("iec61850") : QStringLiteral("iec104"));
+    if (!m_queue || !m_queue->enqueue(m_projectId, m_nodeId, projected)) {
+        ++m_rejectedEvents;
+        emit captureFailed(QStringLiteral("SOE_ENQUEUE_REJECTED"),
+                           QStringLiteral("SOE未进入持久写入队列，请检查队列状态"));
+        return;
+    }
+    ++m_queuedEvents;
+}
+
 void SoeEventCollector::detach()
 {
     if (m_store && m_subscription) m_store->unsubscribe(m_subscription);
     m_subscription = 0;
+    m_externallyFed = false;
     m_store.clear();
     m_queue.clear();
     m_bindings.clear();
@@ -92,7 +101,8 @@ void SoeEventCollector::detach()
 
 QJsonObject SoeEventCollector::status() const
 {
-    return {{QStringLiteral("attached"), bool(m_subscription)},
+    return {{QStringLiteral("attached"), bool(m_subscription) || m_externallyFed},
+        {QStringLiteral("externallyFed"), m_externallyFed},
         {QStringLiteral("supportedBindings"), m_bindings.size()},
         {QStringLiteral("unsupportedBindings"), m_unsupportedBindings},
         {QStringLiteral("queuedEvents"), QString::number(m_queuedEvents)},

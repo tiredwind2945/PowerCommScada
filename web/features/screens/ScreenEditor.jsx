@@ -1,8 +1,22 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { kinds, createScene, createElement, createHistory, commit, undo, redo, moveElements, historySteps, jumpHistory, groupElements, ungroupElements, duplicateElements, deleteElements, validateScene } from './model.mjs';
+import {flushSync} from 'react-dom';
+import { kinds, createScene, createElement, createHistory, commit, undo, redo, moveElements, historySteps, jumpHistory, groupElements, ungroupElements, duplicateElements, deleteElements, validateScene, collectBindings } from './model.mjs';
 import { createScreenClient } from './client.mjs';
+import NumericField from './NumericField.jsx';
+import {commonSelectionValue, semanticEqual} from './common-selection-value.mjs';
+import {reconcileSavedHistory} from './saved-history.mjs';
+import {EditorTabs, PanelResizeHandle} from './EditorPanels.jsx';
+import {screenTemplatePacks, createScreenTemplatePack} from './screen-templates.mjs';
+import {installScreenTemplatePack, ScreenTemplateInstallError} from './template-installer.mjs';
 import { ElementGraphic, SceneSvg } from './SceneSvg.jsx';
 import { elementBounds, fitZoom, marqueeSelection, resizeElement, moveWireEndpoint, selectionBounds, reorderElements } from './geometry.mjs';
+import {stationSymbols, stationGroups, stationSymbolMap} from './station/catalog.mjs';
+import {StatusBindingPanel} from './StatusBindingPanel.jsx';
+import {updateStatusBinding} from './equipment-status.mjs';
+import {stateMeanings, meaningLabels} from './state-config.mjs';
+import {getSymbolCapabilities, selectionCapabilities} from './symbol-capabilities.mjs';
+import {updateElementProperty} from './property-editing.mjs';
+import './equipment-status.css';
 import { Icon } from './ScreenUI.jsx';
 import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
 import {isometricSymbols, isometricGroups, isometricSymbolMap} from './isometric/catalog.mjs';
@@ -37,14 +51,17 @@ const categories = [
   {id: 'electrical', label: '电气', kinds: electricalKinds},
   {id: 'drawicon', label: '专用电气', kinds: drawiconKinds},
   {id: 'isometric', label: '立体设备', kinds: isometricSymbols.map(symbol => symbol.kind)},
+  {id: 'station', label: '变电站与辅控', kinds: stationSymbols.map(symbol => symbol.kind)},
   {id: 'monitoring', label: '监控图元', kinds: monitoringSymbols.map(symbol => symbol.kind)},
   {id: 'basic', label: '基础', kinds: ['rectangle', 'ellipse', 'text', 'polygon', 'arc', 'roundRectangle']},
   {id: 'data', label: '数据显示', kinds: ['value', 'indicator', 'bar', 'gauge', 'trend', ...monitoringRangeKinds]}
 ];
 function SymbolThumbnail({kind, element}) {
   const original = element || createElement(kind, 0, 0);
-  const e = {...original, x: 0, y: 0, rotation: 0, stroke: '#475569', fill: original.fill === 'none' ? 'none' : '#edf4fc'};
+  const fixedAppearance = !getSymbolCapabilities(original).colorEditable;
+  const e = {...original, x: 0, y: 0, rotation: 0, stroke: fixedAppearance ? original.stroke : '#475569', fill: fixedAppearance ? original.fill : original.fill === 'none' ? 'none' : '#edf4fc'};
   delete e.binding;
+  delete e.statusBindings;
   if (e.kind === 'text') e.text = '文字';
   if (e.kind === 'value') e.text = '—';
   const points = e.kind === 'wire' ? e.points : [{x: 0, y: 0}, {x: e.width, y: e.height}];
@@ -90,10 +107,17 @@ export function ScreenEditor({
     [newId, setNewId] = useState(''),
     [newName, setNewName] = useState(''),
     [template, setTemplate] = useState('electrical');
+  const [templatePage, setTemplatePage] = useState(0), [installing, setInstalling] = useState(false),
+    [installProgress, setInstallProgress] = useState(null), [packBlocked, setPackBlocked] = useState(false);
+  const installingRef = useRef(false);
   const [points, setPoints] = useState([]),
     [pointCursor, setPointCursor] = useState(''),
     [pointsLoaded, setPointsLoaded] = useState(false),
     [pointSearch, setPointSearch] = useState('');
+  const [pointsBusy, setPointsBusy] = useState(false), [pointError, setPointError] = useState('');
+  const [leftCollapsed, setLeftCollapsed] = useState(false), [rightCollapsed, setRightCollapsed] = useState(false),
+    [leftWidth, setLeftWidth] = useState(236), [rightWidth, setRightWidth] = useState(292);
+  const [moveX, setMoveX] = useState(0), [moveY, setMoveY] = useState(0);
   const [tool, setTool] = useState('select'),
     [wireStart, setWireStart] = useState(null),
     [wireCursor, setWireCursor] = useState(null),
@@ -106,12 +130,15 @@ export function ScreenEditor({
     [electricalGroup, setElectricalGroup] = useState('all'),
     [isometricGroup, setIsometricGroup] = useState('all'),
     [monitoringGroup, setMonitoringGroup] = useState('all'),
+    [stationGroup, setStationGroup] = useState('all'),
     [paletteSearch, setPaletteSearch] = useState('');
   const [componentDraft, setComponentDraft] = useState(null), [batchDraft, setBatchDraft] = useState(null),
     [componentError, setComponentError] = useState(''), [clipboardOpen, setClipboardOpen] = useState(false), [clipboardText, setClipboardText] = useState('');
   const modalOpen = newOpen || !!componentDraft || !!batchDraft || clipboardOpen;
   const dialogId = useId();
-  const pointVersion = useRef(null);
+  const editorRoot = useRef(null), saveAction = useRef(null), latestHistory = useRef(history);
+  latestHistory.current = history;
+  const pointVersion = useRef(null), pointRequest = useRef(0), pointAbort = useRef(null), pointQuery = useRef('');
   const drag = useRef(null),
     host = useRef(null),
     request = useRef(0),
@@ -124,11 +151,12 @@ export function ScreenEditor({
   callbacks.current = context;
   const client = useMemo(() => createScreenClient(context), [context.projectId, context.revisionId, context.csrfToken]);
   const scene = history?.present;
-  const dirty = !!scene && JSON.stringify(scene) !== stored;
+  const dirty = !!scene && !semanticEqual(scene, stored ? JSON.parse(stored) : null);
+  saveAction.current = save;
   const editable = context.editable && !preview && !busy && !conflict && !newOpen;
   useEffect(() => {
-    callbacks.current.onPendingChange?.(dirty);
-  }, [dirty]);
+    callbacks.current.onPendingChange?.(dirty || installing);
+  }, [dirty, installing]);
   useEffect(() => {
     const existing = new Set(scene?.elements.map(element => element.id) || []);
     setSelection(current => {
@@ -139,14 +167,15 @@ export function ScreenEditor({
   useEffect(() => {if (!scene) setFocusMode(false);}, [!!scene]);
   useEffect(() => {setPointerPosition(null);setComponentDraft(null);setBatchDraft(null);setClipboardOpen(false);}, [scene?.screenId, client]);
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !installing) return;
     const warn = event => {event.preventDefault(); event.returnValue = '';};
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, installing]);
   useEffect(() => () => {
     request.current++;
     abort.current?.abort();
+    pointRequest.current++;pointAbort.current?.abort();
     callbacks.current.onPendingChange?.(false);
   }, []);
   useEffect(() => {
@@ -190,6 +219,19 @@ export function ScreenEditor({
     pointVersion.current = null;
     if (context.visible && context.projectId && context.revisionId && !dirty) void loadList();
   }, [context.refreshVersion, context.visible]);
+  useEffect(() => {
+    pointRequest.current++;pointAbort.current?.abort();pointVersion.current = null;pointQuery.current = '';
+    setPoints([]);setPointCursor('');setPointsLoaded(false);setPointsBusy(false);setPointError('');setPointSearch('');
+  }, [client, page?.revisionRowVersion]);
+  useEffect(() => {
+    if (!pointsLoaded || pointSearch.trim() === pointQuery.current || newOpen) return;
+    const timer = setTimeout(() => void loadPoints(false, pointSearch.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [pointSearch, pointsLoaded, newOpen]);
+  useEffect(() => {
+    const content = editorRoot.current?.querySelector('.sc-property-content');
+    if (content) content.scrollTop = 0;
+  }, [propertyTab, selection.join(',')]);
   function error(reason) {
     if (reason.status === 401) callbacks.current.onSessionExpired?.();
     setFailure(true);
@@ -200,6 +242,7 @@ export function ScreenEditor({
     // A gesture is one local history entry. Settle it before any asynchronous
     // read/write can replace the scene or its CAS baseline.
     if (drag.current) pointerUp();
+    pointRequest.current++;pointAbort.current?.abort();setPointsBusy(false);
     abort.current?.abort();
     abort.current = new AbortController();
     setBusy(true);
@@ -207,6 +250,7 @@ export function ScreenEditor({
     return ++request.current;
   }
   async function loadList() {
+    if (installingRef.current) return;
     const n = begin();
     try {
       const result = await client.list(false, abort.current.signal);
@@ -221,6 +265,7 @@ export function ScreenEditor({
     }
   }
   async function load(id, asPreview = false) {
+    if (installingRef.current) return;
     const n = begin();
     try {
       const result = await client.get(id, false, abort.current.signal);
@@ -256,7 +301,7 @@ export function ScreenEditor({
     setFailure(false);
   }
   function workingScene() {
-    return drag.current?.present || scene;
+    return drag.current?.present || latestHistory.current?.present;
   }
   function operationError(reason) {
     setFailure(true);
@@ -329,11 +374,11 @@ export function ScreenEditor({
       setBatchDraft({ids: [...selection], slots});setComponentError('');
     } catch (reason) {operationError(reason);}
   }
-  function applyBatchBindings(assignments) {
+  function applyBatchBindings(assignments, selectedPoints = []) {
     if (!editable || busy || !batchDraft) return;
     try {
-      if (!pointsLoaded || pointVersion.current !== page?.revisionRowVersion) throw new Error('点目录与当前画面草稿版本不一致，请保存或重新读取后再绑定。');
-      change(applyComponentBindings(workingScene(), batchDraft.ids, assignments, points), '组件批量绑定');
+      if (!pointsLoaded || pointsBusy || pointSearch.trim() !== pointQuery.current || pointVersion.current !== page?.revisionRowVersion) throw new Error('点目录与当前画面草稿版本不一致，请保存或重新读取后再绑定。');
+      change(applyComponentBindings(workingScene(), batchDraft.ids, assignments, selectedPoints), '组件批量绑定');
       setBatchDraft(null);setMessage('组件全部插槽已应用绑定；保存草稿后保留。');
     } catch (reason) {setComponentError([reason.message, ...(reason.details || []).slice(0, 2)].join('；'));}
   }
@@ -375,35 +420,32 @@ export function ScreenEditor({
     } catch (reason) {if (n === request.current) operationError(reason);}
     finally {if (n === request.current) setBusy(false);}
   }
-  function property(key, value) {
-    if (!scene || !editable) return;
+  function commitProperty(key, value) {
+    if (!scene || !editable) return false;
     const source = workingScene();
-    if (key === 'width' || key === 'height') {
-      if (!Number.isFinite(value) || value < 1 || value > 10000) return;
-      let next = source;
-      for (const e of source.elements.filter(item => selection.includes(item.id))) {
-        const bounds = elementBounds(e);
-        next = resizeElement(next, e.id, key === 'width' ? 'e' : 's', key === 'width' ? value - Math.max(1, bounds.width) : 0, key === 'height' ? value - Math.max(1, bounds.height) : 0, false);
-      }
-      change(next, key === 'width' ? '调整宽度' : '调整高度', {mergeKey: `property:${selection.join(',')}:${key}`});
-      return;
-    }
-    if (['range', 'flow', 'zones', 'arc', 'cornerRadius', 'points'].includes(key)) {
-      try {
-        change(updateMonitoringProperty(source, selection, key, value), `修改${({range: '量程', flow: '流向', zones: '警戒区间', arc: '圆弧角度', cornerRadius: '圆角比例', points: '多边形顶点'}[key])}`, {mergeKey: `property:${selection.join(',')}:${key}`});
-      } catch (reason) {operationError(reason);}
-      return;
-    }
-    const next = clone(source);
-    next.elements = next.elements.map(e => selection.includes(e.id) && (key !== 'range' || ['bar', 'gauge'].includes(e.kind)) ? {
-      ...e,
-      [key]: value
-    } : e);
-    change(next, `修改${({text: '文字', binding: '点位绑定', range: '量程', stroke: '线条颜色', fill: '填充颜色', rotation: '旋转', x: 'X 坐标', y: 'Y 坐标'}[key] || key)}`, {mergeKey: `property:${selection.join(',')}:${key}`});
+    const monitoring = ['range', 'flow', 'zones', 'arc', 'cornerRadius', 'points'].includes(key);
+    const next = monitoring ? updateMonitoringProperty(source, selection, key, value)
+      : updateElementProperty(source, selection, key, value);
+    change(next, `修改${({text: '文字', binding: '点位绑定', range: '量程', flow: '流向', zones: '警戒区间', arc: '圆弧角度', cornerRadius: '圆角比例', points: '顶点', stroke: '线条颜色', fill: '填充颜色', rotation: '旋转', width: '宽度', height: '高度', x: 'X 坐标', y: 'Y 坐标'}[key] || key)}`);
+    return true;
+  }
+  function property(key, value) {
+    try {return commitProperty(key, value);} catch (reason) {operationError(reason);return false;}
+  }
+  function commitSceneField(key, value) {
+    if (!editable) return false;
+    const next = {...workingScene(), [key]: value}, errors = validateScene(next);
+    if (errors.length) throw new Error(errors[0]);
+    change(next, `修改画布${({width: '宽度', height: '高度', gridSize: '网格间距'}[key])}`);
+    return true;
   }
   function makeScene(event) {
     event.preventDefault();
     if (dirty || busy || !context.editable) return;
+    if (screenTemplatePacks.some(item => item.id === template)) {
+      void makeTemplatePack();
+      return;
+    }
     if (!validId(newId) || !newName.trim()) {
       setFailure(true);
       setMessage('请填写有效的画面 ID 和名称。');
@@ -431,10 +473,55 @@ export function ScreenEditor({
     setPropertyTab('properties');
     setMessage('新画面尚未保存。');
   }
+  async function makeTemplatePack() {
+    if (!page || packBlocked || installingRef.current) return;
+    let pack;
+    try {pack = createScreenTemplatePack(context.projectId, newId, newName.trim(), template);}
+    catch (reason) {error(reason);return;}
+    const n = begin();
+    installingRef.current = true;
+    setInstalling(true);setInstallProgress(null);
+    let savedAny = false, resultUnknown = false;
+    try {
+      const result = await installScreenTemplatePack({pack, page, client, signal: abort.current.signal,
+        onProgress: progress => {if (n === request.current) setInstallProgress(progress);},
+        onSaved: saved => {
+          savedAny = true;
+          if (n !== request.current) return;
+          setPage(previous => ({...previous, revisionRowVersion: saved.revisionRowVersion,
+            screens: [...previous.screens.filter(item => item.screenId !== saved.scene.screenId),
+              {screenId: saved.scene.screenId, name: saved.scene.name, rowVersion: saved.rowVersion}]}));
+        }});
+      if (n !== request.current) return;
+      setPage(result.page);setHistory(createHistory(result.home.scene));
+      setStored(JSON.stringify(result.home.scene));setRowVersion(result.home.rowVersion);
+      fitted.current = true;setFitActive(true);setFitVersion(v => v + 1);
+      setSelection([]);setPreview(false);setConflict(false);setNewOpen(false);
+      setWireStart(null);setWireCursor(null);setTool('select');setPropertyTab('properties');
+      setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current = null;
+      setMessage(`已添加 ${pack.scenes.length} 个画面草稿及导航。可从上方列表编辑各分图，绑定点位后随工程发布。`);
+    } catch (reason) {
+      if (n !== request.current) return;
+      error(reason.cause || reason);
+      if (reason instanceof ScreenTemplateInstallError && reason.stage !== 'preflight') {
+        resultUnknown = reason.resultUnknown;
+        setPackBlocked(true);
+        const failed = pack.scenes.find(item => item.screenId === reason.failedScreenId);
+        setMessage(`模板添加已停止，已有 ${reason.confirmedScreens.length} 个画面草稿保存。${failed?.name || '当前画面'}${reason.resultUnknown ? '的保存结果待核验' : '未完成保存'}。请返回列表重新读取核验，补齐画面与跳转后再发布。`);
+      }
+    } finally {
+      installingRef.current = false;
+      if (n === request.current) {setBusy(false);setInstalling(false);setInstallProgress(null);
+        if (savedAny || resultUnknown) callbacks.current.onChanged?.(context.revisionId, {resultUnknown});}
+    }
+  }
   async function save() {
-    if (!scene || !editable || !page) return;
+    if (!scene || !editable || !page || modalOpen) return;
+    prepareCanvasInput();
     const snapshot = workingScene();
-    if (JSON.stringify(snapshot) === stored) return;
+    const invalid = editorRoot.current?.querySelector('input[aria-invalid="true"]');
+    if (invalid) {invalid.focus();return;}
+    if (semanticEqual(snapshot, stored ? JSON.parse(stored) : null)) return;
     if (drag.current) pointerUp();
     const errors = validateScene(snapshot);
     if (errors.length) {
@@ -446,7 +533,7 @@ export function ScreenEditor({
     try {
       const result = await client.save(snapshot, rowVersion, page.revisionRowVersion, abort.current.signal);
       if (n !== request.current) return;
-      setHistory(createHistory(result.scene));
+      setHistory(current => reconcileSavedHistory(current, snapshot, result.scene));
       setStored(JSON.stringify(result.scene));
       setRowVersion(result.rowVersion);
       setPage(p => ({
@@ -462,7 +549,7 @@ export function ScreenEditor({
       setPointCursor('');
       setPointsLoaded(false);
       pointVersion.current = null;
-      setMessage('画面草稿已保存，发布后在运行工作区生效。');
+      setMessage(semanticEqual(snapshot, result.scene) ? '画面草稿已保存，撤销历史已保留；发布后在运行工作区生效。' : '画面草稿已保存，服务端校准已记录到操作历史；发布后生效。');
       callbacks.current.onChanged?.(context.revisionId);
     } catch (reason) {
       if (n === request.current) {
@@ -521,6 +608,13 @@ export function ScreenEditor({
     }
     return pointOf(event, true);
   }
+  function prepareCanvasInput() {
+    const active = document.activeElement;
+    if (active && editorRoot.current?.contains(active) && active.matches('input, textarea')) {
+      // Commit inspector drafts before creating a gesture and taking its snapshot.
+      flushSync(() => active.blur());
+    }
+  }
   function capture(event) {
     if (drag.current) drag.current.pointerId = event.pointerId;
     host.current?.setPointerCapture(event.pointerId);
@@ -571,6 +665,7 @@ export function ScreenEditor({
     setZoom(value);
   }
   function startPan(event) {
+    prepareCanvasInput();
     if (!host.current) return;
     drag.current = {type: 'pan', x: event.clientX, y: event.clientY, left: host.current.scrollLeft, top: host.current.scrollTop};
     capture(event);
@@ -579,11 +674,13 @@ export function ScreenEditor({
     if (event.button !== 0 && event.button !== 1) return;
     event.stopPropagation();
     if (drag.current) return;
+    prepareCanvasInput();
+    const currentScene = workingScene();
     if (tool === 'pan' || spaceHeld || event.button === 1) {startPan(event);return;}
     if (preview || busy || modalOpen) return;
     if (!editable || tool !== 'wire') {
       const p = pointOf(event);
-      drag.current = {type: 'marquee', start: p, scene, selection: event.shiftKey ? selection : []};
+      drag.current = {type: 'marquee', start: p, scene: currentScene, selection: event.shiftKey ? selection : []};
       setMarquee({x: p.x, y: p.y, width: 0, height: 0});
       if (!event.shiftKey) setSelection([]);
       capture(event);
@@ -609,10 +706,10 @@ export function ScreenEditor({
       x: p.x - wireStart.x,
       y: p.y - wireStart.y
     }];
-    e.layer = Math.min(10000, Math.max(0, ...scene.elements.map(item => item.layer)) + 1);
+    e.layer = Math.min(10000, Math.max(0, ...currentScene.elements.map(item => item.layer)) + 1);
     change({
-      ...scene,
-      elements: [...scene.elements, e]
+      ...currentScene,
+      elements: [...currentScene.elements, e]
     });
     setWireStart(null);
     setWireCursor(null);
@@ -622,6 +719,10 @@ export function ScreenEditor({
     event.stopPropagation();
     const keyActivation = event.type === 'keydown';
     if (drag.current || modalOpen) return;
+    prepareCanvasInput();
+    const currentHistory = latestHistory.current, currentScene = currentHistory?.present;
+    if (!currentScene) return;
+    e = currentScene.elements.find(item => item.id === e.id) || e;
     if (!keyActivation && event.button !== 0 && event.button !== 1) return;
     if (!keyActivation && (tool === 'pan' || spaceHeld || event.button === 1)) {startPan(event);return;}
     if (preview) {
@@ -632,30 +733,38 @@ export function ScreenEditor({
       if (!keyActivation) canvasPointer(event);
       return;
     }
-    let ids = event.altKey ? [e.id] : scene.elements.filter(item => item.id === e.id || e.groupId && item.groupId === e.groupId).map(item => item.id);
+    let ids = event.altKey ? [e.id] : currentScene.elements.filter(item => item.id === e.id || e.groupId && item.groupId === e.groupId).map(item => item.id);
     const removing = event.shiftKey && ids.every(id => selection.includes(id));
-    if (event.shiftKey) ids = removing ? selection.filter(id => !ids.includes(id)) : [...new Set([...selection, ...ids])];else if (selection.includes(e.id)) ids = selection;
+    if (event.shiftKey) ids = removing ? selection.filter(id => !ids.includes(id)) : [...new Set([...selection, ...ids])];else if (!event.altKey && selection.includes(e.id)) ids = selection;
     setSelection(ids);
     if (!editable || removing || keyActivation || event.button !== 0 || !ids.length) return;
     drag.current = {
       type: 'move',
       start: pointOf(event),
-      scene,
-      history,
+      scene: currentScene,
+      history: currentHistory,
       ids
     };
     capture(event);
   }
   function resizePointer(event, e, handle) {
     event.stopPropagation();
-    if (drag.current || !editable || event.button !== 0 || e.rotation % 360 !== 0) return;
-    drag.current = {type: 'resize', start: pointOf(event), scene, history, id: e.id, handle};
+    if (drag.current || !editable || event.button !== 0) return;
+    prepareCanvasInput();
+    const currentHistory = latestHistory.current, currentScene = currentHistory?.present;
+    e = currentScene?.elements.find(item => item.id === e.id);
+    if (!e || e.rotation % 360 !== 0) return;
+    drag.current = {type: 'resize', start: pointOf(event), scene: currentScene, history: currentHistory, id: e.id, handle};
     capture(event);
   }
   function wirePointPointer(event, e, index) {
     event.stopPropagation();
-    if (drag.current || !editable || event.button !== 0 || e.rotation % 360 !== 0) return;
-    drag.current = {type: 'wire-point', scene, history, id: e.id, index};
+    if (drag.current || !editable || event.button !== 0) return;
+    prepareCanvasInput();
+    const currentHistory = latestHistory.current, currentScene = currentHistory?.present;
+    e = currentScene?.elements.find(item => item.id === e.id);
+    if (!e || e.rotation % 360 !== 0) return;
+    drag.current = {type: 'wire-point', scene: currentScene, history: currentHistory, id: e.id, index};
     capture(event);
   }
   function pointerMove(event) {
@@ -732,7 +841,10 @@ export function ScreenEditor({
   function keyboard(event) {
     if (modalOpen) return;
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.key.toLowerCase() === 's' && !newOpen) {event.preventDefault();void save();return;}
+    if (mod && event.key.toLowerCase() === 's' && !newOpen) {event.preventDefault();
+      // Blur submits local inspector drafts; use the next render's save callback.
+      if (editorRoot.current?.contains(document.activeElement)) document.activeElement?.blur?.();
+      requestAnimationFrame(() => void saveAction.current?.());return;}
     if (event.key === 'Escape' && !newOpen) {
       if (drag.current || wireStart) {
         event.preventDefault();
@@ -744,7 +856,7 @@ export function ScreenEditor({
       }
       if (focusMode) {event.preventDefault();setFocusMode(false);return;}
     }
-    if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(event.target.tagName) || newOpen || !scene || !history) return;
+    if (event.target.closest('input, textarea, select, button, summary, [contenteditable], [role=tab], [role=separator]') || newOpen || !scene || !history) return;
     if (event.code === 'Space') {event.preventDefault();setSpaceHeld(true);return;}
     if (event.key === '+' || event.key === '=') {event.preventDefault();zoomBy(1.2);return;}
     if (event.key === '-') {event.preventDefault();zoomBy(1 / 1.2);return;}
@@ -776,45 +888,29 @@ export function ScreenEditor({
     } else handled = false;
     if (handled) event.preventDefault();
   }
-  async function loadPoints(more = false) {
-    const n = begin();
+  async function loadPoints(more = false, search = pointSearch.trim()) {
+    if (!scene || !page || !context.editable || (more && (!pointCursor || pointQuery.current !== search))) return;
+    pointAbort.current?.abort();pointAbort.current = new AbortController();
+    const n = ++pointRequest.current, expectedVersion = page.revisionRowVersion;
+    setPointsBusy(true);setPointError('');
     try {
-      const q = new URLSearchParams({
-        projectId: context.projectId,
-        revisionId: context.revisionId,
-        limit: '50'
-      });
-      if (more && pointCursor) q.set('afterPointId', pointCursor);
-      const response = await fetch(`/api/v1/screens/points?${q}`, {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: AbortSignal.any([abort.current.signal, AbortSignal.timeout(15000)])
-      });
-      const body = await response.json();
-      if (!response.ok) throw Object.assign(new Error(body.message || '点目录读取失败。'), {
-        status: response.status
-      });
-      if (n !== request.current) return;
-      if (body.schemaVersion !== 1 || body.projectId !== context.projectId || body.revisionId !== context.revisionId || !/^[1-9][0-9]*$/.test(body.revisionRowVersion) || !Array.isArray(body.points) || body.points.length > 50 || body.points.some(p => !validId(p.pointId) || typeof p.name !== 'string' || typeof p.unit !== 'string' || !Array.isArray(p.nodes) || p.nodes.some(node => !validId(node)))) throw new Error('点目录返回范围不匹配。');
-      if (more && pointVersion.current !== body.revisionRowVersion) {
-        setPoints([]);
-        setPointCursor('');
-        setPointsLoaded(false);
-        throw new Error('点目录的草稿版本已变化，请重新读取第一页。');
+      const body = await client.points({search, afterPointId: more ? pointCursor : '', signal: pointAbort.current.signal});
+      if (n !== pointRequest.current) return;
+      if (body.revisionRowVersion !== expectedVersion || (more && pointVersion.current !== body.revisionRowVersion)) {
+        setPoints([]);setPointCursor('');setPointsLoaded(false);
+        throw new Error('点目录的草稿版本已变化，请重新读取画面后再绑定。');
       }
-      pointVersion.current = body.revisionRowVersion;
-      setPoints(p => more ? [...p, ...body.points] : body.points);
-      setPointCursor(body.nextAfterPointId || '');
-      setPointsLoaded(true);
-      setMessage('请选择当前草稿的逻辑点和来源节点。');
+      pointVersion.current = body.revisionRowVersion;pointQuery.current = search;
+      setPoints(previous => more ? [...previous, ...body.points].slice(-1000) : body.points);
+      setPointCursor(body.nextAfterPointId || '');setPointsLoaded(true);
     } catch (reason) {
-      if (n === request.current) error(reason);
-    } finally {
-      if (n === request.current) setBusy(false);
-    }
+      if (n !== pointRequest.current || reason.name === 'AbortError') return;
+      if (reason.status === 401) callbacks.current.onSessionExpired?.();
+      setPointsLoaded(false);setPointError(reason.message || '点目录读取失败，请重试。');
+    } finally {if (n === pointRequest.current) setPointsBusy(false);}
   }
   function bind(value) {
-    if (!scene || !selected || !editable) return;
+    if (!scene || !selected || !editable || pointsBusy || !pointsLoaded || pointSearch.trim() !== pointQuery.current) return;
     if (bindingSelectionHint) {
       setFailure(true);
       setMessage(bindingSelectionHint);
@@ -908,8 +1004,10 @@ export function ScreenEditor({
     setNewId(`screen-${Date.now().toString(36)}`);
     setNewName('10 kV 主接线图');
     setTemplate('electrical');
+    setTemplatePage(0);setPackBlocked(false);setFailure(false);
   }
   function closeDialog() {
+    if (installingRef.current) return;
     setNewOpen(false);
     requestAnimationFrame(() => newButton.current?.focus());
   }
@@ -917,7 +1015,7 @@ export function ScreenEditor({
     event.stopPropagation();
     if (event.key === 'Escape') {event.preventDefault();closeDialog();return;}
     if (event.key !== 'Tab') return;
-    const focusable = [...dialog.current.querySelectorAll('input, select, button')].filter(item => !item.disabled);
+    const focusable = [...dialog.current.querySelectorAll('input, select, button, [tabindex="0"]')].filter(item => !item.matches(':disabled'));
     const first = focusable[0], last = focusable[focusable.length - 1];
     if (event.shiftKey && document.activeElement === first) {event.preventDefault();last?.focus();}
     else if (!event.shiftKey && document.activeElement === last) {event.preventDefault();first?.focus();}
@@ -931,53 +1029,75 @@ export function ScreenEditor({
   const referenceName = selected?.groupId ? scene.elements.find(e => e.groupId === selected.groupId && e.kind === 'text')?.text || '首选组' : selected?.text || kindLabel(selected?.kind);
   const selectedHasSlots = !!selected?.groupId && scene?.elements.some(e => e.groupId === selected.groupId && e.bindingSlot);
   const selectedMembers = scene?.elements.filter(e => selection.includes(e.id)) || [];
+  const capabilities = selectionCapabilities(selectedMembers);
+  const layoutOnly = capabilities.appearance === 'mixed';
+  const rotatedSelection = selectedMembers.some(element => element.rotation % 360 !== 0);
   const selectedGroups = new Set(selectedMembers.map(e => e.groupId).filter(Boolean));
   const selectionHasSlots = scene?.elements.some(e => e.bindingSlot && (selection.includes(e.id) || selectedGroups.has(e.groupId)));
   const bindingSelectionHint = selection.length <= 1 ? '' : selectionHasSlots
     ? '请仅选择一个组件组，通过组件批量绑定设置插槽；Alt 点击可选择组内单个图元。'
     : selectedMembers.some(e => e.kind !== selected?.kind) ? '不同类型的图元请分别绑定，以保留各自的显示方式和状态含义。' : '';
   const selectedBounds = scene && selection.length ? selectionBounds(scene, selection) : null;
-  const options = points.filter(p => `${p.pointId} ${p.name}`.toLowerCase().includes(pointSearch.toLowerCase())).flatMap(p => (p.nodes || []).map(nodeId => ({point: p, nodeId})));
+  const options = points.flatMap(p => (p.nodes || []).map(nodeId => ({point: p, nodeId})));
+  const selectionKey = `${scene?.screenId}:${selection.join(',')}`;
+  const common = key => commonSelectionValue(selectedMembers, key);
+  const fieldValue = key => common(key).value;
+  const fieldMixed = key => common(key).mixed;
   const category = categories.find(item => item.id === paletteCategory);
   const electricalCategory = ['electrical', 'drawicon'].includes(paletteCategory) ? electricalGroups.find(item => item.id === electricalGroup) : null;
   const paletteKinds = kinds.filter(item => item.kind !== 'image' && (!category?.kinds || category.kinds.includes(item.kind))
     && (!electricalCategory?.kinds || electricalCategory.kinds.includes(item.kind) || drawiconSymbols.get(item.kind)?.category === electricalCategory.id)
     && (paletteCategory !== 'isometric' || isometricGroup === 'all' || isometricSymbolMap.get(item.kind)?.category === isometricGroup)
+    && (paletteCategory !== 'station' || stationGroup === 'all' || stationSymbolMap.get(item.kind)?.category === stationGroup)
     && (paletteCategory !== 'monitoring' || monitoringGroup === 'all' || monitoringSymbolMap.get(item.kind)?.category === monitoringGroup)
-    && `${item.label} ${item.kind} ${isometricSymbolMap.get(item.kind)?.keywords || ''} ${monitoringSymbolMap.get(item.kind)?.label || ''}`.toLowerCase().includes(paletteSearch.toLowerCase()));
+    && `${item.label} ${item.kind} ${isometricSymbolMap.get(item.kind)?.keywords || ''} ${monitoringSymbolMap.get(item.kind)?.label || ''} ${stationSymbolMap.get(item.kind)?.label || ''}`.toLowerCase().includes(paletteSearch.toLowerCase()));
   const objects = scene ? [...scene.elements].sort((a, b) => b.layer - a.layer).filter(e => `${e.text} ${kindLabel(e.kind)} ${e.id} ${e.binding?.pointId || ''} ${e.groupId || ''}`.toLowerCase().includes(paletteSearch.toLowerCase())) : [];
-  const bindingCount = scene ? new Set(scene.elements.filter(e => e.binding).map(e => JSON.stringify([e.binding.nodeId, e.binding.pointId]))).size : 0;
+  const bindingCount = scene ? collectBindings(scene).length : 0;
   const templates = useMemo(() => [
+    ...screenTemplatePacks.map(pack => ({id: pack.id, label: pack.label, detail: pack.description,
+      defaultName: pack.defaultName, pack: createScreenTemplatePack('template', `template-${pack.id}`, pack.defaultName, pack.id)}))
+      .map(item => ({...item, scene: item.pack.scenes[0]})),
     {id: 'blank', label: '空白画面', detail: '从空白画布开始自由绘制', scene: createScene('template', 'blank', '空白画面', 'blank')},
     {id: 'electrical', label: '电气主接线图', detail: '母线、开关与出线设备', scene: createScene('template', 'electrical', '电气主接线图', 'electrical')},
     {id: 'monitor', label: '监控概览', detail: '设备状态与关键测量值', scene: createScene('template', 'monitor', '监控概览', 'monitor')},
     {id: 'substation', label: '变电站设备总览', detail: '立体设备、量测与命名绑定槽', scene: createScene('template', 'substation', '变电站设备总览', 'substation')}
   ], []);
+  const selectedTemplate = templates.find(item => item.id === template);
+  const selectedPackScene = selectedTemplate?.pack?.scenes[templatePage] || selectedTemplate?.scene;
   function bindingControls(detailed = false) {
     if (!selected) return null;
+    if (!detailed) {
+      const binding = common('binding');
+      return <div className="sc-binding-overview"><span>{binding.mixed ? '多个不同绑定' : selected.binding ? `${selected.binding.pointId} · ${selected.binding.nodeId}` : '尚未绑定逻辑点'}</span><button type="button" className="sc-text-button" onClick={() => setPropertyTab('bindings')}>配置点位与状态 →</button></div>;
+    }
     if (bindingSelectionHint) return <><p className="sc-field-hint">{bindingSelectionHint}</p></>;
     return <>
-      <div className="sc-binding-heading"><span>{selected.binding ? '已关联逻辑点' : '未关联逻辑点'}</span><ToolButton icon="refresh" disabled={!editable} onClick={() => void loadPoints()}>读取点目录</ToolButton></div>
-      <label className="sc-search-field"><Icon name="search" size={15} /><input aria-label="筛选已读取点" placeholder="搜索逻辑点名称或 ID" value={pointSearch} onChange={e => setPointSearch(e.target.value)} /></label>
-      <label>逻辑点与来源<select aria-label="绑定逻辑点" disabled={!editable || !pointsLoaded} value={selected.binding ? JSON.stringify([selected.binding.pointId, selected.binding.nodeId]) : ''} onChange={e => bind(e.target.value)}>
-        <option value="">不绑定</option>
+      {selection.length > 1 && <p className="sc-field-hint">{fieldMixed('binding') ? '多个不同绑定。选择点位会统一绑定全部选中图元。' : '选择点位会统一绑定全部选中图元。'}显示方式与状态映射请分别选择图元配置。</p>}
+      <div className="sc-binding-heading"><span>{selected.binding ? '已关联逻辑点' : '未关联逻辑点'}</span><ToolButton icon="refresh" disabled={!editable || pointsBusy} onClick={() => void loadPoints()}>刷新点目录</ToolButton></div>
+      <label className="sc-search-field"><Icon name="search" size={15} /><input aria-label="搜索授权点位" maxLength="128" placeholder="搜索授权点名称或 ID" value={pointSearch} onChange={e => setPointSearch(e.target.value)} onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault();void loadPoints();}}} /></label>
+      <label>逻辑点与来源<select aria-label="绑定逻辑点" disabled={!editable || !pointsLoaded || pointsBusy || pointSearch.trim() !== pointQuery.current} value={fieldMixed('binding') ? '__mixed__' : selected.binding ? JSON.stringify([selected.binding.pointId, selected.binding.nodeId]) : ''} onChange={e => bind(e.target.value)}>
+        <option value="">不绑定</option>{fieldMixed('binding') && <option value="__mixed__" disabled>多个绑定值</option>}
         {selected.binding && !options.some(o => o.point.pointId === selected.binding.pointId && o.nodeId === selected.binding.nodeId) && <option value={JSON.stringify([selected.binding.pointId, selected.binding.nodeId])}>{selected.binding.pointId} · {selected.binding.nodeId}（当前绑定）</option>}
         {options.map(({point, nodeId}, i) => <option key={`${point.pointId}:${nodeId}:${i}`} value={JSON.stringify([point.pointId, nodeId])}>{point.name || point.pointId} · {nodeId}</option>)}
       </select></label>
-      {!pointsLoaded && <p className="sc-field-hint">读取当前工程草稿的点目录后选择来源。</p>}
-      {selected.binding && <div className="sc-binding-summary"><Icon name="link" size={14} /><div><strong>{selected.binding.pointId}</strong><span>{selected.binding.nodeId}</span></div></div>}
-      {pointCursor && <button type="button" disabled={!editable} onClick={() => void loadPoints(true)}>读取更多点位</button>}
+      <p className="sc-field-hint" role="status">{pointsBusy ? '正在搜索授权点位…' : pointsLoaded ? `${points.length} 个匹配点${pointCursor ? ' · 可加载下一页' : ''}` : '输入点名或 ID，按 Enter 搜索当前草稿的授权点目录。'}</p>{pointError && <p className="sc-field-error" role="alert">{pointError}</p>}
+      {selected.binding && !fieldMixed('binding') && <div className="sc-binding-summary"><Icon name="link" size={14} /><div><strong>{selected.binding.pointId}</strong><span>{selected.binding.nodeId}</span></div></div>}
+      {pointCursor && <button type="button" disabled={!editable || pointsBusy || pointSearch.trim() !== pointQuery.current} onClick={() => void loadPoints(true)}>读取更多匹配点位</button>}
       {!detailed && selected.binding && <button type="button" className="sc-text-button" onClick={() => setPropertyTab('bindings')}>设置显示与状态映射</button>}
-      {detailed && selected.binding && <>
+      {detailed && selection.length === 1 && selected.binding && <>
         <div className="sc-property-section"><h3>显示方式</h3><label>绑定属性<select disabled={!editable} value={selected.binding.property} onChange={e => property('binding', {...selected.binding, property: e.target.value})}><option value="value">数值</option><option value="state">设备状态</option></select></label>
-          <div className="sc-field-grid"><label>单位<input value={selected.binding.unit} maxLength="32" disabled={!editable} onChange={e => property('binding', {...selected.binding, unit: e.target.value})} /></label><label>小数位<input type="number" min="0" max="6" value={selected.binding.decimals} disabled={!editable} onChange={e => property('binding', {...selected.binding, decimals: Number(e.target.value)})} /></label></div>
+          <div className="sc-field-grid"><label>单位<input value={selected.binding.unit} maxLength="32" disabled={!editable} onChange={e => property('binding', {...selected.binding, unit: e.target.value})} /></label><label>小数位<NumericField aria-label="绑定小数位" resetKey={selectionKey} min={0} max={6} integer value={selected.binding.decimals} disabled={!editable} onCommit={value => commitProperty('binding', {...selected.binding, decimals: value})} /></label></div>
         </div>
         <details className="sc-property-section sc-state-mapping"><summary>状态文字与颜色 <span>{selected.binding.states.length} 条</span></summary>
-          <p className="sc-field-hint">按源值匹配显示文字与颜色；未知或陈旧数据保留质量标记。</p>
+          <p className="sc-field-hint">按源值匹配文字、颜色和显示语义；枚举开关需配置断开、闭合或接地等语义。</p>
           {selected.binding.states.map((state, i) => <div className="sc-state" key={i}>
             <input aria-label={`状态值 ${i + 1}`} placeholder="源值" value={state.value} disabled={!editable} onChange={e => {const binding = clone(selected.binding);binding.states[i].value = e.target.value;property('binding', binding);}} />
             <input aria-label={`状态文字 ${i + 1}`} placeholder="显示文字" value={state.label} disabled={!editable} onChange={e => {const binding = clone(selected.binding);binding.states[i].label = e.target.value;property('binding', binding);}} />
             <input aria-label={`状态颜色 ${i + 1}`} type="color" value={state.color} disabled={!editable} onChange={e => {const binding = clone(selected.binding);binding.states[i].color = e.target.value;property('binding', binding);}} />
+            <select aria-label={`显示语义 ${i + 1}`} disabled={!editable} value={state.meaning || ''} onChange={event => {
+              const binding = clone(selected.binding); if (event.target.value) binding.states[i].meaning = event.target.value;
+              else delete binding.states[i].meaning; property('binding', binding);
+            }}><option value="">仅文字／默认</option>{stateMeanings.map(meaning => <option key={meaning} value={meaning}>{meaningLabels[meaning]}</option>)}</select>
             <ToolButton icon="close" label={`删除状态映射 ${i + 1}`} disabled={!editable} onClick={() => {const binding = clone(selected.binding);binding.states.splice(i, 1);property('binding', binding);}} />
           </div>)}
           <ToolButton icon="plus" disabled={!editable || selected.binding.states.length >= 32} onClick={() => {const used = new Set(selected.binding.states.map(state => state.value));let n = 1;while (used.has(`state-${n}`)) n++;property('binding', {...selected.binding, states: [...selected.binding.states, {value: `state-${n}`, color: '#64748b', label: '新状态'}]});}}>添加状态映射</ToolButton>
@@ -986,7 +1106,7 @@ export function ScreenEditor({
     </>;
   }
   if (!context.projectId || !context.revisionId) return <div className="sc-empty"><Icon name="layers" size={32} /><h2>监控图与电气接线图</h2><p>选择工程并点击“开始编辑”，即可建立画面草稿。</p></div>;
-  return <section className={`sc-app sc-editor ${focusMode ? 'sc-editor-focus' : ''}`} onKeyDown={keyboard} tabIndex="0" aria-label="图形编辑器">
+  return <section ref={editorRoot} className={`sc-app sc-editor ${focusMode ? 'sc-editor-focus' : ''}`} onKeyDown={keyboard} tabIndex="0" aria-label="图形编辑器">
     <header className="sc-heading"><div className="sc-heading-copy"><span className="sc-heading-icon"><Icon name="layers" size={22} /></span><div><h1>监控图与接线图</h1><p>画面设计、逻辑点绑定与工程发布</p></div></div><div className="sc-heading-state"><span className={`sc-tag ${dirty ? 'sc-tag-dirty' : ''}`}>{preview ? '只读预览' : conflict ? '保存结果待核验' : dirty ? '有未保存修改' : '工程草稿'}</span><span className="sc-revision-label" title={context.revisionId}>{context.revisionId}</span></div></header>
     <div className="sc-toolbar sc-documentbar">
       <div className="sc-document-picker"><label>画面<select aria-label="选择画面" value={scene?.screenId || ''} disabled={dirty || busy} onChange={e => e.target.value && void load(e.target.value)}><option value="">选择画面…</option>{page?.screens.map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}{scene && !page?.screens.some(s => s.screenId === scene.screenId) && <option value={scene.screenId}>{scene.name} · 新画面</option>}</select></label><ToolButton icon="refresh" label="刷新列表" disabled={dirty || busy} onClick={() => void loadList()} /><button type="button" ref={newButton} disabled={!page || dirty || busy || !context.editable} onClick={openDialog}><Icon name="plus" size={17} /><span>新建画面</span></button></div>
@@ -998,7 +1118,7 @@ export function ScreenEditor({
       </div>
     </div>
     <p className={failure ? 'sc-message sc-error' : 'sc-message'} role={failure ? 'alert' : 'status'}><span className={`sc-message-dot ${busy ? 'is-busy' : ''}`} />{busy ? '正在处理，请稍候…' : message}{conflict ? ' 编辑内容已保留，请导出后重新读取画面核对。' : ''}</p>
-    {!scene ? <div className="sc-empty sc-editor-empty"><span className="sc-empty-symbol"><Icon name="layers" size={42} /></span><h2>建立你的第一张监控画面</h2><p>从电气主接线、设备监控模板或空白画布开始。<br />画面草稿保存后，随工程发布到运行工作区。</p><ToolButton icon="plus" className="sc-primary" disabled={!page || busy || !context.editable} onClick={openDialog}>从模板创建画面</ToolButton>{!!page?.screens.length && <p>也可以从上方列表读取已有画面。</p>}</div> : <>
+    {!scene ? <div className="sc-empty sc-editor-empty"><span className="sc-empty-symbol"><Icon name="layers" size={42} /></span><h2>建立你的第一张监控画面</h2><p>选择辅控或集控整套画面，也可以从单张模板开始。<br />画面草稿保存后，随工程发布到运行工作区。</p><ToolButton icon="plus" className="sc-primary" disabled={!page || busy || !context.editable} onClick={openDialog}>从模板创建画面</ToolButton>{!!page?.screens.length && <p>也可以从上方列表读取已有画面。</p>}</div> : <>
       <div className="sc-toolbar sc-editbar">
         <div className="sc-toolgroup sc-mode-tools" role="group" aria-label="绘制工具"><ToolButton icon="select" label="选择工具" title="选择 · V / Shift 多选" aria-pressed={tool === 'select' && !spaceHeld} className={tool === 'select' && !spaceHeld ? 'is-active' : ''} disabled={preview || busy} onClick={() => chooseTool('select')} /><ToolButton icon="pan" label="平移工具" title="平移 · H / 按住空格拖动画布" aria-pressed={tool === 'pan' || spaceHeld} className={tool === 'pan' || spaceHeld ? 'is-active' : ''} onClick={() => chooseTool('pan')} /><ToolButton icon="wire" label="连线工具" title="正交连线 · W / 依次点击起点与终点" aria-pressed={tool === 'wire'} className={tool === 'wire' ? 'is-active' : ''} disabled={!editable} onClick={() => chooseTool(tool === 'wire' ? 'select' : 'wire')} /></div>
         <div className="sc-toolgroup" role="group" aria-label="编辑操作"><ToolButton icon="undo" label="撤销" title="撤销 · Ctrl+Z" disabled={!editable || !history.past.length} onClick={() => setHistory(undo(history))} /><ToolButton icon="redo" label="重做" title="重做 · Ctrl+Shift+Z" disabled={!editable || !history.future.length} onClick={() => setHistory(redo(history))} /><ToolButton icon="copy" label="复制副本" title="复制副本 · Ctrl+D" disabled={!editable || !selection.length} onClick={() => mutateSelected(duplicateElements)} /><ToolButton icon="delete" label="删除" title="删除 · Delete" disabled={!editable || !selection.length} onClick={() => {mutateSelected(deleteElements);setSelection([]);}} /></div>
@@ -1013,23 +1133,26 @@ export function ScreenEditor({
         <div className="sc-zoom-control"><ToolButton icon="zoomOut" label="缩小画布" onClick={() => zoomBy(1 / 1.2)} /><select aria-label="画布缩放" value={zoom} onChange={e => setCanvasZoom(Number(e.target.value))}>{[...new Set([.1, .25, .5, .75, 1, 1.5, 2, 3, zoom])].sort((a, b) => a - b).map(n => <option key={n} value={n}>{Math.round(n * 100)}%</option>)}</select><ToolButton icon="zoomIn" label="放大画布" onClick={() => zoomBy(1.2)} /><ToolButton icon="fit" label="适应画布" title="适应画布 · 0" aria-pressed={fitActive} className={fitActive ? 'is-active' : ''} onClick={fitCanvas} /></div>
       </div>
       {preview && <p className="sc-preview"><Icon name="preview" size={16} />编辑预览 · 未发布 · 未连接实时数据 · 所有图元仅展示</p>}
-      <div className="sc-workbench">
-        <aside className="sc-palette" aria-label="图元与对象面板">
-          <div className="sc-panel-tabs" role="tablist" aria-label="左侧面板"><button type="button" role="tab" aria-selected={leftTab === 'palette'} className={leftTab === 'palette' ? 'is-active' : ''} onClick={() => setLeftTab('palette')}>图元库</button><button type="button" role="tab" aria-selected={leftTab === 'components'} className={leftTab === 'components' ? 'is-active' : ''} onClick={() => setLeftTab('components')}>组件库</button><button type="button" role="tab" aria-selected={leftTab === 'objects'} className={leftTab === 'objects' ? 'is-active' : ''} onClick={() => setLeftTab('objects')}>对象 <span>{scene.elements.length}</span></button></div>
+      <div className={`sc-workbench ${leftCollapsed ? 'sc-left-collapsed' : ''} ${rightCollapsed ? 'sc-right-collapsed' : ''}`} style={{'--sc-left-width': `${leftWidth}px`, '--sc-right-width': `${rightWidth}px`}}>
+        <aside className="sc-palette" aria-label="图元与对象面板"><button type="button" className="sc-panel-toggle" aria-label={leftCollapsed ? '展开图库' : '收起图库'} aria-expanded={!leftCollapsed} onClick={() => setLeftCollapsed(value => !value)}>{leftCollapsed ? '图' : '‹'}</button>{!leftCollapsed && <PanelResizeHandle side="left" value={leftWidth} onChange={setLeftWidth} />}
+          <EditorTabs id={`${dialogId}-left`} label="左侧面板" items={[{id: 'palette', label: '图元库'}, {id: 'components', label: '组件库'}, {id: 'objects', label: `对象 ${scene.elements.length}`}]} value={leftTab} onChange={setLeftTab} />
+          {['palette', 'components', 'objects'].filter(item => item !== leftTab).map(item => <div key={item} role="tabpanel" hidden id={`${dialogId}-left-panel-${item}`} aria-labelledby={`${dialogId}-left-tab-${item}`} />)}
+          <div className="sc-left-panel-body" role="tabpanel" id={`${dialogId}-left-panel-${leftTab}`} aria-labelledby={`${dialogId}-left-tab-${leftTab}`}>
           {leftTab !== 'components' && <label className="sc-search-field sc-palette-search"><Icon name="search" size={16} /><input aria-label={leftTab === 'palette' ? '搜索图元' : '搜索对象'} placeholder={leftTab === 'palette' ? '搜索图元…' : '名称、类型或点位…'} value={paletteSearch} onChange={e => setPaletteSearch(e.target.value)} /></label>}
           {leftTab === 'components' ? <ComponentLibrary templates={componentTemplates} editable={editable} canCapture={!!selection.length} onInsert={addComponent} onCapture={captureSelected} onImport={importComponent}
             onDelete={template => change({...scene, componentTemplates: scene.componentTemplates.filter(t => t.id !== template.id)}, `删除组件：${template.name}`)}
             onExport={template => download({schemaVersion: 1, type: 'powercomm-component-template', template: formalTemplate(template)}, `${template.id}.component.json`)} /> : leftTab === 'palette' ? <>
             <div className="sc-palette-categories" role="group" aria-label="图元分类">{categories.map(item => <button type="button" key={item.id} aria-pressed={paletteCategory === item.id} className={paletteCategory === item.id ? 'is-active' : ''} onClick={() => setPaletteCategory(item.id)}>{item.label}</button>)}</div>
             {['electrical', 'drawicon'].includes(paletteCategory) && <label className="sc-palette-subcategory">电气分类<select aria-label="电气图元分类" value={electricalGroup} onChange={event => setElectricalGroup(event.target.value)}>{electricalGroups.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
-            {paletteCategory === 'isometric' && <><label className="sc-palette-subcategory">设备分类<select aria-label="立体设备分类" value={isometricGroup} onChange={event => setIsometricGroup(event.target.value)}><option value="all">全部设备</option>{isometricGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</select></label><div className="sc-symbol-library-note sc-isometric-library-note"><strong>{isometricSymbols.length} 种变电站设备</strong><span>固定等轴视角 · 拖入画布后绑定点位</span></div></>}
+            {paletteCategory === 'isometric' && <><label className="sc-palette-subcategory">设备分类<select aria-label="立体设备分类" value={isometricGroup} onChange={event => setIsometricGroup(event.target.value)}><option value="all">全部设备</option>{isometricGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</select></label><div className="sc-symbol-library-note sc-isometric-library-note"><strong>{isometricSymbols.length} 种变电站设备</strong><span>固定外观与视角 · 等比缩放 · 可绑定点位</span></div></>}
             {paletteCategory === 'monitoring' && <><label className="sc-palette-subcategory">监控分类<select aria-label="监控图元分类" value={monitoringGroup} onChange={event => setMonitoringGroup(event.target.value)}><option value="all">全部监控图元</option>{monitoringGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</select></label><div className="sc-symbol-library-note"><strong>{monitoringSymbols.length} 种监控图元</strong><span>流向 · 挂牌 · 仪表 · 电网节点 · 自定义绘图</span></div></>}
+            {paletteCategory === 'station' && <><label className="sc-palette-subcategory">变电站分类<select aria-label="变电站图元分类" value={stationGroup} onChange={event => setStationGroup(event.target.value)}><option value="all">全部变电站图元</option>{stationGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</select></label><div className="sc-symbol-library-note"><strong>{stationSymbols.length} 种二维图元</strong><span>环境消防 · 安防 · 多状态开关 · 电源 · 二次通信 · 辅控工艺</span></div></>}
             {paletteCategory === 'drawicon' && <div className="sc-symbol-library-note"><strong>{drawiconKinds.length} 种自绘图元</strong><span>绕组接法 · 开关设备 · 无功补偿</span></div>}
             <div className="sc-symbol-grid">{paletteKinds.map(item => <button type="button" className={`sc-symbol-card ${tool === 'wire' && item.kind === 'wire' ? 'is-active' : ''}`} key={item.kind} disabled={!editable} aria-label={item.label} aria-pressed={item.kind === 'wire' ? tool === 'wire' : undefined} title={item.kind === 'wire' ? '点击后在画布选择连线起点与终点' : `点击添加${item.label}，也可拖到画布`} draggable={editable && item.kind !== 'wire'} onDragStart={event => {event.dataTransfer.setData('application/x-powercomm-screen-element', item.kind);event.dataTransfer.effectAllowed = 'copy';}} onClick={() => {if (item.kind === 'wire') chooseTool(tool === 'wire' ? 'select' : 'wire');else {chooseTool('select');add(item.kind);}}}><SymbolThumbnail kind={item.kind} /><span>{item.label}</span></button>)}</div>
             {!paletteKinds.length && <p className="sc-panel-empty">没有匹配的图元</p>}
             <div className="sc-palette-resource"><label className={`sc-upload ${!editable ? 'sc-disabled' : ''}`}><Icon name="upload" size={16} /><span>添加图片资源</span><input aria-label="添加图片" type="file" accept="image/png,image/jpeg" disabled={!editable} onChange={resourceUpload} /></label><p>PNG / JPEG · 不超过 512 KiB</p></div>
-            <div className="sc-shortcut-hint"><strong>绘制提示</strong><p>点击或拖入图元 · 拖动框选<br />Shift 多选 · 空格拖动平移<br />Ctrl+Z 撤销 · 方向键微调</p></div>
           </> : <div className="sc-object-list" aria-label="画面对象">{objects.map(e => <button type="button" className={`sc-object-item ${selection.includes(e.id) ? 'is-selected' : ''}`} aria-label={`${kindLabel(e.kind)} ${e.text || e.id}`} aria-pressed={selection.includes(e.id)} key={e.id} disabled={preview} onClick={event => selectObject(event, e)}><span className="sc-object-icon"><SymbolThumbnail element={e} /></span><span className="sc-object-detail"><strong>{e.text || kindLabel(e.kind)}</strong><span>{kindLabel(e.kind)} · 图层 {e.layer}</span>{e.binding && <span className="sc-object-binding"><Icon name="link" size={11} />{e.binding.pointId}</span>}</span>{e.groupId && <span className="sc-object-badge" title={e.groupId}><Icon name="group" size={12} /></span>}</button>)}{!objects.length && <p className="sc-panel-empty">{scene.elements.length ? '没有匹配的对象' : '画布中还没有图元'}</p>}<p className="sc-object-hint">按图层从上到下排列 · Shift 点击可多选</p></div>}
+          </div>
         </aside>
         <div className="sc-stage">
           <div className="sc-canvas-header"><div><span className="sc-canvas-document"><Icon name="layers" size={14} />{scene.name}</span><span>{scene.width} × {scene.height}</span></div><span>{preview ? '只读预览' : wireStart ? '点击确定连线终点 · Esc 取消' : tool === 'wire' ? '点击连线起点' : tool === 'pan' || spaceHeld ? '拖动平移画布' : '拖动框选 · Shift 多选'}</span></div>
@@ -1037,34 +1160,52 @@ export function ScreenEditor({
             <SceneSvg scene={scene} selection={preview ? [] : selection} showGrid={grid && !preview} showTerminals={!preview && (showTerminals || tool === 'wire')} zoom={zoom} onElementPointer={elementPointer} onCanvasPointer={canvasPointer} onResizePointer={editable ? resizePointer : undefined} onWirePointPointer={editable ? wirePointPointer : undefined} marquee={preview ? null : marquee} wirePreview={wireStart && wireCursor ? {start: wireStart, end: wireCursor} : null} />
           </div>
         </div>
-        <aside className="sc-properties" aria-label="属性与绑定面板">
-          <div className="sc-panel-tabs" role="tablist" aria-label="右侧面板"><button type="button" role="tab" aria-selected={propertyTab === 'properties'} className={propertyTab === 'properties' ? 'is-active' : ''} onClick={() => setPropertyTab('properties')}>属性</button><button type="button" role="tab" aria-selected={propertyTab === 'bindings'} className={propertyTab === 'bindings' ? 'is-active' : ''} onClick={() => setPropertyTab('bindings')}>绑定{selected?.binding && <span className="sc-binding-dot" />}</button></div>
-          <div className="sc-property-content">
+        <aside className="sc-properties" aria-label="属性与绑定面板"><button type="button" className="sc-panel-toggle" aria-label={rightCollapsed ? '展开属性' : '收起属性'} aria-expanded={!rightCollapsed} onClick={() => setRightCollapsed(value => !value)}>{rightCollapsed ? '属' : '›'}</button>{!rightCollapsed && <PanelResizeHandle side="right" value={rightWidth} onChange={setRightWidth} />}
+          <EditorTabs id={`${dialogId}-right`} label="右侧面板" items={[{id: 'properties', label: '属性'}, {id: 'bindings', label: '绑定'}]} value={propertyTab} onChange={setPropertyTab} />
+          {['properties', 'bindings'].filter(item => item !== propertyTab).map(item => <div key={item} role="tabpanel" hidden id={`${dialogId}-right-panel-${item}`} aria-labelledby={`${dialogId}-right-tab-${item}`} />)}
+          <div className="sc-property-content" role="tabpanel" id={`${dialogId}-right-panel-${propertyTab}`} aria-labelledby={`${dialogId}-right-tab-${propertyTab}`}>
             {!selected ? propertyTab === 'bindings' ? <div className="sc-panel-empty"><Icon name="link" size={28} /><strong>选择一个图元</strong><p>将状态与数值关联到工程逻辑点。</p></div> : <>
               <div className="sc-property-title"><Icon name="settings" size={17} /><div><h2>画面属性</h2><p>{scene.screenId}</p></div></div>
-              <section className="sc-property-section"><h3>基本信息</h3><label>画面名称<input aria-label="画面名称" maxLength="128" value={scene.name} disabled={!editable} onChange={e => change({...scene, name: e.target.value})} /></label><div className="sc-field-grid">{['width', 'height'].map(key => <label key={key}>{key === 'width' ? '画布宽' : '画布高'}<input type="number" value={scene[key]} min="100" max="10000" disabled={!editable} onChange={e => change({...scene, [key]: Number(e.target.value)})} /></label>)}</div></section>
-              <section className="sc-property-section"><h3>画布外观</h3><label className="sc-color-field">背景颜色<div><input type="color" value={scene.background} disabled={!editable} onChange={e => change({...scene, background: e.target.value})} /><code>{scene.background}</code></div></label><label>网格间距<input type="number" value={scene.gridSize} min="1" max="100" disabled={!editable} onChange={e => change({...scene, gridSize: Number(e.target.value)})} /></label></section>
+              <section className="sc-property-section"><h3>基本信息</h3><label>画面名称<input aria-label="画面名称" maxLength="128" value={scene.name} disabled={!editable} onChange={e => change({...scene, name: e.target.value})} /></label><div className="sc-field-grid">{['width', 'height'].map(key => <label key={key}>{key === 'width' ? '画布宽' : '画布高'}<NumericField aria-label={key === 'width' ? '画布宽度' : '画布高度'} resetKey={scene.screenId} value={scene[key]} min={100} max={10000} disabled={!editable} onCommit={value => commitSceneField(key, value)} /></label>)}</div></section>
+              <section className="sc-property-section"><h3>画布外观</h3><label className="sc-color-field">背景颜色<div><input type="color" value={scene.background} disabled={!editable} onChange={e => change({...scene, background: e.target.value})} /><code>{scene.background}</code></div></label><label>网格间距<NumericField aria-label="网格间距" resetKey={scene.screenId} value={scene.gridSize} min={1} max={100} integer disabled={!editable} onCommit={value => commitSceneField('gridSize', value)} /></label></section>
               <div className="sc-property-summary"><span><strong>{scene.elements.length}</strong> 个图元</span><span><strong>{bindingCount}</strong> 个逻辑点</span><span><strong>{scene.resources.length}</strong> 个资源</span></div>
               <div className="sc-selection-hint"><Icon name="select" size={22} /><p>选择图元编辑外观、位置与点位绑定。</p></div>
             </> : <>
               <div className="sc-property-title"><span className="sc-property-symbol"><SymbolThumbnail element={selected} /></span><div><h2>{selection.length > 1 ? `已选择 ${selection.length} 个图元` : kindLabel(selected.kind)}</h2><p className="sc-element-id" title={selected.id}>{selection.length > 1 ? '修改属性将应用到全部选中图元' : selected.id}</p></div></div>
+              <div className={`sc-appearance-badge sc-appearance-${capabilities.appearance}`} aria-label="选区外观类型">{capabilities.appearance === 'simple' ? '简单图元 · 可改色' : capabilities.appearance === 'complex' ? '复杂图元 · 固定外观' : '混合选区 · 共有布局属性'}</div>
               <div className="sc-component-actions"><button type="button" disabled={!editable} onClick={captureSelected}>保存为组件</button>{selectedHasSlots && <button type="button" disabled={!editable} onClick={openBatchBinding}>组件批量绑定</button>}</div>
               {selection.length > 1 && <p className="sc-layout-reference">对齐 / 等尺寸参照：{referenceName}</p>}
               {selected.bindingSlot && <p className="sc-field-hint">绑定槽：{selected.bindingSlot.label} · {selected.bindingSlot.key}</p>}
-              {propertyTab === 'bindings' ? <section className="sc-property-section"><h3>逻辑点绑定</h3>{bindingControls(true)}</section> : <>
-                <section className="sc-property-section"><h3>外观</h3><label>文字<input aria-label="图元文字" value={selected.text} disabled={!editable} maxLength="512" placeholder="图元显示文字" onChange={e => property('text', e.target.value)} /></label><div className="sc-field-grid"><label className="sc-color-field">线条<div><input aria-label="线条颜色" type="color" value={selected.stroke === 'none' ? '#000000' : selected.stroke} disabled={!editable} onChange={e => property('stroke', e.target.value)} /><code>{selected.stroke === 'none' ? '透明' : selected.stroke}</code></div></label><label className="sc-color-field">填充<div><input aria-label="填充颜色" type="color" value={selected.fill === 'none' ? '#ffffff' : selected.fill} disabled={!editable} onChange={e => property('fill', e.target.value)} /><code>{selected.fill === 'none' ? '透明' : selected.fill}</code></div></label></div><div className="sc-field-grid"><label>线宽<input type="number" min="0" max="20" value={selected.strokeWidth} disabled={!editable} onChange={e => property('strokeWidth', Number(e.target.value))} /></label><button type="button" className="sc-transparent-button" disabled={!editable} onClick={() => property('fill', 'none')}>透明填充</button></div></section>
-                {['bar', 'gauge', ...monitoringRangeKinds].includes(selected.kind) && <section className="sc-property-section"><h3>显示量程</h3><div className="sc-field-grid">{['minimum', 'maximum'].map(key => <label key={key}>{key === 'minimum' ? '最小值' : '最大值'}<input aria-label={`量程${key === 'minimum' ? '最小值' : '最大值'}`} type="number" min="-1000000000000" max="1000000000000" value={selected.range?.[key] ?? ''} disabled={!editable} onChange={event => property('range', {...selected.range, [key]: Number(event.target.value)})} /></label>)}</div><p className="sc-field-hint">最小值须小于最大值；无有效数据时显示未知状态。</p></section>}
+              {propertyTab === 'bindings' ? <><section className="sc-property-section"><h3>逻辑点绑定</h3>{bindingControls(true)}</section>{selection.length === 1 && <StatusBindingPanel key={selectionKey} element={selected} options={options} editable={editable} pointsLoaded={pointsLoaded && pointSearch.trim() === pointQuery.current} pointsBusy={pointsBusy} onLoadPoints={() => void loadPoints()} onChange={(role, binding) => {
+                try {change(updateStatusBinding(workingScene(), selected.id, role, binding), '修改设备组合状态');} catch (reason) {operationError(reason);}
+              }} />}</> : <>
+                <section className="sc-property-section"><h3>{capabilities.colorEditable ? '外观' : '固定外观'}</h3>
+                  {!layoutOnly && <label>文字<input aria-label="图元文字" value={fieldValue('text') ?? ''} disabled={!editable} maxLength="512" placeholder={fieldMixed('text') ? '多个值' : '图元显示文字'} onChange={e => property('text', e.target.value)} /></label>}
+                  {capabilities.colorEditable ? <>
+                    <div className="sc-field-grid"><label className="sc-color-field">线条<div><input aria-label="线条颜色" type="color" value={fieldValue('stroke') && fieldValue('stroke') !== 'none' ? fieldValue('stroke') : '#64748b'} disabled={!editable} onChange={e => property('stroke', e.target.value)} /><code>{fieldMixed('stroke') ? '多个值' : fieldValue('stroke') === 'none' ? '透明' : fieldValue('stroke')}</code></div></label><label className="sc-color-field">填充<div><input aria-label="填充颜色" type="color" value={fieldValue('fill') && fieldValue('fill') !== 'none' ? fieldValue('fill') : '#ffffff'} disabled={!editable} onChange={e => property('fill', e.target.value)} /><code>{fieldMixed('fill') ? '多个值' : fieldValue('fill') === 'none' ? '透明' : fieldValue('fill')}</code></div></label></div>
+                    {capabilities.lineWidthEditable && <div className="sc-field-grid"><label>线宽<NumericField aria-label="图元线宽" resetKey={selectionKey} min={0} max={20} value={fieldValue('strokeWidth')} mixed={fieldMixed('strokeWidth')} disabled={!editable} onCommit={value => commitProperty('strokeWidth', value)} /></label><button type="button" className="sc-transparent-button" disabled={!editable} onClick={() => property('fill', 'none')}>透明填充</button></div>}
+                  </> : <p className="sc-field-hint">{layoutOnly ? '选区包含两类图元，仅开放共有的位置、尺寸与图层属性；分别选择可编辑各自属性。' : '设备配色、描边与视角固定，可调整位置和大小；已保存画面的配色保留。点位绑定与状态显示仍可配置。'}</p>}
+                </section>
+                {!layoutOnly && <>
+                {selectedMembers.every(e => ['bar', 'gauge', ...monitoringRangeKinds].includes(e.kind)) && <section className="sc-property-section"><h3>显示量程</h3><div className="sc-field-grid">{['minimum', 'maximum'].map(key => <label key={key}>{key === 'minimum' ? '最小值' : '最大值'}<NumericField aria-label={`量程${key === 'minimum' ? '最小值' : '最大值'}`} resetKey={selectionKey} min={-1e12} max={1e12} value={common(e => e.range?.[key]).value} mixed={common(e => e.range?.[key]).mixed} disabled={!editable} onCommit={value => {const source = workingScene();let next = source;for (const member of source.elements.filter(e => selection.includes(e.id))) next = updateMonitoringProperty(next, [member.id], 'range', {...member.range, [key]: value});change(next, '修改量程');}} /></label>)}</div><p className="sc-field-hint">最小值须小于最大值；无有效数据时显示未知状态。</p></section>}
                 {selection.length === 1 && selected.kind === 'flowLine' && <section className="sc-property-section"><h3>流向设置</h3><label>方向模式<select aria-label="流向模式" disabled={!editable} value={selected.flow.mode} onChange={event => property('flow', {...selected.flow, mode: event.target.value})}><option value="value">随绑定值正负</option><option value="forward">正向</option><option value="reverse">反向</option><option value="both">双向</option></select></label><label className="sc-monitoring-toggle"><input type="checkbox" aria-label="流向动画" checked={selected.flow.animated} disabled={!editable} onChange={event => property('flow', {...selected.flow, animated: event.target.checked})} />显示流向动画</label><p className="sc-field-hint">绑定值为零时停止；陈旧、坏质量或未取得当前值时显示未知。</p></section>}
-                {selection.length === 1 && monitoringZoneKinds.includes(selected.kind) && <section className="sc-property-section"><h3>警戒区间</h3><label className="sc-monitoring-toggle"><input type="checkbox" aria-label="启用警戒区间" checked={!!selected.zones} disabled={!editable} onChange={event => property('zones', event.target.checked ? {warning: selected.range.minimum + (selected.range.maximum - selected.range.minimum) * .7, danger: selected.range.minimum + (selected.range.maximum - selected.range.minimum) * .9} : null)} />显示警戒区间</label>{selected.zones && <div className="sc-field-grid">{['warning', 'danger'].map(key => <label key={key}>{key === 'warning' ? '警戒值' : '危险值'}<input type="number" aria-label={key === 'warning' ? '警戒值' : '危险值'} value={selected.zones[key]} min={selected.range.minimum} max={selected.range.maximum} disabled={!editable} onChange={event => property('zones', {...selected.zones, [key]: Number(event.target.value)})} /></label>)}</div>}<p className="sc-field-hint">警戒值 &lt; 危险值，且均须位于量程内；用于画面显示。</p></section>}
-                {selection.length === 1 && selected.kind === 'arc' && <section className="sc-property-section"><h3>圆弧角度</h3><div className="sc-field-grid"><label>起始角度<input type="number" aria-label="圆弧起始角度" min="0" max="360" value={selected.arc.startAngle} disabled={!editable} onChange={event => property('arc', {...selected.arc, startAngle: Number(event.target.value)})} /></label><label>扫过角度<input type="number" aria-label="圆弧扫过角度" min="-360" max="360" value={selected.arc.spanAngle} disabled={!editable} onChange={event => property('arc', {...selected.arc, spanAngle: Number(event.target.value)})} /></label></div><p className="sc-field-hint">正值顺时针，负值逆时针；不能为 0°。</p></section>}
-                {selection.length === 1 && selected.kind === 'roundRectangle' && <section className="sc-property-section"><h3>圆角比例</h3><label>短边百分比<input type="number" aria-label="圆角百分比" min="0" max="50" value={selected.cornerRadius} disabled={!editable} onChange={event => property('cornerRadius', Number(event.target.value))} /></label><p className="sc-field-hint">0～50%，随图元尺寸同步缩放。</p></section>}
-                {selection.length === 1 && selected.kind === 'polygon' && <section className="sc-property-section"><h3>多边形顶点 <small>{selected.points.length} / 64</small></h3><div className="sc-polygon-points">{selected.points.map((point, index) => <div className="sc-polygon-point" key={index}><span>{index + 1}</span>{['x', 'y'].map(key => <label key={key}>{key.toUpperCase()}<input type="number" aria-label={`顶点 ${index + 1} ${key.toUpperCase()}`} min="0" max={key === 'x' ? selected.width : selected.height} value={point[key]} disabled={!editable} onChange={event => property('points', selected.points.map((item, position) => position === index ? {...item, [key]: Number(event.target.value)} : item))} /></label>)}<ToolButton icon="close" label={`删除顶点 ${index + 1}`} disabled={!editable || selected.points.length <= 3} onClick={() => property('points', selected.points.filter((_, position) => position !== index))} /></div>)}</div><button type="button" disabled={!editable || selected.points.length >= 64} onClick={() => {const a = selected.points.at(-1), b = selected.points[0];property('points', [...selected.points, {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}]);}}>添加顶点</button><p className="sc-field-hint">3～64 个相对坐标顶点，位于图元尺寸内；调整宽高会按比例缩放。</p></section>}
+                {selection.length === 1 && monitoringZoneKinds.includes(selected.kind) && <section className="sc-property-section"><h3>警戒区间</h3><label className="sc-monitoring-toggle"><input type="checkbox" aria-label="启用警戒区间" checked={!!selected.zones} disabled={!editable} onChange={event => property('zones', event.target.checked ? {warning: selected.range.minimum + (selected.range.maximum - selected.range.minimum) * .7, danger: selected.range.minimum + (selected.range.maximum - selected.range.minimum) * .9} : null)} />显示警戒区间</label>{selected.zones && <div className="sc-field-grid">{['warning', 'danger'].map(key => <label key={key}>{key === 'warning' ? '警戒值' : '危险值'}<NumericField aria-label={key === 'warning' ? '警戒值' : '危险值'} resetKey={selectionKey} value={selected.zones[key]} min={selected.range.minimum} max={selected.range.maximum} disabled={!editable} onCommit={value => commitProperty('zones', {...selected.zones, [key]: value})} /></label>)}</div>}<p className="sc-field-hint">警戒值 &lt; 危险值，且均须位于量程内；用于画面显示。</p></section>}
+                {selection.length === 1 && selected.kind === 'arc' && <section className="sc-property-section"><h3>圆弧角度</h3><div className="sc-field-grid"><label>起始角度<NumericField aria-label="圆弧起始角度" resetKey={selectionKey} min={0} max={360} value={selected.arc.startAngle} disabled={!editable} onCommit={value => commitProperty('arc', {...selected.arc, startAngle: value})} /></label><label>扫过角度<NumericField aria-label="圆弧扫过角度" resetKey={selectionKey} min={-360} max={360} value={selected.arc.spanAngle} disabled={!editable} onCommit={value => commitProperty('arc', {...selected.arc, spanAngle: value})} /></label></div><p className="sc-field-hint">正值顺时针，负值逆时针；不能为 0°。</p></section>}
+                {selection.length === 1 && selected.kind === 'roundRectangle' && <section className="sc-property-section"><h3>圆角比例</h3><label>短边百分比<NumericField aria-label="圆角百分比" resetKey={selectionKey} min={0} max={50} value={selected.cornerRadius} disabled={!editable} onCommit={value => commitProperty('cornerRadius', value)} /></label><p className="sc-field-hint">0～50%，随图元尺寸同步缩放。</p></section>}
+                {selection.length === 1 && selected.kind === 'polygon' && <section className="sc-property-section"><h3>多边形顶点 <small>{selected.points.length} / 64</small></h3><div className="sc-polygon-points">{selected.points.map((point, index) => <div className="sc-polygon-point" key={index}><span>{index + 1}</span>{['x', 'y'].map(key => <label key={key}>{key.toUpperCase()}<NumericField aria-label={`顶点 ${index + 1} ${key.toUpperCase()}`} resetKey={selectionKey} min={0} max={key === 'x' ? selected.width : selected.height} value={point[key]} disabled={!editable} onCommit={value => commitProperty('points', selected.points.map((item, position) => position === index ? {...item, [key]: value} : item))} /></label>)}<ToolButton icon="close" label={`删除顶点 ${index + 1}`} disabled={!editable || selected.points.length <= 3} onClick={() => property('points', selected.points.filter((_, position) => position !== index))} /></div>)}</div><button type="button" disabled={!editable || selected.points.length >= 64} onClick={() => {const a = selected.points.at(-1), b = selected.points[0];property('points', [...selected.points, {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}]);}}>添加顶点</button><p className="sc-field-hint">3～64 个相对坐标顶点，位于图元尺寸内；调整宽高会按比例缩放。</p></section>}
                 {selection.length === 1 && selectedMonitoring?.category === 'tags' && <p className="sc-field-hint">挂牌为状态显示图元，可编辑文字与状态映射；绑定无效时显示未知。</p>}
                 {selected.kind === 'trend' && <p className="sc-field-hint">显示本次连接最近 64 次有效更新；断线、陈旧或坏质量后清空。</p>}
-                <section className="sc-property-section"><h3>位置与尺寸</h3><div className="sc-field-grid">{['x', 'y', 'width', 'height', 'rotation', 'layer'].map(key => <label key={key}>{{x: 'X', y: 'Y', width: '宽度', height: '高度', rotation: '旋转角度', layer: '图层'}[key]}<input type="number" value={selected[key]} min={key === 'width' || key === 'height' ? 1 : undefined} max={key === 'width' || key === 'height' ? 10000 : undefined} disabled={!editable || (['width', 'height'].includes(key) && selected.rotation % 360 !== 0)} onChange={e => property(key, Number(e.target.value))} /></label>)}</div>{selected.rotation % 360 !== 0 && <p className="sc-field-hint">旋转图元可移动；将旋转角度设为 0 后拖动尺寸控制点。</p>}{selected.kind === 'wire' && <p className="sc-field-hint">拖动连线端点调整走向，保持正交连接。</p>}</section>
-                {selectedIsometric && <section className="sc-property-section"><h3>立体设备</h3><p className="sc-field-hint">固定等轴视角 · SVG 矢量绘制。填充调整主体材质，线条调整描边；数据质量与状态沿用逻辑点绑定。</p></section>}
-                {(selectedSymbol || selectedMonitoringTerminals.length > 0) && <section className="sc-property-section"><h3>连接端子</h3><div className="sc-terminal-list">{(selectedSymbol ? selectedSymbol.terminals.filter(term => !term.center) : selectedMonitoringTerminals).map(term => <span key={term.number}>T{term.number}</span>)}</div><p className="sc-field-hint">开启吸附后，绘制连线和拖动端点会优先对准端子。</p></section>}
-                <section className="sc-property-section"><h3>关联</h3>{bindingControls()}<label>跳转画面<select disabled={!editable} value={selected.linkScreenId || ''} onChange={e => {if (e.target.value) property('linkScreenId', e.target.value);else {const next = clone(scene);for (const item of next.elements) if (selection.includes(item.id)) delete item.linkScreenId;change(next);}}}><option value="">无跳转</option>{page?.screens.filter(s => s.screenId !== scene.screenId).map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}</select></label></section>
+                </>}
+                <section className="sc-property-section"><h3>位置与尺寸{selection.length > 1 && <small> · 统一设置</small>}</h3><div className="sc-field-grid">{['x', 'y', 'width', 'height', 'rotation', 'layer'].filter(key => key !== 'rotation' || capabilities.rotationEditable).map(key => <label key={key}>{{x: 'X', y: 'Y', width: '宽度', height: '高度', rotation: '旋转角度', layer: '图层'}[key]}<NumericField aria-label={{x: '图元 X 坐标', y: '图元 Y 坐标', width: '图元宽度', height: '图元高度', rotation: '图元旋转角度', layer: '图元图层'}[key]} resetKey={selectionKey} value={fieldValue(key)} mixed={fieldMixed(key)} min={['width', 'height'].includes(key) ? 1 : key === 'layer' ? -10000 : key === 'rotation' ? -360 : -100000} max={['width', 'height', 'layer'].includes(key) ? 10000 : key === 'rotation' ? 360 : 100000} integer={key === 'layer'} disabled={!editable || (['width', 'height'].includes(key) && rotatedSelection)} onCommit={value => commitProperty(key, value)} /></label>)}</div>
+                  {selection.length > 1 && <><p className="sc-field-hint">多个值表示选区属性不同。上方坐标会统一设为同一个值；整体平移请使用下方偏移。</p><div className="sc-field-grid"><label>水平偏移<NumericField aria-label="选区水平偏移" value={moveX} min={-100000} max={100000} disabled={!editable} onCommit={setMoveX} /></label><label>垂直偏移<NumericField aria-label="选区垂直偏移" value={moveY} min={-100000} max={100000} disabled={!editable} onCommit={setMoveY} /></label></div><button type="button" disabled={!editable || (!moveX && !moveY)} onClick={() => {try {const next = moveElements(workingScene(), selection, moveX, moveY, false);const errors = validateScene(next);if (errors.length) throw new Error(errors[0]);change(next, '整体平移选区');setMoveX(0);setMoveY(0);} catch (reason) {operationError(reason);}}}>整体平移</button></>}
+                  {capabilities.aspectLocked && <p className="sc-field-hint">等比缩放：调整宽度或高度会同步另一边，拖动控制点保持比例。</p>}
+                  {!capabilities.rotationEditable && <p className="sc-field-hint">{layoutOnly ? '选区包含固定视角图元，旋转已锁定。' : '固定视角，旋转已锁定。'}</p>}
+                  {rotatedSelection && <div className="sc-rotation-reset"><p className="sc-field-hint">选区含已旋转图元，恢复 0° 后可调整尺寸。</p><button type="button" disabled={!editable} onClick={() => property('rotation', 0)}>恢复旋转为 0°</button></div>}
+                  {selected.kind === 'wire' && <p className="sc-field-hint">拖动连线端点调整走向，保持正交连接。</p>}
+                </section>
+                {!layoutOnly && selectedIsometric && <section className="sc-property-section"><h3>立体设备</h3><p className="sc-field-hint">固定等轴视角与材质配色，按原比例缩放。数据质量与设备状态沿用逻辑点绑定。</p></section>}
+                {!layoutOnly && (selectedSymbol || selectedMonitoringTerminals.length > 0) && <section className="sc-property-section"><h3>连接端子</h3><div className="sc-terminal-list">{(selectedSymbol ? selectedSymbol.terminals.filter(term => !term.center) : selectedMonitoringTerminals).map(term => <span key={term.number}>T{term.number}</span>)}</div><p className="sc-field-hint">开启吸附后，绘制连线和拖动端点会优先对准端子。</p></section>}
+                {!layoutOnly && <section className="sc-property-section"><h3>关联</h3>{bindingControls()}<label>跳转画面<select disabled={!editable} value={fieldMixed('linkScreenId') ? '__mixed__' : fieldValue('linkScreenId') || ''} onChange={e => {if (e.target.value) property('linkScreenId', e.target.value);else {const next = clone(scene);for (const item of next.elements) if (selection.includes(item.id)) delete item.linkScreenId;change(next);}}}><option value="">无跳转</option>{fieldMixed('linkScreenId') && <option value="__mixed__" disabled>多个值</option>}{page?.screens.filter(s => s.screenId !== scene.screenId).map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}</select></label></section>}
               </>}
             </>}
           </div>
@@ -1073,16 +1214,28 @@ export function ScreenEditor({
       <footer className="sc-statusbar"><div><span className="sc-status-indicator" />{preview ? '只读预览' : editable ? '编辑就绪' : conflict ? '等待核验' : '只读'}<span className="sc-status-divider" />{scene.elements.length} 个图元<span>{bindingCount} 个绑定点</span>{selection.length > 0 && <span className="sc-status-selection">已选 {selection.length} 个{selectedBounds ? ` · ${Math.round(selectedBounds.width)} × ${Math.round(selectedBounds.height)}` : ''}</span>}</div><div>{pointerPosition && <span className="sc-cursor-position">X {pointerPosition.x} · Y {pointerPosition.y}</span>}<span>{Math.round(zoom * 100)}%</span><span className="sc-status-divider" /><span>Ctrl+滚轮缩放 · 0 适应 · Ctrl+S 保存</span></div></footer>
     </>}
     {componentDraft && <SaveComponentDialog template={componentDraft} error={componentError} onClose={() => setComponentDraft(null)} onSave={storeComponent} />}
-    {batchDraft && <BatchBindingDialog slots={batchDraft.slots} choices={points} loaded={pointsLoaded && !busy} more={!!pointCursor} onLoad={more => {if (!busy) void loadPoints(more);}} error={componentError || (failure ? message : '')} onClose={() => setBatchDraft(null)} onApply={applyBatchBindings} />}
+    {batchDraft && <BatchBindingDialog slots={batchDraft.slots} choices={points} loaded={pointsLoaded && !pointsBusy && pointSearch.trim() === pointQuery.current} busy={pointsBusy} search={pointSearch} onSearch={setPointSearch} directoryVersion={page?.revisionRowVersion} directoryError={pointError} more={!!pointCursor} onLoad={more => {if (!pointsBusy) void loadPoints(more);}} error={componentError} onClose={() => setBatchDraft(null)} onApply={applyBatchBindings} />}
     {clipboardOpen && <EditorDialog title="粘贴画面选区" description="将复制的画面选区 JSON 粘贴到这里，校验后插入画布。" action="校验并粘贴" onClose={() => setClipboardOpen(false)} onSubmit={() => {try {pasteText(clipboardText);} catch (reason) {setComponentError(reason.message);}}}>
       <textarea className="sc-clipboard-text" aria-label="画面选区 JSON" maxLength={2097152} value={clipboardText} onChange={event => setClipboardText(event.target.value)} />{componentError && <p className="sc-error" role="alert">{componentError}</p>}
     </EditorDialog>}
-    {newOpen && <div className="sc-dialog-backdrop" onPointerDown={event => {if (event.target === event.currentTarget) closeDialog();}}><form ref={dialog} className="sc-new" role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-title`} onSubmit={makeScene} onKeyDown={dialogKeyDown}>
-      <div className="sc-dialog-heading"><div><h2 id={`${dialogId}-title`}>新建画面</h2><p>选择起点，创建工程画面草稿。</p></div><ToolButton icon="close" label="关闭新建画面" onClick={closeDialog} /></div>
-      <div className="sc-new-fields"><label>画面 ID<input required maxLength="64" value={newId} onChange={e => setNewId(e.target.value)} /><span>英文字母、数字、点、下划线、冒号或连字符</span></label><label>名称<input required maxLength="128" value={newName} onChange={e => setNewName(e.target.value)} /></label></div>
-      <fieldset className="sc-template-field"><legend>选择模板</legend><div className="sc-template-grid">{templates.map(item => <button type="button" className={`sc-template-card ${template === item.id ? 'is-selected' : ''}`} aria-pressed={template === item.id} key={item.id} onClick={() => {setTemplate(item.id);setNewName(item.id === 'electrical' ? '10 kV 主接线图' : item.id === 'monitor' ? '设备监控概览' : item.id === 'substation' ? '变电站设备总览' : '新建画面');}}><div className={`sc-template-preview sc-template-${item.id}`}>{item.id === 'blank' ? <div className="sc-template-blank"><Icon name="plus" size={26} /></div> : <SceneSvg scene={item.scene} zoom={.14} />}</div><strong>{item.label}</strong><span>{item.detail}</span><span className="sc-template-check">{template === item.id ? '已选择' : '选择模板'}</span></button>)}</div></fieldset>
+    {newOpen && <div className="sc-dialog-backdrop" onPointerDown={event => {if (event.target === event.currentTarget) closeDialog();}}><form ref={dialog} className="sc-new sc-new-editor" role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-title`} aria-busy={installing} onSubmit={makeScene} onKeyDown={dialogKeyDown}>
+      <div className="sc-dialog-heading"><div><h2 id={`${dialogId}-title`}>新建画面</h2><p>选择整套业务画面或单张模板，创建工程画面草稿。</p></div><ToolButton icon="close" label="关闭新建画面" disabled={installing} onClick={closeDialog} /></div>
+      <div className="sc-new-content">
+      <div className="sc-new-fields"><label>画面名称<input aria-label="新建画面名称" required disabled={busy || packBlocked} maxLength={selectedTemplate?.pack ? 96 : 128} value={newName} onChange={e => setNewName(e.target.value)} /></label><details className="sc-new-advanced"><summary>高级设置 · 画面 ID</summary><label>{selectedTemplate?.pack ? '首页画面 ID' : '画面 ID'}<input aria-label="新建画面 ID" required disabled={busy || packBlocked} maxLength={selectedTemplate?.pack ? 48 : 64} value={newId} onChange={e => setNewId(e.target.value)} /><span>{selectedTemplate?.pack ? '分图 ID 自动生成；首页 ID 最多 48 个字符' : '自动生成，可自定义英文字母、数字、点、下划线、冒号或连字符'}</span></label></details></div>
+      <fieldset className="sc-template-field" disabled={busy || packBlocked}><legend>选择模板</legend><div className="sc-template-grid">{templates.map(item => <button type="button" className={`sc-template-card ${template === item.id ? 'is-selected' : ''}`} aria-pressed={template === item.id} key={item.id} onClick={() => {setTemplate(item.id);setTemplatePage(0);setFailure(false);setNewName(item.defaultName || (item.id === 'electrical' ? '10 kV 主接线图' : item.id === 'monitor' ? '设备监控概览' : item.id === 'substation' ? '变电站设备总览' : '新建画面'));}}><div className={`sc-template-preview sc-template-${item.id}`}>{item.id === 'blank' ? <div className="sc-template-blank"><Icon name="plus" size={26} /></div> : <SceneSvg scene={item.scene} zoom={.14} />}</div><strong>{item.label}</strong><span>{item.detail}</span><span className="sc-template-check">{template === item.id ? '已选择' : '选择模板'}</span></button>)}</div></fieldset>
+      {selectedTemplate && <section className="sc-pack-preview" aria-label={`${selectedTemplate.label}模板预览`}>
+        <div className="sc-pack-preview-heading"><strong>{selectedTemplate.label} · {selectedTemplate.pack?.scenes.length || 1} 张画面</strong><span>{selectedTemplate.pack ? '首页与分图相互关联，可点击导航预览' : '所选模板的完整预览'}</span></div>
+        <div className="sc-pack-pages" role="group" aria-label="模板分图">{selectedTemplate.pack?.scenes.map((item, index) => <button type="button" key={item.screenId} aria-pressed={index === templatePage} onClick={() => setTemplatePage(index)}>{screenTemplatePacks.find(pack => pack.id === template).pages[index].name}</button>)}</div>
+        <div className="sc-pack-preview-canvas"><SceneSvg scene={selectedPackScene} onElementActivate={(event, element) => {
+          const index = selectedTemplate.pack?.scenes.findIndex(item => item.screenId === element.linkScreenId);
+          if (index !== undefined && index >= 0) setTemplatePage(index);
+        }}/></div>
+        <p>所有画面均可继续编辑。量测与设备状态待绑定，模板不代表现场运行状态。</p>
+      </section>}
+      {installProgress && <p className="sc-pack-progress" role="status">{installProgress.stage === 'create' ? '添加画面草稿' : '建立画面导航'} · {installProgress.completed} / {installProgress.total} · {installProgress.name}</p>}
       {failure && <p className="sc-error" role="alert">{message}</p>}
-      <div className="sc-dialog-footer"><span>创建后可自由调整；保存草稿不会改变运行画面。</span><button type="button" onClick={closeDialog}>取消</button><button className="sc-primary" type="submit"><Icon name="plus" size={16} />创建</button></div>
+      </div>
+      <div className="sc-dialog-footer"><span>{selectedTemplate?.pack ? '整套画面将保存到当前草稿，发布后生效。' : '创建后可自由调整；保存草稿不会改变运行画面。'}</span><button type="button" disabled={installing} onClick={() => {closeDialog();if (packBlocked) void loadList();}}>{packBlocked ? '返回列表核验' : '取消'}</button><button className="sc-primary" type="submit" disabled={busy || packBlocked}><Icon name="plus" size={16} />{installing ? '正在添加…' : selectedTemplate?.pack ? '添加整套草稿' : '创建'}</button></div>
     </form></div>}
   </section>;
 }

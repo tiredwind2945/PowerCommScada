@@ -22,6 +22,16 @@ public:
     virtual persistence::DbResult<QList<LogicalPoint>> list(
         QStringView revisionId, QStringView afterPointId,
         QStringView channelId, int limit) = 0;
+    /// 点 ID / 名称字面包含搜索，大小写不敏感；先在仓储筛选再做有界分页。
+    /// 旧适配器保持原列表能力，未实现搜索时显式失败，不退回全量扫描。
+    virtual persistence::DbResult<QList<LogicalPoint>> search(
+        QStringView revisionId, QStringView afterPointId, QStringView text, int limit)
+    {
+        if (text.isEmpty()) return list(revisionId, afterPointId, {}, limit);
+        return persistence::DbResult<QList<LogicalPoint>>::failure(
+            {persistence::DbErrorCode::Unavailable, QStringLiteral("点目录搜索暂不可用"),
+                QStringLiteral("POINT_SEARCH_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<LogicalPoint> updateInDraft(
         const LogicalPoint &candidate, quint64 expectedRevisionRowVersion,
         quint64 expectedPointRowVersion) = 0;

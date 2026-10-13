@@ -554,7 +554,7 @@
     },
     "/api/v1/screens/points": {
       "get": {
-        "summary": "Bounded authorized draft point picker with server resolved node IDs",
+        "summary": "Bounded authorized draft point picker with literal name/ID search and server resolved node IDs",
         "parameters": [
           {
             "name": "projectId",
@@ -572,6 +572,17 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "description": "Trimmed literal substring of pointId or name, case insensitive. At most 128 UTF-16 code units after trimming. Empty means the unfiltered directory; keep the same search while following a point ID cursor. SQL wildcard characters are literal.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "default": ""
             }
           },
           {
@@ -643,17 +654,21 @@
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
                           },
                           "name": {
-                            "type": "string"
+                            "type": "string",
+                            "maxLength": 200
                           },
                           "unit": {
-                            "type": "string"
+                            "type": "string",
+                            "maxLength": 32
                           },
                           "nodes": {
                             "type": "array",
                             "items": {
                               "type": "string",
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
-                            }
+                            },
+                            "maxItems": 16,
+                            "uniqueItems": true
                           }
                         }
                       }

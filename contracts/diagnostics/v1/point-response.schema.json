@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:powercommscada:diagnostics:point-response:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "pointId", "published", "availability", "issues", "runtime"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "projectId": {"$ref": "#/$defs/id"},
+    "pointId": {"$ref": "#/$defs/id"},
+    "published": {
+      "type": "object", "additionalProperties": false,
+      "required": ["revisionId", "name", "unit", "valueKind", "sourceStatus", "sources"],
+      "properties": {
+        "revisionId": {"$ref": "#/$defs/nullableId"},
+        "name": {"type": "string"}, "unit": {"type": "string"}, "valueKind": {"type": "string"},
+        "sourceStatus": {"enum": ["missing", "disabled", "ambiguous", "enabled"]},
+        "sources": {
+          "type": "array", "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["nodeId", "channelId", "channelName", "bindingId", "enabled"],
+            "properties": {
+              "nodeId": {"$ref": "#/$defs/id"}, "channelId": {"$ref": "#/$defs/id"},
+              "channelName": {"type": "string"}, "bindingId": {"$ref": "#/$defs/id"}, "enabled": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "availability": {"enum": ["no_observation", "offline", "awaiting_sync", "current", "stale"]},
+    "issues": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "runtime": {
+      "oneOf": [{"type": "null"}, {
+        "type": "object", "additionalProperties": false,
+        "required": ["nodeId", "nodeOnline", "projectRegistered", "expectedRevision", "reportedRevision", "authenticatedSessionEpoch", "snapshot"],
+        "properties": {
+          "nodeId": {"$ref": "#/$defs/id"}, "nodeOnline": {"type": "boolean"}, "projectRegistered": {"type": "boolean"},
+          "expectedRevision": {"$ref": "#/$defs/nullableId"}, "reportedRevision": {"$ref": "#/$defs/nullableId"},
+          "authenticatedSessionEpoch": {"$ref": "#/$defs/uint64"},
+          "snapshot": {
+            "oneOf": [{"type": "null"}, {
+              "type": "object", "additionalProperties": false,
+              "required": ["configRevision", "instanceId", "streamId", "snapshotId", "sessionEpoch", "nextSequence", "availability", "expectedSourceGeneration", "point"],
+              "properties": {
+                "configRevision": {"$ref": "#/$defs/id"}, "instanceId": {"$ref": "#/$defs/id"},
+                "streamId": {"$ref": "#/$defs/id"}, "snapshotId": {"$ref": "#/$defs/id"},
+                "sessionEpoch": {"$ref": "#/$defs/uint64"}, "nextSequence": {"$ref": "#/$defs/uint64"},
+                "availability": {"enum": ["current", "stale"]},
+                "expectedSourceGeneration": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/uint64"}]},
+                "point": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/point"}]}
+              }
+            }]
+          }
+        }
+      }]
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "nullableId": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+    "uint64": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+    "instant": {
+      "type": "object", "additionalProperties": false, "required": ["seconds", "nanos"],
+      "properties": {"seconds": {"type": "string", "pattern": "^-?(0|[1-9][0-9]{0,18})$"}, "nanos": {"type": "integer", "minimum": 0, "maximum": 999999999}}
+    },
+    "point": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pointId", "bindingId", "channelId", "sourceGeneration", "quality", "sourceTime", "receivedTime"],
+      "properties": {
+        "pointId": {"$ref": "#/$defs/id"}, "bindingId": {"$ref": "#/$defs/id"}, "channelId": {"$ref": "#/$defs/id"},
+        "sourceGeneration": {"$ref": "#/$defs/uint64"}, "receivedTime": {"$ref": "#/$defs/instant"},
+        "quality": {
+          "type": "object", "additionalProperties": false, "required": ["validity", "freshness", "test", "substituted", "raw"],
+          "properties": {
+            "validity": {"enum": ["good", "suspect", "bad"]}, "freshness": {"enum": ["fresh", "stale", "unknown"]},
+            "test": {"type": "boolean"}, "substituted": {"type": "boolean"},
+            "raw": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["protocol", "bits"], "properties": {"protocol": {"type": "string"}, "bits": {"$ref": "#/$defs/uint64"}}}]}
+          }
+        },
+        "sourceTime": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object", "additionalProperties": false, "required": ["seconds", "nanos", "precision", "trust"],
+            "properties": {
+              "seconds": {"type": "string", "pattern": "^-?(0|[1-9][0-9]{0,18})$"}, "nanos": {"type": "integer", "minimum": 0, "maximum": 999999999},
+              "precision": {"enum": ["second", "millisecond", "microsecond", "nanosecond", "unknown"]}, "trust": {"enum": ["trusted", "untrusted"]}
+            }
+          }]
+        }
+      }
+    }
+  }
+}

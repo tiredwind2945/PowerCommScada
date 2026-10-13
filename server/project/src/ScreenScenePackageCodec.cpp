@@ -21,8 +21,17 @@ void clearNodeAssignments(QJsonObject *scene)
             auto binding = element.value("binding").toObject();
             binding["nodeId"] = QStringLiteral("unassigned");
             element["binding"] = binding;
-            elements[index] = element;
         }
+        if (element.contains("statusBindings")) {
+            auto statuses = element.value("statusBindings").toObject();
+            for (auto it = statuses.begin(); it != statuses.end(); ++it) {
+                auto binding = it.value().toObject();
+                binding["nodeId"] = QStringLiteral("unassigned");
+                it.value() = binding;
+            }
+            element["statusBindings"] = statuses;
+        }
+        elements[index] = element;
     }
     (*scene)["elements"] = elements;
 }
@@ -150,6 +159,17 @@ bool ScreenScenePackageCodec::decode(QByteArrayView payload, ProjectPackageImpor
                 if (target.isEmpty()) return fail(u"克隆画面绑定缺少逻辑点 ID 重写", error);
                 binding["pointId"] = target;
                 element["binding"] = binding;
+            }
+            if (element.contains("statusBindings")) {
+                auto statuses = element.value("statusBindings").toObject();
+                for (auto it = statuses.begin(); it != statuses.end(); ++it) {
+                    auto binding = it.value().toObject();
+                    const auto target = rewrites.rewrite(u"logicalPoint", binding.value("pointId").toString());
+                    if (target.isEmpty()) return fail(u"克隆画面附加状态绑定缺少逻辑点 ID 重写", error);
+                    binding["pointId"] = target;
+                    it.value() = binding;
+                }
+                element["statusBindings"] = statuses;
             }
             for (const auto &entry : {std::pair{"linkScreenId", u"screen"}, std::pair{"resourceId", u"screenResource"}}) {
                 if (!element.contains(entry.first)) continue;

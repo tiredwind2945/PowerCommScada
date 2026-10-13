@@ -1,4 +1,8 @@
 import React, { useId } from 'react';
+import {StationGraphic} from './StationGraphic.jsx';
+import {stationSymbolMap} from './station/catalog.mjs';
+import {stationContactState, discreteMeaning, equipmentStatuses} from './equipment-status.mjs';
+import {EquipmentBadges, equipmentBadgeLayout} from './EquipmentBadges.jsx';
 import { displayState, kinds } from './model.mjs';
 import { elementBounds, resizeHandles, selectedElementIds, selectionBounds } from './geometry.mjs';
 import { formatPointTime, qualityLabel, statusLabel } from './presentation.mjs';
@@ -19,28 +23,42 @@ const handleLocation = (box, handle) => ({
 const handleCursor = {nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
   n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'};
 
-export function ElementGraphic({element: e, reading, resource, compact = false, showTerminals = false}) {
+export function ElementGraphic({element: e, reading, resource, compact = false, showTerminals = false, readings = {}}) {
   const state = e.binding ? displayState(e, reading?.state, reading?.confirmed ?? false) : null;
   const color = state?.color || e.stroke;
   const w = e.width, h = e.height;
+  const statuses = compact ? {} : equipmentStatuses(e, readings);
+  const stationSymbol = stationSymbolMap.get(e.kind);
+  const showBadges = !compact && (stationSymbol || Object.keys(e.statusBindings || {}).length > 0);
+  const badgeLayout = showBadges ? equipmentBadgeLayout(e, reading, readings, statuses) : null;
   const shape = {stroke: color, strokeWidth: e.strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round',
     fill: e.binding && e.fill !== 'none' ? color : e.fill, vectorEffect: 'non-scaling-stroke'};
   const switchKind = ['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch',
-    'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(e.kind) || isometricSymbolMap.get(e.kind)?.contact;
+    'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(e.kind) || isometricSymbolMap.get(e.kind)?.contact || stationSymbol?.contact;
   const switchValue = reading?.state?.point?.value;
   const contactKey = String(switchValue?.kind === 'enumeration' ? switchValue.code : switchValue?.value);
   const contactSourceSupported = !isometricSymbolMap.get(e.kind)?.contact || ['singlePoint', 'doublePoint', 'enumeration'].includes(switchValue?.kind);
   // Analog display bindings carry values; only a state binding can indicate a contact position.
-  const contactState = !e.binding ? 'static' : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
+  const configuredContact = switchKind && e.binding?.states?.some(mapping => mapping.meaning)
+    ? discreteMeaning(e.binding, compact ? undefined : reading) : null;
+  const mappedContact = ['open', 'closed'].includes(configuredContact) ? configuredContact
+    : configuredContact === 'earthed' && ['earthingSwitch', 'drawiconEarthSwitch', 'isoEarthingSwitch'].includes(e.kind) ? 'closed' : 'unknown';
+  const contactState = compact && isometricSymbolMap.has(e.kind) ? 'static' : stationSymbol?.contact ? stationContactState(e, compact ? undefined : reading)
+    : configuredContact ? mappedContact : !e.binding ? 'static' : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
     : ['true', 'on', '1', 'closed'].includes(contactKey) ? 'closed'
       : ['false', 'off', '0', 'open'].includes(contactKey) ? 'open' : 'unknown';
   const contactShape = {...shape, stroke: contactState === 'unknown' ? '#64748b' : color, fill: 'none'};
   const closed = contactState === 'closed';
-  const captionColor = isometricSymbolMap.get(e.kind)?.contact && contactState === 'unknown' ? '#64748b' : color;
+  const uncertainContact = switchKind && ['unknown', 'intermediate', 'invalid'].includes(contactState);
+  const captionColor = uncertainContact ? '#64748b' : color;
+  const captionText = uncertainContact ? contactState === 'intermediate' || state?.status === 'intermediate' ? '中间位'
+    : contactState === 'invalid' || state?.status === 'indeterminate' ? '矛盾／异常位' : '位置未知' : state?.text;
   const displayText = state?.text ?? (e.text || (compact ? e.kind === 'value' ? '123.4' : 'Aa' : ''));
   let graphic;
   const symbol = drawiconSymbols.get(e.kind);
-  if (monitoringSymbolMap.has(e.kind)) {
+  if (stationSymbol) {
+    graphic = <g transform={`translate(0 ${badgeLayout?.header || 0})`}><StationGraphic element={badgeLayout ? {...e, width: badgeLayout.bodyWidth, height: badgeLayout.bodyHeight} : e} state={state} contactState={contactState} compact={compact} statuses={statuses} /></g>;
+  } else if (monitoringSymbolMap.has(e.kind)) {
     graphic = <MonitoringGraphic element={e} reading={reading} state={state} color={color} compact={compact} showTerminals={showTerminals} />;
   } else if (isometricSymbolMap.has(e.kind)) {
     graphic = <IsometricGraphic element={e} state={state} contactState={contactState} compact={compact} />;
@@ -220,9 +238,10 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   return <g transform={`translate(${e.x} ${e.y}) rotate(${e.rotation} ${w / 2} ${h / 2})`}
     data-switch-state={switchKind ? contactState : undefined}>
     {!compact && <title>{title}</title>}
-    {graphic}
+    {badgeLayout && !stationSymbol ? <g transform={`translate(0 ${badgeLayout.header}) scale(${Math.min(badgeLayout.bodyWidth / w, badgeLayout.bodyHeight / h)})`}>{graphic}</g> : graphic}
+    {showBadges && <EquipmentBadges element={e} reading={reading} readings={readings} statuses={statuses} />}
     {!compact && e.binding && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
-      <text x={w / 2} y={h + 18} textAnchor="middle" fill={captionColor} fontSize="12" fontWeight="500">{state?.text}</text>
+      <text x={w / 2} y={h + 18} textAnchor="middle" fill={captionColor} fontSize="12" fontWeight="500">{captionText}</text>
       {state?.status !== 'current' && <text x={w / 2} y={h + 33} textAnchor="middle" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
     </>}
     {!compact && e.binding && ['value', 'text'].includes(e.kind) && state?.status !== 'current'
@@ -266,7 +285,7 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
         {/* Wires use their real bounds; a narrow line remains easy to select at any zoom. */}
         <rect x={box.left - (e.kind === 'wire' ? 4 / zoomScale : 0)} y={box.top - (e.kind === 'wire' ? 4 / zoomScale : 0)}
           width={Math.max(1, box.width) + (e.kind === 'wire' ? 8 / zoomScale : 0)} height={Math.max(1, box.height) + (e.kind === 'wire' ? 8 / zoomScale : 0)} fill="transparent" />
-        <ElementGraphic element={e} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
+        <ElementGraphic element={e} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
           resource={scene.resources.find(r => r.id === e.resourceId)} showTerminals={showTerminals} />
       </g>;
     })}

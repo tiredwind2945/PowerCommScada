@@ -1,5 +1,6 @@
 import {validateScene} from './model.mjs';
 import {selectedElementIds, selectionBounds} from './geometry.mjs';
+import {getSymbolCapabilities} from './symbol-capabilities.mjs';
 
 const clone = value => structuredClone(value);
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -86,8 +87,16 @@ export function arrangeElements(scene, ids, mode, referenceId = ids?.[0]) {
         if ((changeWidth && (unit.box.width <= 0 || referenceUnit.box.width <= 0))
           || (changeHeight && (unit.box.height <= 0 || referenceUnit.box.height <= 0)))
           throw new ScreenEditError('DEGENERATE_GEOMETRY', '零跨度连线无法按该方向统一尺寸。');
-        const sx = changeWidth ? referenceUnit.box.width / unit.box.width : 1;
-        const sy = changeHeight ? referenceUnit.box.height / unit.box.height : 1;
+        let sx = changeWidth ? referenceUnit.box.width / unit.box.width : 1;
+        let sy = changeHeight ? referenceUnit.box.height / unit.box.height : 1;
+        // A unit containing fixed artwork scales as a whole so its layout and
+        // every member's ratio survive equal-width / equal-height operations.
+        if (unit.elements.some(element => getSymbolCapabilities(element).aspectLocked)) {
+          if (mode === 'size' && Math.abs(sx - sy) > Math.max(1, Math.abs(sx), Math.abs(sy)) * 1e-10)
+            throw new ScreenEditError('ASPECT_RATIO_MISMATCH', '固定外观图元或所在组的宽高比与基准不一致，无法等尺寸；请使用等宽或等高。本次操作未应用。');
+          const scale = mode === 'height' ? sy : sx;
+          sx = scale; sy = scale;
+        }
         if ((sx !== 1 || sy !== 1) && unit.elements.some(element => element.rotation % 360 !== 0))
           throw new ScreenEditError('ROTATED_RESIZE_UNSUPPORTED', '选区含旋转图元，请将旋转角恢复为 0° 后统一尺寸；本次操作未应用。');
         for (const element of unit.elements) {
@@ -142,7 +151,7 @@ export function normalizeSelectionSnippet(input) {
     || !Array.isArray(value.elements) || !value.elements.length || value.elements.length > 2000
     || !Array.isArray(value.resources) || value.resources.length > 16)
     throw new ScreenEditError('SNIPPET_INVALID', '剪贴板需要版本 1 的有界图形选区。');
-  if (value.elements.some(element => !plain(element) || Object.hasOwn(element, 'binding') || Object.hasOwn(element, 'linkScreenId')))
+  if (value.elements.some(element => !plain(element) || Object.hasOwn(element, 'binding') || Object.hasOwn(element, 'statusBindings') || Object.hasOwn(element, 'linkScreenId')))
     throw new ScreenEditError('SNIPPET_BINDING_FORBIDDEN', '图形剪贴板不能携带真实点位绑定或画面跳转。');
   let bytes;
   try { bytes = new TextEncoder().encode(JSON.stringify(value)).length; }
@@ -161,6 +170,7 @@ export function serializeSelection(scene, ids) {
   const elements = selection(scene, ids).map(element => {
     const copied = clone(element);
     delete copied.binding;
+    delete copied.statusBindings;
     delete copied.linkScreenId;
     return copied;
   });

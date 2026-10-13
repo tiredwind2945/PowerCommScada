@@ -27,6 +27,8 @@ public:
     DbResult<QList<project::LogicalPoint>> list(
         QStringView revisionId, QStringView afterPointId,
         QStringView channelId, int limit) override;
+    DbResult<QList<project::LogicalPoint>> search(
+        QStringView revisionId, QStringView afterPointId, QStringView text, int limit) override;
     DbResult<project::LogicalPoint> updateInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion,
@@ -53,6 +55,9 @@ private:
                                 quint64 expectedRevisionRowVersion);
     DbResult<project::LogicalPoint> finishWrite(QStringView revisionId,
                                                  QStringView pointId);
+    DbResult<QList<project::LogicalPoint>> listFiltered(
+        QStringView revisionId, QStringView afterPointId, QStringView channelId,
+        QStringView search, int limit);
     std::unique_ptr<Impl> m_impl;
 };
 

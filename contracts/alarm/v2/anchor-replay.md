@@ -2,8 +2,9 @@
 
 `GET /api/v2/alarms/anchor-replay?projectId=...&pointId=...&startOrdinal=...&endOrdinal=...` 为按点授权的只读核对，沿用 v1 四个严格参数与范围/容量；v1 路由、响应和快照核对语义保留。v2 响应 `schemaVersion=2`，始终 `coverage=soeOnly, complete=false, installable=false`。
 
+统一会话 Cookie 使用 `Path=/api` 覆盖两个 API 版本，保留 Secure、HttpOnly 和 SameSite=Strict。登录及成功 `auth/me` 会清除旧 `/api/v1` 同名 Cookie 并设置新路径；退出与无效会话同时清两路径，避免重复 Cookie。旧令牌仍逐次核验服务端状态，不新增缓存授权，重复 Cookie 请求仍拒绝。
 
-仓储在单一事务中核验生效修订、完整原规则、当前运行行版本/检查点字节和原点证据，再原子保存 anchor、点索引及不可变规则状态。不得事后把最新状态补配到旧 anchor。HTTP 注册、跨版本 Cookie 配置与生产捕获管线另行装配，本提交不宣称该在线链路已完成。
+SCADA 在同一 AlarmPipeline FIFO 中先提交完整点快照的告警边界，再冻结原规则的完整运行检查点。首次点增量仍等待 anchor ACK。仓储在单一事务中核验生效修订、完整原规则、当前运行行版本/检查点字节和原点证据，再原子保存 anchor、点索引及不可变规则状态；失败没有成功回执。不得事后把最新状态补配到旧 anchor。
 
 `alarmRecoveryCheckpoint` 记录版本为 1，字段为 `schemaVersion,checkpointId,anchorOrdinal,anchor,capturedTime,provenance,runtime`。anchor 使用既有 wire v1；runtime 复用完整 AlarmRuntimeRecord 编码，保留原 active、发生、确认及 pendingActive/pendingSince。`provenance=postBoundary` 表示本次同步后服务端精确基线：现有 prepareBoundary/restoreStale 会清除旧计时，新 pendingSince 可来自快照点原 receivedTime，不能声称断线前计时被保留。记录仅为归档证据，不恢复当前执行资格。
 

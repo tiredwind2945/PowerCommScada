@@ -29,6 +29,14 @@ public:
     virtual persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &screen, quint64 expectedScreenRowVersion, quint64 expectedRevisionRowVersion) = 0;
     virtual persistence::DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) = 0;
     virtual persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView afterPointId, int limit) = 0;
+    virtual persistence::DbResult<QList<project::LogicalPoint>> searchPoints(
+        QStringView revisionId, QStringView afterPointId, QStringView search, int limit)
+    {
+        if (search.isEmpty()) return listPoints(revisionId, afterPointId, limit);
+        return persistence::DbResult<QList<project::LogicalPoint>>::failure(
+            {persistence::DbErrorCode::Unavailable, QStringLiteral("点目录搜索暂不可用"),
+                QStringLiteral("POINT_SEARCH_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<QStringList> pointNodes(const project::LogicalPoint &point) = 0;
 };
 

@@ -93,6 +93,12 @@ private slots:
     void requiresDeclaredMessageCapability();
     void refusesInvalidAdmissionAndSessionEpoch();
     void encodesBoundedDeterministicWelcome();
+    void optionalCapabilitiesDefaultToUnsupported();
+    void optionalCapabilitiesUseTheHostAndPeerIntersection_data();
+    void optionalCapabilitiesUseTheHostAndPeerIntersection();
+    void requiredOptionalCapabilitiesMustBeNegotiated_data();
+    void requiredOptionalCapabilitiesMustBeNegotiated();
+    void reopeningDoesNotRetainOptionalSupport();
 };
 
 void TestForwardSessionGuard::writesCrossRepositoryContractExample()
@@ -269,6 +275,146 @@ void TestForwardSessionGuard::encodesBoundedDeterministicWelcome()
     const QByteArray before = encoded;
     QVERIFY(!ForwardWelcomeCodec::encode(invalid, &encoded));
     QCOMPARE(encoded, before);
+}
+
+void TestForwardSessionGuard::optionalCapabilitiesDefaultToUnsupported()
+{
+    auto declaration = hello();
+    declaration.capabilities.unite({"capabilityNegotiationV1", "iec61850ResourcesV1",
+        "iec61850DataV1", "alarmRecoveryAnchorV1", "controlSimulationV1"});
+    ForwardSessionGuard guard;
+    QVERIFY(guard.open(declaration, u"machine-1", registration(), {}, {}, {},
+        {{"project-a", "revision-4"}}, 7));
+    QCOMPARE(guard.welcome()->negotiatedCapabilities,
+        QSet<QString>{"capabilityNegotiationV1"});
+}
+
+void TestForwardSessionGuard::optionalCapabilitiesUseTheHostAndPeerIntersection_data()
+{
+    QTest::addColumn<QStringList>("declared");
+    QTest::addColumn<QStringList>("supported");
+    QTest::addColumn<QStringList>("expected");
+    QTest::addColumn<bool>("admitted");
+    QTest::newRow("host-does-not-enable-control")
+        << QStringList{"capabilityNegotiationV1", "alarmRecoveryAnchorV1", "controlSimulationV1"}
+        << QStringList{"alarmRecoveryAnchorV1"}
+        << QStringList{"capabilityNegotiationV1", "alarmRecoveryAnchorV1"} << true;
+    QTest::newRow("peer-does-not-declare-control")
+        << QStringList{"capabilityNegotiationV1", "alarmRecoveryAnchorV1"}
+        << QStringList{"alarmRecoveryAnchorV1", "controlSimulationV1"}
+        << QStringList{"capabilityNegotiationV1", "alarmRecoveryAnchorV1"} << true;
+    QTest::newRow("explicit-control-simulation")
+        << QStringList{"capabilityNegotiationV1", "controlSimulationV1"}
+        << QStringList{"controlSimulationV1"}
+        << QStringList{"capabilityNegotiationV1", "controlSimulationV1"} << true;
+    QTest::newRow("iec61850-data-without-resources")
+        << QStringList{"capabilityNegotiationV1", "iec61850ResourcesV1", "iec61850DataV1"}
+        << QStringList{"iec61850DataV1"}
+        << QStringList{"capabilityNegotiationV1", "iec61850DataV1"} << true;
+    QTest::newRow("both-iec61850-extensions")
+        << QStringList{"capabilityNegotiationV1", "iec61850ResourcesV1", "iec61850DataV1"}
+        << QStringList{"iec61850ResourcesV1", "iec61850DataV1"}
+        << QStringList{"capabilityNegotiationV1", "iec61850ResourcesV1", "iec61850DataV1"} << true;
+    QTest::newRow("unknown-peer-extension-is-not-reflected")
+        << QStringList{"capabilityNegotiationV1", "futureCapabilityV2", "eventBatch"}
+        << QStringList{"alarmRecoveryAnchorV1"}
+        << QStringList{"capabilityNegotiationV1"} << true;
+    QTest::newRow("unknown-host-extension-is-invalid")
+        << QStringList{"capabilityNegotiationV1", "futureCapabilityV2"}
+        << QStringList{"futureCapabilityV2"}
+        << QStringList{} << false;
+    QTest::newRow("base-capability-is-not-an-optional-host-setting")
+        << QStringList{"capabilityNegotiationV1", "eventBatch"}
+        << QStringList{"eventBatch"}
+        << QStringList{} << false;
+    QTest::newRow("legacy-peer-keeps-nine-field-welcome")
+        << QStringList{"alarmRecoveryAnchorV1", "controlSimulationV1"}
+        << QStringList{"alarmRecoveryAnchorV1", "controlSimulationV1"}
+        << QStringList{} << true;
+}
+
+void TestForwardSessionGuard::optionalCapabilitiesUseTheHostAndPeerIntersection()
+{
+    QFETCH(QStringList, declared);
+    QFETCH(QStringList, supported);
+    QFETCH(QStringList, expected);
+    QFETCH(bool, admitted);
+    auto declaration = hello();
+    declaration.capabilities.unite(QSet<QString>(declared.begin(), declared.end()));
+    const QSet<QString> host(supported.begin(), supported.end());
+    ForwardSessionGuard guard;
+    QCOMPARE(guard.open(declaration, u"machine-1", registration(), {}, {}, {},
+        {{"project-a", "revision-4"}}, 7, host), admitted);
+    if (!admitted) { QVERIFY(!guard.welcome()); return; }
+    QCOMPARE(guard.welcome()->negotiatedCapabilities,
+        QSet<QString>(expected.begin(), expected.end()));
+    QByteArray encoded;
+    QVERIFY(ForwardWelcomeCodec::encode(*guard.welcome(), &encoded));
+    const auto object = QJsonDocument::fromJson(encoded).object();
+    QCOMPARE(object.size(), expected.isEmpty() ? 9 : 10);
+    QCOMPARE(object.contains("negotiatedCapabilities"), !expected.isEmpty());
+}
+
+void TestForwardSessionGuard::requiredOptionalCapabilitiesMustBeNegotiated_data()
+{
+    QTest::addColumn<QString>("required");
+    QTest::addColumn<bool>("declaresNegotiation");
+    QTest::addColumn<bool>("declaresExtension");
+    QTest::addColumn<bool>("hostSupportsExtension");
+    QTest::addColumn<bool>("admitted");
+    for (const auto &capability : {QStringLiteral("iec61850ResourcesV1"),
+        QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),
+        QStringLiteral("controlSimulationV1")}) {
+        QTest::newRow(qPrintable(capability + "-host-unsupported"))
+            << capability << true << true << false << false;
+        QTest::newRow(qPrintable(capability + "-peer-unsupported"))
+            << capability << true << false << true << false;
+        QTest::newRow(qPrintable(capability + "-no-negotiation"))
+            << capability << false << true << true << false;
+        QTest::newRow(qPrintable(capability + "-both-supported"))
+            << capability << true << true << true << true;
+    }
+}
+
+void TestForwardSessionGuard::requiredOptionalCapabilitiesMustBeNegotiated()
+{
+    QFETCH(QString, required);
+    QFETCH(bool, declaresNegotiation);
+    QFETCH(bool, declaresExtension);
+    QFETCH(bool, hostSupportsExtension);
+    QFETCH(bool, admitted);
+    auto declaration = hello();
+    if (declaresNegotiation) declaration.capabilities.insert("capabilityNegotiationV1");
+    if (declaresExtension) declaration.capabilities.insert(required);
+    QSet<QString> host;
+    if (hostSupportsExtension) host.insert(required);
+    ForwardSessionGuard guard;
+    QCOMPARE(guard.open(declaration, u"machine-1", registration(), {required}, {}, {},
+        {{"project-a", "revision-4"}}, 7, host), admitted);
+    QCOMPARE(guard.welcome() != nullptr, admitted);
+    if (admitted) QVERIFY(guard.welcome()->negotiatedCapabilities.contains(required));
+}
+
+void TestForwardSessionGuard::reopeningDoesNotRetainOptionalSupport()
+{
+    auto declaration = hello();
+    declaration.capabilities.unite({"capabilityNegotiationV1", "alarmRecoveryAnchorV1",
+        "controlSimulationV1"});
+    ForwardSessionGuard guard;
+    QVERIFY(guard.open(declaration, u"machine-1", registration(), {}, {}, {},
+        {{"project-a", "revision-4"}}, 7, {"alarmRecoveryAnchorV1", "controlSimulationV1"}));
+    QVERIFY(guard.welcome()->negotiatedCapabilities.contains("alarmRecoveryAnchorV1"));
+    QVERIFY(guard.welcome()->negotiatedCapabilities.contains("controlSimulationV1"));
+    guard.clear();
+    QVERIFY(!guard.welcome());
+    QVERIFY(guard.open(declaration, u"machine-1", registration(), {}, {}, {},
+        {{"project-a", "revision-4"}}, 8));
+    QCOMPARE(guard.welcome()->sessionEpoch, quint64{8});
+    QCOMPARE(guard.welcome()->negotiatedCapabilities,
+        QSet<QString>{"capabilityNegotiationV1"});
+    QVERIFY(!guard.open(declaration, u"machine-1", registration(),
+        {"alarmRecoveryAnchorV1"}, {}, {}, {{"project-a", "revision-4"}}, 9));
+    QVERIFY(!guard.welcome());
 }
 
 QTEST_GUILESS_MAIN(TestForwardSessionGuard)

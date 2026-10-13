@@ -38,7 +38,10 @@ public:
     void revokeSession();
     bool isApplying() const { return m_activating || m_restoring; }
     DurableEventQueue *eventQueue() const { return m_eventQueue; }
-    void setEventQueue(DurableEventQueue *queue) { m_eventQueue = queue; }
+    void setEventQueue(DurableEventQueue *queue);
+    QString captureId() const { return m_captureId; }
+    quint64 captureFailureGeneration() const { return m_captureFailureGeneration; }
+    bool canRecoveryAnchor() const;
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_forwardQueue=std::move(queue);m_host.setForwardQueue(m_forwardQueue); }
     QJsonObject eventCaptureStatus() const { return m_eventCollector.status(); }
     QString actualRevision() const { return m_actualRevision; }
@@ -48,6 +51,7 @@ public:
     PowerComm::App::ProjectRuntime &runtime() noexcept { return m_host.runtime(); }
 
 signals:
+    void recoveryCaptureInvalidated();
     void activationStarting();
     void resultReady(const QByteArray &payload);
     void restored(bool running);
@@ -56,6 +60,9 @@ private:
     void finish(ConfigPhase phase, QString errorCode = {});
     void advanceActivation();
     void activationFailed();
+    bool attachCapture(const QString &projectId, const QString &nodeId,
+                       const QString &revision);
+    void invalidateCapture();
     enum class Transition { None, StopCandidate, StartCandidate, StopRollback, StartRollback };
     Transition m_transition = Transition::None;
     std::optional<PrepareConfig> m_committed;
@@ -80,6 +87,11 @@ private:
     ManagedPointSource m_pointSource;
     QPointer<DurableEventQueue> m_eventQueue;
     SoeEventCollector m_eventCollector;
+    QString m_captureId;
+    quint64 m_captureFailureGeneration = 0;
+    qint64 m_captureQueueFailureGeneration = 0;
+    bool m_captureValid = false;
+    QMetaObject::Connection m_queueFailureConnection;
 };
 
 } // namespace PowerCommForwarder::Scada

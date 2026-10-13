@@ -40,6 +40,7 @@ struct ScreenRequest
     quint64 expectedScreen = 0;
     QJsonObject scene;
     QString afterPointId;
+    QString search;
     int limit = 50;
 };
 
@@ -83,8 +84,12 @@ std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
         result.screenId = result.scene.value(QStringLiteral("screenId")).toString();
         if (result.scene.value(QStringLiteral("projectId")) != result.projectId) return std::nullopt;
     } else {
-        if (!request.body.isEmpty() || request.query.size() > 650) return std::nullopt;
-        const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+        if (!request.body.isEmpty() || request.query.size() > (pointList ? 2048 : 650)) return std::nullopt;
+        QString encodedQuery = request.query;
+        // OpenAPI query form encoding / URLSearchParams uses '+' for spaces.
+        // Decode before percent escapes so a literal '%2B' remains a plus sign.
+        if (pointList) encodedQuery.replace(u'+', QStringLiteral("%20"));
+        const auto fields = QUrlQuery(encodedQuery).queryItems(QUrl::FullyDecoded);
         QSet<QString> seen;
         for (const auto &field : fields) {
             if (seen.contains(field.first)) return std::nullopt;
@@ -101,6 +106,11 @@ std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
                 if (!limit.match(field.second).hasMatch()) return std::nullopt;
                 result.limit = field.second.toInt();
                 if (result.limit > 100) return std::nullopt;
+                continue;
+            }
+            else if (pointList && field.first == QStringLiteral("search")) {
+                result.search = field.second.trimmed();
+                if (result.search.size() > 128) return std::nullopt;
                 continue;
             }
             else return std::nullopt;
@@ -215,6 +225,9 @@ public:
     }
     DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView afterPointId, int limit) override
     { return points->list(revisionId, afterPointId, {}, limit); }
+    DbResult<QList<project::LogicalPoint>> searchPoints(
+        QStringView revisionId, QStringView afterPointId, QStringView search, int limit) override
+    { return points->search(revisionId, afterPointId, search, limit); }
     DbResult<QStringList> pointNodes(const project::LogicalPoint &point) override
     {
         QStringList nodes;
@@ -416,12 +429,18 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                 bool exhausted = false;
                 // Bound the amount of database work even when a user's point scope is sparse.
                 for (int page = 0; page < 10 && visible.size() <= query.limit; ++page) {
-                    auto rows = backend->listPoints(query.revisionId, after, 100);
+                    auto rows = query.search.isEmpty()
+                        ? backend->listPoints(query.revisionId, after, 100)
+                        : backend->searchPoints(query.revisionId, after, query.search, 100);
                     if (!rows) return storageError(context, rows.error());
                     if (rows.value().size() > 100) return unavailableResponse(context, false);
                     for (const auto &point : rows.value()) {
                         if (point.projectId != query.projectId || point.revisionId != query.revisionId
-                            || !validId(point.pointId) || point.pointId <= after) return unavailableResponse(context, false);
+                            || !validId(point.pointId) || point.pointId <= after
+                            || point.name.trimmed().isEmpty() || point.name.size() > 200 || point.unit.size() > 32
+                            || (!query.search.isEmpty()
+                                && !point.pointId.contains(query.search, Qt::CaseInsensitive)
+                                && !point.name.contains(query.search, Qt::CaseInsensitive))) return unavailableResponse(context, false);
                         after = point.pointId;
                         identity::ResourceContext resource;
                         resource.projectId = query.projectId;
@@ -451,6 +470,8 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                             resource, authorization.evaluatedAtUtc)) return forbidden(context);
                     auto nodes = backend->pointNodes(point);
                     if (!nodes) return storageError(context, nodes.error());
+                    if (nodes.value().size() > 16 || QSet<QString>(nodes.value().cbegin(), nodes.value().cend()).size() != nodes.value().size())
+                        return unavailableResponse(context, false);
                     QJsonArray nodeIds;
                     for (const auto &node : nodes.value()) {
                         if (!validId(node)) return unavailableResponse(context, false);

@@ -1,5 +1,7 @@
 #include "powercommscada/alarm/AlarmRecoveryAnchorRecord.h"
 #include "powercommscada/integration/forward/AlarmRecoveryAnchor.h"
+#include "powercommscada/integration/forward/ForwardSessionGuard.h"
+#include "powercommscada/integration/forward/PointSnapshotTransfer.h"
 #include "powercommscada/project/AlarmRecoveryAnchorPackageCodec.h"
 #include "powercommscada/realtime/PointPartitionCheckpointCodec.h"
 
@@ -60,10 +62,123 @@ class AlarmRecoveryAnchorTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void wireRoundTripPreservesSeparateSnapshotAndEventCursors();
+    void wireRejectsAmbiguousVersionsIdsDigestsAndUnboundedRanges();
+    void matchesOnlyTheCurrentUnadvancedVerifiedSnapshot();
+    void verifiedSnapshotWireDigestMatchesTheAnchorDigestBytes();
+    void acknowledgementHasOnlyThePersistedBoundaryIdentity();
+    void capabilityRequiresBothTheExtensionAndNegotiation();
     void archiveAndPackageRoundTripStayStaleAndEngineeringImportsDropThem();
     void rejectsCorruptSnapshotSourceOrOriginalRuleEvidence();
     void scopedViewKeepsOnlyTargetPointAndDistinctDurableProgress();
 };
+
+void AlarmRecoveryAnchorTest::wireRoundTripPreservesSeparateSnapshotAndEventCursors()
+{
+    const auto input = anchor(); const auto object = fw::AlarmRecoveryAnchorCodec::json(input);
+    QCOMPARE(object.size(), 18); QCOMPARE(object.value("coverage").toString(), QStringLiteral("soeOnly"));
+    fw::AlarmRecoveryAnchor restored; QString error;
+    QVERIFY2(fw::AlarmRecoveryAnchorCodec::decode(bytes(object), &restored, &error), qPrintable(error));
+    QCOMPARE(fw::AlarmRecoveryAnchorCodec::json(restored), object);
+    QCOMPARE(restored.pointNextSequence, quint64(5)); QCOMPARE(restored.eventReplayFrom, quint64(2));
+    QCOMPARE(restored.eventNextSequence, quint64(4)); QCOMPARE(restored.chunksSha256, input.chunksSha256);
+    auto empty = input; empty.eventReplayFrom = empty.eventNextSequence = 9;
+    QVERIFY(fw::AlarmRecoveryAnchorCodec::validate(empty));
+    auto bounded = input; bounded.eventReplayFrom = 1; bounded.eventNextSequence = 10001;
+    QVERIFY(fw::AlarmRecoveryAnchorCodec::validate(bounded));
+    bounded.eventNextSequence = 10002; QVERIFY(!fw::AlarmRecoveryAnchorCodec::validate(bounded));
+}
+
+void AlarmRecoveryAnchorTest::wireRejectsAmbiguousVersionsIdsDigestsAndUnboundedRanges()
+{
+    const auto original = fw::AlarmRecoveryAnchorCodec::json(anchor()); fw::AlarmRecoveryAnchor output;
+    const QVector<QPair<QString, QJsonValue>> changes{
+        {"schemaVersion", 2}, {"protocolVersion", "2"}, {"messageType", "PointResume"},
+        {"coverage", "all"}, {"anchorId", "bad/id"}, {"sessionEpoch", "0"},
+        {"pointNextSequence", "05"}, {"eventReplayFrom", 2}, {"eventNextSequence", "1"},
+        {"eventNextSequence", "18446744073709551615"}, {"eventReplayFrom", "18446744073709551616"},
+        {"snapshotChunksSha256", QString(64, 'A')}, {"snapshotChunksSha256", QString(62, 'a')},
+        {"snapshotChunksSha256", QString(64, 'z')}, {"installed", true}};
+    for (const auto &change : changes) {
+        auto invalid = original; invalid.insert(change.first, change.second);
+        QVERIFY2(!fw::AlarmRecoveryAnchorCodec::decode(bytes(invalid), &output), qPrintable(change.first));
+    }
+    auto missing = original; missing.remove("captureId");
+    QVERIFY(!fw::AlarmRecoveryAnchorCodec::decode(bytes(missing), &output));
+    QVERIFY(!fw::AlarmRecoveryAnchorCodec::decode(bytes(original), nullptr));
+    QVERIFY(!fw::AlarmRecoveryAnchorCodec::decode(QByteArray(fw::AlarmRecoveryAnchorCodec::MaximumPayloadBytes + 1, ' '), &output));
+    auto bad = anchor(); bad.chunksSha256.resize(31); QVERIFY(!fw::AlarmRecoveryAnchorCodec::validate(bad));
+}
+
+void AlarmRecoveryAnchorTest::matchesOnlyTheCurrentUnadvancedVerifiedSnapshot()
+{
+    const auto input = record();
+    QVERIFY(fw::AlarmRecoveryAnchorCodec::matchesSnapshot(input.anchor, input.snapshot, input.anchor.chunksSha256));
+    QVector<realtime::PointPartitionSnapshot> mismatches;
+    auto snapshot = input.snapshot; snapshot.sessionEpoch++; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.identity.configRevision = "other-revision"; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.identity.streamId = "other-stream"; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.identity.instanceId = "other-instance"; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.snapshotId = "other-snapshot"; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.nextSequence++; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.sequenceExhausted = true; mismatches.append(snapshot);
+    snapshot = input.snapshot; snapshot.availability = realtime::PartitionAvailability::Stale; mismatches.append(snapshot);
+    for (const auto &invalid : mismatches)
+        QVERIFY(!fw::AlarmRecoveryAnchorCodec::matchesSnapshot(input.anchor, invalid, input.anchor.chunksSha256));
+    QVERIFY(!fw::AlarmRecoveryAnchorCodec::matchesSnapshot(input.anchor, input.snapshot, QByteArray(32, 'b')));
+}
+
+void AlarmRecoveryAnchorTest::verifiedSnapshotWireDigestMatchesTheAnchorDigestBytes()
+{
+    const auto a = anchor();
+    const auto image = record().snapshot;
+    const QJsonObject end{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","EndPointSnapshot"},
+        {"projectId",a.identity.projectId},{"nodeId",a.identity.nodeId},{"instanceId",a.identity.instanceId},
+        {"configRevision",a.identity.configRevision},{"streamId",a.identity.streamId},{"snapshotId",a.snapshotId},
+        {"pointCount",image.points.size()},{"chunkCount",1},{"nextSequence",QString::number(a.pointNextSequence)},
+        {"chunksSha256",QString::fromLatin1(a.chunksSha256.toHex())}};
+    integration::forward_::PointSnapshotEnd decoded;
+    QVERIFY(integration::forward_::PointSnapshotTransferCodec::decodeEnd(QJsonDocument(end).toJson(),&decoded));
+    QCOMPARE(decoded.chunksSha256,a.chunksSha256.toHex());
+    QVERIFY(integration::forward_::AlarmRecoveryAnchorCodec::matchesSnapshot(a,image,QByteArray::fromHex(decoded.chunksSha256)));
+}
+
+void AlarmRecoveryAnchorTest::acknowledgementHasOnlyThePersistedBoundaryIdentity()
+{
+    const auto input = anchor(); const auto object = QJsonDocument::fromJson(fw::AlarmRecoveryAnchorCodec::acknowledgement(input)).object();
+    const QSet<QString> expected{"protocolVersion", "schemaVersion", "messageType", "anchorId", "projectId",
+        "nodeId", "instanceId", "configRevision", "sessionEpoch", "status"};
+    QCOMPARE(object.size(), expected.size()); for (const auto &key : object.keys()) QVERIFY(expected.contains(key));
+    QCOMPARE(object.value("status").toString(), QStringLiteral("locallyPersisted"));
+    QCOMPARE(object.value("messageType").toString(), QStringLiteral("AlarmRecoveryAnchorAck"));
+    QCOMPARE(object.value("anchorId").toString(), input.anchorId);
+    QCOMPARE(object.value("sessionEpoch").toString(), QStringLiteral("7"));
+    QVERIFY(!object.contains("targetCommitted")); QVERIFY(!object.contains("complete"));
+    auto invalid = input; invalid.sessionEpoch = 0; QVERIFY(fw::AlarmRecoveryAnchorCodec::acknowledgement(invalid).isEmpty());
+}
+
+void AlarmRecoveryAnchorTest::capabilityRequiresBothTheExtensionAndNegotiation()
+{
+    fw::ForwardHello declaration;
+    declaration.nodeId = "node-1"; declaration.instanceId = "instance-1"; declaration.machineIdentityId = "machine-1";
+    declaration.mode = fw::ForwardMode::Managed; declaration.appliedConfigRevision = "revision-original";
+    declaration.capabilities = {"pointUpdateBatch", "pointSnapshotCursor", "eventBatch"}; declaration.maxBatchBytes = 4096;
+    declaration.supportedValueKinds = {"singlePoint"}; declaration.sourceProtocols = {"modbusTcp"};
+    const fw::RegisteredForwardNode registered{"node-1", "machine-1", true, true, {"project-1"}};
+    fw::ForwardSessionGuard guard;
+    const auto open = [&] { return guard.open(declaration, u"machine-1", registered, {"pointUpdateBatch"},
+        {"singlePoint"}, {"modbusTcp"}, {{"project-1", "revision-original"}}, 7,
+        {"alarmRecoveryAnchorV1"}); };
+    QVERIFY(open()); QVERIFY(!guard.welcome()->negotiatedCapabilities.contains("alarmRecoveryAnchorV1"));
+    declaration.capabilities.insert("alarmRecoveryAnchorV1");
+    QVERIFY(open()); QVERIFY(!guard.welcome()->negotiatedCapabilities.contains("alarmRecoveryAnchorV1"));
+    declaration.capabilities.remove("alarmRecoveryAnchorV1"); declaration.capabilities.insert("capabilityNegotiationV1");
+    QVERIFY(open()); QVERIFY(!guard.welcome()->negotiatedCapabilities.contains("alarmRecoveryAnchorV1"));
+    declaration.capabilities.insert("alarmRecoveryAnchorV1");
+    QVERIFY(open()); QVERIFY(guard.welcome()->negotiatedCapabilities.contains("alarmRecoveryAnchorV1"));
+    QVERIFY(guard.welcome()->negotiatedCapabilities.contains("capabilityNegotiationV1"));
+    guard.clear(); QVERIFY(!guard.welcome());
+}
 
 void AlarmRecoveryAnchorTest::archiveAndPackageRoundTripStayStaleAndEngineeringImportsDropThem()
 {

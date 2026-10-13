@@ -26,7 +26,7 @@ constexpr std::array kPermissionKeys = {
     "control.cancel",
     "project.read",
     "project.edit",
-    "equipment.read",
+    "equipment.read", // First slice: one project-scoped binding; no ancestor grants.
     "equipment.edit",
     "project.structure.edit",
     "channel.edit", // Create, edit and delete draft channels; deletion must protect references.

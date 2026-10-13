@@ -35,6 +35,22 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
             this, &ForwardIngress::onPeer);
 }
 
+bool ForwardIngress::setAlarmAnchorPersister(AlarmAnchorPersister persist)
+{
+    if (QThread::currentThread() != thread() || m_server.serverPort() != 0) return false;
+    m_alarmAnchorPersister = std::move(persist);
+    return true;
+}
+
+bool ForwardIngress::setSupportedOptionalCapabilities(QSet<QString> capabilities)
+{
+    if (QThread::currentThread() != thread() || m_server.serverPort() != 0
+        || !(capabilities - integration::forward_::knownOptionalForwardCapabilities()).isEmpty())
+        return false;
+    m_supportedOptionalCapabilities = std::move(capabilities);
+    return true;
+}
+
 std::optional<QHash<QString, integration::forward_::TrustedSnapshotBinding>>
 ForwardIngress::loadPublishedBindings(QStringView projectId, QStringView nodeId,
                                       QStringView revisionId, QString *error)
@@ -166,6 +182,10 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
             return false;
         }
         integration::forward_::TrustedForwardPeer peer;
+        peer.supportedOptionalCapabilities = m_supportedOptionalCapabilities;
+        if (m_alarmAnchorPersister)
+            peer.supportedOptionalCapabilities.insert(QStringLiteral("alarmRecoveryAnchorV1"));
+        else peer.supportedOptionalCapabilities.remove(QStringLiteral("alarmRecoveryAnchorV1"));
         peer.registration = {registration.nodeId, registration.machineIdentityId,
                              true, true,
                              QSet<QString>(registration.projectIds.begin(),
@@ -263,6 +283,7 @@ void ForwardIngress::stop()
     m_bindingPool.waitForDone();
     m_pendingBindingLoads = 0;
     m_pendingEvents = 0;
+    m_pendingAnchors = 0;
 }
 
 QPointer<integration::forward_::ForwardTlsSession>
@@ -398,6 +419,11 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         const QString nodeId = welcome->nodeId;
         if (auto previous = m_activeNodes.value(nodeId)) previous->revoke();
         m_activeNodes.insert(nodeId, session);
+        connect(session, &integration::forward_::ForwardTlsSession::pointSnapshotInstalled,
+            this, [this, session, nodeId](const QString &projectId) {
+                if (m_activeNodes.value(nodeId) == session)
+                    emit alarmBoundaryAccepted(session->pointSnapshot(projectId));
+            });
         connect(session, &integration::forward_::ForwardTlsSession::eventBatchReceived,
             this, [this, session, nodeId](const QByteArray &payload) {
                 if (m_activeNodes.value(nodeId) != session || !m_eventPersister
@@ -415,6 +441,28 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                         if (!receipt || !target->completeEventInput(receipt->checkpointId, receipt->nextSequence))
                             target->revoke();
                     }, Qt::QueuedConnection);
+                });
+            });
+        connect(session, &integration::forward_::ForwardTlsSession::alarmAnchorReceived,
+            this, [this, session, nodeId](const integration::forward_::AlarmRecoveryAnchor &anchor,
+                std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot) {
+                if (m_activeNodes.value(nodeId) != session || !m_alarmAnchorPersister || !snapshot
+                    || m_pendingAnchors >= 16) { ++m_rejectedAnchors; session->revoke(); return; }
+                ++m_pendingAnchors;
+                const auto persist = m_alarmAnchorPersister;
+                const auto generation = m_bindingGeneration;
+                const QPointer<integration::forward_::ForwardTlsSession> target(session);
+                m_bindingPool.start([this,persist,anchor,snapshot,generation,target,nodeId] {
+                    bool committed = false;
+                    try { committed = persist(anchor,*snapshot); } catch (...) { committed = false; }
+                    QMetaObject::invokeMethod(this,[this,committed,anchor,generation,target,nodeId] {
+                        if (generation != m_bindingGeneration) return;
+                        --m_pendingAnchors;
+                        if (!target || m_activeNodes.value(nodeId) != target) return;
+                        if (!committed || !target->completeAlarmAnchor(anchor.identity.projectId,anchor.anchorId)) {
+                            ++m_failedAnchors; target->revoke();
+                        }
+                    },Qt::QueuedConnection);
                 });
             });
         connect(session,
@@ -440,6 +488,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 this, [this, session, nodeId](
                     const realtime::PointPartitionBatch &batch) {
             if (m_activeNodes.value(nodeId) != session) return;
+            emit alarmBatchAccepted(batch);
             for (auto peer = m_trustedPeers.cbegin(); peer != m_trustedPeers.cend(); ++peer) {
                 if (peer->registration.nodeId != nodeId) continue;
                 const auto policies = peer->publishedHistoryPolicies.value(

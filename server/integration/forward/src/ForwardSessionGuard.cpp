@@ -45,6 +45,14 @@ bool validWelcome(const ForwardWelcome &welcome)
 
 }  // namespace
 
+const QSet<QString> &knownOptionalForwardCapabilities()
+{
+    static const QSet<QString> names{QStringLiteral("iec61850ResourcesV1"),
+        QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),
+        QStringLiteral("controlSimulationV1")};
+    return names;
+}
+
 bool ForwardWelcomeCodec::encode(const ForwardWelcome &welcome,
                                  QByteArray *payload, QString *error)
 {
@@ -94,9 +102,11 @@ bool ForwardSessionGuard::open(
     const QSet<QString> &requiredValueKinds,
     const QSet<QString> &requiredSourceProtocols,
     const QHash<QString, QString> &trustedConfigRevisions,
-    quint64 sessionEpoch)
+    quint64 sessionEpoch, const QSet<QString> &supportedOptionalCapabilities)
 {
     clear();
+    if (!(supportedOptionalCapabilities - knownOptionalForwardCapabilities()).isEmpty())
+        return false;
     const ForwardHelloAdmissionResult admission = ForwardHelloAdmission::evaluate(
         hello, authenticatedMachineIdentityId, registration,
         requiredCapabilities, requiredValueKinds, requiredSourceProtocols);
@@ -112,9 +122,12 @@ bool ForwardSessionGuard::open(
     candidate.maxBatchBytes = admission.negotiatedMaxBatchBytes;
     if (hello.capabilities.contains("capabilityNegotiationV1")) {
         candidate.negotiatedCapabilities.insert("capabilityNegotiationV1");
-        for (const auto &name : {QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("controlSimulationV1")})
+        for (const auto &name : supportedOptionalCapabilities)
             if (hello.capabilities.contains(name)) candidate.negotiatedCapabilities.insert(name);
     }
+    for (const auto &name : requiredCapabilities)
+        if (knownOptionalForwardCapabilities().contains(name)
+            && !candidate.negotiatedCapabilities.contains(name)) return false;
     for (const QString &projectId : admission.authorizedProjectIds)
         candidate.expectedConfigRevisions.insert(projectId, {});
     for (auto it = trustedConfigRevisions.cbegin();

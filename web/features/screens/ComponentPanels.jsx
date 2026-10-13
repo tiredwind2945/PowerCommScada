@@ -1,6 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {SceneSvg} from './SceneSvg.jsx';
 import {kinds} from './model.mjs';
+import NumericField from './NumericField.jsx';
+import {directoryOptions, resolveDirectoryChoice, resolveRetainedChoice, selectedDirectoryPoints} from './binding-directory.mjs';
+import {createDeferredDialogSubmit} from './dialog-submit.mjs';
 
 const labels = Object.fromEntries(kinds.map(item => [item.kind, item.label]));
 export function componentPreviewScene(template) {
@@ -9,7 +13,18 @@ export function componentPreviewScene(template) {
     background: '#ffffff', gridSize: 20, elements: template.elements, resources: template.resources};
 }
 export function EditorDialog({title, description, onClose, children, onSubmit, action = '确定', disabled = false}) {
-  const ref = useRef(null);
+  const ref = useRef(null), latest = useRef({onSubmit, disabled}), submitter = useRef(null);
+  latest.current = {onSubmit, disabled};
+  useEffect(() => {
+    const controller = createDeferredDialogSubmit({getForm: () => ref.current, getLatest: () => latest.current,
+      schedule: callback => requestAnimationFrame(callback), cancel: frame => cancelAnimationFrame(frame),
+      commitFocusedField: form => {
+        const active = form.ownerDocument?.activeElement;
+        if (active && form.contains(active)) flushSync(() => active.blur?.());
+      }});
+    submitter.current = controller;
+    return () => {controller.dispose();if (submitter.current === controller) submitter.current = null;};
+  }, []);
   useEffect(() => {
     const previous = document.activeElement;
     ref.current?.querySelector('input,select,button')?.focus();
@@ -17,7 +32,7 @@ export function EditorDialog({title, description, onClose, children, onSubmit, a
   }, []);
   const key = event => {
     event.stopPropagation();
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {event.preventDefault();if (!disabled) onSubmit?.();}
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {event.preventDefault();submitter.current?.request();}
     if (event.key === 'Escape') {event.preventDefault();onClose();}
     if (event.key === 'Tab') {
       const items = [...ref.current.querySelectorAll('input,select,button,textarea')].filter(item => !item.disabled);
@@ -27,7 +42,7 @@ export function EditorDialog({title, description, onClose, children, onSubmit, a
   };
   return <div className="sc-dialog-backdrop" onPointerDown={event => {if (event.target === event.currentTarget) onClose();}}>
     <form className="sc-component-dialog" ref={ref} role="dialog" aria-modal="true" aria-label={title}
-      onKeyDown={key} onSubmit={event => {event.preventDefault();onSubmit?.();}}>
+      onKeyDown={key} onSubmit={event => {event.preventDefault();submitter.current?.request();}}>
       <div className="sc-dialog-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div>
         <button type="button" aria-label={`关闭${title}`} onClick={onClose}>×</button></div>
       <div className="sc-dialog-body">{children}</div>
@@ -74,7 +89,7 @@ export function SaveComponentDialog({template, onClose, onSave, error}) {
       {element.bindingSlot && <div className="sc-slot-fields"><label>槽键<input aria-label={`插槽键 ${element.id}`} maxLength="64" value={element.bindingSlot.key} onChange={e => update(element.id, {key: e.target.value})} /></label>
         <label>名称<input aria-label={`插槽名称 ${element.id}`} maxLength="128" value={element.bindingSlot.label} onChange={e => update(element.id, {label: e.target.value})} /></label>
         <label>显示<select aria-label={`插槽属性 ${element.id}`} value={element.bindingSlot.property} onChange={e => update(element.id, {property: e.target.value})}><option value="value">数值</option><option value="state">状态</option></select></label>
-        <label>单位<input aria-label={`插槽单位 ${element.id}`} maxLength="32" value={element.bindingSlot.unit} onChange={e => update(element.id, {unit: e.target.value})} /></label><label>小数位<input aria-label={`插槽精度 ${element.id}`} type="number" min="0" max="6" value={element.bindingSlot.decimals} onChange={e => update(element.id, {decimals: Number(e.target.value)})} /></label>
+        <label>单位<input aria-label={`插槽单位 ${element.id}`} maxLength="32" value={element.bindingSlot.unit} onChange={e => update(element.id, {unit: e.target.value})} /></label><label>小数位<NumericField aria-label={`插槽精度 ${element.id}`} resetKey={`${draft.id}:${element.bindingSlot.key}`} min={0} max={6} integer value={element.bindingSlot.decimals} onCommit={value => update(element.id, {decimals: value})} /></label>
       </div>}
     </div>)}</div>{error && <p className="sc-error" role="alert">{error}</p>}
   </EditorDialog>;
@@ -82,28 +97,50 @@ export function SaveComponentDialog({template, onClose, onSave, error}) {
 const stateMappings = mode => ['true', 'false', 'on', 'off'].map((value, i) => ({value,
   color: mode === 'alarm' ? i % 2 === 0 ? '#dc2626' : '#16a34a' : mode === 'switch' ? i % 2 === 0 ? '#dc2626' : '#16a34a' : i % 2 === 0 ? '#16a34a' : '#64748b',
   label: ({run: ['运行', '停止'], alarm: ['报警', '正常'], switch: ['合闸', '分闸'], boolean: ['是', '否']}[mode] || ['是', '否'])[i % 2]}));
-export function BatchBindingDialog({slots, choices, loaded, more, onLoad, onClose, onApply, error}) {
-  const [assignments, setAssignments] = useState(Object.fromEntries(slots.map(slot => [slot.key, {choice: '', mode: 'boolean'}])));
-  const [search, setSearch] = useState('');
-  const visible = choices.filter(point => `${point.name} ${point.pointId}`.toLowerCase().includes(search.toLowerCase()));
-  const complete = loaded && slots.every(slot => assignments[slot.key].choice);
+export function BatchBindingDialog({slots, choices, loaded, more, onLoad, onClose, onApply, error,
+  search = '', onSearch, busy = false, directoryError = '', directoryVersion}) {
+  const emptyAssignments = () => Object.fromEntries(slots.map(slot => [slot.key, {choice: '', mode: 'boolean'}]));
+  const [assignments, setAssignments] = useState(emptyAssignments), [retained, setRetained] = useState({});
+  const version = useRef(directoryVersion), slotSignature = slots.map(slot => slot.key).join('\0'), previousSlots = useRef(slotSignature);
+  useEffect(() => {
+    if (Object.is(version.current, directoryVersion) && previousSlots.current === slotSignature) return;
+    version.current = directoryVersion;previousSlots.current = slotSignature;
+    setAssignments(emptyAssignments());setRetained({});
+  }, [directoryVersion, slotSignature]);
+  const sameVersion = Object.is(version.current, directoryVersion) && previousSlots.current === slotSignature;
+  const complete = loaded && !busy && sameVersion && slots.every(slot => assignments[slot.key]?.choice === 'clear'
+    || resolveRetainedChoice(choices, retained[slot.key], assignments[slot.key]?.choice));
+  const choose = (slot, choice) => {
+    const point = resolveDirectoryChoice(choices, choice);
+    setAssignments(previous => ({...previous, [slot]: {...previous[slot], choice}}));
+    setRetained(previous => {
+      const next = {...previous};
+      if (point) next[slot] = {choice, point: structuredClone(point)};
+      else if (choice !== previous[slot]?.choice) delete next[slot];
+      return next;
+    });
+  };
   return <EditorDialog title="组件批量绑定" description="一次核对并应用全部插槽；仅使用当前草稿的授权点目录。" onClose={onClose} disabled={!complete}
     action="应用全部绑定" onSubmit={() => onApply(Object.fromEntries(slots.map(slot => {
       const row = assignments[slot.key];
       if (row.choice === 'clear') return [slot.key, null];
       const [pointId, nodeId] = JSON.parse(row.choice);
       return [slot.key, {pointId, nodeId, ...(slot.property === 'state' ? {states: stateMappings(row.mode)} : {})}];
-    })))}>
-    <div className="sc-binding-directory-tools"><button type="button" onClick={() => onLoad(false)}>读取授权点目录</button>
-      {more && <button type="button" onClick={() => onLoad(true)}>读取下一页</button>}<span>{choices.length} 个点</span></div>
-    <label>筛选点位<input aria-label="批量绑定筛选点" value={search} onChange={e => setSearch(e.target.value)} placeholder="点名或逻辑点 ID" /></label>
+    })), selectedDirectoryPoints(assignments, retained, choices))}>
+    <div className="sc-binding-directory-tools"><button type="button" disabled={busy} onClick={() => onLoad(false)}>读取授权点目录</button>
+      {more && <button type="button" disabled={busy} onClick={() => onLoad(true)}>读取下一页</button>}<span>{choices.length} 个匹配点</span></div>
+    <label>搜索点位<input aria-label="批量绑定搜索点位" maxLength={128} value={search} onChange={e => onSearch?.(e.target.value)}
+      onKeyDown={event => {if (event.key === 'Enter') {event.preventDefault();event.stopPropagation();if (!busy) onLoad(false);}}} placeholder="在工程点目录中搜索点名或 ID" /></label>
+    {busy && <p className="sc-field-hint" role="status">正在读取匹配点位…</p>}
+    {directoryError && <p className="sc-error" role="alert">{directoryError}</p>}
+    <p className="sc-field-hint">已选点位会保留，可继续搜索其他插槽需要的点。</p>
     <div className="sc-batch-binding-rows">{slots.map(slot => <section key={slot.key} className="sc-batch-binding-row">
       <div><strong>{slot.label}</strong><small>{slot.key} · {slot.property === 'state' ? '状态' : '数值'}{slot.unit && ` · ${slot.unit}`}</small></div>
-      <label>逻辑点<select aria-label={`批量绑定 ${slot.label}`} disabled={!loaded} value={assignments[slot.key].choice} onChange={e => setAssignments({...assignments, [slot.key]: {...assignments[slot.key], choice: e.target.value}})}>
+      <label>逻辑点<select aria-label={`批量绑定 ${slot.label}`} disabled={!loaded || busy || !sameVersion} value={assignments[slot.key]?.choice || ''} onChange={e => choose(slot.key, e.target.value)}>
         <option value="">选择逻辑点与来源</option><option value="clear">清除绑定</option>
-        {choices.filter(point => visible.includes(point) || point.nodes.some(nodeId => JSON.stringify([point.pointId, nodeId]) === assignments[slot.key].choice)).flatMap(point => point.nodes.map(nodeId => <option value={JSON.stringify([point.pointId, nodeId])} key={JSON.stringify([point.pointId, nodeId])}>{point.name} · {point.pointId} / {nodeId}</option>))}
+        {directoryOptions(choices, retained[slot.key], assignments[slot.key]?.choice).map(({key, point, nodeId, retained: kept}) => <option value={key} key={key}>{point.name || point.pointId} · {point.pointId} / {nodeId}{kept && '（已选择）'}</option>)}
       </select></label>
-      {slot.property === 'state' && <label>状态文字<select aria-label={`状态文字 ${slot.label}`} value={assignments[slot.key].mode} onChange={e => setAssignments({...assignments, [slot.key]: {...assignments[slot.key], mode: e.target.value}})}>
+      {slot.property === 'state' && <label>状态文字<select aria-label={`状态文字 ${slot.label}`} value={assignments[slot.key]?.mode || 'boolean'} onChange={e => setAssignments(previous => ({...previous, [slot.key]: {...previous[slot.key], mode: e.target.value}}))}>
         <option value="boolean">是 / 否</option><option value="run">运行 / 停止</option><option value="alarm">报警 / 正常</option><option value="switch">合闸 / 分闸</option>
       </select></label>}
     </section>)}</div>{error && <p className="sc-error" role="alert">{error}</p>}

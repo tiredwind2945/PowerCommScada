@@ -47,12 +47,14 @@ def run(args):
                 time.sleep(0.2)
             else:
                 raise RuntimeError("Disposable MySQL startup timed out")
-            database = "powercommscada_screen_scene_acceptance"
+            database = "powercommscada_screen_scene_status_only" if args.status_only else "powercommscada_screen_scene_acceptance"
             subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"], check=True, timeout=10)
             env = os.environ.copy()
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
-                       POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
+                       POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1",
+                       POWERCOMMSCADA_TEST_SCREEN_STATUS_ONLY="1" if args.status_only else "0")
+            print("Screen fixture: status-only" if args.status_only else "Screen fixture: primary binding", flush=True)
             subprocess.run([str(binary)], env=env, check=True, timeout=60)
         finally:
             subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
@@ -74,6 +76,8 @@ if __name__ == "__main__":
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
+    parser.add_argument("--status-only", action="store_true",
+                        help="Use an auxiliary trip status binding with no primary binding")
     try:
         run(parser.parse_args())
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:

@@ -36,6 +36,7 @@ function emptyEngineering() {
     pointRevisionId: "", pointRefreshVersion: 0,
     bindingRevisionId: "", bindingRefreshVersion: 0,
     screenRevisionId: "", screenRefreshVersion: 0,
+    alarmRevisionId: "", alarmRefreshVersion: 0,
     equipmentRevisionId: "", equipmentRefreshVersion: 0,
     forwardingRevisionId: "", forwardingRefreshVersion: 0,
     controlRevisionId: "", controlRefreshVersion: 0,
@@ -116,11 +117,11 @@ function acceptSession(payload) {
   window.PowerCommChannelUI?.reset();
   stopOpsMonitor();
   state.session = payload;
-  state.csrfToken = typeof payload.csrfToken === "string" ? payload.csrfToken : "";
-  state.engineering = emptyEngineering();
   state.opsView = "realtime";
   state.opsProjectId = "";
   state.opsOpenPoint = null;
+  state.csrfToken = typeof payload.csrfToken === "string" ? payload.csrfToken : "";
+  state.engineering = emptyEngineering();
   clearRuntimeModelFile();
   state.epoch += 1;
 }
@@ -130,11 +131,10 @@ function expireSession() {
   window.PowerCommChannelUI?.reset();
   stopOpsMonitor();
   state.session = null;
-  state.csrfToken = "";
-  state.engineering = emptyEngineering();
-  state.opsView = "realtime";
   state.opsProjectId = "";
   state.opsOpenPoint = null;
+  state.csrfToken = "";
+  state.engineering = emptyEngineering();
   clearRuntimeModelFile();
   state.epoch += 1;
   navigate("/login", true);
@@ -230,7 +230,7 @@ function renderWorkspaceCards(items) {
   });
 }
 
-const engineeringViews = ["acquisition", "forwarding", "equipment", "control", "screens", "publication", "users"];
+const engineeringViews = ["acquisition", "forwarding", "equipment", "control", "alarms", "screens", "publication", "users"];
 function renderEngineeringView() {
   const view = state.engineering.view;
   document.querySelector("#engineering-main").setAttribute("data-identity-view", String(view === "users"));
@@ -258,7 +258,7 @@ function retirePublishedDraft() {
   const data = state.engineering;
   if (!data.sealedRevisionId || data.pendingEdits) return;
   const revisionId = data.sealedRevisionId;
-  for (const editor of ["channel", "point", "binding", "screen", "equipment", "forwarding", "control"]) {
+  for (const editor of ["channel", "point", "binding", "screen", "alarm", "equipment", "forwarding", "control"]) {
     if (data[`${editor}RevisionId`] === revisionId) {
       data[`${editor}RevisionId`] = "";
       data[`${editor}RefreshVersion`]++;
@@ -321,9 +321,10 @@ function renderEngineering() {
   const projectId = data.selectedProjectId;
   const epoch = state.epoch;
   const current = () => state.epoch === epoch && state.engineering.selectedProjectId === projectId;
-  const changed = (source, revisionId) => {
+  const changed = (source, revisionId, options = {}) => {
     if (current() && state.engineering[`${source}RevisionId`] === revisionId) {
       draftChanged(source, revisionId);
+      if (options.resultUnknown) data.editingMessage = "画面保存结果待核验，请重新读取草稿；发布检查需要重新执行。";
       renderEngineering();
     }
   };
@@ -340,20 +341,23 @@ function renderEngineering() {
       refreshVersion: data.bindingRefreshVersion, onChanged: revisionId => changed('binding', revisionId)},
     onPendingChange: engineeringPendingChanged,
     editingNotice: data.sealedRevisionId ? '当前修订已发布，未提交的编辑已保留。请取消当前编辑，再从已发布版本创建新草稿。' : ''});
-  window.PowerCommChannelUI?.updateEquipment?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.equipmentRevisionId,
-    refreshVersion: data.equipmentRefreshVersion, visible: data.view === "equipment",
-    onPendingChange: pending => engineeringPendingChanged(pending, "equipment"), onChanged: revisionId => changed("equipment", revisionId)});
+  window.PowerCommChannelUI?.updateAlarms?.({...commonContext, revisionId: data.alarmRevisionId,
+    refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
+    onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
   window.PowerCommChannelUI?.updateForwarding?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
     refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
   window.PowerCommChannelUI?.updateControl?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,
     refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
+  window.PowerCommChannelUI?.updateEquipment?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.equipmentRevisionId,
+    refreshVersion: data.equipmentRefreshVersion, visible: data.view === "equipment",
+    onPendingChange: pending => engineeringPendingChanged(pending, "equipment"), onChanged: revisionId => changed("equipment", revisionId)});
   window.PowerCommChannelUI?.updateIdentity?.({projectId, csrfToken: state.csrfToken, epoch: state.epoch, actorId: state.session?.user?.userId, activeRevisionId: selectedProject?.activeRevisionId,
     visible: window.location.pathname === "/engineering" && data.view === "users", onSessionExpired: () => {if (current()) expireSession();},
     onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
   window.PowerCommChannelUI?.updateScreens?.({...commonContext, revisionId: data.screenRevisionId,
     refreshVersion: data.screenRefreshVersion, visible: data.view === "screens",
-    onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: revisionId => changed("screen", revisionId)});
+    onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: (revisionId, options) => changed("screen", revisionId, options)});
   document.querySelector("#draft-prepare-check").disabled =
     !canCreate || data.loadingDraftArtifact || data.savingDraftArtifact;
   document.querySelector("#draft-prepare-save").disabled =
@@ -474,12 +478,14 @@ async function loadProjects(append = false) {
       data.pointRefreshVersion++;
       data.bindingRevisionId = "";
       data.screenRevisionId = "";
+      data.alarmRevisionId = "";
       data.equipmentRevisionId = "";
-      data.controlRevisionId = "";
-      data.forwardingRevisionId = "";
-      data.equipmentRefreshVersion++;
-      data.controlRefreshVersion++;
-      data.forwardingRefreshVersion++;
+    data.controlRevisionId = "";
+    data.forwardingRevisionId = "";
+      data.alarmRefreshVersion++;
+    data.equipmentRefreshVersion++;
+    data.controlRefreshVersion++;
+    data.forwardingRefreshVersion++;
       data.screenRefreshVersion++;
       data.bindingRefreshVersion++;
       document.querySelector("#draft-prepare-revision-version").value = "";
@@ -499,6 +505,7 @@ async function loadProjects(append = false) {
     }
   }
 }
+
 
 async function loadPublicationTask() {
   const data = state.engineering;
@@ -656,9 +663,11 @@ async function createDraftRevision() {
     data.pointRefreshVersion++;
     data.bindingRevisionId = revisionId;
     data.screenRevisionId = revisionId;
+    data.alarmRevisionId = revisionId;
     data.equipmentRevisionId = revisionId;
     data.controlRevisionId = revisionId;
     data.forwardingRevisionId = revisionId;
+    data.alarmRefreshVersion++;
     data.equipmentRefreshVersion++;
     data.controlRefreshVersion++;
     data.forwardingRefreshVersion++;
@@ -724,9 +733,11 @@ async function findDraftRevision() {
     data.pointRefreshVersion++;
     data.bindingRevisionId = revisionId;
     data.screenRevisionId = revisionId;
+    data.alarmRevisionId = revisionId;
     data.equipmentRevisionId = revisionId;
     data.controlRevisionId = revisionId;
     data.forwardingRevisionId = revisionId;
+    data.alarmRefreshVersion++;
     data.equipmentRefreshVersion++;
     data.controlRefreshVersion++;
     data.forwardingRefreshVersion++;
@@ -752,7 +763,7 @@ function draftChanged(source, revisionId) {
   if (!data.savedChangeKinds.includes(source)) data.savedChangeKinds.push(source);
   data.editingMessage = "修改已保存，发布后生效。";
   if (data.flow.review) cancelSimpleReview(false);
-  for (const editor of ["channel", "point", "binding", "screen", "equipment", "forwarding", "control"]) {
+  for (const editor of ["channel", "point", "binding", "screen", "alarm", "equipment", "forwarding", "control"]) {
     if (editor === source) continue;
     data[`${editor}RevisionId`] = revisionId;
     data[`${editor}RefreshVersion`]++;
@@ -1136,7 +1147,7 @@ function flowFailure(error, fallback) {
 function adoptEngineeringDraft(draft) {
   const data = state.engineering;
   if (data.pendingEdits || simpleFlowLocked(data)) return false;
-  for (const editor of ["channel", "point", "binding", "screen", "equipment", "forwarding", "control"]) {
+  for (const editor of ["channel", "point", "binding", "screen", "alarm", "equipment", "forwarding", "control"]) {
     data[`${editor}RevisionId`] = draft.revisionId;
     data[`${editor}RefreshVersion`]++;
   }
@@ -1504,7 +1515,7 @@ function renderSimpleEngineering() {
       add(`${channel.channelId} · ${channel.protocolId} · ${settings ? `${settings.remoteAddress}:${settings.port}` : "高级运行模型"} · ${channel.enabled ? "配置启用" : "配置停用"}`);
     }
     if (flow.review.channels.length > 8) add(`另有 ${flow.review.channels.length - 8} 个通道，发布范围包含该节点全部配置。`);
-    if (data.savedChangeKinds.length) add(`本次会话保存：${data.savedChangeKinds.map(kind => ({channel: "采集连接", point: "点表", binding: "输入绑定", screen: "监控画面", equipment: "站点与设备", forwarding: "转发配置", control: "控制策略"})[kind]).join("、")}。`);
+    if (data.savedChangeKinds.length) add(`本次会话保存：${data.savedChangeKinds.map(kind => ({channel: "采集连接", point: "点表", binding: "输入绑定", screen: "监控画面", alarm: "告警规则", equipment: "站点与设备", forwarding: "转发配置", control: "控制策略"})[kind]).join("、")}。`);
     add(flow.review.activationRequired ? "首次启用：确认后将应用节点配置，可能开始连接已启用设备。" : "连接参数变化可能引起重连。确认后仅派发此任务，不自动重复下发。");
     document.querySelector("#publication-dispatch-button").hidden = true;
   }
@@ -1925,6 +1936,8 @@ async function loadOpsHistory(nextPage = false) {
     if (!events) params.set("afterSessionEpoch", cursor.sessionEpoch);
     params.set("afterSequence", cursor.sequence);
   }
+  ops.historySamples = [];
+  ops.historyNextAfter = null;
   ops.historyLoading = true;
   ops.historyMessage = "正在读取历史样本…";
   renderOpsHistory();
@@ -1936,6 +1949,8 @@ async function loadOpsHistory(nextPage = false) {
     if (!opsIsActive(generation)) return;
     if (response.status === 401) { expireSession(); return; }
     if (!response.ok) {
+      ops.historySamples = [];
+      ops.historyNextAfter = null;
       ops.historyMessage = response.status === 403
         ? "当前会话没有此点的历史读取权限。"
         : publicError(payload, "历史查询暂不可用，请稍后重试");
@@ -1980,7 +1995,11 @@ async function loadOpsHistory(nextPage = false) {
         : `已显示 ${payload.samples.length} 条，时间窗内还有记录；请缩小范围。`
       : `第 ${ops.historyPage} 页，共 ${payload.samples.length} 条；已到时间窗末尾。`;
   } catch (_) {
-    if (opsIsActive(generation)) ops.historyMessage = "历史查询失败，请稍后重试。";
+    if (opsIsActive(generation)) {
+      ops.historySamples = [];
+      ops.historyNextAfter = null;
+      ops.historyMessage = "历史查询失败，请稍后重试。";
+    }
   } finally {
     if (opsIsActive(generation)) {
       ops.historyLoading = false;
@@ -2133,6 +2152,13 @@ async function syncOpsPoint(generation) {
   }
 }
 
+function openOpsHistory(reference) {
+  state.opsProjectId = reference.projectId;
+  state.opsOpenPoint = {...reference, history: true, nonce: ++state.opsOpenNonce};
+  state.opsView = "history";
+  renderRoute();
+}
+
 function selectOpsProject(projectId) {
   if (state.opsProjectId === projectId) return;
   state.opsProjectId = projectId;
@@ -2142,11 +2168,12 @@ function selectOpsProject(projectId) {
 
 function renderOpsViews() {
   const visible = window.location.pathname === "/ops" && !!state.session;
-  for (const view of ["screen", "realtime", "history", "equipment", "control"])
+  for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control"])
     document.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(state.opsView === view));
   const screen = document.querySelector("#ops-screen-pane");
   const equipment = document.querySelector("#ops-equipment-pane");
   const data = document.querySelector("#ops-data-pane");
+  const alarms = document.querySelector("#ops-alarm-tools");
   const advanced = document.querySelector("#ops-point-tools");
   if (screen) screen.hidden = state.opsView !== "screen";
   if (equipment) equipment.hidden = state.opsView !== "equipment";
@@ -2155,6 +2182,7 @@ function renderOpsViews() {
     data.hidden = !["realtime", "history"].includes(state.opsView);
     data.setAttribute("aria-labelledby", `ops-tab-${state.opsView === "history" ? "history" : "realtime"}`);
   }
+  if (alarms) { alarms.hidden = state.opsView !== "alarms"; if (state.opsView === "alarms") alarms.open = true; }
   if (advanced) advanced.hidden = state.opsView !== "realtime";
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
   window.PowerCommChannelUI?.updateDataBrowser?.({epoch: state.epoch, visible: visible && !data?.hidden,
@@ -2173,14 +2201,15 @@ function renderRoute() {
   if (window.location.pathname !== "/engineering") window.PowerCommChannelUI?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
     csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession, onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
   window.PowerCommChannelUI?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
-
+  window.PowerCommChannelUI?.updatePointDiagnostics?.({epoch: state.epoch, visible: window.location.pathname === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
   renderOpsViews();
   window.PowerCommChannelUI?.updateControlRuntime?.({epoch:state.epoch,visible:window.location.pathname==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
     actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
   window.PowerCommChannelUI?.updateEquipmentRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
-  window.PowerCommChannelUI?.updateScreenRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "screen", onSessionExpired: expireSession});
+  window.PowerCommChannelUI?.updateAlarmRuntime?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open, onSessionExpired: expireSession});
+  window.PowerCommChannelUI?.updateScreenRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory});
   if (window.location.pathname !== "/ops" && state.ops.active) stopOpsMonitor();
   if (!state.session) {
     if (window.location.pathname !== "/login")
@@ -2316,14 +2345,19 @@ document.querySelector("#logout-button").addEventListener("click", async () => {
   }
 });
 
-for (const view of ["screen", "realtime", "history", "equipment", "control"]) {
+document.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
+  window.PowerCommChannelUI?.updateAlarmRuntime?.({epoch: state.epoch, csrfToken: state.csrfToken,
+    visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open,
+    onSessionExpired: expireSession});
+});
+for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control"]) {
   document.querySelector(`#ops-tab-${view}`)?.addEventListener("click", () => {
     state.opsView = view;
     state.opsOpenPoint = null;
     renderRoute();
   });
   document.querySelector(`#ops-tab-${view}`)?.addEventListener("keydown", event => {
-    const views = ["screen", "realtime", "history", "equipment", "control"];
+    const views = ["screen", "realtime", "history", "alarms", "equipment", "control"];
     let next;
     if (event.key === "ArrowRight") next = views[(views.indexOf(view) + 1) % views.length];
     if (event.key === "ArrowLeft") next = views[(views.indexOf(view) + views.length - 1) % views.length];
@@ -2448,12 +2482,14 @@ document.querySelector("#project-select").addEventListener("change", event => {
   state.engineering.pointRefreshVersion++;
   state.engineering.bindingRevisionId = "";
   state.engineering.screenRevisionId = "";
+  state.engineering.alarmRevisionId = "";
   state.engineering.equipmentRevisionId = "";
-  state.engineering.controlRevisionId = "";
-  state.engineering.forwardingRevisionId = "";
+    state.engineering.controlRevisionId = "";
+    state.engineering.forwardingRevisionId = "";
+  state.engineering.alarmRefreshVersion++;
   state.engineering.equipmentRefreshVersion++;
-  state.engineering.controlRefreshVersion++;
-  state.engineering.forwardingRefreshVersion++;
+    state.engineering.controlRefreshVersion++;
+    state.engineering.forwardingRefreshVersion++;
   state.engineering.bindingRefreshVersion++;
   document.querySelector("#draft-prepare-revision-version").value = "";
   document.querySelector("#draft-prepare-artifact-version").value = "";

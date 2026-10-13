@@ -57,7 +57,127 @@ private slots:
     void invalidPathReportsUnavailable();
     void managedSenderRetainsUntilExactDurableReceipt();
     void collectorCapturesRepeatedSoeInMixedProtocolProject();
+    void recoveryCursorFencesPriorWritesAndPreservesEmptyIdentity();
+    void recoveryCursorExposesPriorWriteFailure();
+    void sharedCollectorCapturesBeforeCurrentFenceExactlyOnce();
 };
+
+void DurableEventQueueTests::recoveryCursorFencesPriorWritesAndPreservesEmptyIdentity()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("events.db"));
+    QString stream;
+    {
+        DurableEventQueue queue;
+        QVERIFY(open(queue, path));
+        QSignalSpy cursors(&queue, &DurableEventQueue::recoveryCursorReady);
+        QVERIFY(queue.requestRecoveryCursor("empty", "project-a", "node-1"));
+        QTRY_COMPARE(cursors.size(), 1);
+        const auto empty = cursors.at(0).at(1).toJsonObject();
+        QVERIFY(!empty.contains("errorCode"));
+        stream = empty.value("streamId").toString();
+        QVERIFY(!stream.isEmpty());
+        QCOMPARE(empty.value("replayFrom").toString(), QString("1"));
+        QCOMPARE(empty.value("nextSequence").toString(), QString("1"));
+        QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+        QVERIFY(queue.requestRecoveryCursor("frozen", "project-a", "node-1"));
+        QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+        QTRY_COMPARE(cursors.size(), 2);
+        const auto frozen = cursors.at(1).at(1).toJsonObject();
+        QCOMPARE(frozen.value("streamId").toString(), stream);
+        QCOMPARE(frozen.value("nextSequence").toString(), QString("2"));
+        QCOMPARE(frozen.value("failureGeneration").toString(), QString("0"));
+        QTRY_COMPARE(queue.status().value("count").toInt(), 2);
+        queue.acknowledge(stream, 2, "locallyPersisted", "checkpoint-1");
+        QVERIFY(queue.requestRecoveryCursor("after-ack", "project-a", "node-1"));
+        QTRY_COMPARE(cursors.size(), 3);
+        const auto retained = cursors.at(2).at(1).toJsonObject();
+        QCOMPARE(retained.value("replayFrom").toString(), QString("2"));
+        QCOMPARE(retained.value("nextSequence").toString(), QString("3"));
+    }
+    DurableEventQueue queue;
+    QVERIFY(open(queue, path));
+    QSignalSpy cursors(&queue, &DurableEventQueue::recoveryCursorReady);
+    QVERIFY(queue.requestRecoveryCursor("restart", "project-a", "node-1"));
+    QTRY_COMPARE(cursors.size(), 1);
+    const auto restored = cursors.at(0).at(1).toJsonObject();
+    QCOMPARE(restored.value("streamId").toString(), stream);
+    QCOMPARE(restored.value("replayFrom").toString(), QString("2"));
+    QCOMPARE(restored.value("nextSequence").toString(), QString("3"));
+    QVERIFY(!queue.requestRecoveryCursor("invalid/id", "project-a", "node-1"));
+}
+
+void DurableEventQueueTests::recoveryCursorExposesPriorWriteFailure()
+{
+    QTemporaryDir directory;
+    DurableEventQueue::Limits limits;
+    limits.maximumEvents = 1;
+    DurableEventQueue queue(limits);
+    QVERIFY(open(queue, directory.filePath("events.db")));
+    QSignalSpy cursors(&queue, &DurableEventQueue::recoveryCursorReady);
+    QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+    QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+    QVERIFY(queue.requestRecoveryCursor("failed-prior-write", "project-a", "node-1"));
+    QTRY_COMPARE(cursors.size(), 1);
+    const auto cursor = cursors.at(0).at(1).toJsonObject();
+    QCOMPARE(cursor.value("nextSequence").toString(), QString("2"));
+    QCOMPARE(cursor.value("failureGeneration").toString(), QString("1"));
+    QCOMPARE(queue.status().value("count").toInt(), 1);
+    DurableEventQueue unavailable;
+    QSignalSpy refused(&unavailable, &DurableEventQueue::recoveryCursorReady);
+    QVERIFY(unavailable.requestRecoveryCursor("not-ready", "project-a", "node-1"));
+    QTRY_COMPARE(refused.size(), 1);
+    QCOMPARE(refused.at(0).at(1).toJsonObject().value("errorCode").toString(), QString("EVENT_QUEUE_NOT_READY"));
+}
+
+void DurableEventQueueTests::sharedCollectorCapturesBeforeCurrentFenceExactlyOnce()
+{
+    QTemporaryDir directory;
+    DurableEventQueue queue;
+    QVERIFY(open(queue, directory.filePath("events.db")));
+    ProjectModel model;
+    ChannelDefinition channel;
+    channel.id = {"input"}; channel.name = "Input";
+    Iec104ClientConfig config; config.remoteAddress = "127.0.0.1";
+    channel.config = config; model.channels.append(channel);
+    PointDefinition point; point.id = {"point-1"}; point.name = "Point";
+    model.points.append(point);
+    PointBinding binding; binding.id = {"binding-1"}; binding.pointId = point.id;
+    binding.channelId = channel.id; binding.address = Iec104Address{1, 1};
+    model.bindings.append(binding);
+    ProjectRuntime runtime;
+    QVERIFY(runtime.load(model, {}));
+    Scada::ManagedPointSource source;
+    QVERIFY(source.attach(&runtime)); QVERIFY(source.canStream());
+    Scada::SoeEventCollector collector;
+    QVERIFY(collector.attach(&runtime, &queue, "project-a", "node-1", "revision-1", true));
+    QObject::connect(&source, &Scada::ManagedPointSource::rawObserved,
+        &collector, &Scada::SoeEventCollector::observe, Qt::DirectConnection);
+    QSignalSpy cursors(&queue, &DurableEventQueue::recoveryCursorReady);
+    bool fencesAccepted = true;
+    QObject::connect(&source, &Scada::ManagedPointSource::observed, &source,
+        [&](const PointStoreEvent &event) {
+            fencesAccepted = fencesAccepted && queue.requestRecoveryCursor(
+                QStringLiteral("store-%1").arg(event.sequence), "project-a", "node-1");
+        }, Qt::DirectConnection);
+    for (int i = 0; i < 4; ++i) {
+        PointValue value; value.pointId = point.id; value.value = bool(i % 2);
+        value.eventKind = i == 3 ? PointEventKind::CurrentValue : PointEventKind::SequenceOfEvents;
+        value.quality.protocolRawCode = QByteArray(1, char(0));
+        value.receiveTimestamp.absoluteUtc = QDateTime::currentDateTimeUtc();
+        PropagationContext origin; origin.originBindingId = binding.id;
+        origin.originChannelId = channel.id; origin.originGeneration = 7;
+        QVERIFY(runtime.pointStore()->update(value, origin));
+    }
+    QTRY_COMPARE(cursors.size(), 4);
+    QVERIFY(fencesAccepted);
+    for (int i = 0; i < 4; ++i)
+        QCOMPARE(cursors.at(i).at(1).toJsonObject().value("nextSequence").toString(),
+            QString::number(qMin(i + 2, 4)));
+    QCOMPARE(queue.status().value("count").toInt(), 3);
+    QCOMPARE(collector.status().value("queuedEvents").toString(), QString("3"));
+    QVERIFY(collector.status().value("externallyFed").toBool());
+}
 
 void DurableEventQueueTests::managedSenderRetainsUntilExactDurableReceipt()
 {

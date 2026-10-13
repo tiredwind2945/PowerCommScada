@@ -2,6 +2,7 @@
 
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
+#include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/history/HistoryTrendReducer.h"
 #include "powercommscada/integration/forward/EventHistorySampleCodec.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
@@ -9,6 +10,7 @@
 #include "powercommscada/identity/Session.h"
 
 #include <QJsonArray>
+#include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QHash>
 #include <QMutexLocker>
@@ -17,6 +19,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QUrl>
+#include <QThread>
 
 #include <algorithm>
 #include <memory>
@@ -406,106 +409,145 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::query(
 QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryEvents(
     const transport::HttpRequest &request) { return queryImpl(request, true); }
 
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
+    const transport::HttpRequest &request, QString projectId, QStringList pointIds,
+    bool trend, ReadOperation operation)
+{
+    const auto context = session_http::responseContext(request);
+    auto token = sessionCookie(request);
+    if (token.isEmpty()) return QtFuture::makeReadyValueFuture(error(context, 401,
+        QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期")));
+    const auto unavailable = [context, trend] {
+        return error(context, 503, trend ? QStringLiteral("HISTORY_TREND_UNAVAILABLE")
+            : QStringLiteral("HISTORY_QUERY_UNAVAILABLE"), QStringLiteral("历史查询暂不可用"));
+    };
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_stopping || m_inFlight >= MaximumInFlight) {
+            ++m_rejected;
+            session_http::wipe(token);
+            return QtFuture::makeReadyValueFuture(unavailable());
+        }
+        ++m_inFlight;
+    }
+    auto promise = std::make_shared<QPromise<transport::HttpResponse>>();
+    promise->start();
+    auto future = promise->future();
+    // Admission, including queue time and authorization waits, is one bounded task.
+    const QDeadlineTimer deadline(MaximumTaskMilliseconds);
+    m_pool.start([this, promise, context, projectId = std::move(projectId),
+                  pointIds = std::move(pointIds), operation = std::move(operation),
+                  unavailable, deadline, rawToken = QString::fromLatin1(token)]() mutable {
+        struct TaskEnd {
+            HistoryQueryHttpApi *self;
+            QString &token;
+            ~TaskEnd() {
+                session_http::wipe(token);
+                QMutexLocker lock(&self->m_mutex);
+                --self->m_inFlight;
+            }
+        } end{this, rawToken};
+        const Reauthorize authorize = [&]() -> std::optional<transport::HttpResponse> {
+            const auto authUnavailable = [&] {
+                return error(context, 503, QStringLiteral("AUTH_UNAVAILABLE"),
+                    QStringLiteral("认证服务暂不可用"));
+            };
+            {
+                QMutexLocker lock(&m_mutex);
+                if (m_stopping || deadline.hasExpired()) return unavailable();
+            }
+            identity::CurrentSessionResult current;
+            try {
+                auto submitted = m_auth.submit(identity::CurrentSessionRequest{rawToken, {}, false});
+                if (!submitted.accepted()) return authUnavailable();
+                QDeadlineTimer wait(std::min(MaximumAuthenticationWaitMilliseconds, deadline.remainingTime()));
+                while (!submitted.result.isFinished() && !wait.hasExpired()) QThread::msleep(2);
+                if (wait.hasExpired() || !submitted.result.isFinished()
+                    || submitted.result.isCanceled()) return authUnavailable();
+                current = submitted.result.result();
+            } catch (...) { return authUnavailable(); }
+            if (current.outcome == identity::CurrentSessionOutcome::InvalidSession)
+                return error(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+            const auto now = QDateTime::currentDateTimeUtc();
+            const auto age = current.evaluatedAtUtc.msecsTo(now);
+            if (!current.succeeded() || !current.evaluatedAtUtc.isValid()
+                || current.evaluatedAtUtc.timeSpec() != Qt::UTC
+                || age < 0 || age > MaximumAuthenticationWaitMilliseconds)
+                return authUnavailable();
+            const auto &session = *current.success;
+            if (identity::SessionTokenService{}.evaluate(session.session, session.user, now)
+                != identity::SessionState::Active)
+                return error(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+            if (session.authorization.authzVersion == 0
+                || session.authorization.authzVersion != session.user.authzVersion)
+                return authUnavailable();
+            for (const auto &pointId : pointIds) {
+                identity::ResourceContext resource;
+                resource.projectId = projectId;
+                resource.scopeIds.insert(identity::ScopeType::Point, pointId);
+                if (!identity::AuthorizationEvaluator{}.allows(session.user.userId,
+                        session.authorization.bindings, QStringLiteral("history.read"), resource, now))
+                    return error(context, 403, QStringLiteral("HISTORY_ACCESS_DENIED"),
+                        QStringLiteral("无权读取请求点位的历史"));
+            }
+            {
+                QMutexLocker lock(&m_mutex);
+                if (m_stopping || deadline.hasExpired()) return unavailable();
+            }
+            return std::nullopt;
+        };
+        transport::HttpResponse result = unavailable();
+        try {
+            if (const auto denied = authorize()) result = *denied;
+            else {
+                try { if (operation) result = operation(authorize); }
+                catch (...) { result = unavailable(); }
+                // Errors, cursors, empty pages and reduced series also require a fresh grant.
+                if (const auto denied = authorize()) result = *denied;
+            }
+        } catch (...) { result = unavailable(); }
+        promise->addResult(std::move(result));
+        promise->finish();
+    });
+    session_http::wipe(token);
+    return future;
+}
+
 QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryImpl(
     const transport::HttpRequest &request, bool events)
 {
     const auto parsed = parseQuery(request, events);
     if (!parsed) return QtFuture::makeReadyValueFuture(error(request, 400,
         QStringLiteral("HISTORY_QUERY_INVALID"), QStringLiteral("历史查询参数无效")));
-    const QByteArray token = sessionCookie(request);
-    if (token.isEmpty()) return QtFuture::makeReadyValueFuture(error(request, 401,
-        QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期")));
-    auto current = m_auth.submit(identity::CurrentSessionRequest{
-        QString::fromLatin1(token), {}, false});
-    if (!current.accepted()) return QtFuture::makeReadyValueFuture(error(request, 503,
-        QStringLiteral("AUTH_UNAVAILABLE"), QStringLiteral("认证服务暂不可用")));
-    const transport::HttpRequest context{request.method, request.path, {}, {}, {},
-                                          request.requestId, {}};
-    auto promise = std::make_shared<QPromise<transport::HttpResponse>>();
-    promise->start();
-    auto future = promise->future();
-    current.result.then(this, [this, promise, context, query = *parsed, events]
-                        (identity::CurrentSessionResult result) {
-        auto fail = [&](int status, QString code, QString message) {
-            promise->addResult(error(context, status, std::move(code), std::move(message)));
-            promise->finish();
-        };
-        if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
-            fail(401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"));
-            return;
-        }
-        if (!result.succeeded() || !result.evaluatedAtUtc.isValid()
-            || result.evaluatedAtUtc.timeSpec() != Qt::UTC) {
-            fail(503, QStringLiteral("AUTH_UNAVAILABLE"), QStringLiteral("认证服务暂不可用"));
-            return;
-        }
-        const auto &session = *result.success;
-        identity::ResourceContext resource;
-        resource.projectId = query.projectId;
-        resource.scopeIds.insert(identity::ScopeType::Point, query.pointId);
-        if (session.authorization.authzVersion == 0
-            || session.authorization.authzVersion != session.user.authzVersion
-            || identity::SessionTokenService{}.evaluate(
-                   session.session, session.user, result.evaluatedAtUtc)
-                   != identity::SessionState::Active
-            || !identity::AuthorizationEvaluator{}.allows(
-                session.user.userId, session.authorization.bindings,
-                QStringLiteral("history.read"), resource, result.evaluatedAtUtc)) {
-            fail(403, QStringLiteral("HISTORY_ACCESS_DENIED"), QStringLiteral("无权读取该点位历史"));
-            return;
-        }
-        bool rejected = false;
-        {
-            QMutexLocker lock(&m_mutex);
-            if (m_stopping || m_inFlight >= MaximumInFlight) {
-                ++m_rejected;
-                rejected = true;
-            } else ++m_inFlight;
-        }
-        if (rejected) {
-            fail(503, QStringLiteral("HISTORY_QUERY_UNAVAILABLE"),
-                 QStringLiteral("历史查询繁忙或正在停止"));
-            return;
-        }
-        m_pool.start([this, promise, context, query, events] {
+    const auto context = session_http::responseContext(request);
+    return readAuthorized(request, parsed->projectId, {parsed->pointId}, false,
+        [this, context, query = *parsed, events](const Reauthorize &) {
             HistoryQuery bounded = query;
             bounded.limit += 1;
-            if (events) {
-                promise->addResult(eventHistoryResponse(context, query, bounded, m_eventReader));
-                promise->finish();
-                QMutexLocker lock(&m_mutex);
-                --m_inFlight;
-                return;
-            }
+            if (events) return eventHistoryResponse(context, query, bounded, m_eventReader);
+            if (!m_reader) return error(context, 503, QStringLiteral("HISTORY_QUERY_UNAVAILABLE"),
+                QStringLiteral("历史查询暂不可用"));
             const auto rows = m_reader(bounded);
-            if (!rows || !validRows(rows.value(), bounded)) {
-                promise->addResult(error(context, 503,
-                    QStringLiteral("HISTORY_QUERY_UNAVAILABLE"),
-                    QStringLiteral("历史查询暂不可用")));
-            } else {
-                QJsonArray samples;
-                const bool truncated = rows.value().size() > query.limit;
-                const qsizetype count = std::min(rows.value().size(), query.limit);
-                for (qsizetype i = 0; i < count; ++i) {
-                    samples.append(sampleJson(rows.value().at(i)));
-                }
-                promise->addResult(response({{QStringLiteral("schemaVersion"), 1},
-                    {QStringLiteral("projectId"), query.projectId},
-                    {QStringLiteral("pointId"), query.pointId},
-                    {QStringLiteral("from"), instant(query.from)},
-                    {QStringLiteral("through"), instant(query.through)},
-                    {QStringLiteral("truncated"), truncated},
-                    {QStringLiteral("nextAfter"), truncated
-                        ? QJsonValue(cursorJson(cursorOf(rows.value().at(count - 1))))
-                        : QJsonValue(QJsonValue::Null)},
-                    {QStringLiteral("samples"), samples}}));
-            }
-            promise->finish();
-            QMutexLocker lock(&m_mutex);
-            --m_inFlight;
+            if (!rows || !validRows(rows.value(), bounded))
+                return error(context, 503, QStringLiteral("HISTORY_QUERY_UNAVAILABLE"),
+                    QStringLiteral("历史查询暂不可用"));
+            QJsonArray samples;
+            const bool truncated = rows.value().size() > query.limit;
+            const qsizetype count = std::min(rows.value().size(), query.limit);
+            for (qsizetype i = 0; i < count; ++i) samples.append(sampleJson(rows.value().at(i)));
+            return response({{QStringLiteral("schemaVersion"), 1},
+                {QStringLiteral("projectId"), query.projectId},
+                {QStringLiteral("pointId"), query.pointId},
+                {QStringLiteral("from"), instant(query.from)},
+                {QStringLiteral("through"), instant(query.through)},
+                {QStringLiteral("truncated"), truncated},
+                {QStringLiteral("nextAfter"), truncated
+                    ? QJsonValue(cursorJson(cursorOf(rows.value().at(count - 1))))
+                    : QJsonValue(QJsonValue::Null)},
+                {QStringLiteral("samples"), samples}});
         });
-    });
-    return future;
 }
 
 QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
@@ -514,145 +556,61 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
     const auto parsed = parseTrendQuery(request);
     if (!parsed) return QtFuture::makeReadyValueFuture(error(request, 400,
         QStringLiteral("HISTORY_TREND_QUERY_INVALID"), QStringLiteral("多点历史查询参数无效")));
-    const QByteArray token = sessionCookie(request);
-    if (token.isEmpty()) return QtFuture::makeReadyValueFuture(error(request, 401,
-        QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期")));
-    auto current = m_auth.submit(identity::CurrentSessionRequest{
-        QString::fromLatin1(token), {}, false});
-    if (!current.accepted()) return QtFuture::makeReadyValueFuture(error(request, 503,
-        QStringLiteral("AUTH_UNAVAILABLE"), QStringLiteral("认证服务暂不可用")));
-    const transport::HttpRequest context{request.method, request.path, {}, {}, {},
-                                          request.requestId, {}};
-    auto promise = std::make_shared<QPromise<transport::HttpResponse>>();
-    promise->start();
-    auto future = promise->future();
-    current.result.then(this, [this, promise, context, query = *parsed]
-                        (identity::CurrentSessionResult result) {
-        auto fail = [&](int status, QString code, QString message) {
-            promise->addResult(error(context, status, std::move(code), std::move(message)));
-            promise->finish();
-        };
-        if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
-            fail(401, QStringLiteral("AUTH_SESSION_INVALID"),
-                 QStringLiteral("登录会话无效或已过期"));
-            return;
-        }
-        if (!result.succeeded() || !result.evaluatedAtUtc.isValid()
-            || result.evaluatedAtUtc.timeSpec() != Qt::UTC) {
-            fail(503, QStringLiteral("AUTH_UNAVAILABLE"),
-                 QStringLiteral("认证服务暂不可用"));
-            return;
-        }
-        const auto &session = *result.success;
-        if (session.authorization.authzVersion == 0
-            || session.authorization.authzVersion != session.user.authzVersion
-            || identity::SessionTokenService{}.evaluate(
-                   session.session, session.user, result.evaluatedAtUtc)
-                   != identity::SessionState::Active) {
-            fail(403, QStringLiteral("HISTORY_ACCESS_DENIED"),
-                 QStringLiteral("无权读取该点集历史"));
-            return;
-        }
-        for (const auto &pointId : query.pointIds) {
-            identity::ResourceContext resource;
-            resource.projectId = query.projectId;
-            resource.scopeIds.insert(identity::ScopeType::Point, pointId);
-            if (!identity::AuthorizationEvaluator{}.allows(
-                    session.user.userId, session.authorization.bindings,
-                    QStringLiteral("history.read"), resource, result.evaluatedAtUtc)) {
-                fail(403, QStringLiteral("HISTORY_ACCESS_DENIED"),
-                     QStringLiteral("无权读取该点集历史"));
-                return;
-            }
-        }
-        bool rejected = false;
-        {
-            QMutexLocker lock(&m_mutex);
-            if (m_stopping || m_inFlight >= MaximumInFlight) {
-                ++m_rejected;
-                rejected = true;
-            } else ++m_inFlight;
-        }
-        if (rejected) {
-            fail(503, QStringLiteral("HISTORY_TREND_UNAVAILABLE"),
-                 QStringLiteral("多点历史查询繁忙或正在停止"));
-            return;
-        }
-        m_pool.start([this, promise, context, query] {
+    const auto context = session_http::responseContext(request);
+    return readAuthorized(request, parsed->projectId, parsed->pointIds, true,
+        [this, context, query = *parsed](const Reauthorize &authorize) {
             QJsonArray series;
-            int failureStatus = 0;
-            QString failureCode;
-            QString failureMessage;
             for (const auto &pointId : query.pointIds) {
+                // Stop before reading another point if any part of the request loses authorization.
+                if (const auto denied = authorize()) return *denied;
                 HistoryQuery part{query.projectId, pointId, query.from,
                     query.through, query.preserveBreaks
                         ? history::HistoryTrendReducer::MaximumInputSamples + 1
                         : query.perPoint + 1, std::nullopt};
+                if (!m_reader) return error(context, 503, QStringLiteral("HISTORY_TREND_UNAVAILABLE"),
+                    QStringLiteral("多点历史查询暂不可用"));
                 const auto rows = m_reader(part);
-                if (!rows || !validRows(rows.value(), part)) {
-                    failureStatus = 503;
-                    failureCode = QStringLiteral("HISTORY_TREND_UNAVAILABLE");
-                    failureMessage = QStringLiteral("多点历史查询暂不可用");
-                    break;
-                }
+                if (!rows || !validRows(rows.value(), part))
+                    return error(context, 503, QStringLiteral("HISTORY_TREND_UNAVAILABLE"),
+                        QStringLiteral("多点历史查询暂不可用"));
                 QJsonArray samples;
                 QJsonObject item{{QStringLiteral("pointId"), pointId}};
                 if (query.preserveBreaks) {
-                    if (rows.value().size() > history::HistoryTrendReducer::MaximumInputSamples) {
-                        failureStatus = 409;
-                        failureCode = QStringLiteral("HISTORY_TREND_WINDOW_TOO_DENSE");
-                        failureMessage = QStringLiteral("时间窗样本超过有界扫描范围，请缩小时间窗");
-                        break;
-                    }
+                    if (rows.value().size() > history::HistoryTrendReducer::MaximumInputSamples)
+                        return error(context, 409, QStringLiteral("HISTORY_TREND_WINDOW_TOO_DENSE"),
+                            QStringLiteral("时间窗样本超过有界扫描范围，请缩小时间窗"));
                     QVector<qsizetype> selected;
-                    const auto outcome = history::HistoryTrendReducer::select(
-                        rows.value(), query.perPoint, &selected);
+                    const auto outcome = history::HistoryTrendReducer::select(rows.value(), query.perPoint, &selected);
                     if (outcome != history::TrendReductionOutcome::Reduced) {
-                        failureStatus = outcome == history::TrendReductionOutcome::InsufficientBudget
-                            ? 422 : 503;
-                        failureCode = outcome == history::TrendReductionOutcome::InsufficientBudget
-                            ? QStringLiteral("HISTORY_TREND_BUDGET_INSUFFICIENT")
-                            : QStringLiteral("HISTORY_TREND_UNAVAILABLE");
-                        failureMessage = outcome == history::TrendReductionOutcome::InsufficientBudget
-                            ? QStringLiteral("关键变化超过返回预算，请缩小点集或时间窗")
-                            : QStringLiteral("多点历史查询暂不可用");
-                        break;
+                        const bool budget = outcome == history::TrendReductionOutcome::InsufficientBudget;
+                        return error(context, budget ? 422 : 503,
+                            budget ? QStringLiteral("HISTORY_TREND_BUDGET_INSUFFICIENT")
+                                : QStringLiteral("HISTORY_TREND_UNAVAILABLE"),
+                            budget ? QStringLiteral("关键变化超过返回预算，请缩小点集或时间窗")
+                                : QStringLiteral("多点历史查询暂不可用"));
                     }
-                    for (const qsizetype index : selected)
-                        samples.append(sampleJson(rows.value().at(index)));
+                    for (const qsizetype index : selected) samples.append(sampleJson(rows.value().at(index)));
                     item.insert(QStringLiteral("truncated"), false);
-                    item.insert(QStringLiteral("scannedCount"),
-                                static_cast<int>(rows.value().size()));
+                    item.insert(QStringLiteral("scannedCount"), static_cast<int>(rows.value().size()));
                 } else {
                     const bool truncated = rows.value().size() > query.perPoint;
                     const qsizetype count = std::min(rows.value().size(), query.perPoint);
-                    for (qsizetype i = 0; i < count; ++i)
-                        samples.append(sampleJson(rows.value().at(i)));
+                    for (qsizetype i = 0; i < count; ++i) samples.append(sampleJson(rows.value().at(i)));
                     item.insert(QStringLiteral("truncated"), truncated);
                 }
                 item.insert(QStringLiteral("samples"), samples);
                 series.append(item);
             }
-            if (failureStatus) {
-                promise->addResult(error(context, failureStatus,
-                    std::move(failureCode), std::move(failureMessage)));
-            } else {
-                promise->addResult(response({{QStringLiteral("schemaVersion"), 1},
-                    {QStringLiteral("projectId"), query.projectId},
-                    {QStringLiteral("from"), instant(query.from)},
-                    {QStringLiteral("through"), instant(query.through)},
-                    {QStringLiteral("sampling"), query.preserveBreaks
-                        ? QStringLiteral("preserveBreaks") : QStringLiteral("raw")},
-                    {QStringLiteral("requestedMaxSamples"), static_cast<int>(query.maximumSamples)},
-                    {QStringLiteral("limitPerPoint"), static_cast<int>(query.perPoint)},
-                    {QStringLiteral("series"), series}}));
-            }
-            promise->finish();
-            QMutexLocker lock(&m_mutex);
-            --m_inFlight;
+            return response({{QStringLiteral("schemaVersion"), 1},
+                {QStringLiteral("projectId"), query.projectId},
+                {QStringLiteral("from"), instant(query.from)},
+                {QStringLiteral("through"), instant(query.through)},
+                {QStringLiteral("sampling"), query.preserveBreaks
+                    ? QStringLiteral("preserveBreaks") : QStringLiteral("raw")},
+                {QStringLiteral("requestedMaxSamples"), static_cast<int>(query.maximumSamples)},
+                {QStringLiteral("limitPerPoint"), static_cast<int>(query.perPoint)},
+                {QStringLiteral("series"), series}});
         });
-    });
-    return future;
 }
 
-}  // namespace powercommscada::app
+} // namespace powercommscada::app

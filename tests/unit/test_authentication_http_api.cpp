@@ -4,6 +4,7 @@
 #include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
 #include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/transport/QtHttpTransport.h"
 #include "powercommscada/transport/IWebSocketPeer.h"
 #include "powercommscada/project/PublicationPreparationWorker.h"
@@ -18,12 +19,17 @@
 #include <QTimer>
 #include <QThread>
 #include <QSignalSpy>
+#include <QPromise>
+#include <QPointer>
 #include <QNetworkRequest>
+#include <QNetworkCookie>
+#include <QNetworkCookieJar>
 #include <QWebSocket>
 #include <QTest>
 
 #include <memory>
 #include <atomic>
+#include <stdexcept>
 
 using namespace powercommscada;
 
@@ -38,6 +44,7 @@ struct BackendState
     QString sourceKey;
     bool loggedIn = false;
     bool allowUserLookup = true;
+    std::atomic<int> currentSessionCalls{0};
 };
 
 class FakeWebSocketPeer final : public transport::IWebSocketPeer
@@ -105,6 +112,7 @@ public:
     identity::CurrentSessionResult currentSession(
         identity::CurrentSessionRequest request) override
     {
+        ++m_state->currentSessionCalls;
         if (!m_state->loggedIn || request.rawToken != m_state->issued.rawToken) {
             return {identity::CurrentSessionOutcome::InvalidSession,
                     identity::CurrentSessionDiagnostic::SessionNotFound,
@@ -240,6 +248,12 @@ QByteArray cookieValue(const QVector<QByteArray> &setCookies,
     }
     return {};
 }
+
+// QObject's weak pointer expires after member destruction, which proves the
+// captured SecretValue has been destroyed even when Qt skips the continuation.
+struct ObservedSecret final : QObject {
+    app::SecretValue token{QByteArray(43,'A')};
+};
 
 transport::HttpResponse waitFor(QFuture<transport::HttpResponse> future)
 {
@@ -625,6 +639,9 @@ class TestAuthenticationHttpApi : public QObject
 private slots:
     void rejectsUntrustedOriginAndMalformedLogin();
     void completesCookieSessionAndCsrfProtectedLogout();
+    void migratesAuthenticatedLegacySessionAcrossApiVersions();
+    void rejectsDuplicateCookiesWithoutSelectingEitherPath();
+    void capturedSessionSecretIsDestroyedWhenContinuationIsCanceledOrThrows();
     void userLookupRequiresSessionAndExactQuery();
     void publicationTaskRequiresCurrentProjectPublish();
     void publicationTaskCreationRequiresCsrfAndCurrentAuthorization();
@@ -1023,7 +1040,7 @@ void TestAuthenticationHttpApi::completesCookieSessionAndCsrfProtectedLogout()
 
     const auto setCookies = responseHeaders(
         loginResponse, QByteArrayLiteral("Set-Cookie"));
-    QCOMPARE(setCookies.size(), 1);
+    QCOMPARE(setCookies.size(), 2);
     const QByteArray sessionToken = cookieValue(
         setCookies, app::AuthenticationHttpApi::sessionCookieName());
     const QByteArray csrfToken = loginJson.value(
@@ -1033,6 +1050,10 @@ void TestAuthenticationHttpApi::completesCookieSessionAndCsrfProtectedLogout()
     QVERIFY(setCookies[0].contains("Secure"));
     QVERIFY(setCookies[0].contains("SameSite=Strict"));
     QVERIFY(setCookies[0].contains("HttpOnly"));
+    QVERIFY(setCookies[0].contains("; Path=/api;"));
+    QVERIFY(!setCookies[0].contains("Max-Age=0"));
+    QVERIFY(setCookies[1].contains("; Path=/api/v1;"));
+    QVERIFY(setCookies[1].contains("Max-Age=0"));
 
     auto current = request(QStringLiteral("GET"),
                            QStringLiteral("/api/v1/auth/me"));
@@ -1065,8 +1086,11 @@ void TestAuthenticationHttpApi::completesCookieSessionAndCsrfProtectedLogout()
                 .value(QStringLiteral("loggedOut")).toBool());
     const auto cleared = responseHeaders(
         logoutResponse, QByteArrayLiteral("Set-Cookie"));
-    QCOMPARE(cleared.size(), 1);
+    QCOMPARE(cleared.size(), 2);
     QVERIFY(cleared[0].contains("Max-Age=0"));
+    QVERIFY(cleared[0].contains("; Path=/api;"));
+    QVERIFY(cleared[1].contains("; Path=/api/v1;"));
+    QVERIFY(cleared[1].contains("Max-Age=0"));
 
     auto repeatedLogout = request(QStringLiteral("POST"),
                                   QStringLiteral("/api/v1/auth/logout"));
@@ -1078,6 +1102,60 @@ void TestAuthenticationHttpApi::completesCookieSessionAndCsrfProtectedLogout()
                  .value(QStringLiteral("code")).toString(),
              QStringLiteral("AUTH_SESSION_INVALID"));
     QVERIFY(worker.stop());
+}
+
+void TestAuthenticationHttpApi::migratesAuthenticatedLegacySessionAcrossApiVersions()
+{
+    const auto backendState=state();backendState->loggedIn=true;
+    const auto issued=identity::SessionTokenService{}.issue(backendState->user,QDateTime::currentDateTimeUtc());QVERIFY(issued);backendState->issued=*issued;
+    identity::BoundedAuthenticationWorker worker([backendState](QString*){return std::make_unique<FakeIdentityBackend>(backendState);});QVERIFY(worker.start());
+    app::AuthenticationHttpApi api(worker,{{QStringLiteral("https://scada.example.com")}});
+    const QUrl meUrl(QStringLiteral("https://scada.example.com/api/v1/auth/me")),v2Url(QStringLiteral("https://scada.example.com/api/v2/alarms/anchor-replay"));
+    const auto token=issued->rawToken.toLatin1();
+    const auto oldHeader=app::AuthenticationHttpApi::sessionCookieName()+QByteArrayLiteral("=")+token+QByteArrayLiteral("; Path=/api/v1; Secure; HttpOnly; SameSite=Strict");
+    QNetworkCookieJar jar;QVERIFY(jar.setCookiesFromUrl(QNetworkCookie::parseCookies(oldHeader),meUrl));
+    QCOMPARE(jar.cookiesForUrl(meUrl).size(),1);QVERIFY(jar.cookiesForUrl(v2Url).isEmpty());
+    auto current=request(QStringLiteral("GET"),QStringLiteral("/api/v1/auth/me"));current.headers.remove(QStringLiteral("origin"));current.headers.insert(QStringLiteral("cookie"),QString::fromLatin1(jar.cookiesForUrl(meUrl).first().toRawForm(QNetworkCookie::NameAndValueOnly)));
+    const auto result=waitFor(api.currentSession(current));QCOMPARE(result.status,200);const auto cookies=responseHeaders(result,"Set-Cookie");QCOMPARE(cookies.size(),2);
+    QCOMPARE(cookieValue(cookies,app::AuthenticationHttpApi::sessionCookieName()),token);QVERIFY(cookies.first().contains("; Path=/api;"));QVERIFY(cookies.last().contains("; Path=/api/v1;"));QVERIFY(cookies.last().contains("Max-Age=0"));
+    for(const auto &header:cookies){QVERIFY(header.contains("Secure"));QVERIFY(header.contains("HttpOnly"));QVERIFY(header.contains("SameSite=Strict"));jar.setCookiesFromUrl(QNetworkCookie::parseCookies(header),meUrl);}
+    QCOMPARE(jar.cookiesForUrl(meUrl).size(),1);QCOMPARE(jar.cookiesForUrl(v2Url).size(),1);QCOMPARE(jar.cookiesForUrl(v2Url).first().value(),token);
+    QVERIFY(jar.cookiesForUrl(QUrl(QStringLiteral("https://scada.example.com/ops"))).isEmpty());QVERIFY(jar.cookiesForUrl(QUrl(QStringLiteral("https://scada.example.com/apix/v2"))).isEmpty());QVERIFY(jar.cookiesForUrl(QUrl(QStringLiteral("http://scada.example.com/api/v2"))).isEmpty());
+    QVERIFY(!result.body.contains(token));backendState->loggedIn=false;
+    const auto invalid=waitFor(api.currentSession(current));QCOMPARE(invalid.status,401);const auto cleared=responseHeaders(invalid,"Set-Cookie");QCOMPARE(cleared.size(),2);
+    for(const auto &header:cleared){QVERIFY(header.contains("Max-Age=0"));jar.setCookiesFromUrl(QNetworkCookie::parseCookies(header),meUrl);}
+    QVERIFY(jar.cookiesForUrl(meUrl).isEmpty());QVERIFY(jar.cookiesForUrl(v2Url).isEmpty());QVERIFY(worker.stop());
+}
+
+void TestAuthenticationHttpApi::rejectsDuplicateCookiesWithoutSelectingEitherPath()
+{
+    const auto backendState=state();backendState->loggedIn=true;const auto issued=identity::SessionTokenService{}.issue(backendState->user,QDateTime::currentDateTimeUtc());QVERIFY(issued);backendState->issued=*issued;
+    identity::BoundedAuthenticationWorker worker([backendState](QString*){return std::make_unique<FakeIdentityBackend>(backendState);});QVERIFY(worker.start());
+    app::AuthenticationHttpApi api(worker,{{QStringLiteral("https://scada.example.com")}});
+    const auto pair=app::AuthenticationHttpApi::sessionCookieName()+'='+issued->rawToken.toLatin1();auto current=request(QStringLiteral("GET"),QStringLiteral("/api/v1/auth/me"));current.headers.insert(QStringLiteral("cookie"),QString::fromLatin1(pair+QByteArrayLiteral("; ")+pair));
+    const auto response=waitFor(api.currentSession(current));QCOMPARE(response.status,401);QCOMPARE(backendState->currentSessionCalls.load(),0);const auto cleared=responseHeaders(response,"Set-Cookie");QCOMPARE(cleared.size(),2);QVERIFY(cleared[0].contains("; Path=/api;"));QVERIFY(cleared[1].contains("; Path=/api/v1;"));for(const auto &header:cleared)QVERIFY(header.contains("Max-Age=0"));
+    auto logout=current;logout.method="POST";logout.path="/api/v1/auth/logout";logout.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(issued->rawToken.toLatin1())));
+    const auto rejected=waitFor(api.logout(logout));QCOMPARE(rejected.status,403);QCOMPARE(responseHeaders(rejected,"Set-Cookie").size(),2);QVERIFY(backendState->loggedIn);QVERIFY(worker.stop());
+}
+
+void TestAuthenticationHttpApi::capturedSessionSecretIsDestroyedWhenContinuationIsCanceledOrThrows()
+{
+    for(bool exception:{false,true}){
+        QPointer<ObservedSecret> lifetime;bool invoked=false;
+        {
+            QPromise<int> source;source.start();auto parent=source.future();
+            auto token=std::make_unique<ObservedSecret>();lifetime=token.get();
+            auto completion=parent.then(QtFuture::Launch::Sync,[guard=std::move(token),&invoked](int){Q_UNUSED(guard)invoked=true;return 1;});
+            QVERIFY(!lifetime.isNull());
+            if(exception)source.setException(std::make_exception_ptr(std::runtime_error("synthetic authentication failure")));
+            else parent.cancel();
+            source.finish();
+            if(exception){bool caught=false;try{completion.result();}catch(...){caught=true;}QVERIFY(caught);}
+            else{completion.waitForFinished();QVERIFY(completion.isCanceled());}
+            QVERIFY(!invoked);
+        }
+        QVERIFY(lifetime.isNull());
+    }
 }
 
 void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()

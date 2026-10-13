@@ -13,8 +13,18 @@ const QByteArray kSessionCookieName = kInsecureLanHttpPreview
     ? QByteArrayLiteral("PowerCommSCADA-Session")
     : QByteArrayLiteral("__Secure-PowerCommSCADA-Session");
 const QByteArray kCookieAttributes = kInsecureLanHttpPreview
+    ? QByteArrayLiteral("; Path=/api; SameSite=Strict")
+    : QByteArrayLiteral("; Path=/api; Secure; SameSite=Strict");
+namespace {
+const QByteArray kLegacyCookieAttributes = kInsecureLanHttpPreview
     ? QByteArrayLiteral("; Path=/api/v1; SameSite=Strict")
     : QByteArrayLiteral("; Path=/api/v1; Secure; SameSite=Strict");
+QByteArray legacyClearCookie()
+{
+    return kSessionCookieName + '=' + kLegacyCookieAttributes
+        + QByteArrayLiteral("; HttpOnly; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+}
+}
 
 void wipe(QString &value)
 {
@@ -106,11 +116,20 @@ QByteArray clearCookie(QByteArrayView name, bool httpOnly)
     return result;
 }
 
+void addAuthenticatedSessionCookie(transport::HttpResponse *response, QByteArrayView rawToken)
+{
+    // Put the active cookie first for existing clients that extract the first
+    // same-name header. Different Paths remain distinct browser-jar entries.
+    response->headers.push_back({QByteArrayLiteral("Set-Cookie"),setCookie(kSessionCookieName,rawToken,true)});
+    response->headers.push_back({QByteArrayLiteral("Set-Cookie"),legacyClearCookie()});
+}
+
 void addClearedCookies(transport::HttpResponse *response)
 {
     response->headers.push_back(
         {QByteArrayLiteral("Set-Cookie"),
          clearCookie(kSessionCookieName, true)});
+    response->headers.push_back({QByteArrayLiteral("Set-Cookie"),legacyClearCookie()});
 }
 
 CookieResult cookie(const transport::HttpRequest &request, QByteArrayView name)

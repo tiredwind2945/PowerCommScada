@@ -18,9 +18,9 @@ class MySqlAlarmRuleTest final : public QObject
 {
     Q_OBJECT
 private slots:
-    void draftCasSourceReferencesImmutablePublication();
+    void draftCasSourceReferencesImmutablePublicationInheritanceAndRestart();
 };
-void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublication()
+void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritanceAndRestart()
 {
     const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
     if (!database.startsWith("powercommscada_alarm_rule_")
@@ -73,6 +73,12 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublication()
         const auto rejected = repository->saveDraft(invalid, 2, 5); QVERIFY(!rejected);
         QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("ALARM_RULE_SOURCE_INVALID"));
     }
+    auto detached = point; detached.iec104Inputs.clear();
+    const auto pointRejected = points.value()->updateInDraft(detached, 5, 1);
+    QVERIFY(!pointRejected); QCOMPARE(pointRejected.error().diagnosticCode, QStringLiteral("DRAFT_POINT_ALARM_REFERENCED"));
+    auto stopped = c; stopped.enabled = false;
+    const auto channelRejected = channels.value()->updateInDraft(stopped, 5, 1);
+    QVERIFY(!channelRejected); QCOMPARE(channelRejected.error().diagnosticCode, QStringLiteral("DRAFT_CHANNEL_ALARM_REFERENCED"));
     point.name = "点名修改保持规则引用"; QVERIFY(points.value()->updateInDraft(point, 5, 1));
     const auto hidden = repository->find(u"other-project", draft.revisionId, record.rule.ruleId); QVERIFY(hidden); QVERIFY(!hidden.value());
     const auto read = repository->find(p.projectId, draft.revisionId, record.rule.ruleId); QVERIFY(read && read.value());
@@ -90,7 +96,40 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublication()
     }
     QSqlDatabase::removeDatabase(fixtureName);
     conflict = repository->saveDraft(record, 2, 6); QVERIFY(!conflict); QCOMPARE(conflict.error().code, DbErrorCode::Conflict);
-
+    project::ProjectRevision next; next.projectId = p.projectId; next.revisionId = "draft-2"; next.basedOnRevisionId = draft.revisionId;
+    QVERIFY(revisions.value()->createDraft(next, 2, 6));
+    const auto inherited = repository->find(p.projectId, next.revisionId, record.rule.ruleId); QVERIFY(inherited && inherited.value());
+    QCOMPARE(inherited.value()->rowVersion, quint64(1)); QCOMPARE(inherited.value()->rule.configRevision, next.revisionId);
+    QCOMPARE(inherited.value()->rule.ruleVersion, record.rule.ruleVersion); QCOMPARE(inherited.value()->rule.booleanValue, false);
+    record.rule.configRevision = next.revisionId; record.rule.booleanValue = true;
+    saved = repository->saveDraft(record, 1, 1); QVERIFY(saved);
+    repository.reset(); connected = MySqlAlarmRuleRepository::connect(config, {}); QVERIFY(connected); repository = connected.takeValue();
+    const auto restored = repository->find(p.projectId, next.revisionId, record.rule.ruleId); QVERIFY(restored && restored.value());
+    QCOMPARE(alarm::alarmRuleFingerprint(restored.value()->rule), alarm::alarmRuleFingerprint(record.rule));
+    QCOMPARE(restored.value()->rowVersion, quint64(2));
+    const auto published = repository->find(p.projectId, draft.revisionId, record.rule.ruleId); QVERIFY(published && published.value());
+    QCOMPARE(published.value()->rule.booleanValue, false);
+    // Imported definitions are disabled and unassigned. Engineers can assign
+    // the channel first, retain its exact source binding, then enable the rule.
+    record.enabled = false; record.rule.nodeId = "unassigned";
+    saved = repository->saveDraft(record, 2, 2); QVERIFY(saved);
+    auto relocated = c; relocated.revisionId = next.revisionId; relocated.nodeId = "node-2";
+    QVERIFY(channels.value()->updateInDraft(relocated, 3, 1));
+    auto inheritedPoint = point; inheritedPoint.revisionId = next.revisionId;
+    inheritedPoint.name = "待分配告警仍可修改点名";
+    QVERIFY(points.value()->updateInDraft(inheritedPoint, 4, 1));
+    record.enabled = true; record.rule.nodeId = relocated.nodeId;
+    saved = repository->saveDraft(record, 3, 5); QVERIFY(saved);
+    quint64 revisionVersion = 6;
+    for (int index = 1; index < alarm::MaximumRevisionAlarmRules; ++index) {
+        auto added = record; added.rule.ruleId = QStringLiteral("rule-%1").arg(index);
+        saved = repository->saveDraft(added, 0, revisionVersion); QVERIFY(saved); revisionVersion = saved.value().revisionRowVersion;
+    }
+    auto overflow = record; overflow.rule.ruleId = "over-limit";
+    const auto rejected = repository->saveDraft(overflow, 0, revisionVersion); QVERIFY(!rejected);
+    QCOMPARE(rejected.error().code, DbErrorCode::CapacityExceeded);
+    const auto full = repository->list(p.projectId, next.revisionId); QVERIFY(full);
+    QCOMPARE(full.value().size(), alarm::MaximumRevisionAlarmRules);
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRuleTest)
 #include "test_mysql_alarm_rule.moc"

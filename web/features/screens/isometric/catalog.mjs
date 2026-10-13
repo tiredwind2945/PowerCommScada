@@ -1,3 +1,4 @@
+import {isometricMaterials} from './materials.mjs';
 // Original, fixed-view SVG equipment illustrations. No imported model or executable resource.
 const groups = [
   ['primary', '一次设备'], ['cabinets', '柜体与二次设备'], ['auxiliary', '站用与辅控'], ['site', '站区设施']
@@ -48,7 +49,7 @@ export const isometricGroups = Object.freeze(groups.map(([id, label]) => Object.
 export const isometricSymbols = Object.freeze(definitions.map(([kind, label, category, keywords]) => Object.freeze({
   kind, label, category, keywords, version: 1, origin: 'original-svg', viewWidth: 240, viewHeight: 200,
   width: category === 'cabinets' ? 180 : 216, height: category === 'cabinets' ? 150 : 180,
-  defaultFill: kind === 'isoFireCabinet' ? '#b77a73' : '#dbe5f1',
+  defaultFill: isometricMaterials[kind].front,
   contact: ['isoCircuitBreaker', 'isoDisconnector', 'isoEarthingSwitch'].includes(kind)
 })));
 export const isometricSymbolMap = new Map(isometricSymbols.map(symbol => [symbol.kind, symbol]));

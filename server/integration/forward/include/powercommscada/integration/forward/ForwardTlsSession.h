@@ -3,6 +3,7 @@
 #include "powercommscada/integration/forward/ConfigPublication.h"
 #include "powercommscada/integration/forward/ConfigState.h"
 #include "powercommscada/integration/forward/DataAck.h"
+#include "powercommscada/integration/forward/AlarmRecoveryAnchor.h"
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
 #include "powercommscada/history/HistoryRecordSelector.h"
@@ -22,6 +23,7 @@ struct TrustedForwardPeer
     QSet<QString> requiredCapabilities;
     QSet<QString> requiredValueKinds;
     QSet<QString> requiredSourceProtocols;
+    QSet<QString> supportedOptionalCapabilities;
     QHash<QString, QString> trustedConfigRevisions;
     QHash<QString, QHash<QString, TrustedSnapshotBinding>> publishedPointBindings;
     QHash<QString, QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies;
@@ -55,15 +57,19 @@ public:
         QStringView projectId) const;
     void revoke() { close(); }
     bool completeEventInput(QString checkpointId, quint64 nextSequence);
+    bool completeAlarmAnchor(QStringView projectId, QStringView anchorId);
 
 signals:
     void admitted();
     void eventBatchReceived(const QByteArray &payload);
+    void alarmAnchorReceived(const AlarmRecoveryAnchor &anchor,
+        std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void configResultReceived(const ForwardConfigResult &result);
     void configStateReceived(const ConfigState &state);
-    void pointStateChanged(const QString &projectId);
     void controlResultReceived(const QJsonObject &result);
     void controlAuthorizationRequested(const QJsonObject &request);
+    void pointStateChanged(const QString &projectId);
+    void pointSnapshotInstalled(const QString &projectId);
     // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
     void pointBatchApplied(const realtime::PointPartitionBatch &batch);
     void closed();
@@ -83,6 +89,9 @@ private:
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     std::optional<DataAck> m_eventPending;
+    QHash<QString, QByteArray> m_snapshotHashes;
+    QHash<QString, AlarmRecoveryAnchor> m_anchorPending;
+    QSet<QString> m_anchorProjects;
     ForwardConfigContext m_pending;
     std::optional<ConfigStateQuery> m_stateQuery;
     bool m_stateReplyReceived = false;

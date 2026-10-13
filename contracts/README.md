@@ -15,11 +15,16 @@ contracts/
 ├── project/v1/     草稿协议参数、输入绑定与历史策略 schema
 ├── project/forwarding/v1/  中心转发目标、映射、策略、草稿双 CAS 与操作回执
 ├── equipment/v1/   站点/区域/手工设备目录、双版本保存与持久操作回执
+├── alarm/v1/       类型化告警规则、运行查询/确认与边界证据
+├── alarm/v2/       原检查点播种的只读回差核对
+├── diagnostics/v1/ 单点已发布来源、连接声明及可信点快照的只读核对
 ├── screens/v1/     版本化监控/电气场景、图元与内嵌 PNG/JPEG 资源 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
 
 版本以路径或 `schemaVersion` 字段表达。破坏性变更升版本，兼容性变更走新增可选字段。
+
+设备首切片的实际范围、工程级授权、草稿/运行隔离及提交未知查证见 [设备契约](equipment/v1/README.md) 和 [接口说明](../docs/interfaces/设备目录与手工设备接口.md)。目录与操作证据的记录级包参与器不代表完整包任务或脱敏模板已经交付。
 
 ## 人机 API 共同规则（摘自需求文档附录 C2）
 
@@ -83,13 +88,13 @@ contracts/
 | 登录请求 | `http/v1/auth-login-request.schema.json` | `POST /api/v1/auth/login` 已注册；严格 JSON/Origin/Cookie 边界已实现 | `tests/unit/test_authentication_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 登录与 `GET /api/v1/auth/me` 已实现；含工作区、期限、授权版本和 CSRF 令牌 | `tests/unit/test_authorization.cpp`、`tests/unit/test_session.cpp`、`tests/unit/test_authentication_service.cpp`、`tests/unit/test_session_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 退出响应 | `http/v1/auth-logout-response.schema.json` | 幂等退出响应及 Cookie 失效语义 | `tests/unit/test_authentication_http_api.cpp` |
-| 自助改密 | `http/v1/auth-password-change-request.schema.json`、`http/v1/auth-password-change-response.schema.json` | `POST /api/v1/auth/password`；当前会话、同源、CSRF、旧密码与 `identity.password.change_self` 或 `iam.user.manage` 授权；成功后所有会话失效 | `tests/integration/test_mysql_probe.cpp` |
-| 工程范围用户查询 | `http/v1/iam-user-lookup-query.schema.json`、`http/v1/iam-user-lookup-response.schema.json` | `GET /api/v1/iam/users?projectId=…&userId=…`；同一有效项目范围绑定需有 `iam.user.read`，目标用户也须在该工程有有效绑定；不返回密码摘要 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
-| 工程用户目录 | `http/v1/iam-user-directory-query.schema.json`、`http/v1/iam-user-directory-response.schema.json` | `GET /api/v1/iam/users?projectId=…&limit=…&afterUserId=…`；同一工程级 `iam.user.read` 授权，按 userId 键集分页，默认 20/最多 100 条；不返回密码摘要 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 自助改密 | `http/v1/auth-password-change-request.schema.json`、`http/v1/auth-password-change-response.schema.json` | `POST /api/v1/auth/password`；当前会话、同源、CSRF、旧密码与 `identity.password.change_self` 或 `iam.user.manage` 授权；需要首次改密的受限会话可仅修改自己的临时密码；密码计算后重新核验当前会话/权限，成功后所有会话失效 | `tests/integration/test_mysql_probe.cpp` |
+| 工程范围用户查询 | `http/v1/iam-user-lookup-query.schema.json`、`http/v1/iam-user-lookup-response.schema.json` | `GET /api/v1/iam/users?projectId=…&userId=…`；同一有效项目范围绑定需有 `iam.user.read`，另须同工程至少一个工作区入口权限，目标用户也须在该工程有有效绑定；不返回密码摘要 | `tests/unit/test_identity_administration.cpp`、`tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
+| 工程用户目录 | `http/v1/iam-user-directory-query.schema.json`、`http/v1/iam-user-directory-response.schema.json` | `GET /api/v1/iam/users?projectId=…&limit=…&afterUserId=…`；同一工程级 `iam.user.read` 授权，另须同工程至少一个工作区入口权限，按 userId 键集分页，默认 20/最多 100 条；不返回密码摘要 | `tests/unit/test_identity_administration.cpp`、`tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 授权工程目录 | `http/v1/project-directory-query.schema.json`、`http/v1/project-directory-response.schema.json` | `GET /api/v1/projects?limit=…&afterProjectId=…`；逐次会话复核，仅列出同一有效工程级绑定具有 `project.read` 的工程，按 projectId 键集分页，默认 20/最多 100 条 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 单点最新值 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-response.schema.json` | `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…`；当前会话逐次按同一角色绑定的 `point.read` 与工程/点范围授权后读取进程内快照。返回陈旧状态、类型化值、质量与独立源/接收时间；64 位数为十进制字符串。无快照或无点返回 404 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
-| 单点历史查询 | `http/v1/history-point-query.schema.json`、`http/v1/history-point-response.schema.json` | `GET /api/v1/history/points`；当前会话逐次按同一角色绑定的 `history.read` 与工程/点范围授权后，按接收时标 `[from, through)` 查询。参数包含秒/纳秒上下界与 1～500 的 `limit`，返回原类型、质量、双时标与 `truncated`；`truncated=true` 时返回 `nextAfter`，续读须同时提交完整的 7 个 `after*` 字段并保持工程、点、时间窗不变，游标按接收时标/节点/实例/流/会话代次/序号排他排序。最多 16 个在途查询、2 个数据库线程，连接在查询线程内创建和释放。MySQL SELECT 设 5 秒执行上限，连接超时仍取决于部署驱动配置。`/ops` 按最近 1/24 小时逐页展示，每页 100 条；浮点值提供按质量着色的原始样本散点视图，其他类型保留在表格中。跨页不提供一致性快照，并发补写到已越过排序键的位置可能不在后续页出现 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`、`tests/integration/test_mysql_probe.cpp`；实库路由待验证 |
-| 有界多点历史查询 | `http/v1/history-trend-query.schema.json`、`http/v1/history-trend-response.schema.json` | `GET /api/v1/history/trends`；1～4 个不重复逻辑点，最多请求 200 条并按点均分，每点额外读取一条判断截断。读取任一点前先用当前会话和同一角色绑定的 `history.read` 逐点核权，任一点无权则整次拒绝且不读取仓储。响应按请求顺序返回类型化原始样本及逐点截断标志；任一点查询失败则整次失败，不返回部分结果。共用最多 16 个在途查询和 2 个数据库线程。`/ops` 当前可对比最近 1/24 小时最多 4 点、总预算 100 条的原始表格及浮点散点图；图按点分行、共用接收时间横轴，各行独立数值刻度，颜色区分质量。可选 `sampling=preserveBreaks`：每点最多扫描 999 条完整时间窗原始样本，保留首尾、连续质量/来源区间的 float64 极值和变化两侧，离散值变化也保留两侧；预算不足返回 422，达到第 1000 条返回 409，不输出不完整摘要。响应附 `sampling`，缩减模式逐点附 `scannedCount`；仍不提供跨点一致性快照或大时间窗聚合 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`；实库路由待验证 |
+| 单点历史查询 | `http/v1/history-point-query.schema.json`、`http/v1/history-point-response.schema.json` | `GET /api/v1/history/points`；读取前和返回前分别重读当前会话，按同一角色绑定的 `history.read` 与工程/点范围逐次核权后，按接收时标 `[from, through)` 查询。参数包含秒/纳秒上下界与 1～500 的 `limit`，返回原类型、质量、双时标与 `truncated`；`truncated=true` 时返回 `nextAfter`，续读须同时提交完整的 7 个 `after*` 字段并保持工程、点、时间窗不变，游标按接收时标/节点/实例/流/会话代次/序号排他排序。最多 16 个在途查询、2 个数据库线程，连接在查询线程内创建和释放。MySQL SELECT 设 5 秒执行上限，连接超时仍取决于部署驱动配置。`/ops` 按最近 1/24 小时逐页展示，每页 100 条；浮点值提供按质量着色的原始样本散点视图，其他类型保留在表格中。跨页不提供一致性快照，并发补写到已越过排序键的位置可能不在后续页出现 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`、`tests/integration/test_mysql_probe.cpp`；实库路由待验证 |
+| 有界多点历史查询 | `http/v1/history-trend-query.schema.json`、`http/v1/history-trend-response.schema.json` | `GET /api/v1/history/trends`；1～4 个不重复逻辑点，最多请求 200 条并按点均分，每点额外读取一条判断截断。首次读取、每个后续点读取前和返回前均用最新会话和同一角色绑定的 `history.read` 逐点核验完整点集，任一点无权整次拒绝，不返回部分结果；读取期间撤权不继续读后续点。响应按请求顺序返回类型化原始样本及逐点截断标志；任一点查询失败则整次失败，不返回部分结果。共用最多 16 个在途查询和 2 个数据库线程。`/ops` 当前可对比最近 1/24 小时最多 4 点、总预算 100 条的原始表格及浮点散点图；图按点分行、共用接收时间横轴，各行独立数值刻度，颜色区分质量。可选 `sampling=preserveBreaks`：每点最多扫描 999 条完整时间窗原始样本，保留首尾、连续质量/来源区间的 float64 极值和变化两侧，离散值变化也保留两侧；预算不足返回 422，达到第 1000 条返回 409，不输出不完整摘要。响应附 `sampling`，缩减模式逐点附 `scannedCount`；仍不提供跨点一致性快照或大时间窗聚合 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`；实库路由待验证 |
 | 单点实时订阅 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-subscription.schema.json` | `GET /api/v1/realtime/points/subscribe?projectId=…&nodeId=…&pointId=…` 升级 WebSocket；精确 Origin 守卫、Cookie 当前会话及 `point.read` 逐次校验。每连接一个点，最多 64 连接；无快照发 `PointUnavailable`，慢客户端或认证服务不可用发 `ResyncRequired` 并断开。每次点状态变化和每 10 秒重新核权 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
 | 发布任务状态查询 | `http/v1/publication-task-query.schema.json`、`http/v1/publication-task-response.schema.json` | `GET /api/v1/publication-tasks?projectId=…&publicationId=…`；逐次复核会话与同一工程范围的 `project.publish`，只返回匹配工程的任务元数据与持久状态；无权限不读取任务仓储，跨工程按不存在处理 | `tests/unit/test_authentication_http_api.cpp`；MySQL 实库路由待验证 |
 | 发布来源查询 | `http/v1/publication-source-query.schema.json`、`http/v1/publication-source-response.schema.json` | `GET /api/v1/publication-sources?projectId=…&revisionId=…&nodeId=…`；逐次复核同工程 `project.publish`，首次激活来源另核 `project.activate`；返回当前草稿/工件版本、激活标志和生效基线；创建任务时仍事务重核 | `tests/unit/test_authentication_http_api.cpp`；MySQL 实库路由待验证 |
@@ -298,7 +303,7 @@ Prepare 只校验；Activate 对同一工程全量停启，无无缝热更新承
 | 契约/参与器 | 当前边界 |
 | --- | --- |
 | `project/v1/history-record-policy.schema.json` 的可选 `inputSource` | 缺省 `realtime`；`events` 使用持久事件历史，两来源互斥 |
-| [事件历史查询 v1](http/v1/history-event-query.md) | `GET /api/v1/history/events`，当前会话 `history.read` 点范围授权，稳定事件游标分页、原事件 provenance |
+| [事件历史查询 v1](http/v1/history-event-query.md) | `GET /api/v1/history/events`，读取前/返回前当前会话 `history.read` 点范围授权，稳定事件游标分页、原事件 provenance |
 | `event.consumerCheckpoints` | v18 持久消费者行版本/连续进度/选择基线；完整备份记录恢复时重置进度并从原输入重建 |
 | `history.eventSamples` | v18 稳定事件键幂等历史结果；仅完整备份保留，导入与克隆丢弃 |
 
@@ -328,11 +333,60 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `screens.scenes` v1 包记录参与器覆盖完整工程、完整备份与脱敏模板，原始场景与资源一同编解码，克隆重写引用；不是完整工程包任务已验收的声明。具体载荷、版本、授权、资源与验证边界见 [图形场景接口](../docs/interfaces/图形场景与画面接口.md)与[实现记录](../docs/architecture/图形功能实现记录.md)。
 
+
+## 2026-10-12 告警运行切片
+
+[alarm/v1/rule.schema.json](alarm/v1/rule.schema.json) 登记完整规则的 `schemaVersion=1` JSON：工程/节点、规则 ID/版本、配置修订、稳定逻辑点、来源绑定和通道，以及类型化条件、回差和激活/恢复延时。规则草稿保存使用规则/修订双 CAS，只保存当前基线草稿，不改变运行修订。
+
+[Alarm HTTP v1](alarm/v1/http.md) 登记 `GET/PUT /api/v1/alarms/draft`、`GET /api/v1/alarms/states`、`GET /api/v1/alarms/events`、`POST /api/v1/alarms/ack`。复用 `rule.edit`、`alarm.read` 和 `alarm.ack` 字典项，同一角色绑定同时满足动作和目标点范围；读取返回前、人工确认执行前重新授权。Origin/CSRF、操作者来源、稳定确认身份、状态行版本及失联/重启陈旧装饰见契约与 [接口边界](../docs/interfaces/告警判定与状态边界.md)。16 个 HTTP 在途任务、256 条规则/修订、100 条转换/页是首切片限制，不是容量验收。
+
+`package/v1/alarm-rule.schema.json` 的 `alarm.rules` v1 覆盖 FullProject/FullBackup；`alarm-runtime-state.schema.json` 与 `alarm-transition.schema.json` 分别对应仅 FullBackup 的 `alarm.runtimeStates` 和 `alarm.transitions`。定义克隆重写稳定引用并禁用/清物理节点，运行记录不随普通导入或克隆获得活动资格。点模板会移除来源绑定，因此告警 SanitizedTemplate 参与尚未交付，不输出悬空来源引用。记录参与器不表示完整包任务已实现。
+
+运行消费只接收认证且连续的当前点流，失败不推进状态，快照不补造离线告警；没有新增 Forward 线消息、告警 WebSocket 订阅或 targetCommitted。迁移 v20/v21 同步三库输入，只有相应真实 MySQL 测试能作为当前仓储验证证据，国产库不以迁移文件声明适配可用。实现、预算与验证见 [告警运行切片记录](../docs/architecture/SCADA告警运行切片验证记录.md)。
+
+## 2026-10-12 告警隔离历史重建
+
+[恢复契约](alarm/v1/recovery.md) 和 [记录 schema](alarm/v1/recovery-record.schema.json) 登记独立 `alarm-events-v1` 消费者，原规则、原事件和缺口证据；所有记录显式 `complete=false`。首个历史基线、原规则版本、来源、质量和时序资料不足不能补造完整恢复。记录与独立消费位置同事务提交，原始输入连续高水位不能被超前。
+
+`GET /api/v1/alarms/recovery` 必填 `projectId` 与稳定 `pointId`，按 ordinal 有界分页跨保留修订查询，查询前及返回前重新核验同一角色绑定的 `alarm.read` 与点范围。响应不缓存，不返回其他点的计数，不提供历史确认或执行入口。
+
+`package/v1/alarm-recovery-record.schema.json` 对应仅 FullBackup 的 `alarm.recoveryRecords`。`event.consumerCheckpoints` 接受 `history-events-v1` 与 `alarm-events-v1`；完整恢复仍从原始输入起点重新验证，重复证据保留首次处理时间，普通导入/克隆丢弃运行记录。v22 同步三库迁移输入，实际证据与未完成边界见 [隔离重建记录](../docs/architecture/SCADA告警隔离重建验证记录.md)。当前运行状态与人工确认保持独立，原事件确认仍为 `locallyPersisted`，没有新增 Forward 线消息、RecoveryBoundary、告警 `targetCommitted` 或通知动作。
+
+## 2026-10-12 告警恢复快照与输入游标映射
+
+[边界契约](alarm/v1/boundary.md)、`forward/v1/alarm-recovery-anchor.schema.json` 与 `alarm-recovery-anchor-ack.schema.json` 登记单独协商的 `alarmRecoveryAnchorV1` 能力。仅全 IEC104 纳管快照声明；同一捕获顺序冻结点值快照并读取 SQLite 持久 SOE 游标，SCADA 在当前认证会话中匹配快照摘要及身份后异步持久，再返回精确 ACK。ACK 只确认边界可恢复，不清理 SOE 或提升消费者确认等级。覆盖固定 `soeOnly`，普通值/品质/延时输入和设备历史的完整性未证明。
+
+`GET /api/v1/alarms/anchors` 在读前和返回前按同一 `alarm.read` 绑定的点范围授权，按点索引返回快照证据、原规则指纹及各自输入/消费水位。`pending/covered/gap` 与 `complete=false` 分开表达，不将输入入库当作告警完成。原始 `RecoveryBoundary` v1 及点流续传语义不变。
+
+`package/v1/alarm-recovery-anchor.schema.json` 对应仅 FullBackup 的 `alarm.recoveryAnchors`，普通导入/克隆丢弃，备份解码始终陈旧，不能恢复会话或当前活动执行。v23 同步三库父表和点索引迁移输入；实现及实际验证见 [恢复边界记录](../docs/architecture/SCADA告警恢复边界验证记录.md)。隔离状态安装、全输入覆盖和 `targetCommitted` 仍待后续。
+
+[双边界核对契约](alarm/v1/anchor-replay.md) 与 [响应 schema](alarm/v1/anchor-replay.schema.json) 登记按点只读 `GET /api/v1/alarms/anchor-replay`。从起始原快照重算两个同捕获/事件流/原修订边界之间的 SOE，核对终点原快照；实例可随 TLS 重连变化。返回原规则、候选证据、稳定隔离转换与缺口，始终 `soeOnly / complete=false / installable=false`；同一 `alarm.read` 绑定在查询前、返回前核验，不推进消费者或改写当前确认。复用 v23 归档和原输入，没有新增持久实体，限额及实测见 [双边界隔离核对记录](../docs/architecture/SCADA双边界隔离核对验证记录.md)。
+
+## 2026-10-12 同步后告警检查点与核对 v2
+
+[核对 v2](alarm/v2/anchor-replay.md) 与 [响应 schema](alarm/v2/anchor-replay.schema.json) 增加 `GET /api/v2/alarms/anchor-replay`，v1 保持原响应。告警 FIFO 提交同步边界后冻结状态，仓储核验原完整点证据、规则、当前行版本及检查点字节，原子归档 anchor、点索引和规则检查点；旧边界缺少记录时不补配最新状态。
+
+统一身份 Cookie 路径扩为 `/api` 覆盖 v1/v2，安全属性保留；登录和成功 `auth/me` 清除旧 `/api/v1` 路径并设置新 Cookie，退出/无效会话清两路径。重复同名 Cookie 仍拒绝，每个版本逐次核验服务端授权。JSON 身份载荷版本与字段保持。
+
+[检查点 schema](alarm/v1/recovery-checkpoint.schema.json) 及 [包记录](package/v1/alarm-recovery-checkpoint.schema.json) 对应 v24 和仅 FullBackup 的 `alarm.recoveryCheckpoints`。完整发生、确认及 pending 为 `postBoundary` 原证据：新同步会清除旧计时并可能按快照原接收时标重新播种，不能声称断线计时连续。备份保留原证据，普通导入/克隆验证后丢弃；不能进入实时恢复资格。
+
+v2 支持用原 active 状态播种零延时回差，保留原发生与确认，并列起止冻结状态和候选摘要；延时、缺失检查点及输入缺口明确显示。同一真实发生的确认变化独立报告，核对不重放确认操作。所有结果继续 `soeOnly / complete=false / installable=false`，不写当前状态或消费者，不触发通知/动作。实际验证与未关闭范围见 [边界检查点记录](../docs/architecture/SCADA告警边界检查点验证记录.md)。
+
+## 2026-10-13 告警显示筛选与保留转换查询
+
+[历史查询契约](alarm/v1/history.md) 及 [查询](alarm/v1/history-query.schema.json)/[响应](alarm/v1/history-response.schema.json) 登记独立 `GET /api/v1/alarms/history`：按稳定逻辑点跨原已发布修订/规则检索真实激活、恢复及确认。明确选择处理时间或原输入接收时间，可限定原修订、规则和转换类型；逐次核验同一 `alarm.read` 绑定与点范围，保留完整原规则和三种时标，不依赖当前活动修订。
+
+分页按不可变 ordinal 有界扫描，公开扫描计数只涉及授权点；过滤后的空页可有继续游标，不提供总数或跨页快照声明。v25 只增加三库工程/ordinal 索引输入，不改变原转换格式或 FullBackup 参与器。当前状态提供活动、确认、判定三条件显示筛选，非同步视为不确定，未确认包含正常无发生记录。实现、预算和实测见 [查询筛选记录](../docs/architecture/SCADA告警查询筛选验证记录.md)。
+
 ## 2026-10-12 通道点表与历史入口
 
 [运行数据浏览契约](http/v1/runtime-data-browser.md)、[目录查询](http/v1/runtime-catalog-query.schema.json)与[目录响应](http/v1/runtime-catalog-response.schema.json)登记目的授权的工程、已发布通道与逻辑点目录，历史用途包含旧点及元数据缺失标识。运行用户无需草稿编辑权限；名称、来源、游标和搜索均按同一角色绑定的点范围过滤，返回前重核。
 
 [点集查询](http/v1/realtime-point-set-query.schema.json)、[响应](http/v1/realtime-point-set-response.schema.json)与[订阅](http/v1/realtime-point-set-subscription.schema.json)新增 GET `/api/v1/realtime/points/set` 和 WS `/api/v1/realtime/points/set/subscribe`，每页最多 32 个跨节点引用、一个连接。旧单点接口不变。实时只读内存分区，撤权影响整组存量连接，慢客户端明确重同步；历史沿用已有持久查询接口，不依赖实时连接。职责、Web 流程与验证边界见[接口说明](../docs/interfaces/运行点表与历史入口.md)。没有新增持久实体或数据库 schema，不增加设备控制能力。
+
+## 身份管理与审计增量（2026-10-13）
+
+用户创建/停用、角色权限与作用范围、系统主体登记、持久身份审计查询及有界 CSV 导出使用 [iam-administration v1](http/v1/iam-administration.md) 与 query/request/response schema。管理写入事务绑定审计、CAS 和授权版本；首次改密会话只开放自己的改密路径。工程包新增目录关系、系统主体和完整备份审计记录参与器；普通导入禁用并清除系统信任绑定，登录会话不可恢复。
 
 ## 中心转发配置增量（2026-10-13）
 
@@ -340,15 +394,16 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 类型化配置投影为 Framework 原生输出与映射规则，高级工件保存和发布再次核对中心权威。v28 三库迁移输入与记录级包参与器同步，配置导入禁用并清节点，操作只作备份证据；完整工程包任务仍未完成。实际协议能力、资源预算和结果未知语义见 [接口说明](../docs/interfaces/中心转发配置接口.md)。
 
-## 设备工程配置首切片
-
-[equipment v1](equipment/v1/README.md) 定义工程设备目录、类型化属性和稳定点槽绑定、双CAS草稿保存及持久操作查证；配置导入禁用，记录参与器不代表完整包任务。授权与边界见 [设备接口](../docs/interfaces/设备目录与手工设备接口.md)。
-## 身份管理与审计增量（2026-10-13）
-
-用户创建/停用、角色权限与作用范围、系统主体登记、持久身份审计查询及有界 CSV 导出使用 [iam-administration v1](http/v1/iam-administration.md) 与 query/request/response schema。管理写入事务绑定审计、CAS 和授权版本；首次改密会话只开放自己的改密路径。工程包新增目录关系、系统主体和完整备份审计记录参与器；普通导入禁用并清除系统信任绑定，登录会话不可恢复。
-
 ## 2026-10-13 控制与运行操作首切片
 
 [控制 v1](control/v1/README.md) 登记工程目标双 CAS/保存查证、已发布目标、命令申请/逐条读取、不同身份审批和发送前取消，以及认证 TLS 的模拟执行请求/回执。新增 `control.read` / `control.edit`；既有 request/approve/cancel 独立授权。默认关闭，发送前持久意图/双方最新授权，Forward 最终期限/版本/来源代次校验，不以普通点 Publish 执行控制。未知不重发，同来源绑定未知不自动解锁；备份命令归档不可执行。
 
 本轮真实范围及未交付现场协议、上级控制、互锁与反馈等边界见[实施记录](../docs/architecture/SCADA控制与运行操作实施记录.md)和[接口](../docs/interfaces/控制与运行操作.md)。不将模拟回执或记录级包参与器声明为现场控制/完整备份。
+
+## 2026-10-13 历史读取授权修复
+
+历史单点/事件及两种趋势现统一采用[历史读取授权边界](http/v1/history-query-authorization.md)：从受理起有界计入认证、读库和最终重授权，按当前时间核验会话和同绑定点范围；空结果、游标和存储/缩减错误不沿用旧授权。失效/过期返回 401，活动会话失权 403，认证不可用/超时/过旧返回 503。成功 JSON 及历史语义仍沿现有 v1 schema，无新增权限或持久实体。
+
+## 2026-10-13 单点诊断首切片
+
+[诊断 v1](diagnostics/v1/README.md) 登记 `GET /api/v1/diagnostics/point`，从中心已发布目录与认证点分区只读核对单点来源。`diagnostics.read` 与 `workspace.diagnostics.enter` 必须由同一条角色绑定同时覆盖目标点，读取后及基线检查后重授权；不含实际点值或其他点。中心修订、连接期望、Hello 声明和点快照修订分别呈现，失联保留陈旧且版本/身份差异不标当前。没有新增持久实体、迁移或工程包记录；接口及完整诊断缺口见[说明](../docs/interfaces/单点来源与版本诊断.md)。

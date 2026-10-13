@@ -10,6 +10,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 import {createElement, createScene} from '../features/screens/model.mjs';
 import {isometricSymbols} from '../features/screens/isometric/catalog.mjs';
+import {isometricMaterials} from '../features/screens/isometric/materials.mjs';
 
 // Compile the production renderer. React is shared with react-dom/server, rather
 // than replaced with a test renderer or a hand-maintained copy of the geometry.
@@ -43,8 +44,8 @@ const live = (value = {kind: 'singlePoint', value: true}, overrides = {}) => ({c
 const element = (kind, fields = {}) => ({...createElement(kind, 0, 0), width: 240, height: 200, ...fields});
 const render = (kind, fields = {}, reading, compact = false) => renderToStaticMarkup(React.createElement(ElementGraphic,
   {element: element(kind, fields), reading, compact}));
-const renderBody = (kind, fields = {}, contactState = 'static') => renderToStaticMarkup(React.createElement(IsometricGraphic,
-  {element: element(kind, fields), contactState, compact: true}));
+const renderBody = (kind, fields = {}, contactState = 'static', compact = true) => renderToStaticMarkup(React.createElement(IsometricGraphic,
+  {element: element(kind, fields), contactState, compact}));
 
 function nodes(value) {
   if (Array.isArray(value)) return value.flatMap(nodes);
@@ -89,14 +90,17 @@ function safeMarkup(markup, description) {
 }
 const withoutIdentity = markup => markup.replace(/\sdata-(?:isometric-kind|device-kind)="[^"]*"/g, '')
   .replace(/<text\b[^>]*>[\s\S]*?<\/text>/g, '').replace(/<title\b[^>]*>[\s\S]*?<\/title>/g, '');
+const withoutColour = markup => withoutIdentity(markup).replace(/\s(?:fill|stroke|data-[\w-]+)="[^"]*"/g, '');
+const withoutStatus = markup => withoutIdentity(markup).replace(/<g data-iso-status="[^"]*">[\s\S]*?<\/g>/g, '')
+  .replace(/\sdata-equipment-state="[^"]*"/g, '');
 
-test('40 production illustrations have distinguishable bodies without kind IDs or plate text', () => {
+test('40 production illustrations have distinguishable bodies without kind IDs, plate text or colour', () => {
   const fingerprints = new Map();
   for (const {kind} of isometricSymbols) {
     const markup = renderBody(kind);
     assert.match(markup, /<(?:path|rect|circle|ellipse)\b/, kind);
     safeMarkup(markup, kind);
-    const body = withoutIdentity(markup);
+    const body = withoutColour(markup);
     assert.equal(fingerprints.has(body), false, `${kind} differs from ${fingerprints.get(body)}`);
     fingerprints.set(body, kind);
   }
@@ -162,10 +166,10 @@ test('the three contact devices recognize confirmed good single points, double p
       if (kind !== 'isoCircuitBreaker') assert.match(markup, /data-iso-blade="true"/, kind);
     }
   }
-  assert.notEqual(renderBody('isoDisconnector', {}, 'closed'), renderBody('isoDisconnector', {}, 'open'));
-  assert.notEqual(renderBody('isoEarthingSwitch', {}, 'closed'), renderBody('isoEarthingSwitch', {}, 'open'));
-  assert.equal(withoutIdentity(renderBody('isoCircuitBreaker', {}, 'closed')).replace('data-equipment-state="closed"', ''),
-    withoutIdentity(renderBody('isoCircuitBreaker', {}, 'open')).replace('data-equipment-state="open"', ''),
+  assert.notEqual(renderBody('isoDisconnector', {}, 'closed', false), renderBody('isoDisconnector', {}, 'open', false));
+  assert.notEqual(renderBody('isoEarthingSwitch', {}, 'closed', false), renderBody('isoEarthingSwitch', {}, 'open', false));
+  assert.equal(withoutStatus(renderBody('isoCircuitBreaker', {}, 'closed', false)),
+    withoutStatus(renderBody('isoCircuitBreaker', {}, 'open', false)),
     'the circuit breaker shell does not change shape when the contact changes');
 });
 
@@ -213,19 +217,113 @@ test('generic equipment state bindings preserve raw values and custom labels wit
 test('equipment follows user metal fill, transparency and outline colour while retaining distinct material detail', () => {
   for (const {kind} of isometricSymbols) {
     const normal = renderBody(kind, {fill: '#abcdef', stroke: '#123456', strokeWidth: 4});
+    assert.match(normal, /fill="#abcdef"/, `${kind}: legacy custom body colour is preserved`);
     assert.match(normal, /stroke="#123456"/, kind);
     safeMarkup(normal, kind);
     const tree = IsometricGraphic({element: element(kind, {fill: 'none', stroke: '#123456', strokeWidth: 4}), compact: true});
     const resolved = nodes(tree);
-    const boxes = resolved.filter(node => node.props['data-iso-primitive'] === 'box');
-    if (boxes.length) {
-      const fronts = boxes.map(box => nodes(box).find(node => node.type === 'rect'));
-      assert.ok(fronts.some(front => front.props.fill === 'none'), `${kind}: transparent outer metal case/base`);
-    }
+    const normalNodes = nodes(IsometricGraphic({element: element(kind, {fill: '#abcdef', stroke: '#123456', strokeWidth: 4}), compact: true}));
+    const transparentSurfaces = items => items.filter(node => ['rect', 'path', 'circle', 'ellipse'].includes(node.type)
+      && node.props.fill === 'none').length;
+    assert.ok(transparentSurfaces(resolved) > transparentSurfaces(normalNodes),
+      `${kind}: transparency removes actual body surfaces while fixed auxiliary materials remain visible`);
     const transparent = renderToStaticMarkup(tree);
     assert.match(transparent, /fill="none"/, kind);
     assert.match(transparent, /stroke="#123456"/, kind);
     safeMarkup(transparent, kind);
+  }
+});
+
+test('saved shared defaults adopt the new device materials while custom legacy colours remain distinct', () => {
+  for (const {kind} of isometricSymbols) {
+    const current = renderBody(kind);
+    const previous = renderBody(kind, {fill: kind === 'isoFireCabinet' ? '#b77a73' : '#dbe5f1', stroke: '#64748b'});
+    assert.equal(previous, current, `${kind}: saved pre-material default matches a newly inserted symbol`);
+    const customised = renderBody(kind, {fill: '#abcdef', stroke: '#123456'});
+    assert.notEqual(customised, current, `${kind}: legacy custom appearance is not silently discarded`);
+    assert.equal(withoutColour(customised), withoutColour(current), `${kind}: legacy colour changes do not change equipment geometry`);
+  }
+});
+
+test('primary equipment separates porcelain bushings and copper windings from its metal enclosure', () => {
+  for (const {kind} of isometricSymbols.filter(symbol => symbol.category === 'primary')) {
+    const palette = isometricMaterials[kind];
+    const resolved = nodes(IsometricGraphic({element: element(kind), compact: true}));
+    for (const porcelain of resolved.filter(node => node.props['data-iso-material'] === 'porcelain')) {
+      const ribs = nodes(porcelain).filter(node => node.type === 'ellipse' && node.props.fill === palette.insulator);
+      assert.ok(ribs.length >= 2, `${kind}: porcelain colour is applied to actual insulating ribs`);
+      assert.notEqual(palette.insulator, palette.front, `${kind}: insulator is distinct from painted steel`);
+    }
+    if (['isoDryTransformer', 'isoReactor'].includes(kind)) {
+      const coils = resolved.filter(node => node.props['data-iso-primitive'] === 'cylinder'
+        && node.props['data-iso-material'] === 'copper');
+      assert.equal(coils.length, 3, `${kind}: three phase windings use copper material`);
+      for (const coil of coils) {
+        assert.ok(nodes(coil).some(node => node.type === 'path' && node.props.fill === palette.copperFront),
+          `${kind}: winding body carries copper colour`);
+        assert.ok(nodes(coil).some(node => node.type === 'ellipse' && node.props.fill === palette.copperTop),
+          `${kind}: winding top surface carries copper highlight`);
+      }
+      assert.notEqual(palette.copperFront, palette.front, `${kind}: copper does not recolour the whole chassis`);
+    }
+  }
+});
+
+test('cabinet screens, optical lenses and building windows use glass regions rather than a uniform body tint', () => {
+  const screens = ['isoSwitchgear', 'isoLowVoltageCabinet', 'isoProtectionPanel', 'isoControlPanel', 'isoDcCharger', 'isoUps', 'isoDieselGenerator'];
+  for (const kind of [...screens, 'isoCamera', 'isoDoor', 'isoBuilding', 'isoFireCabinet']) {
+    const palette = isometricMaterials[kind];
+    const resolved = nodes(IsometricGraphic({element: element(kind), compact: true}));
+    const glass = resolved.filter(node => ['rect', 'path', 'ellipse'].includes(node.type)
+      && [palette.glassFront, palette.glassSide].includes(node.props.fill));
+    assert.ok(glass.length, `${kind}: a physical screen, lens or glazing area carries the glass material`);
+    assert.notEqual(palette.glassFront, palette.front, `${kind}: glass is distinct from the cabinet or wall`);
+    if (screens.includes(kind)) assert.ok(glass.some(node => node.type === 'rect'
+      && Number(node.props.width) >= 20 && Number(node.props.height) >= 8), `${kind}: screen colour covers a usable screen surface`);
+    if (kind === 'isoCamera') assert.ok(glass.some(node => node.type === 'ellipse'
+      && Number(node.props.rx) >= 8 && Number(node.props.ry) >= 8), 'camera: glass colour covers the lens');
+    assert.doesNotMatch(renderBody(kind), /data-iso-status=|>告警<|>运行<|>合闸<|>分闸</, `${kind}: passive materials do not invent live status`);
+  }
+});
+
+test('site structures keep concrete foundations and conductive cable runs distinct from painted equipment', () => {
+  for (const kind of ['isoWaterTank', 'isoValve', 'isoBuilding', 'isoFence', 'isoGantry']) {
+    const palette = isometricMaterials[kind];
+    const resolved = nodes(IsometricGraphic({element: element(kind), compact: true}));
+    const foundations = resolved.filter(node => node.props['data-iso-primitive'] === 'box'
+      && node.props['data-iso-material'] === 'concrete');
+    assert.ok(foundations.length, `${kind}: concrete foundation is an actual independent solid`);
+    assert.ok(foundations.some(foundation => nodes(foundation).some(node => node.type === 'path'
+      && node.props.fill === palette.concreteSide)), `${kind}: foundation side uses concrete shading`);
+    assert.notEqual(palette.concreteSide, palette.side, `${kind}: concrete does not share the equipment shell tint`);
+  }
+  const kind = 'isoCableTrench', palette = isometricMaterials[kind];
+  const resolved = nodes(IsometricGraphic({element: element(kind), compact: true}));
+  assert.ok(resolved.some(node => node.type === 'path' && node.props.stroke === palette.copperFront
+    && Number(node.props.strokeWidth) >= 2), 'cable trench: visible conductor runs use copper material');
+  assert.ok(resolved.some(node => node.type === 'path' && node.props.fill === palette.concreteSide),
+    'cable trench: concrete side remains separate from cable runs');
+});
+
+test('compact catalogue bodies always use the static template regardless of binding or incoming readings', () => {
+  for (const {kind, contact} of isometricSymbols) {
+    const baseline = renderBody(kind);
+    for (const contactState of ['open', 'closed', 'unknown']) {
+      for (const state of [{status: 'current', color: '#ec4899', text: '带电'}, {status: 'stale', color: '#ef4444', text: '失联'}]) {
+        const markup = renderToStaticMarkup(React.createElement(IsometricGraphic, {
+          element: element(kind, {binding: binding()}), compact: true, contactState, state,
+        }));
+        assert.equal(markup, baseline, `${kind}/${contactState}/${state.status}: catalogue thumbnail is independent of realtime`);
+        assert.doesNotMatch(markup, /data-iso-status=|带电|失联|#ec4899|#ef4444/);
+      }
+    }
+    if (contact) {
+      const baselineElement = render(kind, {}, undefined, true);
+      for (const value of [{kind: 'singlePoint', value: true}, {kind: 'singlePoint', value: false}]) {
+        assert.equal(render(kind, {binding: binding()}, live(value), true), baselineElement,
+          `${kind}: actual catalogue renderer is independent of contact observations`);
+      }
+    }
   }
 });
 

@@ -210,6 +210,25 @@ function stockComponent(id, name, width, height, draw) {
 const slot = (key, label, property = 'value', unit = '', decimals = 1) => ({key, label, property, unit, decimals});
 const wire = (add, x, y, dx, dy) => add('wire', x, y, Math.max(1, Math.abs(dx)), Math.max(1, Math.abs(dy)),
   {points: [{x: 0, y: 0}, {x: dx, y: dy}]});
+const panel = (add, x, y, width, height) => add('roundRectangle', x, y, width, height,
+  {fill: '#f8fafc', stroke: '#e2e8f0', strokeWidth: 1, cornerRadius: 10});
+const note = (add, width, y, text) => add('text', 22, y, width - 44, 20, {text, stroke: '#64748b'});
+function stateTile(add, x, y, width, key, label, kind) {
+  panel(add, x, y, width, 78);
+  add('text', x + 12, y + 7, width - 24, 23, {text: label, stroke: '#64748b'});
+  if (kind) add(kind, x + 10, y + 34, 36, 34, {stroke: '#64748b', fill: '#e2e8f0',
+    bindingSlot: slot(key, label, 'state', '', 0)});
+  else add('indicator', x + 13, y + 43, 16, 16, {stroke: '#94a3b8', fill: '#e2e8f0',
+    bindingSlot: slot(key, label, 'state', '', 0)});
+  add('text', x + (kind ? 52 : 39), y + 37, width - (kind ? 63 : 50), 30,
+    {text: '待绑定', bindingSlot: slot(key, label, 'state', '', 0)});
+}
+function metricTile(add, x, y, width, key, label, unit, decimals = 1) {
+  panel(add, x, y, width, 82);
+  add('text', x + 12, y + 7, width - 24, 23, {text: label, stroke: '#64748b'});
+  add('value', x + 10, y + 34, width - 20, 37,
+    {text: unit ? `— ${unit}` : '—', bindingSlot: slot(key, label, 'value', unit, decimals)});
+}
 const freeze = value => { if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value; };
 
 /** Stable static definitions only: readings and real point identities are supplied per instance. */
@@ -310,5 +329,150 @@ export const builtInComponents = freeze([
     add('flowLine', 176, 164, 190, 36, {text: '', flow: {mode: 'value', animated: true},
       bindingSlot: slot('flow', '管路流量', 'value', 'm³/h', 1)});
     add('text', 22, 252, 346, 20, {text: '流向由绑定值正负决定 · 质量失效时未知', stroke: '#64748b'});
+  }),
+  stockComponent('component-breaker-detail', '断路器状态监视', 580, 370, add => {
+    panel(add, 20, 60, 152, 256);
+    add('scWithdrawableBreaker', 53, 78, 86, 105, {stroke: '#64748b', fill: '#e2e8f0',
+      bindingSlot: slot('position', '分合位置', 'state', '', 0)});
+    add('text', 37, 198, 118, 23, {text: '线路电流', stroke: '#64748b'});
+    add('value', 34, 228, 124, 42, {text: '— A', bindingSlot: slot('current', '线路电流', 'value', 'A', 1)});
+    for (const [index, key, label] of [
+      [0, 'position', '分合位置'], [1, 'racking', '手车位置'], [2, 'trip', '跳闸状态'],
+      [3, 'stored-energy', '储能状态'], [4, 'local-remote', '就地／远方'], [5, 'earthing', '接地位置']])
+      stateTile(add, 192 + index % 2 * 184, 60 + Math.floor(index / 2) * 90, 172, key, label);
+    note(add, 580, 338, '7 个独立点位 · 状态映射按设备点表配置');
+  }),
+  stockComponent('component-transformer-detail', '主变设备监视', 600, 402, add => {
+    panel(add, 20, 59, 172, 293);
+    add('isoPowerTransformer', 31, 72, 150, 124, {stroke: '#64748b', fill: '#dbe5f1'});
+    add('text', 34, 211, 146, 23, {text: '分接头档位', stroke: '#64748b'});
+    add('scTapChanger', 33, 245, 50, 62, {stroke: '#64748b', fill: '#e2e8f0',
+      bindingSlot: slot('tap-position', '分接头档位', 'value', '档', 0)});
+    add('value', 90, 250, 88, 42, {text: '— 档', bindingSlot: slot('tap-position', '分接头档位', 'value', '档', 0)});
+    metricTile(add, 212, 59, 174, 'oil-temperature', '顶层油温', '°C');
+    metricTile(add, 402, 59, 178, 'winding-temperature', '绕组温度', '°C');
+    metricTile(add, 212, 153, 174, 'oil-level', '油位', '%');
+    metricTile(add, 402, 153, 178, 'gas-concentration', '色谱总烃', 'µL/L');
+    for (const [index, key, label, kind] of [
+      [0, 'gas-alarm', '瓦斯状态', 'scGasRelay'], [1, 'pressure-relief', '压力释放', 'scPressureRelief'],
+      [2, 'cooling', '冷却组状态', 'scCoolingGroup']])
+      stateTile(add, 212 + index * 126, 259, 116, key, label, kind);
+    note(add, 600, 370, '温度、档位与保护信号分别绑定 · 不推导设备健康');
+  }),
+  stockComponent('component-ups-power-path', 'UPS 电源路径监视', 620, 440, add => {
+    const stages = [
+      [28, 'rectifier', '整流模块', 'scRectifier'], [215, 'inverter', '逆变模块', 'scInverter']];
+    for (const [x, key, label, kind] of stages) {
+      panel(add, x, 148, 160, 126);
+      add(kind, x + 51, 154, 58, 55, {stroke: '#64748b', fill: '#e2e8f0', bindingSlot: slot(key, label, 'state', '', 0)});
+      add('text', x + 13, 210, 134, 22, {text: label, stroke: '#64748b'});
+      add('text', x + 13, 238, 134, 26, {text: '待绑定', bindingSlot: slot(key, label, 'state', '', 0)});
+    }
+    stateTile(add, 215, 59, 160, 'bypass', '静态旁路', 'scStaticBypass');
+    add('wire', 18, 98, 197, 111, {stroke: '#94a3b8', points: [{x: 0, y: 111}, {x: 0, y: 0}, {x: 197, y: 0}]});
+    wire(add, 18, 209, 10, 0); wire(add, 188, 209, 27, 0); wire(add, 375, 209, 215, 0);
+    wire(add, 375, 98, 215, 0); wire(add, 590, 98, 0, 111);
+    add('text', 421, 159, 146, 26, {text: 'UPS 输出', stroke: '#64748b'});
+    metricTile(add, 28, 292, 170, 'input-voltage', '输入电压', 'V');
+    metricTile(add, 218, 292, 170, 'output-voltage', '输出电压', 'V');
+    metricTile(add, 408, 292, 174, 'battery-voltage', '电池电压', 'V');
+    add('text', 31, 387, 108, 25, {text: '输出负载率', stroke: '#64748b'});
+    add('value', 154, 384, 112, 32, {text: '— %', bindingSlot: slot('load', '输出负载率', 'value', '%', 1)});
+    add('text', 319, 387, 105, 25, {text: '电池状态', stroke: '#64748b'});
+    add('text', 438, 384, 143, 32, {text: '待绑定', bindingSlot: slot('battery', '电池状态', 'state', '', 0)});
+    note(add, 620, 417, '连线为功能示意 · 供电状态由独立点位显示');
+  }),
+  stockComponent('component-dc-feeder-monitor', '直流馈线与绝缘监视', 600, 416, add => {
+    metricTile(add, 22, 61, 174, 'bus-voltage', '直流母线电压', 'V');
+    metricTile(add, 212, 61, 174, 'battery-voltage', '蓄电池组电压', 'V');
+    metricTile(add, 402, 61, 176, 'insulation-resistance', '绝缘电阻', 'kΩ', 1);
+    add('busbar', 48, 174, 501, 6, {stroke: '#94a3b8', strokeWidth: 4});
+    for (let index = 0; index < 4; index++) {
+      const x = 23 + index * 145, key = `feeder-${index + 1}`, label = `${index + 1} 号支路状态`;
+      wire(add, x + 64, 177, 0, 22);
+      stateTile(add, x, 199, 128, key, label, 'drawiconSwitch');
+    }
+    stateTile(add, 22, 293, 268, 'charger', '充电模块状态', 'scRectifier');
+    stateTile(add, 310, 293, 268, 'insulation-alarm', '绝缘告警状态');
+    note(add, 600, 390, '支路与绝缘状态独立显示 · 不据接点推算母线带电');
+  }),
+  stockComponent('component-room-environment', '设备间环境监视', 600, 352, add => {
+    metricTile(add, 22, 60, 176, 'temperature', '室内温度', '°C');
+    metricTile(add, 212, 60, 176, 'humidity', '相对湿度', '%');
+    metricTile(add, 402, 60, 176, 'oxygen', '氧气浓度', '%', 2);
+    stateTile(add, 22, 159, 176, 'water-leak', '水浸状态', 'scWaterLeak');
+    stateTile(add, 212, 159, 176, 'smoke', '烟感状态', 'scSmokeDetector');
+    stateTile(add, 402, 159, 176, 'door-contact', '门磁状态', 'scDoorContact');
+    add('scSf6Sensor', 30, 263, 42, 45, {stroke: '#64748b', fill: '#e2e8f0',
+      bindingSlot: slot('sf6', 'SF₆ 浓度', 'value', 'ppm', 1)});
+    add('text', 93, 251, 150, 23, {text: 'SF₆ 浓度', stroke: '#64748b'});
+    add('value', 93, 279, 174, 32, {text: '— ppm', bindingSlot: slot('sf6', 'SF₆ 浓度', 'value', 'ppm', 1)});
+    note(add, 600, 323, '环境、消防与门磁信号独立绑定 · 阈值由业务规则确定');
+  }),
+  stockComponent('component-fire-zone-monitor', '消防分区监视', 540, 356, add => {
+    const sensors = [
+      ['zone-alarm', '分区告警', 'scFireZone'], ['panel-comms', '消防主机通信', 'scFirePanel'],
+      ['smoke', '烟感状态', 'scSmokeDetector'], ['heat', '温感状态', 'scHeatDetector'],
+      ['manual-call', '手动报警按钮', 'scManualCallPoint'], ['sounder', '声光报警器', 'scSounderBeacon']];
+    sensors.forEach(([key, label, kind], index) => stateTile(add, 22 + index % 2 * 254,
+      60 + Math.floor(index / 2) * 88, 242, key, label, kind));
+    note(add, 540, 325, '只读监视 · 分区告警绑定消防系统提供的信号');
+  }),
+  stockComponent('component-secondary-network', '间隔二次通信监视', 620, 400, add => {
+    const nodes = [[30, 'merging-unit', '合并单元 MU', 'scMergingUnit'],
+      [220, 'process-switch', '过程层交换机', 'scProcessSwitch'], [410, 'protection-ied', '保护 IED', 'scProtectionIed']];
+    for (const [x, key, label, kind] of nodes) {
+      panel(add, x, 59, 178, 120);
+      add(kind, x + 58, 65, 62, 56, {stroke: '#64748b', fill: '#e2e8f0', bindingSlot: slot(key, label, 'state', '', 0)});
+      add('text', x + 12, 123, 154, 21, {text: label, stroke: '#64748b'});
+      add('text', x + 12, 148, 154, 25, {text: '待绑定', bindingSlot: slot(key, label, 'state', '', 0)});
+    }
+    wire(add, 208, 100, 12, 0); wire(add, 398, 100, 12, 0);
+    stateTile(add, 30, 196, 178, 'sv-link', 'SV 链路状态', 'scFiberPort');
+    stateTile(add, 220, 196, 178, 'time-sync', '时间同步状态', 'scTimeClock');
+    stateTile(add, 410, 196, 178, 'goose-link', 'GOOSE 链路状态', 'scFiberPort');
+    stateTile(add, 30, 287, 272, 'smart-terminal', '智能终端状态', 'scSmartTerminal');
+    stateTile(add, 316, 287, 272, 'gateway', '网关通信状态', 'scGateway');
+    note(add, 620, 373, '链路状态来自监测点 · 示意连线不替代实际网络诊断');
+  }),
+  stockComponent('component-station-monitor', '厂站运行总览', 620, 386, add => {
+    metricTile(add, 22, 59, 182, 'active-alarm-count', '当前告警数', '条', 0);
+    metricTile(add, 219, 59, 182, 'unacknowledged-count', '未确认告警数', '条', 0);
+    metricTile(add, 416, 59, 182, 'station-load', '厂站有功负荷', 'MW', 2);
+    stateTile(add, 22, 162, 280, 'comms-health', '通信汇总状态', 'scGateway');
+    stateTile(add, 318, 162, 280, 'primary-health', '一次设备汇总状态');
+    stateTile(add, 22, 258, 182, 'auxiliary-health', '辅控汇总状态');
+    stateTile(add, 219, 258, 182, 'fire-health', '消防汇总状态', 'scFireZone');
+    stateTile(add, 416, 258, 182, 'secondary-health', '二次设备汇总状态', 'scProtectionIed');
+    note(add, 620, 353, '汇总量必须绑定已授权的服务端点位 · 页面不统计告警');
+  }),
+  stockComponent('component-battery-cell-matrix', '蓄电池单体电压矩阵', 580, 402, add => {
+    for (let index = 0; index < 8; index++) {
+      const x = 22 + index % 4 * 139, y = 59 + Math.floor(index / 4) * 104;
+      const key = `cell-${index + 1}`, label = `${index + 1} 号单体电压`;
+      panel(add, x, y, 119, 92);
+      add('scBatteryCell', x + 9, y + 12, 30, 30, {stroke: '#64748b', fill: '#e2e8f0',
+        bindingSlot: slot(key, label, 'value', 'V', 3)});
+      add('text', x + 45, y + 13, 65, 25, {text: `${index + 1} 号单体`, stroke: '#64748b'});
+      add('value', x + 10, y + 47, 101, 34, {text: '— V', bindingSlot: slot(key, label, 'value', 'V', 3)});
+    }
+    metricTile(add, 22, 276, 260, 'battery-voltage', '电池组总电压', 'V', 1);
+    metricTile(add, 302, 276, 256, 'battery-temperature', '电池间温度', '°C', 1);
+    note(add, 580, 372, '单体各自保留质量 · 总电压使用独立绑定量测');
+  }),
+  stockComponent('component-ventilation-process', '通风除湿工艺监视', 580, 390, add => {
+    for (const [index, key, label, kind] of [
+      [0, 'damper', '风阀位置', 'scDamper'], [1, 'filter-alarm', '过滤器状态', 'scAirFilter'],
+      [2, 'fan-running', '风机运行', 'scFan']]) {
+      const x = 22 + index * 186;
+      stateTile(add, x, 60, 164, key, label, kind);
+      if (index < 2) wire(add, x + 164, 98, 22, 0);
+    }
+    metricTile(add, 22, 158, 164, 'temperature', '室内温度', '°C');
+    metricTile(add, 208, 158, 164, 'humidity', '相对湿度', '%');
+    metricTile(add, 394, 158, 164, 'fan-speed', '风机转速', 'r/min', 0);
+    stateTile(add, 22, 258, 260, 'dehumidifier', '除湿器状态', 'scDehumidifier');
+    stateTile(add, 300, 258, 258, 'heater', '加热器状态', 'scHeater');
+    note(add, 580, 360, '只读工艺示意 · 状态与量测分别绑定');
   }),
 ]);

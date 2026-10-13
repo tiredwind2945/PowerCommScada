@@ -1,3 +1,4 @@
+import {stationSymbolMap} from './station/catalog.mjs';
 import {validateScene} from './model.mjs';
 import {monitoringSymbolMap, monitoringRangeKinds, monitoringZoneKinds} from './monitoring-catalog.mjs';
 import {isometricSymbolMap} from './isometric/catalog.mjs';
@@ -27,15 +28,19 @@ export function updateMonitoringProperty(scene, ids, key, value) {
 
 /** Numeric meters and flows bind as values; non-contact symbols never guess switch semantics. */
 export function defaultElementBinding(element, point, nodeId) {
-  const symbol = monitoringSymbolMap.get(element.kind);
+  const symbol = stationSymbolMap.get(element.kind) || monitoringSymbolMap.get(element.kind);
   const property = symbol?.bindingProperty || (['value', 'bar', 'gauge', 'trend'].includes(element.kind) ? 'value' : 'state');
-  const generic = !!symbol || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
+  const generic = (!!symbol && !symbol.contact) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
     || (!!element.bindingSlot && !contactKinds.has(element.kind) && !isometricSymbolMap.get(element.kind)?.contact);
-  return {pointId: point.pointId, nodeId, property, unit: point.unit || '', decimals: 2,
+  const result = {pointId: point.pointId, nodeId, property, unit: point.unit || '', decimals: 2,
     states: property === 'value' ? [] : [
       {value: 'true', color: generic ? '#1768e8' : '#dc2626', label: generic ? '是' : '合闸'},
       {value: 'false', color: generic ? '#64748b' : '#16a34a', label: generic ? '否' : '分闸'},
       {value: 'on', color: generic ? '#1768e8' : '#dc2626', label: generic ? '是' : '合闸'},
       {value: 'off', color: generic ? '#64748b' : '#16a34a', label: generic ? '否' : '分闸'},
     ]};
+  if (stationSymbolMap.get(element.kind)?.contact) {
+    for (const state of result.states) state.meaning = ['true', 'on'].includes(state.value) ? 'closed' : 'open';
+  }
+  return result;
 }

@@ -116,6 +116,7 @@ async function main() {
         .getByRole("button").filter({has: page.getByText(id, {exact: true})}).click();
     };
     const openDetails = async selector => {
+      if (selector === "#ops-alarm-tools") await page.locator("#ops-tab-alarms").click();
       if (selector === "#ops-point-tools") await page.locator("#ops-tab-realtime").click();
       const details = page.locator(selector);
       if (await details.getAttribute("open") === null)
@@ -140,27 +141,44 @@ async function main() {
       } catch { return {status: 0}; }
     };
 
+    const alarmsEnabled = process.env.POWERCOMMSCADA_LOOP_ALARMS === "1";
+    const readAlarm = async () => {
+      const response = await context.request.get(`${origin}/api/v1/alarms/states?projectId=default-project&ruleId=loop-alarm`);
+      if (response.status() !== 200) return {status: response.status()};
+      const body = await response.json();
+      const health = !body.states.length ? await (await context.request.get(`${origin}/api/v1/health`)).json() : undefined;
+      return {status: 200, configRevision: body.configRevision, record: body.states[0], health};
+    };
+
     await page.goto(`${origin}/login`);
-    await page.locator("#password").fill(info.bootstrapPasswordConfigured ? bootstrapPassword : "admin123");
+    await page.locator("#password").fill(bootstrapPassword);
     const firstLogin = await clickApi("#login-button", "/api/v1/auth/login", "POST");
-    let login=firstLogin;
-    if(firstLogin.user.passwordChangeRequired) {
-      assert.equal(firstLogin.availableWorkspaces.length,0);
-      await page.locator("#current-password").fill(bootstrapPassword);
-      await page.locator("#new-password").fill(loginPassword);
-      await page.locator("#confirm-password").fill(loginPassword);
-      await clickApi("#save-password-button", "/api/v1/auth/password", "POST");
-      await page.locator("#password").fill(loginPassword);
-      login=await clickApi("#login-button", "/api/v1/auth/login", "POST");
-      assert.equal(login.user.passwordChangeRequired,false);
-    }
+    assert.equal(firstLogin.user.passwordChangeRequired, true);
+    assert.equal(firstLogin.availableWorkspaces.length, 0);
+    await page.locator("#current-password").fill(bootstrapPassword);
+    await page.locator("#new-password").fill(loginPassword);
+    await page.locator("#confirm-password").fill(loginPassword);
+    await clickApi("#save-password-button", "/api/v1/auth/password", "POST");
+    await page.locator("#password").fill(loginPassword);
+    const login = await clickApi("#login-button", "/api/v1/auth/login", "POST");
+    assert.equal(login.user.passwordChangeRequired, false);
     assert.equal(login.availableWorkspaces.length, 3);
     assert.ok((await context.cookies()).some(cookie => cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict"));
-
+    if (alarmsEnabled) {
+      const cookie = (await context.cookies()).find(value => value.name === "__Secure-PowerCommSCADA-Session");
+      assert.ok(cookie && cookie.path === "/api", "one authenticated session covers v1 and v2");
+      // Reproduce a browser opened before the cookie-path upgrade, using only
+      // its already server-issued token. The normal me request must migrate it.
+      await context.clearCookies({name: cookie.name});
+      await context.addCookies([{...cookie, path: "/api/v1"}]);
+    }
     await page.locator('a[href="/engineering"]').click();
     await page.locator("#project-select").selectOption("default-project");
     await page.reload();
-
+    if (alarmsEnabled) {
+      await until(async () => (await context.cookies()).filter(cookie => cookie.name === "__Secure-PowerCommSCADA-Session"),
+        cookies => cookies.length === 1 && cookies[0].path === "/api", "authenticated me migrates the legacy cookie path without duplicates");
+    }
     await openDetails("#engineering-draft-selector");
     await page.locator("#draft-create-id").fill("loop-revision");
     await page.locator("#draft-create-note").fill("isolated first-publication acceptance");
@@ -412,6 +430,22 @@ async function main() {
       console.log("PASS: real browser scene template → point selector → MySQL draft save → isolated preview");
     }
 
+    if (alarmsEnabled) {
+      await page.locator("#engineering-nav-alarms").click();
+      const editor = page.locator("#alarm-management-root");
+      await editor.getByRole("button", {name: "新建规则", exact: true}).click();
+      for (const [label, value] of Object.entries({"规则 ID": "loop-alarm", "规则版本": "v1",
+        "逻辑点 ID": "loop-point", "负责节点 ID": "loop-node", "采集通道 ID": "loop-channel", "输入绑定 ID": "loop-binding"}))
+        await editor.getByLabel(label, {exact: true}).fill(value);
+      const saved = await clickApi("#alarm-management-root button:has-text('保存草稿')", "/api/v1/alarms/draft", "PUT");
+      assert.equal(saved.record.rule.ruleId, "loop-alarm");
+      assert.equal(saved.record.rule.kind, "booleanEquals");
+      assert.equal(saved.record.enabled, true);
+      assert.equal((await status()).clients, 0, "alarm draft save must not start collection");
+      assert.equal((await readAlarm()).status, 404, "alarm draft is unavailable as current runtime state");
+      console.log("PASS: real browser alarm draft → typed binding validation → no runtime activation before publish");
+    }
+
     await showPublication();
     await page.locator("#publication-create-id").fill("loop-publication");
     await page.locator("#publication-create-revision").fill("loop-revision");
@@ -439,12 +473,42 @@ async function main() {
     await until(readPoint, value => value.availability === "current"
       && value.point?.value.value === true, "first live snapshot");
     await page.goto(`${origin}/ops`);
+    if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
+      await require("./point_diagnostics_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
     if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
     if(forwardingEnabled){await require("./forwarding_scenario.cjs").verifyPublished({page,context,origin});await forwarded(true);}
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
     }
-
+    let acknowledgedOccurrence = "";
+    let recoveredEvidenceIds = [];
+    let retainedAnchorIds = [];
+    let retainedReplayQuery = null;
+    let retainedReplayIds = [];
+    let retainedReplayCheckpoints = [];
+    let retainedAlarmHistoryQuery = null;
+    let retainedAlarmHistoryIds = [];
+    if (alarmsEnabled) {
+      await until(readAlarm, value => value.record?.state.synchronized, "published alarm consumer synchronized");
+      await control("update", {value: false});
+      await until(readAlarm, value => value.record?.state.synchronized && !value.record.state.active, "normal alarm baseline");
+      await control("update", {value: true});
+      const active = await until(readAlarm, value => value.record?.state.synchronized && value.record.state.active && !value.record.state.acknowledged, "real input activates alarm");
+      acknowledgedOccurrence = active.record.state.occurrenceId;
+      await openDetails("#ops-alarm-tools");
+      const runtime = page.locator("#alarm-runtime-root");
+      await runtime.getByLabel("工程 ID", {exact: true}).fill("default-project");
+      await clickApi("#alarm-runtime-root button:has-text('查询告警')", "/api/v1/alarms/states", "GET");
+      const ack = await clickApi("#alarm-runtime-root button:has-text('确认')", "/api/v1/alarms/ack", "POST");
+      assert.equal(ack.record.state.active, true, "acknowledgement does not recover the device");
+      assert.equal(ack.record.state.acknowledged, true);
+      assert.equal(ack.record.state.occurrenceId, acknowledgedOccurrence);
+      assert.ok(ack.record.state.acknowledgedBy);
+      const events = await clickApi("#alarm-runtime-root button:text-is('记录')", "/api/v1/alarms/events", "GET");
+      assert.ok(events.events.some(event => event.transition.kind === "activated"));
+      assert.ok(events.events.some(event => event.transition.kind === "acknowledged" && event.transition.operatorId === ack.record.state.acknowledgedBy));
+      console.log("PASS: published alarm → real live activation → current authorized browser acknowledgement → persisted transitions");
+    }
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
       await page.locator("#ops-tab-screen").click();
       await page.getByLabel("画面工程 ID", {exact: true}).fill("default-project");
@@ -479,7 +543,89 @@ async function main() {
       await page.locator("#ops-monitor-button").click();
       await textIs("#ops-availability", "当前");
     }
+    if (alarmsEnabled) {
+      const recovered = await until(readAlarm, value => value.record?.state.synchronized && !value.record.state.active, "alarm recovers after real false input");
+      assert.equal(recovered.record.state.acknowledged, true, "recovery preserves operator acknowledgement");
+      assert.equal(recovered.record.state.occurrenceId, acknowledgedOccurrence);
+      await openDetails("#ops-alarm-tools");
+      await clickApi("#alarm-runtime-root button:has-text('刷新状态')", "/api/v1/alarms/states", "GET");
+      const filters = page.locator("#alarm-current-filters");
+      const beforeFiltering = (await readAlarm()).record.state;
+      await filters.getByLabel("活动状态筛选", {exact: true}).selectOption("true");
+      assert.equal(await page.locator("#alarm-current-state-rows tr").count(), 0);
+      await filters.getByLabel("活动状态筛选", {exact: true}).selectOption("false");
+      await filters.getByLabel("确认状态筛选", {exact: true}).selectOption("true");
+      await filters.getByLabel("判定状态筛选", {exact: true}).selectOption("true");
+      assert.equal(await page.locator("#alarm-current-state-rows tr").count(), 1);
+      await filters.getByLabel("判定状态筛选", {exact: true}).selectOption("false");
+      assert.equal(await page.locator("#alarm-current-state-rows tr").count(), 0);
+      for (const label of ["活动状态筛选", "确认状态筛选", "判定状态筛选"])
+        await filters.getByLabel(label, {exact: true}).selectOption("all");
+      assert.equal(await page.locator("#alarm-current-state-rows tr").count(), 1);
+      const afterFiltering = (await readAlarm()).record.state;
+      for (const key of ["active", "acknowledged", "occurrenceId", "acknowledgementId", "rowVersion"])
+        assert.equal(afterFiltering[key], beforeFiltering[key], `display filters leave ${key} unchanged`);
+      const records = await clickApi("#alarm-runtime-root button:text-is('记录')", "/api/v1/alarms/events", "GET");
+      assert.ok(records.events.some(event => event.transition.kind === "recovered"));
+      assert.equal(new Set(records.events.map(event => event.transition.transitionId)).size, records.events.length);
+      if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
+        const isolated = await until(async () => {
+          const response = await context.request.get(`${origin}/api/v1/alarms/recovery?projectId=default-project&pointId=loop-point&limit=100`);
+          assert.equal(response.status(), 200);
+          return response.json();
+        }, body => body.records.some(item => item.record.transition === "activated")
+          && body.records.some(item => item.record.transition === "recovered")
+          && body.records.some(item => item.record.kind === "gap"), "isolated event alarm recovery and explicit baseline gap");
+        assert.equal(isolated.complete, false);
+        for (const item of isolated.records) {
+          assert.equal(item.record.pointId, "loop-point");
+          assert.equal(item.record.configRevision, "loop-revision");
+          assert.equal(item.record.complete, false);
+          assert.ok(item.record.event.sourceTime);
+          assert.equal(item.record.event.sourceTime.nanos, 345000000);
+        }
+        recoveredEvidenceIds = isolated.records.map(item => item.record.recordId);
+        assert.equal(new Set(recoveredEvidenceIds).size, recoveredEvidenceIds.length);
+        await page.locator("#alarm-recovery-root").getByLabel("重建点 ID", {exact: true}).fill("loop-point");
+        const displayed = await clickApi("#alarm-recovery-root button:has-text('查询重建记录')", "/api/v1/alarms/recovery", "GET");
+        assert.equal(displayed.complete, false);
+        assert.ok(displayed.records.length >= 3);
+        assert.equal(await page.locator("#alarm-recovery-root").getAttribute("data-complete"), "false");
+        const untouched = await readAlarm();
+        assert.equal(untouched.record.state.occurrenceId, acknowledgedOccurrence);
+        assert.equal(untouched.record.state.acknowledged, true, "isolated historical recovery preserves current operator acknowledgement");
+        console.log("PASS: durable event alarm reconstruction → original rule/value/time → explicit baseline gaps → authorized browser history; current acknowledgement untouched");
+        const anchors = await until(async () => {
+          const response = await context.request.get(`${origin}/api/v1/alarms/anchors?projectId=default-project&pointId=loop-point&limit=100`);
+          assert.equal(response.status(), 200);
+          return response.json();
+        }, body => body.anchors.length > 0 && body.anchors.some(item => item.inputStatus === "covered"
+          && BigInt(item.consumerNextSequence) >= BigInt(item.anchor.eventNextSequence)), "authenticated snapshot and event cursor anchor persisted and consumed");
+        assert.equal(anchors.complete, false);
+        for (const item of anchors.anchors) {
+          assert.equal(item.point.pointId, "loop-point");
+          assert.equal(item.anchor.configRevision, "loop-revision");
+          assert.equal(item.anchor.coverage, "soeOnly");
+          assert.match(item.anchor.snapshotChunksSha256, /^[0-9a-f]{64}$/);
+          assert.equal(item.point.value.kind, "singlePoint");
+          assert.ok(item.ruleFingerprints.some(rule => rule.ruleId === "loop-alarm" && /^[0-9a-f]{64}$/.test(rule.sha256)));
+        }
+        retainedAnchorIds = anchors.anchors.map(item => item.anchor.anchorId);
+        await page.locator("#alarm-anchor-root").getByLabel("恢复边界点 ID", {exact: true}).fill("loop-point");
+        const visible = await clickApi("#alarm-anchor-root button:has-text('查询恢复边界')", "/api/v1/alarms/anchors", "GET");
+        assert.equal(visible.complete, false);
+        assert.ok(visible.anchors.length > 0);
+        assert.equal(await page.locator("#alarm-anchor-root").getAttribute("data-complete"), "false");
+        assert.equal((await readAlarm()).record.state.acknowledged, true);
+        console.log("PASS: authenticated SOE-only snapshot/event anchor → persisted original point/rule evidence → separate input and alarm watermarks → authorized browser query");
+      }
+    }
 
+    if (alarmsEnabled) {
+      await openDetails("#ops-point-tools");
+      await page.locator("#ops-monitor-button").click();
+      await textIs("#ops-availability", "当前");
+    }
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#ops-history-source").selectOption("events");
     await until(async () => {
@@ -576,6 +722,8 @@ async function main() {
       "terminal failed task cannot be dispatched again");
     // Confirm the old committed snapshot survives the failed replacement.
     await control("forward-stop");
+    if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
+      await require("./point_diagnostics_scenario.cjs").verifyOffline({context, origin, until});
     await control("forward-start");
     await until(readPoint, value => value.availability === "current"
       && value.configRevision === "loop-revision", "failed replacement retains old durable snapshot");
@@ -619,6 +767,13 @@ async function main() {
     }
     await until(() => readPoint("loop-point-2"), value => value.availability === "current"
       && value.configRevision === "loop-revision-2", "second revision includes new point");
+    if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
+      await require("./point_diagnostics_scenario.cjs").verifyReplacement({context, origin, until});
+    if (alarmsEnabled) {
+      const inherited = await until(readAlarm, value => value.configRevision === "loop-revision-2" && value.record?.state.synchronized, "second revision inherits and synchronizes alarm rule");
+      assert.equal(inherited.record.rule.ruleId, "loop-alarm");
+      assert.equal(inherited.record.rule.configRevision, "loop-revision-2");
+    }
 
     await until(() => monitor.locator("#ops-revision").textContent(),
       value => value === "loop-revision-2", "existing subscription follows committed revision");
@@ -649,7 +804,168 @@ async function main() {
     await textIs("#ops-availability", "当前");
     await until(readPoint, value => value.point?.value.value === false
       && value.configRevision === "loop-revision-2", "recovered published revision");
-
+    if (alarmsEnabled && process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
+      const pair = await until(async () => {
+        const response = await context.request.get(`${origin}/api/v1/alarms/anchors?projectId=default-project&pointId=loop-point&limit=100`);
+        assert.equal(response.status(), 200);
+        const rows = (await response.json()).anchors.filter(item => item.anchor.configRevision === "loop-revision-2");
+        for (const end of [...rows].reverse()) {
+          const start = rows.find(item => BigInt(item.ordinal) < BigInt(end.ordinal)
+            && item.anchor.captureId === end.anchor.captureId
+            && item.anchor.eventStreamId === end.anchor.eventStreamId
+            && BigInt(item.anchor.eventNextSequence) < BigInt(end.anchor.eventNextSequence));
+          if (start) return {start, end};
+        }
+        return null;
+      }, value => value !== null, "paired authenticated anchors across SCADA-only restart");
+      assert.notEqual(pair.start.anchor.instanceId, pair.end.anchor.instanceId,
+        "runtime capture continuity survives a new TLS connection instance");
+      retainedReplayQuery = new URLSearchParams({projectId: "default-project", pointId: "loop-point",
+        startOrdinal: pair.start.ordinal, endOrdinal: pair.end.ordinal}).toString();
+      await openDetails("#ops-alarm-tools");
+      await page.locator("#alarm-runtime-root").getByLabel("工程 ID", {exact: true}).fill("default-project");
+      await clickApi("#alarm-runtime-root button:text-is('查询告警')", "/api/v1/alarms/states", "GET");
+      await page.locator("#alarm-anchor-root").getByLabel("恢复边界点 ID", {exact: true}).fill("loop-point");
+      const displayedAnchors = await clickApi("#alarm-anchor-root button:text-is('查询恢复边界')", "/api/v1/alarms/anchors", "GET");
+      assert.ok(displayedAnchors.anchors.some(item => item.ordinal === pair.start.ordinal));
+      assert.ok(displayedAnchors.anchors.some(item => item.ordinal === pair.end.ordinal));
+      await until(async () => ({count: await page.locator("#alarm-anchor-root select").count(),
+        message: await page.locator("#alarm-runtime-root [role='status']").textContent()}),
+        result => result.count === 2, "paired boundary selectors rendered after authorized query");
+      await page.locator("#alarm-anchor-root").getByLabel("起始边界", {exact: true}).selectOption(pair.start.ordinal);
+      await page.locator("#alarm-anchor-root").getByLabel("结束边界", {exact: true}).selectOption(pair.end.ordinal);
+      const before = (await readAlarm()).record.state;
+      const report = await clickApi("#alarm-anchor-root button:text-is('隔离核对')", "/api/v2/alarms/anchor-replay", "GET");
+      assert.equal(report.schemaVersion, 2);
+      assert.equal(report.complete, false);
+      assert.equal(report.installable, false);
+      assert.equal(report.coverage, "soeOnly");
+      assert.equal(report.start.ordinal, pair.start.ordinal);
+      assert.equal(report.end.ordinal, pair.end.ordinal);
+      assert.equal(report.configRevision, "loop-revision-2");
+      assert.equal(report.pointId, "loop-point");
+      assert.ok(report.pointInputCount > 0);
+      assert.equal(report.checkedNextSequence, pair.end.anchor.eventNextSequence);
+      assert.equal(report.pointComparison.candidate.pointId, "loop-point");
+      assert.equal(report.pointComparison.candidate.value.value, false);
+      assert.ok(report.rules.some(rule => rule.ruleId === "loop-alarm"
+        && rule.rule.pointId === "loop-point" && rule.candidateCondition === "normal"
+        && rule.endCondition === "normal" && rule.comparison === "match"));
+      for (const rule of report.rules) {
+        assert.ok(rule.startCheckpoint && rule.endCheckpoint, "new boundaries atomically retain original rule state");
+        for (const [checkpoint, anchor] of [[rule.startCheckpoint, pair.start], [rule.endCheckpoint, pair.end]]) {
+          assert.equal(checkpoint.provenance, "postBoundary");
+          assert.equal(checkpoint.state.identity.instanceId, anchor.anchor.instanceId);
+          assert.equal(checkpoint.state.identity.streamId, anchor.anchor.pointStreamId);
+          assert.equal(BigInt(checkpoint.state.lastSequence) + 1n, BigInt(anchor.anchor.pointNextSequence));
+          assert.deepEqual(checkpoint.state.lastPoint, anchor.point);
+        }
+        assert.ok(rule.candidateState && !rule.candidateState.active);
+        assert.equal(Object.hasOwn(rule.candidateState, "synchronized"), false);
+        assert.equal(Object.hasOwn(rule.candidateState, "rowVersion"), false);
+      }
+      assert.ok(report.gaps.length > 0, "SOE-only evidence always declares incomplete coverage");
+      assert.ok(report.transitions.every(item => item.event.pointId === "loop-point"));
+      assert.equal(await page.locator("#alarm-anchor-replay-report").getAttribute("data-complete"), "false");
+      assert.equal(await page.locator("#alarm-anchor-replay-report").getAttribute("data-installable"), "false");
+      const after = (await readAlarm()).record.state;
+      for (const key of ["active", "acknowledged", "occurrenceId", "acknowledgementId", "acknowledgedBy", "rowVersion"])
+        assert.equal(after[key], before[key], `isolated replay leaves current ${key} unchanged`);
+      const compatibility = await context.request.get(`${origin}/api/v1/alarms/anchor-replay?${retainedReplayQuery}`);
+      assert.equal(compatibility.status(), 200, "v1 remains available alongside checkpoint replay");
+      const originalReport = await compatibility.json();
+      assert.equal(originalReport.schemaVersion, 1);
+      assert.ok(originalReport.rules.every(rule => !Object.hasOwn(rule, "startCheckpoint")));
+      const again = await context.request.get(`${origin}/api/v2/alarms/anchor-replay?${retainedReplayQuery}`);
+      assert.equal(again.status(), 200);
+      retainedReplayIds = report.transitions.map(item => item.recordId);
+      retainedReplayCheckpoints = report.rules.flatMap(rule => [rule.startCheckpoint.checkpointId, rule.endCheckpoint.checkpointId]);
+      assert.deepEqual((await again.json()).transitions.map(item => item.recordId), retainedReplayIds);
+      if (process.env.POWERCOMMSCADA_ALARM_REPLAY_ARTIFACT) {
+        const artifact = process.env.POWERCOMMSCADA_ALARM_REPLAY_ARTIFACT;
+        assert.ok(path.isAbsolute(artifact), "alarm replay artifact destination must be absolute");
+        fs.mkdirSync(path.dirname(artifact), {recursive: true});
+        fs.writeFileSync(artifact, JSON.stringify(report));
+      }
+      console.log("PASS: real post-boundary checkpoints across TLS instances → v2 read-only replay and v1 compatibility → explicit incomplete coverage → current acknowledgement unchanged");
+      await openDetails("#ops-point-tools");
+      await page.locator("#ops-monitor-button").click();
+      await textIs("#ops-availability", "当前");
+    }
+    if (alarmsEnabled) {
+      await openDetails("#ops-alarm-tools");
+      await page.locator("#alarm-runtime-root").getByLabel("工程 ID", {exact: true}).fill("default-project");
+      await clickApi("#alarm-runtime-root button:text-is('查询告警')", "/api/v1/alarms/states", "GET");
+      const before = (await until(readAlarm, value => value.record?.state.synchronized, "current alarm ready before history query")).record.state;
+      const form = page.locator("#alarm-history-root");
+      const started = Date.now();
+      await form.getByLabel("历史点 ID", {exact: true}).fill("loop-point");
+      await form.getByLabel("历史开始时间（UTC）", {exact: true}).fill(new Date(started - 3600000).toISOString().slice(0,19));
+      await form.getByLabel("历史结束时间（UTC）", {exact: true}).fill(new Date(started + 60000).toISOString().slice(0,19));
+      await form.getByLabel("历史时间依据", {exact: true}).selectOption("processed");
+      await form.getByLabel("历史原修订 ID", {exact: true}).fill("loop-revision");
+      await form.getByLabel("历史规则 ID", {exact: true}).fill("loop-alarm");
+      await form.getByLabel("历史转换类型", {exact: true}).selectOption("acknowledged");
+      const confirmed = await clickApi("#alarm-history-root button:text-is('查询历史告警')", "/api/v1/alarms/history", "GET");
+      assert.equal(confirmed.events.length, 1, "old revision confirmation remains queryable after replacement");
+      assert.equal(confirmed.events[0].transition.kind, "acknowledged");
+      assert.equal(confirmed.events[0].transition.occurrenceId, acknowledgedOccurrence);
+      assert.ok(confirmed.events[0].transition.operatorId);
+      assert.equal(await page.locator("#alarm-history-rows tr").count(), 1);
+      await form.getByLabel("历史时间依据", {exact: true}).selectOption("received");
+      const inputTime = await clickApi("#alarm-history-root button:text-is('查询历史告警')", "/api/v1/alarms/history", "GET");
+      assert.deepEqual(inputTime.events.map(row => row.transition.transitionId), confirmed.events.map(row => row.transition.transitionId));
+      assert.equal(inputTime.filters.timeBasis, "received");
+      await form.getByLabel("历史时间依据", {exact: true}).selectOption("processed");
+      await form.getByLabel("历史转换类型", {exact: true}).selectOption({label: "全部"});
+      const report = await clickApi("#alarm-history-root button:text-is('查询历史告警')", "/api/v1/alarms/history", "GET");
+      assert.equal(report.schemaVersion, 1);
+      assert.equal(report.ordering, "ordinal");
+      assert.equal(report.projectId, "default-project");
+      assert.equal(report.pointId, "loop-point");
+      assert.ok(report.events.length >= 3);
+      assert.ok(report.scannedCount >= report.events.length);
+      assert.ok(report.events.every(row => row.rule.configRevision === "loop-revision" && row.rule.ruleId === "loop-alarm"
+        && row.rule.pointId === "loop-point" && row.transition.point.pointId === "loop-point"
+        && row.transition.configRevision === row.rule.configRevision && row.transition.processedTime
+        && row.transition.point.receivedTime && row.transition.point.sourceTime));
+      assert.ok(report.events.some(row => row.transition.kind === "activated"));
+      assert.ok(report.events.some(row => row.transition.kind === "recovered"));
+      assert.equal(await page.locator("#alarm-history-rows tr").count(), report.events.length);
+      retainedAlarmHistoryQuery = new URLSearchParams({projectId: report.projectId, pointId: report.pointId,
+        fromSeconds: report.filters.from.seconds, fromNanos: String(report.filters.from.nanos),
+        throughSeconds: report.filters.through.seconds, throughNanos: String(report.filters.through.nanos),
+        timeBasis: "processed", configRevision: "loop-revision", ruleId: "loop-alarm", limit: "100"}).toString();
+      retainedAlarmHistoryIds = report.events.map(row => row.transition.transitionId);
+      const paged = [];
+      let after = "0";
+      for (let count = 0; count < 20; ++count) {
+        const query = new URLSearchParams(retainedAlarmHistoryQuery); query.set("limit", "1"); query.set("afterOrdinal", after);
+        const response = await context.request.get(`${origin}/api/v1/alarms/history?${query}`);
+        assert.equal(response.status(), 200);
+        const page = await response.json();
+        assert.ok(page.events.length <= 1);
+        paged.push(...page.events.map(row => row.transition.transitionId));
+        if (page.nextAfterOrdinal === null) break;
+        assert.ok(BigInt(page.nextAfterOrdinal) > BigInt(after));
+        assert.equal(page.nextAfterOrdinal, page.scannedThroughOrdinal);
+        after = page.nextAfterOrdinal;
+        assert.ok(count < 19, "bounded page traversal terminates");
+      }
+      assert.deepEqual(paged, retainedAlarmHistoryIds);
+      const afterRead = (await readAlarm()).record.state;
+      for (const key of ["active", "acknowledged", "occurrenceId", "acknowledgementId", "rowVersion"])
+        assert.equal(afterRead[key], before[key], `retained history leaves current ${key} unchanged`);
+      if (process.env.POWERCOMMSCADA_ALARM_HISTORY_ARTIFACT) {
+        const artifact = process.env.POWERCOMMSCADA_ALARM_HISTORY_ARTIFACT;
+        assert.ok(path.isAbsolute(artifact)); fs.mkdirSync(path.dirname(artifact), {recursive: true});
+        fs.writeFileSync(artifact, JSON.stringify(report));
+      }
+      console.log("PASS: current display filters → retained original revision alarm history → explicit time basis, original rules and stable scan pagination → current acknowledgement unchanged");
+      await openDetails("#ops-point-tools");
+      await page.locator("#ops-monitor-button").click();
+      await textIs("#ops-availability", "当前");
+    }
     await control("forward-stop");
     await textIs("#ops-availability", "陈旧");
     await control("scada-stop");
@@ -659,6 +975,14 @@ async function main() {
     assert.equal(restored.availability, "stale", "database checkpoint is never current on restart");
     assert.equal(restored.point.value.value, false);
     assert.equal(restored.configRevision, "loop-revision-2");
+    if (alarmsEnabled) {
+      const stale = await readAlarm();
+      assert.equal(stale.status, 200);
+      assert.equal(stale.configRevision, "loop-revision-2");
+      assert.equal(stale.record.state.synchronized, false, "persistent alarm checkpoint is stale until Forward resynchronizes");
+      assert.equal(stale.record.state.indeterminate, true);
+      console.log("PASS: inherited alarm rule across publication → process restart retains state but exposes stale synchronization");
+    }
 
     await control("forward-start");
     await until(status, value => value.clients === 1, "Forward applied-snapshot restart");
@@ -669,6 +993,11 @@ async function main() {
 
     await until(() => readPoint("loop-point-2"), value => value.availability === "current"
       && value.configRevision === "loop-revision-2", "new binding survives both process restarts");
+    if (retainedAlarmHistoryQuery) {
+      const response = await context.request.get(`${origin}/api/v1/alarms/history?${retainedAlarmHistoryQuery}`);
+      assert.equal(response.status(), 200);
+      assert.deepEqual((await response.json()).events.map(row => row.transition.transitionId), retainedAlarmHistoryIds);
+    }
 
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
       const seconds = Math.floor(Date.now() / 1000);
@@ -687,7 +1016,33 @@ async function main() {
       assert.equal((await realtime.json()).samples.length, 0,
         "events policy must not also record point-stream history");
       console.log(`PASS: ${recovered.samples.length} event history samples with original provenance; no duplicate realtime history`);
-
+      if (alarmsEnabled) {
+        const response = await context.request.get(`${origin}/api/v1/alarms/recovery?projectId=default-project&pointId=loop-point&limit=100`);
+        assert.equal(response.status(), 200);
+        const evidence = await response.json();
+        const ids = evidence.records.map(item => item.record.recordId);
+        assert.equal(new Set(ids).size, ids.length, "restarts do not duplicate isolated alarm records");
+        for (const id of recoveredEvidenceIds) assert.ok(ids.includes(id), "original revision reconstruction survives restarts");
+        assert.ok(evidence.records.some(item => item.record.configRevision === "loop-revision"));
+        console.log("PASS: isolated alarm reconstruction retains original revisions and stable records across publication and process restarts");
+        const retained = await context.request.get(`${origin}/api/v1/alarms/anchors?projectId=default-project&pointId=loop-point&limit=100`);
+        assert.equal(retained.status(), 200);
+        const anchors = await retained.json();
+        const anchorIds = anchors.anchors.map(item => item.anchor.anchorId);
+        assert.equal(new Set(anchorIds).size, anchorIds.length);
+        for (const id of retainedAnchorIds) assert.ok(anchorIds.includes(id));
+        assert.ok(anchors.anchors.some(item => item.anchor.configRevision === "loop-revision"));
+        console.log("PASS: recovery anchor evidence survives publication and both process restarts without restoring current execution authority");
+        if (retainedReplayQuery) {
+          const replay = await context.request.get(`${origin}/api/v2/alarms/anchor-replay?${retainedReplayQuery}`);
+          assert.equal(replay.status(), 200);
+          const report = await replay.json();
+          assert.equal(report.installable, false);
+          assert.deepEqual(report.transitions.map(item => item.recordId), retainedReplayIds);
+          assert.deepEqual(report.rules.flatMap(rule => [rule.startCheckpoint.checkpointId, rule.endCheckpoint.checkpointId]), retainedReplayCheckpoints);
+          console.log("PASS: original paired-anchor replay remains read-only and stable after both service restarts");
+        }
+      }
     }
 
     const otherTab = await context.newPage();
@@ -697,7 +1052,42 @@ async function main() {
     await until(() => page.url(), url => new URL(url).pathname === "/login",
       "revocation affects existing subscription", 20000);
     assert.equal((await readPoint()).status, 401);
-
+    const revokedHistoryQueries = [
+      ["points", {pointId: "loop-point", limit: "1"}],
+      ["events", {pointId: "loop-point", limit: "1"}],
+      ["trends", {pointIds: "loop-point,loop-point-2", maxSamples: "2", sampling: "raw"}],
+      ["trends", {pointIds: "loop-point,loop-point-2", maxSamples: "2", sampling: "preserveBreaks"}]
+    ];
+    for (const [route, fields] of revokedHistoryQueries) {
+      const query = new URLSearchParams({projectId: "default-project", fromSeconds: "0", fromNanos: "0",
+        throughSeconds: "2100000000", throughNanos: "0", ...fields});
+      const denied = await context.request.get(`${origin}/api/v1/history/${route}?${query}`);
+      assert.equal(denied.status(), 401, `revoked sessions cannot read history/${route}`);
+      const body = await denied.json();
+      assert.equal(body.code, "AUTH_SESSION_INVALID");
+      for (const field of ["samples", "series", "nextAfter", "scannedCount"])
+        assert.equal(field in body, false, "history authorization errors cannot disclose previous results");
+    }
+    console.log("PASS: revoked real session rejects point/event history and both trend modes without samples or cursors");
+    if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
+      await require("./point_diagnostics_scenario.cjs").verifyRevoked({context, origin});
+    if (alarmsEnabled)
+      assert.equal((await context.cookies()).filter(cookie => cookie.name === "__Secure-PowerCommSCADA-Session").length, 0,
+        "logout removes both old and current session cookie paths");
+    if (retainedAlarmHistoryQuery) {
+      const response = await context.request.get(`${origin}/api/v1/alarms/history?${retainedAlarmHistoryQuery}`);
+      assert.equal(response.status(), 401, "revoked sessions cannot read retained alarm history");
+    }
+    if (alarmsEnabled && process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
+      const denied = await context.request.get(`${origin}/api/v1/alarms/recovery?projectId=default-project&pointId=loop-point`);
+      assert.equal(denied.status(), 401, "revoked sessions cannot read isolated alarm history");
+      const anchors = await context.request.get(`${origin}/api/v1/alarms/anchors?projectId=default-project&pointId=loop-point`);
+      assert.equal(anchors.status(), 401, "revoked sessions cannot read recovery anchor point evidence");
+      if (retainedReplayQuery) {
+        const replay = await context.request.get(`${origin}/api/v2/alarms/anchor-replay?${retainedReplayQuery}`);
+        assert.equal(replay.status(), 401, "revoked sessions cannot compute scoped anchor replay");
+      }
+    }
     assert.deepEqual(pageErrors, []);
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
       const events = await until(() => control("event-status"),

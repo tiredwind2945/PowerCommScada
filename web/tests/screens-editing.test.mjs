@@ -63,6 +63,44 @@ test('same size transforms wire points including negative coordinates and retain
   assert.deepEqual(validateScene(result), []);
 });
 
+test('equal width and height scale fixed artwork and every member of its group uniformly', () => {
+  const reference = rectangle('reference', 100, 100, 200, 100);
+  const device = {...createElement('scSmokeDetector', 400, 200), id: 'device', width: 40, height: 20, groupId: 'g'};
+  const label = rectangle('label', 460, 230, 40, 20, {groupId: 'g'});
+  const scene = sceneWith(reference, device, label), before = structuredClone(scene);
+  for (const mode of ['width', 'height', 'size']) {
+    const result = arrangeElements(scene, ['reference', 'device'], mode);
+    assert.deepEqual(result.elements[0], reference);
+    assert.deepEqual(['x', 'y', 'width', 'height'].map(key => result.elements[1][key]), [400, 200, 80, 40]);
+    assert.deepEqual(['x', 'y', 'width', 'height'].map(key => result.elements[2][key]), [520, 260, 80, 40]);
+    assert.deepEqual(validateScene(result), []);
+  }
+  const lone = {...device, groupId: undefined}; delete lone.groupId;
+  const width = arrangeElements(sceneWith(reference, lone), ['reference', 'device'], 'width').elements[1];
+  near(width.width, 200); near(width.height, 100);
+  const tallReference = {...reference, width: 300, height: 200};
+  const height = arrangeElements(sceneWith(tallReference, lone), ['reference', 'device'], 'height').elements[1];
+  near(height.width, 400); near(height.height, 200);
+  assert.deepEqual(scene, before);
+});
+
+test('equal size rejects mismatched fixed-artwork ratios atomically, including mixed groups', () => {
+  const reference = rectangle('reference', 100, 100, 200, 100);
+  const simple = rectangle('simple', 400, 100, 20, 20);
+  const device = {...createElement('isoPowerTransformer', 500, 200), id: 'device', width: 40, height: 40};
+  const scene = sceneWith(reference, simple, device), before = structuredClone(scene);
+  fails(() => arrangeElements(scene, ['reference', 'simple', 'device'], 'size'), 'ASPECT_RATIO_MISMATCH');
+  assert.deepEqual(scene, before, 'an earlier resizable unit must not be partially applied');
+  const mixed = sceneWith(reference, {...device, groupId: 'g'}, rectangle('label', 560, 200, 40, 40, {groupId: 'g'}));
+  // The whole group is 100×40, so even though its device is square its reference ratio differs.
+  fails(() => arrangeElements(mixed, ['reference', 'device'], 'size'), 'ASPECT_RATIO_MISMATCH');
+  const rotated = sceneWith(reference, {...device, width: 40, height: 20, rotation: 180});
+  fails(() => arrangeElements(rotated, ['reference', 'device'], 'width'), 'ROTATED_RESIZE_UNSUPPORTED');
+  const oversized = sceneWith(rectangle('reference', 0, 0, 10000, 10000),
+    {...device, width: 1, height: 10000});
+  fails(() => arrangeElements(oversized, ['reference', 'device'], 'width'), 'SCENE_INVALID');
+});
+
 test('distribution fixes both outside units and calculates equal gaps from actual unequal sizes', () => {
   const elements = [rectangle('a', 0, 100, 100, 40), rectangle('b', 220, 110, 20, 50),
     rectangle('c', 260, 120, 60, 60), rectangle('d', 500, 130, 120, 70)];

@@ -35,10 +35,10 @@ public:
                         const ForwardHello &hello,
                         ManagedConfigService *configService,
                         std::shared_ptr<PowerComm::App::EndpointFactory> factory = {});
-    void setControlSimulationJournal(QString path) { m_controlJournal = std::move(path); }
     void disconnectFromScada();
     const ForwardWelcome *welcome() const;
     bool isReady() const { return m_welcome.has_value(); }
+    void setControlSimulationJournal(QString path) { m_controlJournal = std::move(path); }
 
 signals:
     void admitted();
@@ -51,22 +51,26 @@ private:
     void readFrames();
     void parseFrames();
     void receive(const QByteArray &payload);
-    bool controlAllowed(const QJsonObject &request) const;
-    void receiveControl(const QJsonObject &request);
-    void checkControlAuthorization(const QJsonObject &request,
-                                   std::shared_ptr<QPromise<bool>> promise);
     void startPointStream();
     void schedulePointPump();
     void pumpPointStream();
     void failPointStream(const QString &code);
     bool acceptPointAck(const QJsonObject &object);
+    bool acceptAnchorAck(const QJsonObject &object);
+    bool anchorContextCurrent() const;
+    void recoveryCursor(const QString &requestId, const QJsonObject &cursor);
     void close();
+    bool controlAllowed(const QJsonObject &request) const;
+    void receiveControl(const QJsonObject &request);
+    void checkControlAuthorization(const QJsonObject &request,
+                                   std::shared_ptr<QPromise<bool>> promise);
 
     QPointer<ManagedEventSender> m_eventSender;
     QSslSocket m_socket;
     QTimer m_welcomeDeadline;
     QTimer m_pointPumpTimer;
     QTimer m_pointAckDeadline;
+    QTimer m_anchorDeadline;
     QByteArray m_buffer;
     ForwardHello m_hello;
     std::optional<ForwardWelcome> m_welcome;
@@ -76,6 +80,8 @@ private:
     QMetaObject::Connection m_activationConnection;
     QMetaObject::Connection m_pointObservedConnection;
     QMetaObject::Connection m_pointInvalidatedConnection;
+    QMetaObject::Connection m_recoveryCursorConnection;
+    QMetaObject::Connection m_captureInvalidatedConnection;
     QPointer<ManagedPointSource> m_pointSource;
     PointStreamJournal m_pointJournal;
     PointSnapshotIdentity m_streamIdentity;
@@ -83,6 +89,16 @@ private:
     int m_nextSnapshotFrame = 0;
     quint64 m_highestQueuedNextSequence = 0;
     quint64 m_receivedAckNextSequence = 0;
+    QString m_anchorId;
+    QString m_anchorRequestId;
+    QString m_anchorCaptureId;
+    quint64 m_anchorCaptureFailureGeneration = 0;
+    quint64 m_anchorStoreSequence = 0;
+    QHash<QString, quint64> m_anchorSourceGenerations;
+    QString m_snapshotChunksSha256;
+    bool m_anchorCursorPending = false;
+    bool m_anchorAwaitingAck = false;
+    bool m_anchorSent = false;
     int m_pointAckTimeoutMs = 10000;
     bool m_active = false;
     bool m_used = false;

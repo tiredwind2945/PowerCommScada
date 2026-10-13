@@ -17,6 +17,10 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/PublicationComposition.h
     include/powercommscada/app/PublicationDispatchService.h
     include/powercommscada/app/RealtimePointHttpApi.h
+    include/powercommscada/app/RealtimePointSetHttpApi.h
+    include/powercommscada/app/RealtimePointSetWebSocketApi.h
+    include/powercommscada/app/RuntimeCatalogHttpApi.h
+    include/powercommscada/app/PointDiagnosticsHttpApi.h
     include/powercommscada/app/HistoryQueryHttpApi.h
     include/powercommscada/app/RealtimePointWebSocketApi.h
     include/powercommscada/app/PointCheckpointService.h
@@ -43,12 +47,10 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/EquipmentHttpApi.h
     src/ForwardingHttpApi.cpp
     include/powercommscada/app/ForwardingHttpApi.h
-    src/RuntimeCatalogHttpApi.cpp
-    include/powercommscada/app/RuntimeCatalogHttpApi.h
-    src/RealtimePointSetHttpApi.cpp
-    include/powercommscada/app/RealtimePointSetHttpApi.h
-    src/RealtimePointSetWebSocketApi.cpp
-    include/powercommscada/app/RealtimePointSetWebSocketApi.h
+    src/AlarmHttpApi.cpp
+    src/AlarmPipeline.cpp
+    src/AlarmEventComposition.cpp
+    include/powercommscada/app/AlarmEventComposition.h
     src/SessionHttpSecurity.cpp
     include/powercommscada/app/IdentityAdministrationHttpApi.h
     src/IdentityAdministrationHttpApi.cpp
@@ -63,6 +65,10 @@ add_library(powercommscada_app STATIC
     src/PublicationReconciliation.cpp
     include/powercommscada/app/PublicationReconciliation.h
     src/RealtimePointHttpApi.cpp
+    src/RealtimePointSetHttpApi.cpp
+    src/RealtimePointSetWebSocketApi.cpp
+    src/RuntimeCatalogHttpApi.cpp
+    src/PointDiagnosticsHttpApi.cpp
     src/HistoryQueryHttpApi.cpp
     src/RealtimePointWebSocketApi.cpp
     src/PointCheckpointService.cpp
@@ -129,10 +135,12 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/src/engineering/*"
     "${_powercommscada_web_root}/features/screens/*"
     "${_powercommscada_web_root}/features/control/*"
-    "${_powercommscada_web_root}/features/equipment/*"
-    "${_powercommscada_web_root}/features/forwarding/*"
+    "${_powercommscada_web_root}/features/alarms/*"
+    "${_powercommscada_web_root}/features/diagnostics/*"
     "${_powercommscada_web_root}/features/data/*"
+    "${_powercommscada_web_root}/features/equipment/*"
     "${_powercommscada_web_root}/features/identity/*"
+    "${_powercommscada_web_root}/features/forwarding/*"
     "${_powercommscada_web_root}/workspaces/engineering/review-assets/*"
     "${_powercommscada_web_root}/shared/channel-ui/*"
     "${_powercommscada_web_root}/shared/point-ui/*"
@@ -205,9 +213,4 @@ qt_add_resources(powercommscada_app
         ${_powercommscada_web_home_assets}
         "${_powercommscada_web_shell_script}"
         "${_powercommscada_web_communication_inputs}"
-)
-
-target_sources(powercommscada_app PRIVATE
-    include/powercommscada/app/AlarmHttpApi.h
-    src/AlarmHttpApi.cpp
 )

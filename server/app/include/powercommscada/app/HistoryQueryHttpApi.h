@@ -8,6 +8,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QThreadPool>
+#include <QStringList>
 
 #include <functional>
 
@@ -26,7 +27,8 @@ struct HistoryQuery
     std::optional<history::EventHistoryCursor> eventAfter;
 };
 
-/// 每次查询先复核当前会话及点范围授权，再在有界数据库线程中创建、使用和释放连接。
+/// 有界任务内在读取前和返回前重读当前会话与点范围授权。
+/// 连接在读取线程内创建、使用和释放；不依赖主线程认证 continuation。
 class HistoryQueryHttpApi final : public QObject
 {
     Q_OBJECT
@@ -37,6 +39,8 @@ public:
         const HistoryQuery &)>;
     void setEventReader(EventReader reader) { m_eventReader = std::move(reader); }
     static constexpr qsizetype MaximumInFlight = 16;
+    static constexpr qint64 MaximumAuthenticationWaitMilliseconds = 2000;
+    static constexpr qint64 MaximumTaskMilliseconds = 20000;
 
     HistoryQueryHttpApi(identity::BoundedAuthenticationWorker &auth,
                         Reader reader, QObject *parent = nullptr);
@@ -50,6 +54,10 @@ public:
     quint64 rejectedCount() const;
 
 private:
+    using Reauthorize = std::function<std::optional<transport::HttpResponse>()>;
+    using ReadOperation = std::function<transport::HttpResponse(const Reauthorize &)>;
+    QFuture<transport::HttpResponse> readAuthorized(const transport::HttpRequest &,
+        QString projectId, QStringList pointIds, bool trend, ReadOperation operation);
     identity::BoundedAuthenticationWorker &m_auth;
     Reader m_reader;
     EventReader m_eventReader;

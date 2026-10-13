@@ -12,4 +12,6 @@ processed 是转换实际处理时间，包括实际人工确认时间；receive
 
 响应严格九字段：`schemaVersion=1,projectId,pointId,filters,events,scannedCount,scannedThroughOrdinal,nextAfterOrdinal,ordering=ordinal`。filters 归一化为 `from,through,timeBasis,configRevision,ruleId,transitionKind,afterOrdinal,limit`，缺省 ID/类型为 null。每条 events 含 ordinal、完整原 rule 与现公开 transition。scannedCount 为实际消费的目标点候选数，scannedThroughOrdinal 为最后消费位置（无候选时等于请求 afterOrdinal）。达到扫描、字节或输出预算时，尚未消费的行不能越过；存在未消费候选时 nextAfterOrdinal 等于 scannedThroughOrdinal 并大于请求游标。过滤后的空页可以继续，不能以空 events 推断没有历史。
 
-续读重复同一冻结条件，仅改变 afterOrdinal；每页即时读，不提供跨页一致性快照或全量计数，并发新增可在后续页出现。所有输出是已保留转换，不提供历史确认或控制入口。
+续读重复同一冻结条件，仅改变 afterOrdinal；每页即时读，不提供跨页一致性快照或全量计数，并发新增可在后续页出现。页面显示当前匹配/扫描数与下一扫描页，不自动无限扫描。所有输出是已保留转换，不提供历史确认或控制入口。
+
+当前状态筛选在已获授权、已降级同步资格的状态集合上按活动、确认和判定状态做 AND，属于显示筛选；未确认包括无发生实例的正常状态，非同步始终视为不确定，筛选不形成授权或更改状态。等级、站点、设备、批量确认、搁置、声音与导出仍分别建设。

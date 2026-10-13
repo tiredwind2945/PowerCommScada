@@ -11,8 +11,8 @@
 - `GET /api/v1/alarms/anchors?projectId=...&pointId=...&afterOrdinal=0&limit=100`：点范围内归档的可信快照/SOE 游标映射及原规则指纹，跨保留修订读取；同一绑定的当前 `alarm.read` 与点范围在查询前、返回前复核。输入和消费者水位独立呈现，pending/covered/gap 均不证明全输入完整。详细载荷及 SOE-only 限制见 [边界契约](boundary.md)。
 - `GET /api/v1/alarms/anchor-replay?projectId=...&pointId=...&startOrdinal=...&endOrdinal=...`：从两个有对应原规则和捕获身份的边界隔离重算中间 SOE，再核对终点原快照；复用当前同一绑定的 `alarm.read` 与点范围，读前/返回前复核。始终 `complete=false, installable=false`，不保存当前状态或推进消费者。范围、原输入限额及缺口见 [双边界核对契约](anchor-replay.md)。
 
-写入口要求可信 Origin、当前会话派生 CSRF；读取在返回前重新授权。256 个规则/工程修订，16 个 HTTP 在途任务。补发不进入当前活动态，不触发通知或设备动作。
+写入口要求可信 Origin、当前会话派生 CSRF；读取在返回前重新授权。256 个规则/工程修订，16 个 HTTP 在途任务。运行输入使用独立有界非合并队列，具体预算及失败行为见实现记录。补发不进入当前活动态，不触发通知或设备动作。
 
 另提供 [检查点核对 v2](../v2/anchor-replay.md)：同样四个严格查询参数及逐次点范围授权，响应版本为 2，增加原起止检查点及候选状态。v1 字段及快照核对语义保持。
 
-`GET /api/v1/alarms/history` 按稳定点及明确时间依据查询保留的真实转换，跨原已发布修订和规则；窗口最多 31 天，扫描空页可继续，不提供历史确认或完整性声明。参数、扫描游标和预算见 [历史查询契约](history.md)。
+`GET /api/v1/alarms/history` 按稳定点及明确时间依据查询保留的真实转换，跨原已发布修订和规则；窗口最多 31 天，扫描空页可继续，不提供历史确认或完整性声明。参数、扫描游标和预算见 [历史查询契约](history.md)。当前显示筛选使用已获授权且已降级同步资格的状态，不改变服务端查询和确认边界。

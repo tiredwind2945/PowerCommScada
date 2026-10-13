@@ -64,6 +64,58 @@ test('resize snaps dragged edges, limits dimensions and stops at one unit instea
   assert.equal(resizeElement(scene, e.id, 'e', NaN, 20), scene);
 });
 
+test('fixed artwork keeps its current ratio at all eight handles and anchors the opposite corner or side center', () => {
+  const e = {...createElement('isoPowerTransformer', 100, 100), width: 100, height: 80};
+  const scene = sceneWith(e), before = structuredClone(scene);
+  const expected = {nw: [80, 84], n: [90, 84], ne: [100, 84], e: [100, 92],
+    se: [100, 100], s: [90, 100], sw: [80, 100], w: [80, 92]};
+  for (const [handle, [x, y]] of Object.entries(expected)) {
+    const dx = handle.includes('w') ? -20 : 20, dy = handle.includes('n') ? -16 : 16;
+    const result = resizeElement(scene, e.id, handle, dx, dy, false);
+    const resized = result.elements[0];
+    near(resized.x, x); near(resized.y, y); near(resized.width, 120); near(resized.height, 96);
+    assert.deepEqual(validateScene(result), []);
+  }
+  assert.deepEqual(scene, before);
+  const corner = resizeElement(scene, e.id, 'se', 40, 0, false).elements[0];
+  near(corner.width / 100, 1 + 4000 / 16400);
+  near(corner.width / corner.height, 100 / 80);
+});
+
+test('single-axis fixed artwork resizing preserves legacy proportions and snaps only the dragged edge', () => {
+  const e = {...createElement('scSmokeDetector', 103, 98), width: 137, height: 31};
+  const scene = sceneWith(e);
+  const widthInput = resizeElement(scene, e.id, 'e', 137, 0, false).elements[0];
+  near(widthInput.width, 274); near(widthInput.height, 62);
+  near(widthInput.x, 103); near(widthInput.y + widthInput.height / 2, e.y + e.height / 2);
+  const heightInput = resizeElement(scene, e.id, 's', 0, 31, false).elements[0];
+  near(heightInput.width, 274); near(heightInput.height, 62);
+  near(heightInput.y, 98); near(heightInput.x + heightInput.width / 2, e.x + e.width / 2);
+  const snapped = resizeElement(scene, e.id, 'e', 21, 999).elements[0];
+  near(snapped.x + snapped.width, 260); near(snapped.width / snapped.height, 137 / 31);
+  const picture = {...createElement('image', 100, 100), width: 300, height: 100};
+  const imageResized = resizeElement(sceneWith(picture), picture.id, 's', 0, 50, false).elements[0];
+  near(imageResized.width, 450); near(imageResized.height, 150);
+  assert.equal(resizeElement(sceneWith({...e, rotation: 30}), e.id, 'se', 50, 20).elements[0].width, 137);
+});
+
+test('fixed artwork resizing limits both dimensions and coordinates without flipping or changing ratio', () => {
+  for (const [width, height] of [[100, 80], [137, 31], [1, 10000], [10000, 1]]) {
+    for (const [x, y] of [[-100000, -100000], [100000, 100000], [100, 100]]) {
+      const e = {...createElement('isoPowerTransformer', x, y), width, height};
+      const scene = sceneWith(e);
+      for (const handle of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+        for (const delta of [-1e8, 1e8]) {
+          const result = resizeElement(scene, e.id, handle, delta, delta, false), resized = result.elements[0];
+          assert.deepEqual(validateScene(result), [], `${width}×${height}, ${x}, ${y}, ${handle}, ${delta}`);
+          near(resized.width / resized.height, width / height);
+          assert.ok(resized.width >= 1 && resized.width <= 10000 && resized.height >= 1 && resized.height <= 10000);
+        }
+      }
+    }
+  }
+});
+
 test('resizing a wire transforms the real polyline including negative points and preserves orthogonal segments', () => {
   const wire = {...createElement('wire', 100, 100), width: 120, height: 80,
     points: [{x: -40, y: -20}, {x: 120, y: -20}, {x: 120, y: 80}]};

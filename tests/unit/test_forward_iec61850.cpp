@@ -76,7 +76,8 @@ private slots:
         ForwardSessionGuard guard;QVERIFY(guard.open(hello,u"machine-1",registration,{},{},{},{{"project-1","revision-1"}},1));
         QByteArray bytes;QVERIFY(ForwardWelcomeCodec::encode(*guard.welcome(),&bytes));QCOMPARE(QJsonDocument::fromJson(bytes).object().size(),9);
         hello.capabilities.unite({"capabilityNegotiationV1","iec61850DataV1","iec61850ResourcesV1"});
-        QVERIFY(guard.open(hello,u"machine-1",registration,{},{},{},{{"project-1","revision-1"}},2));
+        QVERIFY(guard.open(hello,u"machine-1",registration,{},{},{},{{"project-1","revision-1"}},2,
+            {"iec61850ResourcesV1","iec61850DataV1"}));
         QVERIFY(ForwardWelcomeCodec::encode(*guard.welcome(),&bytes));QCOMPARE(QJsonDocument::fromJson(bytes).object().size(),10);
         QVERIFY(guard.welcome()->negotiatedCapabilities.contains("iec61850DataV1"));
     }

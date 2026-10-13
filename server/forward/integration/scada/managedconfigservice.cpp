@@ -3,6 +3,8 @@
 #include <QJsonObject>
 #include <QCryptographicHash>
 #include <QRegularExpression>
+#include <QUuid>
+#include <limits>
 
 namespace PowerCommForwarder::Scada {
 
@@ -12,6 +14,14 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                                            QString snapshotPath, QObject *parent)
     : QObject(parent), m_snapshotStore(std::move(snapshotPath))
 {
+    connect(&m_pointSource, &ManagedPointSource::rawObserved,
+            &m_eventCollector, &SoeEventCollector::observe, Qt::DirectConnection);
+    connect(&m_pointSource, &ManagedPointSource::invalidated,
+            this, &ManagedConfigService::invalidateCapture);
+    connect(&m_eventCollector, &SoeEventCollector::captureFailed,
+            this, [this] { invalidateCapture(); });
+    connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::runtimeError,
+            this, [this] { invalidateCapture(); });
     m_activationDeadline.setSingleShot(true);
     m_activationDeadline.setInterval(qMax(1, activationTimeoutMs));
     connect(&m_activationDeadline, &QTimer::timeout, this, [this] {
@@ -27,6 +37,8 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
     });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::stateChanged,
             this, [this](ProjectRuntimeState state, const PowerComm::App::AppError &) {
+        if (state == ProjectRuntimeState::Stopped || state == ProjectRuntimeState::Error)
+            invalidateCapture();
         if (m_restoring) {
             if (state == ProjectRuntimeState::Running) {
                 m_restoring = false;
@@ -61,11 +73,6 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
             QTimer::singleShot(0, this, [this] {
                 if (!m_activating) return;
                 if (m_host.runtime().state() != ProjectRuntimeState::Running) return;
-                const auto &effective = m_transition == Transition::StartRollback ? m_committed : m_prepared;
-                if (m_eventQueue && !m_eventCollector.attach(&m_host.runtime(), m_eventQueue,
-                    effective->context.projectId, effective->context.nodeId, effective->context.configRevision)) {
-                    activationFailed(); return;
-                }
                 if (m_transition == Transition::StartRollback) {
                     m_actualRevision = m_committed->context.configRevision;
                     m_activeProjectId = m_committed->context.projectId;
@@ -92,6 +99,52 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
             QTimer::singleShot(0, this, &ManagedConfigService::activationFailed);
         }
     });
+}
+
+void ManagedConfigService::setEventQueue(DurableEventQueue *queue)
+{
+    QObject::disconnect(m_queueFailureConnection);
+    invalidateCapture();
+    m_eventQueue = queue;
+    if (queue)
+        m_queueFailureConnection = connect(queue, &DurableEventQueue::operationFailed,
+            this, [this] { invalidateCapture(); });
+}
+
+void ManagedConfigService::invalidateCapture()
+{
+    m_captureValid = false;
+    if (m_captureFailureGeneration != std::numeric_limits<quint64>::max())
+        ++m_captureFailureGeneration;
+    emit recoveryCaptureInvalidated();
+}
+
+bool ManagedConfigService::canRecoveryAnchor() const
+{
+    // The first SCADA anchor repository rechecks IEC104 published ownership.
+    // Keep other supported point streams available without negotiating anchors.
+    for (const auto &binding : m_pointSource.bindings())
+        if (!std::holds_alternative<PowerComm::App::Iec104Address>(binding.address)) return false;
+    return m_captureValid && !m_captureId.isEmpty() && m_eventQueue
+        && m_pointSource.canStream()
+        && m_eventQueue->status().value(QStringLiteral("ready")).toBool()
+        && m_eventQueue->status().value(QStringLiteral("failedOperations")).toInteger()
+            == m_captureQueueFailureGeneration;
+}
+
+bool ManagedConfigService::attachCapture(const QString &projectId,
+    const QString &nodeId, const QString &revision)
+{
+    invalidateCapture();
+    m_captureId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!m_eventQueue) return true;
+    const bool shared = m_pointSource.canStream();
+    if (!m_eventCollector.attach(&m_host.runtime(), m_eventQueue,
+        projectId, nodeId, revision, shared)) return false;
+    m_captureQueueFailureGeneration = m_eventQueue->status()
+        .value(QStringLiteral("failedOperations")).toInteger();
+    m_captureValid = shared;
+    return true;
 }
 
 bool ManagedConfigService::writeResult(const ConfigContext &context,
@@ -217,6 +270,7 @@ bool ManagedConfigService::activate(QByteArrayView payload,
     m_activating = true;
     m_transition = Transition::StopCandidate;
     emit activationStarting();
+    invalidateCapture();
     m_activationDeadline.start();
     m_pointSource.detach();
     m_eventCollector.detach();
@@ -273,8 +327,7 @@ bool ManagedConfigService::restore(
         if (error) *error = QStringLiteral("已应用配置快照无启用通道");
         return false;
     }
-    if (m_eventQueue && !m_eventCollector.attach(&m_host.runtime(), m_eventQueue,
-            snapshot.projectId, snapshot.nodeId, snapshot.configRevision)) {
+    if (!attachCapture(snapshot.projectId, snapshot.nodeId, snapshot.configRevision)) {
         m_actualUnknown = true;
         if (error) *error = QStringLiteral("无法订阅SOE持久事件采集");
         return false;
@@ -313,6 +366,8 @@ void ManagedConfigService::advanceActivation()
     if (!request || !m_host.load(request->projectModelJson,
                                 rollback ? m_committedFactory : m_preparedFactory)
         || !m_pointSource.attach(&m_host.runtime())
+        || !attachCapture(request->context.projectId, request->context.nodeId,
+                          request->context.configRevision)
         || !m_host.start())
         activationFailed();
 }
@@ -320,6 +375,7 @@ void ManagedConfigService::advanceActivation()
 void ManagedConfigService::activationFailed()
 {
     if (!m_activating) return;
+    invalidateCapture();
     m_pointSource.detach();
     m_eventCollector.detach();
     if (m_committed && m_transition != Transition::StopRollback

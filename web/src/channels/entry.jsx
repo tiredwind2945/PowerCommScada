@@ -7,12 +7,15 @@ import {ScadaPoints} from '../points/ScadaPoints.jsx';
 import {ScadaBindings} from '../bindings/ScadaBindings.jsx';
 import {ScreenEditor} from '../../features/screens/ScreenEditor.jsx';
 import {ScreenRuntime} from '../../features/screens/ScreenRuntime.jsx';
+import {AlarmEditor} from '../../features/alarms/AlarmEditor.jsx';
+import {AlarmRuntime} from '../../features/alarms/AlarmRuntime.jsx';
+import {DataBrowser} from '../../features/data/DataBrowser.jsx';
+import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
 import {EquipmentEditor} from '../../features/equipment/EquipmentEditor.jsx';
 import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
 import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
-import {DataBrowser} from '../../features/data/DataBrowser.jsx';
-import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
 import {ScadaAcquisition} from '../engineering/ScadaAcquisition.jsx';
+import {PointDiagnostics} from '../../features/diagnostics/PointDiagnostics.jsx';
 import '../engineering-review/engineering-review.css';
 import '../engineering/scada.css';
 export {engineeringIcons as icons} from '../common/engineering-ui.jsx';
@@ -23,10 +26,39 @@ let bindingRoot;
 let acquisitionRoot;
 let screenRoot;
 let screenRuntimeRoot;
+let alarmRoot;
+let alarmRuntimeRoot;
+let dataBrowserRoot;
+let identityRoot;
+let identityAuditRoot;
+let pointDiagnosticsRoot;
+export function updatePointDiagnostics(context) {
+  const element = document.getElementById('point-diagnostics-root');
+  if (!element) return;
+  pointDiagnosticsRoot ||= createRoot(element);
+  pointDiagnosticsRoot.render(<PointDiagnostics key={context.epoch} context={context}/>);
+}
+export function updateIdentity(context) {
+  const element = document.getElementById('identity-management-root');
+  if (!element) return;
+  identityRoot ||= createRoot(element);
+  identityRoot.render(<IdentityAdmin key={`${context.epoch}:${context.projectId}`} context={context}/>);
+}
+export function updateIdentityAudit(context) {
+  const element = document.getElementById('identity-audit-root');
+  if (!element) return;
+  identityAuditRoot ||= createRoot(element);
+  identityAuditRoot.render(<IdentityAuditWorkspace key={context.epoch} context={context}/>);
+}
+let forwardingRoot;
+export function updateForwarding(context) {
+  const element = document.getElementById('forwarding-management-root');
+  if (!element) return;
+  forwardingRoot ||= createRoot(element);
+  forwardingRoot.render(<ForwardingEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);
+}
 let equipmentRoot;
 let equipmentRuntimeRoot;
-let forwardingRoot;
-let dataBrowserRoot;
 export function updateEquipment(context) {
   const element = document.getElementById('equipment-management-root');
   if (!element) return;
@@ -39,31 +71,23 @@ export function updateEquipmentRuntime(context) {
   equipmentRuntimeRoot ||= createRoot(element);
   equipmentRuntimeRoot.render(<EquipmentRuntime key={context.epoch} context={context}/>);
 }
-export function updateForwarding(context) {
-  const element = document.getElementById('forwarding-management-root');
-  if (!element) return;
-  forwardingRoot ||= createRoot(element);
-  forwardingRoot.render(<ForwardingEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);
-}
 export function updateDataBrowser(context) {
   const element = document.getElementById('data-browser-root');
   if (!element) return;
   dataBrowserRoot ||= createRoot(element);
   dataBrowserRoot.render(<DataBrowser key={context.epoch} context={context}/>);
 }
-let identityRoot;
-let identityAuditRoot;
-export function updateIdentity(context) {
-  const element = document.getElementById('identity-management-root');
+export function updateAlarms(context) {
+  const element = document.getElementById('alarm-management-root');
   if (!element) return;
-  identityRoot ||= createRoot(element);
-  identityRoot.render(<IdentityAdmin key={`${context.epoch}:${context.projectId}`} context={context}/>);
+  alarmRoot ||= createRoot(element);
+  alarmRoot.render(<AlarmEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);
 }
-export function updateIdentityAudit(context) {
-  const element = document.getElementById('identity-audit-root');
+export function updateAlarmRuntime(context) {
+  const element = document.getElementById('alarm-runtime-root');
   if (!element) return;
-  identityAuditRoot ||= createRoot(element);
-  identityAuditRoot.render(<IdentityAuditWorkspace key={context.epoch} context={context}/>);
+  alarmRuntimeRoot ||= createRoot(element);
+  alarmRuntimeRoot.render(<AlarmRuntime key={context.epoch} context={context}/>);
 }
 export function updateScreens(context) {
   const element = document.getElementById('screen-management-root');
@@ -104,4 +128,4 @@ export function updateBindings(context) {
 let controlRoot,controlRuntimeRoot;
 export function updateControl(context){const element=document.getElementById("control-management-root");if(!element)return;controlRoot ||= createRoot(element);controlRoot.render(<ControlEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);}
 export function updateControlRuntime(context){const element=document.getElementById("control-runtime-root");if(!element)return;controlRuntimeRoot ||= createRoot(element);controlRuntimeRoot.render(<ControlRuntime key={context.epoch} context={context}/>);}
-export function reset() {controlRoot?.render(null);controlRuntimeRoot?.render(null);identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);dataBrowserRoot?.render(null);}
+export function reset() {pointDiagnosticsRoot?.render(null);controlRoot?.render(null);controlRuntimeRoot?.render(null);identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);alarmRoot?.render(null);alarmRuntimeRoot?.render(null);dataBrowserRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);}

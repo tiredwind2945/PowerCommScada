@@ -1,8 +1,8 @@
-#include <QCryptographicHash>
 #include "MySqlDriverRegistration.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
 #include "ControlPersistencePrivate.h"
+#include <QCryptographicHash>
 #include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -505,8 +505,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     const auto audit=appendPublicationAudit(m_impl->database,auditTask,u"project.publication.create",{},creationContext);
     if(!audit)return fail(audit.error());
     if (!m_impl->database.commit()) {
-        // QMYSQL may report a lost COMMIT acknowledgement as StatementError.
-        // Retire this session and verify through the stable publication ID.
+        // A lost COMMIT reply may be reported as StatementError by QMYSQL.
+        // Retire the connection and require lookup by stable publication ID.
         m_impl->database.close();
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("发布任务提交结果未知，请按任务 ID 查证"),

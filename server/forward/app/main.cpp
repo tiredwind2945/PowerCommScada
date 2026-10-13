@@ -407,6 +407,8 @@ int main(int argc, char *argv[])
                 && managedService->pointSource()->canStream()) {
                 hello.capabilities.insert(QStringLiteral("pointUpdateBatch"));
                 hello.capabilities.insert(QStringLiteral("pointSnapshotCursor"));
+                if (managedService->canRecoveryAnchor())
+                    hello.capabilities.insert(QStringLiteral("alarmRecoveryAnchorV1"));
                 hello.supportedValueKinds = {
                     QStringLiteral("singlePoint"), QStringLiteral("doublePoint"),
                     QStringLiteral("int64"), QStringLiteral("float64")};

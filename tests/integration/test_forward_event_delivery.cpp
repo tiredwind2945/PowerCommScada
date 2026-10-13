@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QScopeGuard>
 #include <QSslCertificate>
 #include <QSslSocket>
 #include <QTcpServer>
@@ -82,6 +83,14 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     });
     QString error;QVERIFY2(ingress.start(settings,{},&error,loader),qPrintable(error));
     QProcess forward;
+    const auto stopForward=qScopeGuard([&] {
+        if(forward.state()==QProcess::NotRunning)return;
+        forward.terminate();
+        if(!forward.waitForFinished(5000)) {
+            forward.kill();
+            if(!forward.waitForFinished(5000))qWarning()<<"Forward cleanup did not finish";
+        }
+    });
     const QStringList arguments{"--managed-snapshot",files.filePath("applied.json"),"--managed-node-id","node-1","--managed-authority-id","scada-test",
         "--managed-machine-id","machine-1","--scada-host","127.0.0.1","--scada-port",QString::number(ingressPort),
         "--scada-peer-name","localhost","--scada-client-cert",files.filePath("client.crt"),
@@ -89,6 +98,7 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE),arguments);QVERIFY(forward.waitForStarted());
     QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"),5000);
     auto session=ingress.activeSession(u"node-1");const auto welcome=*session->welcome();
+    qInfo()<<"Initial negotiated capabilities"<<welcome.negotiatedCapabilities;
     const auto model=runtimeModel(devicePort,30,200);
     PrepareForwardConfig request;request.context={"project-a","node-1",welcome.instanceId,welcome.sessionEpoch,
         "publication-1","revision-1",QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex()};
@@ -128,14 +138,28 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
             if(!page)return -1;count+=page.value().size();if(page.value().isEmpty())return count;
             after=page.value().last().toObject().value("sequence").toString().toULongLong();}
     };
+    QString phase=QStringLiteral("first round");
+    const auto finalEvidence=qScopeGuard([&] {
+        qInfo()<<"Event delivery final evidence: phase"<<phase<<"stored"<<stored()
+            <<"persistenceAttempts"<<attempts.load()
+            <<"rejectedAlarmAnchors"<<ingress.rejectedAlarmAnchors()
+            <<"failedAlarmAnchors"<<ingress.failedAlarmAnchors()
+            <<"pendingAlarmAnchors"<<ingress.pendingAlarmAnchors();
+        const auto active=ingress.activeSession(u"node-1");
+        if(active && active->welcome())
+            qInfo()<<"Final negotiated capabilities"<<active->welcome()->negotiatedCapabilities;
+        else qInfo()<<"Final Forward session unavailable";
+    });
     emitRound(1);
     QTRY_COMPARE_WITH_TIMEOUT(stored(),200,20000);
     QVERIFY(attempts.load()>1); // Lost committed receipt caused stable-ID retry, not duplicates.
+    phase=QStringLiteral("process restart");
     failBefore=true;emitRound(2);QTest::qWait(300);QCOMPARE(stored(),200);
     // Kill while SCADA cannot persist. Forward's WAL must retain the entire second round.
     forward.kill();QVERIFY(forward.waitForFinished(5000));
     failBefore=false;forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE),arguments);QVERIFY(forward.waitForStarted());
     QTRY_COMPARE_WITH_TIMEOUT(stored(),400,20000);
+    phase=QStringLiteral("offline snapshot recovery");
     ingress.stop();emitRound(3);
     QCOMPARE(stored(),400);
     QVERIFY(ingress.start(settings,{{"project-a","revision-1"}},&error,loader));
@@ -148,6 +172,7 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     QCOMPARE(sourceTime.value("precision"),QJsonValue("millisecond"));
     forward.terminate();QVERIFY(forward.waitForFinished(5000));QCOMPARE(forward.exitCode(),0);
     ingress.stop();device.stop();
+    phase=QStringLiteral("completed");
 }
 QTEST_GUILESS_MAIN(EventDeliveryTest)
 #include "test_forward_event_delivery.moc"

@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
+#include "powercommscada/alarm/AlarmRuleRecord.h"
 
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -349,8 +350,10 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
         "JOIN project_screen_scenes s ON s.revision_id=p.revision_id "
         "WHERE c.revision_id=? AND c.channel_id=? AND c.node_id<>? "
         "AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', c.channel_id))=1 "
-        "AND JSON_CONTAINS(JSON_EXTRACT(CONVERT(s.scene_json USING utf8mb4), '$.elements[*].binding'), "
+        "AND (JSON_CONTAINS(JSON_EXTRACT(CONVERT(s.scene_json USING utf8mb4), '$.elements[*].binding'), "
         "JSON_OBJECT('pointId', p.point_id, 'nodeId', c.node_id))=1 "
+        "OR JSON_CONTAINS(JSON_EXTRACT(CONVERT(s.scene_json USING utf8mb4), '$.elements[*].statusBindings.*'), "
+        "JSON_OBJECT('pointId', p.point_id, 'nodeId', c.node_id))=1) "
         "AND NOT EXISTS (SELECT 1 FROM project_channels other WHERE other.revision_id=p.revision_id "
         "AND other.channel_id<>c.channel_id AND other.node_id=c.node_id "
         "AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', other.channel_id))=1) LIMIT 1"));
@@ -368,6 +371,31 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
             QStringLiteral("原节点逻辑点仍被画面引用，请先调整画面绑定再改变通道节点"), QStringLiteral("DRAFT_CHANNEL_REFERENCED")));
     }
     screenReferences.finish();
+    QSqlQuery alarmReferences(m_impl->database);
+    alarmReferences.prepare(QStringLiteral("SELECT node_id,enabled FROM project_alarm_rules WHERE revision_id=? AND channel_id=? LIMIT 257"));
+    alarmReferences.addBindValue(candidate.revisionId); alarmReferences.addBindValue(candidate.channelId);
+    if (!alarmReferences.exec()) {
+        const auto failure = sqlError(QStringLiteral("无法核对通道告警引用"), alarmReferences.lastError(), QStringLiteral("MYSQL_CHANNEL_ALARM_REFERENCES_FAILED"));
+        m_impl->database.rollback(); return DbResult<project::Channel>::failure(failure);
+    }
+    qsizetype alarmCount = 0;
+    while (alarmReferences.next()) {
+        if (++alarmCount > alarm::MaximumRevisionAlarmRules) {
+            m_impl->database.rollback();
+            return DbResult<project::Channel>::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("草稿告警引用记录超限"), QStringLiteral("DRAFT_ALARM_REFERENCE_INVALID")));
+        }
+        const bool enabled = alarmReferences.value(1).toInt() == 1;
+        if ((alarmReferences.value(0).toString() != candidate.nodeId
+                && (enabled || alarmReferences.value(0).toString() != u"unassigned"))
+            || candidate.protocolId != u"iec104" || candidate.role == project::ChannelRole::Forward
+            || (enabled && (!candidate.enabled || !candidate.iec104Client))) {
+            m_impl->database.rollback();
+            return DbResult<project::Channel>::failure(error(DbErrorCode::Conflict,
+                QStringLiteral("通道仍被告警规则引用，请先调整告警规则再修改节点、协议或启用状态"), QStringLiteral("DRAFT_CHANNEL_ALARM_REFERENCED")));
+        }
+    }
+    alarmReferences.finish();
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE project_channels SET node_id=?, channel_role=?, protocol_id=?, "

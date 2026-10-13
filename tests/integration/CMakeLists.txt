@@ -1,4 +1,10 @@
 # 应用级集成测试使用真实回环端口，验证组合根、HTTP 适配与模块生命周期。
+add_executable(powercommscada_integration_mysql_runtime_catalog test_mysql_runtime_catalog.cpp)
+target_link_libraries(powercommscada_integration_mysql_runtime_catalog PRIVATE
+    powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_runtime_catalog COMMAND powercommscada_integration_mysql_runtime_catalog)
+set_tests_properties(powercommscada_integration_mysql_runtime_catalog PROPERTIES
+    TIMEOUT 60 LABELS "integration;mysql;database;runtime-catalog")
 add_executable(powercommscada_integration_application
     test_application.cpp
 )
@@ -23,6 +29,8 @@ add_test(
 
 get_target_property(_qt_core_location Qt6::Core LOCATION)
 get_filename_component(QT_BIN_DIR "${_qt_core_location}" DIRECTORY)
+set_tests_properties(powercommscada_integration_mysql_runtime_catalog PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 set_tests_properties(powercommscada_integration_application PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}"
     TIMEOUT 60
@@ -131,6 +139,31 @@ target_link_libraries(powercommscada_integration_mysql_event_history PRIVATE
 add_test(NAME powercommscada_integration_mysql_event_history COMMAND powercommscada_integration_mysql_event_history)
 set_tests_properties(powercommscada_integration_mysql_event_history PROPERTIES TIMEOUT 60 LABELS "integration;mysql;database;event-history")
 
+add_executable(powercommscada_integration_mysql_alarm_rule test_mysql_alarm_rule.cpp)
+target_link_libraries(powercommscada_integration_mysql_alarm_rule PRIVATE
+    powercommscada_persistence_mysql powercommscada_project Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_integration_mysql_alarm_rule COMMAND powercommscada_integration_mysql_alarm_rule)
+set_tests_properties(powercommscada_integration_mysql_alarm_rule PROPERTIES
+    TIMEOUT 60 LABELS "integration;mysql;database;alarm")
+add_executable(powercommscada_integration_mysql_alarm_runtime test_mysql_alarm_runtime.cpp)
+target_link_libraries(powercommscada_integration_mysql_alarm_runtime PRIVATE
+    powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_integration_mysql_alarm_runtime COMMAND powercommscada_integration_mysql_alarm_runtime)
+set_tests_properties(powercommscada_integration_mysql_alarm_runtime PROPERTIES
+    TIMEOUT 60 LABELS "integration;mysql;database;alarm")
+add_executable(powercommscada_integration_mysql_alarm_recovery test_mysql_alarm_recovery.cpp)
+target_link_libraries(powercommscada_integration_mysql_alarm_recovery PRIVATE
+    powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_integration_mysql_alarm_recovery COMMAND powercommscada_integration_mysql_alarm_recovery)
+set_tests_properties(powercommscada_integration_mysql_alarm_recovery PROPERTIES
+    TIMEOUT 60 LABELS "integration;mysql;database;alarm;recovery")
+add_executable(powercommscada_integration_mysql_alarm_anchor test_mysql_alarm_anchor.cpp)
+target_link_libraries(powercommscada_integration_mysql_alarm_anchor PRIVATE
+    powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_integration_mysql_alarm_anchor COMMAND powercommscada_integration_mysql_alarm_anchor)
+set_tests_properties(powercommscada_integration_mysql_alarm_anchor PROPERTIES
+    TIMEOUT 60 LABELS "integration;mysql;database;alarm;recovery")
+
 add_executable(powercommscada_integration_mysql_screen_scene test_mysql_screen_scene.cpp)
 target_link_libraries(powercommscada_integration_mysql_screen_scene PRIVATE
     powercommscada_persistence_mysql powercommscada_project powercommscada_screens Qt6::Sql Qt6::Test)
@@ -147,6 +180,7 @@ target_link_libraries(powercommscada_integration_mysql_equipment PRIVATE
     powercommscada_persistence_mysql powercommscada_equipment powercommscada_project Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_equipment COMMAND powercommscada_integration_mysql_equipment)
 set_tests_properties(powercommscada_integration_mysql_equipment PROPERTIES TIMEOUT 60 LABELS "integration;mysql;database;equipment")
+
 add_executable(powercommscada_integration_mysql_identity_administration test_mysql_identity_administration.cpp)
 target_link_libraries(powercommscada_integration_mysql_identity_administration PRIVATE powercommscada_app powercommscada_persistence_mysql Qt6::Test Qt6::Sql)
 add_test(NAME powercommscada_integration_mysql_identity_administration COMMAND powercommscada_integration_mysql_identity_administration)
@@ -164,26 +198,6 @@ add_test(NAME powercommscada_integration_mysql_identity_maintenance COMMAND powe
 set_tests_properties(powercommscada_integration_mysql_identity_maintenance PROPERTIES
     TIMEOUT 120 LABELS "integration;mysql;database;identity;audit"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
-
-add_executable(powercommscada_integration_mysql_alarm_anchor test_mysql_alarm_anchor.cpp)
-target_link_libraries(powercommscada_integration_mysql_alarm_anchor PRIVATE powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Sql Qt6::Test)
-add_test(NAME powercommscada_integration_mysql_alarm_anchor COMMAND powercommscada_integration_mysql_alarm_anchor)
-set_tests_properties(powercommscada_integration_mysql_alarm_anchor PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;alarm" ENVIRONMENT_MODIFICATION "${_mysql_probe_environment}")
-
-add_executable(powercommscada_integration_mysql_alarm_recovery test_mysql_alarm_recovery.cpp)
-target_link_libraries(powercommscada_integration_mysql_alarm_recovery PRIVATE powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Sql Qt6::Test)
-add_test(NAME powercommscada_integration_mysql_alarm_recovery COMMAND powercommscada_integration_mysql_alarm_recovery)
-set_tests_properties(powercommscada_integration_mysql_alarm_recovery PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;alarm" ENVIRONMENT_MODIFICATION "${_mysql_probe_environment}")
-
-add_executable(powercommscada_integration_mysql_alarm_rule test_mysql_alarm_rule.cpp)
-target_link_libraries(powercommscada_integration_mysql_alarm_rule PRIVATE powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Sql Qt6::Test)
-add_test(NAME powercommscada_integration_mysql_alarm_rule COMMAND powercommscada_integration_mysql_alarm_rule)
-set_tests_properties(powercommscada_integration_mysql_alarm_rule PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;alarm" ENVIRONMENT_MODIFICATION "${_mysql_probe_environment}")
-
-add_executable(powercommscada_integration_mysql_alarm_runtime test_mysql_alarm_runtime.cpp)
-target_link_libraries(powercommscada_integration_mysql_alarm_runtime PRIVATE powercommscada_persistence_mysql powercommscada_alarm powercommscada_project Qt6::Sql Qt6::Test)
-add_test(NAME powercommscada_integration_mysql_alarm_runtime COMMAND powercommscada_integration_mysql_alarm_runtime)
-set_tests_properties(powercommscada_integration_mysql_alarm_runtime PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;alarm" ENVIRONMENT_MODIFICATION "${_mysql_probe_environment}")
 
 add_executable(powercommscada_integration_mysql_control test_mysql_control.cpp)
 target_link_libraries(powercommscada_integration_mysql_control PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_control Qt6::Test Qt6::Sql)

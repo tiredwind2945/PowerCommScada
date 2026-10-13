@@ -1,6 +1,7 @@
 import { createScadaRequester, ScadaApiError } from '../../src/common/scada-http.mjs';
 import { validateScene } from './model.mjs';
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
+const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 export function createScreenClient(context, fetcher = globalThis.fetch) {
   const request = createScadaRequester(fetcher);
   const path = (published, screenId = '') => {
@@ -28,6 +29,33 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
       return check(await request(path(published, screenId), {
         signal
       }), screenId, published);
+    },
+    async points({ search = '', afterPointId = '', signal } = {}) {
+      if (typeof search !== 'string' || search.trim().length > 128
+          || afterPointId !== '' && !id(afterPointId)) throw new Error('点目录搜索或游标无效。');
+      const text = search.trim();
+      const query = new URLSearchParams({ projectId: context.projectId, revisionId: context.revisionId, limit: '50' });
+      if (text) query.set('search', text);
+      if (afterPointId) query.set('afterPointId', afterPointId);
+      const body = await request(`/api/v1/screens/points?${query}`, { signal });
+      if (!body || body.schemaVersion !== 1 || body.projectId !== context.projectId
+          || body.revisionId !== context.revisionId || !version(body.revisionRowVersion)
+          || body.revisionRowVersion === '0' || !Array.isArray(body.points) || body.points.length > 50)
+        throw new ScadaApiError(502, '点目录返回范围或版本不匹配。');
+      let after = afterPointId;
+      for (const point of body.points) {
+        if (!point || !id(point.pointId) || point.pointId <= after
+            || typeof point.name !== 'string' || !point.name.trim() || point.name.length > 200
+            || typeof point.unit !== 'string' || point.unit.length > 32
+            || !Array.isArray(point.nodes) || point.nodes.length > 16 || point.nodes.some(node => !id(node))
+            || new Set(point.nodes).size !== point.nodes.length)
+          throw new ScadaApiError(502, '点目录内容或顺序未通过校验。');
+        after = point.pointId;
+      }
+      if (body.nextAfterPointId !== null && (!id(body.nextAfterPointId)
+          || body.points.length !== 50 || body.nextAfterPointId !== after))
+        throw new ScadaApiError(502, '点目录分页游标未通过校验。');
+      return body;
     },
     async save(scene, expectedScreenRowVersion, expectedRevisionRowVersion, signal) {
       const errors = validateScene(scene);

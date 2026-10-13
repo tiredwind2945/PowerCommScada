@@ -31,6 +31,10 @@ public:
     bool enqueue(const QString &projectId, const QString &nodeId,
                  const QJsonObject &eventWithoutIdentity);
     void requestPage(const QString &requestId, quint64 afterQueueId = 0, int limit = 100);
+    // FIFO fence on the SQLite writer. Captures the exact durable cursor after
+    // preceding accepted writes; creates an empty stream in the same transaction.
+    bool requestRecoveryCursor(const QString &requestId, const QString &projectId,
+                               const QString &nodeId);
     // Only an authenticated event transport may invoke this after validating
     // the session and checkpoint. HTTP maintenance must not synthesize receipts.
     void acknowledge(const QString &streamId, quint64 nextSequence,
@@ -46,6 +50,7 @@ signals:
     void eventStored(const QString &eventId, const QString &streamId, quint64 sequence);
     void operationFailed(const QString &code, const QString &message);
     void pageReady(const QString &requestId, const QJsonObject &page);
+    void recoveryCursorReady(const QString &requestId, const QJsonObject &cursor);
     void acknowledged(const QString &streamId, quint64 nextSequence);
 
 private:

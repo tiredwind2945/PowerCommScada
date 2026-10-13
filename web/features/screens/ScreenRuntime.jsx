@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createScadaRequester} from '../../src/common/scada-http.mjs';
 import {createScreenClient} from './client.mjs';
 import {subscribeScene} from './live.mjs';
+import {equipmentStatuses, sceneBindingDisplayRows} from './equipment-status.mjs';
 import {collectBindings, displayState, kinds} from './model.mjs';
 import {fitZoom} from './geometry.mjs';
 import {statusLabel, qualityLabel, formatPointTime, exactPointTime, pointKindLabel} from './presentation.mjs';
@@ -20,6 +21,12 @@ export function ScreenRuntime({context}) {
   const [sidebar,setSidebar]=useState(true), [focus,setFocus]=useState(false), [activeElement,setActiveElement]=useState(''), [query,setQuery]=useState(''), [lastUpdated,setLastUpdated]=useState(null);
   const request=useRef(0), abort=useRef(null), callbacks=useRef(context), sceneRef=useRef(document), projectRef=useRef(projectId), autoRead=useRef(''), viewport=useRef(null), previousReadings=useRef({});
   callbacks.current=context;sceneRef.current=document;projectRef.current=projectId;
+  useEffect(()=>{
+    if(typeof context.projectId==='string'&&context.projectId!==projectRef.current){autoRead.current=context.projectId;setProjectId(context.projectId);}
+  },[context.projectId]);
+  useEffect(()=>{
+    if(context.visible&&projectId)callbacks.current.onProjectChanged?.(projectId);
+  },[projectId,context.visible]);
   const client=useMemo(()=>createScreenClient({projectId}),[projectId]);
   function error(reason) {
     setFailure(true);setMessage(reason.message||'画面暂不可用，请重新读取。');setDocument(null);setReadings({});setLastUpdated(null);
@@ -105,21 +112,25 @@ export function ScreenRuntime({context}) {
     const observer=new ResizeObserver(resize);observer.observe(canvas);return()=>observer.disconnect();
   },[scene,fitted,sidebar,focus]);
   const bindings=scene?collectBindings(scene):[];
-  const rows=bindings.map(binding=>{
-    const element=scene.elements.find(item=>item.binding?.pointId===binding.pointId&&item.binding?.nodeId===binding.nodeId);
-    const reading=readings[bindingKey(binding)];
-    return{binding,element,reading,state:displayState(element,reading?.state,reading?.confirmed??false)};
-  });
+  const rows=scene?sceneBindingDisplayRows(scene,readings):[];
   const current=rows.filter(row=>row.reading?.confirmed&&row.reading.state?.availability==='current').length;
   const abnormal=rows.filter(row=>row.reading?.confirmed&&row.reading?.state?.point&&row.state.status!=='current').length;
   const valid=rows.filter(row=>row.state.status==='current').length;
   const active=scene?.elements.find(element=>element.id===activeElement);
+  const activeStatuses=active?equipmentStatuses(active,readings):{};
   const activeReading=active?.binding?readings[bindingKey(active.binding)]:null;
   const activeState=active?displayState(active,activeReading?.state,activeReading?.confirmed??false):null;
   const shown=rows.filter(row=>`${row.element.text} ${row.binding.pointId} ${row.binding.nodeId}`.toLowerCase().includes(query.toLowerCase()));
   const projectName=projects.find(item=>item.projectId===projectId)?.name;
   const connectionText=!foreground||!context.visible?'已暂停 · 返回后重新同步':bindings.length===0?'静态场景':current===bindings.length?(abnormal?'已同步 · 请核查质量':'实时同步'):'正在同步';
-  function selectElement(event,element){event?.stopPropagation();setActiveElement(element.id);setSidebar(true);}
+  function selectElement(event,element){
+    event?.stopPropagation();
+    if(element.linkScreenId&&!element.binding&&!Object.keys(element.statusBindings||{}).length){
+      if(!busy&&element.linkScreenId!==selected)void load(element.linkScreenId);
+      return;
+    }
+    setActiveElement(element.id);setSidebar(true);
+  }
   function adjustZoom(factor){setFitted(false);setZoom(value=>Math.max(.05,Math.min(3,value*factor)));}
   function fit(){setFitted(true);if(scene&&viewport.current)setZoom(fitZoom(scene,viewport.current.clientWidth,viewport.current.clientHeight,24));}
   return <section className={`sc-app sc-runtime${focus?' sc-runtime-focus':''}`} aria-label="已发布监控画面">
@@ -157,7 +168,12 @@ export function ScreenRuntime({context}) {
               <dl><dt>逻辑点 ID</dt><dd>{active.binding.pointId}</dd><dt>来源节点</dt><dd>{active.binding.nodeId}</dd><dt>数值类型</dt><dd>{pointKindLabel(activeReading?.state?.point?.value?.kind)}</dd><dt>质量</dt><dd>{qualityLabel(activeState.quality)}</dd>
                 {activeState.quality?.raw&&<><dt>协议原始质量</dt><dd>{activeState.quality.raw.protocol} · {activeState.quality.raw.bits}</dd></>}
                 <dt>源时间</dt><dd>{formatPointTime(activeState.sourceTime)}<small>{exactPointTime(activeState.sourceTime)}</small></dd><dt>接收时间</dt><dd>{formatPointTime(activeState.receivedTime)}<small>{exactPointTime(activeState.receivedTime)}</small></dd></dl>
-            </>:<p className="sc-runtime-value-note">静态图元，未配置点位绑定。</p>}
+              {context.onOpenHistory&&<button type="button" onClick={()=>context.onOpenHistory({projectId,nodeId:active.binding.nodeId,pointId:active.binding.pointId})}><Icon name="history" size={16}/>查看历史</button>}
+            </>:<p className="sc-runtime-value-note">主体图元未配置点位绑定。</p>}
+            {Object.entries(activeStatuses).map(([role,state])=><details key={role} className="sc-runtime-status-detail"><summary>{state.label} · {state.text}</summary><dl>
+              <dt>逻辑点</dt><dd>{active.statusBindings[role].pointId}</dd><dt>来源节点</dt><dd>{active.statusBindings[role].nodeId}</dd>
+              <dt>质量</dt><dd>{qualityLabel(state.quality)}</dd><dt>源时间</dt><dd>{formatPointTime(state.sourceTime)}</dd><dt>接收时间</dt><dd>{formatPointTime(state.receivedTime)}</dd>
+            </dl></details>)}
             {active.linkScreenId&&<button type="button" disabled={busy} onClick={()=>void load(active.linkScreenId)}><Icon name="link" size={16}/>打开关联画面</button>}
           </>:<div className="sc-runtime-detail-placeholder"><Icon name="monitor" size={28}/><strong>选择图元查看详情</strong><p>点击画面图元或点值列表，查看状态、质量及来源时间。</p></div>}</div>
         </aside>}

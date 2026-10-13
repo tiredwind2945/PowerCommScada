@@ -35,6 +35,12 @@ public:
             QStringView revisionId, QString *error)>;
     using EventPersister = std::function<std::optional<event::EventReceipt>(const QByteArray &)>;
     void setEventPersister(EventPersister persist) { m_eventPersister = std::move(persist); }
+    using AlarmAnchorPersister = std::function<bool(const integration::forward_::AlarmRecoveryAnchor &,
+        const realtime::PointPartitionSnapshot &)>;
+    bool setAlarmAnchorPersister(AlarmAnchorPersister persist);
+    // Configuration is frozen while listening. Anchor support is additionally
+    // derived from the actual persister, never just this advertised set.
+    bool setSupportedOptionalCapabilities(QSet<QString> capabilities);
     explicit ForwardIngress(QObject *parent = nullptr);
     bool start(const AppConfig::ForwardIngressSettings &settings,
                const QHash<QString, QString> &activeRevisions,
@@ -50,11 +56,16 @@ public:
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView nodeId, QStringView projectId) const;
     qsizetype pendingBindingLoads() const { return m_pendingBindingLoads; }
+    qsizetype pendingAlarmAnchors() const { return m_pendingAnchors; }
+    quint64 rejectedAlarmAnchors() const { return m_rejectedAnchors; }
+    quint64 failedAlarmAnchors() const { return m_failedAnchors; }
     // Called on the ingress thread only after the single-node database commit
     // returns a durable Completed task. Existing sessions must re-handshake.
     bool adoptCommittedSingleNode(const project::PublicationTask &task);
 
 signals:
+    void alarmBoundaryAccepted(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
+    void alarmBatchAccepted(const realtime::PointPartitionBatch &batch);
     void pointStateChanged(const QString &nodeId, const QString &projectId);
     // 仅当前节点会话成功应用的原始增量；消费者必须自行异步持久化。
     void pointBatchAccepted(
@@ -73,7 +84,11 @@ private:
         QStringView projectId, QStringView nodeId, QString *error);
 
     EventPersister m_eventPersister;
+    AlarmAnchorPersister m_alarmAnchorPersister;
+    QSet<QString> m_supportedOptionalCapabilities;
     qsizetype m_pendingEvents = 0;
+    qsizetype m_pendingAnchors = 0;
+    quint64 m_rejectedAnchors = 0, m_failedAnchors = 0;
     transport::QtTlsFrameServer m_server;
     QHash<QByteArray, integration::forward_::TrustedForwardPeer> m_trustedPeers;
     QHash<QString, QPointer<integration::forward_::ForwardTlsSession>> m_activeNodes;

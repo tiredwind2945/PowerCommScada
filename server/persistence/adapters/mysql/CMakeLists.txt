@@ -1,53 +1,55 @@
 add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlConnectionProbe.h
     include/powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h
+    include/powercommscada/persistence/mysql/MySqlIdentityMaintenance.h
     include/powercommscada/persistence/mysql/MySqlDialect.h
     include/powercommscada/persistence/mysql/MySqlMigrationRunner.h
     include/powercommscada/persistence/mysql/MySqlMigrations.h
     include/powercommscada/persistence/mysql/MySqlAuthorizationRepository.h
     include/powercommscada/persistence/mysql/MySqlIdentityRepository.h
     include/powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h
-    include/powercommscada/persistence/mysql/MySqlIdentityMaintenance.h
-    include/powercommscada/persistence/mysql/MySqlAuditAppend.h
-    include/powercommscada/persistence/mysql/MySqlAuditRepository.h
     include/powercommscada/persistence/mysql/MySqlProjectRepository.h
     include/powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h
     include/powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h
     include/powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h
     include/powercommscada/persistence/mysql/MySqlLogicalPointRepository.h
+    include/powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h
     include/powercommscada/persistence/mysql/MySqlChannelRepository.h
     include/powercommscada/persistence/mysql/MySqlScreenSceneRepository.h
     include/powercommscada/persistence/mysql/MySqlSessionRepository.h
     include/powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h
     include/powercommscada/persistence/mysql/MySqlHistorySampleRepository.h
     src/MySqlConnectionProbe.cpp
+    src/MySqlDriverRegistration.h
+    src/MySqlDriverRegistration.cpp
     src/MySqlDefaultAdministratorBootstrap.cpp
+    src/MySqlIdentityMaintenance.cpp
     src/MySqlDialect.cpp
     src/MySqlMigrationRunner.cpp
     src/MySqlMigrations.cpp
     src/MySqlAuthorizationRepository.cpp
     src/MySqlIdentityRepository.cpp
-    src/MySqlIdentityAdministrationRepository.cpp
-    src/MySqlIdentityMaintenance.cpp
+    include/powercommscada/persistence/mysql/MySqlAuditAppend.h
+    include/powercommscada/persistence/mysql/MySqlAuditRepository.h
     src/MySqlAuditAppend.cpp
     src/MySqlAuditRepository.cpp
-    src/MySqlDriverRegistration.h
-    src/MySqlDriverRegistration.cpp
+    src/MySqlIdentityAdministrationRepository.cpp
     src/MySqlProjectRepository.cpp
     src/MySqlProjectRevisionRepository.cpp
     src/MySqlNodeRuntimeArtifactRepository.cpp
     src/MySqlPublicationTaskRepository.cpp
     src/MySqlLogicalPointRepository.cpp
+    src/MySqlRuntimeCatalogRepository.cpp
     src/MySqlChannelRepository.cpp
     src/MySqlScreenSceneRepository.cpp
-    src/MySqlDriverRegistration.h
-    src/MySqlDriverRegistration.cpp
-    include/powercommscada/persistence/mysql/MySqlEquipmentRepository.h
     src/MySqlEquipmentRepository.cpp
-    include/powercommscada/persistence/mysql/MySqlForwardingRepository.h
+    include/powercommscada/persistence/mysql/MySqlEquipmentRepository.h
     src/MySqlForwardingRepository.cpp
-    include/powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h
-    src/MySqlRuntimeCatalogRepository.cpp
+    include/powercommscada/persistence/mysql/MySqlForwardingRepository.h
+    src/MySqlAlarmRuleRepository.cpp
+    src/MySqlAlarmRuntimeRepository.cpp
+    src/MySqlAlarmRecoveryRepository.cpp
+    src/MySqlAlarmRecoveryAnchorRepository.cpp
     src/MySqlSessionRepository.cpp
     src/MySqlPointCheckpointRepository.cpp
     src/MySqlEventInboxRepository.cpp
@@ -63,6 +65,15 @@ add_executable(powercommscada-migrate-mysql
 target_link_libraries(powercommscada-migrate-mysql PRIVATE
     Qt6::Core Qt6::Sql powercommscada_persistence_mysql)
 
+foreach(_forwarding_migration IN ITEMS 0028_forwarding_configurations.sql 0028_forwarding_operations.sql)
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_forwarding_migration}"
+        PROPERTIES QT_RESOURCE_ALIAS "${_forwarding_migration}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_forwarding_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0028_forwarding_configurations.sql"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0028_forwarding_operations.sql")
+
 target_include_directories(powercommscada_persistence_mysql PUBLIC include)
 target_link_libraries(powercommscada_persistence_mysql
     PUBLIC powercommscada_persistence powercommscada_identity powercommscada_project
@@ -70,6 +81,7 @@ target_link_libraries(powercommscada_persistence_mysql
            powercommscada_integration_forward
            powercommscada_screens
            powercommscada_equipment
+           powercommscada_alarm
            powercommscada_control
     PRIVATE Qt6::Sql
 )
@@ -195,55 +207,38 @@ set_source_files_properties("${_event_migrations}/0019_screen_scenes.sql" PROPER
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_screen_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0019_screen_scenes.sql")
 
-# Versions 20..25 and 27 preserve the allocated migration chain. These DDL
-# resources do not assemble the unrelated alarm/IAM business implementations.
-set_source_files_properties("${_event_migrations}/0020_alarm_rules.sql" PROPERTIES QT_RESOURCE_ALIAS "0020_alarm_rules.sql")
-set_source_files_properties("${_event_migrations}/0021_alarm_runtime_states.sql" PROPERTIES QT_RESOURCE_ALIAS "0021_alarm_runtime_states.sql")
-set_source_files_properties("${_event_migrations}/0021_alarm_transitions.sql" PROPERTIES QT_RESOURCE_ALIAS "0021_alarm_transitions.sql")
-set_source_files_properties("${_event_migrations}/0022_alarm_recovery_records.sql" PROPERTIES QT_RESOURCE_ALIAS "0022_alarm_recovery_records.sql")
-set_source_files_properties("${_event_migrations}/0023_alarm_recovery_anchor_points.sql" PROPERTIES QT_RESOURCE_ALIAS "0023_alarm_recovery_anchor_points.sql")
-set_source_files_properties("${_event_migrations}/0023_alarm_recovery_anchors.sql" PROPERTIES QT_RESOURCE_ALIAS "0023_alarm_recovery_anchors.sql")
-set_source_files_properties("${_event_migrations}/0024_alarm_recovery_checkpoints.sql" PROPERTIES QT_RESOURCE_ALIAS "0024_alarm_recovery_checkpoints.sql")
-set_source_files_properties("${_event_migrations}/0025_alarm_transition_history_index.sql" PROPERTIES QT_RESOURCE_ALIAS "0025_alarm_transition_history_index.sql")
+foreach(_alarm_migration IN ITEMS 0020_alarm_rules.sql 0021_alarm_runtime_states.sql 0021_alarm_transitions.sql 0022_alarm_recovery_records.sql 0023_alarm_recovery_anchors.sql 0023_alarm_recovery_anchor_points.sql 0024_alarm_recovery_checkpoints.sql 0025_alarm_transition_history_index.sql)
+    set_source_files_properties("${_event_migrations}/${_alarm_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_alarm_migration}")
+endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_alarm_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES
     "${_event_migrations}/0020_alarm_rules.sql"
     "${_event_migrations}/0021_alarm_runtime_states.sql"
     "${_event_migrations}/0021_alarm_transitions.sql"
     "${_event_migrations}/0022_alarm_recovery_records.sql"
-    "${_event_migrations}/0023_alarm_recovery_anchor_points.sql"
     "${_event_migrations}/0023_alarm_recovery_anchors.sql"
+    "${_event_migrations}/0023_alarm_recovery_anchor_points.sql"
     "${_event_migrations}/0024_alarm_recovery_checkpoints.sql"
     "${_event_migrations}/0025_alarm_transition_history_index.sql")
 
-set_source_files_properties("${_event_migrations}/0026_equipment_directories.sql" PROPERTIES QT_RESOURCE_ALIAS "0026_equipment_directories.sql")
-set_source_files_properties("${_event_migrations}/0026_equipment_operations.sql" PROPERTIES QT_RESOURCE_ALIAS "0026_equipment_operations.sql")
+foreach(_equipment_migration IN ITEMS 0026_equipment_directories.sql 0026_equipment_operations.sql)
+    set_source_files_properties("${_event_migrations}/${_equipment_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_equipment_migration}")
+endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_equipment_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES
     "${_event_migrations}/0026_equipment_directories.sql"
     "${_event_migrations}/0026_equipment_operations.sql")
 
-set_source_files_properties("${_event_migrations}/0027_01_identity_system_subjects.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_01_identity_system_subjects.sql")
-set_source_files_properties("${_event_migrations}/0027_02_identity_administration_audit.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_02_identity_administration_audit.sql")
-set_source_files_properties("${_event_migrations}/0027_03_identity_project_users.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_03_identity_project_users.sql")
-set_source_files_properties("${_event_migrations}/0027_04_identity_project_roles.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_04_identity_project_roles.sql")
-set_source_files_properties("${_event_migrations}/0027_05_identity_project_users_backfill.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_05_identity_project_users_backfill.sql")
-set_source_files_properties("${_event_migrations}/0027_06_identity_project_roles_backfill.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_06_identity_project_roles_backfill.sql")
+set(_identity_administration_migrations)
+foreach(_iam_migration IN ITEMS
+    0027_01_identity_system_subjects.sql 0027_02_identity_administration_audit.sql
+    0027_03_identity_project_users.sql 0027_04_identity_project_roles.sql
+    0027_05_identity_project_users_backfill.sql 0027_06_identity_project_roles_backfill.sql)
+    set_source_files_properties("${_event_migrations}/${_iam_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_iam_migration}")
+    list(APPEND _identity_administration_migrations "${_event_migrations}/${_iam_migration}")
+endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_administration_migrations"
-    PREFIX "/powercommscada/migrations/mysql" FILES
-    "${_event_migrations}/0027_01_identity_system_subjects.sql"
-    "${_event_migrations}/0027_02_identity_administration_audit.sql"
-    "${_event_migrations}/0027_03_identity_project_users.sql"
-    "${_event_migrations}/0027_04_identity_project_roles.sql"
-    "${_event_migrations}/0027_05_identity_project_users_backfill.sql"
-    "${_event_migrations}/0027_06_identity_project_roles_backfill.sql")
-
-set_source_files_properties("${_event_migrations}/0028_forwarding_configurations.sql" PROPERTIES QT_RESOURCE_ALIAS "0028_forwarding_configurations.sql")
-set_source_files_properties("${_event_migrations}/0028_forwarding_operations.sql" PROPERTIES QT_RESOURCE_ALIAS "0028_forwarding_operations.sql")
-qt_add_resources(powercommscada_persistence_mysql "powercommscada_forwarding_migrations"
-    PREFIX "/powercommscada/migrations/mysql" FILES
-    "${_event_migrations}/0028_forwarding_configurations.sql"
-    "${_event_migrations}/0028_forwarding_operations.sql")
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_identity_administration_migrations})
 
 set(_identity_audit_hardening_migrations)
 foreach(_audit_migration IN ITEMS
@@ -257,18 +252,6 @@ foreach(_audit_migration IN ITEMS
 endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_audit_hardening_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_identity_audit_hardening_migrations})
-
-target_sources(powercommscada_persistence_mysql PRIVATE
-    include/powercommscada/persistence/mysql/MySqlAlarmRecoveryAnchorRepository.h
-    include/powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h
-    include/powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h
-    include/powercommscada/persistence/mysql/MySqlAlarmRuntimeRepository.h
-    src/MySqlAlarmRecoveryAnchorRepository.cpp
-    src/MySqlAlarmRecoveryRepository.cpp
-    src/MySqlAlarmRuleRepository.cpp
-    src/MySqlAlarmRuntimeRepository.cpp
-)
-target_link_libraries(powercommscada_persistence_mysql PUBLIC powercommscada_alarm)
 
 set(_control_migrations)
 foreach(_control_migration IN ITEMS 0030_01_control_targets.sql 0030_02_control_operations.sql 0030_03_control_commands.sql)

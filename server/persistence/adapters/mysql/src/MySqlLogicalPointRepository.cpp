@@ -7,8 +7,10 @@
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/screens/ScreenScene.h"
+#include "powercommscada/alarm/AlarmRuleRecord.h"
 
 #include <QSqlDatabase>
+#include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QSet>
@@ -485,11 +487,25 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
 DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::list(
     QStringView revisionId, QStringView afterPointId, QStringView channelId, int limit)
 {
+    return listFiltered(revisionId, afterPointId, channelId, {}, limit);
+}
+
+DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::search(
+    QStringView revisionId, QStringView afterPointId, QStringView text, int limit)
+{
+    const QString normalized = text.toString().trimmed();
+    return listFiltered(revisionId, afterPointId, {}, normalized, limit);
+}
+
+DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered(
+    QStringView revisionId, QStringView afterPointId, QStringView channelId,
+    QStringView search, int limit)
+{
     using Result = DbResult<QList<project::LogicalPoint>>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
     if (!thread) return Result::failure(thread.error());
     if (revisionId.isEmpty() || revisionId.size() > 64 || afterPointId.size() > 64
-        || channelId.size() > 64 || limit < 1 || limit > 101)
+        || channelId.size() > 64 || search.size() > 128 || limit < 1 || limit > 101)
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_LIST_INVALID")));
     QString sql = QStringLiteral(
@@ -501,6 +517,17 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::list(
     // The same predicate protects channel deletion; disabled references remain visible.
     if (!channelId.isEmpty())
         sql += QStringLiteral(" AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', ?))=1");
+    // A fixed explicit escape character avoids dependence on NO_BACKSLASH_ESCAPES.
+    // Bind the escaped literal; '%' and '_' in user text never become wildcards.
+    // IDs are ASCII while names are UTF-8: normalize all search operands and the
+    // escape operand explicitly, so a Unicode term is never coerced into ASCII.
+    if (!search.isEmpty())
+        sql += QStringLiteral(" AND (LOWER(CONVERT(p.point_id USING utf8mb4)) COLLATE utf8mb4_bin"
+            " LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin"
+            " ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin"
+            " OR LOWER(p.point_name) COLLATE utf8mb4_bin"
+            " LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin"
+            " ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin)");
     sql += QStringLiteral(" ORDER BY p.point_id LIMIT ?");
     QSqlQuery query(m_impl->database);
     if (!query.prepare(sql)) return Result::failure(sqlError(
@@ -508,6 +535,16 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::list(
     query.addBindValue(revisionId.toString());
     query.addBindValue(afterPointId.isEmpty() ? QStringLiteral("") : afterPointId.toString());
     if (!channelId.isEmpty()) query.addBindValue(channelId.toString());
+    if (!search.isEmpty()) {
+        QString literal = search.toString();
+        literal.replace(u'!', QStringLiteral("!!"));
+        literal.replace(u'%', QStringLiteral("!%"));
+        literal.replace(u'_', QStringLiteral("!_"));
+        literal.prepend(u'%');
+        literal.append(u'%');
+        query.addBindValue(literal);
+        query.addBindValue(literal);
+    }
     query.addBindValue(limit);
     if (!query.exec()) return Result::failure(sqlError(
         QStringLiteral("无法读取逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_FAILED")));
@@ -550,14 +587,14 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
         m_impl->database.rollback();
         return DbResult<project::LogicalPoint>::failure(forwardingReferences.error());
     }
+    // Preserve scene references while changing a logical point's physical input
+    // assignments. Screen writes use this same draft lock, so the check and write
+    // cannot race with a new scene binding.
     const auto equipmentReferences=validateEquipmentReferences(m_impl->database,point.projectId,point.revisionId,&point);
     if (!equipmentReferences) {
         m_impl->database.rollback();
         return DbResult<project::LogicalPoint>::failure(equipmentReferences.error());
     }
-    // Preserve scene references while changing a logical point's physical input
-    // assignments. Screen writes use this same draft lock, so the check and write
-    // cannot race with a new scene binding.
     QSet<QString> candidateNodes;
     for (const auto &binding : point.iec104Inputs) {
         QSqlQuery channel(m_impl->database);
@@ -574,8 +611,10 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     QSqlQuery scenes(m_impl->database);
     scenes.prepare(QStringLiteral(
         "SELECT scene_json FROM project_screen_scenes WHERE revision_id=? "
-        "AND JSON_CONTAINS(JSON_EXTRACT(CONVERT(scene_json USING utf8mb4), '$.elements[*].binding.pointId'), JSON_QUOTE(?))=1 LIMIT 101"));
+        "AND (JSON_CONTAINS(JSON_EXTRACT(CONVERT(scene_json USING utf8mb4), '$.elements[*].binding.pointId'), JSON_QUOTE(?))=1 "
+        "OR JSON_CONTAINS(JSON_EXTRACT(CONVERT(scene_json USING utf8mb4), '$.elements[*].statusBindings.*.pointId'), JSON_QUOTE(?))=1) LIMIT 101"));
     scenes.addBindValue(point.revisionId);
+    scenes.addBindValue(point.pointId);
     scenes.addBindValue(point.pointId);
     if (!scenes.exec()) {
         const auto failure = sqlError(QStringLiteral("无法核对逻辑点的画面引用"), scenes.lastError(), QStringLiteral("MYSQL_POINT_SCREEN_REFERENCES_FAILED"));
@@ -600,6 +639,65 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
         }
     }
     scenes.finish();
+    QSqlQuery alarmRules(m_impl->database);
+    alarmRules.prepare(QStringLiteral(
+        "SELECT rule_id,node_id,rule_version,binding_id,channel_id,enabled,conditions_json "
+        "FROM project_alarm_rules WHERE revision_id=? AND point_id=? LIMIT 257"));
+    alarmRules.addBindValue(point.revisionId);
+    alarmRules.addBindValue(point.pointId);
+    if (!alarmRules.exec()) {
+        const auto failure = sqlError(QStringLiteral("无法核对逻辑点告警引用"), alarmRules.lastError(), QStringLiteral("MYSQL_POINT_ALARM_REFERENCES_FAILED"));
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(failure);
+    }
+    qsizetype alarmCount = 0;
+    while (alarmRules.next()) {
+        const auto bytes = alarmRules.value(6).toByteArray();
+        QJsonParseError parse;
+        const auto document = QJsonDocument::fromJson(bytes, &parse);
+        auto object = document.object();
+        bool duplicateMetadata = false;
+        for (const auto &key : {"projectId", "configRevision", "pointId", "ruleId", "nodeId", "ruleVersion", "bindingId", "channelId"})
+            duplicateMetadata = duplicateMetadata || object.contains(key);
+        object["projectId"] = point.projectId; object["configRevision"] = point.revisionId;
+        object["pointId"] = point.pointId; object["ruleId"] = alarmRules.value(0).toString();
+        object["nodeId"] = alarmRules.value(1).toString(); object["ruleVersion"] = alarmRules.value(2).toString();
+        object["bindingId"] = alarmRules.value(3).toString(); object["channelId"] = alarmRules.value(4).toString();
+        alarm::AlarmRule rule;
+        if (++alarmCount > alarm::MaximumRevisionAlarmRules || bytes.size() > alarm::MaximumAlarmRuleBytes
+            || parse.error != QJsonParseError::NoError || !document.isObject() || duplicateMetadata
+            || !alarm::decodeAlarmRule(QJsonDocument(object).toJson(QJsonDocument::Compact), &rule)) {
+            m_impl->database.rollback();
+            return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("草稿告警引用记录无效"), QStringLiteral("DRAFT_ALARM_REFERENCE_INVALID")));
+        }
+        const bool enabled = alarmRules.value(5).toInt() == 1;
+        bool validBinding = false;
+        for (const auto &binding : point.iec104Inputs) {
+            if (binding.bindingId != rule.bindingId || binding.channelId != rule.channelId || (enabled && !binding.enabled)) continue;
+            QSqlQuery channel(m_impl->database);
+            channel.prepare(QStringLiteral("SELECT node_id,enabled FROM project_channels WHERE revision_id=? AND channel_id=? LIMIT 1"));
+            channel.addBindValue(point.revisionId); channel.addBindValue(rule.channelId);
+            if (!channel.exec()) {
+                const auto failure = sqlError(QStringLiteral("无法核对告警输入通道"), channel.lastError(), QStringLiteral("MYSQL_POINT_ALARM_CHANNEL_CHECK_FAILED"));
+                m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(failure);
+            }
+            validBinding = channel.next()
+                && (channel.value(0).toString() == rule.nodeId || (!enabled && rule.nodeId == u"unassigned"))
+                && (!enabled || channel.value(1).toInt() == 1);
+        }
+        using Kind = alarm::AlarmConditionKind;
+        const bool validType = rule.kind == Kind::QualityAbnormal
+            || (rule.kind == Kind::BooleanEquals && point.type == project::LogicalPointType::SinglePoint)
+            || (rule.kind == Kind::DoublePointEquals && point.type == project::LogicalPointType::DoublePoint)
+            || ((rule.kind == Kind::AnalogHigh || rule.kind == Kind::AnalogLow) && point.type == project::LogicalPointType::Analog);
+        if (!validBinding || !validType) {
+            m_impl->database.rollback();
+            return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,
+                QStringLiteral("逻辑点仍被告警规则引用，请先调整告警规则再修改输入或类型"), QStringLiteral("DRAFT_POINT_ALARM_REFERENCED")));
+        }
+    }
+    alarmRules.finish();
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE logical_points SET point_type=?, point_name=?, unit=?, iec104_inputs=?, "
