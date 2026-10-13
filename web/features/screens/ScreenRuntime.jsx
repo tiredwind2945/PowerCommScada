@@ -5,8 +5,10 @@ import {subscribeScene} from './live.mjs';
 import {equipmentStatuses, sceneBindingDisplayRows} from './equipment-status.mjs';
 import {collectBindings, displayState, kinds} from './model.mjs';
 import {fitZoom} from './geometry.mjs';
+import {sceneCanvasHeight} from './scene-viewport.mjs';
 import {statusLabel, qualityLabel, formatPointTime, exactPointTime, pointKindLabel} from './presentation.mjs';
 import {SceneSvg} from './SceneSvg.jsx';
+import {SceneNavigation} from './SceneNavigation.jsx';
 import {Icon} from './ScreenUI.jsx';
 import {advanceMeasurementReadings} from './measurements.mjs';
 import './screens.css';
@@ -108,7 +110,7 @@ export function ScreenRuntime({context}) {
   const scene=document?.scene;
   useEffect(()=>{
     const canvas=viewport.current;if(!scene||!canvas||!fitted)return;
-    const resize=()=>setZoom(fitZoom(scene,canvas.clientWidth,canvas.clientHeight,24));resize();
+    const resize=()=>setZoom(fitZoom({...scene,height:sceneCanvasHeight(scene,true)},canvas.clientWidth,canvas.clientHeight,24));resize();
     const observer=new ResizeObserver(resize);observer.observe(canvas);return()=>observer.disconnect();
   },[scene,fitted,sidebar,focus]);
   const bindings=scene?collectBindings(scene):[];
@@ -132,7 +134,7 @@ export function ScreenRuntime({context}) {
     setActiveElement(element.id);setSidebar(true);
   }
   function adjustZoom(factor){setFitted(false);setZoom(value=>Math.max(.05,Math.min(3,value*factor)));}
-  function fit(){setFitted(true);if(scene&&viewport.current)setZoom(fitZoom(scene,viewport.current.clientWidth,viewport.current.clientHeight,24));}
+  function fit(){setFitted(true);if(scene&&viewport.current)setZoom(fitZoom({...scene,height:sceneCanvasHeight(scene,true)},viewport.current.clientWidth,viewport.current.clientHeight,24));}
   return <section className={`sc-app sc-runtime${focus?' sc-runtime-focus':''}`} aria-label="已发布监控画面">
     <header className="sc-runtime-heading"><div><span className="sc-runtime-breadcrumb">运行监控 / 图形画面</span><h2>监控画面</h2></div><span className="sc-runtime-badge"><Icon name="monitor" size={15}/>运行只读</span></header>
     <form className="sc-runtime-toolbar" onSubmit={list}>
@@ -152,9 +154,10 @@ export function ScreenRuntime({context}) {
         <div className="sc-runtime-metric" data-tone="normal"><Icon name="layers" size={18}/><strong>{scene.elements.length}</strong><span>场景图元</span></div>
       </div>
       <div className="sc-runtime-body" data-sidebar={sidebar?'open':'closed'}>
-        <div className="sc-runtime-stage">
+        <div className="sc-runtime-stage" data-navigation={scene.navigation?.placement}>
           <div className="sc-runtime-stage-header"><div><strong>{scene.name}</strong><span>{projectName||projectId}</span></div><div><span className="sc-runtime-connection" data-current={valid===bindings.length&&bindings.length>0}>{connectionText}</span><button type="button" title={sidebar?'收起点值明细':'显示点值明细'} aria-label={sidebar?'收起点值明细':'显示点值明细'} aria-pressed={sidebar} onClick={()=>setSidebar(value=>!value)}><Icon name="layers" size={17}/></button></div></div>
-          <div ref={viewport} className="sc-canvas sc-runtime-canvas"><SceneSvg scene={scene} readings={readings} zoom={zoom} selection={activeElement?[activeElement]:[]} onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div>
+          <div ref={viewport} className="sc-canvas sc-runtime-canvas" style={{background:scene.background}}><SceneSvg scene={scene} readings={readings} zoom={zoom} selection={activeElement?[activeElement]:[]} hideNavigation onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div>
+          <SceneNavigation scene={scene} disabled={busy} onNavigate={id=>void load(id)}/>
           <div className="sc-runtime-zoom" aria-label="监控画布缩放"><button type="button" aria-label="缩小监控画面" onClick={()=>adjustZoom(1/1.2)}><Icon name="zoomOut" size={17}/></button><span>{Math.round(zoom*100)}%</span><button type="button" aria-label="放大监控画面" onClick={()=>adjustZoom(1.2)}><Icon name="zoomIn" size={17}/></button><button type="button" aria-pressed={fitted} aria-label="适应监控画布" onClick={fit}><Icon name="fit" size={17}/>适应画布</button></div>
         </div>
         {sidebar&&<aside className="sc-runtime-sidebar" aria-label="点值明细">

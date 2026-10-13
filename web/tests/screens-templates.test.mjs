@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectBindings, validateScene} from '../features/screens/model.mjs';
+import {collectBindings, sceneNavigationItems, validateScene} from '../features/screens/model.mjs';
 import {elementBounds} from '../features/screens/geometry.mjs';
 import {createScreenTemplatePack, screenTemplatePacks} from '../features/screens/screen-templates.mjs';
 
@@ -20,8 +20,10 @@ test('two system packs produce all requested editable Scene v1 pages with bounde
       assert.equal(scene.projectId, 'project-template');
       assert.equal(scene.schemaVersion, 1);
       assert.equal(scene.width, 1600);
-      assert.equal(scene.height, 960);
+      assert.equal(scene.height, definition.id === 'auxiliary' ? 1056 : 960);
       assert.ok(scene.elements.length > 40 && scene.elements.length < 2000);
+      assert.ok(new TextEncoder().encode(JSON.stringify(scene)).length <= 2 * 1024 * 1024,
+        `${scene.name}: preserve 2 MiB scene budget`);
       assert.deepEqual(validateScene(scene), [], scene.name);
       assert.deepEqual(validateScene(JSON.parse(JSON.stringify(scene))), [], scene.name);
       const slots = new Map();
@@ -49,6 +51,10 @@ test('every navigation target belongs to its pack and all pages are reachable fr
     for (const scene of pack.scenes) {
       assert.ok(targets(scene).includes(pack.homeScreenId), `${scene.name} needs a home link`);
       for (const target of targets(scene)) assert.equal(pages.has(target), true, `dangling navigation ${target}`);
+      for (const element of scene.elements.filter(element => element.linkScreenId)) {
+        assert.equal(Object.hasOwn(element, 'binding'), false, 'template navigation must remain directly usable');
+        assert.equal(Object.hasOwn(element, 'statusBindings'), false, 'template navigation must remain directly usable');
+      }
     }
     const reachable = new Set([pack.homeScreenId]), pending = [pack.homeScreenId];
     while (pending.length) for (const target of targets(pages.get(pending.shift()))) {
@@ -56,6 +62,114 @@ test('every navigation target belongs to its pack and all pages are reachable fr
     }
     assert.equal(reachable.size, pages.size);
   }
+});
+
+test('auxiliary home reserves unbound authoritative summaries for subsystems, primary equipment, anomalies, and data quality', () => {
+  const pack = make('auxiliary'), home = pack.scenes[0];
+  const required = new Map([
+    ...['environment', 'fire', 'security', 'ventilation', 'drainage', 'power', 'equipment']
+      .map(key => [`summary-${key}`, 'state']),
+    ...['source-comms', 'site-comms', 'primary-transformer', 'primary-switchgear', 'primary-secondary',
+      'latest-alarm-summary', 'latest-linkage-summary', 'latest-device-fault-summary', 'quality-summary', 'derived-summary']
+      .map(key => [key, 'state']),
+    ...['active-alarm-count', 'unacknowledged-count', 'abnormal-device-count', 'quality-issue-count',
+      'site-temperature', 'site-humidity'].map(key => [key, 'value']),
+    ...['overview-environment-temperature', 'overview-ventilation-temperature', 'overview-drainage-level',
+      'overview-power-dc-voltage', 'primary-transformer-oil-temperature', 'primary-switchgear-current']
+      .map(key => [key, 'value']),
+    ...['overview-fire-alarm', 'overview-security-alarm', 'primary-secondary-time-sync']
+      .map(key => [key, 'state']),
+  ]);
+  const slots = new Map(home.elements.filter(element => element.bindingSlot)
+    .map(element => [element.bindingSlot.key, element.bindingSlot]));
+  for (const [key, property] of required) {
+    assert.equal(slots.get(key)?.property, property, `missing or mistyped home summary ${key}`);
+    const readouts = home.elements.filter(element => element.bindingSlot?.key === key
+      && ['text', 'value'].includes(element.kind));
+    assert.ok(readouts.length > 0, `${key} needs an explicit pending readout`);
+    for (const element of readouts) assert.match(element.text, property === 'state' ? /待绑定/ : /^—(?:\s|$)/,
+      `${key} must not imply a successful field state before binding`);
+  }
+  assert.deepEqual(collectBindings(home), []);
+  assert.equal(slots.size, 32, 'home retains all summaries and nine explicitly typed card metrics within the source budget');
+  for (const scene of pack.scenes.slice(1)) assert.ok(home.elements.some(element => element.linkScreenId === scene.screenId),
+    `${scene.name} needs a usable home shortcut`);
+});
+
+test('auxiliary subsystem and primary equipment cards have one unbound navigation surface above all card content', () => {
+  const pack = make('auxiliary'), home = pack.scenes[0];
+  const pages = screenTemplatePacks.find(definition => definition.id === 'auxiliary').pages;
+  const targets = new Map([
+    ...pages.slice(1, 7).map(page => [`summary-${page.key}`, `${pack.homeScreenId}-${page.key}`]),
+    ...['primary-transformer', 'primary-switchgear', 'primary-secondary']
+      .map(key => [key, `${pack.homeScreenId}-equipment`]),
+  ]);
+  for (const [key, target] of targets) {
+    const readout = home.elements.find(element => element.bindingSlot?.key === key);
+    assert.ok(readout?.groupId, `${key} needs a complete editable card group`);
+    assert.notEqual(readout.groupId, home.navigation.groupId, 'cards stay separate from persistent page navigation');
+    const members = home.elements.filter(element => element.groupId === readout.groupId);
+    const surfaces = members.filter(element => element.linkScreenId);
+    assert.equal(surfaces.length, 1, `${key} needs one whole-card navigation surface`);
+    const surface = surfaces[0], area = elementBounds(surface);
+    assert.equal(surface.kind, 'rectangle');
+    assert.equal(surface.linkScreenId, target);
+    assert.equal(surface.fill, 'none');
+    assert.equal(surface.stroke, 'none');
+    assert.ok(surface.text.trim(), 'the navigation surface needs an accessible card name');
+    for (const field of ['binding', 'statusBindings', 'bindingSlot']) assert.equal(Object.hasOwn(surface, field), false,
+      'binding a card readout must not change the surface into a point-details action');
+    for (const element of members.filter(element => element.id !== surface.id)) {
+      const content = elementBounds(element);
+      assert.ok(surface.layer > element.layer, `${key}: card content must not intercept its navigation surface`);
+      assert.ok(area.left <= content.left && area.top <= content.top
+        && area.right >= content.right && area.bottom >= content.bottom,
+      `${key}: navigation must cover every card member`);
+    }
+  }
+  assert.ok(home.elements.every(element => !/进入分图|打开设备分图/.test(element.text)),
+    'whole-card navigation replaces the old small entry buttons');
+});
+
+test('all auxiliary pages share bottom navigation with the current page selected and editable station and page titles', () => {
+  const definition = screenTemplatePacks.find(pack => pack.id === 'auxiliary');
+  const pack = make('auxiliary');
+  const defaults = createScreenTemplatePack('project-template', 'default-auxiliary', definition.defaultName, 'auxiliary');
+  const navigation = scene => scene.elements.filter(element => element.kind === 'rectangle'
+    && element.groupId === scene.navigation?.groupId).sort((left, right) => left.x - right.x);
+  const homeButtons = navigation(pack.scenes[0]);
+  const positions = buttons => buttons.map(({linkScreenId, x, y, width, height}) => ({linkScreenId, x, y, width, height}));
+  assert.equal(homeButtons.length, definition.pages.length);
+  const selectedFill = homeButtons[0].fill, unselectedFill = homeButtons[1].fill;
+  assert.notEqual(selectedFill, unselectedFill, 'the current page needs a visible selected state');
+  const navigationGroups = new Set();
+  for (const [index, scene] of pack.scenes.entries()) {
+    assert.deepEqual(Object.keys(scene.navigation).sort(), ['groupId', 'placement']);
+    assert.equal(scene.navigation.placement, 'bottom');
+    assert.equal(navigationGroups.has(scene.navigation.groupId), false, 'navigation groups are local to each scene');
+    navigationGroups.add(scene.navigation.groupId);
+    const buttons = navigation(scene);
+    assert.deepEqual(positions(buttons), positions(homeButtons), 'bottom shortcuts must stay in the same position on every page');
+    assert.ok(buttons.every(button => button.y >= scene.height * 0.85), 'navigation belongs at the bottom of the editable scene');
+    assert.deepEqual(buttons.map(button => button.linkScreenId), pack.scenes.map(page => page.screenId));
+    assert.deepEqual(sceneNavigationItems(scene).map(item => item.screenId), pack.scenes.map(page => page.screenId));
+    buttons.forEach(button => assert.equal(button.fill, button.linkScreenId === scene.screenId ? selectedFill : unselectedFill));
+    const titleElements = scene.elements.filter(element => element.kind === 'text' && element.y < scene.height * 0.1);
+    const stationTitle = titleElements.find(element => element.text === '示例工程');
+    const pageTitle = titleElements.find(element => element.text === (index === 0 ? '全站总览' : definition.pages[index].name));
+    assert.ok(stationTitle, 'a custom creation name needs an editable station title');
+    assert.ok(pageTitle, 'every page needs its own editable title');
+    for (const title of [stationTitle, pageTitle]) {
+      assert.equal(Object.isFrozen(title), false);
+      assert.equal(Object.hasOwn(title, 'binding'), false);
+      assert.equal(Object.hasOwn(title, 'linkScreenId'), false);
+    }
+    assert.ok(defaults.scenes[index].elements.some(element => element.kind === 'text'
+      && element.y < scene.height * 0.1 && element.text === '站名待填写'),
+    'a default pack name must leave the station name explicitly pending');
+  }
+  assert.ok(make('central').scenes.every(scene => !Object.hasOwn(scene, 'navigation')),
+    'central templates retain their existing in-canvas navigation');
 });
 
 test('templates contain only unbound display placeholders and local navigation, with no external resources or live state', () => {
@@ -81,6 +195,8 @@ test('repeated installations isolate element identities, slots, geometry, and te
     const first = make(definition.id), second = make(definition.id);
     const firstIds = new Set(first.scenes.flatMap(scene => scene.elements.map(element => element.id)));
     assert.ok(second.scenes.every(scene => scene.elements.every(element => !firstIds.has(element.id))));
+    const firstNavigationGroups = new Set(first.scenes.map(scene => scene.navigation?.groupId).filter(Boolean));
+    assert.ok(second.scenes.every(scene => !scene.navigation || !firstNavigationGroups.has(scene.navigation.groupId)));
     const original = structuredClone(second);
     const firstSlot = first.scenes.flatMap(scene => scene.elements).find(element => element.bindingSlot);
     firstSlot.bindingSlot.label = '修改后的插槽';
@@ -100,6 +216,15 @@ test('input limits reserve subpage suffix room and preserve legal scene names at
     assert.equal(pack.scenes[0].screenId, 'h'.repeat(48));
     assert.ok(pack.scenes.every(scene => scene.screenId.length <= 64 && scene.name.length <= 128));
     assert.ok(pack.scenes.every(scene => validateScene(scene).length === 0));
+    if (definition.id === 'auxiliary') {
+      const stationRows = pack.scenes[0].elements.filter(element => element.kind === 'text' && /^名+$/.test(element.text));
+      assert.equal(stationRows.map(element => element.text).join(''), '名'.repeat(96), 'long station names remain complete');
+      assert.ok(stationRows.every(element => Math.min(24, element.height * .62, (element.width - 8) / element.text.length) >= 16),
+        'long station names wrap before their scene font becomes too small');
+      const headerBottom = Math.max(...stationRows.map(element => element.y + element.height));
+      assert.ok(pack.scenes[0].elements.filter(element => element.bindingSlot).every(element => element.y > headerBottom),
+        'the taller title must move the content below it');
+    }
   }
   for (const [projectId, homeScreenId, name, templateId] of [
     ['', 'home', '模板', 'auxiliary'], ['illegal/id', 'home', '模板', 'auxiliary'],

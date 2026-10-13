@@ -327,6 +327,8 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `screens/v1/scene.schema.json` 冻结 `schemaVersion=1` 的二维场景，编辑与运行共用；包含稳定图元 ID、布局、点位绑定、状态映射、模板版本、跳转及内嵌 PNG/JPEG 原始资源。未知字段、执行代码、外部 URL、非法绑定/资源和超限输入拒绝。场景 2 MiB、图元 2000 项、资源 16 项/单个压缩文件 512 KiB；图片头声明宽高最多 4096、总像素最多 16 Mi，字节内尺寸由前后端校验，非 JSON schema 的字段约束。实时页面最多订阅 32 个不同绑定点。
 
+2026-10-13 场景 v1 增加可选 `navigation:{placement:"bottom",groupId}`，显式引用外层场景已有的纯导航图元组，不引入第二份跳转目标。该组只包含携带有效 `linkScreenId` 的矩形/文字，禁止主绑定、附加绑定和绑定槽；每个目标恰有一条非空且至多 64 个 UTF-16 码元的文字标签，最多 32 个不同目标，可含当前画面。跨图元分组闭包与标签唯一性由 Web/Server 校验，普通组在没有 `navigation` 时保持原语义。HTTP 与工程包继续引用同一场景 schema；目标授权、同工程修订引用检查和克隆目标重写沿用 `linkScreenId`，无新权限动作、路由或数据库迁移。
+
 `GET/PUT /api/v1/screens/draft` 使用同工程 `screen.edit`，PUT 使用 Origin/CSRF 和工程修订/画面双 CAS；`GET /api/v1/screens/published` 使用 `screen.view` 并由服务端选择当前 `activeRevision`；`GET /api/v1/screens/points` 提供按 `point.read` 过滤的有界点位选择器。画面里的每个绑定点另核 `point.read`，列表省略含无权绑定的画面，详情拒绝。保存草稿不修改运行工程，也不产生控制。
 
 新增画面业务错误 `SCREEN_INVALID`、`SCREEN_BINDING_INVALID`、`SCREEN_LINK_INVALID`（400），`SCREEN_ACCESS_DENIED`（403），`SCREEN_NOT_FOUND`、`SCREEN_NOT_PUBLISHED`（404），`SCREEN_REVISION_CONFLICT`、`SCREEN_VERSION_CONFLICT`（409），`SCREEN_POINT_SCAN_LIMIT`、`SCREEN_SAVE_RESULT_UNKNOWN`（503）。提交结果未知需读取核验，不自动重试。身份、同源和容量复用现有认证错误。

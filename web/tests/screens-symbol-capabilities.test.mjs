@@ -238,3 +238,49 @@ test('unknown fields, unknown kinds and invalid selections cannot bypass the pro
   failWith(() => updateElementProperty(sceneWith({...element, kind: 'unknown'}), [element.id], 'fill', '#112233'), 'SCENE_INVALID');
   assert.deepEqual(scene, before);
 });
+
+test('gradient edits clone their value and restore solid fill by deleting the optional field', () => {
+  for (const kind of ['rectangle', 'roundRectangle', 'polygon', 'ellipse']) {
+    const element = elementOf(kind), scene = sceneWith(element), before = structuredClone(scene);
+    const gradient = {direction: 'vertical', from: '#16457b', to: '#0b1630'};
+    const applied = updateElementProperty(scene, [element.id], 'fillGradient', gradient);
+    assert.deepEqual(applied.elements[0].fillGradient, gradient);
+    gradient.to = '#ffffff';
+    assert.equal(applied.elements[0].fillGradient.to, '#0b1630', `${kind}: input object is detached`);
+    const solid = updateElementProperty(applied, [element.id], 'fillGradient', undefined);
+    assert.equal(Object.hasOwn(solid.elements[0], 'fillGradient'), false);
+    assert.equal(solid.elements[0].fill, element.fill, `${kind}: existing solid fallback is retained`);
+    assert.deepEqual(scene, before, kind);
+  }
+});
+
+test('ordinary fill replaces a gradient while geometry, outlines and labels preserve it', () => {
+  const gradient = {direction: 'horizontal', from: '#16457b', to: '#0b1630'};
+  const element = {...elementOf('rectangle'), fillGradient: gradient}, other = {...elementOf('ellipse'), fillGradient: gradient};
+  const scene = sceneWith(element, other), before = structuredClone(scene);
+  for (const [key, value] of [['stroke', '#64748b'], ['text', '标题'], ['x', 330], ['width', 280]]) {
+    const result = updateElementProperty(scene, [element.id], key, value);
+    assert.deepEqual(result.elements[0].fillGradient, gradient, key);
+    assert.deepEqual(result.elements[1], other);
+  }
+  for (const fill of ['#f1f5f9', 'none']) {
+    const result = updateElementProperty(scene, [element.id], 'fill', fill);
+    assert.equal(result.elements[0].fill, fill);
+    assert.equal(Object.hasOwn(result.elements[0], 'fillGradient'), false);
+    assert.deepEqual(result.elements[1], other, 'unselected gradient is retained');
+  }
+  assert.deepEqual(scene, before);
+});
+
+test('gradients reject unsupported mixed selections and invalid values without partial edits', () => {
+  const rectangle = elementOf('rectangle'), text = elementOf('text'), fixed = elementOf('scFirePanel');
+  const scene = sceneWith(rectangle, text, fixed), before = structuredClone(scene);
+  const gradient = {direction: 'diagonal', from: '#16457b', to: '#0b1630'};
+  for (const unsupported of [text, fixed]) {
+    assert.equal(canEditElementProperty(unsupported, 'fillGradient', gradient), false);
+    failWith(() => updateElementProperty(scene, [rectangle.id, unsupported.id], 'fillGradient', gradient), 'PROPERTY_LOCKED');
+  }
+  for (const invalid of [null, {...gradient, direction: 'radial'}, {...gradient, from: 'none'}, {...gradient, to: '#123'}, {...gradient, extra: true}])
+    failWith(() => updateElementProperty(scene, [rectangle.id], 'fillGradient', invalid), 'SCENE_INVALID');
+  assert.deepEqual(scene, before);
+});

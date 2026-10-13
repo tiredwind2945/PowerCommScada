@@ -208,7 +208,7 @@ export function validateScene(scene) {
   };
   const text = (value, max, path, min = 0) => { if (!isText(value, max, min)) error(path, `文字长度必须在 ${min}～${max} 内`); };
   const color = (value, path, none = false) => { if (!isColor(value, none)) error(path, '颜色必须是 #RRGGBB' + (none ? ' 或 none' : '')); };
-  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates'], '场景')) return errors;
+  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates', 'navigation'], '场景')) return errors;
   if (scene.schemaVersion !== 1) error('schemaVersion', '仅支持版本 1');
   checkId(scene.projectId, 'projectId'); checkId(scene.screenId, 'screenId'); text(scene.name, 128, 'name', 1);
   if (typeof scene.name === 'string' && !scene.name.trim()) error('name', '画面名称不能为空白');
@@ -244,7 +244,7 @@ export function validateScene(scene) {
   if (Array.isArray(scene.elements)) for (const [index, element] of scene.elements.slice(0, 2000).entries()) {
     const path = `elements[${index}]`;
     if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
-      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius', 'statusBindings'], path)) continue;
+      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius', 'statusBindings', 'fillGradient'], path)) continue;
     checkId(element.id, `${path}.id`);
     if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
     ids.add(element.id);
@@ -254,6 +254,16 @@ export function validateScene(scene) {
     number(element.rotation, -360, 360, `${path}.rotation`); number(element.layer, -10000, 10000, `${path}.layer`, true);
     if (element.templateVersion !== 1) error(`${path}.templateVersion`, '仅支持图元版本 1');
     color(element.stroke, `${path}.stroke`, true); color(element.fill, `${path}.fill`, true);
+    if (own(element, 'fillGradient')) {
+      const gradientPath = `${path}.fillGradient`, gradient = element.fillGradient;
+      if (!['rectangle', 'roundRectangle', 'polygon', 'ellipse'].includes(element.kind))
+        error(gradientPath, '仅矩形、圆角矩形、多边形和椭圆支持填充渐变');
+      if (fields(gradient, ['direction', 'from', 'to'], [], gradientPath)) {
+        if (!['vertical', 'horizontal', 'diagonal'].includes(gradient.direction))
+          error(`${gradientPath}.direction`, '仅支持 vertical、horizontal 或 diagonal');
+        color(gradient.from, `${gradientPath}.from`); color(gradient.to, `${gradientPath}.to`);
+      }
+    }
     number(element.strokeWidth, 0, 20, `${path}.strokeWidth`); text(element.text, 512, `${path}.text`);
     for (const key of ['groupId', 'linkScreenId']) if (own(element, key)) checkId(element[key], `${path}.${key}`);
     if (own(element, 'bindingSlot')) {
@@ -336,6 +346,12 @@ export function validateScene(scene) {
     }
   }
   if (Array.isArray(scene.elements) && collectBindings(scene).length > 32) error('elements', '整幅画面最多绑定 32 个不同来源点');
+  if (own(scene, 'navigation') && fields(scene.navigation, ['placement', 'groupId'], [], 'navigation')) {
+    if (scene.navigation.placement !== 'bottom') error('navigation.placement', '仅支持 bottom');
+    checkId(scene.navigation.groupId, 'navigation.groupId');
+    if (!sceneNavigationItems(scene).length)
+      error('navigation', '导航组须包含 1～32 个纯画面跳转，每个目标有一个不超过 64 字符的非空文字标签，不能绑定点位');
+  }
   let templateElements = 0;
   const templateIds = new Set();
   let resourceBytes = (Array.isArray(scene.resources) ? scene.resources : []).reduce((sum, resource) => sum + (typeof resource?.dataBase64 === 'string' ? resource.dataBase64.length / 4 * 3 - (resource.dataBase64.endsWith('==') ? 2 : resource.dataBase64.endsWith('=') ? 1 : 0) : 0), 0);
@@ -372,6 +388,32 @@ export function validateScene(scene) {
   try { if (new TextEncoder().encode(JSON.stringify(scene)).length > 2097152) error('场景', '完整场景超过 2 MiB'); }
   catch { error('场景', '必须是可序列化的场景数据'); }
   return errors;
+}
+
+// Only an explicit declaration assigns navigation semantics to a graphic group.
+// Legacy groups and ordinary screen links continue to render inside the canvas.
+export function sceneNavigationItems(scene) {
+  if (!isObject(scene?.navigation) || Object.keys(scene.navigation).length !== 2
+      || scene.navigation.placement !== 'bottom' || typeof scene.navigation.groupId !== 'string'
+      || !idPattern.test(scene.navigation.groupId)
+      || !Array.isArray(scene.elements)) return [];
+  const group = scene.elements.filter(element => element?.groupId === scene.navigation.groupId);
+  if (!group.length) return [];
+  const targets = new Set(), labels = new Map();
+  for (const element of group) {
+    if (!['rectangle', 'text'].includes(element.kind) || typeof element.linkScreenId !== 'string'
+        || !idPattern.test(element.linkScreenId)
+        || ['binding', 'statusBindings', 'bindingSlot'].some(key => own(element, key))) return [];
+    targets.add(element.linkScreenId);
+    if (targets.size > 32) return [];
+    if (element.kind === 'text') {
+      if (typeof element.text !== 'string' || !element.text.trim() || element.text.length > 64
+          || labels.has(element.linkScreenId)) return [];
+      labels.set(element.linkScreenId, element.text.trim());
+    }
+  }
+  if ([...targets].some(target => !labels.has(target))) return [];
+  return [...labels].map(([screenId, label]) => ({screenId, label}));
 }
 
 export function collectBindings(scene) {
@@ -492,10 +534,18 @@ export function groupElements(scene, ids) {
   const selected = selectedElements(scene, ids);
   if (selected.length < 2) return scene;
   const groupId = uniqueId('group');
-  return mapSelected(scene, selected, item => ({...item, groupId}));
+  const result = mapSelected(scene, selected, item => ({...item, groupId}));
+  if (scene.navigation && selected.some(element => element.groupId === scene.navigation.groupId)) {
+    const navigation = {...scene.navigation, groupId};
+    if (sceneNavigationItems({...result, navigation}).length) result.navigation = navigation;
+    else delete result.navigation;
+  }
+  return result;
 }
 export function ungroupElements(scene, ids) {
-  return mapSelected(scene, selectedElements(scene, ids), item => { const result = {...item}; delete result.groupId; return result; });
+  const result = mapSelected(scene, selectedElements(scene, ids), item => { const result = {...item}; delete result.groupId; return result; });
+  if (result.navigation && !sceneNavigationItems(result).length) delete result.navigation;
+  return result;
 }
 export function duplicateElements(scene, ids) {
   const selected = selectedElements(scene, ids);
@@ -513,7 +563,9 @@ export function deleteElements(scene, ids) {
   const removed = new Set(selectedElements(scene, ids).map(item => item.id));
   const elements = scene.elements.filter(item => !removed.has(item.id));
   const usedResources = new Set(elements.filter(item => item.kind === 'image').map(item => item.resourceId));
-  return {...scene, elements, resources: scene.resources.filter(resource => usedResources.has(resource.id))};
+  const result = {...scene, elements, resources: scene.resources.filter(resource => usedResources.has(resource.id))};
+  if (result.navigation && !sceneNavigationItems(result).length) delete result.navigation;
+  return result;
 }
 
 function valueText(value, decimals) {

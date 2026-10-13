@@ -13,6 +13,8 @@ import {IsometricGraphic} from './IsometricGraphic.jsx';
 import {isometricSymbolMap} from './isometric/catalog.mjs';
 import {MonitoringGraphic} from './MonitoringGraphic.jsx';
 import {monitoringSymbolMap} from './monitoring-catalog.mjs';
+import {surfaceGradient} from './surface-fill.mjs';
+import {sceneCanvasHeight} from './scene-viewport.mjs';
 
 const labels = Object.fromEntries(kinds.map(({kind, label}) => [kind, label]));
 const drawiconSymbols = new Map(drawiconCatalog.symbols.map(symbol => [symbol.kind, symbol]));
@@ -23,7 +25,7 @@ const handleLocation = (box, handle) => ({
 const handleCursor = {nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
   n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'};
 
-export function ElementGraphic({element: e, reading, resource, compact = false, showTerminals = false, readings = {}}) {
+export function ElementGraphic({element: e, reading, resource, compact = false, showTerminals = false, readings = {}, paintId}) {
   const state = e.binding ? displayState(e, reading?.state, reading?.confirmed ?? false) : null;
   const color = state?.color || e.stroke;
   const w = e.width, h = e.height;
@@ -31,8 +33,10 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   const stationSymbol = stationSymbolMap.get(e.kind);
   const showBadges = !compact && (stationSymbol || Object.keys(e.statusBindings || {}).length > 0);
   const badgeLayout = showBadges ? equipmentBadgeLayout(e, reading, readings, statuses) : null;
+  const gradient = surfaceGradient(e), gradientId = paintId || `sc-surface-${e.id}`;
   const shape = {stroke: color, strokeWidth: e.strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round',
-    fill: e.binding && e.fill !== 'none' ? color : e.fill, vectorEffect: 'non-scaling-stroke'};
+    fill: e.binding && e.fill !== 'none' ? color : gradient ? `url(#${gradientId})` : e.fill,
+    vectorEffect: 'non-scaling-stroke'};
   const switchKind = ['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch',
     'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(e.kind) || isometricSymbolMap.get(e.kind)?.contact || stationSymbol?.contact;
   const switchValue = reading?.state?.point?.value;
@@ -59,7 +63,8 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   if (stationSymbol) {
     graphic = <g transform={`translate(0 ${badgeLayout?.header || 0})`}><StationGraphic element={badgeLayout ? {...e, width: badgeLayout.bodyWidth, height: badgeLayout.bodyHeight} : e} state={state} contactState={contactState} compact={compact} statuses={statuses} /></g>;
   } else if (monitoringSymbolMap.has(e.kind)) {
-    graphic = <MonitoringGraphic element={e} reading={reading} state={state} color={color} compact={compact} showTerminals={showTerminals} />;
+    graphic = <MonitoringGraphic element={e.fillGradient && ['polygon', 'roundRectangle'].includes(e.kind) ? {...e, fill: shape.fill} : e}
+      reading={reading} state={state} color={color} compact={compact} showTerminals={showTerminals} />;
   } else if (isometricSymbolMap.has(e.kind)) {
     graphic = <IsometricGraphic element={e} state={state} contactState={contactState} compact={compact} />;
   } else if (['bar', 'gauge', 'trend'].includes(e.kind)) {
@@ -73,7 +78,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
       break;
     case 'ellipse':
     case 'indicator':
-      graphic = <><ellipse cx={w / 2} cy={h / 2} rx={w / 2} ry={h / 2} {...shape} fill={e.kind === 'indicator' ? state?.color || e.fill : e.fill} />
+      graphic = <><ellipse cx={w / 2} cy={h / 2} rx={w / 2} ry={h / 2} {...shape} fill={e.kind === 'indicator' ? state?.color || e.fill : shape.fill} />
         {e.kind === 'indicator' && <ellipse cx={w / 2} cy={h / 2} rx={w * .33} ry={h * .33} fill="none" stroke={color} strokeWidth="1" opacity=".32" />}</>;
       break;
     case 'text':
@@ -238,6 +243,9 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   return <g transform={`translate(${e.x} ${e.y}) rotate(${e.rotation} ${w / 2} ${h / 2})`}
     data-switch-state={switchKind ? contactState : undefined}>
     {!compact && <title>{title}</title>}
+    {gradient && <defs><linearGradient id={gradientId} x1="0%" y1="0%" x2={gradient.x2} y2={gradient.y2}>
+      <stop offset="0%" stopColor={gradient.from}/><stop offset="100%" stopColor={gradient.to}/>
+    </linearGradient></defs>}
     {badgeLayout && !stationSymbol ? <g transform={`translate(0 ${badgeLayout.header}) scale(${Math.min(badgeLayout.bodyWidth / w, badgeLayout.bodyHeight / h)})`}>{graphic}</g> : graphic}
     {showBadges && <EquipmentBadges element={e} reading={reading} readings={readings} statuses={statuses} />}
     {!compact && e.binding && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
@@ -252,7 +260,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
 }
 
 export function SceneSvg({scene, readings = {}, selection = [], showGrid = false, onElementPointer,
-  onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1}) {
+  onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false}) {
   const gridId = useId().replaceAll(':', '');
   const selected = new Set(selectedElementIds(scene, selection));
   const selectedBounds = selectionBounds(scene, selection);
@@ -263,15 +271,17 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
     else if (event.type === 'keydown') onElementPointer?.(event, e);
   };
   const interactive = Boolean(onElementPointer || onElementActivate);
+  const canvasHeight = sceneCanvasHeight(scene, hideNavigation);
   return <svg className="sc-scene" role={interactive ? 'group' : 'img'} aria-label={scene.name}
-    viewBox={`0 0 ${scene.width} ${scene.height}`} width={scene.width * zoom} height={scene.height * zoom} onPointerDown={onCanvasPointer}>
+    viewBox={`0 0 ${scene.width} ${canvasHeight}`} width={scene.width * zoom} height={canvasHeight * zoom} onPointerDown={onCanvasPointer}>
     <defs><pattern id={gridId} width={scene.gridSize} height={scene.gridSize} patternUnits="userSpaceOnUse">
       <path d={`M ${scene.gridSize} 0 L 0 0 0 ${scene.gridSize}`} fill="none" stroke="#cbd5e1" strokeWidth=".5" />
       <circle cx="0" cy="0" r=".8" fill="#94a3b8" />
     </pattern></defs>
     <rect width={scene.width} height={scene.height} fill={scene.background} />
     {showGrid && <rect width={scene.width} height={scene.height} fill={`url(#${gridId})`} />}
-    {[...scene.elements].sort((a, b) => a.layer - b.layer).map(e => {
+    {scene.elements.filter(e => !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
+      .sort((a, b) => a.layer - b.layer).map(e => {
       const box = elementBounds(e);
       const actionable = Boolean(onElementPointer || (onElementActivate && e.linkScreenId));
       return <g key={e.id} data-element-id={e.id} data-element-kind={e.kind} className={selected.has(e.id) ? 'sc-element sc-element-selected' : 'sc-element'}
@@ -285,7 +295,7 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
         {/* Wires use their real bounds; a narrow line remains easy to select at any zoom. */}
         <rect x={box.left - (e.kind === 'wire' ? 4 / zoomScale : 0)} y={box.top - (e.kind === 'wire' ? 4 / zoomScale : 0)}
           width={Math.max(1, box.width) + (e.kind === 'wire' ? 8 / zoomScale : 0)} height={Math.max(1, box.height) + (e.kind === 'wire' ? 8 / zoomScale : 0)} fill="transparent" />
-        <ElementGraphic element={e} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
+        <ElementGraphic element={e} paintId={`${gridId}-surface-${e.id}`} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
           resource={scene.resources.find(r => r.id === e.resourceId)} showTerminals={showTerminals} />
       </g>;
     })}

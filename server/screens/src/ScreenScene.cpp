@@ -152,6 +152,53 @@ bool bindingSlotValid(const QJsonObject &slot)
         && text(slot.value("unit"), 32) && number(slot.value("decimals"), 0, 6, true);
 }
 
+bool fillGradientValid(const QJsonValue &value)
+{
+    if (!value.isObject()) return false;
+    const auto gradient = value.toObject();
+    static const QSet<QString> directions{QStringLiteral("vertical"),
+        QStringLiteral("horizontal"), QStringLiteral("diagonal")};
+    return fields(gradient, {QStringLiteral("direction"), QStringLiteral("from"), QStringLiteral("to")})
+        && gradient.value("direction").isString()
+        && directions.contains(gradient.value("direction").toString())
+        && color(gradient.value("from")) && color(gradient.value("to"));
+}
+
+bool navigationValid(const QJsonValue &value, const QJsonArray &elements, QString *error)
+{
+    if (!value.isObject()) return fail(u"画面导航必须为对象", error);
+    const auto navigation = value.toObject();
+    if (!fields(navigation, {QStringLiteral("placement"), QStringLiteral("groupId")})
+        || navigation.value("placement") != QStringLiteral("bottom")
+        || !id(navigation.value("groupId")))
+        return fail(u"画面导航位置、分组标识或字段无效", error);
+    const auto groupId = navigation.value("groupId").toString();
+    QSet<QString> targets;
+    QSet<QString> labeledTargets;
+    bool groupFound = false;
+    for (const auto &item : elements) {
+        const auto element = item.toObject();
+        if (element.value("groupId").toString() != groupId) continue;
+        groupFound = true;
+        const auto kind = element.value("kind").toString();
+        if ((kind != QStringLiteral("rectangle") && kind != QStringLiteral("text"))
+            || !id(element.value("linkScreenId")) || element.contains("binding")
+            || element.contains("statusBindings") || element.contains("bindingSlot"))
+            return fail(u"画面导航组只允许带画面跳转且无点位或插槽绑定的矩形与文字", error);
+        const auto target = element.value("linkScreenId").toString();
+        targets.insert(target);
+        if (targets.size() > 32) return fail(u"画面导航目标超过 32 个上限", error);
+        if (kind == QStringLiteral("text")) {
+            if (!text(element.value("text"), 64, true) || labeledTargets.contains(target))
+                return fail(u"每个画面导航目标必须有唯一的 1～64 字符文字标签", error);
+            labeledTargets.insert(target);
+        }
+    }
+    if (!groupFound || targets != labeledTargets)
+        return fail(u"画面导航组不存在或目标缺少文字标签", error);
+    return true;
+}
+
 bool displayRangeValid(const QJsonObject &range)
 {
     return fields(range, {QStringLiteral("minimum"), QStringLiteral("maximum")})
@@ -324,7 +371,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
                 QStringLiteral("binding"), QStringLiteral("statusBindings"), QStringLiteral("points"), QStringLiteral("resourceId"),
                 QStringLiteral("bindingSlot"), QStringLiteral("range"),
                 QStringLiteral("flow"), QStringLiteral("zones"), QStringLiteral("arc"),
-                QStringLiteral("cornerRadius")})
+                QStringLiteral("cornerRadius"), QStringLiteral("fillGradient")})
             || !id(element.value("id")) || elementIds.contains(elementId)
             || !element.value("kind").isString() || !kinds.contains(kind)
             || !number(element.value("x"), -100000, 100000)
@@ -346,6 +393,11 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || (element.contains("statusBindings") && (!element.value("statusBindings").isObject()
                 || !statusBindingsValid(element.value("statusBindings").toObject()))))
             return fail(u"图元字段、模板版本、样式或点位绑定无效", error);
+        if (element.contains("fillGradient")
+            && ((kind != QStringLiteral("rectangle") && kind != QStringLiteral("roundRectangle")
+                    && kind != QStringLiteral("polygon") && kind != QStringLiteral("ellipse"))
+                || !fillGradientValid(element.value("fillGradient"))))
+            return fail(u"只有矩形、圆角矩形、多边形与椭圆允许固定方向及两种六位十六进制颜色的填充渐变", error);
         const bool zoned = kind == QStringLiteral("thermometer") || kind == QStringLiteral("liquidLevel")
             || kind == QStringLiteral("dialGauge");
         const bool ranged = zoned || kind == QStringLiteral("bar") || kind == QStringLiteral("gauge")
@@ -422,7 +474,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             QStringLiteral("screenId"), QStringLiteral("name"), QStringLiteral("width"),
             QStringLiteral("height"), QStringLiteral("background"),
             QStringLiteral("gridSize"), QStringLiteral("elements"),
-            QStringLiteral("resources")}, {QStringLiteral("componentTemplates")})
+            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation")})
         || !number(object.value("schemaVersion"), 1, 1, true)
         || !id(object.value("projectId")) || !id(object.value("screenId"))
         || !text(object.value("name"), 128, true)
@@ -436,6 +488,9 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
     QSet<QString> resourceIds;
     if (!resourcesValid(object.value("resources").toArray(), &resourceIds, &resourceBytes, error)
         || !elementsValid(object.value("elements").toArray(), resourceIds, MaximumScreenElements, false, error))
+        return false;
+    if (object.contains("navigation")
+        && !navigationValid(object.value("navigation"), object.value("elements").toArray(), error))
         return false;
     if (object.contains("componentTemplates")) {
         if (!object.value("componentTemplates").isArray())

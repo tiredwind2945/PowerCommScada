@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createElement, createScene} from '../features/screens/model.mjs';
+import {createElement, createScene, validateScene} from '../features/screens/model.mjs';
+import {createScreenTemplatePack} from '../features/screens/screen-templates.mjs';
 import {installScreenTemplatePack, ScreenTemplateInstallError} from '../features/screens/template-installer.mjs';
 
 const clone = value => structuredClone(value);
@@ -25,6 +26,7 @@ function fakeClient(current = page(), {fail, transform} = {}) {
   return {calls, store, get revision() {return revision;},
     async save(value, expectedScreenRowVersion, expectedRevisionRowVersion, signal) {
       calls.push({scene: clone(value), expectedScreenRowVersion, expectedRevisionRowVersion, signal});
+      assert.deepEqual(validateScene(value), [], 'every installation phase must send a valid scene');
       const failure = fail?.(calls.length, value);
       if (failure) throw failure;
       assert.equal(expectedRevisionRowVersion, revision, '每次保存使用最新工程 CAS');
@@ -60,6 +62,24 @@ test('creates every screen before restoring circular links and uses exact 64-bit
   assert.deepEqual(input, original);
   assert.equal(current.screens.length, 1);
   assert.equal(current.revisionRowVersion, initialRevision);
+});
+
+test('auxiliary navigation is omitted while creating targets and restored intact after all pages exist', async () => {
+  const input = createScreenTemplatePack('project-1', 'home', '测试站', 'auxiliary'), original = clone(input);
+  const client = fakeClient(), result = await installScreenTemplatePack({pack: input, page: page(), client});
+  assert.equal(client.calls.length, input.scenes.length * 2);
+  for (const call of client.calls.slice(0, input.scenes.length)) {
+    assert.equal(Object.hasOwn(call.scene, 'navigation'), false);
+    assert.ok(call.scene.elements.every(element => !Object.hasOwn(element, 'linkScreenId')));
+  }
+  for (const originalScene of input.scenes) {
+    const saved = client.store.get(originalScene.screenId).scene;
+    assert.deepEqual(saved.navigation, originalScene.navigation);
+    assert.deepEqual(saved.elements, originalScene.elements);
+    assert.deepEqual(validateScene(saved), []);
+  }
+  assert.deepEqual(result.home.scene, input.scenes[0]);
+  assert.deepEqual(input, original);
 });
 
 test('a pack without links is saved only once per screen', async () => {

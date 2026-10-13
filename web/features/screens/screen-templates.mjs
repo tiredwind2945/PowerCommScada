@@ -10,7 +10,7 @@ const freeze = value => {
 export const screenTemplatePacks = freeze([
   {id: 'auxiliary', label: '辅控系统', description: '首页、六类辅控分图和设备监控图，共 8 幅可编辑画面。',
     defaultName: '辅控系统', pages: [
-      {key: 'home', name: '首页', description: '站区辅控总览与子模块导航'},
+      {key: 'home', name: '首页', description: '全站运行、子系统与主设备总览，关键量测和异常摘要'},
       {key: 'environment', name: '环境监测', description: '设备间温湿度、气体与水浸监视'},
       {key: 'fire', name: '消防监视', description: '消防分区、探测器与主机只读监视'},
       {key: 'security', name: '安防监视', description: '周界、门磁与摄像机监视点'},
@@ -30,14 +30,19 @@ export const screenTemplatePacks = freeze([
 
 const colors = {ink: '#0f172a', muted: '#64748b', line: '#64748b', pale: '#f8fafc', border: '#dbe3ed',
   navy: '#172b46', accent: '#2563eb', white: '#ffffff'};
+const auxiliaryColors = {ink: '#e9f5ff', muted: '#a5c4e4', line: '#94a3b8', pale: '#0a2256', border: '#24579b',
+  navy: '#07123b', accent: '#4ce0ff', white: '#081a49', background: '#020a35',
+  selectedFill: '#126bce', selectedStroke: '#58dfff', selectedInk: '#ffffff', navigationInk: '#c1daf4', navigationFill: '#0a2256',
+  navigationGradient: {direction: 'vertical', from: '#133d86', to: '#071747'},
+  selectedGradient: {direction: 'vertical', from: '#168ff0', to: '#0b3e9b'}};
 const id = (value, maximum) => typeof value === 'string'
   && new RegExp(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,${maximum - 1}}$`).test(value);
 const components = new Map(builtInComponents.map(component => [component.id, component]));
 
-function painter(scene) {
+function painter(scene, palette = colors) {
   const add = (kind, x, y, width, height, extra = {}) => {
     const element = {...createElement(kind, x, y), width, height, layer: scene.elements.length,
-      stroke: colors.line, ...extra};
+      stroke: palette.line, ...extra};
     scene.elements.push(element);
     return element;
   };
@@ -45,34 +50,34 @@ function painter(scene) {
     const lines = value.split('\n'), lineHeight = height / lines.length;
     const groupId = lines.length > 1 ? extra.groupId ?? createElement('rectangle').id : undefined;
     const elements = lines.map((line, index) => add('text', x, y + index * lineHeight, width, lineHeight,
-      {text: line, stroke: colors.ink, ...(groupId ? {groupId} : {}), ...extra}));
+      {text: line, stroke: palette.ink, ...(groupId ? {groupId} : {}), ...extra}));
     return elements[0];
   };
   const box = (x, y, width, height, extra = {}) => add('rectangle', x, y, width, height,
-    {fill: colors.white, stroke: colors.border, strokeWidth: 1, ...extra});
+    {fill: palette.white, stroke: palette.border, strokeWidth: 1, ...extra});
   const line = (x, y, dx, dy, extra = {}) => add('wire', x, y, Math.max(1, Math.abs(dx)), Math.max(1, Math.abs(dy)),
     {points: [{x: 0, y: 0}, {x: dx, y: dy}], strokeWidth: 2, ...extra});
   const slot = (key, label, property = 'value', unit = '', decimals = 1) => ({key, label, property, unit, decimals});
   const metric = (x, y, width, key, label, unit = '', decimals = 1) => {
-    box(x, y, width, 88, {fill: colors.pale});
-    text(x + 16, y + 10, width - 32, 24, label, {stroke: colors.muted});
+    box(x, y, width, 88, {fill: palette.pale});
+    text(x + 16, y + 10, width - 32, 24, label, {stroke: palette.muted});
     add('value', x + 14, y + 39, width - 28, 40,
       {text: unit ? `— ${unit}` : '—', bindingSlot: slot(key, label, 'value', unit, decimals)});
   };
   const state = (x, y, width, key, label) => {
-    box(x, y, width, 78, {fill: colors.pale});
-    text(x + 14, y + 8, width - 28, 24, label, {stroke: colors.muted});
+    box(x, y, width, 78, {fill: palette.pale});
+    text(x + 14, y + 8, width - 28, 24, label, {stroke: palette.muted});
     add('indicator', x + 16, y + 44, 16, 16, {fill: '#e2e8f0', stroke: '#94a3b8',
       bindingSlot: slot(key, label, 'state', '', 0)});
     text(x + 46, y + 35, width - 60, 32, '待绑定', {bindingSlot: slot(key, label, 'state', '', 0)});
   };
   const device = (kind, x, y, key, label, width = 148) => {
-    box(x, y, width, 174, {fill: colors.pale});
+    box(x, y, width, 174, {fill: palette.pale});
     const bindingSlot = slot(key, label, 'state', '', 0);
     add(kind, x + (width - 84) / 2, y + 15, 84, 76,
       {fill: '#e2e8f0', stroke: colors.muted, bindingSlot: {...bindingSlot}});
     text(x + 10, y + 99, width - 20, 27, label);
-    text(x + 10, y + 133, width - 20, 28, '待绑定', {stroke: colors.muted, bindingSlot: {...bindingSlot}});
+    text(x + 10, y + 133, width - 20, 28, '待绑定', {stroke: palette.muted, bindingSlot: {...bindingSlot}});
   };
   const component = (componentId, x, y, prefix, maximumWidth, maximumHeight) => {
     const template = components.get(componentId);
@@ -89,18 +94,65 @@ function painter(scene) {
           width: Math.max(1, original.width * scale), height: Math.max(1, original.height * scale), groupId});
     }
   };
-  const button = (x, y, width, height, label, target, active = false) => {
-    const groupId = createElement('rectangle').id;
-    box(x, y, width, height, {fill: active ? '#e8effc' : colors.white,
-      stroke: active ? '#93b4ed' : colors.border, groupId, linkScreenId: target});
+  const button = (x, y, width, height, label, target, active = false, groupId = createElement('rectangle').id) => {
+    const gradient = active ? palette.selectedGradient : palette.navigationGradient;
+    box(x, y, width, height, {fill: active ? palette.selectedFill ?? '#e8effc' : palette.navigationFill ?? palette.white,
+      stroke: active ? palette.selectedStroke ?? '#93b4ed' : palette.border,
+      ...(gradient ? {fillGradient: {...gradient}} : {}), groupId, linkScreenId: target});
     text(x + 12, y + 5, width - 24, height - 10, label,
-      {stroke: active ? '#1d4ed8' : colors.ink, groupId, linkScreenId: target});
+      {stroke: active ? palette.selectedInk ?? '#1d4ed8' : palette.navigationInk ?? palette.ink, groupId, linkScreenId: target});
   };
   return {add, text, box, line, metric, state, device, component, button, slot};
 }
 
+function auxiliaryStationHeading(name, defaultName) {
+  const text = name === defaultName ? '站名待填写' : name;
+  const characters = [...text];
+  const units = characters.reduce((count, char) => count + (char.charCodeAt(0) > 255 ? 1 : .62), 0);
+  const width = Math.max(180, Math.min(884, units * 24 + 12));
+  const multiline = units > (width - 8) / 16;
+  const midpoint = Math.ceil(characters.length / 2);
+  return {width, extraHeight: multiline ? 24 : 0,
+    text: multiline ? `${characters.slice(0, midpoint).join('')}\n${characters.slice(midpoint).join('')}` : text};
+}
+
 function frame(scene, pack, page, screenIds, name) {
-  const p = painter(scene);
+  const p = painter(scene, pack.id === 'auxiliary' ? auxiliaryColors : colors);
+  if (pack.id === 'auxiliary') {
+    p.box(0, 0, scene.width, scene.height, {fill: auxiliaryColors.background, stroke: 'none', strokeWidth: 0,
+      fillGradient: {direction: 'diagonal', from: '#071b52', to: '#010725'}});
+    const title = page.key === 'home' ? '全站总览' : page.name;
+    const station = auxiliaryStationHeading(name, pack.defaultName);
+    const stationWidth = station.width, headerHeight = 56 + station.extraHeight, centerOffset = station.extraHeight / 2;
+    const titleX = 88 + stationWidth + 44;
+    p.add('polygon', 40, 12, 1520, headerHeight, {fill: '#071747', stroke: '#2776c1', strokeWidth: 1,
+      fillGradient: {direction: 'vertical', from: '#174e98', to: '#05123e'},
+      points: [{x: 12, y: 0}, {x: 1520, y: 0}, {x: 1520, y: headerHeight - 16},
+        {x: 1504, y: headerHeight}, {x: 0, y: headerHeight}, {x: 0, y: 12}]});
+    p.box(66, 12, 176, 2, {fill: '#8beaff', stroke: 'none', strokeWidth: 0,
+      fillGradient: {direction: 'horizontal', from: '#c3f8ff', to: '#277cd3'}});
+    for (let index = 0; index < 2; index++) p.add('polygon', 58 + index * 10, 27 + centerOffset, 6, 26,
+      {fill: index ? '#3b82b6' : '#67e8f9', stroke: 'none', strokeWidth: 0,
+        points: [{x: 6, y: 0}, {x: 6, y: 18}, {x: 0, y: 26}, {x: 0, y: 8}]});
+    p.text(88, station.extraHeight ? 20 : 19, stationWidth, station.extraHeight ? 64 : 42, station.text, {stroke: '#edf8ff'});
+    p.box(titleX - 20, 26 + centerOffset, 1, 28, {fill: '#3595d4', stroke: 'none', strokeWidth: 0});
+    p.text(titleX, 21 + centerOffset, 178, 38, title, {stroke: '#7de5f2'});
+    const connectorX = titleX + 206;
+    p.box(connectorX, 39 + centerOffset, 1238 - connectorX, 1, {fill: '#174b8c', stroke: 'none', strokeWidth: 0,
+      fillGradient: {direction: 'horizontal', from: '#2b82ca', to: '#102b62'}});
+    p.box(1226, 38 + centerOffset, 12, 3, {fill: '#3c85a6', stroke: 'none', strokeWidth: 0});
+    p.text(1254, 26 + centerOffset, 282, 28, '模板画面 · 点位待绑定', {stroke: '#9bb8cf'});
+    p.box(1360, 66 + station.extraHeight, 172, 2, {fill: '#3c85a6', stroke: 'none', strokeWidth: 0});
+    p.box(40, scene.height - 90, 1520, 1, {fill: '#24579b', stroke: 'none', strokeWidth: 0});
+    const groupId = createElement('rectangle').id;
+    scene.navigation = {placement: 'bottom', groupId};
+    const gap = 10, tabWidth = (1520 - (pack.pages.length - 1) * gap) / pack.pages.length;
+    pack.pages.forEach((item, index) => p.button(40 + index * (tabWidth + gap), scene.height - 88, tabWidth, 44,
+      item.key === 'home' ? '全站总览' : item.name, screenIds[item.key], item.key === page.key, groupId));
+    p.text(40, scene.height - 116, 1520, 24,
+      '静态工程模板 · 量测与状态待绑定 · 连线及设备位置为示意，不表示现场带电或运行状态', {stroke: auxiliaryColors.muted});
+    return p;
+  }
   p.box(0, 0, 1600, 102, {fill: colors.navy, stroke: 'none', strokeWidth: 0});
   p.text(40, 17, 1010, 44, `${name} / ${page.name}`, {stroke: '#ffffff'});
   p.text(40, 64, 1110, 24, page.description, {stroke: '#bdcbe0'});
@@ -117,27 +169,125 @@ function frame(scene, pack, page, screenIds, name) {
 }
 
 function auxiliaryHome(p, pack, ids) {
-  p.text(40, 187, 1150, 34, '站区辅控 / 子模块总览');
-  const icons = ['scClimateSensor', 'scFirePanel', 'scCamera', 'scFan', 'scPump', 'scRectifier', 'scProtectionIed'];
-  pack.pages.slice(1).forEach((page, index) => {
-    const x = 40 + index % 4 * 386, y = 242 + Math.floor(index / 4) * 226;
-    p.box(x, y, 356, 204);
-    p.add(icons[index], x + 18, y + 22, 90, 84, {fill: '#e2e8f0', stroke: colors.muted});
-    p.text(x + 124, y + 27, 214, 33, page.name);
-    p.text(x + 124, y + 76, 214, 29, '状态待绑定', {stroke: colors.muted,
-      bindingSlot: p.slot(`summary-${page.key}`, `${page.name}汇总状态`, 'state', '', 0)});
-    p.button(x + 18, y + 140, 320, 42, '进入分图  →', ids[page.key]);
+  const c = auxiliaryColors;
+  const status = (x, y, width, key, label, extra = {}) => p.text(x, y, width, 28, '待绑定',
+    {stroke: c.muted, bindingSlot: p.slot(key, label, 'state', '', 0), ...extra});
+  const readout = (x, y, width, height, key, label, property, unit, decimals, extra = {}) =>
+    p.add(property === 'state' ? 'text' : 'value', x, y, width, height,
+      {text: property === 'state' ? '待绑定' : `—${unit ? ` ${unit}` : ''}`, stroke: '#d3f4ff',
+        bindingSlot: p.slot(key, label, property, unit, decimals), ...extra});
+
+  for (const [index, key, label, unit] of [
+    [0, 'active-alarm-count', '当前告警数', '条'],
+    [1, 'unacknowledged-count', '未确认告警数', '条'],
+    [2, 'abnormal-device-count', '异常设备数', '台'],
+    [3, 'quality-issue-count', '品质异常点数', '点'],
+  ]) {
+    const x = 40 + index * 279;
+    p.box(x, 84, 255, 80, {fill: '#104785', stroke: '#3b9bdf',
+      fillGradient: {direction: 'diagonal', from: '#147ed5', to: '#092761'}});
+    p.box(x + 16, 84, 68, 2, {fill: c.accent, stroke: 'none', strokeWidth: 0});
+    p.text(x + 16, 94, 223, 25, label, {stroke: '#d1eaff'});
+    readout(x + 14, 120, 225, 36, key, label, 'value', unit, 0);
+  }
+
+  p.box(1156, 84, 404, 80, {fillGradient: {direction: 'vertical', from: '#123c83', to: '#071842'}});
+  for (const [index, key, label, unit] of [[0, 'site-temperature', '站区温度', '°C'], [1, 'site-humidity', '站区湿度', '%RH']]) {
+    const x = 1172 + index * 194;
+    p.text(x, 94, 178, 25, label, {stroke: c.muted});
+    readout(x - 2, 122, 180, 34, key, label, 'value', unit, 1);
+  }
+  p.box(1356, 96, 1, 54, {fill: c.border, stroke: 'none', strokeWidth: 0});
+
+  p.box(40, 180, 1520, 46, {fill: '#0b225c', stroke: '#2a5799',
+    fillGradient: {direction: 'horizontal', from: '#112b6d', to: '#08163e'}});
+  p.box(40, 180, 134, 46, {fill: '#1263b6', stroke: 'none', strokeWidth: 0,
+    fillGradient: {direction: 'vertical', from: '#167ccf', to: '#0b397e'}});
+  p.text(56, 186, 104, 34, '重点告警', {stroke: '#b9efff'});
+  status(188, 190, 872, 'latest-alarm-summary', '越限 / 告警');
+  p.box(1094, 192, 1, 22, {fill: '#315579', stroke: 'none', strokeWidth: 0});
+  p.text(1116, 190, 140, 28, '主设备汇总', {stroke: c.muted});
+  status(1270, 190, 268, 'summary-equipment', '设备监控汇总状态');
+
+  p.text(40, 236, 850, 28, '子系统与主设备总览', {stroke: '#b6d9f0'});
+  const cardWidth = (1520 - 48) / 3;
+  const cards = [
+    ...pack.pages.slice(1, 7).map((page, index) => ({name: page.name, target: ids[page.key],
+      kind: ['isoBuilding', 'isoFireCabinet', 'isoCamera', 'isoCoolingFan', 'isoWaterPump', 'isoDcCharger'][index],
+      stateKey: `summary-${page.key}`, stateLabel: `${page.name}汇总状态`,
+      metric: [
+        ['overview-environment-temperature', '重点区域温度', 'value', '°C', 1],
+        ['overview-fire-alarm', '消防分区告警', 'state', '', 0],
+        ['overview-security-alarm', '周界告警', 'state', '', 0],
+        ['overview-ventilation-temperature', '送风温度', 'value', '°C', 1],
+        ['overview-drainage-level', '集水井液位', 'value', 'm', 2],
+        ['overview-power-dc-voltage', '直流母线电压', 'value', 'V', 1],
+      ][index]})),
+    {name: '主变设备', kind: 'isoPowerTransformer', target: ids.equipment,
+      stateKey: 'primary-transformer', stateLabel: '主变状态',
+      metric: ['primary-transformer-oil-temperature', '顶层油温', 'value', '°C', 1]},
+    {name: '开关设备', kind: 'isoSwitchgear', target: ids.equipment,
+      stateKey: 'primary-switchgear', stateLabel: '开关设备状态',
+      metric: ['primary-switchgear-current', '线路电流', 'value', 'A', 1]},
+    {name: '二次设备', kind: 'isoProtectionPanel', target: ids.equipment,
+      stateKey: 'primary-secondary', stateLabel: '二次设备状态',
+      metric: ['primary-secondary-time-sync', '时间同步状态', 'state', '', 0]},
+  ];
+  cards.forEach((card, index) => {
+    const x = 40 + index % 3 * (cardWidth + 24), y = 272 + Math.floor(index / 3) * 204;
+    const groupId = createElement('rectangle').id;
+    p.box(x, y, cardWidth, 188, {fill: '#0a2462', stroke: '#2c80c5', strokeWidth: 1.1, groupId,
+      fillGradient: {direction: 'vertical', from: '#104ba5', to: '#06133e'}});
+    p.box(x + 8, y + 1, cardWidth - 16, 1, {fill: '#69c8ff', stroke: 'none', strokeWidth: 0, groupId,
+      fillGradient: {direction: 'horizontal', from: '#83d6ff', to: '#2259a3'}});
+    const bandWidth = 228, bandX = x + (cardWidth - bandWidth) / 2;
+    p.add('polygon', bandX, y + 1, bandWidth, 32, {fill: '#1150a0', stroke: 'none', strokeWidth: 0, groupId,
+      fillGradient: {direction: 'vertical', from: '#258ee1', to: '#103b8d'},
+      points: [{x: 0, y: 0}, {x: bandWidth, y: 0}, {x: bandWidth - 18, y: 32}, {x: 18, y: 32}]});
+    for (const [side, offset] of [[-1, -22], [1, bandWidth]]) p.add('polygon', bandX + offset, y + 1, 22, 32,
+      {fill: '#194b98', stroke: 'none', strokeWidth: 0, groupId,
+        fillGradient: {direction: 'vertical', from: '#246ac0', to: '#103279'},
+        points: side === -1 ? [{x: 0, y: 0}, {x: 22, y: 0}, {x: 22, y: 32}, {x: 18, y: 32}]
+          : [{x: 0, y: 0}, {x: 22, y: 0}, {x: 4, y: 32}, {x: 0, y: 32}]});
+    const titleWidth = card.name.length * 22 + 12;
+    p.text(x + (cardWidth - titleWidth) / 2, y, titleWidth, 38, card.name, {groupId, stroke: '#f0f9ff'});
+    p.box(x + cardWidth / 2 - 42, y + 32, 84, 1, {fill: '#6bd8ff', stroke: 'none', strokeWidth: 0, groupId});
+    for (const [offset, fill, from, to] of [[16, '#11388a', '#224eaa', '#10285f'],
+      [8, '#2456b4', '#3978d0', '#184b9a'], [0, '#8cbee6', '#d3ecff', '#5899d0']]) {
+      p.add('polygon', x + 22, y + 116 + offset, 178, 42, {fill, stroke: '#2867b6', strokeWidth: .7, groupId,
+        fillGradient: {direction: 'vertical', from, to},
+        points: [{x: 89, y: 0}, {x: 178, y: 21}, {x: 89, y: 42}, {x: 0, y: 21}]});
+    }
+    p.add(card.kind, x + 22, y + 30, 178, 148.33333333333334, {stroke: '#64748b', groupId});
+    p.text(x + 222, y + 62, 128, 28, '状态', {stroke: c.muted, groupId});
+    p.box(x + 362, y + 64, 104, 26, {fill: '#213f69', stroke: '#567da5', strokeWidth: .8, groupId,
+      fillGradient: {direction: 'vertical', from: '#35547e', to: '#1a3057'}});
+    status(x + 374, y + 65, 80, card.stateKey, card.stateLabel, {height: 24, groupId});
+    p.box(x + 220, y + 98, cardWidth - 244, 1, {fill: '#245da4', stroke: 'none', strokeWidth: 0, groupId,
+      fillGradient: {direction: 'horizontal', from: '#438dcd', to: '#143b78'}});
+    const [key, label, property, unit, decimals] = card.metric;
+    p.text(x + 222, y + 110, cardWidth - 246, 26, label, {stroke: c.muted, groupId});
+    readout(x + 220, y + 138, cardWidth - 244, 38, key, label, property, unit, decimals, {groupId});
+    // An independent final surface keeps the complete card navigable after its slots are bound.
+    p.box(x, y, cardWidth, 188, {fill: 'none', stroke: 'none', strokeWidth: 0,
+      text: card.name, linkScreenId: card.target, groupId});
   });
-  p.box(1198, 468, 356, 204, {fill: '#eef3f9'});
-  p.text(1220, 491, 312, 34, '设备与数据来源');
-  p.add('scGateway', 1226, 542, 78, 70, {fill: '#e2e8f0'});
-  p.text(1322, 545, 208, 30, '采集通信状态');
-  p.text(1322, 584, 208, 30, '待绑定', {stroke: colors.muted,
-    bindingSlot: p.slot('source-comms', '采集通信状态', 'state', '', 0)});
-  p.metric(40, 717, 356, 'active-alarm-count', '当前告警数', '条', 0);
-  p.metric(426, 717, 356, 'unacknowledged-count', '未确认告警数', '条', 0);
-  p.state(812, 717, 356, 'site-comms', '站区通信汇总');
-  p.text(40, 833, 1500, 27, '在分图中配置实际设备名称、位置与点位；汇总状态和告警数使用各自的服务端来源。', {stroke: colors.muted});
+
+  const summaries = [
+    ['采集与通信', [['source-comms', '采集通信状态'], ['site-comms', '站区通信汇总']]],
+    ['事件与联动', [['latest-linkage-summary', '联动记录'], ['latest-device-fault-summary', '设备异常']]],
+    ['品质与计算', [['quality-summary', '品质汇总'], ['derived-summary', '计算 / 汇总']]],
+  ];
+  summaries.forEach(([title, rows], index) => {
+    const x = 40 + index * (cardWidth + 24);
+    p.box(x, 884, cardWidth, 52, {fillGradient: {direction: 'vertical', from: '#103475', to: '#061540'}});
+    p.text(x + 14, 894, 128, 32, title, {stroke: '#b6e7fb'});
+    p.box(x + 148, 894, 1, 32, {fill: c.border, stroke: 'none', strokeWidth: 0});
+    rows.forEach(([key, label], row) => {
+      p.text(x + 162, 887 + row * 23, 142, 22, label, {stroke: c.muted});
+      status(x + 312, 886 + row * 23, cardWidth - 326, key, label, {height: 24});
+    });
+  });
 }
 
 function floorplan(p, title) {
@@ -396,6 +546,31 @@ function station(p) {
   p.text(868, 820, 664, 30, '设备监视组件的点位与站点归属分别配置。', {stroke: colors.muted});
 }
 
+// Recolor only the static presentation of newly generated auxiliary pages.
+// Device materials and any future source-state mapping keep their own semantics.
+function applyAuxiliaryPalette(scene) {
+  const textPaints = new Map([['#0f172a', auxiliaryColors.ink], ['#334155', auxiliaryColors.ink],
+    ['#475569', '#bed1e5'], ['#64748b', auxiliaryColors.muted], ['#94a3b8', auxiliaryColors.muted]]);
+  const surfaces = new Map([['#ffffff', auxiliaryColors.white], ['#f8fafc', auxiliaryColors.pale],
+    ['#f3f6fa', auxiliaryColors.pale], ['#eef3f9', '#0d2e70'], ['#f1f5f9', '#102b62'],
+    ['#eff6ff', '#0d326f'], ['#e8effc', auxiliaryColors.selectedFill]]);
+  const borders = new Map([['#dbe3ed', auxiliaryColors.border], ['#e2e8f0', auxiliaryColors.border], ['#b8c7d9', '#2d537b'],
+    ['#b6c6d8', '#3c6187'], ['#94a3b8', '#526d91']]);
+  for (const element of scene.elements) {
+    if (['text', 'value'].includes(element.kind)) element.stroke = textPaints.get(element.stroke) ?? element.stroke;
+    if (['rectangle', 'roundRectangle'].includes(element.kind)) {
+      element.fill = surfaces.get(element.fill) ?? element.fill;
+      element.stroke = borders.get(element.stroke) ?? element.stroke;
+      if (!element.fillGradient && element.width >= 100 && element.height >= 40
+        && [auxiliaryColors.white, auxiliaryColors.pale, '#0d2e70', '#102b62', '#0d326f'].includes(element.fill)) {
+        element.fillGradient = {direction: 'vertical', from: '#123c83', to: '#071842'};
+      }
+    }
+    if (['wire', 'busbar', 'breaker', 'disconnector'].includes(element.kind)
+      && ['#64748b', '#475569'].includes(element.stroke)) element.stroke = '#94a3b8';
+  }
+}
+
 /** Create a closed, independent set of editable configuration scenes. */
 export function createScreenTemplatePack(projectId, homeScreenId, name, templateId) {
   const pack = screenTemplatePacks.find(item => item.id === templateId);
@@ -406,15 +581,20 @@ export function createScreenTemplatePack(projectId, homeScreenId, name, template
     throw new RangeError('模板名称需要 1～96 个字符');
   const screenIds = Object.fromEntries(pack.pages.map(page => [page.key,
     page.key === 'home' ? homeScreenId : `${homeScreenId}-${page.key}`]));
+  const auxiliaryExtraHeight = templateId === 'auxiliary' ? auxiliaryStationHeading(name.trim(), pack.defaultName).extraHeight : 0;
   const scenes = pack.pages.map(page => {
     const scene = {...createScene(projectId, screenIds[page.key], `${name.trim()} · ${page.name}`),
-      width: 1600, height: 960, background: '#f3f6fa'};
+      width: 1600, height: templateId === 'auxiliary' ? 1056 + auxiliaryExtraHeight : 960,
+      background: templateId === 'auxiliary' ? auxiliaryColors.background : '#f3f6fa'};
     const p = frame(scene, pack, page, screenIds, name.trim());
     if (templateId === 'auxiliary') {
+      const bodyStart = scene.elements.length;
       const draw = {home: () => auxiliaryHome(p, pack, screenIds), environment: () => environment(p), fire: () => fire(p),
         security: () => security(p), ventilation: () => ventilation(p), drainage: () => drainage(p),
         power: () => power(p), equipment: () => equipment(p)};
       draw[page.key]();
+      for (const element of scene.elements.slice(bodyStart)) element.y += auxiliaryExtraHeight - (page.key === 'home' ? 0 : 124);
+      applyAuxiliaryPalette(scene);
     } else {
       const draw = {home: () => centralHome(p, screenIds), hv110: () => electrical(p, screenIds, true),
         mv10: () => electrical(p, screenIds, false), station: () => station(p)};

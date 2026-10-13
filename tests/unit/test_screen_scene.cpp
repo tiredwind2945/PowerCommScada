@@ -111,6 +111,28 @@ QJsonObject scene()
         {"name", "主接线图"}, {"width", 1200}, {"height", 800}, {"background", "#101827"},
         {"gridSize", 10}, {"elements", QJsonArray{symbol}}, {"resources", QJsonArray{}}};
 }
+QJsonObject navigationScene(int targets = 2)
+{
+    auto input = scene();
+    auto elements = input["elements"].toArray();
+    for (int index = 0; index < targets; ++index) {
+        const auto target = index ? QStringLiteral("detail-%1").arg(index) : QStringLiteral("main");
+        auto background = element("rectangle");
+        background["id"] = QStringLiteral("nav-background-%1").arg(index);
+        background["groupId"] = "bottom-controls";
+        background["linkScreenId"] = target;
+        background["text"] = "";
+        auto label = background;
+        label["id"] = QStringLiteral("nav-label-%1").arg(index);
+        label["kind"] = "text";
+        label["text"] = QStringLiteral("页面 %1").arg(index);
+        elements.append(background);
+        elements.append(label);
+    }
+    input["elements"] = elements;
+    input["navigation"] = QJsonObject{{"placement", "bottom"}, {"groupId", "bottom-controls"}};
+    return input;
+}
 QByteArray encode(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
 QJsonObject imageResource()
 {
@@ -167,6 +189,13 @@ private slots:
     void secondaryStatesRejectUnknownUnsafeAndNonStateBindings();
     void secondaryBindingsShareTheSceneSourceCapacity();
     void secondaryBindingsRoundTripAllPackageModes();
+    void navigationAcceptsOnlyExplicitStaticGroups();
+    void navigationRejectsUnsafeOrAmbiguousGroups_data();
+    void navigationRejectsUnsafeOrAmbiguousGroups();
+    void navigationRoundTripsEveryPackageMode();
+    void fillGradientsRemainDisplayOnlyAndRoundTripEveryPackageMode();
+    void fillGradientsRejectUnsafeShapesAndPayloads_data();
+    void fillGradientsRejectUnsafeShapesAndPayloads();
     void rejectsUnsafeAndAmbiguousInput();
     void resourcesRequireIntegrityAndLocalReferences();
     void packagePreservesEveryResourceByteAndRewritesReferences();
@@ -724,6 +753,256 @@ void ScreenSceneTest::isometricSymbolsRejectExecutableAndThreeDimensionalFields(
     auto svg = imageResource(); svg["mediaType"] = "image/svg+xml";
     input = scene(); input["elements"] = QJsonArray{element(kind)}; input["resources"] = QJsonArray{svg};
     QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::navigationAcceptsOnlyExplicitStaticGroups()
+{
+    auto input = navigationScene(32);
+    auto elements = input["elements"].toArray();
+    auto label = elements[2].toObject();
+    label["text"] = QStringLiteral("😀").repeated(32); // Exactly 64 UTF-16 code units.
+    elements[2] = label;
+    input["elements"] = elements;
+    QJsonObject decoded;
+    QString error;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, input);
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 1);
+
+    // An ordinary graphic group gets no navigation semantics without the
+    // explicit scene metadata, even when some members carry ordinary links.
+    input.remove("navigation");
+    auto background = elements[1].toObject();
+    background["kind"] = "breaker";
+    background["binding"] = binding();
+    elements[1] = background;
+    input["elements"] = elements;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, input);
+}
+
+void ScreenSceneTest::navigationRejectsUnsafeOrAmbiguousGroups_data()
+{
+    QTest::addColumn<QString>("scenario");
+    for (const auto *scenario : {"null-navigation", "array-navigation", "missing-placement",
+             "unknown-field", "wrong-placement", "invalid-group", "missing-group",
+             "forbidden-kind", "missing-link", "invalid-link", "primary-binding",
+             "null-primary-binding", "empty-status-bindings", "null-status-bindings",
+             "binding-slot", "null-binding-slot", "missing-label", "blank-label",
+             "long-label", "long-unicode-label", "duplicate-label", "too-many-targets"})
+        QTest::newRow(scenario) << QString::fromLatin1(scenario);
+}
+
+void ScreenSceneTest::navigationRejectsUnsafeOrAmbiguousGroups()
+{
+    QFETCH(QString, scenario);
+    auto input = navigationScene(scenario == "too-many-targets" ? 33 : 2);
+    auto navigation = input["navigation"].toObject();
+    auto elements = input["elements"].toArray();
+    auto background = elements[1].toObject();
+    auto label = elements[2].toObject();
+    if (scenario == "missing-placement") navigation.remove("placement");
+    else if (scenario == "unknown-field") navigation["url"] = "https://example.invalid";
+    else if (scenario == "wrong-placement") navigation["placement"] = "top";
+    else if (scenario == "invalid-group") navigation["groupId"] = "bad/group";
+    else if (scenario == "missing-group") navigation["groupId"] = "absent-group";
+    else if (scenario == "forbidden-kind") background["kind"] = "indicator";
+    else if (scenario == "missing-link") background.remove("linkScreenId");
+    else if (scenario == "invalid-link") background["linkScreenId"] = "bad/link";
+    else if (scenario == "primary-binding") background["binding"] = binding();
+    else if (scenario == "null-primary-binding") background["binding"] = QJsonValue::Null;
+    else if (scenario == "empty-status-bindings") background["statusBindings"] = QJsonObject{};
+    else if (scenario == "null-status-bindings") background["statusBindings"] = QJsonValue::Null;
+    else if (scenario == "binding-slot") background["bindingSlot"] = QJsonObject{
+        {"key", "status"}, {"label", "设备状态"}, {"property", "state"}, {"unit", ""}, {"decimals", 0}};
+    else if (scenario == "null-binding-slot") background["bindingSlot"] = QJsonValue::Null;
+    else if (scenario == "missing-label") label["kind"] = "rectangle";
+    else if (scenario == "blank-label") label["text"] = " \t ";
+    else if (scenario == "long-label") label["text"] = QString(65, QChar(u'站'));
+    else if (scenario == "long-unicode-label") label["text"] = QStringLiteral("😀").repeated(33);
+    elements[1] = background;
+    elements[2] = label;
+    if (scenario == "duplicate-label") {
+        label["id"] = "duplicate-nav-label";
+        elements.append(label);
+    }
+    input["elements"] = elements;
+    input["navigation"] = navigation;
+    if (scenario == "null-navigation") input["navigation"] = QJsonValue::Null;
+    else if (scenario == "array-navigation") input["navigation"] = QJsonArray{};
+    QJsonObject decoded;
+    QString error;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+void ScreenSceneTest::navigationRoundTripsEveryPackageMode()
+{
+    const auto input = navigationScene();
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 7, encode(input)};
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-copy"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-copy"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"screen", u"detail-1", u"detail-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-copy"));
+    for (const auto coverage : {project::PackageCoverage::FullProject,
+             project::PackageCoverage::FullBackup, project::PackageCoverage::SanitizedTemplate}) {
+        const auto payload = project::ScreenScenePackageCodec::encode(source, coverage);
+        QVERIFY(!payload.isEmpty());
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QString error;
+            QVERIFY2(project::ScreenScenePackageCodec::decode(payload, mode, rewrites, &restored, &error), qPrintable(error));
+            QVERIFY2(screens::validateScreenSceneRecord(restored, &error), qPrintable(error));
+            const auto actual = QJsonDocument::fromJson(restored.sceneJson).object();
+            // Outer graphic group IDs are scene-local and are preserved by the
+            // existing codec; navigation must retain that exact local identity.
+            QCOMPARE(actual["navigation"], input["navigation"]);
+            const auto elements = actual["elements"].toArray();
+            for (qsizetype index = 1; index < elements.size(); ++index) {
+                const auto member = elements[index].toObject();
+                QCOMPARE(member["groupId"], actual["navigation"].toObject()["groupId"]);
+                const auto expected = mode == project::ProjectPackageImportMode::Clone
+                    ? (index < 3 ? QStringLiteral("main-copy") : QStringLiteral("detail-copy"))
+                    : input["elements"].toArray()[index].toObject()["linkScreenId"].toString();
+                QCOMPARE(member["linkScreenId"].toString(), expected);
+            }
+            if (mode == project::ProjectPackageImportMode::Clone) {
+                QCOMPARE(restored.screenId, QStringLiteral("main-copy"));
+                screens::ScreenSceneRecord repeated;
+                QVERIFY(project::ScreenScenePackageCodec::decode(payload, mode, rewrites, &repeated));
+                QCOMPARE(repeated.sceneJson, restored.sceneJson);
+            }
+            QCOMPARE(restored.rowVersion, coverage == project::PackageCoverage::SanitizedTemplate
+                || mode != project::ProjectPackageImportMode::BackupRestore ? quint64(1) : source.rowVersion);
+        }
+    }
+    // The metadata introduces no parallel target reference: an absent rewrite
+    // for an existing link still rejects the clone through the original codec.
+    project::ReferenceRewriteMap incomplete;
+    QVERIFY(incomplete.add(u"project", u"project-1", u"project-copy"));
+    QVERIFY(incomplete.add(u"projectRevision", u"revision-1", u"revision-copy"));
+    QVERIFY(incomplete.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(incomplete.add(u"logicalPoint", u"point-1", u"point-copy"));
+    screens::ScreenSceneRecord restored;
+    QVERIFY(!project::ScreenScenePackageCodec::decode(
+        project::ScreenScenePackageCodec::encode(source, project::PackageCoverage::FullProject),
+        project::ProjectPackageImportMode::Clone, incomplete, &restored));
+}
+
+void ScreenSceneTest::fillGradientsRemainDisplayOnlyAndRoundTripEveryPackageMode()
+{
+    auto input = scene();
+    auto elements = input["elements"].toArray();
+    for (const auto *kind : {"rectangle", "roundRectangle", "polygon", "ellipse"}) {
+        for (const auto *direction : {"vertical", "horizontal", "diagonal"}) {
+            auto symbol = element(QString::fromLatin1(kind));
+            symbol["id"] = QStringLiteral("gradient-%1-%2").arg(QString::fromLatin1(kind), QString::fromLatin1(direction));
+            symbol["fill"] = "#102c4b";
+            symbol["fillGradient"] = QJsonObject{{"direction", direction}, {"from", "#215A8C"}, {"to", "#07172d"}};
+            elements.append(symbol);
+        }
+    }
+    input["elements"] = elements;
+    QJsonObject decoded;
+    QString error;
+    QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, input);
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 1);
+
+    // Gradients do not prohibit an existing typed binding or create a source;
+    // the renderer must continue to use that binding's runtime state colors.
+    auto bound = input;
+    auto boundElements = elements;
+    auto boundShape = boundElements[1].toObject();
+    boundShape["binding"] = binding();
+    boundElements[1] = boundShape;
+    bound["elements"] = boundElements;
+    QVERIFY2(screens::decodeScreenScene(encode(bound), &decoded, &error), qPrintable(error));
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 1);
+
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 7, encode(input)};
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-copy"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-copy"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-copy"));
+    for (const auto coverage : {project::PackageCoverage::FullProject,
+             project::PackageCoverage::FullBackup, project::PackageCoverage::SanitizedTemplate}) {
+        const auto payload = project::ScreenScenePackageCodec::encode(source, coverage);
+        QVERIFY(!payload.isEmpty());
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QVERIFY2(project::ScreenScenePackageCodec::decode(payload, mode, rewrites, &restored, &error), qPrintable(error));
+            QVERIFY2(screens::validateScreenSceneRecord(restored, &error), qPrintable(error));
+            const auto actual = QJsonDocument::fromJson(restored.sceneJson).object()["elements"].toArray();
+            QCOMPARE(actual.size(), elements.size());
+            for (qsizetype index = 1; index < elements.size(); ++index)
+                QCOMPARE(actual[index], elements[index]);
+        }
+    }
+}
+
+void ScreenSceneTest::fillGradientsRejectUnsafeShapesAndPayloads_data()
+{
+    QTest::addColumn<QJsonObject>("symbol");
+    const QJsonObject gradient{{"direction", "vertical"}, {"from", "#215a8c"}, {"to", "#07172d"}};
+    const auto add = [](const QString &name, const QJsonObject &symbol) {
+        QTest::newRow(name.toUtf8().constData()) << symbol;
+    };
+    for (const auto *kind : {"text", "value", "indicator", "breaker", "wire", "arc", "scGateway"}) {
+        auto symbol = element(QString::fromLatin1(kind));
+        symbol["fillGradient"] = gradient;
+        add(QStringLiteral("unsupported-%1").arg(QString::fromLatin1(kind)), symbol);
+    }
+    auto shape = element("rectangle");
+    for (const auto &value : {QJsonValue(QJsonValue::Null), QJsonValue(QJsonArray{}), QJsonValue("url(#external)")}) {
+        shape["fillGradient"] = value;
+        add(QStringLiteral("wrong-type-%1").arg(int(value.type())), shape);
+    }
+    for (const auto *field : {"direction", "from", "to"}) {
+        auto bad = gradient;
+        bad.remove(QString::fromLatin1(field));
+        shape["fillGradient"] = bad;
+        add(QStringLiteral("missing-%1").arg(QString::fromLatin1(field)), shape);
+    }
+    auto extra = gradient;
+    extra["url"] = "https://example.invalid/style";
+    shape["fillGradient"] = extra;
+    add("unknown-field", shape);
+    for (const auto &value : {QJsonValue("radial"), QJsonValue("VERTICAL"), QJsonValue(true)}) {
+        auto bad = gradient;
+        bad["direction"] = value;
+        shape["fillGradient"] = bad;
+        add(QStringLiteral("direction-%1-%2").arg(int(value.type())).arg(value.toString()), shape);
+    }
+    for (const auto *field : {"from", "to"}) {
+        int index = 0;
+        for (const auto &value : {QJsonValue("none"), QJsonValue("#fff"), QJsonValue("#ffffff80"),
+                 QJsonValue("#12zz34"), QJsonValue("url(#resource)"), QJsonValue("red"), QJsonValue(123456)}) {
+            auto bad = gradient;
+            bad[QString::fromLatin1(field)] = value;
+            shape["fillGradient"] = bad;
+            add(QStringLiteral("color-%1-%2").arg(QString::fromLatin1(field)).arg(index++), shape);
+        }
+    }
+    shape["fillGradient"] = gradient;
+    shape.remove("fill");
+    add("missing-solid-fallback", shape);
+}
+
+void ScreenSceneTest::fillGradientsRejectUnsafeShapesAndPayloads()
+{
+    QFETCH(QJsonObject, symbol);
+    auto input = scene();
+    input["elements"] = QJsonArray{symbol};
+    QJsonObject decoded;
+    QString error;
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded, &error));
+    QVERIFY(!error.isEmpty());
 }
 
 void ScreenSceneTest::rejectsUnsafeAndAmbiguousInput()

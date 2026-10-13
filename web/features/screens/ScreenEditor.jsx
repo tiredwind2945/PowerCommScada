@@ -3,6 +3,7 @@ import {flushSync} from 'react-dom';
 import { kinds, createScene, createElement, createHistory, commit, undo, redo, moveElements, historySteps, jumpHistory, groupElements, ungroupElements, duplicateElements, deleteElements, validateScene, collectBindings } from './model.mjs';
 import { createScreenClient } from './client.mjs';
 import NumericField from './NumericField.jsx';
+import {FillStyleFields} from './FillStyleFields.jsx';
 import {commonSelectionValue, semanticEqual} from './common-selection-value.mjs';
 import {reconcileSavedHistory} from './saved-history.mjs';
 import {EditorTabs, PanelResizeHandle} from './EditorPanels.jsx';
@@ -10,6 +11,7 @@ import {screenTemplatePacks, createScreenTemplatePack} from './screen-templates.
 import {installScreenTemplatePack, ScreenTemplateInstallError} from './template-installer.mjs';
 import {Layout25dDialog} from './Layout25dDialog.jsx';
 import { ElementGraphic, SceneSvg } from './SceneSvg.jsx';
+import {SceneNavigation} from './SceneNavigation.jsx';
 import { elementBounds, fitZoom, marqueeSelection, resizeElement, moveWireEndpoint, selectionBounds, reorderElements } from './geometry.mjs';
 import {stationSymbols, stationGroups, stationSymbolMap} from './station/catalog.mjs';
 import {StatusBindingPanel} from './StatusBindingPanel.jsx';
@@ -429,7 +431,7 @@ export function ScreenEditor({
     const monitoring = ['range', 'flow', 'zones', 'arc', 'cornerRadius', 'points'].includes(key);
     const next = monitoring ? updateMonitoringProperty(source, selection, key, value)
       : updateElementProperty(source, selection, key, value);
-    change(next, `修改${({text: '文字', binding: '点位绑定', range: '量程', flow: '流向', zones: '警戒区间', arc: '圆弧角度', cornerRadius: '圆角比例', points: '顶点', stroke: '线条颜色', fill: '填充颜色', rotation: '旋转', width: '宽度', height: '高度', x: 'X 坐标', y: 'Y 坐标'}[key] || key)}`);
+    change(next, `修改${({text: '文字', binding: '点位绑定', range: '量程', flow: '流向', zones: '警戒区间', arc: '圆弧角度', cornerRadius: '圆角比例', points: '顶点', stroke: '线条颜色', fill: '填充颜色', fillGradient: '填充渐变', rotation: '旋转', width: '宽度', height: '高度', x: 'X 坐标', y: 'Y 坐标'}[key] || key)}`);
     return true;
   }
   function property(key, value) {
@@ -1198,6 +1200,7 @@ export function ScreenEditor({
                 <section className="sc-property-section"><h3>{capabilities.colorEditable ? '外观' : '固定外观'}</h3>
                   {!layoutOnly && <label>文字<input aria-label="图元文字" value={fieldValue('text') ?? ''} disabled={!editable} maxLength="512" placeholder={fieldMixed('text') ? '多个值' : '图元显示文字'} onChange={e => property('text', e.target.value)} /></label>}
                   {capabilities.colorEditable ? <>
+                    {selection.length === 1 && <FillStyleFields element={selected} disabled={!editable} onChange={value => property('fillGradient', value)} />}
                     <div className="sc-field-grid"><label className="sc-color-field">线条<div><input aria-label="线条颜色" type="color" value={fieldValue('stroke') && fieldValue('stroke') !== 'none' ? fieldValue('stroke') : '#64748b'} disabled={!editable} onChange={e => property('stroke', e.target.value)} /><code>{fieldMixed('stroke') ? '多个值' : fieldValue('stroke') === 'none' ? '透明' : fieldValue('stroke')}</code></div></label><label className="sc-color-field">填充<div><input aria-label="填充颜色" type="color" value={fieldValue('fill') && fieldValue('fill') !== 'none' ? fieldValue('fill') : '#ffffff'} disabled={!editable} onChange={e => property('fill', e.target.value)} /><code>{fieldMixed('fill') ? '多个值' : fieldValue('fill') === 'none' ? '透明' : fieldValue('fill')}</code></div></label></div>
                     {capabilities.lineWidthEditable && <div className="sc-field-grid"><label>线宽<NumericField aria-label="图元线宽" resetKey={selectionKey} min={0} max={20} value={fieldValue('strokeWidth')} mixed={fieldMixed('strokeWidth')} disabled={!editable} onCommit={value => commitProperty('strokeWidth', value)} /></label><button type="button" className="sc-transparent-button" disabled={!editable} onClick={() => property('fill', 'none')}>透明填充</button></div>}
                   </> : <p className="sc-field-hint">{layoutOnly ? '选区包含两类图元，仅开放共有的位置、尺寸与图层属性；分别选择可编辑各自属性。' : '设备配色、描边与视角固定，可调整位置和大小；已保存画面的配色保留。点位绑定与状态显示仍可配置。'}</p>}
@@ -1238,15 +1241,19 @@ export function ScreenEditor({
     {newOpen && <div className="sc-dialog-backdrop" onPointerDown={event => {if (event.target === event.currentTarget) closeDialog();}}><form ref={dialog} className="sc-new sc-new-editor" role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-title`} aria-busy={installing} onSubmit={makeScene} onKeyDown={dialogKeyDown}>
       <div className="sc-dialog-heading"><div><h2 id={`${dialogId}-title`}>新建画面</h2><p>选择整套业务画面或单张模板，创建工程画面草稿。</p></div><ToolButton icon="close" label="关闭新建画面" disabled={installing} onClick={closeDialog} /></div>
       <div className="sc-new-content">
-      <div className="sc-new-fields"><label>画面名称<input aria-label="新建画面名称" required disabled={busy || packBlocked} maxLength={selectedTemplate?.pack ? 96 : 128} value={newName} onChange={e => setNewName(e.target.value)} /></label><details className="sc-new-advanced"><summary>高级设置 · 画面 ID</summary><label>{selectedTemplate?.pack ? '首页画面 ID' : '画面 ID'}<input aria-label="新建画面 ID" required disabled={busy || packBlocked} maxLength={selectedTemplate?.pack ? 48 : 64} value={newId} onChange={e => setNewId(e.target.value)} /><span>{selectedTemplate?.pack ? '分图 ID 自动生成；首页 ID 最多 48 个字符' : '自动生成，可自定义英文字母、数字、点、下划线、冒号或连字符'}</span></label></details></div>
-      <fieldset className="sc-template-field" disabled={busy || packBlocked}><legend>选择模板</legend><div className="sc-template-grid">{templates.map(item => <button type="button" className={`sc-template-card ${template === item.id ? 'is-selected' : ''}`} aria-pressed={template === item.id} key={item.id} onClick={() => {setTemplate(item.id);setTemplatePage(0);setFailure(false);setNewName(item.defaultName || (item.id === 'electrical' ? '10 kV 主接线图' : item.id === 'monitor' ? '设备监控概览' : item.id === 'substation' ? '变电站设备总览' : '新建画面'));}}><div className={`sc-template-preview sc-template-${item.id}`}>{item.id === 'blank' ? <div className="sc-template-blank"><Icon name="plus" size={26} /></div> : <SceneSvg scene={item.scene} zoom={.14} />}</div><strong>{item.label}</strong><span>{item.detail}</span><span className="sc-template-check">{template === item.id ? '已选择' : '选择模板'}</span></button>)}</div></fieldset>
+      <div className="sc-new-fields"><label>{template === 'auxiliary' ? '站名' : '画面名称'}<input aria-label={template === 'auxiliary' ? '站名' : '新建画面名称'} placeholder={template === 'auxiliary' ? '填写本站名称' : undefined} required disabled={busy || packBlocked} maxLength={selectedTemplate?.pack ? 96 : 128} value={newName} onChange={e => setNewName(e.target.value)} /></label><details className="sc-new-advanced"><summary>高级设置 · 画面 ID</summary><label>{selectedTemplate?.pack ? '首页画面 ID' : '画面 ID'}<input aria-label="新建画面 ID" required disabled={busy || packBlocked} maxLength={selectedTemplate?.pack ? 48 : 64} value={newId} onChange={e => setNewId(e.target.value)} /><span>{selectedTemplate?.pack ? '分图 ID 自动生成；首页 ID 最多 48 个字符' : '自动生成，可自定义英文字母、数字、点、下划线、冒号或连字符'}</span></label></details></div>
+      <fieldset className="sc-template-field" disabled={busy || packBlocked}><legend>选择模板</legend><div className="sc-template-grid">{templates.map(item => <button type="button" className={`sc-template-card ${template === item.id ? 'is-selected' : ''}`} aria-pressed={template === item.id} key={item.id} onClick={() => {setTemplate(item.id);setTemplatePage(0);setFailure(false);setNewName(item.id === 'auxiliary' ? '' : item.defaultName || (item.id === 'electrical' ? '10 kV 主接线图' : item.id === 'monitor' ? '设备监控概览' : item.id === 'substation' ? '变电站设备总览' : '新建画面'));}}><div className={`sc-template-preview sc-template-${item.id}`}>{item.id === 'blank' ? <div className="sc-template-blank"><Icon name="plus" size={26} /></div> : <SceneSvg scene={item.scene} zoom={.14} />}</div><strong>{item.label}</strong><span>{item.detail}</span><span className="sc-template-check">{template === item.id ? '已选择' : '选择模板'}</span></button>)}</div></fieldset>
       {selectedTemplate && <section className="sc-pack-preview" aria-label={`${selectedTemplate.label}模板预览`}>
         <div className="sc-pack-preview-heading"><strong>{selectedTemplate.label} · {selectedTemplate.pack?.scenes.length || 1} 张画面</strong><span>{selectedTemplate.pack ? '首页与分图相互关联，可点击导航预览' : '所选模板的完整预览'}</span></div>
-        <div className="sc-pack-pages" role="group" aria-label="模板分图">{selectedTemplate.pack?.scenes.map((item, index) => <button type="button" key={item.screenId} aria-pressed={index === templatePage} onClick={() => setTemplatePage(index)}>{screenTemplatePacks.find(pack => pack.id === template).pages[index].name}</button>)}</div>
-        <div className="sc-pack-preview-canvas"><SceneSvg scene={selectedPackScene} onElementActivate={(event, element) => {
+        {!selectedPackScene?.navigation && <div className="sc-pack-pages" role="group" aria-label="模板分图">{selectedTemplate.pack?.scenes.map((item, index) => <button type="button" key={item.screenId} aria-pressed={index === templatePage} onClick={() => setTemplatePage(index)}>{screenTemplatePacks.find(pack => pack.id === template).pages[index].name}</button>)}</div>}
+        <div className="sc-pack-preview-canvas" style={{background:selectedPackScene?.background}}><SceneSvg scene={selectedPackScene} hideNavigation onElementActivate={(event, element) => {
           const index = selectedTemplate.pack?.scenes.findIndex(item => item.screenId === element.linkScreenId);
           if (index !== undefined && index >= 0) setTemplatePage(index);
         }}/></div>
+        <SceneNavigation scene={selectedPackScene} onNavigate={target => {
+          const index = selectedTemplate.pack?.scenes.findIndex(item => item.screenId === target);
+          if (index !== undefined && index >= 0) setTemplatePage(index);
+        }}/>
         <p>所有画面均可继续编辑。量测与设备状态待绑定，模板不代表现场运行状态。</p>
       </section>}
       {installProgress && <p className="sc-pack-progress" role="status">{installProgress.stage === 'create' ? '添加画面草稿' : '建立画面导航'} · {installProgress.completed} / {installProgress.total} · {installProgress.name}</p>}

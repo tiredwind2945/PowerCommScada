@@ -117,6 +117,7 @@ export async function installScreenTemplatePack({pack, page, client, signal, onP
 
   for (const [index, scene] of input.scenes.entries()) {
     const unlinked = clone(scene);
+    delete unlinked.navigation;
     for (const element of unlinked.elements) delete element.linkScreenId;
     await saveOne(unlinked, '0', 'create', index, input.scenes.length);
   }

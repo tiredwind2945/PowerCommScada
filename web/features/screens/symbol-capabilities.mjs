@@ -12,6 +12,7 @@ const simple = Object.freeze({appearance: 'simple', colorEditable: true,
   lineWidthEditable: true, rotationEditable: true, aspectLocked: false});
 const complex = Object.freeze({appearance: 'complex', colorEditable: false,
   lineWidthEditable: false, rotationEditable: false, aspectLocked: true});
+const gradientKinds = new Set(['rectangle', 'roundRectangle', 'polygon', 'ellipse']);
 
 export function getSymbolCapabilities(elementOrKind) {
   const kind = typeof elementOrKind === 'string' ? elementOrKind : elementOrKind?.kind;
@@ -32,6 +33,7 @@ export function selectionCapabilities(elements) {
 export function canEditElementProperty(element, key, value) {
   const capabilities = getSymbolCapabilities(element);
   if (key === 'stroke' || key === 'fill') return capabilities.colorEditable;
+  if (key === 'fillGradient') return capabilities.colorEditable && gradientKinds.has(element?.kind);
   if (key === 'strokeWidth') return capabilities.lineWidthEditable;
   // Legacy rotated illustrations keep their saved pose, with an explicit recovery to zero.
   if (key === 'rotation') return capabilities.rotationEditable || value === 0;

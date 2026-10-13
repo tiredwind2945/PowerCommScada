@@ -770,6 +770,9 @@
       "Scene": {
         "$ref": "./scene.schema.json"
       },
+      "SceneNavigation": {
+        "$ref": "./scene.schema.json#/properties/navigation"
+      },
       "ElementKind": {
         "$ref": "./scene.schema.json#/properties/elements/items/properties/kind"
       },

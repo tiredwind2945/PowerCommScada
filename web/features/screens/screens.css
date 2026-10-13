@@ -213,6 +213,13 @@ body[data-view='workspace']:has(#ops-panel:not([hidden])) #back-to-workspaces { 
 .sc-runtime-stage-header { padding: 9px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--sc-border); font-size: 12px; font-weight: 550; }
 .sc-runtime-stage-header small { font-size: 10px; font-weight: 400; color: #8392a8; }
 .sc-runtime-stage > .sc-runtime-canvas { flex: 1; height: auto; border: 0; }
+.sc-scene-navigation { display: flex; flex: 0 0 auto; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--sc-navigation-border, #dbe3ed); background: var(--sc-navigation-background, #fff); overflow-x: auto; scrollbar-width: thin; }
+.sc-scene-navigation button { flex: 1 0 96px; min-height: 40px; padding: 8px 12px; border: 1px solid var(--sc-navigation-button-border, #dbe3ed); border-radius: 5px; background: var(--sc-navigation-button-background, #fff); color: var(--sc-navigation-button-color, #334155); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.sc-scene-navigation button[aria-current='page'] { background: var(--sc-navigation-button-background, #e8effc); border-color: var(--sc-navigation-button-border, #93b4ed); color: var(--sc-navigation-button-color, #1d4ed8); }
+.sc-scene-navigation button:hover:enabled { background: var(--sc-navigation-button-background, #fff); border-color: var(--sc-navigation-focus, #2563eb); color: var(--sc-navigation-button-color, #334155); filter: brightness(1.12); }
+.sc-scene-navigation button:focus-visible { outline: 2px solid var(--sc-navigation-focus, #2563eb); outline-offset: -2px; }
+.sc-scene-navigation button:disabled { background: var(--sc-navigation-button-background, #fff); border-color: var(--sc-navigation-button-border, #dbe3ed); color: var(--sc-navigation-button-color, #334155); cursor: default; opacity: .55; }
+.sc-runtime-stage[data-navigation='bottom'] .sc-runtime-zoom { bottom: 88px; }
 .sc-runtime-zoom { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 3px; padding: 4px; background: rgb(255 255 255 / 94%); border: 1px solid #d9e2ef; border-radius: 7px; box-shadow: 0 3px 10px #14223814; }
 .sc-runtime-zoom button { width: 28px; padding: 5px; min-height: 28px; border: 0; background: transparent; }
 .sc-runtime-zoom span { font-size: 11px; min-width: 36px; text-align: center; color: #65768e; }

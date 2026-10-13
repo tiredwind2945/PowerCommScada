@@ -3,7 +3,7 @@ import {resizeElement, elementBounds} from './geometry.mjs';
 import {ScreenEditError} from './editing.mjs';
 import {canEditElementProperty, getSymbolCapabilities} from './symbol-capabilities.mjs';
 
-const editableProperties = new Set(['text', 'stroke', 'fill', 'strokeWidth', 'rotation',
+const editableProperties = new Set(['text', 'stroke', 'fill', 'fillGradient', 'strokeWidth', 'rotation',
   'x', 'y', 'width', 'height', 'layer', 'binding', 'linkScreenId']);
 const valid = scene => {
   const errors = validateScene(scene);
@@ -42,7 +42,14 @@ export function updateElementProperty(scene, ids, key, value) {
     }
     return valid(next);
   }
-  const next = {...scene, elements: scene.elements.map(element => selected.has(element.id)
-    ? {...element, [key]: structuredClone(value)} : element)};
+  const next = {...scene, elements: scene.elements.map(element => {
+    if (!selected.has(element.id)) return element;
+    const changed = {...element};
+    if (key === 'fillGradient' && value === undefined) delete changed.fillGradient;
+    else changed[key] = structuredClone(value);
+    // Picking a normal colour or transparent fill explicitly restores a solid fill.
+    if (key === 'fill') delete changed.fillGradient;
+    return changed;
+  })};
   return valid(next);
 }

@@ -49,6 +49,24 @@
       "minimum": 1,
       "maximum": 100
     },
+    "navigation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "placement",
+        "groupId"
+      ],
+      "properties": {
+        "placement": {
+          "const": "bottom"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      },
+      "description": "Optional explicit bottom navigation backed by an existing group in scene.elements. The group must exist and contain only rectangle/text elements, each with a valid linkScreenId and no binding, statusBindings or bindingSlot fields. Each unique target requires exactly one text label with at most 64 UTF-16 code units and nonempty after trim, and at most 32 targets are allowed; the current screen may be a target. Group/target closure and label uniqueness are enforced by Web/Server validation. Ordinary graphic groups retain their existing editing meaning when navigation is absent. Targets use the existing linkScreenId authorization and package reference handling."
+    },
     "elements": {
       "type": "array",
       "maxItems": 2000,
@@ -291,6 +309,33 @@
             "type": "string",
             "pattern": "^(#[0-9a-fA-F]{6}|none)$"
           },
+          "fillGradient": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "direction",
+              "from",
+              "to"
+            ],
+            "properties": {
+              "direction": {
+                "enum": [
+                  "vertical",
+                  "horizontal",
+                  "diagonal"
+                ]
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              }
+            },
+            "description": "Optional display-only two-color fill for rectangle, roundRectangle, polygon or ellipse. The required fill field remains the solid fallback. A bound element uses its existing runtime state color instead of the gradient; this style does not encode equipment state, quality or an executable resource."
+          },
           "strokeWidth": {
             "type": "number",
             "minimum": 0,
@@ -469,6 +514,25 @@
           }
         },
         "allOf": [
+          {
+            "if": {
+              "required": [
+                "fillGradient"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "rectangle",
+                    "roundRectangle",
+                    "polygon",
+                    "ellipse"
+                  ]
+                }
+              }
+            }
+          },
           {
             "if": {
               "properties": {

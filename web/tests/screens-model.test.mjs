@@ -52,6 +52,59 @@ test('all versioned symbol kinds validate and image resources must be explicitly
   assert.match(validateScene(value).join('\n'), /resourceId/);
 });
 
+test('controlled shape gradients preserve solid fallbacks, JSON import, independent copies and state colors', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../contracts/screens/v1/scene.schema.json', import.meta.url), 'utf8'));
+  const gradientSchema = schema.properties.elements.items.properties.fillGradient;
+  assert.equal(gradientSchema.additionalProperties, false);
+  assert.deepEqual(gradientSchema.required, ['direction', 'from', 'to']);
+  assert.deepEqual(gradientSchema.properties.direction.enum, ['vertical', 'horizontal', 'diagonal']);
+  const value = scene();
+  value.elements = ['rectangle', 'roundRectangle', 'polygon', 'ellipse'].flatMap(kind =>
+    ['vertical', 'horizontal', 'diagonal'].map(direction => ({...createElement(kind), fill: '#102c4b',
+      fillGradient: {direction, from: '#215A8C', to: '#07172d'}})));
+  assert.deepEqual(validateScene(value), []);
+  assert.deepEqual(collectBindings(value), []);
+  const imported = JSON.parse(JSON.stringify(value));
+  assert.deepEqual(validateScene(imported), []);
+  assert.deepEqual(imported, value);
+  const copied = duplicateElements(imported, [imported.elements[0].id]);
+  assert.deepEqual(validateScene(copied), []);
+  assert.deepEqual(copied.elements.at(-1).fillGradient, imported.elements[0].fillGradient);
+  copied.elements.at(-1).fillGradient.from = '#ffffff';
+  assert.equal(imported.elements[0].fillGradient.from, '#215A8C');
+  assert.equal(copied.elements[0].fillGradient.from, '#215A8C');
+  const bound = {...imported.elements[0], binding: binding({property: 'state', unit: '', decimals: 0,
+    states: [{value: 'on', color: '#ff4444', label: '已投入'}]})};
+  assert.deepEqual(validateScene({...value, elements: [bound]}), []);
+  assert.equal(displayState(bound, current({kind: 'doublePoint', value: 'on'})).color, '#ff4444');
+  const invalid = displayState(bound, current({kind: 'doublePoint', value: 'on'}, {
+    quality: {validity: 'bad', freshness: 'fresh', test: false, substituted: false}}));
+  assert.equal(invalid.color, '#64748b');
+  assert.equal(invalid.status, 'bad');
+  const component = {...value, elements: [], componentTemplates: [{schemaVersion: 1, id: 'gradient-panel',
+    name: '静态面板', width: 300, height: 200, elements: [imported.elements[0]], resources: []}]};
+  assert.deepEqual(validateScene(component), [], 'component shapes use the same controlled gradient metadata');
+});
+
+test('shape gradients reject unsafe keys, non-HEX6 colors, unsupported directions and non-shape kinds', () => {
+  const gradient = {direction: 'vertical', from: '#215a8c', to: '#07172d'};
+  const rejected = [null, [], 'url(#external)', {}, {from: gradient.from, to: gradient.to},
+    {direction: 'vertical', from: gradient.from}, {...gradient, url: 'https://example.invalid/style'},
+    {...gradient, direction: 'radial'}, {...gradient, direction: 'VERTICAL'}, {...gradient, direction: true}];
+  for (const field of ['from', 'to']) for (const color of ['none', '#fff', '#ffffff80', '#12zz34', 'url(#resource)', 'red', 123456])
+    rejected.push({...gradient, [field]: color});
+  for (const fillGradient of rejected) {
+    const value = {...scene(), elements: [{...createElement('rectangle'), fillGradient}]};
+    assert.match(validateScene(value).join('\n'), /fillGradient/, JSON.stringify(fillGradient));
+  }
+  for (const kind of ['text', 'value', 'indicator', 'breaker', 'wire', 'arc', 'scGateway'])
+    assert.match(validateScene({...scene(), elements: [{...createElement(kind), fillGradient: gradient}]}).join('\n'),
+      /fillGradient/, kind);
+  const missingFallback = {...createElement('rectangle'), fillGradient: gradient};
+  delete missingFallback.fill;
+  assert.match(validateScene({...scene(), elements: [missingFallback]}).join('\n'), /fill/);
+});
+
 test('electrical symbols match the contract enum and start without a binding or resource reference', () => {
   const schema = JSON.parse(readFileSync(new URL('../../contracts/screens/v1/scene.schema.json', import.meta.url), 'utf8'));
   assert.deepEqual(kinds.map(item => item.kind).sort(), [...schema.properties.elements.items.properties.kind.enum].sort());
