@@ -6,10 +6,10 @@
   "compatibility": {
     "matrixId": "scada-0.1-forward-0.1-app-0.7-model6",
     "sharedWebVersion": "1.0.0",
-    "forwardContractSha256": "0b9bbf3e5e0dada82a65dec4b2be95ca22ca2cd8fff9cab76ff27854814e27a7",
+    "forwardContractSha256": "62c853bc7bcb1347e4768db23fa6cce605bdb13d20b6f39ff8ad51151bb1d7fe",
     "sharedWebSha256": "9e5d276725f8d1f0453f21d5bed8412dfd62fdeed13aa642b52b473ecadd9678",
     "sharedChannelUiVersion": "1.0.0",
-    "sharedChannelUiSha256": "2f1381245419f86854ce6eb828923e5ef3816394e82ccacea6b305ef775d1374",
+    "sharedChannelUiSha256": "6a9af184829e42e46622a79bcc49166df25ef5f8e496e5e4fa174e62814e026f",
     "sharedPointUiVersion": "1.0.0",
     "sharedPointUiSha256": "d65f3f4735b172d20760c134ff9f77049bee6b895429d26ecf82ead44725e2b3",
     "sharedBindingUiVersion": "1.0.0",

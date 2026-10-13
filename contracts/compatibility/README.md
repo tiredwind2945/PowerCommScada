@@ -32,6 +32,13 @@ SCADA Git 修订锁。Framework 仍为独立依赖，正式发布要求其精确
 须新增矩阵行/协议或包主版本，不能只替换摘要宣称兼容。滚动升级和 N/N−1 仍待验收，当前采用
 配套版本发布和维护窗口升级。摘要匹配不替代 C++、Web、交付和真实链路测试。
 
+2026-10-13 补齐此前工程工作台 `compact/advancedOnly` 组件与两份告警恢复锚点
+schema 的开发摘要。逐提交核对输入后，两产品回归、正式工程浏览器流程及真实
+锚点持久化均通过；详见[能力修复记录](../../docs/architecture/SCADA恢复能力协商修复与验证记录.md)。
+这里只同步现有兼容扩展输入，`releaseBaseline=development-migration` 和矩阵版本
+不变。`test_compatibility.py` 使用重算摘要的临时夹具；仓库实际锁是否匹配须另行
+运行上面的真实 `verify_compatibility.py --framework-dir ...`，不能由夹具测试代替。
+
 `requiresExplicitAuthorityMigration` 保留旧部署的显式持久配置归属迁移前置：停机、备份后按
 [Forward 配置归属维护](../../docs/forward/configuration-authority.md)执行，不自动迁移现场数据。
 `QueryConfigState` / `ConfigState` 仍通过 `configStateQuery` 协商，只提供当前认证会话的只读证据。
