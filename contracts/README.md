@@ -13,6 +13,8 @@ contracts/
 │   ├── v2/         工程修订、通道、逻辑点记录 v2 schema
 │   └── v3/         带逐点历史策略的逻辑点记录 v3 schema
 ├── project/v1/     草稿协议参数、输入绑定与历史策略 schema
+├── project/forwarding/v1/  中心转发目标、映射、策略、草稿双 CAS 与操作回执
+├── equipment/v1/   站点/区域/手工设备目录、双版本保存与持久操作回执
 ├── screens/v1/     版本化监控/电气场景、图元与内嵌 PNG/JPEG 资源 schema
 └── forward/v1/     SCADA 与 Forward 的内部消息草案；D3 整体尚未冻结
 ```
@@ -325,3 +327,19 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 新增画面业务错误 `SCREEN_INVALID`、`SCREEN_BINDING_INVALID`、`SCREEN_LINK_INVALID`（400），`SCREEN_ACCESS_DENIED`（403），`SCREEN_NOT_FOUND`、`SCREEN_NOT_PUBLISHED`（404），`SCREEN_REVISION_CONFLICT`、`SCREEN_VERSION_CONFLICT`（409），`SCREEN_POINT_SCAN_LIMIT`、`SCREEN_SAVE_RESULT_UNKNOWN`（503）。提交结果未知需读取核验，不自动重试。身份、同源和容量复用现有认证错误。
 
 `screens.scenes` v1 包记录参与器覆盖完整工程、完整备份与脱敏模板，原始场景与资源一同编解码，克隆重写引用；不是完整工程包任务已验收的声明。具体载荷、版本、授权、资源与验证边界见 [图形场景接口](../docs/interfaces/图形场景与画面接口.md)与[实现记录](../docs/architecture/图形功能实现记录.md)。
+
+## 2026-10-12 通道点表与历史入口
+
+[运行数据浏览契约](http/v1/runtime-data-browser.md)、[目录查询](http/v1/runtime-catalog-query.schema.json)与[目录响应](http/v1/runtime-catalog-response.schema.json)登记目的授权的工程、已发布通道与逻辑点目录，历史用途包含旧点及元数据缺失标识。运行用户无需草稿编辑权限；名称、来源、游标和搜索均按同一角色绑定的点范围过滤，返回前重核。
+
+[点集查询](http/v1/realtime-point-set-query.schema.json)、[响应](http/v1/realtime-point-set-response.schema.json)与[订阅](http/v1/realtime-point-set-subscription.schema.json)新增 GET `/api/v1/realtime/points/set` 和 WS `/api/v1/realtime/points/set/subscribe`，每页最多 32 个跨节点引用、一个连接。旧单点接口不变。实时只读内存分区，撤权影响整组存量连接，慢客户端明确重同步；历史沿用已有持久查询接口，不依赖实时连接。职责、Web 流程与验证边界见[接口说明](../docs/interfaces/运行点表与历史入口.md)。没有新增持久实体或数据库 schema，不增加设备控制能力。
+
+## 中心转发配置增量（2026-10-13）
+
+[中心转发 v1](project/forwarding/v1/README.md) 登记目标连接、稳定源点映射、输出地址与发送策略，以及草稿/已发布读取、双 CAS 保存、原操作查证和专用只读源点查询。新增 `forwarding.read`，写入复用 `forwarding.edit`；工作区入口与工程范围由同一绑定同时满足，返回前和提交前重核授权。浏览器不直连纳管节点管理 API，保存不修改 activeRevision。
+
+类型化配置投影为 Framework 原生输出与映射规则，高级工件保存和发布再次核对中心权威。v28 三库迁移输入与记录级包参与器同步，配置导入禁用并清节点，操作只作备份证据；完整工程包任务仍未完成。实际协议能力、资源预算和结果未知语义见 [接口说明](../docs/interfaces/中心转发配置接口.md)。
+
+## 设备工程配置首切片
+
+[equipment v1](equipment/v1/README.md) 定义工程设备目录、类型化属性和稳定点槽绑定、双CAS草稿保存及持久操作查证；配置导入禁用，记录参与器不代表完整包任务。授权与边界见 [设备接口](../docs/interfaces/设备目录与手工设备接口.md)。

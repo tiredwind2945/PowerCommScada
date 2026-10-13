@@ -1,0 +1,260 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PowerCommSCADA equipment directory API",
+    "version": "1.0.0",
+    "description": "Bounded revision-level manual directory. Project-scoped authorization only. Point-slot references never assign point ownership or grant ancestor access. Writes remain drafts and use both CAS values plus durable per-project operation ID. No templates, control, extra acquisition or automatic active revision change."
+  },
+  "security": [
+    {
+      "sessionCookie": []
+    }
+  ],
+  "paths": {
+    "/api/v1/equipment/draft": {
+      "get": {
+        "operationId": "getEquipmentDraft",
+        "summary": "Read current-baseline draft with one project binding containing equipment.read/project.edit/point.edit",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          },
+          {
+            "name": "revisionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized versioned response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-api.schema.json#/$defs/directoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or directory/reference"
+          },
+          "401": {
+            "description": "Invalid or revoked session"
+          },
+          "403": {
+            "description": "Required permissions are absent from a single project binding, wrong actor, or CSRF/Origin rejected"
+          },
+          "404": {
+            "description": "Project/revision/directory or committed operation not found"
+          },
+          "409": {
+            "description": "Revision/directory/CAS/input conflicts"
+          },
+          "503": {
+            "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveEquipmentDraft",
+        "summary": "Atomically save using equipment.edit/project.edit/project.structure.edit/point.edit on one project binding",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "equipment-api.schema.json#/$defs/saveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized versioned response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-api.schema.json#/$defs/saveReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or directory/reference"
+          },
+          "401": {
+            "description": "Invalid or revoked session"
+          },
+          "403": {
+            "description": "Required permissions are absent from a single project binding, wrong actor, or CSRF/Origin rejected"
+          },
+          "404": {
+            "description": "Project/revision/directory or committed operation not found"
+          },
+          "409": {
+            "description": "Revision/directory/CAS/input conflicts"
+          },
+          "503": {
+            "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
+          }
+        }
+      }
+    },
+    "/api/v1/equipment/published": {
+      "get": {
+        "operationId": "getPublishedEquipment",
+        "summary": "Read server-selected active revision with one project binding containing equipment.read/point.read",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized versioned response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-api.schema.json#/$defs/directoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or directory/reference"
+          },
+          "401": {
+            "description": "Invalid or revoked session"
+          },
+          "403": {
+            "description": "Required permissions are absent from a single project binding, wrong actor, or CSRF/Origin rejected"
+          },
+          "404": {
+            "description": "Project/revision/directory or committed operation not found"
+          },
+          "409": {
+            "description": "Revision/directory/CAS/input conflicts"
+          },
+          "503": {
+            "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
+          }
+        }
+      }
+    },
+    "/api/v1/equipment/operations": {
+      "get": {
+        "operationId": "getEquipmentOperation",
+        "summary": "Read committed receipt as original actor with current complete project write permission",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          },
+          {
+            "name": "operationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized versioned response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-api.schema.json#/$defs/saveReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or directory/reference"
+          },
+          "401": {
+            "description": "Invalid or revoked session"
+          },
+          "403": {
+            "description": "Required permissions are absent from a single project binding, wrong actor, or CSRF/Origin rejected"
+          },
+          "404": {
+            "description": "Project/revision/directory or committed operation not found"
+          },
+          "409": {
+            "description": "Revision/directory/CAS/input conflicts"
+          },
+          "503": {
+            "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Secure-PowerCommSCADA-Session"
+      }
+    }
+  }
+}

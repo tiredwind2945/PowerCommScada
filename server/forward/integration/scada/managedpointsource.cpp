@@ -31,7 +31,11 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
     for (const ChannelDefinition &channel : project.channels)
         channels.insert(channel.id.value, channel);
     for (const PointBinding &binding : project.bindings) {
-        if (!binding.enabled || binding.mode != BindingMode::DataInput
+        // A managed model may include outgoing bindings and derived points.
+        // They are executed by this same runtime, but do not establish another
+        // SCADA input identity or belong to the point snapshot/upstream stream.
+        if (!binding.enabled || binding.mode == BindingMode::DataOutput) continue;
+        if (binding.mode != BindingMode::DataInput
             || !pointIds.contains(binding.pointId.value)
             || bindingIds.contains(binding.id.value)
             || m_bindings.contains(binding.pointId.value)
@@ -51,8 +55,9 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
         bindingIds.insert(binding.id.value);
         m_bindings.insert(binding.pointId.value, binding);
     }
-    if (m_bindings.size() != project.points.size()
-        || m_bindings.size() > 4096) {
+    // Every enabled input must be supported; output-only definitions and
+    // disabled input intent do not count toward the upstream input set.
+    if (m_bindings.isEmpty() || m_bindings.size() > 4096) {
         m_bindings.clear();
         return true;
     }
@@ -67,6 +72,9 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
                 return;
             }
             m_lastStoreSequence = event.sequence;
+            if (event.propagation.hopCount == 0
+                && m_bindings.contains(event.current.pointId.value))
+                emit rawObserved(event);
             // An SOE also carries the latest point state. Project a copy for the
             // current-value stream; the independent SOE subscriber retains the
             // original event and its durable identity.
@@ -88,6 +96,9 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
                 }
                 m_latest.insert(current.current.pointId.value, current);
             }
+            // Keep every store event for the journal's global sequence check.
+            // The journal advances the store cursor before ignoring points
+            // outside m_bindings; only original inputs get a wire sequence.
             emit observed(current);
         });
     if (!subscription) {

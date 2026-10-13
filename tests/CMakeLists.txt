@@ -20,6 +20,11 @@ add_subdirectory(integration)
 
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    foreach(_data_web_test IN ITEMS model client live poll)
+        add_test(NAME powercommscada_web_data_${_data_web_test}
+            COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+                "${PROJECT_SOURCE_DIR}/web/tests/data-${_data_web_test}.test.mjs")
+    endforeach()
     add_test(NAME powercommscada_web_communication_inputs
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_communication_inputs.mjs")

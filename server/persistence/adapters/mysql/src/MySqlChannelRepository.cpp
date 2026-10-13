@@ -1,3 +1,5 @@
+#include "MySqlDriverRegistration.h"
+#include "ForwardingPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -92,7 +94,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     ThreadBoundResource owner;
     QString connectionName;
@@ -120,7 +122,7 @@ MySqlChannelRepository::connect(const MySqlProbeConfig &config,
     const QString name = QStringLiteral("powercommscada-channel-%1")
         .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -225,6 +227,12 @@ DbResult<project::Channel> MySqlChannelRepository::createInDraft(
             QStringLiteral("MYSQL_CHANNEL_BEGIN_FAILED")));
     const auto locked = lockDraft(channel, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::Channel>::failure(locked.error()); }
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        channel.projectId, channel.revisionId, nullptr, &channel);
+    if (!forwardingReferences) {
+        m_impl->database.rollback();
+        return DbResult<project::Channel>::failure(forwardingReferences.error());
+    }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO project_channels (revision_id, channel_id, node_id, "
@@ -327,6 +335,12 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
             QStringLiteral("MYSQL_CHANNEL_UPDATE_BEGIN_FAILED")));
     const auto locked = lockDraft(candidate, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::Channel>::failure(locked.error()); }
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        candidate.projectId, candidate.revisionId, nullptr, &candidate);
+    if (!forwardingReferences) {
+        m_impl->database.rollback();
+        return DbResult<project::Channel>::failure(forwardingReferences.error());
+    }
     // A node move must not orphan a point reference in a draft scene. Another
     // input on the original node may still satisfy the scene binding.
     QSqlQuery screenReferences(m_impl->database);
@@ -420,6 +434,9 @@ DbResult<quint64> MySqlChannelRepository::deleteInDraft(
     // Point writes take this same revision lock before validating their channel references.
     const auto locked = lockDraft(identity, expectedRevisionRowVersion);
     if (!locked) return failed(locked.error());
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        projectId, revisionId, nullptr, nullptr, {}, channelId);
+    if (!forwardingReferences) return failed(forwardingReferences.error());
     QSqlQuery channel(m_impl->database);
     channel.prepare(QStringLiteral(
         "SELECT row_version FROM project_channels WHERE revision_id=? AND channel_id=? FOR UPDATE"));

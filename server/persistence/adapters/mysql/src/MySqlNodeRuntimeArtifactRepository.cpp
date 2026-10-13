@@ -1,3 +1,7 @@
+#include "MySqlDriverRegistration.h"
+#include "ForwardingPersistencePrivate.h"
+#include "ForwardingArtifactPrivate.h"
+#include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
@@ -68,7 +72,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     ThreadBoundResource owner;
     QString connectionName;
@@ -97,7 +101,7 @@ MySqlNodeRuntimeArtifactRepository::connect(const MySqlProbeConfig &config,
     const QString name = QStringLiteral("powercommscada-node-artifact-%1")
         .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -157,6 +161,14 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
             QStringLiteral("节点工件来源草稿已变化或不可编辑"),
             QStringLiteral("NODE_ARTIFACT_SOURCE_CONFLICT")));
     revision.finish();
+    const auto equipment = validateEquipmentReferences(m_impl->database, model.projectId, model.revisionId);
+    if (!equipment) return fail(equipment.error());
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        model.projectId, model.revisionId);
+    if (!forwardingReferences) return fail(forwardingReferences.error());
+    const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
+        model.projectId,model.revisionId,model.nodeId,model.modelJson);
+    if (!forwardingArtifact) return fail(forwardingArtifact.error());
     QSqlQuery owner(m_impl->database);
     owner.prepare(QStringLiteral(
         "SELECT 1 FROM project_channels WHERE revision_id=? AND node_id=? "

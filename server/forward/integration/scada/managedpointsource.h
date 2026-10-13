@@ -8,8 +8,10 @@
 
 namespace PowerCommForwarder::Scada {
 
-// Preserves binding provenance before a managed runtime starts. All callbacks
-// are delivered on this object's thread, in PointRuntimeStore sequence order.
+// Preserves enabled input binding provenance before a managed runtime starts.
+// Derived output points are excluded from bindings/latest and wire snapshots.
+// observed still delivers all global store events on this object's thread, in
+// PointRuntimeStore sequence order, so a journal never sees artificial gaps.
 class ManagedPointSource final : public QObject
 {
     Q_OBJECT
@@ -28,6 +30,10 @@ public:
     { return m_latest; }
 
 signals:
+    // Original source observation, before SOE is projected as a current value.
+    // Direct owner-thread consumers may enqueue a durable capture before the
+    // corresponding current-value journal observes this same Store sequence.
+    void rawObserved(const PowerComm::App::PointStoreEvent &event);
     void observed(const PowerComm::App::PointStoreEvent &event);
     void invalidated();
 

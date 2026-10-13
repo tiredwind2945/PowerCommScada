@@ -1,6 +1,23 @@
 powercommscada_add_module(powercommscada_project project)
 
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/ForwardingConfiguration.h
+    include/powercommscada/project/IForwardingRepository.h
+    src/ForwardingConfiguration.cpp
+    include/powercommscada/project/ForwardingConfigurationPackageCodec.h
+    include/powercommscada/project/ForwardingOperationPackageCodec.h
+    src/ForwardingConfigurationPackageCodec.cpp
+    src/ForwardingOperationPackageCodec.cpp)
+
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/EquipmentDirectoryPackageCodec.h
+    include/powercommscada/project/EquipmentOperationPackageCodec.h
+    src/EquipmentDirectoryPackageCodec.cpp
+    src/EquipmentOperationPackageCodec.cpp)
+target_link_libraries(powercommscada_project PUBLIC powercommscada_equipment)
+
+
+target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IProjectRepository.h
     include/powercommscada/project/IProjectRevisionRepository.h
     include/powercommscada/project/ILogicalPointRepository.h
@@ -9,6 +26,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ChannelPackageCodec.h
     include/powercommscada/project/ScreenScenePackageCodec.h
     include/powercommscada/project/LogicalPoint.h
+    include/powercommscada/project/RuntimeCatalog.h
     include/powercommscada/project/LogicalPointPackageCodec.h
     include/powercommscada/project/AuthorizationPackageCodec.h
     include/powercommscada/project/IdentityPackageCodec.h

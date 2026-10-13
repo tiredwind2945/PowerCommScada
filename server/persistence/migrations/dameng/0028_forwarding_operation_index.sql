@@ -1,0 +1,1 @@
+CREATE INDEX ix_fwd_op_revision ON project_forwarding_operations(revision_id, created_at)

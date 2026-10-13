@@ -1,3 +1,5 @@
+#include "MySqlDriverRegistration.h"
+#include "ForwardingArtifactPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -113,7 +115,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     DbResult<void> verifyThread() const
     {
@@ -150,7 +152,7 @@ MySqlProjectRevisionRepository::connect(const MySqlProbeConfig &config,
     const QString name = QStringLiteral("powercommscada-revision-%1")
         .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -353,6 +355,32 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(error);
         }
         copyScreens.finish();
+        QSqlQuery copyEquipment(m_impl->database);
+        copyEquipment.prepare(QStringLiteral(
+            "INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) "
+            "SELECT ?,1,directory_json FROM project_equipment_directories WHERE revision_id=?"));
+        copyEquipment.addBindValue(draft.revisionId);
+        copyEquipment.addBindValue(draft.basedOnRevisionId);
+        if (!copyEquipment.exec()) {
+            const auto failure=sqlError(QStringLiteral("无法复制基线设备目录"),copyEquipment.lastError(),
+                QStringLiteral("MYSQL_REVISION_EQUIPMENT_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(failure);
+        }
+        copyEquipment.finish();
+        QSqlQuery copyForwarding(m_impl->database);
+        copyForwarding.prepare(QStringLiteral(
+            "INSERT INTO project_forwarding_configs(revision_id,row_version,configuration_json) "
+            "SELECT ?,1,configuration_json FROM project_forwarding_configs WHERE revision_id=?"));
+        copyForwarding.addBindValue(draft.revisionId);
+        copyForwarding.addBindValue(draft.basedOnRevisionId);
+        if (!copyForwarding.exec()) {
+            const auto failure=sqlError(QStringLiteral("无法复制基线转发配置"),copyForwarding.lastError(),
+                QStringLiteral("MYSQL_REVISION_FORWARDING_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(failure);
+        }
+        copyForwarding.finish();
     }
     QSqlQuery bump(m_impl->database);
     bump.prepare(QStringLiteral(
@@ -662,6 +690,20 @@ MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revision
             source.points.append(std::move(point));
         }
     }
+    {
+        QSqlQuery forwarding(m_impl->database);
+        forwarding.prepare(QStringLiteral("SELECT configuration_json FROM project_forwarding_configs WHERE revision_id=?"));
+        forwarding.addBindValue(revisionId.toString());
+        if (!forwarding.exec())
+            return fail(sqlError(QStringLiteral("无法读取中心转发配置"),forwarding.lastError(),QStringLiteral("MODEL_SOURCE_FORWARDING_READ_FAILED")));
+        if (forwarding.next()) {
+            project::ForwardingConfiguration configuration;
+            if (!project::decodeForwardingConfiguration(forwarding.value(0).toByteArray(),&configuration)
+                || configuration.projectId!=source.revision.projectId)
+                return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("中心转发配置无效"),QStringLiteral("MODEL_SOURCE_FORWARDING_INVALID")));
+            source.forwarding=std::move(configuration);
+        }
+    }
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();
         m_impl->database.rollback();
@@ -804,6 +846,18 @@ MySqlProjectRevisionRepository::saveDraftForwardRuntimeModel(
             QStringLiteral("FORWARD_RUNTIME_BEGIN_FAILED")));
     }
     QSqlQuery update(m_impl->database);
+    QSqlQuery source(m_impl->database);
+    source.prepare(QStringLiteral("SELECT project_id,revision_status,row_version FROM project_revisions WHERE revision_id=? FOR UPDATE"));
+    source.addBindValue(revisionId.toString());
+    if (!source.exec() || !source.next() || source.value(1).toString()!=QStringLiteral("draft")
+        || source.value(2).toULongLong()!=expectedRowVersion) {
+        m_impl->database.rollback();
+        return DbResult<project::ProjectRevision>::failure(simpleError(DbErrorCode::Conflict,
+            QStringLiteral("草稿修订已变化或不可编辑"),QStringLiteral("FORWARD_RUNTIME_REVISION_CONFLICT")));
+    }
+    const auto projectId=source.value(0).toString();source.finish();
+    const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,projectId,revisionId,{},modelJson);
+    if (!forwardingArtifact) {m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(forwardingArtifact.error());}
     update.prepare(QStringLiteral(
         "UPDATE project_revisions SET forward_runtime_model=?, "
         "forward_runtime_sha256=?, forward_runtime_source_row_version=?, "

@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDataClient, validatePointSet} from '../features/data/client.mjs';
+const point = {pointId: 'point', bindingId: 'binding', channelId: 'channel', sourceGeneration: '1', value: {kind: 'uint64', value: '18446744073709551615'}, quality: {validity: 'good', freshness: 'fresh', test: false, substituted: false, raw: null}, sourceTime: null, receivedTime: {seconds: '1', nanos: 2}};
+const state = {schemaVersion: 1, projectId: 'project', nodeId: 'node', instanceId: 'instance', configRevision: 'revision', streamId: 'stream', sessionEpoch: '1', nextSequence: '2', availability: 'current', point};
+const set = {schemaVersion: 1, projectId: 'project', points: [{nodeId: 'node', pointId: 'point', availability: 'current', state}]};
+const metadata = {pointId: 'point', name: '累计量', unit: '', valueKind: 'counter', metadataRevisionId: 'revision', metadataUnavailable: false, sourceStatus: 'active', sources: [{nodeId: 'node', channelId: 'channel', bindingId: 'binding', enabled: true}], canReadRealtime: false, canReadHistory: true, historySources: ['realtime']};
+const response = body => ({ok: true, status: 200, json: async () => body});
+test('catalog URI queries preserve Chinese text, spaces and literal plus separately', async () => {
+  const calls = [], search = '测量点 01+备用';
+  const client = createDataClient({projectId: 'project'}, async url => {
+    calls.push(url);
+    if (url.includes('/projects?')) return response({schemaVersion: 1, purpose: 'realtime', projects: [], nextAfterProjectId: null});
+    if (url.includes('/channels?')) return response({schemaVersion: 1, projectId: 'project', purpose: 'realtime', activeRevisionId: 'revision', channels: [], nextAfterChannelKey: null});
+    return response({schemaVersion: 1, projectId: 'project', purpose: 'realtime', activeRevisionId: 'revision', points: [], nextAfterPointId: null});
+  });
+  await client.projects({q: search});
+  await client.channels({projectId: 'project', q: search});
+  await client.points({projectId: 'project', q: search});
+  assert.equal(calls.length, 3);
+  for (const url of calls) {
+    const encoded = url.split('?')[1].split('&').find(field => field.startsWith('q=')).slice(2);
+    assert.equal(encoded, '%E6%B5%8B%E9%87%8F%E7%82%B9%2001%2B%E5%A4%87%E7%94%A8');
+    assert.equal(decodeURIComponent(encoded), search, 'URI decoding matches Qt QUrlQuery without form-style plus replacement');
+    assert.equal(encoded.includes('+'), false);
+  }
+});
+test('history directory asks for history purpose without edit or realtime grants', async () => {
+  const calls = [];
+  const client = createDataClient({projectId: 'project', purpose: 'history'}, async (url, options) => {calls.push({url, options});return response({schemaVersion: 1, projectId: 'project', purpose: 'history', activeRevisionId: null, points: [{...metadata, sourceStatus: 'archived', sources: [], metadataRevisionId: null}], nextAfterPointId: null});});
+  const body = await client.points({projectId: 'project', limit: 8});
+  assert.equal(body.points[0].sourceStatus, 'archived');assert.match(calls[0].url, /purpose=history/);assert.equal(calls[0].options.credentials, 'same-origin');assert.equal(calls[0].options.cache, 'no-store');
+});
+test('catalog client rejects wrong project, active version and repeated point identities', async () => {
+  const base = {schemaVersion: 1, projectId: 'project', purpose: 'realtime', activeRevisionId: 'revision', points: [metadata], nextAfterPointId: null};
+  for (const mutation of [body => {body.projectId = 'other';}, body => {body.activeRevisionId = 'old';}, body => {body.points.push(metadata);}]) {
+    const body = structuredClone(base);mutation(body);
+    const client = createDataClient({projectId: 'project'}, async () => response(body));
+    await assert.rejects(client.points({projectId: 'project', expectedActiveRevisionId: 'revision'}), /范围|版本|目录/);
+  }
+});
+test('set validation rejects binding swaps, missing and duplicate entries', () => {
+  const references = [{nodeId: 'node', pointId: 'point'}];
+  assert.equal(validatePointSet(set, 'project', references, 'revision', [metadata]), set);
+  for (const mutation of [body => {body.points[0].state.configRevision = '';}, body => {body.points[0].state.point.bindingId = 'other';}, body => {body.points = [];}, body => {body.points[0].pointId = 'other';}]) {
+    const body = structuredClone(set);mutation(body);assert.throws(() => validatePointSet(body, 'project', references, 'revision', [metadata]));
+  }
+});
+test('a retained older revision is stale without rewriting source quality or losing the original revision', () => {
+  const old = structuredClone(set);
+  old.points[0].state.configRevision = 'old';
+  old.points[0].state.point.bindingId = 'old-binding';
+  const result = validatePointSet(old, 'project', [{nodeId:'node',pointId:'point'}], 'revision', [metadata]);
+  assert.equal(result.points[0].availability, 'stale');
+  assert.equal(result.points[0].state.availability, 'stale');
+  assert.equal(result.points[0].state.configRevision, 'old');
+  assert.equal(result.points[0].state.point.quality.freshness, 'fresh');
+  assert.equal(old.points[0].availability, 'current');
+});
+test('history preserves original revision and full nanosecond pagination cursor', async () => {
+  const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
+  const cursor = {seconds: '1', nanos: 2, nodeId: 'node', instanceId: 'instance', streamId: 'stream', sessionEpoch: '9007199254740993', sequence: '18446744073709551614'};
+  let url;
+  const client = createDataClient({projectId: 'project'}, async path => {url = path;return response({schemaVersion: 1, projectId: 'project', pointId: 'point', from: range.from, through: range.through, truncated: true, nextAfter: cursor, samples: [{nodeId: 'node', instanceId: 'instance', configRevision: 'old-revision', streamId: 'stream', sessionEpoch: cursor.sessionEpoch, sequence: cursor.sequence, point}]});});
+  const result = await client.history('point', 'realtime', range, {...cursor, sequence: '18446744073709551613'});
+  assert.equal(result.samples[0].point.value.value, '18446744073709551615');assert.equal(result.samples[0].configRevision, 'old-revision');
+  assert.match(url, /afterSessionEpoch=9007199254740993/);assert.match(url, /afterSequence=18446744073709551613/);assert.equal(result.nextAfter.nanos, 2);
+});
+test('trends rejects partial or unexpected point result rather than displaying a partial group', async () => {
+  const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
+  const client = createDataClient({projectId: 'project'}, async () => response({schemaVersion: 1, projectId: 'project', from: range.from, through: range.through, series: [{pointId: 'point', truncated: false, samples: []}]}));
+  await assert.rejects(client.trends(['point', 'second'], range), /范围/);
+});
+test('authorization failure stays observable as a status to clear UI state', async () => {
+  const client = createDataClient({projectId: 'project'}, async () => ({ok: false, status: 403, json: async () => ({message: 'denied'})}));
+  await assert.rejects(client.points({projectId: 'project'}), reason => reason.status === 403);
+});
+test('precise graphic point lookup does not accept a fuzzy result or cursor', async () => {
+  let requested;
+  const client = createDataClient({projectId: 'project', purpose: 'history'}, async url => {requested = url;return response({schemaVersion: 1, projectId: 'project', purpose: 'history', activeRevisionId: null, points: [metadata], nextAfterPointId: null});});
+  await client.points({projectId: 'project', exactPointId: 'point', limit: 32});
+  assert.match(requested, /exactPointId=point/);assert.doesNotMatch(requested, /[?&]q=|afterPointId=|channelKey=/);
+  await assert.rejects(client.points({projectId: 'project', exactPointId: 'other'}), /精确/);
+});
+test('history rejects a cursor that does not advance and samples outside the fixed window', async () => {
+  const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
+  const after = {seconds: '1', nanos: 2, nodeId: 'node', instanceId: 'instance', streamId: 'stream', sessionEpoch: '1', sequence: '2'};
+  const sample = {nodeId: 'node', instanceId: 'instance', configRevision: 'revision', streamId: 'stream', sessionEpoch: '1', sequence: '2', point};
+  const body = {schemaVersion: 1, projectId: 'project', pointId: 'point', from: range.from, through: range.through, samples: [sample], truncated: true, nextAfter: after};
+  const client = createDataClient({projectId: 'project'}, async () => response(body));
+  await assert.rejects(client.history('point', 'realtime', range, after), /游标/);
+  body.truncated = false;body.nextAfter = null;body.samples[0] = {...sample, point: {...point, receivedTime: {seconds: '2', nanos: 0}}};
+  await assert.rejects(client.history('point', 'realtime', range, null), /时间范围/);
+});
+test('old history channel filter does not replace the latest metadata source provenance', async () => {
+  const body = {schemaVersion: 1, projectId: 'project', purpose: 'history', activeRevisionId: 'revision', points: [{...metadata, sources: [{nodeId: 'new-node', channelId: 'new-channel', bindingId: 'binding', enabled: true}]}], nextAfterPointId: null};
+  const client = createDataClient({projectId: 'project', purpose: 'history'}, async () => response(body));
+  const result = await client.points({projectId: 'project', channelKey: 'old-channel-key'});
+  assert.equal(result.points[0].sources[0].nodeId, 'new-node');
+  body.points[0].historySources = ['realtime', 'realtime'];
+  await assert.rejects(client.points({projectId: 'project'}), /目录/);
+});

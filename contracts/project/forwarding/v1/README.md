@@ -1,0 +1,25 @@
+# 中心转发工程契约 v1
+
+本契约属于 SCADA 正式工程权威，配置经已授权草稿、派生运行工件和既有发布流程部署到本仓 Forward 独立进程。浏览器不访问纳管节点的本地管理 API。保存只改变草稿，不启用网络、不修改 activeRevision、不授权任何控制。
+
+源点选择使用专用只读 `GET /api/v1/forwarding/sources`，同一绑定核验 `forwarding.read + project.edit + point.read` 和工程工作区入口，不要求点位或采集通道写权限。查询包含 projectId/revisionId、limit（1～128，默认64）、afterPointId、nodeId 和 q（点名或ID，最多128字符）。响应携带 revisionRowVersion、nodes、points、nextAfterPointId；每点源状态为 active/disabled/unbound/ambiguous/unsupported，并保留 bindingId/channelId/nodeId/enabled/IOA/typeId 明细，不能把有配置来源描述为在线通信。前后修订与当前授权复核失败不返回混合页。该接口不生成新采集来源、不读取现场实时值。
+
+接口为 `GET/PUT /api/v1/forwarding/draft`、`GET /api/v1/forwarding/published`、`GET /api/v1/forwarding/operations`。快照是 `configuration: {schemaVersion: 1, projectId, destinations, mappings}`，读写信封和小回执分别见 `forwarding-api.schema.json`。草稿读取核验同一工程范围角色绑定的 `forwarding.read + project.edit + point.read`；写入和操作查证核验 `forwarding.edit + project.edit + point.read`，Origin/CSRF 和当前会话必须有效，事务提交前重新核验。上述同一绑定还必须具有工程工作区入口权限。已发布读取核验同一绑定的 `forwarding.read + point.read` 及工程或运行工作区入口。不能拼接不同角色的动作、入口和数据范围。
+
+写入携带 `operationId`、`expectedRevisionRowVersion` 和 `expectedConfigurationRowVersion`。旧修订没有配置时 configurationRowVersion 是 `"0"`，持久记录从 1 开始。所有版本为 canonical uint64 十进制字符串。双 CAS、点位与通道引用、正式生效基线和操作审计在同一事务校验并提交。同 actor、operationId 和完整输入重试返回原回执；更改输入或 actor 冲突，已提交回执不因后续编辑或发布变成可重复写入。提交结果未知保留原 operationId 查证，不生成新 ID 自动重发。保存后权限变化不能披露回执，响应仍须明确为结果未知。
+
+配置最多 2 MiB、128 个去向、4096 行映射、单去向 512 行。各对象 stable ID 为 1～64 个 ASCII 字符（首字母或数字，其余字母/数字/`_.:-`）；未知字段、浮点 NaN/Infinity、未知协议与 ASDU 类型一律拒绝。
+
+去向包含稳定 destinationId、名称、执行 nodeId、enabled、类型化协议设置、qualityLossPolicy 和发送策略。协议仅为 IEC104 Server、ModbusTCP Server、UDP Sender。IEC104 不接受控制 ASDU，时钟同步关闭；Modbus 写策略固定 reject；UDP profile 固定 powercomm.point.v1。禁用去向 nodeId 可为空，普通导入关闭去向和映射并清空节点分配，必须另行授权发布。
+
+映射只引用既有逻辑点，不创建第二个采集来源。保存始终核验源点存在、expectedPointType 和协议地址相容；同时启用的映射/去向要求唯一已启用 IEC104 输入来源、启用采集通道和同节点归属。仅支持 single_point/double_point/analog。direct 保持源值类型；scaleOffset 仅用于 real Analog，禁止整数来源强制转 double；boolInvert 仅用于 single_point；双点保持 0～3 原语义。
+
+IEC104 配置允许 CP56 ASDU 30/31/35/36（IOA 从 1 开始），分别表达单点、双点、scaled 整数 Analog、float Analog，目标站点时区必须有效。当前外部 Framework 的发送适配仅具备 30/36 的完整时标路径，31/35 在工件生成时明确拒绝并返回 `MODEL_FORWARD_OUTPUT_UNSUPPORTED`，不能将草稿表达能力描述为运行支持；双点和整数模拟量当前使用 UDP 或 Modbus。ASDU 36 编码为 Float32；线性变换结果可能按该协议精度舍入，保留 Float64 数值编码可选 UDP 原生载荷或 Modbus Float64。Modbus 地址按 unit/table/register 区间拒绝重叠，类型和寄存器数必须一致，单点为 Boolean、双点为 UInt16、整数 Analog 为 Int16/Int32、real Analog 为 Float64；双点不能编码为 Boolean。Modbus 无质量与时标字段，质量损失策略必须明确，默认 reject 可保存草稿但禁止生成运行工件，选择 allowWithDiagnostic 后才允许生成，不能宣称无损转发。框架进程内映射保留源时标和质量对象，接收时间独立记录；线上发送仍受目标协议的编码能力约束。
+
+UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 validity/11 个标志/原始质量码，以及可选源时标的种类和毫秒值。它不编码完整 TimeQuality（夏令时、时钟故障/未同步、闰秒、accuracy 和原始时间质量码等）、原始 precisionBits、源接收时间或业务点类别；解码后时标精度设置为固定值。缺失源时标以 kind=0 表达，原生 codec 拒绝显式无效时标，不用接收时间补造源时标。双点保持 int64 的 0～3 数值，双点类别由工程 `expectedPointType` 约定，报文自身不携带该业务类型。`qualityLossPolicy` 复用 Framework 的数据质量策略，不代表这些时间元数据细节可以完整往返；本切片不改写或分叉外部 profile，也不宣称 UDP 保存完整中心点语义。
+
+运行工件通过外部 Framework/app 原生 channel、point、DataOutput binding、mappingGroup 和 forwardRule 投影。派生对象 ID 使用 `fw-<kind>-<SHA256 前40位>`，摘要包含工程、去向、映射或源通道身份，生成时校验与所有输入 ID 无碰撞。多源通道按去向/源通道分组。禁止输出回写源点、重复输出地址、多个写入源、采集/输出端点闭环、跨节点源与任何直接控制通路。
+
+发送策略为 onChange/everyUpdate/periodic/changeOrPeriodic，周期 100～86400000 ms，死区有限非负。onChange 依据数据质量和值/死区判定；同值、同数据质量只有源时标变化时不触发输出，需选择 everyUpdate、periodic 或 changeOrPeriodic 的周期触发。状态类点死区固定为 0，目标死区只作用于模拟量。首切片 `durable` 固定 false；原生 Forward 的持久队列能力需通过中心逐目标恢复验收后再装配，不以此开关宣称持久送达。普通数据输出策略不提供完整 SOE 逐事件送达保证，SOE、控制回执和审计仍经各自专用交接边界处理。完整运行模型原有点数及字节预算包括派生输出点，不能借转发配置绕过容量上限。
+
+工程包记录编解码为当前切片的一部分；并不代表完整工程包导入/导出任务已交付。操作回执只作完整备份证据，不在普通工程导入/克隆后安装为新的成功执行结果。SanitizedTemplate 当前不支持。

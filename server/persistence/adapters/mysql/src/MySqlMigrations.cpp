@@ -9,6 +9,10 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_event_migrations);
     Q_INIT_RESOURCE(powercommscada_event_consumer_migrations);
     Q_INIT_RESOURCE(powercommscada_screen_migrations);
+    Q_INIT_RESOURCE(powercommscada_alarm_migrations);
+    Q_INIT_RESOURCE(powercommscada_equipment_migrations);
+    Q_INIT_RESOURCE(powercommscada_identity_administration_migrations);
+    Q_INIT_RESOURCE(powercommscada_forwarding_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -271,6 +275,59 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if (!scenes) return DbResult<QVector<MigrationDefinition>>::failure(scenes.error());
     migrations.push_back(MigrationDefinition{19, QStringLiteral("0019-screen-scenes"), MigrationPhase::Expand,
         {scenes.value()}, QStringLiteral("保留画面、资源及工程修订，核对新表和迁移审计后重试"), true});
+    const auto alarmRules = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0020_alarm_rules.sql"));
+    const auto alarmStates = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0021_alarm_runtime_states.sql"));
+    const auto alarmTransitions = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0021_alarm_transitions.sql"));
+    if (!alarmRules || !alarmStates || !alarmTransitions)
+        return DbResult<QVector<MigrationDefinition>>::failure(!alarmRules ? alarmRules.error()
+            : !alarmStates ? alarmStates.error() : alarmTransitions.error());
+    migrations.push_back(MigrationDefinition{20, QStringLiteral("0020-alarm-rules"), MigrationPhase::Expand,
+        {alarmRules.value()}, QStringLiteral("保留告警规则与工程修订，核对草稿引用和迁移审计后重试"), true});
+    migrations.push_back(MigrationDefinition{21, QStringLiteral("0021-alarm-runtime"), MigrationPhase::Expand,
+        {alarmStates.value(), alarmTransitions.value()}, QStringLiteral("保留告警状态、转换及确认，不能将恢复检查点当作实时同步"), true});
+    const auto alarmRecovery = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0022_alarm_recovery_records.sql"));
+    if (!alarmRecovery) return DbResult<QVector<MigrationDefinition>>::failure(alarmRecovery.error());
+    migrations.push_back(MigrationDefinition{22, QStringLiteral("0022-alarm-recovery"), MigrationPhase::Expand,
+        {alarmRecovery.value()}, QStringLiteral("保留原始输入、隔离重建记录和消费检查点，不恢复为当前告警或执行资格"), true});
+    const auto anchors = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0023_alarm_recovery_anchors.sql"));
+    const auto anchorPoints = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0023_alarm_recovery_anchor_points.sql"));
+    if (!anchors || !anchorPoints)
+        return DbResult<QVector<MigrationDefinition>>::failure(!anchors ? anchors.error() : anchorPoints.error());
+    migrations.push_back(MigrationDefinition{23, QStringLiteral("0023-alarm-recovery-anchors"), MigrationPhase::Expand,
+        {anchors.value(),anchorPoints.value()}, QStringLiteral("保留快照与事件游标映射、原规则指纹和点范围索引；恢复仍只作为陈旧历史证据"), true});
+    const auto alarmCheckpoints = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0024_alarm_recovery_checkpoints.sql"));
+    if (!alarmCheckpoints) return DbResult<QVector<MigrationDefinition>>::failure(alarmCheckpoints.error());
+    migrations.push_back(MigrationDefinition{24, QStringLiteral("0024-alarm-recovery-checkpoints"), MigrationPhase::Expand,
+        {alarmCheckpoints.value()}, QStringLiteral("保留同步边界后冻结的原告警状态、计时与确认；禁止用最新状态补配旧边界或恢复当前执行资格"), true});
+    const auto alarmHistoryIndex = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0025_alarm_transition_history_index.sql"));
+    if (!alarmHistoryIndex) return DbResult<QVector<MigrationDefinition>>::failure(alarmHistoryIndex.error());
+    migrations.push_back(MigrationDefinition{25, QStringLiteral("0025-alarm-transition-history-index"), MigrationPhase::Expand,
+        {alarmHistoryIndex.value()}, QStringLiteral("保留全部原告警转换、确认与 ordinal；核对查询索引和迁移审计后重试，不清空历史"), true});
+    const auto equipmentDirectories = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0026_equipment_directories.sql"));
+    const auto equipmentOperations = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0026_equipment_operations.sql"));
+    if (!equipmentDirectories || !equipmentOperations)
+        return DbResult<QVector<MigrationDefinition>>::failure(!equipmentDirectories ? equipmentDirectories.error() : equipmentOperations.error());
+    migrations.push_back(MigrationDefinition{26, QStringLiteral("0026-equipment-directories"), MigrationPhase::Expand,
+        {equipmentDirectories.value(), equipmentOperations.value()}, QStringLiteral("保留设备目录、修订和操作幂等记录，核对迁移审计后重试"), true});
+    QStringList administrationStatements;
+    for (const QString &file : {QStringLiteral("0027_01_identity_system_subjects.sql"),
+                               QStringLiteral("0027_02_identity_administration_audit.sql"),
+                               QStringLiteral("0027_03_identity_project_users.sql"),
+                               QStringLiteral("0027_04_identity_project_roles.sql"),
+                               QStringLiteral("0027_05_identity_project_users_backfill.sql"),
+                               QStringLiteral("0027_06_identity_project_roles_backfill.sql")}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        administrationStatements.push_back(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{27, QStringLiteral("0027-identity-administration"), MigrationPhase::Expand,
+        administrationStatements, QStringLiteral("保留系统主体、工程归属与全部审计；回填包含停用绑定，失败核对迁移审计后重试，不清空旧授权或审计"), true});
+    const auto forwardingConfigurations = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0028_forwarding_configurations.sql"));
+    const auto forwardingOperations = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0028_forwarding_operations.sql"));
+    if (!forwardingConfigurations || !forwardingOperations)
+        return DbResult<QVector<MigrationDefinition>>::failure(!forwardingConfigurations ? forwardingConfigurations.error() : forwardingOperations.error());
+    migrations.push_back(MigrationDefinition{28, QStringLiteral("0028-forwarding-configurations"), MigrationPhase::Expand,
+        {forwardingConfigurations.value(), forwardingOperations.value()}, QStringLiteral("保留中心转发草稿、修订及持久操作记录，核对迁移审计和引用后重试，不以保存替代节点应用"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

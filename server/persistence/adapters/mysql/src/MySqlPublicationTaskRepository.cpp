@@ -1,3 +1,8 @@
+#include <QCryptographicHash>
+#include "MySqlDriverRegistration.h"
+#include "ForwardingPersistencePrivate.h"
+#include "ForwardingArtifactPrivate.h"
+#include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -66,7 +71,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     ThreadBoundResource owner;
     QString connectionName;
@@ -94,7 +99,7 @@ MySqlPublicationTaskRepository::connect(const MySqlProbeConfig &config,
     const QString name = QStringLiteral("powercommscada-publication-task-%1")
         .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -441,7 +446,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     revision.finish();
     QSqlQuery storedArtifact(m_impl->database);
     storedArtifact.prepare(QStringLiteral(
-        "SELECT source_row_version, model_sha256, row_version "
+        "SELECT source_row_version, model_sha256, row_version, model_json "
         "FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? FOR UPDATE"));
     storedArtifact.addBindValue(artifact.revisionId);
     storedArtifact.addBindValue(artifact.nodeId);
@@ -451,11 +456,21 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     if (!storedArtifact.next()
         || storedArtifact.value(0).toULongLong() != artifact.sourceRowVersion
         || storedArtifact.value(1).toString().toLatin1() != artifact.modelSha256
-        || storedArtifact.value(2).toULongLong() != artifact.rowVersion)
+        || storedArtifact.value(2).toULongLong() != artifact.rowVersion
+        || storedArtifact.value(3).toByteArray()!=artifact.modelJson)
         return fail(error(DbErrorCode::Conflict,
             QStringLiteral("节点工件已变化或不存在"),
             QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
     storedArtifact.finish();
+    const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
+        artifact.projectId,artifact.revisionId,artifact.nodeId,artifact.modelJson);
+    if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    const auto equipmentReferences = validateEquipmentReferences(m_impl->database,
+        artifact.projectId, artifact.revisionId);
+    if (!equipmentReferences) return fail(equipmentReferences.error());
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        artifact.projectId, artifact.revisionId);
+    if (!forwardingReferences) return fail(forwardingReferences.error());
     QSqlQuery insert(m_impl->database);
     insert.prepare(QStringLiteral(
         "INSERT INTO project_publication_tasks "
@@ -479,13 +494,11 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
             QStringLiteral("PUBLICATION_TASK_INSERT_FAILED")));
     insert.finish();
     if (!m_impl->database.commit()) {
-        const QSqlError source = m_impl->database.lastError();
-        const bool unknown = source.type() == QSqlError::ConnectionError;
-        if (!unknown) m_impl->database.rollback();
-        return Result::failure(error(
-            unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
-            unknown ? QStringLiteral("发布任务提交结果未知，请按任务 ID 查证")
-                    : QStringLiteral("无法提交发布任务事务"),
+        // QMYSQL may report a lost COMMIT acknowledgement as StatementError.
+        // Retire this session and verify through the stable publication ID.
+        m_impl->database.close();
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("发布任务提交结果未知，请按任务 ID 查证"),
             QStringLiteral("PUBLICATION_TASK_COMMIT_FAILED")));
     }
     const auto stored = find(publicationId);
@@ -779,7 +792,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         "t.expected_actual_revision, t.source_row_version, "
         "t.artifact_row_version, t.model_sha256, t.activation_required, "
         "t.task_status, t.row_version, r.project_id, r.revision_status, "
-        "r.row_version, a.source_row_version, a.row_version, a.model_sha256 "
+        "r.row_version, a.source_row_version, a.row_version, a.model_sha256, a.model_json "
         "FROM project_publication_tasks t "
         "JOIN project_revisions r ON r.revision_id=t.revision_id "
         "JOIN project_node_runtime_artifacts a "
@@ -796,6 +809,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const quint64 sourceVersion = taskRow.value(4).toULongLong();
     const quint64 artifactVersion = taskRow.value(5).toULongLong();
     const QString digest = taskRow.value(6).toString();
+    const QByteArray candidateModel=taskRow.value(16).toByteArray();
     const bool activationRequired = taskRow.value(7).toBool();
     const bool sourceValid = taskRow.value(0).toString() == projectId
         && taskRow.value(8).toString()
@@ -828,6 +842,16 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         || nodes.value(1).toULongLong() != 1
         || nodes.value(2).toString() != nodeId) return conflict();
     nodes.finish();
+
+    const auto equipmentReferences=validateEquipmentReferences(m_impl->database,projectId,revisionId);
+    if (!equipmentReferences) return fail(equipmentReferences.error());
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        projectId, revisionId);
+    if (!forwardingReferences) return fail(forwardingReferences.error());
+    if (QCryptographicHash::hash(candidateModel,QCryptographicHash::Sha256).toHex()!=digest.toLatin1())return conflict();
+    const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
+        projectId,revisionId,nodeId,candidateModel);
+    if (!forwardingArtifact) return fail(forwardingArtifact.error());
 
     QSqlQuery revisionUpdate(m_impl->database);
     revisionUpdate.prepare(QStringLiteral(

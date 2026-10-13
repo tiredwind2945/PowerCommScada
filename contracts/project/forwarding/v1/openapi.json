@@ -1,0 +1,300 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SCADA authoritative forwarding configuration",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/forwarding/draft": {
+      "get": {
+        "operationId": "GetForwardingDraft",
+        "responses": {
+          "200": {
+            "description": "Current authorized snapshot or original durable save receipt"
+          },
+          "400": {
+            "description": "Invalid or unsupported configuration"
+          },
+          "403": {
+            "description": "Current scope/action authorization denied"
+          },
+          "404": {
+            "description": "Project/revision/operation unavailable"
+          },
+          "409": {
+            "description": "Version, operation or reference conflict"
+          },
+          "503": {
+            "description": "Storage unavailable or save result unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          },
+          {
+            "name": "revisionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "PutForwardingDraft",
+        "responses": {
+          "200": {
+            "description": "Current authorized snapshot or original durable save receipt"
+          },
+          "400": {
+            "description": "Invalid or unsupported configuration"
+          },
+          "403": {
+            "description": "Current scope/action authorization denied"
+          },
+          "404": {
+            "description": "Project/revision/operation unavailable"
+          },
+          "409": {
+            "description": "Version, operation or reference conflict"
+          },
+          "503": {
+            "description": "Storage unavailable or save result unknown"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "forwarding-api.schema.json#/$defs/saveRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/forwarding/published": {
+      "get": {
+        "operationId": "GetForwardingPublished",
+        "responses": {
+          "200": {
+            "description": "Current authorized snapshot or original durable save receipt"
+          },
+          "400": {
+            "description": "Invalid or unsupported configuration"
+          },
+          "403": {
+            "description": "Current scope/action authorization denied"
+          },
+          "404": {
+            "description": "Project/revision/operation unavailable"
+          },
+          "409": {
+            "description": "Version, operation or reference conflict"
+          },
+          "503": {
+            "description": "Storage unavailable or save result unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/forwarding/operations": {
+      "get": {
+        "operationId": "GetForwardingOperations",
+        "responses": {
+          "200": {
+            "description": "Current authorized snapshot or original durable save receipt"
+          },
+          "400": {
+            "description": "Invalid or unsupported configuration"
+          },
+          "403": {
+            "description": "Current scope/action authorization denied"
+          },
+          "404": {
+            "description": "Project/revision/operation unavailable"
+          },
+          "409": {
+            "description": "Version, operation or reference conflict"
+          },
+          "503": {
+            "description": "Storage unavailable or save result unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          },
+          {
+            "name": "operationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/forwarding/sources": {
+      "get": {
+        "operationId": "GetForwardingSources",
+        "description": "Same role binding must satisfy forwarding.read, project.edit, point.read and engineering workspace entry; no channel.edit or point.edit is required. Read-only draft source projection, not device traffic.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          },
+          {
+            "name": "revisionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 128,
+              "default": 64
+            }
+          },
+          {
+            "name": "afterPointId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                  "not": {
+                    "pattern": "[\\r\\n]"
+                  }
+                },
+                {
+                  "const": ""
+                }
+              ]
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                  "not": {
+                    "pattern": "[\\r\\n]"
+                  }
+                },
+                {
+                  "const": ""
+                }
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stable authorized revision page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "forwarding-api.schema.json#/$defs/sourceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query"
+          },
+          "403": {
+            "description": "Current action/scope/workspace authorization denied"
+          },
+          "404": {
+            "description": "Project or draft unavailable"
+          },
+          "409": {
+            "description": "Revision changed during read"
+          },
+          "503": {
+            "description": "Storage unavailable or queue saturated"
+          }
+        }
+      }
+    }
+  }
+}

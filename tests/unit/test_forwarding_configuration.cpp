@@ -1,0 +1,104 @@
+#include "powercommscada/project/ForwardingConfiguration.h"
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTest>
+#include <limits>
+
+using namespace powercommscada::project;
+namespace {
+ForwardingConfiguration sample()
+{
+    ForwardingConfiguration c;c.projectId="project-1";
+    ForwardingDestination d;d.destinationId="upstream-1";d.name=QStringLiteral("上级主站");d.nodeId="node-1";d.enabled=true;d.iec104Server=ForwardingIec104ServerSettings{};d.qualityLossPolicy=ForwardingQualityLossPolicy::AllowWithDiagnostic;c.destinations.append(d);
+    ForwardingMapping m;m.mappingId="mapping-1";m.destinationId=d.destinationId;m.sourcePointId="point-1";m.enabled=true;m.iec104Address=ForwardingIec104Address{10,30};c.mappings.append(m);return c;
+}
+QByteArray bytes(const QJsonObject&o){return QJsonDocument(o).toJson(QJsonDocument::Compact);}
+LogicalPoint point(LogicalPointType type,quint8 asdu)
+{LogicalPoint p;p.projectId="project-1";p.revisionId="draft-1";p.pointId="point-1";p.name="point";p.type=type;p.iec104Inputs.append({"input-1","channel-1",1,asdu,true});return p;}
+void useModbus(ForwardingConfiguration&c)
+{auto&d=c.destinations[0];d.protocol=ForwardingProtocol::ModbusTcpServer;d.iec104Server.reset();d.modbusTcpServer=ForwardingModbusTcpServerSettings{};auto&m=c.mappings[0];m.iec104Address.reset();m.modbusAddress=ForwardingModbusAddress{};m.modbusAddress->table=ForwardingModbusTable::Coil;m.modbusAddress->valueEncoding=ForwardingModbusEncoding::Boolean;}
+}
+class ForwardingConfigurationTest final:public QObject {
+    Q_OBJECT
+private slots:
+    void strictBoundedIdentityAndLosslessRoundTrip();
+    void rejectsUnknownFieldsWrongTypesAndUnsupportedControl();
+    void bindingsReserveAddressesEvenWhenDisabled();
+    void rejectsOverlappingModbusRangesAndListenerEndpoints();
+    void doublePointRetainsRawSemanticsAndCannotInvert();
+    void integerAnalogCannotPassThroughDoubleTransformation();
+    void typedProtocolsAndSendPoliciesAreBoundedAndNoControl();
+    void sourceReferencesDistinguishUnassignedDisabledAndActive();
+    void validatesRecordReceiptsAndStableDerivedIds();
+    void everyObjectBudgetIncludesDisabledConfiguration();
+};
+void ForwardingConfigurationTest::strictBoundedIdentityAndLosslessRoundTrip()
+{
+    QVERIFY(isForwardingIdentifier(QString(64,'a')));QVERIFY(!isForwardingIdentifier(QString(65,'a')));QVERIFY(!isForwardingIdentifier(u"a\n"));QVERIFY(!isForwardingIdentifier(u"_a"));
+    auto c=sample();QString error;QVERIFY2(validateForwardingConfiguration(c,&error),qPrintable(error));auto data=encodeForwardingConfiguration(c);ForwardingConfiguration decoded;QVERIFY2(decodeForwardingConfiguration(data,&decoded,&error),qPrintable(error));QCOMPARE(encodeForwardingConfiguration(decoded),data);
+    c.mappings[0].expectedPointType=LogicalPointType::Analog;c.mappings[0].iec104Address->typeId=36;c.mappings[0].operation=ForwardingOperation::ScaleOffset;c.mappings[0].scale=0.12345678901234567;c.mappings[0].offset=-1.2345678901234567;
+    QVERIFY(decodeForwardingConfiguration(encodeForwardingConfiguration(c),&decoded));QCOMPARE(decoded.mappings[0].scale,c.mappings[0].scale);QCOMPARE(decoded.mappings[0].offset,c.mappings[0].offset);
+}
+void ForwardingConfigurationTest::rejectsUnknownFieldsWrongTypesAndUnsupportedControl()
+{
+    auto o=forwardingConfigurationToJson(sample());ForwardingConfiguration decoded;QString error;
+    o.insert("approved",true);QVERIFY(!decodeForwardingConfiguration(bytes(o),&decoded,&error));QVERIFY(!error.isEmpty());o.remove("approved");
+    auto ds=o["destinations"].toArray();auto d=ds[0].toObject();auto settings=d["iec104Server"].toObject();settings["port"]="2404";d["iec104Server"]=settings;ds[0]=d;o["destinations"]=ds;QVERIFY(!decodeForwardingConfiguration(bytes(o),&decoded));
+    auto c=sample();c.mappings[0].iec104Address->typeId=45;QVERIFY(!validateForwardingConfiguration(c));c=sample();c.destinations[0].iec104Server->clockSynchronizationEnabled=true;QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();c.destinations[0].iec104Server->stationTimeZone="unknown/timezone";QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();c.destinations[0].sendPolicy.durable=true;QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();c.mappings[0].scale=std::numeric_limits<double>::infinity();QVERIFY(!validateForwardingConfiguration(c));QVERIFY(encodeForwardingConfiguration(c).isEmpty());
+}
+void ForwardingConfigurationTest::bindingsReserveAddressesEvenWhenDisabled()
+{
+    auto c=sample();auto m=c.mappings[0];m.mappingId="mapping-2";m.enabled=false;m.sourcePointId="point-2";m.iec104Address->typeId=31;m.expectedPointType=LogicalPointType::DoublePoint;c.mappings.append(m);
+    QVERIFY(!validateForwardingConfiguration(c));c.mappings[1].iec104Address->ioa=11;QVERIFY(validateForwardingConfiguration(c));
+    c.mappings[1].destinationId="missing";QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();c.mappings[0].udpAddress=ForwardingUdpAddress{"also-present"};QVERIFY(!validateForwardingConfiguration(c));
+}
+void ForwardingConfigurationTest::rejectsOverlappingModbusRangesAndListenerEndpoints()
+{
+    auto c=sample();useModbus(c);auto&m=c.mappings[0];m.expectedPointType=LogicalPointType::Analog;m.modbusAddress->table=ForwardingModbusTable::InputRegister;m.modbusAddress->offset=10;m.modbusAddress->valueEncoding=ForwardingModbusEncoding::Float64;m.modbusAddress->registerCount=4;
+    auto m2=m;m2.mappingId="mapping-2";m2.sourcePointId="point-2";m2.modbusAddress->offset=13;c.mappings.append(m2);QVERIFY(!validateForwardingConfiguration(c));c.mappings[1].modbusAddress->offset=14;QVERIFY(validateForwardingConfiguration(c));
+    c.mappings[1].modbusAddress->offset=65535;QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();auto d=c.destinations[0];d.destinationId="dest-2";d.iec104Server->listenAddress="127.0.0.1";c.destinations.append(d);QVERIFY(!validateForwardingConfiguration(c));c.destinations[1].iec104Server->port=2405;QVERIFY(validateForwardingConfiguration(c));
+}
+void ForwardingConfigurationTest::doublePointRetainsRawSemanticsAndCannotInvert()
+{
+    auto c=sample();auto&m=c.mappings[0];m.expectedPointType=LogicalPointType::DoublePoint;m.iec104Address->typeId=31;QVERIFY(validateForwardingConfiguration(c));QVERIFY(validateForwardingSourcePoint(m,point(LogicalPointType::DoublePoint,31)));
+    m.operation=ForwardingOperation::BoolInvert;QVERIFY(!validateForwardingConfiguration(c));m.operation=ForwardingOperation::Direct;useModbus(c);m.modbusAddress->table=ForwardingModbusTable::InputRegister;m.modbusAddress->valueEncoding=ForwardingModbusEncoding::UInt16;QVERIFY(validateForwardingConfiguration(c));m.modbusAddress->valueEncoding=ForwardingModbusEncoding::Boolean;QVERIFY(!validateForwardingConfiguration(c));
+}
+void ForwardingConfigurationTest::integerAnalogCannotPassThroughDoubleTransformation()
+{
+    auto c=sample();auto&m=c.mappings[0];m.expectedPointType=LogicalPointType::Analog;m.iec104Address->typeId=35;auto p=point(LogicalPointType::Analog,11);QVERIFY(validateForwardingConfiguration(c));QVERIFY(validateForwardingSourcePoint(m,p));
+    m.operation=ForwardingOperation::ScaleOffset;m.scale=2;QVERIFY(!validateForwardingConfiguration(c));m.iec104Address->typeId=36;QVERIFY(validateForwardingConfiguration(c));QVERIFY(!validateForwardingSourcePoint(m,p));
+    p.iec104Inputs[0].typeId=13;QVERIFY(validateForwardingSourcePoint(m,p));m.operation=ForwardingOperation::Direct;m.scale=1;m.iec104Address->typeId=35;QVERIFY(!validateForwardingSourcePoint(m,p));
+    useModbus(c);m.modbusAddress->table=ForwardingModbusTable::InputRegister;m.modbusAddress->valueEncoding=ForwardingModbusEncoding::Float64;m.modbusAddress->registerCount=4;QVERIFY(validateForwardingSourcePoint(m,p));p.iec104Inputs[0].typeId=11;QVERIFY(!validateForwardingSourcePoint(m,p));
+}
+void ForwardingConfigurationTest::typedProtocolsAndSendPoliciesAreBoundedAndNoControl()
+{
+    auto c=sample();useModbus(c);c.destinations[0].modbusTcpServer->writePolicy="emitDataInput";QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();auto&d=c.destinations[0];d.iec104Server.reset();d.protocol=ForwardingProtocol::UdpSender;d.udpSender=ForwardingUdpSenderSettings{};d.udpSender->remoteAddress="127.0.0.1";d.udpSender->remotePort=12345;c.mappings[0].iec104Address.reset();c.mappings[0].udpAddress=ForwardingUdpAddress{"status-1"};QVERIFY(validateForwardingConfiguration(c));
+    ForwardingConfiguration decoded;QVERIFY(decodeForwardingConfiguration(encodeForwardingConfiguration(c),&decoded));d.udpSender->payloadProfileId="custom-script";QVERIFY(!validateForwardingConfiguration(c));d.udpSender->payloadProfileId="powercomm.point.v1";d.sendPolicy.deadband=-1;QVERIFY(!validateForwardingConfiguration(c));d.sendPolicy.deadband=0;d.sendPolicy.intervalMs=99;QVERIFY(!validateForwardingConfiguration(c));d.sendPolicy.intervalMs=100;d.udpSender->maximumPendingBatches=4097;QVERIFY(!validateForwardingConfiguration(c));
+}
+void ForwardingConfigurationTest::sourceReferencesDistinguishUnassignedDisabledAndActive()
+{
+    auto c=sample();auto refs=forwardingSourceReferences(c);QCOMPARE(refs.size(),1);QVERIFY(refs[0].active);QCOMPARE(refs[0].nodeId,"node-1");
+    c.destinations[0].enabled=false;c.destinations[0].nodeId.clear();QVERIFY(validateForwardingConfiguration(c));refs=forwardingSourceReferences(c);QVERIFY(!refs[0].active);QVERIFY(refs[0].nodeId.isEmpty());c.destinations[0].enabled=true;QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();auto p=point(LogicalPointType::DoublePoint,31);QVERIFY(!validateForwardingSourcePoint(c.mappings[0],p));
+}
+void ForwardingConfigurationTest::validatesRecordReceiptsAndStableDerivedIds()
+{
+    auto c=sample();auto data=encodeForwardingConfiguration(c);ForwardingConfigurationRecord r{"project-1","revision-1",1,data,QCryptographicHash::hash(data,QCryptographicHash::Sha256)};QVERIFY(validateForwardingConfigurationRecord(r));r.sha256[0]^=1;QVERIFY(!validateForwardingConfigurationRecord(r));
+    const auto a=forwardingRuntimeId(u"point",u"project-1",u"dest-1",u"mapping-1");QVERIFY(isForwardingIdentifier(a));QCOMPARE(a,forwardingRuntimeId(u"point",u"project-1",u"dest-1",u"mapping-1"));QVERIFY(a!=forwardingRuntimeId(u"binding",u"project-1",u"dest-1",u"mapping-1"));QVERIFY(a!=forwardingRuntimeId(u"point",u"project-1",u"dest-1",u"mapping-2"));QVERIFY(a!=forwardingRuntimeId(u"point",u"project-2",u"dest-1",u"mapping-1"));
+    ForwardingOperationRecord op{"project-1","revision-1","operation-1","actor-1",QByteArray(32,'a'),QByteArray(32,'b'),1,2,QDateTime::currentDateTimeUtc()};QVERIFY(validateForwardingOperationRecord(op));op.configurationRowVersion=0;QVERIFY(!validateForwardingOperationRecord(op));
+}
+void ForwardingConfigurationTest::everyObjectBudgetIncludesDisabledConfiguration()
+{
+    auto c=sample();c.mappings.clear();for(int i=0;i<513;++i){auto m=sample().mappings[0];m.mappingId=QStringLiteral("map-%1").arg(i);m.iec104Address->ioa=quint32(i+1);m.enabled=false;c.mappings.append(m);}QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
+    c=sample();c.destinations.clear();c.mappings.clear();for(int i=0;i<129;++i){auto d=sample().destinations[0];d.destinationId=QStringLiteral("dest-%1").arg(i);d.nodeId.clear();d.enabled=false;c.destinations.append(d);}QVERIFY(!validateForwardingConfiguration(c));
+    ForwardingConfiguration decoded;QVERIFY(!decodeForwardingConfiguration(QByteArray(MaximumForwardingConfigurationBytes+1,' '),&decoded));
+}
+QTEST_GUILESS_MAIN(ForwardingConfigurationTest)
+#include "test_forwarding_configuration.moc"

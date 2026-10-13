@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "projectId": "project-1",
+  "destinations": [
+    {
+      "destinationId": "upstream-1",
+      "name": "上级主站",
+      "nodeId": "node-1",
+      "enabled": false,
+      "protocol": "iec104Server",
+      "qualityLossPolicy": "allowWithDiagnostic",
+      "sendPolicy": {
+        "mode": "changeOrPeriodic",
+        "deadband": 0,
+        "intervalMs": 1000,
+        "durable": false
+      },
+      "iec104Server": {
+        "listenAddress": "127.0.0.1",
+        "port": 2404,
+        "commonAddress": 1,
+        "maximumConnections": 4,
+        "independentSessions": false,
+        "interrogationEnabled": true,
+        "clockSynchronizationEnabled": false,
+        "stationTimeZone": "UTC"
+      }
+    }
+  ],
+  "mappings": [
+    {
+      "mappingId": "mapping-1",
+      "destinationId": "upstream-1",
+      "sourcePointId": "point-1",
+      "expectedPointType": "single_point",
+      "enabled": false,
+      "operation": "direct",
+      "scale": 1,
+      "offset": 0,
+      "iec104Address": {
+        "ioa": 10,
+        "typeId": 30
+      }
+    }
+  ]
+}

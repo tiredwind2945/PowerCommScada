@@ -51,6 +51,10 @@ struct RuntimeModelSource
 {
     QVector<RuntimeIec104ChannelSource> channels;
     QVector<RuntimePointSource> points;
+    // Canonical domain-value snapshot from the project adapter, described by
+    // contracts/project/forwarding/v1. No protocol objects cross this boundary.
+    QString projectId;
+    QByteArray forwardingConfigurationJson;
 };
 
 struct RuntimeModelBuildResult

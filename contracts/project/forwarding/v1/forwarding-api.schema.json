@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/forwarding/v1/forwarding-api.schema.json",
+  "$defs": {
+    "saveRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "expectedRevisionRowVersion",
+        "expectedConfigurationRowVersion",
+        "configuration"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "expectedRevisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "expectedConfigurationRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "configuration": {
+          "$ref": "forwarding-configuration.schema.json"
+        }
+      }
+    },
+    "readResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "revisionRowVersion",
+        "configurationRowVersion",
+        "configuration",
+        "contentSha256"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "configurationRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "configuration": {
+          "$ref": "forwarding-configuration.schema.json"
+        },
+        "contentSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        }
+      }
+    },
+    "saveReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "configurationRowVersion",
+        "revisionRowVersion",
+        "contentSha256",
+        "replayed"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "configurationRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "contentSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sourceReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bindingId",
+        "channelId",
+        "nodeId",
+        "enabled",
+        "ioa",
+        "typeId"
+      ],
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "channelId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "ioa": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "typeId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      }
+    },
+    "sourcePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "name",
+        "type",
+        "unit",
+        "sourceStatus",
+        "sources"
+      ],
+      "properties": {
+        "pointId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "single_point",
+            "double_point",
+            "analog",
+            "counter",
+            "enumeration",
+            "text"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "sourceStatus": {
+          "type": "string",
+          "enum": [
+            "active",
+            "disabled",
+            "unbound",
+            "ambiguous",
+            "unsupported"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/sourceReference"
+          }
+        }
+      }
+    },
+    "sourceResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "revisionRowVersion",
+        "nodes",
+        "points",
+        "nextAfterPointId"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nodeId"
+            ],
+            "properties": {
+              "nodeId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "not": {
+                  "pattern": "[\\r\\n]"
+                }
+              }
+            }
+          }
+        },
+        "points": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/sourcePoint"
+          }
+        },
+        "nextAfterPointId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+              "not": {
+                "pattern": "[\\r\\n]"
+              }
+            },
+            {
+              "const": ""
+            }
+          ]
+        }
+      }
+    }
+  }
+}

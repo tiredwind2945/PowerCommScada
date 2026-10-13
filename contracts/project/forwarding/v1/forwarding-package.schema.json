@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/forwarding/v1/forwarding-package.schema.json",
+  "title": "SCADA forwarding configuration and operation package evidence v1",
+  "oneOf": [
+    {"$ref": "#/$defs/configurationRecord"},
+    {"$ref": "#/$defs/operationRecord"}
+  ],
+  "$defs": {
+    "identifier": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", "not": {"pattern": "[\\r\\n]"}},
+    "positiveVersion": {"type": "string", "minLength": 1, "maxLength": 20, "pattern": "^[1-9][0-9]*$", "not": {"pattern": "[\\r\\n]"}, "description": "Canonical uint64 decimal, 1..18446744073709551615; decoder enforces the upper bound."},
+    "sha256": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "configurationRecord": {
+      "type": "object", "additionalProperties": false,
+      "required": ["recordType", "schemaVersion", "projectId", "revisionId", "rowVersion", "contentSha256", "configuration"],
+      "properties": {
+        "recordType": {"const": "forwardingConfiguration"}, "schemaVersion": {"const": 1},
+        "projectId": {"$ref": "#/$defs/identifier"}, "revisionId": {"$ref": "#/$defs/identifier"},
+        "rowVersion": {"$ref": "#/$defs/positiveVersion"}, "contentSha256": {"$ref": "#/$defs/sha256"},
+        "configuration": {"$ref": "forwarding-configuration.schema.json"}
+      }
+    },
+    "operationRecord": {
+      "type": "object", "additionalProperties": false,
+      "required": ["recordType", "schemaVersion", "projectId", "revisionId", "operationId", "actorUserId", "requestSha256", "contentSha256", "configurationRowVersion", "revisionRowVersion", "createdAt"],
+      "properties": {
+        "recordType": {"const": "forwardingOperation"}, "schemaVersion": {"const": 1},
+        "projectId": {"$ref": "#/$defs/identifier"}, "revisionId": {"$ref": "#/$defs/identifier"},
+        "operationId": {"$ref": "#/$defs/identifier"}, "actorUserId": {"$ref": "#/$defs/identifier"},
+        "requestSha256": {"$ref": "#/$defs/sha256"}, "contentSha256": {"$ref": "#/$defs/sha256"},
+        "configurationRowVersion": {"$ref": "#/$defs/positiveVersion"}, "revisionRowVersion": {"$ref": "#/$defs/positiveVersion"},
+        "createdAt": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}
+      }
+    }
+  }
+}

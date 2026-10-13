@@ -3,6 +3,12 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/ScreenHttpApi.h"
+#include "powercommscada/app/EquipmentHttpApi.h"
+#include "powercommscada/app/ForwardingHttpApi.h"
+#include "powercommscada/app/RuntimeCatalogHttpApi.h"
+#include "powercommscada/app/RealtimePointSetHttpApi.h"
+#include "powercommscada/app/RealtimePointSetWebSocketApi.h"
+
 #include "powercommscada/app/DraftArtifactComposition.h"
 #include "powercommscada/app/EventInputComposition.h"
 #include "powercommscada/app/SecretProvider.h"
@@ -440,6 +446,9 @@ bool Application::start(QString *error)
     }
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
     if (m_screenHttpApi) m_screenHttpApi->resume();
+    if (m_equipmentHttpApi) m_equipmentHttpApi->resume();
+    if (m_forwardingHttpApi) m_forwardingHttpApi->resume();
+    if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->resume();
 
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
         if (m_publicationDispatch) {
@@ -449,6 +458,9 @@ bool Application::start(QString *error)
         stopHistoryBatches();
         if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
         if (m_screenHttpApi) m_screenHttpApi->stop();
+        if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
+        if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
+        if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
         stopPointCheckpoints();
         if (m_publicationPreparation) m_publicationPreparation->stop();
         if (m_draftArtifacts) m_draftArtifacts->stop();
@@ -487,6 +499,9 @@ void Application::stop()
     if (m_eventHistoryRecovery) m_eventHistoryRecovery->stop();
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
     if (m_screenHttpApi) m_screenHttpApi->stop();
+    if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
+    if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
+    if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
     stopPointCheckpoints();
     if (m_publicationPreparation) {
         QString publicationError;
@@ -711,6 +726,48 @@ void Application::registerRoutes()
         const QSet<QString> allowedOrigins = policy.allowedOrigins;
         m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
             *m_authentication, policy);
+        m_runtimeCatalogHttpApi = std::make_unique<RuntimeCatalogHttpApi>(
+            *m_authentication, createMySqlRuntimeCatalogBackendFactory(m_config.identity, m_secrets));
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/runtime/catalog/projects"),
+            [this](const transport::HttpRequest &request) { return m_runtimeCatalogHttpApi->projects(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/runtime/catalog/channels"),
+            [this](const transport::HttpRequest &request) { return m_runtimeCatalogHttpApi->channels(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/runtime/catalog/points"),
+            [this](const transport::HttpRequest &request) { return m_runtimeCatalogHttpApi->points(request); });
+        m_health.addCheck(QStringLiteral("runtime-catalog"), [this] {
+            return HealthCheckResult{m_runtimeCatalogHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("inFlight=%1; rejected=%2").arg(m_runtimeCatalogHttpApi->inFlight()).arg(m_runtimeCatalogHttpApi->rejectedCount())};
+        });
+        m_forwardingHttpApi = std::make_unique<ForwardingHttpApi>(*m_authentication, policy,
+            createMySqlForwardingHttpBackendFactory(m_config.identity, m_secrets));
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/draft"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->draft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/forwarding/draft"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->saveDraft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/sources"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->sources(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/published"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->published(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/operations"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->operation(request); });
+        m_health.addCheck(QStringLiteral("forwarding-tasks"), [this] {
+            return HealthCheckResult{m_forwardingHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("inFlight=%1; rejected=%2").arg(m_forwardingHttpApi->inFlight()).arg(m_forwardingHttpApi->rejectedCount())};
+        });
+        m_equipmentHttpApi = std::make_unique<EquipmentHttpApi>(*m_authentication, policy,
+            createMySqlEquipmentHttpBackendFactory(m_config.identity, m_secrets));
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/equipment/draft"),
+            [this](const transport::HttpRequest &request) { return m_equipmentHttpApi->draft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/equipment/draft"),
+            [this](const transport::HttpRequest &request) { return m_equipmentHttpApi->saveDraft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/equipment/published"),
+            [this](const transport::HttpRequest &request) { return m_equipmentHttpApi->published(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/equipment/operations"),
+            [this](const transport::HttpRequest &request) { return m_equipmentHttpApi->operation(request); });
+        m_health.addCheck(QStringLiteral("equipment-tasks"), [this] {
+            return HealthCheckResult{m_equipmentHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("inFlight=%1; rejected=%2").arg(m_equipmentHttpApi->inFlight()).arg(m_equipmentHttpApi->rejectedCount())};
+        });
         m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
             createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/draft"),
@@ -784,6 +841,28 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) {
                 return m_historyQueryHttpApi->trends(request);
             });
+        {
+            m_realtimePointSetHttpApi = std::make_unique<RealtimePointSetHttpApi>(
+                *m_authentication, [this](QStringView nodeId, QStringView projectId) {
+                    return m_forwardIngress ? m_forwardIngress->pointSnapshot(nodeId, projectId)
+                        : std::shared_ptr<const realtime::PointPartitionSnapshot>{};
+                });
+            m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
+                *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
+            m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/set"),
+                [this](const transport::HttpRequest &request) { return m_realtimePointSetHttpApi->latestPoints(request); });
+            m_transport->addWebSocketRoute(QStringLiteral("/api/v1/realtime/points/set/subscribe"),
+                [this](const transport::HttpRequest &request) { return m_realtimePointSetWebSocketApi->canAccept(request); },
+                [this](const transport::HttpRequest &request, transport::IWebSocketPeer *peer) {
+                    m_realtimePointSetWebSocketApi->accept(request, peer);
+                });
+            m_health.addCheck(QStringLiteral("realtime-point-sets"), [this] {
+                return HealthCheckResult{QStringLiteral("ok"),
+                    QStringLiteral("active=%1; resyncRequired=%2")
+                        .arg(m_realtimePointSetWebSocketApi->activeSubscriptions())
+                        .arg(m_realtimePointSetWebSocketApi->resyncCount())};
+            });
+        }
         if (m_forwardIngress) {
             m_realtimePointHttpApi = std::make_unique<RealtimePointHttpApi>(
                 *m_authentication,

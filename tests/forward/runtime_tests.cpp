@@ -314,6 +314,8 @@ private slots:
     void journalOverflowAndStoreGapRequireNewStream();
     void journalRejectsGenerationRegressionAndSoe();
     void managedPointSourceKeepsPreSessionProvenance();
+    void managedPointSourceStreamsInputsWhileDerivedEventsAdvanceStoreCursor();
+    void managedPointSourceDoesNotSilentlySkipUnsupportedEnabledInputs();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
 };
 
@@ -742,6 +744,174 @@ void RuntimeTests::managedPointSourceKeepsPreSessionProvenance()
     QVERIFY(resumed.seed(source.latest(), &error));
     QVERIFY2(resumed.freezeSnapshot(4096, &snapshot, &error), qPrintable(error));
     source.detach();
+}
+
+void RuntimeTests::managedPointSourceStreamsInputsWhileDerivedEventsAdvanceStoreCursor()
+{
+    ProjectModel model = project();
+    PointBinding inputBinding = streamBinding(1);
+    inputBinding.channelId = {QStringLiteral("input")};
+    PointDefinition original;
+    original.id = inputBinding.pointId;
+    original.name = QStringLiteral("original logical point");
+    original.kind = PointKind::Status;
+    original.valueType = ValueType::Boolean;
+    PointDefinition derived = original;
+    derived.id = {QStringLiteral("forward-derived")};
+    derived.name = QStringLiteral("runtime-only output");
+    model.points = {original, derived};
+    ChannelDefinition output;
+    output.id = {QStringLiteral("output")};
+    output.name = QStringLiteral("local UDP output");
+    output.protocol = ProtocolKind::Udp;
+    output.role = ChannelRole::Sender;
+    UdpSenderConfig udp;
+    udp.remoteAddress = QStringLiteral("127.0.0.1");
+    udp.remotePort = 19001;
+    output.config = udp;
+    model.channels.append(output);
+    PointBinding outputBinding;
+    outputBinding.id = {QStringLiteral("output-binding")};
+    outputBinding.pointId = derived.id;
+    outputBinding.channelId = output.id;
+    outputBinding.mode = BindingMode::DataOutput;
+    outputBinding.address = UdpPointAddress{QStringLiteral("position")};
+    model.bindings = {inputBinding, outputBinding};
+    MappingGroupDefinition group;
+    group.id = {QStringLiteral("inversion")};
+    group.name = QStringLiteral("inversion");
+    model.mappingGroups = {group};
+    MappingRule mapping;
+    mapping.id = {QStringLiteral("invert")};
+    mapping.sourcePointId = original.id;
+    mapping.targetPointId = derived.id;
+    mapping.operation = MappingOperation::BoolInvert;
+    mapping.groupId = group.id;
+    model.mappings = {mapping};
+    ForwardRule route;
+    route.id = {QStringLiteral("route")};
+    route.sourceChannelId = inputBinding.channelId;
+    route.targetChannelId = output.id;
+    route.mappingGroupId = group.id;
+    route.sendPolicy.mode = ForwardSendMode::EveryUpdate;
+    model.forwardRules = {route};
+    auto factory = std::make_shared<SimulatedFactory>();
+    ProjectRuntime runtime;
+    const auto loaded = runtime.load(model, {}, factory);
+    QVERIFY2(loaded, qPrintable(loaded.error().message));
+    Scada::ManagedPointSource source;
+    QVERIFY(source.attach(&runtime));
+    QVERIFY(source.canStream());
+    QCOMPARE(source.bindings().size(), 1);
+    QVERIFY(source.bindings().contains(original.id.value));
+    QVERIFY(!source.bindings().contains(derived.id.value));
+    QSignalSpy observed(&source, &Scada::ManagedPointSource::observed);
+    QSignalSpy raw(&source, &Scada::ManagedPointSource::rawObserved);
+    QSignalSpy invalidated(&source, &Scada::ManagedPointSource::invalidated);
+    QVERIFY(runtime.start());
+    QTRY_COMPARE(runtime.state(), ProjectRuntimeState::Running);
+    auto *input = factory->endpoints.value(inputBinding.channelId.value);
+    QVERIFY(input);
+    const auto emitInput = [&](bool value, PointEventKind kind) {
+        EndpointDataEvent event;
+        event.channelId = inputBinding.channelId;
+        event.generation = input->generation();
+        event.address = inputBinding.address;
+        event.value = value;
+        event.quality.protocolRawCode = QByteArray(1, char(0));
+        event.receiveTimestamp.absoluteUtc = QDateTime::currentDateTimeUtc();
+        event.eventKind = kind;
+        input->dataReceived(event);
+    };
+    emitInput(true, PointEventKind::CurrentValue);
+    QTRY_COMPARE(observed.size(), 2); // source then genuinely mapped output
+    QCOMPARE(raw.size(), 1);
+    QCOMPARE(source.lastStoreSequence(), quint64(2));
+    QCOMPARE(source.latest().size(), 1);
+    QVERIFY(!source.latest().contains(derived.id.value));
+    QVERIFY(runtime.pointStore()->value(derived.id).has_value());
+    QCOMPARE(std::get<bool>(runtime.pointStore()->value(derived.id)->value), false);
+
+    Scada::PointStreamJournal journal;
+    Scada::PointSnapshotIdentity identity{QStringLiteral("project-a"), QStringLiteral("node-1"),
+        QStringLiteral("instance-1"), QStringLiteral("revision-1"),
+        QStringLiteral("derived-stream"), QStringLiteral("derived-snapshot")};
+    QString error;
+    QVERIFY2(journal.begin(identity, source.bindings(), source.lastStoreSequence(), &error), qPrintable(error));
+    QVERIFY2(journal.seed(source.latest(), &error), qPrintable(error));
+    Scada::EncodedPointSnapshot snapshot;
+    QVERIFY2(journal.freezeSnapshot(4096, &snapshot, &error), qPrintable(error));
+    QCOMPARE(QJsonDocument::fromJson(snapshot.begin).object()[QStringLiteral("pointCount")].toInt(), 1);
+    QCOMPARE(snapshot.chunks.size(), 1);
+    const auto snapshotPoints = QJsonDocument::fromJson(snapshot.chunks.first()).object()[QStringLiteral("points")].toArray();
+    QCOMPARE(snapshotPoints.size(), 1);
+    QCOMPARE(snapshotPoints.first().toObject()[QStringLiteral("pointId")].toString(), original.id.value);
+    const auto connection = QObject::connect(&source, &Scada::ManagedPointSource::observed,
+        &source, [&](const PointStoreEvent &event) { QVERIFY2(journal.observe(event, &error), qPrintable(error)); });
+    emitInput(false, PointEventKind::SequenceOfEvents);
+    QTRY_COMPARE(observed.size(), 4);
+    QCOMPARE(journal.pendingCount(), 1);
+    QCOMPARE(raw.size(), 2);
+    QCOMPARE(qvariant_cast<PointStoreEvent>(raw.last().first()).current.eventKind,
+             PointEventKind::SequenceOfEvents);
+    QCOMPARE(source.latest().value(original.id.value).current.eventKind, PointEventKind::CurrentValue);
+    emitInput(true, PointEventKind::CurrentValue);
+    QTRY_COMPARE(observed.size(), 6);
+    QCOMPARE(raw.size(), 3);
+    QCOMPARE(source.lastStoreSequence(), quint64(6));
+    QCOMPARE(journal.pendingCount(), 2); // no derived wire update, no store gap
+    QCOMPARE(invalidated.size(), 0);
+    QVERIFY(source.canStream());
+    QByteArray batch;
+    QVERIFY2(journal.previewBatch(4096, &batch, &error), qPrintable(error));
+    const auto updates = QJsonDocument::fromJson(batch).object()[QStringLiteral("updates")].toArray();
+    QCOMPARE(updates.size(), 2);
+    for (qsizetype index = 0; index < updates.size(); ++index) {
+        const auto update = updates[index].toObject();
+        QCOMPARE(update[QStringLiteral("pointId")].toString(), original.id.value);
+        QCOMPARE(update[QStringLiteral("sequence")].toString(), QString::number(index + 1));
+    }
+    QVERIFY(journal.confirmBatch(&error));
+    QObject::disconnect(connection);
+    source.detach();
+    QVERIFY(runtime.stop());
+}
+
+void RuntimeTests::managedPointSourceDoesNotSilentlySkipUnsupportedEnabledInputs()
+{
+    auto model = project();
+    auto input = streamBinding(1);
+    input.channelId = model.channels.first().id;
+    PointDefinition supported;
+    supported.id = input.pointId;
+    supported.name = QStringLiteral("supported");
+    PointDefinition unsupported = supported;
+    unsupported.id = {QStringLiteral("udp-input")};
+    unsupported.name = QStringLiteral("unsupported input");
+    model.points = {supported, unsupported};
+    ChannelDefinition receiver;
+    receiver.id = {QStringLiteral("udp-receiver")};
+    receiver.name = QStringLiteral("UDP receiver");
+    receiver.protocol = ProtocolKind::Udp;
+    receiver.role = ChannelRole::Receiver;
+    UdpReceiverConfig udp;
+    udp.listenAddress = QStringLiteral("127.0.0.1");
+    udp.listenPort = 19002;
+    receiver.config = udp;
+    model.channels.append(receiver);
+    PointBinding udpInput;
+    udpInput.id = {QStringLiteral("udp-input-binding")};
+    udpInput.pointId = unsupported.id;
+    udpInput.channelId = receiver.id;
+    udpInput.address = UdpPointAddress{QStringLiteral("unsupported")};
+    model.bindings = {input, udpInput};
+    ProjectRuntime runtime;
+    const auto loaded = runtime.load(model, {}, std::make_shared<SimulatedFactory>());
+    QVERIFY2(loaded, qPrintable(loaded.error().message));
+    Scada::ManagedPointSource source;
+    QVERIFY(source.attach(&runtime));
+    QVERIFY(!source.canStream());
+    QVERIFY(source.bindings().isEmpty());
 }
 
 void RuntimeTests::journalRejectsGenerationRegressionAndSoe()

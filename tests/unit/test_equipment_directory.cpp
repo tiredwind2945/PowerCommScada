@@ -1,0 +1,411 @@
+#include "powercommscada/equipment/EquipmentDirectory.h"
+
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTest>
+
+using namespace powercommscada::equipment;
+
+namespace {
+EquipmentDirectory sample()
+{
+    EquipmentDirectory result;
+    result.projectId = QStringLiteral("project-1");
+    result.stations.append({"station-1", QStringLiteral("变电站"), "STA", ""});
+    result.stations.append({"station-2", QStringLiteral("控制楼"), "BUILDING", ""});
+    result.areas.append({"voltage", "station-1", "", AreaType::VoltageLevel, "110kV", "110", "", 0});
+    result.areas.append({"bay", "station-1", "voltage", AreaType::Bay, QStringLiteral("1号间隔"), "1", "", 0});
+    result.areas.append({"room", "station-2", "", AreaType::Room, QStringLiteral("控制室"), "1", "", 0});
+    Equipment breaker;
+    breaker.equipmentId = "breaker-1";
+    breaker.stationId = "station-1";
+    breaker.areaId = "bay";
+    breaker.name = QStringLiteral("101断路器");
+    breaker.category = "breaker";
+    breaker.code = "101";
+    breaker.pointSlots.append({"position", QStringLiteral("位置"), {PointSemantic::DoublePoint}, "", true});
+    breaker.pointBindings.append({"binding-1", "position", "point-1"});
+    result.equipment.append(breaker);
+    return result;
+}
+
+QByteArray json(const QJsonObject &object)
+{ return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+
+AttributeDefinition attribute(const QString &id, AttributeType type)
+{
+    AttributeDefinition value;
+    value.attributeId = id;
+    value.name = id;
+    value.type = type;
+    value.required = true;
+    return value;
+}
+}  // namespace
+
+class EquipmentDirectoryTest final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void emptyLegacyDirectoryHasExplicitSchema();
+    void identifiersUseStrict64CharacterAsciiBoundaries();
+    void mixedElectricalAndAuxiliaryTreeRoundTrips();
+    void rejectsCyclesOrphansCrossStationAndDepth();
+    void normalizedCodesUseTheirDeclaredContainer();
+    void supportsLosslessTypedAttributesAndReferences();
+    void rejectsNumericCoercionAndInvalidConstraints();
+    void rejectsInvalidDatesEnumsAndWrongTypedValues();
+    void pendingAllowsMissingButReadyChecksRequiredData();
+    void rejectsUnknownFieldsAndMalformedShapesAtomically();
+    void bindingIsSingleValueAndDoesNotDeduplicatePoints();
+    void enforcesAllBudgets();
+    void validatesRecordOwnershipDigestAndReceipt();
+};
+
+void EquipmentDirectoryTest::emptyLegacyDirectoryHasExplicitSchema()
+{
+    EquipmentDirectory empty;
+    empty.projectId = "old-project";
+    const auto payload = encodeEquipmentDirectory(empty);
+    QVERIFY(!payload.isEmpty());
+    const auto object = QJsonDocument::fromJson(payload).object();
+    QCOMPARE(object.value("schemaVersion").toInt(), 1);
+    QCOMPARE(object.size(), 5);
+    EquipmentDirectory decoded;
+    QVERIFY(decodeEquipmentDirectory(payload, &decoded));
+    QVERIFY(decoded.stations.isEmpty());
+    QVERIFY(decoded.equipment.isEmpty());
+}
+
+void EquipmentDirectoryTest::mixedElectricalAndAuxiliaryTreeRoundTrips()
+{
+    auto directory = sample();
+    auto auxiliary = directory.equipment.first();
+    auxiliary.equipmentId = "aircon-1";
+    auxiliary.stationId = "station-2";
+    auxiliary.areaId = "room";
+    auxiliary.category = "airConditioner";
+    auxiliary.pointBindings.first().bindingId = "binding-2";
+    directory.equipment.append(auxiliary);
+    QString error;
+    QVERIFY2(validateEquipmentDirectory(directory, &error), qPrintable(error));
+    const auto payload = encodeEquipmentDirectory(directory);
+    EquipmentDirectory decoded;
+    QVERIFY2(decodeEquipmentDirectory(payload, &decoded, &error), qPrintable(error));
+    QCOMPARE(encodeEquipmentDirectory(decoded), payload);
+    decoded.equipment.first().name = QStringLiteral("改名后的设备");
+    decoded.equipment.first().areaId.clear();
+    QVERIFY(validateEquipmentDirectory(decoded));
+    QCOMPARE(decoded.equipment.first().equipmentId, directory.equipment.first().equipmentId);
+    QCOMPARE(decoded.equipment.first().pointBindings.first().pointId, QStringLiteral("point-1"));
+}
+
+void EquipmentDirectoryTest::identifiersUseStrict64CharacterAsciiBoundaries()
+{
+    const QString valid(64, QLatin1Char('a'));
+    QVERIFY(isEquipmentIdentifier(valid));
+    QVERIFY(!isEquipmentIdentifier(valid + QLatin1Char('a')));
+    QVERIFY(!isEquipmentIdentifier(QStringLiteral("station-1\n")));
+    QVERIFY(!isEquipmentIdentifier(QStringLiteral("station-1\r\n")));
+    QVERIFY(!isEquipmentIdentifier(QStringLiteral("station/1")));
+    auto directory = sample();
+    directory.projectId = valid;
+    QVERIFY(validateEquipmentDirectory(directory));
+    directory.projectId += QLatin1Char('a');
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.equipment.first().equipmentId = QStringLiteral("equipment-1\n");
+    QVERIFY(!validateEquipmentDirectory(directory));
+}
+
+void EquipmentDirectoryTest::rejectsCyclesOrphansCrossStationAndDepth()
+{
+    auto directory = sample();
+    directory.areas[0].parentAreaId = "bay";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.areas[1].parentAreaId = "absent";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.areas[1].parentAreaId = "room";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.equipment.first().areaId = "room";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.areas.clear();
+    directory.equipment.clear();
+    for (int i = 1; i <= 8; ++i)
+        directory.areas.append({QString::number(i), "station-1", i == 1 ? QString{} : QString::number(i - 1),
+            AreaType::General, QString::number(i), "", "", 0});
+    QVERIFY(validateEquipmentDirectory(directory));
+    directory.areas.append({"9", "station-1", "8", AreaType::General, "9", "", "", 0});
+    QVERIFY(!validateEquipmentDirectory(directory));
+}
+
+void EquipmentDirectoryTest::normalizedCodesUseTheirDeclaredContainer()
+{
+    auto directory = sample();
+    directory.stations.last().code = " sta ";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.stations.first().code = QString::fromUtf8("caf\xc3\xa9");
+    directory.stations.last().code = QString::fromUtf8("cafe\xcc\x81");
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    // The same area code is valid in different stations/parent containers.
+    QVERIFY(validateEquipmentDirectory(directory));
+    auto duplicate = directory.areas[1];
+    duplicate.areaId = "another-bay";
+    duplicate.code = " 1 ";
+    directory.areas.append(duplicate);
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    auto other = directory.equipment.first();
+    other.equipmentId = "breaker-2";
+    other.areaId.clear();
+    other.code = " 101 ";
+    other.pointBindings.first().bindingId = "binding-2";
+    directory.equipment.append(other);
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory.equipment.last().stationId = "station-2";
+    QVERIFY(validateEquipmentDirectory(directory));
+}
+
+void EquipmentDirectoryTest::supportsLosslessTypedAttributesAndReferences()
+{
+    auto directory = sample();
+    auto &device = directory.equipment.first();
+    const QVector<AttributeType> types{AttributeType::Boolean, AttributeType::Int64, AttributeType::Decimal,
+        AttributeType::Text, AttributeType::Enumeration, AttributeType::Date, AttributeType::DateTime};
+    const QVector<QJsonValue> values{false, "9223372036854775807", "12345678901234567890.123456789012345678",
+        "", "stable-key", "2024-02-29", "2026-10-13T00:00:00.123Z"};
+    for (int i = 0; i < types.size(); ++i) {
+        auto definition = attribute(QString::number(i), types[i]);
+        if (definition.type == AttributeType::Decimal) definition.precision = 18;
+        if (definition.type == AttributeType::Enumeration) definition.enumOptions.append({"stable-key", QStringLiteral("枚举标签")});
+        device.attributeDefinitions.append(definition);
+        device.attributeValues.append({definition.attributeId, values[i]});
+    }
+    device.configurationStatus = ConfigurationStatus::Ready;
+    QString error;
+    QVERIFY2(validateEquipmentDirectory(directory, &error), qPrintable(error));
+    EquipmentDirectory decoded;
+    QVERIFY2(decodeEquipmentDirectory(encodeEquipmentDirectory(directory), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.equipment.first().attributeValues[1].value.toString(), QStringLiteral("9223372036854775807"));
+    QCOMPARE(decoded.equipment.first().attributeValues[2].value.toString(), values[2].toString());
+    const auto references = equipmentPointReferences(decoded);
+    QCOMPARE(references.size(), 1);
+    QCOMPARE(references.first().allowedPointTypes.first(), PointSemantic::DoublePoint);
+    QCOMPARE(references.first().pointId, QStringLiteral("point-1"));
+}
+
+void EquipmentDirectoryTest::rejectsNumericCoercionAndInvalidConstraints()
+{
+    auto directory = sample();
+    auto &device = directory.equipment.first();
+    auto definition = attribute("rated", AttributeType::Decimal);
+    definition.precision = 2;
+    definition.minimum = "9007199254740992.01";
+    definition.maximum = "9007199254740992.02";
+    device.attributeDefinitions.append(definition);
+    device.attributeValues.append(AttributeValue{"rated", "9007199254740992.01"});
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = "9007199254740992.00";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    for (const QJsonValue &bad : QVector<QJsonValue>{1.5, "01", "+1", "1e2", "-0", "1.001", "NaN", "9007199254740992.01\n", "1\n"}) {
+        device.attributeValues.first().value = bad;
+        QVERIFY(!validateEquipmentDirectory(directory));
+    }
+    device.attributeDefinitions.first().type = AttributeType::Int64;
+    device.attributeDefinitions.first().precision.reset();
+    device.attributeDefinitions.first().minimum.reset();
+    device.attributeDefinitions.first().maximum.reset();
+    device.attributeValues.first().value = "-9223372036854775808";
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = "9223372036854775808";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = "1\n";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = "1";
+    device.attributeDefinitions.first().minimum = "2";
+    device.attributeDefinitions.first().maximum = "1";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    auto object = equipmentDirectoryToJson(sample());
+    auto instances = object.value("equipment").toArray();
+    auto instance = instances.first().toObject();
+    instance["attributeDefinitions"] = QJsonArray{QJsonObject{{"attributeId", "text"}, {"name", "name"},
+        {"type", "text"}, {"unit", ""}, {"required", false}, {"enumOptions", QJsonArray{}}}};
+    instances[0] = instance;
+    object["equipment"] = instances;
+    EquipmentDirectory decoded;
+    QVERIFY(!decodeEquipmentDirectory(json(object), &decoded));
+}
+
+void EquipmentDirectoryTest::pendingAllowsMissingButReadyChecksRequiredData()
+{
+    auto directory = sample();
+    auto &device = directory.equipment.first();
+    device.attributeDefinitions.append(attribute("model", AttributeType::Text));
+    device.pointBindings.clear();
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.configurationStatus = ConfigurationStatus::Ready;
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeValues.append(AttributeValue{"model", "101A"});
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.pointBindings.append({"binding-1", "position", "point-1"});
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = QJsonValue::Null;
+    QVERIFY(!validateEquipmentDirectory(directory));
+}
+
+void EquipmentDirectoryTest::rejectsInvalidDatesEnumsAndWrongTypedValues()
+{
+    auto directory = sample();
+    auto &device = directory.equipment.first();
+    device.attributeDefinitions.append(attribute("typed", AttributeType::Date));
+    device.attributeValues.append(AttributeValue{"typed", "2023-02-29"});
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = "2024-2-29";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeDefinitions.first().type = AttributeType::DateTime;
+    for (const auto &bad : {"2026-10-13T08:00:00.000+08:00", "2026-10-13T00:00:00Z", "2026-02-30T00:00:00.000Z"}) {
+        device.attributeValues.first().value = bad;
+        QVERIFY(!validateEquipmentDirectory(directory));
+    }
+    device.attributeValues.first().value = "2026-10-13T00:00:00.000Z";
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.attributeDefinitions.first().type = AttributeType::Enumeration;
+    device.attributeDefinitions.first().enumOptions.append(EnumOption{"stable", "label"});
+    device.attributeValues.first().value = "label";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = "stable";
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.attributeDefinitions.first().enumOptions.append(EnumOption{"stable", "other-label"});
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeDefinitions.first().enumOptions.clear();
+    device.attributeDefinitions.first().type = AttributeType::Boolean;
+    device.attributeValues.first().value = "false";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.attributeValues.first().value = false;
+    QVERIFY(validateEquipmentDirectory(directory));
+}
+
+void EquipmentDirectoryTest::rejectsUnknownFieldsAndMalformedShapesAtomically()
+{
+    auto directory = sample();
+    const auto oldPayload = encodeEquipmentDirectory(directory);
+    auto object = equipmentDirectoryToJson(directory);
+    object["approved"] = true;
+    QVERIFY(!decodeEquipmentDirectory(json(object), &directory));
+    QCOMPARE(encodeEquipmentDirectory(directory), oldPayload);
+    object = equipmentDirectoryToJson(sample());
+    object["schemaVersion"] = "1";
+    QVERIFY(!decodeEquipmentDirectory(json(object), &directory));
+    object["schemaVersion"] = 1.5;
+    QVERIFY(!decodeEquipmentDirectory(json(object), &directory));
+    object["schemaVersion"] = 2;
+    QVERIFY(!decodeEquipmentDirectory(json(object), &directory));
+    object = equipmentDirectoryToJson(sample());
+    object.remove("areas");
+    QVERIFY(!decodeEquipmentDirectory(json(object), &directory));
+    object = equipmentDirectoryToJson(sample());
+    auto stations = object.value("stations").toArray();
+    auto station = stations.first().toObject();
+    station["trustedAncestor"] = "station-1";
+    stations[0] = station;
+    object["stations"] = stations;
+    QVERIFY(!decodeEquipmentDirectory(json(object), &directory));
+    QVERIFY(!decodeEquipmentDirectory("[]", &directory));
+    QVERIFY(!decodeEquipmentDirectory("{", &directory));
+}
+
+void EquipmentDirectoryTest::bindingIsSingleValueAndDoesNotDeduplicatePoints()
+{
+    auto directory = sample();
+    auto &device = directory.equipment.first();
+    device.pointSlots.append({"reference", "reference", {PointSemantic::DoublePoint}, "", false});
+    device.pointBindings.append({"binding-2", "reference", "point-1"});
+    QVERIFY(validateEquipmentDirectory(directory));
+    QCOMPARE(equipmentPointReferences(directory).size(), 2);
+    device.pointBindings.last().slotId = "position";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.pointBindings.last().slotId = "absent";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.pointBindings.last().slotId = "reference";
+    device.pointBindings.last().bindingId = "binding-1";
+    QVERIFY(!validateEquipmentDirectory(directory));
+    device.pointBindings.last().bindingId = "binding-2";
+    device.pointSlots.last().allowedPointTypes.append(PointSemantic::DoublePoint);
+    QVERIFY(!validateEquipmentDirectory(directory));
+}
+
+void EquipmentDirectoryTest::enforcesAllBudgets()
+{
+    EquipmentDirectory directory;
+    directory.projectId = "project-1";
+    for (int i = 0; i < MaximumEquipmentDirectoryNodes; ++i)
+        directory.stations.append({QString::number(i), "station", "", ""});
+    QVERIFY(validateEquipmentDirectory(directory));
+    directory.stations.append({"overflow", "station", "", ""});
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    auto &device = directory.equipment.first();
+    for (int i = 0; i < MaximumEquipmentAttributes; ++i)
+        device.attributeDefinitions.append(attribute(QString::number(i), AttributeType::Text));
+    QVERIFY(validateEquipmentDirectory(directory));
+    device.attributeDefinitions.append(attribute("overflow", AttributeType::Text));
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    auto prototype = directory.equipment.first();
+    prototype.pointSlots.clear();
+    prototype.pointBindings.clear();
+    for (int i = 0; i < 128; ++i) {
+        prototype.attributeDefinitions.append(attribute(QString::number(i), AttributeType::Text));
+        prototype.attributeValues.append({QString::number(i), ""});
+    }
+    directory.equipment.clear();
+    for (int i = 0; i < 39; ++i) {
+        auto instance = prototype;
+        instance.equipmentId = QString::number(i);
+        instance.code.clear();
+        directory.equipment.append(instance);
+    }
+    QVERIFY(validateEquipmentDirectory(directory));
+    prototype.equipmentId = "overflow";
+    prototype.code.clear();
+    directory.equipment.append(prototype);
+    QVERIFY(!validateEquipmentDirectory(directory));
+    directory = sample();
+    directory.equipment.clear();
+    directory.areas.clear();
+    for (int i = 0; i < 1100; ++i)
+        directory.stations.append({"large-" + QString::number(i), "station", "", QString(2048, QLatin1Char('x'))});
+    QVERIFY(!validateEquipmentDirectory(directory));
+    EquipmentDirectory decoded;
+    QVERIFY(!decodeEquipmentDirectory(QByteArray(MaximumEquipmentDirectoryBytes + 1, ' '), &decoded));
+}
+
+void EquipmentDirectoryTest::validatesRecordOwnershipDigestAndReceipt()
+{
+    EquipmentDirectoryRecord record;
+    record.projectId = "project-1";
+    record.revisionId = "draft-1";
+    record.directoryJson = encodeEquipmentDirectory(sample());
+    record.sha256 = QCryptographicHash::hash(record.directoryJson, QCryptographicHash::Sha256);
+    QVERIFY(validateEquipmentDirectoryRecord(record));
+    record.projectId = "other-project";
+    QVERIFY(!validateEquipmentDirectoryRecord(record));
+    record.projectId = "project-1";
+    record.sha256[0] = char(record.sha256[0] ^ 1);
+    QVERIFY(!validateEquipmentDirectoryRecord(record));
+    EquipmentOperationRecord operation{"project-1", "draft-1", "operation-1", "user-1",
+        QByteArray(32, 'a'), QByteArray(32, 'b'), 1, 2, QDateTime::currentDateTimeUtc()};
+    QVERIFY(validateEquipmentOperationRecord(operation));
+    operation.directoryRowVersion = 0;
+    QVERIFY(!validateEquipmentOperationRecord(operation));
+}
+
+QTEST_APPLESS_MAIN(EquipmentDirectoryTest)
+#include "test_equipment_directory.moc"

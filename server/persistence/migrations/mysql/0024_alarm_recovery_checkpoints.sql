@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS alarm_recovery_checkpoints (
+    checkpoint_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    anchor_ordinal BIGINT UNSIGNED NOT NULL,
+    project_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    node_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    config_revision VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    point_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    rule_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    rule_fingerprint VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    runtime_row_version BIGINT UNSIGNED NOT NULL,
+    record_json MEDIUMBLOB NOT NULL,
+    record_sha256 BINARY(32) NOT NULL,
+    PRIMARY KEY (checkpoint_id),
+    UNIQUE KEY uq_alarm_checkpoint_anchor_rule (anchor_ordinal,rule_id),
+    INDEX idx_alarm_checkpoint_point_query (project_id,point_id,anchor_ordinal,rule_id),
+    CONSTRAINT fk_alarm_checkpoint_anchor FOREIGN KEY (anchor_ordinal) REFERENCES alarm_recovery_anchors(ordinal),
+    CONSTRAINT fk_alarm_checkpoint_rule FOREIGN KEY (config_revision,rule_id) REFERENCES project_alarm_rules(revision_id,rule_id),
+    CONSTRAINT chk_alarm_checkpoint_version CHECK (runtime_row_version>0),
+    CONSTRAINT chk_alarm_checkpoint_size CHECK (OCTET_LENGTH(record_json) BETWEEN 1 AND 131072)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs

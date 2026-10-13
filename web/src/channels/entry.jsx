@@ -5,6 +5,10 @@ import {ScadaPoints} from '../points/ScadaPoints.jsx';
 import {ScadaBindings} from '../bindings/ScadaBindings.jsx';
 import {ScreenEditor} from '../../features/screens/ScreenEditor.jsx';
 import {ScreenRuntime} from '../../features/screens/ScreenRuntime.jsx';
+import {EquipmentEditor} from '../../features/equipment/EquipmentEditor.jsx';
+import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
+import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
+import {DataBrowser} from '../../features/data/DataBrowser.jsx';
 import {ScadaAcquisition} from '../engineering/ScadaAcquisition.jsx';
 import '../engineering-review/engineering-review.css';
 import '../engineering/scada.css';
@@ -16,6 +20,34 @@ let bindingRoot;
 let acquisitionRoot;
 let screenRoot;
 let screenRuntimeRoot;
+let equipmentRoot;
+let equipmentRuntimeRoot;
+let forwardingRoot;
+let dataBrowserRoot;
+export function updateEquipment(context) {
+  const element = document.getElementById('equipment-management-root');
+  if (!element) return;
+  equipmentRoot ||= createRoot(element);
+  equipmentRoot.render(<EquipmentEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);
+}
+export function updateEquipmentRuntime(context) {
+  const element = document.getElementById('equipment-runtime-root');
+  if (!element) return;
+  equipmentRuntimeRoot ||= createRoot(element);
+  equipmentRuntimeRoot.render(<EquipmentRuntime key={context.epoch} context={context}/>);
+}
+export function updateForwarding(context) {
+  const element = document.getElementById('forwarding-management-root');
+  if (!element) return;
+  forwardingRoot ||= createRoot(element);
+  forwardingRoot.render(<ForwardingEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);
+}
+export function updateDataBrowser(context) {
+  const element = document.getElementById('data-browser-root');
+  if (!element) return;
+  dataBrowserRoot ||= createRoot(element);
+  dataBrowserRoot.render(<DataBrowser key={context.epoch} context={context}/>);
+}
 export function updateScreens(context) {
   const element = document.getElementById('screen-management-root');
   if (!element) return;
@@ -52,4 +84,4 @@ export function updateBindings(context) {
   bindingRoot ||= createRoot(element);
   bindingRoot.render(<ScadaBindings key={`${context.epoch}:${context.projectId}`} context={context}/>);
 }
-export function reset() {root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);}
+export function reset() {root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);dataBrowserRoot?.render(null);}

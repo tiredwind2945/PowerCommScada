@@ -6,6 +6,8 @@
 
 Web 目标为同一应用：采集、点表、转发和通信维护是公共模块，完整 SCADA 加入运行画面、告警、历史等业务页面，独立转发版只装配公共部分。现有 Forward 与 SCADA 两个入口尚未完成整合；统一构建、能力装配和配置权威要求见 [ADR-0004](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md)。
 
+2026-10-13 中心转发配置已接入正式工程工作区：从同一草稿选择实际采集点，配置目标、输出地址、类型化变换和发送策略，经双版本保存、模型检查与授权发布部署到节点。首切片覆盖同节点 IEC104 输入到 IEC104 Server、只读 Modbus TCP Server 和 UDP Sender；协议编码限制、持久化与实际验证范围见 [中心转发接口](docs/interfaces/中心转发配置接口.md) 和 [实现与验证记录](docs/architecture/中心转发配置实现与验证记录.md)。整体统一外壳、SCADA 派生点输出及持久送达仍需后续实施。
+
 > **当前状态：单节点 IEC104 首次激活、二次发布与失败恢复闭环已通过本地真实浏览器、独立 SCADA/Forward 进程和 MySQL 联调。** 可从登录、创建草稿、通道/点位录入、生成工件和显式激活，一直走到授权实时监视及单点历史查询；已验证设备重连、进程重启后的陈旧检查点恢复和会话退出。已增加克隆草稿、新增点位、运行子集替换和快照写入失败时自动恢复旧配置；换版会全工程停启。范围为模拟设备上的单节点配置闭环，持久确认/逐条补发及完整 SCADA 业务仍须分别验收，模块成熟度继续按对应验收证据判定。复现与限制见 [首次闭环验证记录](docs/architecture/M1单节点首次闭环验证记录.md) 、[二次发布验证记录](docs/architecture/M1单节点二次发布验证记录.md)和 [验收运行说明](tests/e2e/README.md)。目标架构继续按 [需求 v1.1](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)、[架构视图](docs/architecture/架构视图.md)及 [实施计划](docs/architecture/实施评审与计划.md)推进。
 
 ## 1. 项目定位
@@ -325,7 +327,7 @@ Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或�
 | 阶段 | 出口 | 当前状态 |
 | --- | --- | --- |
 | M0 复用与基线 | 外部库真实构建/最小收发、技术基线、分模块前置门槛 | Core/App 模拟回归完成；完整 Foundation、真实互操作与决策门待完成 |
-| M1 集成底座 | 统一登录、Forward 服务化/纳管、单库与真实只读链路 | health、登录/me/退出/改密、授权工程目录、工程范围用户查询和分页目录、密码摘要、认证/会话编排、有界身份工作线程、SecretRef/MySQL 组合根及 MySQL Project/Identity/Authorization/Session 首切片已完成；持久审计、完整用户管理和纳管待实现 |
+| M1 集成底座 | 统一登录、Forward 服务化/纳管、单库与真实只读链路 | health、登录/me/退出/改密、授权工程目录、工程范围用户查询和分页目录、密码摘要、认证/会话编排、有界身份工作线程、SecretRef/MySQL 组合根及 MySQL Project/Identity/Authorization/Session 首切片已完成；用户创建/启停、角色与范围、系统主体登记、身份审计查询/导出及首次改密受限会话已补入；跨库身份恢复、共享限流和完整纳管仍待验收 |
 | M2 单机 SCADA | 三工作区、基本组态、告警/SOE/历史、受控操作、完整包与独立激活 | 待实现；控制默认关闭 |
 | M3 三数据库 | 实库 Repository 语义与全部九种迁移组合 | 当前延后；MySQL 先行，KingbaseES/DM 只保留接口且不得宣称支持 |
 | M4 大容量 | 显式分区、声明负载与恢复测试 | 待验证，不包含自动主备承诺 |
@@ -381,7 +383,7 @@ $env:PATH = "$env:QT_ROOT\bin;$env:PATH"
 
 `SCADA` 组合默认启用 Framework/app 运行模型校验器，与 Forward 共用一次解析的外部依赖。通过 `POWERCOMMFRAMEWORK_SOURCE_DIR` 指定外部 Framework 源码，或将该路径设为空、通过 `CMAKE_PREFIX_PATH` 使用同一 Qt 6 构建的 `PowerCommApp 0.7` 安装包。校验器目前只接受 Framework/app 编码器的规范字节，并执行静态校验和无外部资源预检；显式关闭校验器时明确拒绝模型，待授权任务不能开始准备。
 
-身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。当 `bootstrapDefaultAdministrator` 为 `true` 且库中不存在 `admin` 时，服务端以单事务创建 `admin/admin123`、待激活的默认工程、全权限角色和工程范围绑定；已有 `admin` 时绝不覆盖或重置。首次登录后可在 Web 页面修改密码；改密成功会撤销该用户全部会话。正式部署必须在开放入口前替换默认凭据。
+身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。管理员引导缺省关闭；仅当显式设置 `bootstrapDefaultAdministrator=true`、配置 `bootstrapInitialPasswordSecretRef=env:...` 且库中不存在 `admin` 时，服务端以单事务创建初始管理员、待激活默认工程和工程范围绑定。初始口令须通过口令策略，首次登录只能改密，成功后撤销全部会话并要求重新登录；已有 `admin` 绝不覆盖。遗留已知弱口令不能继续启动服务，须停服后使用有审计的本机恢复命令，具体步骤见 [用户管理与审计实施记录](docs/architecture/用户管理与审计实施记录.md)。
 
 Forward TLS 入口默认关闭。隔离测试时可在启动配置中显式设置
 `forwardIngress.enabled=true`、`listenAddress`、`port`、
@@ -393,11 +395,11 @@ Welcome 仅向相应节点给出该修订；未发布或禁用的工程仍为空
 服务拒绝启动。内部协调器在注入 TLS 入口时，单节点持久确认后会更新可信
 修订并撤销旧会话，要求重新握手；已开放仅创建待授权任务的 HTTP 入口。TLS 点值快照和增量现可按已生效点表进入单流进程内实时分区；断线后最后值保留为陈旧视图，完整新快照才能恢复为当前值。完整视图异步合并写入 MySQL 检查点，重启时按已生效修订及点位绑定验证后仅作为陈旧值恢复。点值接收仍仅回送 `received` DataAck，不代表数据库持久提交。正常停机按默认 10 秒预算排空检查点队列；预算耗尽或数据库失败会记录未保存数量。
 
-当前也可用 `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…` 按当前会话 `point.read` 权限查询单点最新值；返回值明确标记断线陈旧状态。`/ops` 已接入单点监视表单，先查询快照再建立 WebSocket 订阅，显示值、质量、时间、节点及版本，断线时把旧值标为待同步。检查点仓储、三库迁移输入、完整备份记录参与器与往返测试已同步；目前只有 MySQL 适配器接入运行路径，KingbaseES/DM 迁移和真实数据库行为待环境验证。历史记录已有逐点策略判定器、提交后推进选择基线的批处理器、无损样本编码、MySQL 批量追加与时间范围查询仓储、三库 v15/v16 迁移输入及工程包 v3 策略记录。启用 Forward 入站时，生产组合根从已发布修订读取可信点位策略，已验证增量经非合并有界队列异步写入 MySQL；队列满撤销节点会话。单点游标分页及至多四点的有界历史查询和小窗保断点缩减已逐次授权接入，`/ops` 可显示单点和多点散点视图及原始表格。未配置策略的点不写历史，快照不补写；保留清理、大窗口聚合/完整趋势、完整备份执行、真实数据库回归和持久 DataAck 仍待完成。
+当前也可用 `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…` 按当前会话 `point.read` 权限查询单点最新值；返回值明确标记断线陈旧状态。`/ops` 默认按工程名称选择，左侧通道树筛选已发布点表，右侧按页共用批量实时订阅，显示类型化值、质量、独立源/接收时间和采集状态；可从行内历史按钮或右键打开历史侧栏，也可进入独立历史目录。按 ID 单点监视保留为折叠的高级核对工具，断线旧值明确标为陈旧。入口与保护预算见 [运行点表与历史入口](docs/interfaces/运行点表与历史入口.md)。检查点仓储、三库迁移输入、完整备份记录参与器与往返测试已同步；目前只有 MySQL 适配器接入运行路径，KingbaseES/DM 迁移和真实数据库行为待环境验证。历史记录已有逐点策略判定器、提交后推进选择基线的批处理器、无损样本编码、MySQL 批量追加与时间范围查询仓储、三库 v15/v16 迁移输入及工程包 v3 策略记录。启用 Forward 入站时，生产组合根从已发布修订读取可信点位策略，已验证增量经非合并有界队列异步写入 MySQL；队列满撤销节点会话。单点游标分页及至多四点的有界历史查询和小窗保断点缩减已逐次授权接入，`/ops` 可显示单点和多点散点视图及原始表格。未配置策略的点不写历史，快照不补写；保留清理、大窗口聚合/完整趋势、完整备份执行、真实数据库回归和持久 DataAck 仍待完成。
 
 本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
 
-示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；没有自定义配置时，它会在现有本机 MySQL 中创建独立项目库和账号、生成本地密钥并运行版本化迁移，详见 [本地启动说明](install/README.md)。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie（Linux 一键启动的局域网 HTTP 预览显式启用无 Secure 前缀 Cookie）；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。当前仍没有持久化/多实例共享限流、可查询的持久认证审计、订阅撤权、协议参数/来源绑定与发布、ZIP64/磁盘暂存或工作区业务页面；结构化安全日志只是诊断首切片，不等于完整审计能力。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
+示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；没有自定义配置时，它会在现有本机 MySQL 中创建独立项目库和账号、生成本地密钥并运行版本化迁移，详见 [本地启动说明](install/README.md)。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie（Linux 一键启动的局域网 HTTP 预览显式启用无 Secure 前缀 Cookie）；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。身份管理增量现提供可查询的持久认证与管理审计、工程范围用户/角色/系统主体管理及首次改密受限会话；接口、迁移与验证边界见 [用户管理与审计实施记录](docs/architecture/用户管理与审计实施记录.md)。共享限流、完整工程包任务、所有业务模块审计接入及跨库恢复仍待验收。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
 
 ## 12. 范围与维护约定
 

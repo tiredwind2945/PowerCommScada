@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/realtime-point-set-query.schema.json",
+  "title": "Decoded GET /api/v1/realtime/points/set query",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "points"],
+  "properties": {
+    "projectId": {"$ref": "#/$defs/id"},
+    "points": {
+      "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["nodeId", "pointId"],
+        "properties": {"nodeId": {"$ref": "#/$defs/id"}, "pointId": {"$ref": "#/$defs/id"}}
+      }
+    }
+  },
+  "$defs": {"id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}}
+}

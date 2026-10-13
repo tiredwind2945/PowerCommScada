@@ -1,0 +1,1 @@
+CREATE INDEX idx_alarm_anchor_point_query ON alarm_recovery_anchor_points(project_id,point_id,anchor_ordinal)

@@ -1,0 +1,1 @@
+CREATE INDEX idx_alarm_checkpoint_point_query ON alarm_recovery_checkpoints(project_id,point_id,anchor_ordinal,rule_id)

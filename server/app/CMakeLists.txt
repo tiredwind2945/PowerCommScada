@@ -35,6 +35,16 @@ add_library(powercommscada_app STATIC
     src/DraftArtifactComposition.cpp
     src/ProjectHttpApi.cpp
     src/ScreenHttpApi.cpp
+    src/EquipmentHttpApi.cpp
+    include/powercommscada/app/EquipmentHttpApi.h
+    src/ForwardingHttpApi.cpp
+    include/powercommscada/app/ForwardingHttpApi.h
+    src/RuntimeCatalogHttpApi.cpp
+    include/powercommscada/app/RuntimeCatalogHttpApi.h
+    src/RealtimePointSetHttpApi.cpp
+    include/powercommscada/app/RealtimePointSetHttpApi.h
+    src/RealtimePointSetWebSocketApi.cpp
+    include/powercommscada/app/RealtimePointSetWebSocketApi.h
     src/SessionHttpSecurity.cpp
     src/AuthenticationHttpApi.cpp
     src/AuthenticationHttpMapping.cpp
@@ -112,6 +122,9 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/src/common/*"
     "${_powercommscada_web_root}/src/engineering/*"
     "${_powercommscada_web_root}/features/screens/*"
+    "${_powercommscada_web_root}/features/equipment/*"
+    "${_powercommscada_web_root}/features/forwarding/*"
+    "${_powercommscada_web_root}/features/data/*"
     "${_powercommscada_web_root}/workspaces/engineering/review-assets/*"
     "${_powercommscada_web_root}/shared/channel-ui/*"
     "${_powercommscada_web_root}/shared/point-ui/*"

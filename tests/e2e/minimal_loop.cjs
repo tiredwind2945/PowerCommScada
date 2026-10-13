@@ -4,10 +4,12 @@
 // through the shipped page; all samples come from the IEC104 simulator.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const net = require("node:net");
 const tls = require("node:tls");
 const {spawn} = require("node:child_process");
 const {once} = require("node:events");
+const {randomBytes} = require("node:crypto");
 const {setTimeout: delay} = require("node:timers/promises");
 
 if (!process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE?.startsWith("powercommscada_loop_")
@@ -29,6 +31,10 @@ async function until(read, accepts, description, timeout = 15000) {
 
 async function main() {
   const {chromium} = require("playwright");
+  // Ephemeral credentials stay inside this disposable test process and its
+  // children. Bootstrap follows the same mandatory password change as users.
+  const bootstrapPassword = randomBytes(24).toString("base64url");
+  const loginPassword = randomBytes(24).toString("base64url");
   let fixture, browser, info, fixtureLogs = "";
   const sockets = new Set();
   const proxy = tls.createServer(socket => {
@@ -55,7 +61,8 @@ async function main() {
   };
   try {
     fixture = spawn(process.argv[2], [], {
-      env: {...process.env, POWERCOMMSCADA_LOOP_ORIGIN: origin},
+      env: {...process.env, POWERCOMMSCADA_LOOP_ORIGIN: origin,
+        POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD: bootstrapPassword},
       stdio: ["ignore", "pipe", "pipe"]
     });
     fixture.stderr.on("data", data => { fixtureLogs = (fixtureLogs + data).slice(-24000); });
@@ -91,6 +98,9 @@ async function main() {
     const clickApi = async (selector, path, method, statuses = [200]) => {
       const waiting = page.waitForResponse(response =>
         new URL(response.url()).pathname === path && response.request().method() === method);
+      // Keep a failed click's outstanding response wait from masking its error
+      // with an unhandled rejection when cleanup closes the browser context.
+      void waiting.catch(() => {});
       await page.locator(selector).click();
       const response = await waiting;
       const body = await response.json();
@@ -106,6 +116,7 @@ async function main() {
         .getByRole("button").filter({has: page.getByText(id, {exact: true})}).click();
     };
     const openDetails = async selector => {
+      if (selector === "#ops-point-tools") await page.locator("#ops-tab-realtime").click();
       const details = page.locator(selector);
       if (await details.getAttribute("open") === null)
         await details.locator("summary").first().click();
@@ -115,6 +126,11 @@ async function main() {
       await openDetails("#publication-advanced");
     };
     const status = () => control("status");
+    const forwardingEnabled=process.env.POWERCOMMSCADA_LOOP_FORWARDING === "1";
+    const forwarded = async (expected,after=0) => until(status, value => value.forwardingSamples?.some(sample =>
+      sample.ordinal>after && sample.key==="center.forwarded.position" && sample.value===expected
+      && sample.sourceTime==="2026-09-26T12:00:00.345Z" && sample.validity===0 && !sample.test && !sample.substituted && !sample.oldData),
+      "actual native UDP forwarding retains source value, quality and source timestamp",20000);
     const pointQuery = "projectId=default-project&nodeId=loop-node&pointId=loop-point";
     const readPoint = async (pointId = "loop-point") => {
       try {
@@ -125,13 +141,26 @@ async function main() {
     };
 
     await page.goto(`${origin}/login`);
-    await page.locator("#password").fill("admin123");
-    const login = await clickApi("#login-button", "/api/v1/auth/login", "POST");
+    await page.locator("#password").fill(info.bootstrapPasswordConfigured ? bootstrapPassword : "admin123");
+    const firstLogin = await clickApi("#login-button", "/api/v1/auth/login", "POST");
+    let login=firstLogin;
+    if(firstLogin.user.passwordChangeRequired) {
+      assert.equal(firstLogin.availableWorkspaces.length,0);
+      await page.locator("#current-password").fill(bootstrapPassword);
+      await page.locator("#new-password").fill(loginPassword);
+      await page.locator("#confirm-password").fill(loginPassword);
+      await clickApi("#save-password-button", "/api/v1/auth/password", "POST");
+      await page.locator("#password").fill(loginPassword);
+      login=await clickApi("#login-button", "/api/v1/auth/login", "POST");
+      assert.equal(login.user.passwordChangeRequired,false);
+    }
     assert.equal(login.availableWorkspaces.length, 3);
     assert.ok((await context.cookies()).some(cookie => cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict"));
+
     await page.locator('a[href="/engineering"]').click();
     await page.locator("#project-select").selectOption("default-project");
     await page.reload();
+
     await openDetails("#engineering-draft-selector");
     await page.locator("#draft-create-id").fill("loop-revision");
     await page.locator("#draft-create-note").fill("isolated first-publication acceptance");
@@ -345,6 +374,14 @@ async function main() {
     assert.equal((await status()).clients, 0, "draft must not connect the device");
     assert.equal((await readPoint()).status, 404);
 
+    if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
+      await require("./equipment_scenario.cjs").createDraft({page, context, origin, clickApi, until});
+      assert.equal((await status()).clients, 0, "equipment draft must not start collection");
+    }
+    if(forwardingEnabled){
+      await require("./forwarding_scenario.cjs").createDraft({page,context,origin,clickApi,until,forwardingUdpPort:info.forwardingUdpPort});
+      const dormant=await status();assert.equal(dormant.clients,0);assert.equal(dormant.forwardingReceived,0,"saving forwarding draft must not transmit");
+    }
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
       await page.setViewportSize({width: 1600, height: 1200});
       await page.locator("#engineering-nav-screens").click();
@@ -401,7 +438,13 @@ async function main() {
     await until(readPoint, value => value.availability === "current"
       && value.point?.value.value === true, "first live snapshot");
     await page.goto(`${origin}/ops`);
+    if(forwardingEnabled){await require("./forwarding_scenario.cjs").verifyPublished({page,context,origin});await forwarded(true);}
+    if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
+      await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
+    }
+
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      await page.locator("#ops-tab-screen").click();
       await page.getByLabel("画面工程 ID", {exact: true}).fill("default-project");
       await clickApi('#screen-runtime-root [aria-label="读取已发布画面"]', "/api/v1/screens/published", "GET");
       const waitingScreen = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/screens/published" && new URL(response.url()).searchParams.get("screenId") === "loop-screen");
@@ -428,7 +471,11 @@ async function main() {
     await until(() => page.locator("#ops-value").textContent(),
       value => value !== previousValue, "real WebSocket update");
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
+      await page.locator("#ops-tab-screen").click();
       await until(() => page.locator("#screen-runtime-root svg").textContent(), value => value.includes("分闸"), "breaker state follows real point update");
+      await openDetails("#ops-point-tools");
+      await page.locator("#ops-monitor-button").click();
+      await textIs("#ops-availability", "当前");
     }
 
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
@@ -593,11 +640,14 @@ async function main() {
 
     await control("scada-stop");
     assert.equal((await status()).clients, 1, "SCADA outage must not stop collection");
+    const forwardingBeforeOutage=forwardingEnabled?(await status()).forwardingReceived:0;
     await control("update", {value: false});
+    if(forwardingEnabled)await forwarded(false,forwardingBeforeOutage);
     await control("scada-start");
     await textIs("#ops-availability", "当前");
     await until(readPoint, value => value.point?.value.value === false
       && value.configRevision === "loop-revision-2", "recovered published revision");
+
     await control("forward-stop");
     await textIs("#ops-availability", "陈旧");
     await control("scada-stop");
@@ -610,7 +660,9 @@ async function main() {
 
     await control("forward-start");
     await until(status, value => value.clients === 1, "Forward applied-snapshot restart");
+    const forwardingBeforeRestart=forwardingEnabled?(await status()).forwardingReceived:0;
     await control("update", {value: true});
+    if(forwardingEnabled)await forwarded(true,forwardingBeforeRestart);
     await textIs("#ops-availability", "当前");
 
     await until(() => readPoint("loop-point-2"), value => value.availability === "current"
@@ -633,6 +685,7 @@ async function main() {
       assert.equal((await realtime.json()).samples.length, 0,
         "events policy must not also record point-stream history");
       console.log(`PASS: ${recovered.samples.length} event history samples with original provenance; no duplicate realtime history`);
+
     }
 
     const otherTab = await context.newPage();
@@ -642,6 +695,7 @@ async function main() {
     await until(() => page.url(), url => new URL(url).pathname === "/login",
       "revocation affects existing subscription", 20000);
     assert.equal((await readPoint()).status, 401);
+
     assert.deepEqual(pageErrors, []);
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
       const events = await until(() => control("event-status"),
@@ -652,6 +706,8 @@ async function main() {
       console.log(`PASS: production Application persisted ${events.persisted} SOE inputs, unique IDs and empty Forward queue`);
     }
     console.log("PASS: browser login → draft → activation → independent Forward → live HTTP/WS → MySQL history/checkpoint → replacement/rollback → restart/revocation");
+    if (forwardingEnabled)
+      console.log("PASS: center forwarding page → real native UDP value/quality/source time → SCADA outage continues forwarding → inherited publication and process restart");
   } catch (error) {
     console.error(fixtureLogs);
     if (info && fs.existsSync(info.scadaLog)) console.error(fs.readFileSync(info.scadaLog, "utf8").slice(-10000));

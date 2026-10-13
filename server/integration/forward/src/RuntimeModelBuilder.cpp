@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
+#include "ForwardingModelProjection_p.h"
 
 #include <QHash>
 #include <QHostAddress>
@@ -143,6 +144,8 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         point.unit = sourcePoint.unit;
         model.points.append(std::move(point));
     }
+    const auto forwardingFailure=appendForwardingProjection(source,targetNodeId,&model);
+    if(!forwardingFailure.isEmpty())return {{},forwardingFailure};
     const auto encoded = ProjectModelJsonCodec::encode(model);
     if (!encoded || encoded.value().size() > 8 * 1024 * 1024)
         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};

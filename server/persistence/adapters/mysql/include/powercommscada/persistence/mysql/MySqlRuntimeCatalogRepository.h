@@ -1,0 +1,24 @@
+#pragma once
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include "powercommscada/project/RuntimeCatalog.h"
+
+namespace powercommscada::persistence::mysql {
+class MySqlRuntimeCatalogRepository final : public project::IRuntimeCatalogRepository {
+public:
+    static constexpr qsizetype MaximumMetadataRows = 262144;
+    static constexpr qsizetype MaximumDistinctPoints = 65536;
+    static constexpr qsizetype MaximumArtifacts = 64;
+    static constexpr qint64 MaximumArtifactBytes = 32 * 1024 * 1024;
+    static DbResult<std::unique_ptr<MySqlRuntimeCatalogRepository>> connect(
+        const MySqlProbeConfig &config, QStringView password);
+    ~MySqlRuntimeCatalogRepository() override;
+    DbResult<QList<project::Project>> projects(QStringView afterProjectId, int limit) override;
+    DbResult<project::RuntimeCatalogSnapshot> snapshot(QStringView projectId,
+        project::RuntimeCatalogPurpose purpose) override;
+    DbResult<void> verifyBaseline(const project::Project &project) override;
+private:
+    class Impl;
+    explicit MySqlRuntimeCatalogRepository(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> m_impl;
+};
+}

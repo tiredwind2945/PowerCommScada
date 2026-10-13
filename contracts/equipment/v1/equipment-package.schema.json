@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/equipment/v1/equipment-package.schema.json",
+  "title": "Equipment directory and immutable operation package records v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/directoryRecord"
+    },
+    {
+      "$ref": "#/$defs/operationRecord"
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\\s\\S])"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+    },
+    "positiveVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$(?![\\s\\S])"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "directoryRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordType",
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "rowVersion",
+        "contentSha256",
+        "directory"
+      ],
+      "properties": {
+        "recordType": {
+          "const": "equipmentDirectory"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "revisionId": {
+          "$ref": "#/$defs/id"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/positiveVersion"
+        },
+        "contentSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "directory": {
+          "$ref": "equipment-directory.schema.json"
+        }
+      }
+    },
+    "operationRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordType",
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "actorUserId",
+        "requestSha256",
+        "contentSha256",
+        "directoryRowVersion",
+        "revisionRowVersion",
+        "createdAt"
+      ],
+      "properties": {
+        "recordType": {
+          "const": "equipmentOperation"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "revisionId": {
+          "$ref": "#/$defs/id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        },
+        "actorUserId": {
+          "$ref": "#/$defs/id"
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "contentSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "directoryRowVersion": {
+          "$ref": "#/$defs/positiveVersion"
+        },
+        "revisionRowVersion": {
+          "$ref": "#/$defs/positiveVersion"
+        },
+        "createdAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$(?![\\s\\S])",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

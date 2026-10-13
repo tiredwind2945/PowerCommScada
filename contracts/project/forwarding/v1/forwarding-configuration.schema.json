@@ -1,0 +1,690 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/forwarding/v1/forwarding-configuration.schema.json",
+  "title": "SCADA authoritative forwarding configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "destinations",
+    "mappings"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "destinations": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/destination"
+      }
+    },
+    "mappings": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/mapping"
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+      "not": {
+        "pattern": "[\\r\\n]"
+      }
+    },
+    "sendPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "deadband",
+        "intervalMs",
+        "durable"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "onChange",
+            "everyUpdate",
+            "periodic",
+            "changeOrPeriodic"
+          ]
+        },
+        "deadband": {
+          "type": "number",
+          "minimum": 0
+        },
+        "intervalMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 86400000
+        },
+        "durable": {
+          "const": false
+        }
+      }
+    },
+    "iec104Server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "listenAddress",
+        "port",
+        "commonAddress",
+        "maximumConnections",
+        "independentSessions",
+        "interrogationEnabled",
+        "clockSynchronizationEnabled",
+        "stationTimeZone"
+      ],
+      "properties": {
+        "listenAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Literal IPv4/IPv6 address, not a DNS name."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "commonAddress": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "maximumConnections": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "independentSessions": {
+          "type": "boolean"
+        },
+        "interrogationEnabled": {
+          "type": "boolean"
+        },
+        "clockSynchronizationEnabled": {
+          "const": false
+        },
+        "stationTimeZone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "modbusTcpServer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "listenAddress",
+        "port",
+        "defaultUnitId",
+        "maximumConnections",
+        "writePolicy"
+      ],
+      "properties": {
+        "listenAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Literal IPv4/IPv6 address, not a DNS name."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "defaultUnitId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 247
+        },
+        "maximumConnections": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "writePolicy": {
+          "const": "reject"
+        }
+      }
+    },
+    "udpSender": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "remoteAddress",
+        "remotePort",
+        "localAddress",
+        "localPort",
+        "payloadProfileId",
+        "maximumDatagramBytes",
+        "batchWindowMs",
+        "maximumPointsPerBatch",
+        "ackMode",
+        "ackTimeoutMs",
+        "maximumRetries",
+        "maximumPendingBatches"
+      ],
+      "properties": {
+        "remoteAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Literal IPv4/IPv6 address, not a DNS name."
+        },
+        "remotePort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "localAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Literal IPv4/IPv6 address, not a DNS name."
+        },
+        "localPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "payloadProfileId": {
+          "const": "powercomm.point.v1"
+        },
+        "maximumDatagramBytes": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 65507
+        },
+        "batchWindowMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "maximumPointsPerBatch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "ackMode": {
+          "type": "string",
+          "enum": [
+            "none",
+            "required"
+          ]
+        },
+        "ackTimeoutMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 60000
+        },
+        "maximumRetries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "maximumPendingBatches": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      }
+    },
+    "iec104Address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ioa",
+        "typeId"
+      ],
+      "properties": {
+        "ioa": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777215
+        },
+        "typeId": {
+          "type": "integer",
+          "enum": [
+            30,
+            31,
+            35,
+            36
+          ]
+        }
+      }
+    },
+    "modbusAddress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unitId",
+        "table",
+        "offset",
+        "valueEncoding",
+        "registerCount",
+        "wordOrder",
+        "byteOrder"
+      ],
+      "properties": {
+        "unitId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 247
+        },
+        "table": {
+          "type": "string",
+          "enum": [
+            "coil",
+            "discreteInput",
+            "inputRegister",
+            "holdingRegister"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "valueEncoding": {
+          "type": "string",
+          "enum": [
+            "boolean",
+            "uint16",
+            "int16",
+            "uint32",
+            "int32",
+            "float64"
+          ]
+        },
+        "registerCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "wordOrder": {
+          "type": "string",
+          "enum": [
+            "mostSignificantFirst",
+            "leastSignificantFirst"
+          ]
+        },
+        "byteOrder": {
+          "type": "string",
+          "enum": [
+            "bigEndian",
+            "littleEndian"
+          ]
+        }
+      }
+    },
+    "udpAddress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "destination": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "destinationId",
+            "name",
+            "nodeId",
+            "enabled",
+            "protocol",
+            "qualityLossPolicy",
+            "sendPolicy",
+            "iec104Server"
+          ],
+          "properties": {
+            "destinationId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "nodeId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                  "not": {
+                    "pattern": "[\\r\\n]"
+                  }
+                },
+                {
+                  "const": ""
+                }
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "protocol": {
+              "const": "iec104Server"
+            },
+            "qualityLossPolicy": {
+              "type": "string",
+              "enum": [
+                "allowWithDiagnostic",
+                "reject"
+              ]
+            },
+            "sendPolicy": {
+              "$ref": "#/$defs/sendPolicy"
+            },
+            "iec104Server": {
+              "$ref": "#/$defs/iec104Server"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "destinationId",
+            "name",
+            "nodeId",
+            "enabled",
+            "protocol",
+            "qualityLossPolicy",
+            "sendPolicy",
+            "modbusTcpServer"
+          ],
+          "properties": {
+            "destinationId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "nodeId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                  "not": {
+                    "pattern": "[\\r\\n]"
+                  }
+                },
+                {
+                  "const": ""
+                }
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "protocol": {
+              "const": "modbusTcpServer"
+            },
+            "qualityLossPolicy": {
+              "type": "string",
+              "enum": [
+                "allowWithDiagnostic",
+                "reject"
+              ]
+            },
+            "sendPolicy": {
+              "$ref": "#/$defs/sendPolicy"
+            },
+            "modbusTcpServer": {
+              "$ref": "#/$defs/modbusTcpServer"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "destinationId",
+            "name",
+            "nodeId",
+            "enabled",
+            "protocol",
+            "qualityLossPolicy",
+            "sendPolicy",
+            "udpSender"
+          ],
+          "properties": {
+            "destinationId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "nodeId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                  "not": {
+                    "pattern": "[\\r\\n]"
+                  }
+                },
+                {
+                  "const": ""
+                }
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "protocol": {
+              "const": "udpSender"
+            },
+            "qualityLossPolicy": {
+              "type": "string",
+              "enum": [
+                "allowWithDiagnostic",
+                "reject"
+              ]
+            },
+            "sendPolicy": {
+              "$ref": "#/$defs/sendPolicy"
+            },
+            "udpSender": {
+              "$ref": "#/$defs/udpSender"
+            }
+          }
+        }
+      ]
+    },
+    "mapping": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mappingId",
+            "destinationId",
+            "sourcePointId",
+            "expectedPointType",
+            "enabled",
+            "operation",
+            "scale",
+            "offset",
+            "iec104Address"
+          ],
+          "properties": {
+            "mappingId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "destinationId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourcePointId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "expectedPointType": {
+              "type": "string",
+              "enum": [
+                "single_point",
+                "double_point",
+                "analog"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "scaleOffset",
+                "boolInvert"
+              ]
+            },
+            "scale": {
+              "type": "number"
+            },
+            "offset": {
+              "type": "number"
+            },
+            "iec104Address": {
+              "$ref": "#/$defs/iec104Address"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mappingId",
+            "destinationId",
+            "sourcePointId",
+            "expectedPointType",
+            "enabled",
+            "operation",
+            "scale",
+            "offset",
+            "modbusAddress"
+          ],
+          "properties": {
+            "mappingId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "destinationId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourcePointId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "expectedPointType": {
+              "type": "string",
+              "enum": [
+                "single_point",
+                "double_point",
+                "analog"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "scaleOffset",
+                "boolInvert"
+              ]
+            },
+            "scale": {
+              "type": "number"
+            },
+            "offset": {
+              "type": "number"
+            },
+            "modbusAddress": {
+              "$ref": "#/$defs/modbusAddress"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mappingId",
+            "destinationId",
+            "sourcePointId",
+            "expectedPointType",
+            "enabled",
+            "operation",
+            "scale",
+            "offset",
+            "udpAddress"
+          ],
+          "properties": {
+            "mappingId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "destinationId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourcePointId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "expectedPointType": {
+              "type": "string",
+              "enum": [
+                "single_point",
+                "double_point",
+                "analog"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "scaleOffset",
+                "boolInvert"
+              ]
+            },
+            "scale": {
+              "type": "number"
+            },
+            "offset": {
+              "type": "number"
+            },
+            "udpAddress": {
+              "$ref": "#/$defs/udpAddress"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

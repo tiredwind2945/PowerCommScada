@@ -5,6 +5,7 @@
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 
 #include <powercomm/iec104/iec104server.h>
+#include <powercomm/app/protocol/udppayloadcodec.h>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
@@ -23,8 +24,25 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QUdpSocket>
+#include <QNetworkDatagram>
+#include <type_traits>
+#include <utility>
 
 using namespace powercommscada;
+namespace {
+template<typename Settings,typename=void> struct TestBootstrapReference {
+    static QString configure(Settings &) { return {}; }
+};
+template<typename Settings> struct TestBootstrapReference<Settings,
+    std::void_t<decltype(std::declval<Settings&>().bootstrapInitialPasswordSecretRef)>> {
+    static QString configure(Settings &settings) {
+        settings.bootstrapInitialPasswordSecretRef=QStringLiteral("env:POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD");
+        return settings.bootstrapInitialPasswordSecretRef;
+    }
+};
+}
+
 
 namespace {
 quint16 unusedPort()
@@ -111,6 +129,7 @@ int main(int argc, char **argv)
     app::AppConfig config;
     config.http.port = unusedPort();
     config.identity.enabled = true;
+    const auto bootstrapReference=TestBootstrapReference<app::AppConfig::IdentitySettings>::configure(config.identity);
     config.identity.allowedOrigins = {qEnvironmentVariable("POWERCOMMSCADA_LOOP_ORIGIN")};
     if (qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_HTTP_PREVIEW") == 1)
         config.identity.allowedOrigins.append(
@@ -144,7 +163,7 @@ int main(int argc, char **argv)
         {"databaseName", database}, {"username", connection.username}};
     if (password.isEmpty()) mysql.insert("allowEmptyPassword", true);
     else mysql.insert("passwordSecretRef", "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
-    const QJsonObject startup{
+    QJsonObject startup{
         {"schemaVersion", 1},
         {"http", QJsonObject{{"listenAddress", "127.0.0.1"}, {"port", config.http.port}}},
         {"identity", QJsonObject{{"enabled", true}, {"bootstrapDefaultAdministrator", true},
@@ -160,6 +179,11 @@ int main(int argc, char **argv)
                 {"nodeId", registration.nodeId}, {"machineIdentityId", registration.machineIdentityId},
                 {"certificateSha256", QString::fromLatin1(registration.certificateSha256)},
                 {"projectIds", QJsonArray::fromStringList(registration.projectIds)}}}}}}};
+    if(!bootstrapReference.isEmpty()) {
+        auto identity=startup.value("identity").toObject();
+        identity.insert("bootstrapInitialPasswordSecretRef",bootstrapReference);
+        startup.insert("identity",identity);
+    }
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -208,6 +232,33 @@ int main(int argc, char **argv)
             forward.waitForFinished(3000);
         }
     };
+
+    QUdpSocket forwardingReceiver;
+    QJsonArray forwardingSamples;
+    int forwardingReceived=0,forwardingInvalid=0;
+    const bool forwardingEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARDING")==1;
+    if(forwardingEnabled){
+        if(!forwardingReceiver.bind(QHostAddress::LocalHost,0)){stopForward();stopScada();return 1;}
+        QObject::connect(&forwardingReceiver,&QUdpSocket::readyRead,&eventLoop,[&]{
+            while(forwardingReceiver.hasPendingDatagrams()){
+                const auto datagram=forwardingReceiver.receiveDatagram(65507);
+                const auto decoded=PowerComm::App::UdpPayloadCodec::decode(datagram.data());
+                if(!decoded){++forwardingInvalid;continue;}
+                const auto &sample=decoded.value();QJsonValue value;
+                if(const auto *v=std::get_if<bool>(&sample.value))value=*v;
+                else if(const auto *v=std::get_if<qint64>(&sample.value))value=QString::number(*v);
+                else if(const auto *v=std::get_if<double>(&sample.value))value=*v;
+                else {++forwardingInvalid;continue;}
+                ++forwardingReceived;
+                QJsonObject row{{"ordinal",forwardingReceived},{"key",sample.address.key},{"value",value},
+                    {"validity",int(sample.quality.validity)},{"test",sample.quality.test},{"substituted",sample.quality.substituted},
+                    {"oldData",sample.quality.oldData},{"rawQuality",QString::fromLatin1(sample.quality.protocolRawCode.toHex())},
+                    {"sourceTime",sample.sourceTimestamp&&sample.sourceTimestamp->kind==PowerComm::App::TimestampKind::AbsoluteUtc
+                        ?sample.sourceTimestamp->absoluteUtc.toString(Qt::ISODateWithMs):QString{}}};
+                if(forwardingSamples.size()>=32)forwardingSamples.removeFirst();forwardingSamples.append(row);
+            }
+        });
+    }
 
     // Simulator controls are test-only, loopback-bound and keyed. The product UI
     // never connects here; the Node harness controls the simulated environment.
@@ -304,7 +355,8 @@ int main(int argc, char **argv)
         else if (action != "status")
             return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
         return QJsonObject{{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
-                           {"forwardRunning", forward.state() == QProcess::Running}};
+                           {"forwardRunning", forward.state() == QProcess::Running},
+                           {"forwardingReceived",forwardingReceived},{"forwardingInvalid",forwardingInvalid},{"forwardingSamples",forwardingSamples}};
     });
     if (!controlListener.listen(QHostAddress::LocalHost, 0) || !controls.bind(&controlListener)) {
         stopForward();
@@ -313,6 +365,8 @@ int main(int argc, char **argv)
     QTextStream(stdout) << QJsonDocument(QJsonObject{
         {"httpPort", config.http.port}, {"controlPort", controlListener.serverPort()},
         {"devicePort", devicePort}, {"controlToken", QString::fromLatin1(controlToken)},
+        {"forwardingUdpPort",forwardingReceiver.localPort()},
+        {"bootstrapPasswordConfigured",!bootstrapReference.isEmpty()},
         {"certificate", config.forwardIngress.serverCertificatePath},
         {"key", config.forwardIngress.serverPrivateKeyPath},
         {"forwardLog", files.filePath("forward.log")},

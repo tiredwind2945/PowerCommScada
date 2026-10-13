@@ -28,3 +28,20 @@ Kingbase/达梦提供对应 DDL 和独立查询索引迁移输入，仍须真实
 不能导入单独领先水位。工程导入/克隆丢弃这些运行记录；重建不触发通知或控制。
 
 v19 增加 `screen_scenes`：画面按工程修订保存版本化场景 JSON，包含图元、稳定逻辑点绑定与内嵌图片资源。草稿保存使用画面/修订双 CAS，创建新草稿复制场景；`screens.scenes` 包参与器覆盖完整工程、完整备份和脱敏模板。MySQL 仓储及实际验证范围见 [图形功能实现记录](../../../docs/architecture/图形功能实现记录.md)。KingbaseES/DM 提供对应迁移输入，尚未完成真实目标库验收。
+
+## 工程配置前置迁移
+
+设备 v26 与中心转发 v28 复用连续迁移目录，因此收录 v20～v25 与 v27 的三库数据库定义作为兼容前置。收录 DDL 不表示本提交装配告警或身份管理业务模块；国产库仍仅为迁移输入。
+
+v26 增加按修订保存的 `project_equipment_directories` 和工程内唯一操作 ID 的 `project_equipment_operations`。前者为有界设备目录快照，后者为小型持久回执/审计；同一事务执行修订/目录双 CAS、点类型/单位检查和操作落库。新草稿继承目录但不复制操作记录。MySQL 8.0.46 的临时实库回归通过；KingbaseES/DM 同步提供表和独立索引输入，仍待目标库验证。记录级完整工程/备份参与器与未完成范围见 [设备接口](../../../docs/interfaces/设备目录与手工设备接口.md)。
+
+v28 增加按修订保存的 `project_forwarding_configs` 和工程内唯一 operationId 的 `project_forwarding_operations`，包含规范配置/摘要、版本及小型操作证据。保存以修订/配置双 CAS、点位/采集通道引用、生效基线和授权复核同事务提交；新草稿复制配置，不复制操作。工件保存、发布任务创建和完成再次匹配中心转发配置与采集来源。三库同步输入，DM 约束与索引使用短名称；KingbaseES/DM 实库适配仍待验证。配置记录参与 FullProject/FullBackup，操作仅作 FullBackup 证据，不等于完整包任务已交付，见 [中心转发接口](../../../docs/interfaces/中心转发配置接口.md)。
+
+
+
+
+v20～v25 与 v27 作为已经分配的迁移版本，保留三库 DDL 输入及 MySQL 资源注册，使 v26/v28 的迁移链连续。此兼容依赖不装配对应告警、身份管理或共享审计业务模块。
+
+v26 增加按修订保存的 `project_equipment_directories` 和工程内唯一操作 ID 的 `project_equipment_operations`。前者为有界设备目录快照，后者为小型持久回执/审计；同一事务执行修订/目录双 CAS、点类型/单位检查和操作落库。新草稿继承目录但不复制操作记录。MySQL 8.0.46 的临时实库回归通过；KingbaseES/DM 同步提供表和独立索引输入，仍待目标库验证。记录级完整工程/备份参与器与未完成范围见 [设备接口](../../../docs/interfaces/设备目录与手工设备接口.md)。
+
+v28 增加按修订保存的 `project_forwarding_configs` 和工程内唯一 operationId 的 `project_forwarding_operations`，包含规范配置/摘要、版本及小型操作证据。保存以修订/配置双 CAS、点位/采集通道引用、生效基线和授权复核同事务提交；新草稿复制配置，不复制操作。工件保存、发布任务创建和完成再次匹配中心转发配置与采集来源。三库同步输入，DM 约束与索引使用短名称；KingbaseES/DM 实库适配仍待验证。配置记录参与 FullProject/FullBackup，操作仅作 FullBackup 证据，不等于完整包任务已交付，见 [中心转发接口](../../../docs/interfaces/中心转发配置接口.md)。

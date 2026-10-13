@@ -256,4 +256,61 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
     return false;
 #endif
 }
+bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
+    RuntimeCatalogModelMetadata *output, QString *error) const
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    if (!output || input.size() > 12 * 1024 * 1024) return false;
+    const auto decoded = PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
+    if (!decoded || decoded.value().schemaVersion != 6) return false;
+    using namespace PowerComm::App;
+    const auto &model = decoded.value();
+    if (model.points.size() > 65536 || model.channels.size() > 4096 || model.bindings.size() > 1048576)
+        return false;
+    RuntimeCatalogModelMetadata result;
+    QHash<QString, ChannelDefinition> channels;
+    QHash<QString, qsizetype> pointPositions;
+    for (const auto &channel : model.channels) {
+        if (channels.contains(channel.id.value)) return false;
+        channels.insert(channel.id.value, channel);
+        result.channels.append({channel.id.value, channel.name});
+    }
+    for (const auto &point : model.points) {
+        if (pointPositions.contains(point.id.value)) return false;
+        pointPositions.insert(point.id.value, result.points.size());
+        QString kind = point.valueType == ValueType::Boolean ? QStringLiteral("single_point")
+            : point.kind == PointKind::Status ? QStringLiteral("enumeration") : QStringLiteral("analog");
+        result.points.append({point.id.value, point.name, point.unit, kind, {}});
+    }
+    QSet<QString> bindingIds;
+    for (const auto &binding : model.bindings) {
+        if (binding.mode != BindingMode::DataInput) continue;
+        const auto channel = channels.constFind(binding.channelId.value);
+        const auto point = pointPositions.constFind(binding.pointId.value);
+        if (channel == channels.cend() || point == pointPositions.cend()
+            || bindingIds.contains(binding.id.value)) return false;
+        bindingIds.insert(binding.id.value);
+        bool eligible = channel->role == ChannelRole::Client;
+        auto &metadata = result.points[point.value()];
+        if (const auto *address = std::get_if<Iec104Address>(&binding.address)) {
+            eligible = eligible && channel->protocol == ProtocolKind::Iec104;
+            if (address->typeId == 3 || address->typeId == 31) metadata.valueKind = QStringLiteral("double_point");
+            if (address->typeId == 15 || address->typeId == 16 || address->typeId == 37)
+                metadata.valueKind = QStringLiteral("counter");
+        } else if (const auto *address = std::get_if<Iec61850Address>(&binding.address)) {
+            eligible = eligible && channel->protocol == ProtocolKind::Iec61850
+                && address->access == Iec61850Access::Observe;
+        } else eligible = false;
+        metadata.inputs.append({binding.channelId.value, binding.id.value,
+            binding.enabled && channel->enabled && eligible});
+    }
+    *output = std::move(result);
+    if (error) error->clear();
+    return true;
+#else
+    Q_UNUSED(input) Q_UNUSED(output)
+    if (error) *error = QStringLiteral("FRAMEWORK_APP_VALIDATOR_UNAVAILABLE");
+    return false;
+#endif
+}
 }

@@ -30,6 +30,14 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlLogicalPointRepository.cpp
     src/MySqlChannelRepository.cpp
     src/MySqlScreenSceneRepository.cpp
+    src/MySqlDriverRegistration.h
+    src/MySqlDriverRegistration.cpp
+    include/powercommscada/persistence/mysql/MySqlEquipmentRepository.h
+    src/MySqlEquipmentRepository.cpp
+    include/powercommscada/persistence/mysql/MySqlForwardingRepository.h
+    src/MySqlForwardingRepository.cpp
+    include/powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h
+    src/MySqlRuntimeCatalogRepository.cpp
     src/MySqlSessionRepository.cpp
     src/MySqlPointCheckpointRepository.cpp
     src/MySqlEventInboxRepository.cpp
@@ -49,6 +57,7 @@ target_link_libraries(powercommscada_persistence_mysql
            powercommscada_realtime powercommscada_history powercommscada_event
            powercommscada_integration_forward
            powercommscada_screens
+           powercommscada_equipment
     PRIVATE Qt6::Sql
 )
 
@@ -172,3 +181,53 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_event_consumer
 set_source_files_properties("${_event_migrations}/0019_screen_scenes.sql" PROPERTIES QT_RESOURCE_ALIAS "0019_screen_scenes.sql")
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_screen_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0019_screen_scenes.sql")
+
+# Versions 20..25 and 27 preserve the allocated migration chain. These DDL
+# resources do not assemble the unrelated alarm/IAM business implementations.
+set_source_files_properties("${_event_migrations}/0020_alarm_rules.sql" PROPERTIES QT_RESOURCE_ALIAS "0020_alarm_rules.sql")
+set_source_files_properties("${_event_migrations}/0021_alarm_runtime_states.sql" PROPERTIES QT_RESOURCE_ALIAS "0021_alarm_runtime_states.sql")
+set_source_files_properties("${_event_migrations}/0021_alarm_transitions.sql" PROPERTIES QT_RESOURCE_ALIAS "0021_alarm_transitions.sql")
+set_source_files_properties("${_event_migrations}/0022_alarm_recovery_records.sql" PROPERTIES QT_RESOURCE_ALIAS "0022_alarm_recovery_records.sql")
+set_source_files_properties("${_event_migrations}/0023_alarm_recovery_anchor_points.sql" PROPERTIES QT_RESOURCE_ALIAS "0023_alarm_recovery_anchor_points.sql")
+set_source_files_properties("${_event_migrations}/0023_alarm_recovery_anchors.sql" PROPERTIES QT_RESOURCE_ALIAS "0023_alarm_recovery_anchors.sql")
+set_source_files_properties("${_event_migrations}/0024_alarm_recovery_checkpoints.sql" PROPERTIES QT_RESOURCE_ALIAS "0024_alarm_recovery_checkpoints.sql")
+set_source_files_properties("${_event_migrations}/0025_alarm_transition_history_index.sql" PROPERTIES QT_RESOURCE_ALIAS "0025_alarm_transition_history_index.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_alarm_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES
+    "${_event_migrations}/0020_alarm_rules.sql"
+    "${_event_migrations}/0021_alarm_runtime_states.sql"
+    "${_event_migrations}/0021_alarm_transitions.sql"
+    "${_event_migrations}/0022_alarm_recovery_records.sql"
+    "${_event_migrations}/0023_alarm_recovery_anchor_points.sql"
+    "${_event_migrations}/0023_alarm_recovery_anchors.sql"
+    "${_event_migrations}/0024_alarm_recovery_checkpoints.sql"
+    "${_event_migrations}/0025_alarm_transition_history_index.sql")
+
+set_source_files_properties("${_event_migrations}/0026_equipment_directories.sql" PROPERTIES QT_RESOURCE_ALIAS "0026_equipment_directories.sql")
+set_source_files_properties("${_event_migrations}/0026_equipment_operations.sql" PROPERTIES QT_RESOURCE_ALIAS "0026_equipment_operations.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_equipment_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES
+    "${_event_migrations}/0026_equipment_directories.sql"
+    "${_event_migrations}/0026_equipment_operations.sql")
+
+set_source_files_properties("${_event_migrations}/0027_01_identity_system_subjects.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_01_identity_system_subjects.sql")
+set_source_files_properties("${_event_migrations}/0027_02_identity_administration_audit.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_02_identity_administration_audit.sql")
+set_source_files_properties("${_event_migrations}/0027_03_identity_project_users.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_03_identity_project_users.sql")
+set_source_files_properties("${_event_migrations}/0027_04_identity_project_roles.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_04_identity_project_roles.sql")
+set_source_files_properties("${_event_migrations}/0027_05_identity_project_users_backfill.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_05_identity_project_users_backfill.sql")
+set_source_files_properties("${_event_migrations}/0027_06_identity_project_roles_backfill.sql" PROPERTIES QT_RESOURCE_ALIAS "0027_06_identity_project_roles_backfill.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_administration_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES
+    "${_event_migrations}/0027_01_identity_system_subjects.sql"
+    "${_event_migrations}/0027_02_identity_administration_audit.sql"
+    "${_event_migrations}/0027_03_identity_project_users.sql"
+    "${_event_migrations}/0027_04_identity_project_roles.sql"
+    "${_event_migrations}/0027_05_identity_project_users_backfill.sql"
+    "${_event_migrations}/0027_06_identity_project_roles_backfill.sql")
+
+set_source_files_properties("${_event_migrations}/0028_forwarding_configurations.sql" PROPERTIES QT_RESOURCE_ALIAS "0028_forwarding_configurations.sql")
+set_source_files_properties("${_event_migrations}/0028_forwarding_operations.sql" PROPERTIES QT_RESOURCE_ALIAS "0028_forwarding_operations.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_forwarding_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES
+    "${_event_migrations}/0028_forwarding_configurations.sql"
+    "${_event_migrations}/0028_forwarding_operations.sql")

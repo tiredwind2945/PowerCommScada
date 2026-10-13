@@ -4,6 +4,7 @@
 #include <QString>
 #include <QHash>
 #include <QByteArray>
+#include <QList>
 
 namespace powercommscada::integration::forward_ {
 
@@ -15,6 +16,27 @@ struct PublishedInputBinding {
     bool enabled = false;
     QString sourceProtocol = QStringLiteral("iec104");
     QString valueKind;
+};
+
+struct RuntimeCatalogBindingMetadata {
+    QString channelId;
+    QString bindingId;
+    bool enabled = false;
+};
+struct RuntimeCatalogPointMetadata {
+    QString pointId;
+    QString name;
+    QString unit;
+    QString valueKind;
+    QList<RuntimeCatalogBindingMetadata> inputs;
+};
+struct RuntimeCatalogChannelMetadata {
+    QString channelId;
+    QString name;
+};
+struct RuntimeCatalogModelMetadata {
+    QList<RuntimeCatalogPointMetadata> points;
+    QList<RuntimeCatalogChannelMetadata> channels;
 };
 
 struct RuntimeModelValidation
@@ -39,6 +61,8 @@ public:
     bool canonicalize(QByteArrayView input, QByteArray *output, QString *error = nullptr) const;
     bool inputBindings(QByteArrayView input, QHash<QString, PublishedInputBinding> *output,
                        QString *error = nullptr) const;
+    bool catalogMetadata(QByteArrayView input, RuntimeCatalogModelMetadata *output,
+                         QString *error = nullptr) const;
     RuntimeModelValidation validate(QByteArrayView modelJson) const override;
 };
 

@@ -106,7 +106,15 @@
           <div class="placeholder-grid" aria-hidden="true"><i></i><i></i><i></i></div>
         </div>
         <section id="ops-panel" class="ops-panel" hidden aria-label="运行监控">
-          <div id="screen-runtime-root"></div>
+          <nav class="ops-tabs" role="tablist" aria-label="运行监控视图">
+            <button id="ops-tab-screen" type="button" role="tab" aria-selected="false" aria-controls="ops-screen-pane">监控画面</button>
+            <button id="ops-tab-realtime" type="button" role="tab" aria-selected="true" aria-controls="ops-data-pane">实时数据</button>
+            <button id="ops-tab-history" type="button" role="tab" aria-selected="false" aria-controls="ops-data-pane">历史查询</button>
+            <button id="ops-tab-equipment" type="button" role="tab" aria-selected="false" aria-controls="ops-equipment-pane">设备</button>
+          </nav>
+          <div id="ops-screen-pane" role="tabpanel" aria-labelledby="ops-tab-screen" hidden><div id="screen-runtime-root"></div></div>
+          <div id="ops-equipment-pane" role="tabpanel" aria-labelledby="ops-tab-equipment" hidden><div id="equipment-runtime-root"></div></div>
+          <div id="ops-data-pane" role="tabpanel" aria-labelledby="ops-tab-realtime"><div id="data-browser-root"></div></div>
           <details id="ops-point-tools" class="sc-ops-tools"><summary>单点监视与历史趋势</summary>
           <p>按工程、节点和逻辑点 ID 监视一个点。状态由服务端逐次授权；断线或发布切换后，旧值会标记为待同步。</p>
           <form id="ops-point-form" class="ops-controls">
@@ -178,6 +186,7 @@
               <nav class="engineering-navigation" aria-label="工程配置模块">
                 <button id="engineering-nav-acquisition" class="eg-nav-item" type="button" data-engineering-view="acquisition" aria-current="page"><img id="engineering-icon-acquisition" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>采集配置</span></button>
                 <button id="engineering-nav-forwarding" class="eg-nav-item" type="button" data-engineering-view="forwarding"><img id="engineering-icon-forwarding" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18"><span>转发配置</span></button>
+                <button id="engineering-nav-equipment" class="eg-nav-item" type="button" data-engineering-view="equipment"><img class="eg-icon" src="/assets/home/buildings.svg" alt="" width="18" height="18"><span>站点与设备</span></button>
                 <button id="engineering-nav-screens" class="eg-nav-item" type="button" data-engineering-view="screens"><img class="eg-icon" src="/assets/home/monitor.svg" alt="" width="18" height="18"><span>监控图与接线图</span></button>
                 <button id="engineering-nav-publication" class="eg-nav-item" type="button" data-engineering-view="publication"><img id="engineering-icon-publication" class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"><span>检查与发布</span></button>
               </nav>
@@ -228,13 +237,11 @@
               <section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
                 <div id="acquisition-management-root"></div>
               </section>
+              <section id="engineering-equipment-view" class="engineering-module-view" hidden aria-label="站点与设备"><div id="equipment-management-root"></div></section>
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
               <section id="engineering-forwarding-view" class="engineering-module-view" hidden aria-labelledby="engineering-forwarding-title">
                 <div class="eg-page-heading"><div><h1 id="engineering-forwarding-title">转发配置</h1><p>选择已有的点，配置转发去向和地址。</p></div></div>
-                <div class="eg-config-workspace">
-                  <section class="eg-config-list"><div class="eg-config-list-heading"><h2>转发去向</h2><span>尚未接入</span></div><div class="eg-empty"><strong>暂无可编辑去向</strong><p>中心转发接口尚未接入。</p></div></section>
-                  <div class="eg-config-workbench"><section class="eg-config-settings"><div class="eg-editor-heading"><h2>转发连接</h2></div><p class="eg-note">中心转发去向与输出映射接口尚未接入，当前不能编辑或发布这些配置。</p><p class="eg-note">纳管配置由工程授权发布；独立 Forward 继续保留现有运行能力。</p></section></div>
-                </div>
+                <div id="forwarding-management-root"></div>
               </section>
               <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
                 <div class="eg-page-heading">

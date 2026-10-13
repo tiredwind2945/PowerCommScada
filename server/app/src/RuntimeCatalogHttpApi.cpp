@@ -1,0 +1,346 @@
+#include "powercommscada/app/RuntimeCatalogHttpApi.h"
+#include "powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h"
+#include "powercommscada/identity/Session.h"
+#include <QDeadlineTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QRunnable>
+#include <QThread>
+#include <QUrlQuery>
+#include <algorithm>
+
+namespace powercommscada::app {
+using namespace session_http;
+namespace {
+bool stableId(QStringView value)
+{
+    static const QRegularExpression id(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    return id.matchView(value).hasMatch();
+}
+bool channelKey(QStringView value)
+{
+    const auto bytes = value.toString().toLatin1();
+    const auto decoded = QByteArray::fromBase64(bytes, QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+    const auto document = QJsonDocument::fromJson(decoded);
+    if (!document.isArray() || document.array().size() != 2) return false;
+    const auto array = document.array();
+    return array[0].isString() && array[1].isString() && stableId(array[0].toString())
+        && stableId(array[1].toString()) && project::runtimeCatalogChannelKey(array[0].toString(), array[1].toString()) == value;
+}
+struct Query {
+    project::RuntimeCatalogPurpose purpose = project::RuntimeCatalogPurpose::Realtime;
+    QString purposeName;
+    QString projectId;
+    QString q;
+    QString after;
+    QString filterChannel;
+    QString exactPointId;
+    QString expected;
+    bool expectedSet = false;
+    int limit = 32;
+};
+std::optional<Query> parse(const transport::HttpRequest &request, int kind)
+{
+    if (!request.body.isEmpty() || request.query.size() > 4096) return std::nullopt;
+    Query result;
+    QSet<QString> seen;
+    const QString cursor = kind == 0 ? QStringLiteral("afterProjectId")
+        : kind == 1 ? QStringLiteral("afterChannelKey") : QStringLiteral("afterPointId");
+    for (const auto &field : QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)) {
+        if (seen.contains(field.first)) return std::nullopt;
+        seen.insert(field.first);
+        if (field.first == u"purpose") {
+            result.purposeName = field.second;
+            if (field.second == u"history") result.purpose = project::RuntimeCatalogPurpose::History;
+            else if (field.second != u"realtime") return std::nullopt;
+        } else if (field.first == u"q") {
+            if (field.second.size() > 128 || field.second.contains(QChar{0})) return std::nullopt;
+            result.q = field.second.trimmed();
+        } else if (field.first == u"limit") {
+            bool valid = false; result.limit = field.second.toInt(&valid);
+            if (!valid || QString::number(result.limit) != field.second || result.limit < 1 || result.limit > 100) return std::nullopt;
+        } else if (field.first == cursor) {
+            if (!field.second.isEmpty() && !(kind == 1 ? channelKey(field.second) : stableId(field.second))) return std::nullopt;
+            result.after = field.second;
+        } else if (kind != 0 && field.first == u"projectId") {
+            if (!stableId(field.second)) return std::nullopt;
+            result.projectId = field.second;
+        } else if (kind != 0 && field.first == u"expectedActiveRevisionId") {
+            if (!field.second.isEmpty() && !stableId(field.second)) return std::nullopt;
+            result.expectedSet = true; result.expected = field.second;
+        } else if (kind == 2 && field.first == u"channelKey") {
+            if (!channelKey(field.second)) return std::nullopt;
+            result.filterChannel = field.second;
+        } else if (kind == 2 && field.first == u"exactPointId") {
+            if (!stableId(field.second)) return std::nullopt;
+            result.exactPointId = field.second;
+        } else return std::nullopt;
+    }
+    if (result.purposeName.isEmpty() || (kind != 0 && result.projectId.isEmpty())) return std::nullopt;
+    if (!result.exactPointId.isEmpty() && (seen.contains(QStringLiteral("q"))
+        || seen.contains(QStringLiteral("afterPointId")) || seen.contains(QStringLiteral("channelKey")))) return std::nullopt;
+    return result;
+}
+bool validSession(const identity::CurrentSessionResult &result)
+{
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto age = result.evaluatedAtUtc.msecsTo(now);
+    return result.succeeded() && result.evaluatedAtUtc.isValid() && result.evaluatedAtUtc.timeSpec() == Qt::UTC
+        && age >= 0 && age <= 2000
+        && result.success->authorization.authzVersion > 0
+        && result.success->authorization.authzVersion == result.success->user.authzVersion
+        && identity::SessionTokenService{}.evaluate(result.success->session, result.success->user, now) == identity::SessionState::Active;
+}
+QString permission(project::RuntimeCatalogPurpose purpose)
+{ return purpose == project::RuntimeCatalogPurpose::History ? QStringLiteral("history.read") : QStringLiteral("point.read"); }
+bool allowed(const identity::CurrentSessionResult &session, QStringView projectId, QStringView pointId, QStringView action)
+{
+    if (!validSession(session)) return false;
+    identity::ResourceContext resource;
+    resource.projectId = projectId.toString(); resource.scopeIds.insert(identity::ScopeType::Point, pointId.toString());
+    return identity::AuthorizationEvaluator{}.allows(session.success->user.userId,
+        session.success->authorization.bindings, action, resource, QDateTime::currentDateTimeUtc());
+}
+bool candidateProject(const identity::CurrentSessionResult &session, QStringView projectId, QStringView action)
+{
+    for (const auto &binding : session.success->authorization.bindings) {
+        if (binding.projectId != projectId) continue;
+        identity::ResourceContext resource;
+        resource.projectId = projectId.toString(); resource.scopeIds.insert(binding.scopeType, binding.scopeId);
+        if (identity::AuthorizationEvaluator{}.allows(session.success->user.userId, {binding}, action, resource, QDateTime::currentDateTimeUtc())) return true;
+    }
+    return false;
+}
+bool matches(QStringView name, QStringView id, const QString &query)
+{ return query.isEmpty() || name.contains(query, Qt::CaseInsensitive) || id.contains(query, Qt::CaseInsensitive); }
+QJsonValue nullable(const QString &text) { return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text); }
+transport::HttpResponse storageError(const transport::HttpRequest &context, const persistence::DbError &error)
+{
+    if (error.code == persistence::DbErrorCode::Conflict)
+        return publicError(context, 409, QStringLiteral("RUNTIME_CATALOG_CHANGED"), QStringLiteral("工程生效版本已变化，请重新加载"));
+    if (error.code == persistence::DbErrorCode::NotFound)
+        return publicError(context, 404, QStringLiteral("RUNTIME_CATALOG_NOT_FOUND"), QStringLiteral("运行目录不存在"));
+    return publicError(context, 503, error.code == persistence::DbErrorCode::CapacityExceeded || error.code == persistence::DbErrorCode::Timeout
+        ? QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED") : QStringLiteral("RUNTIME_CATALOG_UNAVAILABLE"), QStringLiteral("运行目录暂不可用"), true);
+}
+}
+RuntimeCatalogBackendFactory createMySqlRuntimeCatalogBackendFactory(AppConfig::IdentitySettings settings,
+    std::shared_ptr<const ISecretProvider> secrets)
+{
+    return [settings = std::move(settings), secrets = std::move(secrets)]() -> std::unique_ptr<project::IRuntimeCatalogRepository> {
+        if (!settings.enabled || !secrets) return nullptr;
+        QString password;
+        struct PasswordEnd { QString &value; ~PasswordEnd() { wipe(value); } } end{password};
+        if (!settings.mysql.allowEmptyPassword) {
+            const auto resolved = secrets->resolve(settings.mysql.passwordSecretRef);
+            if (!resolved.succeeded()) return nullptr;
+            password = QString::fromUtf8(resolved.value->bytes());
+        }
+        persistence::mysql::MySqlProbeConfig config;
+        config.host = settings.mysql.host; config.port = settings.mysql.port;
+        config.databaseName = settings.mysql.databaseName; config.username = settings.mysql.username;
+        config.connectOptions = settings.mysql.connectOptions;
+        auto connected = persistence::mysql::MySqlRuntimeCatalogRepository::connect(config, password);
+        return connected ? connected.takeValue() : nullptr;
+    };
+}
+RuntimeCatalogHttpApi::RuntimeCatalogHttpApi(identity::BoundedAuthenticationWorker &auth, RuntimeCatalogBackendFactory backend)
+    : m_auth(auth), m_backend(std::move(backend))
+{ m_pool.setMaxThreadCount(2); m_pool.setExpiryTimeout(-1); }
+RuntimeCatalogHttpApi::~RuntimeCatalogHttpApi() { stop(); }
+void RuntimeCatalogHttpApi::resume() { QMutexLocker lock(&m_mutex); m_stopping = false; }
+void RuntimeCatalogHttpApi::stop() { { QMutexLocker lock(&m_mutex); m_stopping = true; } m_pool.waitForDone(); }
+qsizetype RuntimeCatalogHttpApi::inFlight() const { QMutexLocker lock(&m_mutex); return m_inFlight; }
+quint64 RuntimeCatalogHttpApi::rejectedCount() const { QMutexLocker lock(&m_mutex); return m_rejected; }
+QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::projects(const transport::HttpRequest &request) { return handle(request, 0); }
+QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::channels(const transport::HttpRequest &request) { return handle(request, 1); }
+QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::points(const transport::HttpRequest &request) { return handle(request, 2); }
+QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::HttpRequest &request, int kind)
+{
+    const auto context = responseContext(request);
+    const auto query = parse(request, kind);
+    if (!query) return ready(publicError(context, 400, QStringLiteral("RUNTIME_CATALOG_QUERY_INVALID"), QStringLiteral("运行目录查询参数无效")));
+    auto token = cookie(request, kSessionCookieName);
+    if (token.state != CookieState::Found || !canonicalToken(token.value)) {
+        wipe(token.value);
+        return ready(publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期")));
+    }
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_stopping || m_inFlight >= MaximumInFlight) {
+            ++m_rejected; wipe(token.value); return ready(unavailableResponse(context, true));
+        }
+        ++m_inFlight;
+    }
+    auto promise = std::make_shared<QPromise<transport::HttpResponse>>(); promise->start();
+    const auto future = promise->future();
+    m_pool.start(QRunnable::create([this, promise, context, query = *query, kind, rawToken = QString::fromLatin1(token.value)]() mutable {
+        struct TaskEnd { RuntimeCatalogHttpApi *self; QString &token; ~TaskEnd() { wipe(token); QMutexLocker lock(&self->m_mutex); --self->m_inFlight; } } end{this, rawToken};
+        const auto execute = [&]() -> transport::HttpResponse {
+            { QMutexLocker lock(&m_mutex); if (m_stopping) return unavailableResponse(context, false); }
+            QDeadlineTimer taskDeadline(20000);
+            const auto current = [&]() {
+                auto submitted = m_auth.submit(identity::CurrentSessionRequest{rawToken, {}, false});
+                if (!submitted.accepted()) return identity::CurrentSessionResult{};
+                while (!submitted.result.isFinished() && !taskDeadline.hasExpired()) QThread::msleep(2);
+                return submitted.result.isFinished() ? submitted.result.result() : identity::CurrentSessionResult{};
+            };
+            const auto authError = [&](const identity::CurrentSessionResult &auth) {
+                return !auth.succeeded() && auth.outcome == identity::CurrentSessionOutcome::InvalidSession
+                    ? publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"))
+                    : unavailableResponse(context, false);
+            };
+            const auto denied = [&]() { return publicError(context, 403, QStringLiteral("RUNTIME_CATALOG_ACCESS_DENIED"), QStringLiteral("无权读取该运行目录")); };
+            auto auth = current();
+            if (!validSession(auth)) return authError(auth);
+            const QString action = permission(query.purpose);
+            if (!identity::AuthorizationEvaluator{}.allowsInAnyScope(auth.success->user.userId, auth.success->authorization.bindings, action, auth.evaluatedAtUtc)) return denied();
+            auto repository = m_backend ? m_backend() : nullptr;
+            if (!repository) return unavailableResponse(context, false);
+            QJsonObject payload{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("purpose"), query.purposeName}};
+            QList<project::Project> baselines;
+            QList<QPair<QString, QString>> returnedPoints;
+            if (kind == 0) {
+                QJsonArray entries;
+                QString after = query.after;
+                bool exhausted = false;
+                qsizetype scanned = 0;
+                while (entries.size() <= query.limit && !exhausted) {
+                    auto candidates = repository->projects(after, 100);
+                    if (!candidates) return storageError(context, candidates.error());
+                    if (candidates.value().size() > 100) return unavailableResponse(context, false);
+                    for (const auto &project : candidates.value()) {
+                        if (++scanned > MaximumScannedProjects || taskDeadline.hasExpired())
+                            return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED"), QStringLiteral("目录查询超过扫描预算"), true);
+                        if (!stableId(project.projectId) || project.projectId <= after) return unavailableResponse(context, false);
+                        after = project.projectId;
+                        if (!matches(project.name, project.projectId, query.q) || !candidateProject(auth, project.projectId, action)) continue;
+                        auto snapshot = repository->snapshot(project.projectId, query.purpose);
+                        if (!snapshot) return storageError(context, snapshot.error());
+                        auth = current();
+                        if (!validSession(auth)) return authError(auth);
+                        if (!identity::AuthorizationEvaluator{}.allowsInAnyScope(auth.success->user.userId,
+                            auth.success->authorization.bindings, action, QDateTime::currentDateTimeUtc())) return denied();
+                        QString visiblePoint;
+                        for (const auto &point : snapshot.value().points)
+                            if (allowed(auth, project.projectId, point.pointId, action)) { visiblePoint = point.pointId; break; }
+                        if (!validSession(auth)) return unavailableResponse(context, false);
+                        if (visiblePoint.isEmpty()) continue;
+                        entries.append(QJsonObject{{QStringLiteral("projectId"), project.projectId}, {QStringLiteral("name"), snapshot.value().project.name},
+                            {QStringLiteral("status"), project::projectStatusName(snapshot.value().project.status)},
+                            {QStringLiteral("activeRevisionId"), nullable(snapshot.value().project.activeRevisionId)}});
+                        baselines.append(snapshot.value().project); returnedPoints.append({project.projectId, visiblePoint});
+                        if (entries.size() > query.limit) break;
+                    }
+                    exhausted = candidates.value().size() < 100;
+                }
+                const bool more = entries.size() > query.limit;
+                if (more) { entries.removeLast(); baselines.removeLast(); returnedPoints.removeLast(); }
+                payload.insert(QStringLiteral("projects"), entries);
+                payload.insert(QStringLiteral("nextAfterProjectId"), more ? QJsonValue(baselines.last().projectId) : QJsonValue(QJsonValue::Null));
+            } else {
+                if (!candidateProject(auth, query.projectId, action)) return denied();
+                auto stored = repository->snapshot(query.projectId, query.purpose);
+                if (!stored) return storageError(context, stored.error());
+                const auto &snapshot = stored.value();
+                auth = current();
+                if (!validSession(auth)) return authError(auth);
+                if (!candidateProject(auth, query.projectId, action)) return denied();
+                if (snapshot.project.projectId != query.projectId || !snapshot.project.rowVersion) return unavailableResponse(context, false);
+                if (query.expectedSet && snapshot.project.activeRevisionId != query.expected)
+                    return publicError(context, 409, QStringLiteral("RUNTIME_CATALOG_CHANGED"), QStringLiteral("工程生效版本已变化，请重新加载"));
+                baselines.append(snapshot.project);
+                payload.insert(QStringLiteral("projectId"), query.projectId);
+                payload.insert(QStringLiteral("activeRevisionId"), nullable(snapshot.project.activeRevisionId));
+                QJsonArray entries;
+                QString lastKey;
+                QSet<QString> visibleChannels;
+                for (const auto &point : snapshot.points)
+                    if (allowed(auth, query.projectId, point.pointId, action)) visibleChannels.unite(point.channelKeys);
+                if (!validSession(auth)) return unavailableResponse(context, false);
+                if (kind == 1) {
+                    QString previous;
+                    for (const auto &channel : snapshot.channels) {
+                        if (!channelKey(channel.channelKey) || channel.channelKey <= previous) return unavailableResponse(context, false);
+                        previous = channel.channelKey;
+                        if (channel.channelKey <= query.after || !visibleChannels.contains(channel.channelKey)
+                            || !matches(channel.name, channel.channelId, query.q)) continue;
+                        entries.append(QJsonObject{{QStringLiteral("channelKey"), channel.channelKey}, {QStringLiteral("nodeId"), channel.nodeId},
+                            {QStringLiteral("channelId"), channel.channelId}, {QStringLiteral("name"), channel.name}, {QStringLiteral("archived"), channel.archived}});
+                        if (entries.size() > query.limit) break;
+                        lastKey = channel.channelKey;
+                    }
+                    // Every disclosed channel must still have an authorized descendant on return.
+                    for (const auto &point : snapshot.points)
+                        if (allowed(auth, query.projectId, point.pointId, action)) returnedPoints.append({query.projectId, point.pointId});
+                } else {
+                    QString previous;
+                    for (const auto &point : snapshot.points) {
+                        if (!stableId(point.pointId) || point.pointId <= previous) return unavailableResponse(context, false);
+                        previous = point.pointId;
+                        if (point.pointId <= query.after || !allowed(auth, query.projectId, point.pointId, action)
+                            || (!query.exactPointId.isEmpty() && point.pointId != query.exactPointId)
+                            || !matches(point.name, point.pointId, query.q)
+                            || (!query.filterChannel.isEmpty() && !point.channelKeys.contains(query.filterChannel))) continue;
+                        if (point.sources.size() > 64)
+                            return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED"), QStringLiteral("点位来源数量超过响应限制"));
+                        QJsonArray sources;
+                        for (const auto &source : point.sources) sources.append(QJsonObject{{QStringLiteral("nodeId"), source.nodeId},
+                            {QStringLiteral("channelId"), source.channelId}, {QStringLiteral("bindingId"), source.bindingId}, {QStringLiteral("enabled"), source.enabled}});
+                        auto sourceNames = point.historySources.values(); std::sort(sourceNames.begin(), sourceNames.end());
+                        QJsonArray historySources; for (const auto &name : sourceNames) historySources.append(name);
+                        entries.append(QJsonObject{{QStringLiteral("pointId"), point.pointId}, {QStringLiteral("name"), point.name},
+                            {QStringLiteral("unit"), point.unit}, {QStringLiteral("valueKind"), point.valueKind},
+                            {QStringLiteral("metadataRevisionId"), nullable(point.metadataRevisionId)}, {QStringLiteral("metadataUnavailable"), point.metadataUnavailable},
+                            {QStringLiteral("sourceStatus"), point.sourceStatus}, {QStringLiteral("sources"), sources},
+                            {QStringLiteral("canReadRealtime"), allowed(auth, query.projectId, point.pointId, u"point.read")},
+                            {QStringLiteral("canReadHistory"), allowed(auth, query.projectId, point.pointId, u"history.read")},
+                            {QStringLiteral("historySources"), historySources}});
+                        returnedPoints.append({query.projectId, point.pointId});
+                        if (entries.size() > query.limit) break;
+                        lastKey = point.pointId;
+                    }
+                }
+                const bool more = entries.size() > query.limit;
+                if (!validSession(auth)) return unavailableResponse(context, false);
+                if (more) { entries.removeLast(); if (kind == 2) returnedPoints.removeLast(); }
+                payload.insert(kind == 1 ? QStringLiteral("channels") : QStringLiteral("points"), entries);
+                payload.insert(kind == 1 ? QStringLiteral("nextAfterChannelKey") : QStringLiteral("nextAfterPointId"), more ? QJsonValue(lastKey) : QJsonValue(QJsonValue::Null));
+            }
+            auth = current();
+            if (!validSession(auth)) return authError(auth);
+            if (kind != 0 && !candidateProject(auth, query.projectId, action)) return denied();
+            for (const auto &point : returnedPoints) if (!allowed(auth, point.first, point.second, action)) return denied();
+            for (const auto &baseline : baselines) {
+                const auto checked = repository->verifyBaseline(baseline);
+                if (!checked) return storageError(context, checked.error());
+            }
+            // Baseline verification may block on storage; authorization must remain fresh after it.
+            auth = current();
+            if (!validSession(auth)) return authError(auth);
+            if (kind != 0 && !candidateProject(auth, query.projectId, action)) return denied();
+            for (const auto &point : returnedPoints) if (!allowed(auth, point.first, point.second, action)) return denied();
+            // Permissions displayed in point rows reflect the last authorization snapshot.
+            if (kind == 2) {
+                auto entries = payload.value(QStringLiteral("points")).toArray();
+                for (qsizetype index = 0; index < entries.size(); ++index) {
+                    auto point = entries[index].toObject(); const auto id = point.value(QStringLiteral("pointId")).toString();
+                    point.insert(QStringLiteral("canReadRealtime"), allowed(auth, query.projectId, id, u"point.read"));
+                    point.insert(QStringLiteral("canReadHistory"), allowed(auth, query.projectId, id, u"history.read")); entries[index] = point;
+                }
+                payload.insert(QStringLiteral("points"), entries);
+            }
+            auto response = transport::HttpResponse::json(payload);
+            if (response.body.size() > MaximumResponseBytes)
+                return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED"), QStringLiteral("目录响应超过容量限制"));
+            disableCaching(&response); return response;
+        };
+        try { promise->addResult(execute()); }
+        catch (...) { promise->addResult(unavailableResponse(context, false)); }
+        promise->finish();
+    }));
+    wipe(token.value);
+    return future;
+}
+}

@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {valueLabel, plotSamples, validValue, historyRange, readingStatus, pageReferences, referenceKey} from '../features/data/model.mjs';
+const quality = {validity: 'good', freshness: 'fresh', test: false, substituted: false, raw: null};
+const metadata = {pointId: 'point', sourceStatus: 'active', canReadRealtime: true, sources: [{nodeId: 'node', channelId: 'channel', bindingId: 'binding', enabled: true}]};
+test('typed point labels preserve exact integer, decimal and enum semantics', () => {
+  assert.equal(valueLabel({kind: 'uint64', value: '18446744073709551615'}), '18446744073709551615');
+  assert.equal(valueLabel({kind: 'decimal', coefficient: '-9223372036854775808', scale: 18}), '-9.223372036854775808');
+  assert.equal(valueLabel({kind: 'enumeration', code: 'alarm'}), 'alarm');
+  assert.equal(valueLabel({kind: 'singlePoint', value: true}), 'true');
+  assert.equal(valueLabel({kind: 'doublePoint', value: 'intermediate'}), '中间态');
+  assert.equal(validValue({kind: 'int64', value: 9007199254740993}), false);
+  assert.equal(validValue({kind: 'uint64', value: '18446744073709551616'}), false);
+});
+test('old values and unconfirmed HTTP reads never become current', () => {
+  const state = {availability: 'current', point: {quality}};
+  assert.equal(readingStatus(metadata, {state, confirmed: false}), '陈旧 / 待同步');
+  assert.equal(readingStatus(metadata, {state, confirmed: true}), '当前有效');
+  assert.equal(readingStatus(metadata, {state: {...state, availability: 'stale'}, confirmed: true}), '陈旧');
+  assert.equal(readingStatus(metadata, {state: {...state, point: {quality: {...quality, freshness: 'unknown'}}}, confirmed: true}), '质量可疑');
+  assert.equal(readingStatus({...metadata, sourceStatus: 'disabled'}, {state, confirmed: true}), '已停用');
+  assert.equal(readingStatus(metadata, {state: null, confirmed: true}), '尚无采集值');
+});
+test('subscriptions exclude disabled, ambiguous, unbound and history-only points', () => {
+  const list = [metadata, {...metadata, pointId: 'off', sourceStatus: 'disabled'}, {...metadata, pointId: 'ambiguous', sources: [...metadata.sources, {...metadata.sources[0], nodeId: 'other'}]}, {...metadata, pointId: 'history', canReadRealtime: false}];
+  assert.deepEqual(pageReferences(list), [{nodeId: 'node', pointId: 'point'}]);
+  assert.notEqual(referenceKey({nodeId: 'a:b', pointId: 'c'}), referenceKey({nodeId: 'a', pointId: 'b:c'}));
+});
+test('scatter uses relative nanoseconds and keeps all nonfloat rows out of the plot', () => {
+  const sample = (nanos, value) => ({point: {receivedTime: {seconds: '9223372036854775807', nanos}, value: {kind: 'float64', value}, quality}});
+  const plot = plotSamples([sample(1, -Number.MAX_VALUE), sample(2, Number.MAX_VALUE), {point: {value: {kind: 'uint64', value: '18446744073709551615'}}}]);
+  assert.equal(plot.points.length, 2);assert.equal(plot.points[0].x, 48);assert.equal(plot.points[1].x, 592);
+  assert.ok(plot.points.every(point => Number.isFinite(point.y)));
+  assert.equal(plotSamples([{point: {value: {kind: 'singlePoint', value: true}}}]), null);
+});
+test('custom history range rejects invalid dates and keeps negative fractional seconds exact', () => {
+  assert.throws(() => historyRange('bad', 'bad'), /起始/);
+  assert.throws(() => historyRange('2026-10-12T12:00:00Z', '2026-10-12T11:00:00Z'), /起始/);
+  assert.deepEqual(historyRange('1969-12-31T23:59:59.999Z', '1970-01-01T00:00:00.001Z'), {from: {seconds: '-1', nanos: 999000000}, through: {seconds: '0', nanos: 1000000}});
+});

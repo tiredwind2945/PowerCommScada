@@ -1,0 +1,633 @@
+#include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/app/RealtimePointSetHttpApi.h"
+#include "powercommscada/app/RealtimePointSetWebSocketApi.h"
+#include "powercommscada/app/SessionHttpSecurity.h"
+#include "powercommscada/identity/AuthenticationWorker.h"
+#include "powercommscada/identity/Session.h"
+#include "powercommscada/transport/IWebSocketPeer.h"
+
+#include <QEventLoop>
+#include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QSemaphore>
+#include <QScopeGuard>
+#include <QTest>
+#include <QThread>
+#include <QTimer>
+#include <QUrl>
+
+#include <atomic>
+#include <vector>
+
+using namespace powercommscada;
+
+namespace {
+struct IdentityState
+{
+    QMutex mutex;
+    identity::UserAccount user;
+    identity::IssuedSession issued;
+    identity::AuthorizationSnapshot authorization;
+    bool valid = true;
+    int ageSeconds = 0;
+    std::atomic<int> reads{0};
+    std::atomic<bool> hold{false};
+    QSemaphore release;
+};
+
+std::shared_ptr<IdentityState> state()
+{
+    auto result = std::make_shared<IdentityState>();
+    result->user.userId = QStringLiteral("operator-1");
+    result->user.username = QStringLiteral("operator");
+    result->user.normalizedUsername = QStringLiteral("operator");
+    result->user.displayName = QStringLiteral("测试用户");
+    result->user.createdAtUtc = QDateTime::currentDateTimeUtc().addDays(-1);
+    result->user.updatedAtUtc = result->user.createdAtUtc;
+    result->user.authzVersion = 7;
+    result->authorization.authzVersion = 7;
+    result->issued = *identity::SessionTokenService{}.issue(
+        result->user, QDateTime::currentDateTimeUtc());
+    return result;
+}
+
+identity::RoleBinding grant(QString pointId,
+                            QString permission = QStringLiteral("point.read"))
+{
+    identity::RoleBinding result;
+    result.subjectId = QStringLiteral("operator-1");
+    result.projectId = QStringLiteral("project-1");
+    result.roleId = QStringLiteral("operator");
+    result.scopeType = identity::ScopeType::Point;
+    result.scopeId = std::move(pointId);
+    result.permissions.insert(permission);
+    return result;
+}
+
+class Backend final : public identity::IIdentityBackend
+{
+public:
+    explicit Backend(std::shared_ptr<IdentityState> state) : m_state(std::move(state)) {}
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest) override
+    { return {}; }
+    identity::LogoutResult logout(identity::LogoutRequest) override { return {}; }
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest request) override
+    {
+        ++m_state->reads;
+        if (m_state->hold.load()) m_state->release.acquire();
+        QMutexLocker lock(&m_state->mutex);
+        if (!m_state->valid || request.rawToken != m_state->issued.rawToken)
+            return {identity::CurrentSessionOutcome::InvalidSession,
+                    identity::CurrentSessionDiagnostic::SessionNotFound, std::nullopt};
+        identity::CurrentSessionSuccess success;
+        success.user = m_state->user;
+        success.authorization = m_state->authorization;
+        success.session = m_state->issued.record;
+        return {identity::CurrentSessionOutcome::Success,
+                identity::CurrentSessionDiagnostic::None,
+                success, request.nowUtc.addSecs(-m_state->ageSeconds)};
+    }
+private:
+    std::shared_ptr<IdentityState> m_state;
+};
+
+transport::HttpRequest request(const std::shared_ptr<IdentityState> &state,
+    QJsonArray references = QJsonArray{
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                    {QStringLiteral("pointId"), QStringLiteral("point-1")}}})
+{
+    transport::HttpRequest result;
+    result.method = QStringLiteral("GET");
+    result.path = QStringLiteral("/api/v1/realtime/points/set");
+    result.requestId = QStringLiteral("request-1");
+    result.query = QStringLiteral("projectId=project-1&points=") + QString::fromLatin1(
+        QUrl::toPercentEncoding(QString::fromUtf8(
+            QJsonDocument(references).toJson(QJsonDocument::Compact))));
+    result.headers.insert(QStringLiteral("cookie"), QString::fromLatin1(
+        app::session_http::kSessionCookieName + '=') + state->issued.rawToken);
+    result.headers.insert(QStringLiteral("origin"), QStringLiteral("https://scada.example.com"));
+    return result;
+}
+
+transport::HttpResponse await(QFuture<transport::HttpResponse> future)
+{
+    QEventLoop loop;
+    QFutureWatcher<transport::HttpResponse> watcher;
+    QTimer timer;
+    timer.setSingleShot(true);
+    QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+    watcher.setFuture(future);
+    timer.start(5000);
+    if (!watcher.isFinished()) loop.exec();
+    return watcher.isFinished() ? watcher.result() : transport::HttpResponse{503};
+}
+
+std::shared_ptr<realtime::PointPartitionSnapshot> snapshot(QString node = QStringLiteral("node-1"))
+{
+    auto result = std::make_shared<realtime::PointPartitionSnapshot>();
+    result->identity = {QStringLiteral("project-1"), node, QStringLiteral("instance-1"),
+                        QStringLiteral("revision-1"), QStringLiteral("stream-1")};
+    result->sessionEpoch = 7;
+    result->nextSequence = 9007199254740993ULL;
+    realtime::PointState point;
+    point.pointId = QStringLiteral("point-1");
+    point.channelId = QStringLiteral("channel-1");
+    point.bindingId = QStringLiteral("binding-1");
+    point.sourceGeneration = 9007199254740993ULL;
+    point.value = quint64{9007199254740993ULL};
+    point.quality.validity = realtime::Validity::Bad;
+    point.quality.freshness = realtime::Freshness::Stale;
+    point.sourceTime = realtime::SourceInstant{{123, 456789},
+        realtime::TimePrecision::Nanosecond, false};
+    point.receivedTime = {124, 987654};
+    result->points.insert(point.pointId, point);
+    return result;
+}
+
+class Peer final : public transport::IWebSocketPeer
+{
+public:
+    qint64 backlog = 0;
+    bool closed = false;
+    bool sendSucceeds = true;
+    QVector<QByteArray> sent;
+    bool sendText(const QByteArray &message) override
+    {
+        if (!sendSucceeds) return false;
+        sent.push_back(message);
+        return true;
+    }
+    qint64 queuedBytes() const override { return backlog; }
+    void close() override
+    {
+        if (closed) return;
+        closed = true;
+        emit disconnected();
+    }
+};
+} // namespace
+
+class TestRealtimePointSetApi final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void rejectsMalformedAndOversizedReferencesBeforeAuthentication();
+    void authorizesEntireSetBeforeReadingAndUsesOneSessionRead();
+    void preservesStaleTypedValuesAndMissingPointsAcrossNodes();
+    void rejectsOldAuthorizationAndOversizedResponses();
+    void responseTimeoutDiscardsLateAuthorization();
+    void subscriptionChecksOriginCookieAndUnknownMessages();
+    void subscriptionRechecksIdleAuthorizationAndCoalescesChanges();
+    void subscriptionBoundsQueueAndReportsResync();
+    void subscriptionCapacityAndAuthenticationFailureAreBounded();
+    void subscriptionWithoutIngressReturnsUnavailable();
+};
+
+void TestRealtimePointSetApi::rejectsMalformedAndOversizedReferencesBeforeAuthentication()
+{
+    const auto identity = state();
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    int snapshots = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) {
+        ++snapshots;
+        return snapshot();
+    });
+    auto valid = request(identity);
+    QVERIFY(app::RealtimePointSetHttpApi::parseQuery(valid));
+    QVector<transport::HttpRequest> malformed;
+    auto changed = valid;
+    changed.body = "{}";
+    malformed.push_back(changed);
+    changed = valid;
+    changed.query += QStringLiteral("&projectId=project-1");
+    malformed.push_back(changed);
+    changed = valid;
+    changed.query += QStringLiteral("&other=1");
+    malformed.push_back(changed);
+    changed = valid;
+    changed.query = QStringLiteral("projectId=project-1&points=%ZZ");
+    malformed.push_back(changed);
+    changed = valid;
+    changed.query = QStringLiteral("projectId=project-1&points=%FF");
+    malformed.push_back(changed);
+    changed = valid;
+    changed.query = QStringLiteral("projectId=project-1&points=") + QString::fromLatin1(
+        QUrl::toPercentEncoding(QStringLiteral("[{\"nodeId\":\"node-1\",\"nodeId\":\"node-2\",\"pointId\":\"point-1\"}]")));
+    malformed.push_back(changed);
+    changed.query = QStringLiteral("projectId=project-1&points=") + QString::fromLatin1(
+        QUrl::toPercentEncoding(QStringLiteral("[{\"nodeId\":\"node-1\",\"pointId\":\"point-1\",\"n\\u006fdeId\":\"node-2\"}]")));
+    malformed.push_back(changed);
+    malformed.push_back(request(identity, {}));
+    auto references = QJsonArray{
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                    {QStringLiteral("pointId"), QStringLiteral("point-1")}}};
+    references.push_back(references.first());
+    malformed.push_back(request(identity, references));
+    references = {};
+    for (int i = 0; i < 33; ++i)
+        references.push_back(QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+            {QStringLiteral("pointId"), QStringLiteral("point-%1").arg(i)}});
+    malformed.push_back(request(identity, references));
+    changed = valid;
+    changed.query = QString(app::RealtimePointSetHttpApi::MaximumQueryCharacters + 1, u'x');
+    malformed.push_back(changed);
+    for (const auto &query : malformed) QCOMPARE(await(api.latestPoints(query)).status, 400);
+    QCOMPARE(identity->reads.load(), 0);
+    QCOMPARE(snapshots, 0);
+    changed = valid;
+    changed.headers[QStringLiteral("cookie")] += u';' + changed.headers.value(QStringLiteral("cookie"));
+    QCOMPARE(await(api.latestPoints(changed)).status, 401);
+    QCOMPARE(identity->reads.load(), 0);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::authorizesEntireSetBeforeReadingAndUsesOneSessionRead()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1")),
+        grant(QStringLiteral("point-2"), QStringLiteral("history.read"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    int snapshots = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) {
+        ++snapshots;
+        return snapshot();
+    });
+    const auto query = request(identity, {
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                    {QStringLiteral("pointId"), QStringLiteral("point-1")}},
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                    {QStringLiteral("pointId"), QStringLiteral("point-2")}}});
+    QCOMPARE(await(api.latestPoints(query)).status, 403);
+    QCOMPARE(snapshots, 0);
+    QCOMPARE(identity->reads.load(), 1);
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->authorization.bindings.push_back(grant(QStringLiteral("point-2")));
+    }
+    const auto allowed = await(api.latestPoints(query));
+    QCOMPARE(allowed.status, 200);
+    QCOMPARE(identity->reads.load(), 2);
+    QCOMPARE(snapshots, 1); // One immutable partition view for both points.
+    QCOMPARE(QJsonDocument::fromJson(allowed.body).object().value(QStringLiteral("points"))
+        .toArray().size(), 2);
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->authorization.bindings.clear();
+    }
+    QCOMPARE(await(api.latestPoints(query)).status, 403);
+    QCOMPARE(snapshots, 1);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::preservesStaleTypedValuesAndMissingPointsAcrossNodes()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1")),
+        grant(QStringLiteral("point-2")), grant(QStringLiteral("missing"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    auto first = snapshot();
+    first->availability = realtime::PartitionAvailability::Stale;
+    auto second = snapshot(QStringLiteral("node-2"));
+    auto point = second->points.take(QStringLiteral("point-1"));
+    point.pointId = QStringLiteral("point-2");
+    second->points.insert(point.pointId, point);
+    int snapshots = 0;
+    bool onOwningThread = true;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView nodeId, QStringView projectId)
+        -> std::shared_ptr<const realtime::PointPartitionSnapshot> {
+        onOwningThread = onOwningThread && QThread::currentThread() == api.thread();
+        ++snapshots;
+        if (projectId != u"project-1") return nullptr;
+        return nodeId == u"node-1" ? first : second;
+    });
+    const auto result = await(api.latestPoints(request(identity, {
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                    {QStringLiteral("pointId"), QStringLiteral("point-1")}},
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-2")},
+                    {QStringLiteral("pointId"), QStringLiteral("point-2")}},
+        QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                    {QStringLiteral("pointId"), QStringLiteral("missing")}}})));
+    QCOMPARE(result.status, 200);
+    QCOMPARE(snapshots, 2);
+    QVERIFY(onOwningThread);
+    const auto points = QJsonDocument::fromJson(result.body).object()
+        .value(QStringLiteral("points")).toArray();
+    QCOMPARE(points.at(0).toObject().value(QStringLiteral("availability")).toString(),
+        QStringLiteral("stale"));
+    const auto fullState = points.at(0).toObject().value(QStringLiteral("state")).toObject();
+    QCOMPARE(fullState.value(QStringLiteral("nextSequence")).toString(), QStringLiteral("9007199254740993"));
+    const auto output = fullState.value(QStringLiteral("point")).toObject();
+    QCOMPARE(output.value(QStringLiteral("value")).toObject().value(QStringLiteral("value")).toString(),
+        QStringLiteral("9007199254740993"));
+    QCOMPARE(output.value(QStringLiteral("quality")).toObject().value(QStringLiteral("validity")).toString(),
+        QStringLiteral("bad"));
+    QCOMPARE(output.value(QStringLiteral("sourceTime")).toObject().value(QStringLiteral("nanos")).toInt(), 456789);
+    QCOMPARE(output.value(QStringLiteral("receivedTime")).toObject().value(QStringLiteral("nanos")).toInt(), 987654);
+    QCOMPARE(points.at(1).toObject().value(QStringLiteral("availability")).toString(), QStringLiteral("current"));
+    QCOMPARE(points.at(2).toObject().value(QStringLiteral("availability")).toString(), QStringLiteral("unavailable"));
+    QVERIFY(points.at(2).toObject().value(QStringLiteral("state")).isNull());
+    QVERIFY(result.headers.contains({QByteArrayLiteral("Cache-Control"), QByteArrayLiteral("no-store")}));
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::rejectsOldAuthorizationAndOversizedResponses()
+{
+    const auto identity = state();
+    auto projectGrant = grant({});
+    projectGrant.scopeType = identity::ScopeType::Project;
+    projectGrant.scopeId = QStringLiteral("project-1");
+    identity->authorization.bindings = {projectGrant};
+    identity->ageSeconds = 3;
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    int snapshots = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) {
+        ++snapshots;
+        return data;
+    });
+    QCOMPARE(await(api.latestPoints(request(identity))).status, 503);
+    QCOMPARE(snapshots, 0);
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->ageSeconds = 0;
+        identity->authorization.authzVersion = 8;
+    }
+    QCOMPARE(await(api.latestPoints(request(identity))).status, 403);
+    QCOMPARE(snapshots, 0);
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->authorization.authzVersion = 7;
+    }
+    QJsonArray refs;
+    const auto prototype = data->points.value(QStringLiteral("point-1"));
+    data->points.clear();
+    for (int i = 0; i < 32; ++i) {
+        auto point = prototype;
+        point.pointId = QStringLiteral("point-%1").arg(i);
+        point.value = QString(4096, QChar(1));
+        data->points.insert(point.pointId, point);
+        refs.push_back(QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("node-1")},
+                                  {QStringLiteral("pointId"), point.pointId}});
+    }
+    const auto limit = await(api.latestPoints(request(identity, refs)));
+    QCOMPARE(limit.status, 503);
+    QCOMPARE(QJsonDocument::fromJson(limit.body).object().value(QStringLiteral("code")).toString(),
+        QStringLiteral("REALTIME_RESPONSE_LIMIT"));
+    QVERIFY(limit.body.size() < app::RealtimePointSetHttpApi::MaximumResponseBytes);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::responseTimeoutDiscardsLateAuthorization()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1"))};
+    identity->hold = true;
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    auto releaseWorker = qScopeGuard([identity] {
+        identity->hold = false;
+        identity->release.release();
+    });
+    int snapshots = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) {
+        ++snapshots;
+        return snapshot();
+    });
+    const auto query = request(identity);
+    auto future = api.latestPoints(query);
+    QTRY_COMPARE_WITH_TIMEOUT(identity->reads.load(), 1, 3000);
+    auto *deadline = api.findChild<QTimer *>(QStringLiteral("realtimePointSetResponseDeadline"));
+    QVERIFY(deadline);
+    QCOMPARE(deadline->interval(), app::RealtimePointSetHttpApi::ResponseTimeoutMilliseconds);
+    QVERIFY(QMetaObject::invokeMethod(deadline, "timeout", Qt::DirectConnection));
+    QCOMPARE(await(future).status, 503);
+    QCOMPARE(snapshots, 0);
+    identity->hold = false;
+    identity->release.release();
+    releaseWorker.dismiss();
+    QCOMPARE(await(api.latestPoints(query)).status, 200);
+    QCOMPARE(snapshots, 1); // The timed-out request never reads after its late completion.
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionChecksOriginCookieAndUnknownMessages()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [](QStringView, QStringView) { return snapshot(); });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {QStringLiteral("https://scada.example.com")});
+    const auto valid = request(identity);
+    QVector<transport::HttpRequest> denied;
+    auto changed = valid;
+    changed.headers[QStringLiteral("origin")] = QStringLiteral("https://evil.example.com");
+    denied.push_back(changed);
+    changed = valid;
+    changed.headers[QStringLiteral("origin")] += QStringLiteral(", https://scada.example.com");
+    denied.push_back(changed);
+    changed = valid;
+    changed.headers.remove(QStringLiteral("cookie"));
+    denied.push_back(changed);
+    changed = valid;
+    changed.headers[QStringLiteral("cookie")] += u';' + changed.headers.value(QStringLiteral("cookie"));
+    denied.push_back(changed);
+    for (const auto &query : denied) {
+        Peer peer;
+        QVERIFY(!subscriptions.canAccept(query));
+        subscriptions.accept(query, &peer);
+        QVERIFY(peer.closed);
+        QCOMPARE(peer.sent.size(), 0);
+    }
+    QCOMPARE(identity->reads.load(), 0);
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->valid = false;
+    }
+    Peer invalidSession;
+    QVERIFY(subscriptions.canAccept(valid)); // Structural Cookie validation is not authentication.
+    subscriptions.accept(valid, &invalidSession);
+    QTRY_VERIFY_WITH_TIMEOUT(invalidSession.closed, 3000);
+    QCOMPARE(invalidSession.sent.size(), 0);
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->valid = true;
+    }
+    Peer peer;
+    QVERIFY(subscriptions.canAccept(valid));
+    subscriptions.accept(valid, &peer);
+    QTRY_COMPARE_WITH_TIMEOUT(peer.sent.size(), 1, 3000);
+    QCOMPARE(subscriptions.activeSubscriptions(), 1);
+    QCOMPARE(QJsonDocument::fromJson(peer.sent.first()).object().value(QStringLiteral("messageType")).toString(),
+        QStringLiteral("PointStates"));
+    emit peer.textReceived(QStringLiteral("{\"messageType\":\"Subscribe\"}"));
+    QVERIFY(peer.closed);
+    QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionRechecksIdleAuthorizationAndCoalescesChanges()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [data](QStringView, QStringView) { return data; });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {QStringLiteral("https://scada.example.com")});
+    Peer peer;
+    subscriptions.accept(request(identity), &peer);
+    QTRY_COMPARE_WITH_TIMEOUT(peer.sent.size(), 1, 3000);
+    const int initialReads = identity->reads.load();
+    data->nextSequence += 100;
+    for (int i = 0; i < 100; ++i)
+        emit ingress.pointStateChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
+    QTRY_COMPARE_WITH_TIMEOUT(peer.sent.size(), 2, 3000);
+    QCOMPARE(identity->reads.load(), initialReads + 1);
+    const auto current = QJsonDocument::fromJson(peer.sent.last()).object()
+        .value(QStringLiteral("states")).toObject().value(QStringLiteral("points")).toArray()
+        .first().toObject().value(QStringLiteral("state")).toObject();
+    QCOMPARE(current.value(QStringLiteral("nextSequence")).toString(), QStringLiteral("9007199254741093"));
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->authorization.bindings.clear();
+    }
+    auto *recheck = subscriptions.findChild<QTimer *>(QStringLiteral("realtimePointSetRecheck"));
+    QVERIFY(recheck);
+    QCOMPARE(recheck->interval(), 10000);
+    QVERIFY(QMetaObject::invokeMethod(recheck, "timeout", Qt::DirectConnection));
+    QTRY_VERIFY_WITH_TIMEOUT(peer.closed, 3000);
+    QCOMPARE(peer.sent.size(), 2);
+    QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionBoundsQueueAndReportsResync()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [](QStringView, QStringView) { return snapshot(); });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {QStringLiteral("https://scada.example.com")});
+    Peer slow;
+    slow.backlog = app::RealtimePointSetWebSocketApi::MaximumQueuedBytes - 512;
+    subscriptions.accept(request(identity), &slow);
+    QTRY_COMPARE_WITH_TIMEOUT(slow.sent.size(), 1, 3000);
+    QCOMPARE(QJsonDocument::fromJson(slow.sent.first()).object().value(QStringLiteral("messageType")).toString(),
+        QStringLiteral("ResyncRequired"));
+    QCOMPARE(subscriptions.resyncCount(), quint64{1});
+    QVERIFY(slow.backlog + slow.sent.first().size() <= app::RealtimePointSetWebSocketApi::MaximumQueuedBytes);
+    QTRY_VERIFY_WITH_TIMEOUT(slow.closed, 2000);
+    Peer failed;
+    failed.sendSucceeds = false;
+    subscriptions.accept(request(identity), &failed);
+    QTRY_VERIFY_WITH_TIMEOUT(failed.closed, 3000);
+    QCOMPARE(failed.sent.size(), 0);
+    Peer tooSlow;
+    tooSlow.backlog = app::RealtimePointSetWebSocketApi::MaximumQueuedBytes + 1;
+    subscriptions.accept(request(identity), &tooSlow);
+    QTRY_VERIFY_WITH_TIMEOUT(tooSlow.closed, 3000);
+    QCOMPARE(tooSlow.sent.size(), 0);
+    QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionCapacityAndAuthenticationFailureAreBounded()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [](QStringView, QStringView) { return snapshot(); });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {QStringLiteral("https://scada.example.com")});
+    const auto valid = request(identity);
+    std::vector<std::unique_ptr<Peer>> peers;
+    for (qsizetype i = 0; i < app::RealtimePointSetWebSocketApi::MaximumClients; ++i) {
+        peers.push_back(std::make_unique<Peer>());
+        subscriptions.accept(valid, peers.back().get());
+    }
+    QCOMPARE(subscriptions.activeSubscriptions(), app::RealtimePointSetWebSocketApi::MaximumClients);
+    Peer extra;
+    QVERIFY(!subscriptions.canAccept(valid));
+    subscriptions.accept(valid, &extra);
+    QVERIFY(extra.closed);
+    QCOMPARE(extra.sent.size(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(peers.back()->sent.size(), 1, 3000);
+    QCOMPARE(identity->reads.load(), app::RealtimePointSetWebSocketApi::MaximumClients);
+    for (auto &peer : peers) peer->close();
+    QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+    Peer unavailable;
+    subscriptions.accept(valid, &unavailable);
+    QTRY_COMPARE_WITH_TIMEOUT(unavailable.sent.size(), 1, 3000);
+    const auto message = QJsonDocument::fromJson(unavailable.sent.first()).object();
+    QCOMPARE(message.value(QStringLiteral("messageType")).toString(), QStringLiteral("ResyncRequired"));
+    QCOMPARE(message.value(QStringLiteral("reason")).toString(), QStringLiteral("authUnavailable"));
+    QTRY_VERIFY_WITH_TIMEOUT(unavailable.closed, 2000);
+    QCOMPARE(subscriptions.activeSubscriptions(), 0);
+}
+
+void TestRealtimePointSetApi::subscriptionWithoutIngressReturnsUnavailable()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    app::RealtimePointSetHttpApi api(worker, [](QStringView, QStringView)
+        -> std::shared_ptr<const realtime::PointPartitionSnapshot> { return nullptr; });
+    app::RealtimePointSetWebSocketApi subscriptions(api, nullptr, {QStringLiteral("https://scada.example.com")});
+    Peer peer;
+    subscriptions.accept(request(identity), &peer);
+    QTRY_COMPARE_WITH_TIMEOUT(peer.sent.size(), 1, 3000);
+    const auto points = QJsonDocument::fromJson(peer.sent.first()).object()
+        .value(QStringLiteral("states")).toObject().value(QStringLiteral("points")).toArray();
+    QCOMPARE(points.size(), 1);
+    QCOMPARE(points.first().toObject().value(QStringLiteral("availability")).toString(), QStringLiteral("unavailable"));
+    QVERIFY(points.first().toObject().value(QStringLiteral("state")).isNull());
+    {
+        QMutexLocker lock(&identity->mutex);
+        identity->authorization.bindings.clear();
+    }
+    auto *recheck = subscriptions.findChild<QTimer *>(QStringLiteral("realtimePointSetRecheck"));
+    QVERIFY(recheck);
+    QVERIFY(QMetaObject::invokeMethod(recheck, "timeout", Qt::DirectConnection));
+    QTRY_VERIFY_WITH_TIMEOUT(peer.closed, 3000);
+    QCOMPARE(peer.sent.size(), 1);
+    QVERIFY(worker.stop());
+}
+
+QTEST_GUILESS_MAIN(TestRealtimePointSetApi)
+#include "test_realtime_point_set_api.moc"

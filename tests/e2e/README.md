@@ -1,5 +1,29 @@
 # 单节点首次激活与二次发布验收
 
+中心转发配置在同一真实链路追加验收：
+
+```sh
+POWERCOMMSCADA_FORWARDING_ARTIFACT=/tmp/powercommscada-forwarding-browser/responses.json \
+python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-forwarding \
+  --only-browser --forwarding --browser /usr/bin/google-chrome
+/usr/bin/python3 tests/contracts/validate_forwarding.py /tmp/powercommscada-forwarding-browser/responses.json
+python3 tests/tools/run_forwarding_mysql.py --build-dir .build/linux-forwarding
+```
+
+`--forwarding` 从正式页面创建 UDP 目标、查询实际草稿采集点、选择映射并保存；核对双 CAS 和原操作证据、保存不发送、已发布读取和源点正式 schema。授权发布后接收真实 Framework 原生 UDP 报文，核验布尔值、数据质量与 UTC 毫秒源时标；中心停止和两服务重启后继续验证实际输出与唯一采集。保留既有首次/二次发布及失败恢复断言，不拦截接口、不注入工件或运行状态。截图位于 `/tmp/powercommscada-forwarding-browser/`，可选响应只保存业务载荷，不含 Cookie/CSRF。IEC104/Modbus 输出的现场互操作不由该 UDP 测试代替，范围见 [中心转发接口](../../docs/interfaces/中心转发配置接口.md)。
+
+设备目录首切片可在同一真实链路追加页面验证：
+
+```sh
+POWERCOMMSCADA_EQUIPMENT_ARTIFACT=/tmp/powercommscada-equipment-browser/responses.json \
+python3 tests/tools/run_minimal_loop.py --build-dir .build/linux-equipment \
+  --only-browser --equipment --browser /usr/bin/google-chrome
+/usr/bin/python3 tests/contracts/validate_equipment.py /tmp/powercommscada-equipment-browser/responses.json
+python3 tests/tools/run_equipment_mysql.py --build-dir .build/linux-equipment
+```
+
+`--equipment` 从实际页面创建站点、区域、手工设备和无损属性，选择真实草稿点位并保存；读取持久操作回执，确认保存不安装运行目录，再经授权发布验证设备详情及既有实时点浏览。截图位于 `/tmp/powercommscada-equipment-browser/`；可选响应文件只记录设备业务载荷，不含会话/CSRF。独立 MySQL 用例验证 CAS、回滚、结果未知、引用保护及重启查证。当前只支持工程范围设备授权，模板、主归属、祖先授权、完整包任务和国产库仍待建设，详见 [设备接口](../../docs/interfaces/设备目录与手工设备接口.md)。
+
 此测试通过真实 Chromium 页面操作完成：登录 → 选择工程 → 草稿 → IEC104 通道与逻辑点 → 生成工件 → 首次激活任务 → 授权派发 → 运行监视与历史查询 → 克隆草稿新增点位 → 二次发布及失败恢复。
 
 SCADA 和 Forward 均使用独立服务进程，MySQL 使用真实的临时 MySQL 8 实例。IEC104 设备为 Framework 的回环模拟器；没有 HTTP mock、浏览器路由拦截、工件注入或预置已发布工程。模拟器控制端口只由测试脚本使用，绑定回环且校验临时令牌，不编入产品。

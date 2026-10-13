@@ -29,6 +29,9 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
     const DraftRuntimeModelSource &snapshot)
 {
     integration::forward_::RuntimeModelSource source;
+    source.projectId = snapshot.revision.projectId;
+    if (snapshot.forwarding)
+        source.forwardingConfigurationJson = encodeForwardingConfiguration(*snapshot.forwarding);
     source.channels.reserve(snapshot.channels.size());
     source.points.reserve(snapshot.points.size());
     for (const auto &channel : snapshot.channels) {

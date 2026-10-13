@@ -1,3 +1,6 @@
+#include "MySqlDriverRegistration.h"
+#include "ForwardingPersistencePrivate.h"
+#include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -93,7 +96,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     ThreadBoundResource owner;
     QString connectionName;
@@ -271,7 +274,7 @@ MySqlLogicalPointRepository::connect(const MySqlProbeConfig &config,
     const QString name = QStringLiteral("powercommscada-point-%1")
         .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -541,6 +544,17 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
     const auto inputs = validateInputChannels(point);
     if (!inputs) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(inputs.error()); }
+    const auto forwardingReferences = validateForwardingReferences(m_impl->database,
+        point.projectId, point.revisionId, &point);
+    if (!forwardingReferences) {
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(forwardingReferences.error());
+    }
+    const auto equipmentReferences=validateEquipmentReferences(m_impl->database,point.projectId,point.revisionId,&point);
+    if (!equipmentReferences) {
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(equipmentReferences.error());
+    }
     // Preserve scene references while changing a logical point's physical input
     // assignments. Screen writes use this same draft lock, so the check and write
     // cannot race with a new scene binding.

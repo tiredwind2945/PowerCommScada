@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {basename, join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {build} from 'esbuild';
+const require = createRequire(import.meta.url);
+const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
+const temporary = await mkdtemp(join(tmpdir(), 'powercomm-forwarding-render-'));
+let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave;
+try {
+  for (const output of compiled.outputFiles.filter(file => file.path.endsWith('.js'))) await writeFile(join(temporary, basename(output.path).replace(/\.js$/, '.mjs')), output.text);
+  ({ForwardingEditor, ForwardingAddressFields} = await import(pathToFileURL(join(temporary, 'ForwardingEditor.mjs')).href));
+  ({ForwardingUnknownSave} = await import(pathToFileURL(join(temporary, 'ForwardingUI.mjs')).href));
+} finally { await rm(temporary, {recursive: true, force: true}); }
+const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
+test('editor declares center engineering ownership and has no direct Forward management connection', () => {
+  const markup = render(ForwardingEditor, {context: {visible: true, editable: true, projectId: 'project-1', revisionId: 'draft-1'}});
+  assert.match(markup, /中心转发配置/); assert.match(markup, /保存转发草稿/); assert.match(markup, /Forward 节点执行已发布的运行子集/);
+  assert.doesNotMatch(markup, /iframe|http:\/\/|API 密钥|立即连接|连接成功|直接发布节点/);
+});
+test('unknown write exposes original lookup without generating a new write', () => {
+  const markup = render(ForwardingUnknownSave, {operationId: 'operation-original', busy: false, onVerify() {}, onCopy() {}});
+  assert.match(markup, /operation-original/); assert.match(markup, /查询原转发保存操作/);
+  assert.doesNotMatch(markup, /重发|重新保存|新操作|type="submit"/);
+});
+test('same actor pending receipt survives an editor epoch reset without saving source data', () => {
+  const existing = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const reference = {projectId: 'project-1', revisionId: 'draft-1', actorUserId: 'actor-1', operationId: 'operation-original'};
+  const key = 'powercomm.forwarding.pending:' + JSON.stringify(['actor-1', 'project-1', 'draft-1']);
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {getItem: input => input === key ? JSON.stringify(reference) : null}});
+  try {
+    const markup = render(ForwardingEditor, {context: {...reference, epoch: 2, visible: true, editable: true}});
+    assert.match(markup, /operation-original/); assert.match(markup, /查询原转发保存操作/); assert.doesNotMatch(markup, /password|csrfToken|localhost/);
+    assert.doesNotMatch(render(ForwardingEditor, {context: {...reference, actorUserId: 'other', visible: true, editable: true}}), /operation-original|查询原转发保存操作/);
+  } finally { if (existing) Object.defineProperty(globalThis, 'sessionStorage', existing); else delete globalThis.sessionStorage; }
+});
+test('dual point output exposes explicit IEC semantic CP56 type and no control ASDU', () => {
+  const markup = render(ForwardingAddressFields, {mapping: {expectedPointType: 'double_point', iec104Address: {ioa: 100, typeId: 31}}, protocol: 'iec104Server', editable: true, onPatch() {}});
+  assert.match(markup, /31 · 双点 \+ CP56/); assert.doesNotMatch(markup, /单点|遥控|45|46/);
+});
+test('real Modbus output displays address base, word and byte order without float32 narrowing', () => {
+  const markup = render(ForwardingAddressFields, {mapping: {expectedPointType: 'analog', modbusAddress: {unitId: 1, table: 'inputRegister', offset: 4, valueEncoding: 'float64', registerCount: 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}}, protocol: 'modbusTcpServer', editable: true, onPatch() {}});
+  assert.match(markup, /从 0 开始/); assert.match(markup, /64 位浮点/); assert.match(markup, /字节序/); assert.match(markup, /字序/); assert.doesNotMatch(markup, /float32/);
+});

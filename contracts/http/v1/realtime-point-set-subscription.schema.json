@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/realtime-point-set-subscription.schema.json",
+  "title": "Point set WebSocket server messages",
+  "oneOf": [
+    {"type": "object", "additionalProperties": false,
+     "required": ["schemaVersion", "messageType", "states"],
+     "properties": {"schemaVersion": {"const": 1}, "messageType": {"const": "PointStates"},
+       "states": {"$ref": "realtime-point-set-response.schema.json"}}},
+    {"type": "object", "additionalProperties": false,
+     "required": ["schemaVersion", "messageType", "reason"],
+     "properties": {"schemaVersion": {"const": 1}, "messageType": {"const": "ResyncRequired"},
+       "reason": {"enum": ["slowClient", "authUnavailable", "responseLimit", "streamOverflow"]}}}
+  ]
+}

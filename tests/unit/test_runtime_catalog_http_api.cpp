@@ -1,0 +1,226 @@
+#include "powercommscada/app/RuntimeCatalogHttpApi.h"
+#include "powercommscada/identity/Session.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include "powercommscada/integration/forward/RuntimeModelValidator.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutexLocker>
+#include <QTest>
+#include <QThread>
+#include <atomic>
+
+using namespace powercommscada;
+namespace {
+template<typename T> persistence::DbResult<T> okay(T value) { return persistence::DbResult<T>::success(std::move(value)); }
+struct State {
+    QMutex mutex;
+    identity::UserAccount user;
+    identity::AuthorizationSnapshot auth;
+    identity::IssuedSession session;
+    project::RuntimeCatalogSnapshot snapshot;
+    bool revokeDuringRead = false;
+    bool changed = false;
+    bool budget = false;
+    int authenticationAgeMillis = 0;
+    std::atomic<bool> wrongThread{false};
+    QThread *mainThread = QThread::currentThread();
+};
+identity::RoleBinding grant(QString action, identity::ScopeType scope, QString scopeId)
+{
+    identity::RoleBinding result;
+    result.subjectId = QStringLiteral("user-1"); result.roleId = QStringLiteral("role-1");
+    result.projectId = QStringLiteral("project-1"); result.scopeType = scope; result.scopeId = std::move(scopeId);
+    result.permissions.insert(std::move(action)); return result;
+}
+class AuthBackend final : public identity::IIdentityBackend {
+public:
+    explicit AuthBackend(std::shared_ptr<State> state) : m_state(std::move(state)) {}
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest) override { return {}; }
+    identity::LogoutResult logout(identity::LogoutRequest) override { return {}; }
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest request) override {
+        QMutexLocker lock(&m_state->mutex);
+        if (request.rawToken != m_state->session.rawToken) return {};
+        identity::CurrentSessionSuccess result;
+        result.user = m_state->user; result.session = m_state->session.record; result.authorization = m_state->auth;
+        return {identity::CurrentSessionOutcome::Success, identity::CurrentSessionDiagnostic::None, std::move(result), request.nowUtc.addMSecs(-m_state->authenticationAgeMillis)};
+    }
+private: std::shared_ptr<State> m_state;
+};
+class CatalogBackend final : public project::IRuntimeCatalogRepository {
+public:
+    explicit CatalogBackend(std::shared_ptr<State> state) : m_state(std::move(state)), m_thread(QThread::currentThread()) {
+        if (m_thread == m_state->mainThread) m_state->wrongThread = true;
+    }
+    ~CatalogBackend() override { if (m_thread != QThread::currentThread()) m_state->wrongThread = true; }
+    persistence::DbResult<QList<project::Project>> projects(QStringView after, int) override {
+        return okay(after.isEmpty() ? QList<project::Project>{m_state->snapshot.project} : QList<project::Project>{});
+    }
+    persistence::DbResult<project::RuntimeCatalogSnapshot> snapshot(QStringView, project::RuntimeCatalogPurpose) override {
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->budget) return persistence::DbResult<project::RuntimeCatalogSnapshot>::failure(
+            {persistence::DbErrorCode::CapacityExceeded, {}, {}, false});
+        if (m_state->revokeDuringRead) m_state->auth.bindings.clear();
+        return okay(m_state->snapshot);
+    }
+    persistence::DbResult<void> verifyBaseline(const project::Project &) override {
+        return m_state->changed ? persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict, {}, {}, false})
+            : persistence::DbResult<void>::success();
+    }
+private: std::shared_ptr<State> m_state; QThread *m_thread;
+};
+std::shared_ptr<State> initial()
+{
+    auto state = std::make_shared<State>(); const auto now = QDateTime::currentDateTimeUtc();
+    state->user.userId = QStringLiteral("user-1"); state->user.username = QStringLiteral("operator");
+    state->user.normalizedUsername = QStringLiteral("operator"); state->user.displayName = QStringLiteral("Operator");
+    state->user.authzVersion = 2; state->user.rowVersion = 1;
+    state->user.createdAtUtc = now.addDays(-1); state->user.updatedAtUtc = now;
+    state->auth.authzVersion = 2;
+    state->auth.bindings = {grant(QStringLiteral("point.read"), identity::ScopeType::Point, QStringLiteral("point-2"))};
+    state->session = *identity::SessionTokenService{}.issue(state->user, now);
+    state->snapshot.project.projectId = QStringLiteral("project-1"); state->snapshot.project.name = QStringLiteral("电站");
+    state->snapshot.project.status = project::ProjectStatus::Active;
+    state->snapshot.project.activeRevisionId = QStringLiteral("revision-1"); state->snapshot.project.rowVersion = 3;
+    const auto key = project::runtimeCatalogChannelKey(u"node:1", u"channel:1");
+    state->snapshot.channels = {{key, QStringLiteral("node:1"), QStringLiteral("channel:1"), QStringLiteral("通道"), false}};
+    for (int index = 1; index <= 3; ++index) {
+        project::RuntimeCatalogPoint point;
+        point.pointId = QStringLiteral("point-%1").arg(index); point.name = QStringLiteral("电压%1").arg(index);
+        point.unit = QStringLiteral("V"); point.valueKind = QStringLiteral("analog");
+        point.metadataRevisionId = QStringLiteral("revision-1"); point.metadataUnavailable = false;
+        point.sourceStatus = QStringLiteral("active");
+        point.sources = {{QStringLiteral("node:1"), QStringLiteral("channel:1"), QStringLiteral("binding-%1").arg(index), true}};
+        point.channelKeys.insert(key); point.historySources.insert(QStringLiteral("realtime"));
+        state->snapshot.points.append(point);
+    }
+    return state;
+}
+transport::HttpRequest request(const State &state, QString query)
+{
+    transport::HttpRequest result; result.method = QStringLiteral("GET"); result.path = QStringLiteral("/api/v1/runtime/catalog/points");
+    result.query = std::move(query); result.headers.insert(QStringLiteral("cookie"),
+        QString::fromLatin1(app::session_http::kSessionCookieName) + u'=' + state.session.rawToken); return result;
+}
+QJsonObject json(const transport::HttpResponse &response) { return QJsonDocument::fromJson(response.body).object(); }
+}
+class RuntimeCatalogHttpTest final : public QObject {
+    Q_OBJECT
+private slots:
+    void pointScopeProjectDiscoveryAndNoScopeUnion();
+    void historyOnlyArchivedUnknownPoint();
+    void completePaginationAndExactLookup();
+    void changedBaselineAndRevocation();
+    void malformedQueriesAndExplicitBudget();
+    void canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource();
+};
+void RuntimeCatalogHttpTest::pointScopeProjectDiscoveryAndNoScopeUnion()
+{
+    auto state = initial();
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); }); QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    auto projects = api.projects(request(*state, QStringLiteral("purpose=realtime"))); projects.waitForFinished();
+    QCOMPARE(projects.result().status, 200); QCOMPARE(json(projects.result())["projects"].toArray().size(), 1);
+    auto points = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1"))); points.waitForFinished();
+    QCOMPARE(points.result().status, 200); const auto rows = json(points.result())["points"].toArray(); QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows[0].toObject()["pointId"].toString(), QStringLiteral("point-2"));
+    QVERIFY(!rows[0].toObject()["canReadHistory"].toBool()); QVERIFY(!state->wrongThread);
+    { QMutexLocker lock(&state->mutex); state->auth.bindings = {
+        grant(QStringLiteral("point.read"), identity::ScopeType::Point, QStringLiteral("point-1")),
+        grant(QStringLiteral("history.read"), identity::ScopeType::Point, QStringLiteral("point-2"))}; }
+    points = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1&exactPointId=point-2"))); points.waitForFinished();
+    QCOMPARE(points.result().status, 200); QVERIFY(json(points.result())["points"].toArray().isEmpty());
+    api.stop(); auth.stop();
+}
+void RuntimeCatalogHttpTest::historyOnlyArchivedUnknownPoint()
+{
+    auto state = initial(); state->auth.bindings = {grant(QStringLiteral("history.read"), identity::ScopeType::Point, QStringLiteral("point-2"))};
+    auto &point = state->snapshot.points[1]; point.metadataUnavailable = true; point.metadataRevisionId.clear();
+    point.name = point.pointId; point.valueKind = QStringLiteral("unknown"); point.sourceStatus = QStringLiteral("archived"); point.sources.clear();
+    point.historySources = {QStringLiteral("events")};
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); }); QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    auto result = api.points(request(*state, QStringLiteral("purpose=history&projectId=project-1"))); result.waitForFinished();
+    QCOMPARE(result.result().status, 200); const auto row = json(result.result())["points"].toArray()[0].toObject();
+    QVERIFY(row["canReadHistory"].toBool()); QVERIFY(!row["canReadRealtime"].toBool()); QVERIFY(row["metadataRevisionId"].isNull());
+    QCOMPARE(row["sourceStatus"].toString(), QStringLiteral("archived")); QCOMPARE(row["historySources"].toArray(), QJsonArray{QStringLiteral("events")});
+    result = api.projects(request(*state, QStringLiteral("purpose=history"))); result.waitForFinished(); QCOMPARE(result.result().status, 200);
+    QCOMPARE(json(result.result())["projects"].toArray().size(), 1); api.stop(); auth.stop();
+}
+void RuntimeCatalogHttpTest::completePaginationAndExactLookup()
+{
+    auto state = initial(); state->auth.bindings = {grant(QStringLiteral("point.read"), identity::ScopeType::Project, QStringLiteral("project-1"))};
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); }); QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    QString after; QSet<QString> seen;
+    do {
+        auto result = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1&limit=1")
+            + (after.isEmpty() ? QString{} : QStringLiteral("&afterPointId=") + after))); result.waitForFinished(); QCOMPARE(result.result().status, 200);
+        const auto body = json(result.result()); const auto rows = body["points"].toArray(); QCOMPARE(rows.size(), 1);
+        const auto id = rows[0].toObject()["pointId"].toString(); QVERIFY(!seen.contains(id)); seen.insert(id);
+        after = body["nextAfterPointId"].toString();
+    } while (!after.isEmpty());
+    QCOMPARE(seen.size(), 3);
+    auto exact = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1&exactPointId=point-3"))); exact.waitForFinished();
+    QCOMPARE(json(exact.result())["points"].toArray()[0].toObject()["pointId"].toString(), QStringLiteral("point-3"));
+    auto channels = api.channels(request(*state, QStringLiteral("purpose=realtime&projectId=project-1"))); channels.waitForFinished();
+    QCOMPARE(json(channels.result())["channels"].toArray()[0].toObject()["channelKey"].toString(), project::runtimeCatalogChannelKey(u"node:1", u"channel:1"));
+    api.stop(); auth.stop();
+}
+void RuntimeCatalogHttpTest::changedBaselineAndRevocation()
+{
+    auto state = initial();
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); }); QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    state->changed = true;
+    auto result = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1"))); result.waitForFinished();
+    QCOMPARE(result.result().status, 409); QVERIFY(!result.result().body.contains("point-2"));
+    state->changed = false; state->revokeDuringRead = true;
+    result = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1"))); result.waitForFinished();
+    QCOMPARE(result.result().status, 403); QVERIFY(!result.result().body.contains("point-2")); api.stop(); auth.stop();
+}
+void RuntimeCatalogHttpTest::malformedQueriesAndExplicitBudget()
+{
+    auto state = initial();
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); }); QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    for (const auto &suffix : {"&limit=101", "&purpose=history", "&unknown=1", "&exactPointId=point-1&q=point"}) {
+        auto result = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1") + QString::fromLatin1(suffix))); result.waitForFinished();
+        QCOMPARE(result.result().status, 400);
+    }
+    state->budget = true;
+    auto result = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1"))); result.waitForFinished();
+    QCOMPARE(result.result().status, 503); QVERIFY(!json(result.result()).contains("points"));
+    state->budget = false; state->authenticationAgeMillis = 3000;
+    result = api.points(request(*state, QStringLiteral("purpose=realtime&projectId=project-1"))); result.waitForFinished();
+    QCOMPARE(result.result().status, 503); QVERIFY(!json(result.result()).contains("points"));
+    api.stop(); auth.stop();
+}
+void RuntimeCatalogHttpTest::canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource()
+{
+    using namespace integration::forward_;
+    const FrameworkAppRuntimeModelValidator validator;
+    if (!validator.available()) QSKIP("Framework/app validation is not linked");
+    RuntimeModelSource source;
+    RuntimeIec104ChannelSource channel;
+    channel.channelId = QStringLiteral("channel-1"); channel.nodeId = QStringLiteral("node-1");
+    channel.name = QStringLiteral("双点通道"); channel.protocolId = QStringLiteral("iec104");
+    channel.acquisitionRole = true; channel.enabled = true; channel.configured = true;
+    channel.remoteAddress = QStringLiteral("127.0.0.1"); source.channels.append(channel);
+    RuntimePointSource point;
+    point.pointId = QStringLiteral("point-double"); point.name = QStringLiteral("断路器双点"); point.type = RuntimePointType::DoublePoint;
+    point.inputs.append({QStringLiteral("binding-1"), channel.channelId, 100, 3, true}); source.points.append(point);
+    const auto built = FrameworkAppRuntimeModelBuilder{}.build(source); QVERIFY2(built.valid(), qPrintable(built.diagnosticCode));
+    RuntimeCatalogModelMetadata metadata; QVERIFY(validator.catalogMetadata(built.modelJson, &metadata));
+    QCOMPARE(metadata.points.size(), 1); QCOMPARE(metadata.points[0].valueKind, QStringLiteral("double_point"));
+    QCOMPARE(metadata.channels[0].name, QStringLiteral("双点通道")); QVERIFY(metadata.points[0].inputs[0].enabled);
+    auto object = QJsonDocument::fromJson(built.modelJson).object(); auto bindings = object["bindings"].toArray();
+    auto disabled = bindings[0].toObject(); disabled["enabled"] = false; bindings[0] = disabled; object["bindings"] = bindings;
+    // Framework rejects any binding referencing a disabled channel, including disabled bindings.
+    // A disabled input on an enabled channel is a valid configured source that produces no current values.
+    QByteArray canonical; QString diagnostic;
+    QVERIFY2(validator.canonicalize(QJsonDocument(object).toJson(QJsonDocument::Compact), &canonical, &diagnostic), qPrintable(diagnostic));
+    QVERIFY(validator.catalogMetadata(canonical, &metadata)); QVERIFY(!metadata.points[0].inputs[0].enabled);
+    QVERIFY(!validator.catalogMetadata(QByteArrayLiteral("{}"), &metadata));
+}
+QTEST_GUILESS_MAIN(RuntimeCatalogHttpTest)
+#include "test_runtime_catalog_http_api.moc"

@@ -1,0 +1,31 @@
+# 设备目录契约 v1
+
+首个切片提供同工程修订内的站点、有限区域树和手工设备目录，包含实例内静态属性定义、属性值、点位槽和既有逻辑点引用。载荷使用 `schemaVersion: 1`，完整配置以一个有界快照原子保存；旧工程没有记录时返回空目录及 `rowVersion: "0"`。本契约不建立点位主归属、不产生采集来源、不授予祖先范围权限、不包含模板或控制。
+
+## 接口
+
+| 方法与路径 | 输入 | 授权及结果 |
+| --- | --- | --- |
+| `GET /api/v1/equipment/draft` | `projectId`, `revisionId` 查询参数 | 同条工程范围绑定核验 `equipment.read`、`project.edit`、`point.edit`；返回目录及修订/目录版本 |
+| `PUT /api/v1/equipment/draft` | `schemaVersion`, `projectId`, `revisionId`, `expectedRevisionRowVersion`, `expectedDirectoryRowVersion`, `operationId`, `directory` | 当前会话、Origin/CSRF；同条工程范围绑定核验 `project.edit`、`project.structure.edit`、`equipment.edit`、`point.edit`；只写草稿，提交前再次核验当前会话授权 |
+| `GET /api/v1/equipment/published` | `projectId` 查询参数 | 同条工程范围绑定核验 `equipment.read`、`point.read`；服务端选择已发布修订，点值沿既有实时接口逐次授权 |
+| `GET /api/v1/equipment/operations` | `projectId`, `operationId` 查询参数 | 同条工程范围绑定满足上述全部写权限且为原操作主体；读取持久操作回执，不能恢复旧授权 |
+
+接口定义见 `openapi.json`，目录 schema 见 `equipment-directory.schema.json`，写入与读响应/回执 schema 见 `equipment-api.schema.json`。版本及所有 64 位整数使用十进制字符串；属性 `bool` 是 JSON 布尔，`int64`/`decimal`、日期、UTC 日期时间及其他属性值是字符串。未知字段、未知类型、类型错误和无效引用拒绝。
+
+记录级工程包载荷见 `equipment-package.schema.json`。目录参与 `FullProject` / `FullBackup`，本切片明确拒绝 `SanitizedTemplate`；操作证据仅参与 `FullBackup`，普通导入及克隆不安装原成功操作回执。记录编解码不代表完整工程包执行任务已经完成。
+
+保存同时校验修订和目录版本。`operationId` 在工程内唯一，相同身份及完整输入摘要重放返回原回执；同 ID 不同输入拒绝。回执包含工程、修订、操作 ID、目录/修订版本、内容摘要及 `replayed`，不返回重复全目录。客户端重新读取目录核验。提交不确定时以原操作 ID 查询，不能换 ID 自动重放。
+
+## 领域约束
+
+- 目录最多 2 MiB；站点、区域、设备合计最多 2000 个。区域深度最多 8，同站树，禁止孤儿和环。
+- 每设备属性定义、属性值、槽和绑定分别最多 128 项；所有定义、值、槽和关系合计最多 10000 项。一个槽最多一个点，同一实际点可被多个槽引用。
+- 稳定 ID 为 1～64 个 ASCII 字符，首字符字母或数字，其余可用字母、数字、`_ . : -`，禁止末尾换行。名称 1～128 字符；类别 1～64 字符；编码最多 128、说明最多 2048、单位最多 64。
+- 编码保留原展示文本，以 Unicode NFC、去首尾空白、大小写折叠计算唯一性：站点工程内、区域同站同父下、设备同站下唯一。空编码不参加唯一性。
+- `parentAreaId`、`areaId` 空字符串分别表示站点下一级区域、直接挂站设备。区域类型为 `general/voltageLevel/bay/building/floor/room`。
+- 属性定义类型为 `bool/int64/decimal/text/enum/date/datetime`。整数必须是 canonical int64 字符串。十进制数最多 38 位数字、不用指数、精度 0～18，使用字符串精确比较上下界；不经浮点转换。文本长度默认 256、最大 4096；枚举最多 128 个稳定键/标签。日期为 `YYYY-MM-DD`；日期时间为 UTC `YYYY-MM-DDTHH:mm:ss.sssZ`。
+- 点位槽允许 `single_point/double_point/analog/counter/enumeration/text` 中非空类型集合；仓储在同修订逻辑点上核验类型与精确单位。改变单位标签不执行换算。
+- `pending` 设备可以缺必填属性/槽；`ready` 必须满足全部必填定义。任何已填内容始终严格校验；pending 不伪造实时读数、不停用逻辑点、不授予控制资格。
+
+公开错误复用参数无效、无权限、版本冲突、容量超限、存储不可用和提交结果未知分类，不返回 SQL、内部路径或凭据。本切片只允许工程范围操作；站点/区域/设备范围授权、主归属与安全图安装留待后续契约，不通过目录引用扩大点权限。
