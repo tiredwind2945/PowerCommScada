@@ -234,3 +234,37 @@ POWERCOMMSCADA_LOOP_EVENTS=1 python3 tests/tools/run_minimal_loop.py --build-dir
 ```
 
 该环境变量只启用浏览器夹具的事件链路；`--events` 还会先运行独立600条断线恢复专项，两者分别登记。本轮独立专项450/600未通过，不能以浏览器正常7条SOE替代。读取期间撤权、错误覆盖和停止时序另由 `test_history_query_http_api.cpp` 受控回归验证；完整证据见[修复记录](../../docs/architecture/SCADA历史读取授权修复与验证记录.md)。
+
+## 独立 SOE 持久交接与故障回归
+
+只复现 `durableEventsAcrossTlsLossAndProcessRestart` 时，无需启动浏览器或运行其他仓储用例：
+
+```sh
+cmake --build --preset linux-scada --parallel 2 --target powercommscada_integration_forward_event_delivery
+python3 tests/tools/run_forward_event_delivery_mysql.py --build-dir .build/linux-scada
+```
+
+运行器要求 Linux、非 root 用户、真实 MySQL 8 的 `mysqld` / `mysql`、OpenSSL、Python 3
+及 Qt 的 QMYSQL/QSQLITE 运行驱动；可用 `--mysqld`、`--mysql` 指定本机工具。
+它只初始化临时数据目录，创建 `powercommscada_events_acceptance` 空库，使用随机回环
+端口并显式指定 `127.0.0.1/root`，清除宿主测试口令和 `MYSQL_PWD`。未配置上述隔离
+环境而直接运行 CTest 时用例会跳过，该跳过不构成真实数据库验证。
+
+测试采用独立 Forward 进程、认证 TLS 入口和回环 IEC104 模拟设备，三轮各发送
+200 条 TI=30 SOE；分别覆盖已提交回执丢失后的稳定身份重试、SCADA 拒绝落库期间
+Forward 进程重启、入口停止期间持续采集与恢复。该宿主仅装配原始事件 inbox，
+未装配告警边界持久化，断言 Welcome 不协商 `alarmRecoveryAnchorV1`，并核对
+`rejectedAlarmAnchors/failedAlarmAnchors` 为零。
+
+最终验收逐页核对 600 个唯一事件 ID、连续流序号、每点三轮输入及原逻辑点/绑定、
+布尔类型、品质、配置版本与独立源/接收时标。测试在自身线程创建和销毁只读 SQLite
+观察连接，核对 Forward 队列清空、同一事件流的 `next_sequence/ack_next_sequence`
+均为 601 及持久 checkpoint 存在；没有伪造 ACK、清库或告警边界成功回调。各轮
+200/400/600 的原等待预算仍为 20 秒，末尾仅为 ACK 排空另设 5 秒。
+
+输出保留阶段、最终 inbox 数量、持久尝试数、告警边界计数和 SQLite 水位。用例正常
+失败时结束独立 Forward；运行器对测试超时或崩溃还清理其进程组，再关闭临时 MySQL，
+确认数据库进程退出后删除临时目录。此项验收只证明原始输入 `locallyPersisted` 与
+本地队列确认清理，不替代生产 Application/浏览器的告警恢复、消费者 `targetCommitted`、
+异常断电、现场设备或长稳验收。历史 450/600 失败记录保持原次测试语境，后续结果
+须按新的运行证据单独登记。

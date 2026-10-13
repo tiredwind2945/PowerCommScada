@@ -9,17 +9,22 @@ async function until(read,accept,label,timeout=20000) {const end=Date.now()+time
 async function freePort(){const s=net.createServer();await new Promise(r=>s.listen(0,"127.0.0.1",r));const p=s.address().port;await new Promise(r=>s.close(r));return p;}
 async function line(child){return new Promise((resolve,reject)=>{let text="";const t=setTimeout(()=>reject(Error("fixture readiness timeout")),45000);child.once("exit",code=>{clearTimeout(t);reject(Error(`fixture exited ${code}`));});child.stdout.on("data",d=>{text+=d;const end=text.indexOf("\n");if(end>=0){clearTimeout(t);try{resolve(JSON.parse(text.slice(0,end)));}catch(e){reject(e);}}});});}
 async function main(){let fixture,mms,context,info,csrf="",logs="";const sockets=new Set();
+ const bootstrapPassword=crypto.randomBytes(24).toString("base64url"),loginPassword=crypto.randomBytes(24).toString("base64url");
  const proxy=tls.createServer(socket=>{if(!info)return socket.destroy();const upstream=net.connect(info.httpPort,"127.0.0.1");for(const s of [socket,upstream]){sockets.add(s);s.on("error",()=>{socket.destroy();upstream.destroy();});s.on("close",()=>sockets.delete(s));}socket.pipe(upstream).pipe(socket);});proxy.on("tlsClientError",()=>{});
  await new Promise(r=>proxy.listen(0,"127.0.0.1",r));const origin=`https://127.0.0.1:${proxy.address().port}`;
  try {
-  fixture=spawn(process.argv[2],[],{env:{...process.env,POWERCOMMSCADA_LOOP_ORIGIN:origin},stdio:["ignore","pipe","pipe"]});fixture.stderr.on("data",d=>logs=(logs+d).slice(-18000));info=await line(fixture);
+  fixture=spawn(process.argv[2],[],{env:{...process.env,POWERCOMMSCADA_LOOP_ORIGIN:origin,POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD:bootstrapPassword},stdio:["ignore","pipe","pipe"]});fixture.stderr.on("data",d=>logs=(logs+d).slice(-18000));info=await line(fixture);
   proxy.setSecureContext({key:fs.readFileSync(info.key),cert:fs.readFileSync(info.certificate)});
   context=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true});
   const responses=[];
   async function api(method,path,data,status=[200]){const r=await context.fetch(path,{method,data,headers:{Origin:origin,"X-CSRF-Token":csrf},timeout:30000});const body=await r.json();assert.ok(status.includes(r.status()),`${method} ${path} ${r.status()} ${JSON.stringify(body)}`);responses.push({method,path,status:r.status(),body});return body;}
   async function control(action){const r=await fetch(`http://127.0.0.1:${info.controlPort}/control`,{method:"POST",headers:{"X-Test-Token":info.controlToken,"Content-Type":"application/json"},body:JSON.stringify({action})});assert.equal(r.status,200,`control ${action}`);return r.json();}
   await until(async()=>{try{return(await context.get('/api/v1/health')).status();}catch{return 0;}},s=>s===200,"SCADA ready");
-  const login=await api("POST","/api/v1/auth/login",{schemaVersion:"1",username:"admin",password:"admin123"});csrf=login.csrfToken;
+  const firstLogin=await api("POST","/api/v1/auth/login",{schemaVersion:"1",username:"admin",password:bootstrapPassword});csrf=firstLogin.csrfToken;
+  assert.equal(firstLogin.user.passwordChangeRequired,true);assert.equal(firstLogin.availableWorkspaces.length,0);
+  await api("POST","/api/v1/auth/password",{schemaVersion:"1",currentPassword:bootstrapPassword,newPassword:loginPassword});
+  const login=await api("POST","/api/v1/auth/login",{schemaVersion:"1",username:"admin",password:loginPassword});csrf=login.csrfToken;
+  assert.equal(login.user.passwordChangeRequired,false);
   await control("forward-start");
   const port=await freePort();mms=spawn(process.argv[3],["--mode","source","--port",String(port),"--scd",process.argv[4],"--interval-ms","200"],{stdio:["ignore","pipe","pipe"]});mms.stderr.on("data",d=>logs=(logs+d).slice(-18000));const mmsInfo=await line(mms);assert.equal(mmsInfo.event,"ready");
   const projectId="default-project",nodeId="loop-node",revisionId="mms-revision";
@@ -81,7 +86,7 @@ async function main(){let fixture,mms,context,info,csrf="",logs="";const sockets
    const current=(await api("GET","/api/v1/projects?limit=50")).projects.find(p=>p.projectId===projectId);
    await api("POST","/api/v1/draft-revisions",{schemaVersion:"1",projectId,revisionId:"mms-review-draft",expectedActiveRevisionId:nextRevision,expectedProjectRowVersion:current.rowVersion,changeNote:"Disposable browser review draft"},[201]);
    fs.writeFileSync("/tmp/mms-managed-model.json",JSON.stringify(replacement,null,2));
-   console.log(JSON.stringify({preview:origin,username:"admin",password:"admin123",projectId,revisionId:"mms-review-draft",nodeId,file:"/tmp/mms-managed-model.json",httpPort:info.httpPort}));
+   console.log(JSON.stringify({preview:origin,username:"admin",projectId,revisionId:"mms-review-draft",nodeId,file:"/tmp/mms-managed-model.json",httpPort:info.httpPort}));
    await delay(Math.min(600,Number(process.env.POWERCOMMSCADA_MMS_PREVIEW_SECONDS))*1000);
   }
   console.log(JSON.stringify({result:"PASS",path:"HTTP draft/model/SCL -> authorized publication -> authenticated TLS -> MMS current + MySQL raw SOE/locallyPersisted -> both restarts/replay",responses:responses.length,persistedBefore:before.persisted}));

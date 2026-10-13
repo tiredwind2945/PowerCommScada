@@ -1,5 +1,7 @@
 #include "forwardhandshake.h"
+#include "managedconfigservice.h"
 
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -67,6 +69,91 @@ bool decode(const QJsonObject &object, ForwardWelcome *welcome)
         QJsonDocument(object).toJson(QJsonDocument::Compact), welcome);
 }
 
+class PrepareTestEndpoint final : public PowerComm::App::IProtocolEndpoint
+{
+public:
+    explicit PrepareTestEndpoint(PowerComm::App::ChannelId id) : m_id(std::move(id)) {}
+    PowerComm::App::ChannelId channelId() const override { return m_id; }
+    PowerComm::App::EndpointCapabilities capabilities() const override
+    {
+        return {true, true, true, true, 1, true};
+    }
+    PowerComm::App::AppStatus start() override
+    {
+        ++startCalls;
+        return PowerComm::App::AppStatus::success();
+    }
+    PowerComm::App::AppStatus stop() override
+    {
+        return PowerComm::App::AppStatus::success();
+    }
+    PowerComm::App::AppStatus submit(const PowerComm::App::EndpointRequest &) override
+    {
+        return PowerComm::App::AppStatus::success();
+    }
+    void cancel(PowerComm::App::RequestId) override {}
+    int startCalls = 0;
+
+private:
+    PowerComm::App::ChannelId m_id;
+};
+
+class PrepareTestFactory final : public PowerComm::App::EndpointFactory
+{
+public:
+    PowerComm::App::AppResult<std::unique_ptr<PowerComm::App::IProtocolEndpoint>> create(
+        const PowerComm::App::ChannelDefinition &channel,
+        const QVector<PowerComm::App::PointBinding> &,
+        const PowerComm::App::ResolvedProjectResources &) override
+    {
+        ++createCalls;
+        auto endpoint = std::make_unique<PrepareTestEndpoint>(channel.id);
+        lastEndpoint = endpoint.get();
+        return PowerComm::App::AppResult<
+            std::unique_ptr<PowerComm::App::IProtocolEndpoint>>::success(std::move(endpoint));
+    }
+    int createCalls = 0;
+    PrepareTestEndpoint *lastEndpoint = nullptr;
+};
+
+PowerComm::App::ProjectModel prepareTestModel()
+{
+    PowerComm::App::ProjectModel model;
+    PowerComm::App::ChannelDefinition channel;
+    channel.id = {QStringLiteral("input")};
+    channel.name = QStringLiteral("simulated input");
+    channel.role = PowerComm::App::ChannelRole::Client;
+    PowerComm::App::Iec104ClientConfig config;
+    config.remoteAddress = QStringLiteral("127.0.0.1");
+    channel.config = config;
+    model.channels = {channel};
+    return model;
+}
+
+QByteArray preparePayload(const QByteArray &model, const QSet<QString> &required)
+{
+    const QByteArray digest = QCryptographicHash::hash(model, QCryptographicHash::Sha256).toHex();
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("protocolVersion"), QStringLiteral("1")},
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("messageType"), QStringLiteral("PrepareConfig")},
+        {QStringLiteral("projectId"), QStringLiteral("project")},
+        {QStringLiteral("nodeId"), QStringLiteral("node")},
+        {QStringLiteral("instanceId"), QStringLiteral("instance")},
+        {QStringLiteral("sessionEpoch"), QStringLiteral("1")},
+        {QStringLiteral("publicationId"), QStringLiteral("publication")},
+        {QStringLiteral("configRevision"), QStringLiteral("next-revision")},
+        {QStringLiteral("expectedActualRevision"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("initiatedBy"), QStringLiteral("user")},
+        {QStringLiteral("changeScope"), QStringLiteral("fullNodeRuntime")},
+        {QStringLiteral("requiredCapabilities"), capabilitiesArray(required)},
+        {QStringLiteral("modelSchemaVersion"), 6},
+        {QStringLiteral("modelBytes"), model.size()},
+        {QStringLiteral("modelSha256"), QString::fromLatin1(digest)},
+        {QStringLiteral("projectModelBase64"), QString::fromLatin1(model.toBase64())},
+    }).toJson(QJsonDocument::Compact);
+}
+
 } // namespace
 
 class CapabilityNegotiationTests final : public QObject
@@ -83,6 +170,9 @@ private slots:
     void negotiatedWelcomeKeepsIdentityAndCapacityChecks();
     void negotiatedWelcomeKeepsVersionAndAuthorityChecks_data();
     void negotiatedWelcomeKeepsVersionAndAuthorityChecks();
+    void prepareRejectsAdvertisedButUnnegotiatedExtension_data();
+    void prepareRejectsAdvertisedButUnnegotiatedExtension();
+    void prepareKeepsLegacyBaseCapability();
 };
 
 void CapabilityNegotiationTests::explicitNegotiationRequiresBothMarkers_data()
@@ -270,6 +360,86 @@ void CapabilityNegotiationTests::negotiatedWelcomeKeepsVersionAndAuthorityChecks
     object.insert(field, value);
     ForwardWelcome welcome;
     QVERIFY(!decode(object, &welcome));
+}
+
+void CapabilityNegotiationTests::prepareRejectsAdvertisedButUnnegotiatedExtension_data()
+{
+    QTest::addColumn<QString>("extension");
+    QTest::addColumn<bool>("welcomeHasMarker");
+    for (const QString &extension : {
+             QStringLiteral("iec61850ResourcesV1"),
+             QStringLiteral("iec61850DataV1"),
+             QStringLiteral("alarmRecoveryAnchorV1"),
+             QStringLiteral("controlSimulationV1")}) {
+        const QByteArray name = extension.toUtf8();
+        QTest::newRow((name + "-legacy-welcome").constData()) << extension << false;
+        QTest::newRow((name + "-marker-only-welcome").constData()) << extension << true;
+    }
+}
+
+void CapabilityNegotiationTests::prepareRejectsAdvertisedButUnnegotiatedExtension()
+{
+    QFETCH(QString, extension);
+    QFETCH(bool, welcomeHasMarker);
+
+    auto hello = managedHello();
+    hello.capabilities.unite({QStringLiteral("capabilityNegotiationV1"), extension});
+    auto welcome = welcomeFor(hello);
+    welcome.expectedConfigRevisions[QStringLiteral("project")].clear();
+    if (welcomeHasMarker)
+        welcome.negotiatedCapabilities.insert(QStringLiteral("capabilityNegotiationV1"));
+    QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+
+    const auto encoded = PowerComm::App::ProjectModelJsonCodec::encode(prepareTestModel());
+    QVERIFY(encoded);
+    const QByteArray payload = preparePayload(encoded.value(),
+        {QStringLiteral("configFirstApply"), extension});
+    PrepareConfig request;
+    QVERIFY(ConfigPublicationCodec::decodePrepare(payload, &request));
+    QVERIFY(ConfigPublicationCodec::matchesWelcome(request.context, welcome));
+
+    ManagedConfigService service;
+    auto factory = std::make_shared<PrepareTestFactory>();
+    QByteArray result;
+    QVERIFY(service.prepare(payload, welcome, &result, factory, hello.capabilities));
+    const QJsonObject response = QJsonDocument::fromJson(result).object();
+    QCOMPARE(response.value(QStringLiteral("phase")), QJsonValue(QStringLiteral("rejected")));
+    QCOMPARE(response.value(QStringLiteral("errorCode")),
+             QJsonValue(QStringLiteral("UNSUPPORTED_OPERATION")));
+    QVERIFY(response.value(QStringLiteral("actualRevision")).isNull());
+    QCOMPARE(factory->createCalls, 0);
+    QCOMPARE(service.runtime().state(), PowerComm::App::ProjectRuntimeState::Empty);
+    QVERIFY(service.runtime().project().channels.isEmpty());
+    QVERIFY(service.actualRevision().isEmpty());
+    QVERIFY(service.activeProjectId().isEmpty());
+    QVERIFY(!service.isApplying());
+}
+
+void CapabilityNegotiationTests::prepareKeepsLegacyBaseCapability()
+{
+    const auto hello = managedHello();
+    auto welcome = welcomeFor(hello);
+    welcome.expectedConfigRevisions[QStringLiteral("project")].clear();
+    QVERIFY(welcome.negotiatedCapabilities.isEmpty());
+    const auto encoded = PowerComm::App::ProjectModelJsonCodec::encode(prepareTestModel());
+    QVERIFY(encoded);
+    const QByteArray payload = preparePayload(encoded.value(),
+        {QStringLiteral("configFirstApply")});
+
+    ManagedConfigService service;
+    auto factory = std::make_shared<PrepareTestFactory>();
+    QByteArray result;
+    QVERIFY(service.prepare(payload, welcome, &result, factory, hello.capabilities));
+    const QJsonObject response = QJsonDocument::fromJson(result).object();
+    QCOMPARE(response.value(QStringLiteral("phase")), QJsonValue(QStringLiteral("prepared")));
+    QVERIFY(response.value(QStringLiteral("errorCode")).isNull());
+    QVERIFY(response.value(QStringLiteral("actualRevision")).isNull());
+    QCOMPARE(factory->createCalls, 0);
+    QVERIFY(!factory->lastEndpoint);
+    QCOMPARE(service.runtime().state(), PowerComm::App::ProjectRuntimeState::Ready);
+    QVERIFY(service.actualRevision().isEmpty());
+    QVERIFY(service.activeProjectId().isEmpty());
+    QVERIFY(!service.isApplying());
 }
 
 QTEST_GUILESS_MAIN(CapabilityNegotiationTests)

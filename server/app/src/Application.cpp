@@ -11,6 +11,7 @@
 #include "powercommscada/app/EventInputComposition.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/ForwardIngress.h"
+#include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "powercommscada/app/PointCheckpointService.h"
 #include "powercommscada/history/HistoryBatchProcessor.h"
 #include "powercommscada/history/HistoryBatchQueue.h"
@@ -454,14 +455,37 @@ bool Application::start(QString *error)
         };
         m_forwardIngress->setEventPersister(
             createMySqlEventInputPersister(m_config.identity, m_secrets));
-        m_forwardIngress->setAlarmAnchorPersister(
+        ForwardIngress::AlarmAnchorPersister anchorPersister;
+        if (m_alarmPipeline) anchorPersister =
             createMySqlAlarmAnchorPersister(m_config.identity,m_secrets,
                 [this](std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot) {
                     using Result = persistence::DbResult<AlarmBoundaryCapture>;
                     if (!m_alarmPipeline) return QtFuture::makeReadyValueFuture(Result::failure({
                         persistence::DbErrorCode::Unavailable, {}, QStringLiteral("ALARM_CAPTURE_UNAVAILABLE"), true}));
                     return m_alarmPipeline->captureBoundary(std::move(snapshot));
-                }));
+                });
+        QSet<QString> supportedOptionalCapabilities;
+        if (m_config.identity.enabled
+            && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
+            supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
+                QStringLiteral("iec61850DataV1")});
+        // The control HTTP service is assembled below before the event loop
+        // accepts peers; a failed startup closes the ingress before serving.
+        if (m_config.controlEnabled && m_authentication)
+            supportedOptionalCapabilities.insert(QStringLiteral("controlSimulationV1"));
+        if (!m_forwardIngress->setAlarmAnchorPersister(std::move(anchorPersister))
+            || !m_forwardIngress->setSupportedOptionalCapabilities(std::move(supportedOptionalCapabilities))) {
+            if (error) *error = QStringLiteral("Forward 宿主能力必须在停服时配置");
+            m_forwardIngress->stop();
+            if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
+            stopHistoryBatches();
+            stopPointCheckpoints();
+            if (m_publicationPreparation) m_publicationPreparation->stop();
+            if (m_draftArtifacts) m_draftArtifacts->stop();
+            if (m_authentication) m_authentication->stop();
+            m_modules.stopAll();
+            return false;
+        }
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
                                      std::move(publishedBindings),

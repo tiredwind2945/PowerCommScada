@@ -12,13 +12,16 @@ import time
 
 
 def run(args):
+    env = os.environ.copy()
+    env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
+    env.pop("MYSQL_PWD", None)
     binary = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_forward_event_delivery"
     if not binary.is_file():
         raise RuntimeError("Build powercommscada_integration_forward_event_delivery first")
     for tool in (args.mysqld, args.mysql):
         if not shutil.which(tool):
             raise RuntimeError(f"Required installed tool missing: {tool}")
-    version = subprocess.check_output([args.mysqld, "--version"], text=True)
+    version = subprocess.check_output([args.mysqld, "--version"], text=True, env=env)
     if "Ver 8." not in version or "MariaDB" in version:
         raise RuntimeError("This regression requires real MySQL 8")
     print(version.strip(), flush=True)
@@ -29,7 +32,7 @@ def run(args):
         data.mkdir()
         with (root / "initialize.log").open("w") as log:
             subprocess.run([args.mysqld, "--no-defaults", "--initialize-insecure", f"--datadir={data}"],
-                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=60)
+                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=60, env=env)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -37,23 +40,22 @@ def run(args):
         server = subprocess.Popen([args.mysqld, "--no-defaults", f"--datadir={data}",
             "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0", f"--socket={root}/mysql.sock",
             f"--pid-file={root}/mysql.pid", f"--log-error={root}/mysql.log"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         try:
             for _ in range(150):
                 if server.poll() is not None:
                     raise RuntimeError("Disposable MySQL failed to start")
                 if subprocess.run(client + ["-e", "SELECT 1"], stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, timeout=5).returncode == 0:
+                                  stderr=subprocess.DEVNULL, timeout=5, env=env).returncode == 0:
                     break
                 time.sleep(0.2)
             else:
                 raise RuntimeError("Disposable MySQL startup timed out")
             database = "powercommscada_events_acceptance"
             subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"],
-                           check=True, timeout=10)
-            env = os.environ.copy()
-            env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
-            env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
+                           check=True, timeout=10, env=env)
+            env.update(POWERCOMMSCADA_TEST_MYSQL_HOST="127.0.0.1", POWERCOMMSCADA_TEST_MYSQL_USERNAME="root",
+                       POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                        POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
             regression = subprocess.Popen([str(binary), "durableEventsAcrossTlsLossAndProcessRestart"],
                                           env=env, start_new_session=os.name == "posix")
@@ -90,7 +92,7 @@ def run(args):
         finally:
             try:
                 subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=10)
+                               stderr=subprocess.DEVNULL, timeout=10, env=env)
             except (OSError, subprocess.SubprocessError):
                 if server.poll() is None:
                     server.terminate()

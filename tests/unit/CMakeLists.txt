@@ -201,6 +201,11 @@ target_compile_definitions(powercommscada_unit_forward_config_publication PRIVAT
 
 powercommscada_add_unit_test(powercommscada_unit_forward_tls_session
     test_forward_tls_session.cpp)
+powercommscada_add_unit_test(powercommscada_unit_forward_host_capabilities
+    test_forward_host_capabilities.cpp)
+target_link_libraries(powercommscada_unit_forward_host_capabilities PRIVATE
+    powercommscada_app powercommscada_project powercommscada_integration_forward
+    powercommscada_transport_qttlsframe Qt6::Network)
 target_link_libraries(powercommscada_unit_forward_tls_session PRIVATE
     powercommscada_integration_forward powercommscada_transport_qttlsframe
     powercommscada_project)

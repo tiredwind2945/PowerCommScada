@@ -58,7 +58,7 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     add_executable(powercommscada_integration_forward_event_delivery test_forward_event_delivery.cpp)
     target_link_libraries(powercommscada_integration_forward_event_delivery PRIVATE
         powercommscada_app powercommscada_project powercommscada_persistence_mysql
-        powercommscada_integration_forward PowerComm::App Qt6::Test)
+        powercommscada_integration_forward PowerComm::App Qt6::Test Qt6::Sql)
     target_compile_definitions(powercommscada_integration_forward_event_delivery PRIVATE
         FORWARDER_TEST_EXECUTABLE="${_forwarder_test_executable}")
     add_test(NAME powercommscada_integration_forward_event_delivery COMMAND powercommscada_integration_forward_event_delivery)

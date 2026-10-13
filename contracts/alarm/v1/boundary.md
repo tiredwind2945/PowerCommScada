@@ -4,6 +4,11 @@
 
 当前生产能力仅对全 IEC104 输入快照声明；IEC61850 或混合来源沿用既有点流/SOE，不协商此边界。证明范围只包含 Forward 实际接受并捕获的 SOE，不能证明设备没有未上送事件。
 
+中心须实际装配边界持久器与告警捕获管线才协商此能力，不能仅回显 Hello。
+未装配时 Forward 不发送 anchor，原始 SOE 仍按原持久确认流程交接；已协商后的
+持久失败仍撤销会话。通用宿主集合与停服配置规则见
+[实际宿主能力协商](../../forward/v1/capability-negotiation.md)。
+
 ## 帧与顺序
 
 `AlarmRecoveryAnchor` 严格 JSON：`protocolVersion="1"`、`schemaVersion=1`、`messageType`、`anchorId`、`projectId/nodeId/instanceId/configRevision`、`sessionEpoch`、`pointStreamId/snapshotId/pointNextSequence`、`snapshotChunksSha256`、`eventStreamId/eventReplayFrom/eventNextSequence`、`captureId`、`coverage="soeOnly"`。序号为规范十进制字符串且大于 0，事件范围为 `[eventReplayFrom,eventNextSequence)`，至多 10000 条；摘要为小写 SHA-256 十六进制，ID 为既有有界 ASCII 稳定 ID。

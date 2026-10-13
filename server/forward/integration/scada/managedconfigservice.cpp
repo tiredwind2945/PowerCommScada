@@ -181,7 +181,12 @@ bool ManagedConfigService::prepare(
         return writeResult(context, ConfigPhase::Rejected,
                            QStringLiteral("REVISION_CONFLICT"), resultPayload, error);
     for (const QString &capability : request.requiredCapabilities) {
-        if (!trustedCapabilities.contains(capability))
+        const bool optional = capability == QStringLiteral("iec61850ResourcesV1")
+            || capability == QStringLiteral("iec61850DataV1")
+            || capability == QStringLiteral("alarmRecoveryAnchorV1")
+            || capability == QStringLiteral("controlSimulationV1");
+        if (!trustedCapabilities.contains(capability)
+            || (optional && !trustedWelcome.negotiatedCapabilities.contains(capability)))
             return writeResult(context, ConfigPhase::Rejected,
                                QStringLiteral("UNSUPPORTED_OPERATION"), resultPayload, error);
     }
