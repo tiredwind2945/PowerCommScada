@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PowerCommSCADA local 2.5D layout v1",
+  "description": "Local authoring input only. Generators produce ordinary Scene v1; this file is not sent to SCADA APIs and contains no point binding or control.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "units",
+    "rooms",
+    "equipment"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "units": {
+      "enum": [
+        "relative",
+        "m",
+        "mm"
+      ]
+    },
+    "rooms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "polygon"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
+          },
+          "polygon": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 33,
+            "items": {
+              "$ref": "#/$defs/point"
+            },
+            "description": "3–32 unique convex vertices; one repeated closing vertex permitted. Geometry checked by generator."
+          }
+        }
+      }
+    },
+    "walls": {
+      "type": "array",
+      "maxItems": 96,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "a",
+          "b"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "a": {
+            "$ref": "#/$defs/point"
+          },
+          "b": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      }
+    },
+    "equipment": {
+      "type": "array",
+      "maxItems": 28,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "x",
+          "y",
+          "width",
+          "depth"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
+          },
+          "kind": {
+            "enum": [
+              "isoPowerTransformer",
+              "isoDryTransformer",
+              "isoStationTransformer",
+              "isoCircuitBreaker",
+              "isoDisconnector",
+              "isoEarthingSwitch",
+              "isoCurrentTransformer",
+              "isoVoltageTransformer",
+              "isoCvt",
+              "isoSurgeArrester",
+              "isoInsulator",
+              "isoCapacitorBank",
+              "isoReactor",
+              "isoArcSuppressionCoil",
+              "isoGisBay",
+              "isoBusDuct",
+              "isoSwitchgear",
+              "isoRingMainUnit",
+              "isoLowVoltageCabinet",
+              "isoProtectionPanel",
+              "isoControlPanel",
+              "isoDcCharger",
+              "isoBatteryBank",
+              "isoUps",
+              "isoCommunicationCabinet",
+              "isoCoolingFan",
+              "isoWaterPump",
+              "isoAirConditioner",
+              "isoDieselGenerator",
+              "isoWaterTank",
+              "isoValve",
+              "isoCamera",
+              "isoFireCabinet",
+              "isoLightingPole",
+              "isoDoor",
+              "isoBuilding",
+              "isoFence",
+              "isoCableTrench",
+              "isoGantry",
+              "isoOilPit",
+              "scClimateSensor",
+              "scWaterLeak",
+              "scSf6Sensor",
+              "scOxygenSensor",
+              "scHydrogenSensor",
+              "scWindSensor",
+              "scRainSensor",
+              "scOilLeak",
+              "scPressureSensor",
+              "scSmokeDetector",
+              "scHeatDetector",
+              "scFlameDetector",
+              "scAspiratingDetector",
+              "scManualCallPoint",
+              "scSounderBeacon",
+              "scFirePanel",
+              "scFireZone",
+              "scDoorContact",
+              "scCardReader",
+              "scInfraredBeam",
+              "scMotionDetector",
+              "scFenceDetector",
+              "scPanicButton",
+              "scCamera",
+              "scWithdrawableBreaker",
+              "scThreePositionSwitch",
+              "scTapChanger",
+              "scBatteryCell",
+              "scRectifier",
+              "scInverter",
+              "scStaticBypass",
+              "scAts",
+              "scSts",
+              "scInsulationMonitor",
+              "scDcBranchMonitor",
+              "scGasRelay",
+              "scPressureRelief",
+              "scCoolingGroup",
+              "scDgaMonitor",
+              "scPartialDischarge",
+              "scBushingMonitor",
+              "scCoreGroundMonitor",
+              "scSurgeCounter",
+              "scProtectionIed",
+              "scMergingUnit",
+              "scSmartTerminal",
+              "scProcessSwitch",
+              "scTimeClock",
+              "scGateway",
+              "scServer",
+              "scPmu",
+              "scSoftPlate",
+              "scFiberPort",
+              "scPump",
+              "scFan",
+              "scValve",
+              "scDamper",
+              "scAirFilter",
+              "scDehumidifier",
+              "scHeater",
+              "scHeatExchanger",
+              "cabinetRow"
+            ]
+          },
+          "x": {
+            "$ref": "#/$defs/coordinate"
+          },
+          "y": {
+            "$ref": "#/$defs/coordinate"
+          },
+          "width": {
+            "$ref": "#/$defs/dimension"
+          },
+          "depth": {
+            "$ref": "#/$defs/dimension"
+          },
+          "height": {
+            "$ref": "#/$defs/dimension"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "minimum": -10000000,
+        "maximum": 10000000
+      }
+    },
+    "coordinate": {
+      "type": "number",
+      "minimum": -10000000,
+      "maximum": 10000000
+    },
+    "dimension": {
+      "type": "number",
+      "minimum": 0.0001,
+      "maximum": 1000000
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "units": {
+            "enum": [
+              "relative",
+              "m"
+            ]
+          }
+        },
+        "required": [
+          "units"
+        ]
+      },
+      "then": {
+        "properties": {
+          "rooms": {
+            "items": {
+              "properties": {
+                "polygon": {
+                  "items": {
+                    "items": {
+                      "minimum": -10000,
+                      "maximum": 10000
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "walls": {
+            "items": {
+              "properties": {
+                "a": {
+                  "items": {
+                    "minimum": -10000,
+                    "maximum": 10000
+                  }
+                },
+                "b": {
+                  "items": {
+                    "minimum": -10000,
+                    "maximum": 10000
+                  }
+                }
+              }
+            }
+          },
+          "equipment": {
+            "items": {
+              "properties": {
+                "x": {
+                  "minimum": -10000,
+                  "maximum": 10000
+                },
+                "y": {
+                  "minimum": -10000,
+                  "maximum": 10000
+                },
+                "width": {
+                  "maximum": 1000
+                },
+                "depth": {
+                  "maximum": 1000
+                },
+                "height": {
+                  "maximum": 1000
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "units": {
+            "const": "mm"
+          }
+        },
+        "required": [
+          "units"
+        ]
+      },
+      "then": {
+        "properties": {
+          "equipment": {
+            "items": {
+              "properties": {
+                "width": {
+                  "minimum": 0.1
+                },
+                "depth": {
+                  "minimum": 0.1
+                },
+                "height": {
+                  "minimum": 0.1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$comment": "IDs must be unique within each collection; equipment centers must fall in a room; polygons must be convex/nondegenerate; wall endpoints must differ. The generator validates these semantic rules."
+}

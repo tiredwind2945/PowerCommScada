@@ -8,6 +8,7 @@ import {reconcileSavedHistory} from './saved-history.mjs';
 import {EditorTabs, PanelResizeHandle} from './EditorPanels.jsx';
 import {screenTemplatePacks, createScreenTemplatePack} from './screen-templates.mjs';
 import {installScreenTemplatePack, ScreenTemplateInstallError} from './template-installer.mjs';
+import {Layout25dDialog} from './Layout25dDialog.jsx';
 import { ElementGraphic, SceneSvg } from './SceneSvg.jsx';
 import { elementBounds, fitZoom, marqueeSelection, resizeElement, moveWireEndpoint, selectionBounds, reorderElements } from './geometry.mjs';
 import {stationSymbols, stationGroups, stationSymbolMap} from './station/catalog.mjs';
@@ -107,6 +108,7 @@ export function ScreenEditor({
     [newId, setNewId] = useState(''),
     [newName, setNewName] = useState(''),
     [template, setTemplate] = useState('electrical');
+  const [layoutOpen, setLayoutOpen] = useState(false);
   const [templatePage, setTemplatePage] = useState(0), [installing, setInstalling] = useState(false),
     [installProgress, setInstallProgress] = useState(null), [packBlocked, setPackBlocked] = useState(false);
   const installingRef = useRef(false);
@@ -134,7 +136,7 @@ export function ScreenEditor({
     [paletteSearch, setPaletteSearch] = useState('');
   const [componentDraft, setComponentDraft] = useState(null), [batchDraft, setBatchDraft] = useState(null),
     [componentError, setComponentError] = useState(''), [clipboardOpen, setClipboardOpen] = useState(false), [clipboardText, setClipboardText] = useState('');
-  const modalOpen = newOpen || !!componentDraft || !!batchDraft || clipboardOpen;
+  const modalOpen = newOpen || layoutOpen || !!componentDraft || !!batchDraft || clipboardOpen;
   const dialogId = useId();
   const editorRoot = useRef(null), saveAction = useRef(null), latestHistory = useRef(history);
   latestHistory.current = history;
@@ -153,10 +155,10 @@ export function ScreenEditor({
   const scene = history?.present;
   const dirty = !!scene && !semanticEqual(scene, stored ? JSON.parse(stored) : null);
   saveAction.current = save;
-  const editable = context.editable && !preview && !busy && !conflict && !newOpen;
+  const editable = context.editable && !preview && !busy && !conflict && !newOpen && !layoutOpen;
   useEffect(() => {
-    callbacks.current.onPendingChange?.(dirty || installing);
-  }, [dirty, installing]);
+    callbacks.current.onPendingChange?.(dirty || installing || layoutOpen);
+  }, [dirty, installing, layoutOpen]);
   useEffect(() => {
     const existing = new Set(scene?.elements.map(element => element.id) || []);
     setSelection(current => {
@@ -166,12 +168,13 @@ export function ScreenEditor({
   }, [scene]);
   useEffect(() => {if (!scene) setFocusMode(false);}, [!!scene]);
   useEffect(() => {setPointerPosition(null);setComponentDraft(null);setBatchDraft(null);setClipboardOpen(false);}, [scene?.screenId, client]);
+  useEffect(() => {setLayoutOpen(false);}, [client, context.visible, context.editable]);
   useEffect(() => {
-    if (!dirty && !installing) return;
+    if (!dirty && !installing && !layoutOpen) return;
     const warn = event => {event.preventDefault(); event.returnValue = '';};
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, installing]);
+  }, [dirty, installing, layoutOpen]);
   useEffect(() => () => {
     request.current++;
     abort.current?.abort();
@@ -472,6 +475,19 @@ export function ScreenEditor({
     setTool('select');
     setPropertyTab('properties');
     setMessage('新画面尚未保存。');
+  }
+  function generateLayoutScene(next) {
+    if (!context.editable || busy || dirty || conflict || !page || page.projectId !== context.projectId
+      || page.revisionId !== context.revisionId) throw new Error('请先读取当前工程的画面草稿列表。');
+    if (page.screens.length >= 100) throw new Error('工程画面已达到 100 张上限。');
+    if (next.projectId !== context.projectId || validateScene(next).length) throw new Error('生成的画面范围或格式无效。');
+    if (page.screens.some(item => item.screenId === next.screenId)) throw new Error('画面 ID 已存在，请修改后生成。');
+    setHistory(createHistory(next));setStored(null);setRowVersion('0');
+    fitted.current = true;setFitActive(true);setFitVersion(value => value + 1);
+    setSelection([]);setLayoutOpen(false);setConflict(false);setFailure(false);setPreview(false);
+    setWireStart(null);setWireCursor(null);setMarquee(null);setTool('select');setPropertyTab('properties');
+    setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current = null;
+    setMessage('2.5D 子页面已生成，尚未保存。可调整图元并绑定点位，保存草稿后再发布。');
   }
   async function makeTemplatePack() {
     if (!page || packBlocked || installingRef.current) return;
@@ -1109,7 +1125,7 @@ export function ScreenEditor({
   return <section ref={editorRoot} className={`sc-app sc-editor ${focusMode ? 'sc-editor-focus' : ''}`} onKeyDown={keyboard} tabIndex="0" aria-label="图形编辑器">
     <header className="sc-heading"><div className="sc-heading-copy"><span className="sc-heading-icon"><Icon name="layers" size={22} /></span><div><h1>监控图与接线图</h1><p>画面设计、逻辑点绑定与工程发布</p></div></div><div className="sc-heading-state"><span className={`sc-tag ${dirty ? 'sc-tag-dirty' : ''}`}>{preview ? '只读预览' : conflict ? '保存结果待核验' : dirty ? '有未保存修改' : '工程草稿'}</span><span className="sc-revision-label" title={context.revisionId}>{context.revisionId}</span></div></header>
     <div className="sc-toolbar sc-documentbar">
-      <div className="sc-document-picker"><label>画面<select aria-label="选择画面" value={scene?.screenId || ''} disabled={dirty || busy} onChange={e => e.target.value && void load(e.target.value)}><option value="">选择画面…</option>{page?.screens.map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}{scene && !page?.screens.some(s => s.screenId === scene.screenId) && <option value={scene.screenId}>{scene.name} · 新画面</option>}</select></label><ToolButton icon="refresh" label="刷新列表" disabled={dirty || busy} onClick={() => void loadList()} /><button type="button" ref={newButton} disabled={!page || dirty || busy || !context.editable} onClick={openDialog}><Icon name="plus" size={17} /><span>新建画面</span></button></div>
+      <div className="sc-document-picker"><label>画面<select aria-label="选择画面" value={scene?.screenId || ''} disabled={dirty || busy} onChange={e => e.target.value && void load(e.target.value)}><option value="">选择画面…</option>{page?.screens.map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}{scene && !page?.screens.some(s => s.screenId === scene.screenId) && <option value={scene.screenId}>{scene.name} · 新画面</option>}</select></label><ToolButton icon="refresh" label="刷新列表" disabled={dirty || busy} onClick={() => void loadList()} /><button type="button" ref={newButton} disabled={!page || dirty || busy || !context.editable} onClick={openDialog}><Icon name="plus" size={17} /><span>新建画面</span></button><button type="button" disabled={!page || dirty || busy || conflict || !context.editable || modalOpen} onClick={() => {setFailure(false);setLayoutOpen(true);}}><Icon name="layers" size={17} /><span>生成 2.5D 子页面</span></button></div>
       <div className="sc-document-actions">
         {scene && <><ToolButton icon={focusMode ? 'back' : 'expand'} aria-pressed={focusMode} className={focusMode ? 'is-active' : ''} disabled={busy} onClick={() => setFocusMode(value => !value)}>{focusMode ? '退出专注' : '专注编辑'}</ToolButton><ToolButton icon={preview ? 'back' : 'preview'} disabled={busy} onClick={() => {setPreview(!preview);setWireStart(null);setWireCursor(null);}}>{preview ? '返回编辑' : '只读预览'}</ToolButton><ToolButton icon="download" label="导出场景" onClick={() => download(scene)} /><label className={`sc-upload sc-icon-upload ${!editable ? 'sc-disabled' : ''}`} title="导入场景"><Icon name="upload" size={17} /><span className="sc-visually-hidden">导入场景</span><input aria-label="导入场景" type="file" accept="application/json,.json" disabled={!editable} onChange={importScene} /></label>
         {(dirty || conflict) && <button type="button" disabled={busy} onClick={() => {if (rowVersion === '0' && !conflict) {setHistory(null);setStored(null);setSelection([]);} else void load(scene.screenId);}}>{conflict ? '重新读取核验' : '放弃修改'}</button>}
@@ -1214,6 +1230,7 @@ export function ScreenEditor({
       <footer className="sc-statusbar"><div><span className="sc-status-indicator" />{preview ? '只读预览' : editable ? '编辑就绪' : conflict ? '等待核验' : '只读'}<span className="sc-status-divider" />{scene.elements.length} 个图元<span>{bindingCount} 个绑定点</span>{selection.length > 0 && <span className="sc-status-selection">已选 {selection.length} 个{selectedBounds ? ` · ${Math.round(selectedBounds.width)} × ${Math.round(selectedBounds.height)}` : ''}</span>}</div><div>{pointerPosition && <span className="sc-cursor-position">X {pointerPosition.x} · Y {pointerPosition.y}</span>}<span>{Math.round(zoom * 100)}%</span><span className="sc-status-divider" /><span>Ctrl+滚轮缩放 · 0 适应 · Ctrl+S 保存</span></div></footer>
     </>}
     {componentDraft && <SaveComponentDialog template={componentDraft} error={componentError} onClose={() => setComponentDraft(null)} onSave={storeComponent} />}
+    {layoutOpen && <Layout25dDialog projectId={context.projectId} onClose={() => setLayoutOpen(false)} onGenerate={generateLayoutScene} />}
     {batchDraft && <BatchBindingDialog slots={batchDraft.slots} choices={points} loaded={pointsLoaded && !pointsBusy && pointSearch.trim() === pointQuery.current} busy={pointsBusy} search={pointSearch} onSearch={setPointSearch} directoryVersion={page?.revisionRowVersion} directoryError={pointError} more={!!pointCursor} onLoad={more => {if (!pointsBusy) void loadPoints(more);}} error={componentError} onClose={() => setBatchDraft(null)} onApply={applyBatchBindings} />}
     {clipboardOpen && <EditorDialog title="粘贴画面选区" description="将复制的画面选区 JSON 粘贴到这里，校验后插入画布。" action="校验并粘贴" onClose={() => setClipboardOpen(false)} onSubmit={() => {try {pasteText(clipboardText);} catch (reason) {setComponentError(reason.message);}}}>
       <textarea className="sc-clipboard-text" aria-label="画面选区 JSON" maxLength={2097152} value={clipboardText} onChange={event => setClipboardText(event.target.value)} />{componentError && <p className="sc-error" role="alert">{componentError}</p>}
