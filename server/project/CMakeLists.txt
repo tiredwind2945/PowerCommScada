@@ -88,3 +88,17 @@ target_link_libraries(powercommscada_project
     PUBLIC powercommscada_persistence powercommscada_identity
            powercommscada_integration_forward powercommscada_history powercommscada_event)
 target_link_libraries(powercommscada_project PUBLIC powercommscada_screens)
+
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/AlarmRecoveryAnchorPackageCodec.h
+    include/powercommscada/project/AlarmRecoveryCheckpointPackageCodec.h
+    include/powercommscada/project/AlarmRecoveryPackageCodec.h
+    include/powercommscada/project/AlarmRulePackageCodec.h
+    include/powercommscada/project/AlarmRuntimePackageCodec.h
+    src/AlarmRecoveryAnchorPackageCodec.cpp
+    src/AlarmRecoveryCheckpointPackageCodec.cpp
+    src/AlarmRecoveryPackageCodec.cpp
+    src/AlarmRulePackageCodec.cpp
+    src/AlarmRuntimePackageCodec.cpp
+)
+target_link_libraries(powercommscada_project PUBLIC powercommscada_alarm)

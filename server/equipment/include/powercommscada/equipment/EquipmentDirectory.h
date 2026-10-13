@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/identity/audit/AuditContext.h"
 
 #include <QByteArray>
 #include <QByteArrayView>
@@ -108,6 +109,8 @@ struct EquipmentDirectoryRecord
     quint64 rowVersion = 0;
     QByteArray directoryJson;
     QByteArray sha256;
+    /// Server-derived transient context; not part of editable directory JSON.
+    identity::audit::AuditContext auditContext;
 };
 
 struct EquipmentSaveResult

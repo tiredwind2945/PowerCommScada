@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "alarmRuntimeState backup record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "record"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "alarmRuntimeState"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "rule",
+        "checkpointBase64"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "rule": {
+          "$ref": "../../alarm/v1/rule.schema.json"
+        },
+        "checkpointBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 87384
+        }
+      }
+    }
+  }
+}

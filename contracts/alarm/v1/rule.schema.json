@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v1/rule.schema.json",
+  "title": "AlarmRule v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "nodeId", "ruleId", "ruleVersion", "configRevision", "pointId", "bindingId", "channelId", "kind", "booleanValue", "doublePointValue", "threshold", "hysteresis", "activationDelayMillis", "recoveryDelayMillis"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "projectId": {"$ref": "#/$defs/id"}, "nodeId": {"$ref": "#/$defs/id"},
+    "ruleId": {"$ref": "#/$defs/id"}, "ruleVersion": {"$ref": "#/$defs/id"},
+    "configRevision": {"$ref": "#/$defs/id"}, "pointId": {"$ref": "#/$defs/id"},
+    "bindingId": {"$ref": "#/$defs/id"}, "channelId": {"$ref": "#/$defs/id"},
+    "kind": {"enum": ["booleanEquals", "doublePointEquals", "analogHigh", "analogLow", "qualityAbnormal"]},
+    "booleanValue": {"type": "boolean"}, "doublePointValue": {"enum": ["off", "on"]},
+    "threshold": {"type": "number"}, "hysteresis": {"type": "number", "minimum": 0},
+    "activationDelayMillis": {"type": "integer", "minimum": 0, "maximum": 86400000},
+    "recoveryDelayMillis": {"type": "integer", "minimum": 0, "maximum": 86400000}
+  },
+  "$defs": {"id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}}
+}

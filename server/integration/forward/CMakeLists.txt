@@ -54,3 +54,8 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     target_compile_definitions(powercommscada_integration_forward PRIVATE
         POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 endif()
+
+target_sources(powercommscada_integration_forward PRIVATE
+    include/powercommscada/integration/forward/AlarmRecoveryAnchor.h
+    src/AlarmRecoveryAnchor.cpp
+)

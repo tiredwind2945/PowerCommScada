@@ -254,3 +254,15 @@ foreach(_audit_migration IN ITEMS
 endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_audit_hardening_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_identity_audit_hardening_migrations})
+
+target_sources(powercommscada_persistence_mysql PRIVATE
+    include/powercommscada/persistence/mysql/MySqlAlarmRecoveryAnchorRepository.h
+    include/powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h
+    include/powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h
+    include/powercommscada/persistence/mysql/MySqlAlarmRuntimeRepository.h
+    src/MySqlAlarmRecoveryAnchorRepository.cpp
+    src/MySqlAlarmRecoveryRepository.cpp
+    src/MySqlAlarmRuleRepository.cpp
+    src/MySqlAlarmRuntimeRepository.cpp
+)
+target_link_libraries(powercommscada_persistence_mysql PUBLIC powercommscada_alarm)

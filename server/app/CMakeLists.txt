@@ -201,3 +201,8 @@ qt_add_resources(powercommscada_app
         "${_powercommscada_web_shell_script}"
         "${_powercommscada_web_communication_inputs}"
 )
+
+target_sources(powercommscada_app PRIVATE
+    include/powercommscada/app/AlarmHttpApi.h
+    src/AlarmHttpApi.cpp
+)

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v1/history-query.schema.json",
+  "title": "Scoped alarm transition scan query v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "pointId",
+    "fromSeconds",
+    "fromNanos",
+    "throughSeconds",
+    "throughNanos"
+  ],
+  "properties": {
+    "projectId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "fromSeconds": {
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+    },
+    "fromNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "throughSeconds": {
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+    },
+    "throughNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "timeBasis": {
+      "enum": [
+        "processed",
+        "received"
+      ],
+      "default": "processed"
+    },
+    "configRevision": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "transitionKind": {
+      "enum": [
+        "activated",
+        "recovered",
+        "acknowledged"
+      ]
+    },
+    "afterOrdinal": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-9][0-9]|100)$"
+    }
+  }
+}

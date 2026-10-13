@@ -1,4 +1,5 @@
 #include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
+#include "powercommscada/alarm/AlarmEventRecovery.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -7,8 +8,11 @@ namespace {
 bool valid(const event::EventConsumerCheckpoint &c) {
     static const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\z"));
     return id.match(c.stream.projectId).hasMatch() && id.match(c.stream.nodeId).hasMatch()
-        && id.match(c.stream.streamId).hasMatch() && c.consumerId==u"history-events-v1"
-        && c.nextSequence>0 && c.rowVersion>0 && c.stateBytes.size()<=8*1024*1024;
+        && id.match(c.stream.streamId).hasMatch()
+        && (c.consumerId==u"history-events-v1" || c.consumerId==u"alarm-events-v1")
+        && c.nextSequence>0 && c.rowVersion>0 && c.stateBytes.size()<=8*1024*1024
+        && (c.consumerId != u"alarm-events-v1"
+            || alarm::AlarmEventRecovery::validateState(c.stream, c.nextSequence, c.stateBytes));
 }
 }
 PackageParticipantDescriptor EventConsumerCheckpointPackageCodec::descriptor() {

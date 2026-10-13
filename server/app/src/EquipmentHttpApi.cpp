@@ -175,6 +175,8 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::operation(const transport::Ht
 QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpRequest &request, Mode mode) {
     const bool save=mode==Mode::Save, published=mode==Mode::Published, operation=mode==Mode::Operation;
     const auto context=responseContext(request);
+    const QString auditSource=request.peerAddress.isEmpty()?QStringLiteral("http.unknown"):
+        QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
     if (save && !originAllowed(request,m_policy)) return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
     if(raw.state!=CookieState::Found || !canonicalToken(raw.value)){wipe(raw.value);auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return ready(r);}
@@ -186,7 +188,7 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpR
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
-    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,operation,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,auditSource,query=*parsed,save,published,operation,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
         struct End {EquipmentHttpApi*self;QString&token;~End(){wipe(token);QMutexLocker lock(&self->m_mutex);--self->m_inFlight;}} guard{this,token};
         const auto execute=[&]()->transport::HttpResponse{
             {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
@@ -209,6 +211,9 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpR
             if(save){equipment::EquipmentDirectoryRecord record;record.projectId=query.projectId;record.revisionId=query.revisionId;
                 record.rowVersion=query.expectedDirectory+1;record.directoryJson=equipment::encodeEquipmentDirectory(query.directory);
                 record.sha256=QCryptographicHash::hash(record.directoryJson,QCryptographicHash::Sha256);
+                record.auditContext.requestId=context.requestId;record.auditContext.sourceId=auditSource;
+                record.auditContext.sessionId=authorization.success->session.sessionId;
+                record.auditContext.authzVersion=authorization.success->user.authzVersion;
                 auto reauthorize=[&](){auto latest=current();return !deadline.hasExpired()&&allows(latest,query,true,false,false)
                     &&latest.success->user.userId==authorization.success->user.userId;};
                 if(!reauthorize())return denied(context);

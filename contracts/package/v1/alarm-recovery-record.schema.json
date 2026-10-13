@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v1/alarm-recovery-record.schema.json",
+  "title": "Alarm recovery full-backup record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "ordinal",
+    "record"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "alarmRecoveryRecord"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "ordinal": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "record": {
+      "$ref": "../../alarm/v1/recovery-record.schema.json"
+    }
+  }
+}

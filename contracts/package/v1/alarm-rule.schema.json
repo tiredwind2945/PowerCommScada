@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Alarm rule engineering package record v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["recordType", "schemaVersion", "rowVersion", "enabled", "rule"],
+  "properties": {
+    "recordType": {"const": "alarmRule"}, "schemaVersion": {"const": 1},
+    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "enabled": {"type": "boolean"},
+    "rule": {"$ref": "../../alarm/v1/rule.schema.json"}
+  }
+}

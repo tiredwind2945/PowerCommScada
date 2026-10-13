@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v1/recovery-record.schema.json",
+  "title": "Isolated alarm recovery evidence v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "nodeId",
+    "streamId",
+    "configRevision",
+    "pointId",
+    "schemaVersion",
+    "recordId",
+    "sequence",
+    "kind",
+    "rule",
+    "ruleId",
+    "ruleVersion",
+    "ruleFingerprint",
+    "transition",
+    "gapCode",
+    "occurrenceId",
+    "event",
+    "processedTime",
+    "complete"
+  ],
+  "properties": {
+    "projectId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "streamId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "recordId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "kind": {
+      "enum": [
+        "transition",
+        "gap"
+      ]
+    },
+    "rule": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "rule.schema.json"
+        }
+      ]
+    },
+    "ruleId": {
+      "type": "string",
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "ruleVersion": {
+      "type": "string",
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "ruleFingerprint": {
+      "type": "string",
+      "pattern": "^$|^[0-9a-f]{64}$"
+    },
+    "transition": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "activated",
+            "recovered"
+          ]
+        }
+      ]
+    },
+    "gapCode": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "InitialBaselineMissing",
+            "RuleVersionMissing",
+            "SourceChanged",
+            "OldGeneration",
+            "ReceiveTimeRegression",
+            "InvalidBindingOrType",
+            "QualityIndeterminate",
+            "IncompleteInputBoundary"
+          ]
+        }
+      ]
+    },
+    "occurrenceId": {
+      "type": "string",
+      "pattern": "^$|^[0-9a-f]{64}$"
+    },
+    "event": {
+      "allOf": [
+        {
+          "$ref": "../../forward/v1/event-batch.schema.json#/$defs/event"
+        },
+        {
+          "properties": {
+            "eventKind": {
+              "const": "pointTransition"
+            }
+          }
+        }
+      ]
+    },
+    "processedTime": {
+      "$ref": "../../forward/v1/event-batch.schema.json#/$defs/time"
+    },
+    "complete": {
+      "const": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "transition"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rule": {
+            "$ref": "rule.schema.json"
+          },
+          "gapCode": {
+            "type": "null"
+          },
+          "transition": {
+            "enum": [
+              "activated",
+              "recovered"
+            ]
+          },
+          "occurrenceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "gap"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "transition": {
+            "type": "null"
+          },
+          "gapCode": {
+            "type": "string"
+          },
+          "occurrenceId": {
+            "const": ""
+          }
+        }
+      }
+    }
+  ]
+}

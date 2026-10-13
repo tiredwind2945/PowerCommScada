@@ -1,0 +1,207 @@
+#include "powercommscada/alarm/AlarmRule.h"
+
+#include <QByteArray>
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QIODevice>
+#include <QRegularExpression>
+
+#include <cmath>
+
+namespace powercommscada::alarm {
+namespace {
+
+constexpr quint64 MaximumDelayMillis = 24ULL * 60 * 60 * 1000;
+
+bool stableId(QStringView value)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\z"));
+    return pattern.matchView(value).hasMatch();
+}
+
+bool validDoublePoint(realtime::DoublePointState value)
+{
+    switch (value) {
+    case realtime::DoublePointState::Intermediate:
+    case realtime::DoublePointState::Off:
+    case realtime::DoublePointState::On:
+    case realtime::DoublePointState::Indeterminate: return true;
+    }
+    return false;
+}
+
+bool validValue(const realtime::TypedValue &value)
+{
+    if (value.valueless_by_exception()) return false;
+    if (const auto *number = std::get_if<double>(&value))
+        return std::isfinite(*number);
+    if (const auto *doublePoint = std::get_if<realtime::DoublePointState>(&value))
+        return validDoublePoint(*doublePoint);
+    if (const auto *decimal = std::get_if<realtime::DecimalValue>(&value))
+        return decimal->scale >= 0 && decimal->scale <= 18;
+    if (const auto *enumeration = std::get_if<realtime::EnumerationValue>(&value))
+        return !enumeration->code.isEmpty() && enumeration->code.size() <= 128;
+    if (const auto *text = std::get_if<QString>(&value))
+        return text->size() <= 4096;
+    return true;
+}
+
+bool validSourceTime(const std::optional<realtime::SourceInstant> &time)
+{
+    if (!time) return true;
+    const quint32 nanos = time->instant.nanos;
+    if (nanos > 999999999) return false;
+    switch (time->precision) {
+    case realtime::TimePrecision::Second: return nanos == 0;
+    case realtime::TimePrecision::Millisecond: return nanos % 1000000 == 0;
+    case realtime::TimePrecision::Microsecond: return nanos % 1000 == 0;
+    case realtime::TimePrecision::Nanosecond:
+    case realtime::TimePrecision::Unknown: return true;
+    }
+    return false;
+}
+
+bool validPoint(const AlarmRule &rule, const realtime::PointState &point)
+{
+    if (point.pointId != rule.pointId || point.bindingId != rule.bindingId
+        || point.channelId != rule.channelId || point.sourceGeneration == 0
+        || !validValue(point.value) || point.receivedTime.nanos > 999999999
+        || !validSourceTime(point.sourceTime))
+        return false;
+    switch (point.quality.validity) {
+    case realtime::Validity::Good:
+    case realtime::Validity::Suspect:
+    case realtime::Validity::Bad: break;
+    default: return false;
+    }
+    switch (point.quality.freshness) {
+    case realtime::Freshness::Fresh:
+    case realtime::Freshness::Stale:
+    case realtime::Freshness::Unknown: break;
+    default: return false;
+    }
+    return !point.quality.raw || stableId(point.quality.raw->protocol);
+}
+
+bool abnormalQuality(const realtime::Quality &quality)
+{
+    return quality.validity != realtime::Validity::Good
+        || quality.freshness != realtime::Freshness::Fresh
+        || quality.test || quality.substituted;
+}
+
+} // namespace
+
+bool validateAlarmRule(const AlarmRule &rule)
+{
+    if (!stableId(rule.projectId) || !stableId(rule.nodeId) || !stableId(rule.ruleId)
+        || !stableId(rule.ruleVersion) || !stableId(rule.configRevision)
+        || !stableId(rule.pointId) || !stableId(rule.bindingId)
+        || !stableId(rule.channelId) || !validDoublePoint(rule.doublePointValue)
+        || !std::isfinite(rule.threshold) || !std::isfinite(rule.hysteresis)
+        || rule.hysteresis < 0.0
+        || rule.activationDelayMillis > MaximumDelayMillis
+        || rule.recoveryDelayMillis > MaximumDelayMillis)
+        return false;
+
+    switch (rule.kind) {
+    case AlarmConditionKind::BooleanEquals:
+    case AlarmConditionKind::QualityAbnormal:
+        return rule.threshold == 0.0 && rule.hysteresis == 0.0;
+    case AlarmConditionKind::DoublePointEquals:
+        return rule.threshold == 0.0 && rule.hysteresis == 0.0
+            && (rule.doublePointValue == realtime::DoublePointState::Off
+                || rule.doublePointValue == realtime::DoublePointState::On);
+    case AlarmConditionKind::AnalogHigh:
+    case AlarmConditionKind::AnalogLow:
+        if (!std::isfinite(rule.threshold - rule.hysteresis)
+            || !std::isfinite(rule.threshold + rule.hysteresis)) return false;
+        // Nonzero hysteresis must change the float64 recovery boundary. If it
+        // rounds back to the activation threshold, unchanged input could
+        // alternate activation/recovery while contradicting the rule setting.
+        return rule.hysteresis == 0.0
+            || (rule.kind == AlarmConditionKind::AnalogHigh
+                ? rule.threshold - rule.hysteresis != rule.threshold
+                : rule.threshold + rule.hysteresis != rule.threshold);
+    }
+    return false;
+}
+
+AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
+                                      const realtime::PointState &point,
+                                      bool currentlyActive)
+{
+    if (!validateAlarmRule(rule) || !validPoint(rule, point))
+        return AlarmCondition::Invalid;
+    if (rule.kind == AlarmConditionKind::QualityAbnormal)
+        return abnormalQuality(point.quality)
+            ? AlarmCondition::Abnormal : AlarmCondition::Normal;
+
+    // A mismatched, otherwise valid source type cannot be compared by silently
+    // converting integer, counter, decimal, enumeration, or text semantics.
+    if ((rule.kind == AlarmConditionKind::BooleanEquals
+         && !std::holds_alternative<bool>(point.value))
+        || (rule.kind == AlarmConditionKind::DoublePointEquals
+            && !std::holds_alternative<realtime::DoublePointState>(point.value))
+        || ((rule.kind == AlarmConditionKind::AnalogHigh
+             || rule.kind == AlarmConditionKind::AnalogLow)
+            && !std::holds_alternative<double>(point.value)))
+        return AlarmCondition::Invalid;
+    if (abnormalQuality(point.quality)) return AlarmCondition::Indeterminate;
+
+    bool abnormal = false;
+    switch (rule.kind) {
+    case AlarmConditionKind::BooleanEquals:
+        abnormal = std::get<bool>(point.value) == rule.booleanValue;
+        break;
+    case AlarmConditionKind::DoublePointEquals: {
+        const auto value = std::get<realtime::DoublePointState>(point.value);
+        if (value == realtime::DoublePointState::Intermediate
+            || value == realtime::DoublePointState::Indeterminate)
+            return AlarmCondition::Indeterminate;
+        abnormal = value == rule.doublePointValue;
+        break;
+    }
+    case AlarmConditionKind::AnalogHigh: {
+        const double value = std::get<double>(point.value);
+        // With zero hysteresis, equality remains active so an unchanged value
+        // at the activation threshold cannot alternate activation/recovery.
+        abnormal = !currentlyActive ? value >= rule.threshold
+            : rule.hysteresis == 0.0 ? value >= rule.threshold
+            : value > rule.threshold - rule.hysteresis;
+        break;
+    }
+    case AlarmConditionKind::AnalogLow: {
+        const double value = std::get<double>(point.value);
+        abnormal = !currentlyActive ? value <= rule.threshold
+            : rule.hysteresis == 0.0 ? value <= rule.threshold
+            : value < rule.threshold + rule.hysteresis;
+        break;
+    }
+    case AlarmConditionKind::QualityAbnormal: break;
+    }
+    return abnormal ? AlarmCondition::Abnormal : AlarmCondition::Normal;
+}
+
+QByteArray alarmRuleFingerprint(const AlarmRule &rule)
+{
+    if (!validateAlarmRule(rule)) return {};
+    QByteArray canonical;
+    QDataStream stream(&canonical, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream.setByteOrder(QDataStream::BigEndian);
+    stream.setFloatingPointPrecision(QDataStream::DoublePrecision);
+    stream << QByteArrayLiteral("PowerCommSCADA.AlarmRule.v1")
+           << rule.projectId << rule.nodeId << rule.ruleId << rule.ruleVersion
+           << rule.configRevision << rule.pointId << rule.bindingId
+           << rule.channelId << quint8(rule.kind) << quint8(rule.booleanValue)
+           << quint8(rule.doublePointValue)
+           << (rule.threshold == 0.0 ? 0.0 : rule.threshold)
+           << (rule.hysteresis == 0.0 ? 0.0 : rule.hysteresis)
+           << rule.activationDelayMillis << rule.recoveryDelayMillis;
+    if (stream.status() != QDataStream::Ok) return {};
+    return QCryptographicHash::hash(canonical, QCryptographicHash::Sha256).toHex();
+}
+
+} // namespace powercommscada::alarm

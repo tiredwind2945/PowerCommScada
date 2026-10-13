@@ -34,7 +34,7 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
     },
     "consumerId": {
-      "const": "history-events-v1"
+      "enum": ["history-events-v1", "alarm-events-v1"]
     },
     "nextSequence": {
       "type": "string",

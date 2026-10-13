@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v1/history-response.schema.json",
+  "title": "Scoped retained alarm transition scan page v1",
+  "description": "Ordinal scan pages preserve original rules and timestamps; empty matching pages may have a continuation. No total or snapshot completeness claim.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "pointId",
+    "filters",
+    "events",
+    "scannedCount",
+    "scannedThroughOrdinal",
+    "nextAfterOrdinal",
+    "ordering"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "through",
+        "timeBasis",
+        "configRevision",
+        "ruleId",
+        "transitionKind",
+        "afterOrdinal",
+        "limit"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+        },
+        "through": {
+          "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+        },
+        "timeBasis": {
+          "enum": [
+            "processed",
+            "received"
+          ]
+        },
+        "configRevision": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "rule.schema.json#/$defs/id"
+            }
+          ]
+        },
+        "ruleId": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "rule.schema.json#/$defs/id"
+            }
+          ]
+        },
+        "transitionKind": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "activated",
+                "recovered",
+                "acknowledged"
+              ]
+            }
+          ]
+        },
+        "afterOrdinal": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ordinal",
+          "rule",
+          "transition"
+        ],
+        "properties": {
+          "ordinal": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "rule": {
+            "$ref": "rule.schema.json"
+          },
+          "transition": {
+            "$ref": "transition.schema.json"
+          }
+        }
+      }
+    },
+    "scannedCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 256
+    },
+    "scannedThroughOrdinal": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "nextAfterOrdinal": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        }
+      ]
+    },
+    "ordering": {
+      "const": "ordinal"
+    }
+  }
+}

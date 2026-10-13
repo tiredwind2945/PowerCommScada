@@ -1,0 +1,603 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v2/anchor-replay.schema.json",
+  "title": "Alarm replay from archived post-boundary checkpoints v2",
+  "description": "Read-only SOE-only isolated evidence. Matching endpoints never grants completeness or state installation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "pointId",
+    "nodeId",
+    "configRevision",
+    "eventStreamId",
+    "captureId",
+    "start",
+    "end",
+    "coverage",
+    "complete",
+    "installable",
+    "checkedNextSequence",
+    "pointInputCount",
+    "pointComparison",
+    "rules",
+    "transitions",
+    "gaps",
+    "processedTime"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "eventStreamId": {
+      "$ref": "#/$defs/id"
+    },
+    "captureId": {
+      "$ref": "#/$defs/id"
+    },
+    "start": {
+      "$ref": "#/$defs/endpoint"
+    },
+    "end": {
+      "$ref": "#/$defs/endpoint"
+    },
+    "coverage": {
+      "const": "soeOnly"
+    },
+    "complete": {
+      "const": false
+    },
+    "installable": {
+      "const": false
+    },
+    "checkedNextSequence": {
+      "$ref": "#/$defs/sequence"
+    },
+    "pointInputCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "pointComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comparison",
+        "candidate"
+      ],
+      "properties": {
+        "comparison": {
+          "enum": [
+            "match",
+            "mismatch",
+            "indeterminate"
+          ]
+        },
+        "candidate": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/point"
+            }
+          ]
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/transition"
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/gap"
+      }
+    },
+    "processedTime": {
+      "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "condition": {
+      "enum": [
+        "normal",
+        "abnormal",
+        "indeterminate",
+        "unsupported"
+      ]
+    },
+    "comparison": {
+      "enum": [
+        "match",
+        "mismatch",
+        "indeterminate",
+        "unsupported"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "bindingId",
+        "channelId",
+        "sourceGeneration",
+        "value",
+        "quality",
+        "sourceTime",
+        "receivedTime"
+      ],
+      "properties": {
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/sequence"
+        },
+        "value": {
+          "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/value"
+        },
+        "quality": {
+          "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/quality"
+        },
+        "sourceTime": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/sourceTime"
+            }
+          ]
+        },
+        "receivedTime": {
+          "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "ruleId",
+        "ruleVersion",
+        "sha256",
+        "baselineCondition",
+        "candidateCondition",
+        "endCondition",
+        "comparison",
+        "startCheckpoint",
+        "endCheckpoint",
+        "candidateState"
+      ],
+      "properties": {
+        "rule": {
+          "$ref": "../v1/rule.schema.json"
+        },
+        "ruleId": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "#/$defs/id"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "baselineCondition": {
+          "$ref": "#/$defs/condition"
+        },
+        "candidateCondition": {
+          "$ref": "#/$defs/condition"
+        },
+        "endCondition": {
+          "$ref": "#/$defs/condition"
+        },
+        "comparison": {
+          "$ref": "#/$defs/comparison"
+        },
+        "startCheckpoint": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/checkpoint"
+            }
+          ]
+        },
+        "endCheckpoint": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/checkpoint"
+            }
+          ]
+        },
+        "candidateState": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/candidateState"
+            }
+          ]
+        }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "anchorId",
+        "snapshotId",
+        "eventNextSequence",
+        "point"
+      ],
+      "properties": {
+        "ordinal": {
+          "$ref": "#/$defs/sequence"
+        },
+        "anchorId": {
+          "$ref": "#/$defs/id"
+        },
+        "snapshotId": {
+          "$ref": "#/$defs/id"
+        },
+        "eventNextSequence": {
+          "$ref": "#/$defs/sequence"
+        },
+        "point": {
+          "$ref": "#/$defs/point"
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordId",
+        "occurrenceId",
+        "occurrenceOrigin",
+        "ruleId",
+        "ruleVersion",
+        "ruleFingerprint",
+        "transition",
+        "event"
+      ],
+      "properties": {
+        "recordId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "occurrenceId": {
+          "$ref": "#/$defs/id"
+        },
+        "occurrenceOrigin": {
+          "enum": [
+            "snapshot",
+            "checkpoint",
+            "event"
+          ]
+        },
+        "ruleId": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleFingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "transition": {
+          "enum": [
+            "activated",
+            "recovered"
+          ]
+        },
+        "event": {
+          "$ref": "../../forward/v1/event-batch.schema.json#/$defs/event"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "occurrenceOrigin": {
+                "const": "checkpoint"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "transition": {
+                "const": "recovered"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "occurrenceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "ruleId",
+        "fromSequence",
+        "toSequence"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleId": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "fromSequence": {
+          "$ref": "#/$defs/sequence"
+        },
+        "toSequence": {
+          "$ref": "#/$defs/sequence"
+        }
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkpointId",
+        "capturedTime",
+        "provenance",
+        "state"
+      ],
+      "properties": {
+        "checkpointId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "capturedTime": {
+          "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+        },
+        "provenance": {
+          "const": "postBoundary"
+        },
+        "state": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rowVersion",
+            "synchronized",
+            "active",
+            "acknowledged",
+            "indeterminate",
+            "occurrenceId",
+            "acknowledgedBy",
+            "acknowledgementId",
+            "acknowledgedTime",
+            "identity",
+            "lastSequence",
+            "lastPoint",
+            "pendingActive",
+            "pendingSince"
+          ],
+          "properties": {
+            "rowVersion": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "synchronized": {
+              "const": true
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "acknowledged": {
+              "type": "boolean"
+            },
+            "indeterminate": {
+              "type": "boolean"
+            },
+            "occurrenceId": {
+              "type": "string",
+              "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            "acknowledgedBy": {
+              "type": "string",
+              "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            "acknowledgementId": {
+              "type": "string",
+              "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            "acknowledgedTime": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+                }
+              ]
+            },
+            "identity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "projectId",
+                "nodeId",
+                "instanceId",
+                "configRevision",
+                "streamId"
+              ],
+              "properties": {
+                "projectId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "nodeId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "instanceId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "configRevision": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "streamId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                }
+              }
+            },
+            "lastSequence": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "lastPoint": {
+              "$ref": "#/$defs/point"
+            },
+            "pendingActive": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "pendingSince": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "candidateState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "active",
+        "indeterminate",
+        "occurrenceId",
+        "acknowledged",
+        "acknowledgedBy",
+        "acknowledgementId",
+        "acknowledgedTime",
+        "pendingActive",
+        "pendingSince"
+      ],
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "indeterminate": {
+          "type": "boolean"
+        },
+        "occurrenceId": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "acknowledgedBy": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "acknowledgementId": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "acknowledgedTime": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+            }
+          ]
+        },
+        "pendingActive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pendingSince": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../../forward/v1/point-update-batch.schema.json#/$defs/time"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

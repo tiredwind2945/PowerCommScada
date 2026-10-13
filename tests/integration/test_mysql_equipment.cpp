@@ -82,6 +82,10 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     directory.equipment.append(breaker);
     equipment::EquipmentDirectoryRecord record; record.projectId = p.projectId; record.revisionId = draft.revisionId;
     record.directoryJson = equipment::encodeEquipmentDirectory(directory);
+    record.auditContext.requestId = "equipment-save-request";
+    record.auditContext.sessionId = "83111e8b-98f2-4a0f-a3b4-453cb72ab7b2";
+    record.auditContext.sourceId = "http.test";
+    record.auditContext.authzVersion = 7;
     auto saved = repository->saveDraft(record, 0, 4, u"create-equipment", u"engineer-1", [] { return true; });
     QVERIFY2(saved, saved ? "" : qPrintable(saved.error().diagnosticCode));
     QCOMPARE(saved.value().directoryRowVersion, quint64(1)); QCOMPARE(saved.value().revisionRowVersion, quint64(5));
@@ -114,12 +118,22 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
         rejected = repository->saveDraft(record, 1, 5, u"audit-failure", u"engineer-1");
         QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("MYSQL_EQUIPMENT_AUDIT_WRITE_FAILED"));
         QVERIFY(query.exec("DROP TRIGGER equipment_fail_audit"));
+        QVERIFY(query.exec("SELECT request_id,session_id,source_id,authz_version FROM iam_administration_audit WHERE action='equipment.directory.save' AND task_id='create-equipment'"));
+        QVERIFY(query.next()); QCOMPARE(query.value(0).toString(), record.auditContext.requestId);
+        QCOMPARE(query.value(1).toString(), record.auditContext.sessionId);
+        QCOMPARE(query.value(2).toString(), record.auditContext.sourceId);
+        QCOMPARE(query.value(3).toULongLong(), record.auditContext.authzVersion); QVERIFY(!query.next()); query.finish();
+        QVERIFY(query.exec("CREATE TRIGGER equipment_fail_shared_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected shared audit failure'"));
+        rejected = repository->saveDraft(record, 1, 5, u"shared-audit-failure", u"engineer-1");
+        QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("QMYSQL:1644"));
+        QVERIFY(query.exec("DROP TRIGGER equipment_fail_shared_audit"));
         query.finish(); fixture.close();
     }
     QSqlDatabase::removeDatabase(fixtureName);
     unchanged = repository->find(p.projectId, draft.revisionId); QVERIFY(unchanged && unchanged.value());
     QCOMPARE(unchanged.value()->rowVersion, quint64(1));
     operation = repository->findOperation(p.projectId, u"audit-failure"); QVERIFY(operation && !operation.value());
+    operation = repository->findOperation(p.projectId, u"shared-audit-failure"); QVERIFY(operation && !operation.value());
     const auto revisionUnchanged = revisions.value()->findById(draft.revisionId); QVERIFY(revisionUnchanged && revisionUnchanged.value());
     QCOMPARE(revisionUnchanged.value()->rowVersion, quint64(5));
     for (int index = 0; index < 3; ++index) {
@@ -223,7 +237,11 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
         fixture.setHostName(config.host); fixture.setPort(config.port); fixture.setDatabaseName(database);
         QVERIFY(fixture.open(config.username, {}));
         bool killed = false;
+        int authorizationChecks = 0;
         auto disconnectBeforeCommit = [&] {
+            // The first check precedes shared audit; lose the connection only
+            // after the final check so this remains a COMMIT failure test.
+            if (++authorizationChecks == 1) return true;
             for (const auto &name : QSqlDatabase::connectionNames()) {
                 if (!name.startsWith("powercommscada-equipment-")) continue;
                 auto source = QSqlDatabase::database(name, false); QSqlQuery id(source);

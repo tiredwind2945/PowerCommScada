@@ -94,7 +94,9 @@ DbResult<event::EventConsumerCheckpoint> MySqlEventConsumerRepository::commit(
     using R = DbResult<event::EventConsumerCheckpoint>;
     const auto access=m_impl->owner.verifyAccess(QStringLiteral("event-consumer"));
     if (!access) return R::failure(access.error());
-    if (!stream(expected.stream) || !consumer(expected.consumerId) || !expected.nextSequence || nextSequence<expected.nextSequence
+    // Alarm recovery advances its checkpoint only with immutable recovery
+    // records in IAlarmRecoveryRepository's transaction.
+    if (!stream(expected.stream) || expected.consumerId != u"history-events-v1" || !expected.nextSequence || nextSequence<expected.nextSequence
         || expected.rowVersion==std::numeric_limits<quint64>::max() || stateBytes.size()>MaximumStateBytes
         || expected.stateBytes.size()>MaximumStateBytes || (!expected.rowVersion && (expected.nextSequence!=1 || !expected.stateBytes.isEmpty())))
         return R::failure(error(DbErrorCode::InvalidData));

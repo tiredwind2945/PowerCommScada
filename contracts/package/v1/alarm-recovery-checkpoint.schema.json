@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v1/alarm-recovery-checkpoint.schema.json",
+  "title": "Archive-only alarm recovery checkpoint FullBackup record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "record"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "alarmRecoveryCheckpoint"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "record": {
+      "$ref": "../../alarm/v1/recovery-checkpoint.schema.json"
+    }
+  }
+}

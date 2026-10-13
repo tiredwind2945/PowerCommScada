@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v1/alarm-recovery-anchor.schema.json",
+  "title": "Archival snapshot and event cursor anchor full-backup record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "record"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "alarmRecoveryAnchor"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "ordinal",
+        "anchor",
+        "snapshot",
+        "rules"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "ordinal": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "anchor": {
+          "$ref": "../../forward/v1/alarm-recovery-anchor.schema.json"
+        },
+        "snapshot": {
+          "type": "string",
+          "maxLength": 11184812,
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "../../alarm/v1/rule.schema.json"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,11 +1,13 @@
 #include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/LogicalPoint.h"
 
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QHash>
 #include <QSet>
@@ -385,6 +387,24 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         return fail(error(DbErrorCode::Timeout, QStringLiteral("设备保存超过任务预算，配置已回滚"), QStringLiteral("EQUIPMENT_SAVE_TIMEOUT")));
     if (authorize && !authorize())
         return fail(error(DbErrorCode::PermissionDenied, QStringLiteral("当前设备编辑授权已失效，配置已回滚"), QStringLiteral("EQUIPMENT_AUTHORIZATION_REVOKED")));
+    identity::audit::AuditEvent sharedAudit;
+    sharedAudit.projectId=candidate.projectId; sharedAudit.actorId=actorUserId.toString();
+    sharedAudit.action=QStringLiteral("equipment.directory.save"); sharedAudit.subjectType=QStringLiteral("equipment");
+    sharedAudit.subjectId=candidate.revisionId; sharedAudit.outcome=QStringLiteral("success");
+    sharedAudit.occurredAtUtc=receipt.value()->createdAtUtc; sharedAudit.moduleId=QStringLiteral("equipment");
+    sharedAudit.context=candidate.auditContext;
+    if(sharedAudit.context.sourceId.isEmpty())sharedAudit.context.sourceId=QStringLiteral("equipment.repository");
+    sharedAudit.context.taskId=operationId.toString();
+    sharedAudit.context.configRevision=candidate.revisionId;
+    sharedAudit.context.reasonCode=QStringLiteral("EQUIPMENT_DRAFT_SAVED");
+    sharedAudit.details={{"operationId",operationId.toString()},{"revisionId",candidate.revisionId},
+        {"expectedRowVersion",QString::number(expectedDirectoryRowVersion)},
+        {"rowVersion",QString::number(receipt.value()->directoryRowVersion)},
+        {"changedFields",QJsonArray{QStringLiteral("directory")}}};
+    const auto sharedSaved=appendAuditWithinTransaction(m_impl->database,sharedAudit);
+    if(!sharedSaved)return fail(sharedSaved.error());
+    if (budget.hasExpired() || (authorize && !authorize()))
+        return fail(error(DbErrorCode::PermissionDenied,QStringLiteral("审计提交前设备编辑授权或预算已失效"),QStringLiteral("EQUIPMENT_AUDIT_AUTHORIZATION_EXPIRED")));
     if (!m_impl->database.commit()) {
         // QMYSQL can report a lost COMMIT acknowledgement as StatementError
         // (notably native 2006/2013/2055). Neither its category nor a subsequent

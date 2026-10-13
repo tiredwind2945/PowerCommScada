@@ -1,0 +1,29 @@
+#pragma once
+
+#include "powercommscada/alarm/IAlarmRuntimeRepository.h"
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+
+namespace powercommscada::persistence::mysql {
+
+class MySqlAlarmRuntimeRepository final : public alarm::IAlarmRuntimeRepository
+{
+public:
+    ~MySqlAlarmRuntimeRepository() override;
+    MySqlAlarmRuntimeRepository(const MySqlAlarmRuntimeRepository &) = delete;
+    MySqlAlarmRuntimeRepository &operator=(const MySqlAlarmRuntimeRepository &) = delete;
+    static DbResult<std::unique_ptr<MySqlAlarmRuntimeRepository>> connect(
+        const MySqlProbeConfig &config, QStringView password);
+    DbResult<std::optional<alarm::AlarmRuntimeRecord>> findState(const alarm::AlarmRule &) override;
+    DbResult<QVector<alarm::AlarmRuntimeRecord>> listStates(QStringView projectId, QStringView configRevision,
+        qsizetype limit, QStringView afterRuleId = {}) override;
+    DbResult<QVector<alarm::AlarmTransitionRecord>> listTransitions(QStringView projectId,
+        QStringView configRevision, QStringView ruleId, qsizetype limit, quint64 afterOrdinal = 0) override;
+    DbResult<alarm::AlarmTransitionPage> queryTransitions(const alarm::AlarmTransitionQuery &) override;
+    DbResult<void> replaceState(const alarm::AlarmRuntimeRecord &, quint64 expectedRowVersion,
+        const std::optional<alarm::AlarmTransition> &) override;
+private:
+    class Impl;
+    explicit MySqlAlarmRuntimeRepository(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> m_impl;
+};
+} // namespace powercommscada::persistence::mysql
