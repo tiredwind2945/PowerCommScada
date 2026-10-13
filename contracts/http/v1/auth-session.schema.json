@@ -5,7 +5,14 @@
   "description": "会话标识只通过受保护 Cookie 传递，不进入 JSON。csrfToken 由高熵会话令牌单向派生，只用于写请求头校验。availableWorkspaces 的数量唯一决定无入口、直接进入或显示选择页。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "user", "authzVersion", "session", "availableWorkspaces", "csrfToken"],
+  "required": [
+    "schemaVersion",
+    "user",
+    "authzVersion",
+    "session",
+    "availableWorkspaces",
+    "csrfToken"
+  ],
   "properties": {
     "schemaVersion": {
       "const": "1"
@@ -13,7 +20,11 @@
     "user": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["userId", "username", "displayName"],
+      "required": [
+        "userId",
+        "username",
+        "displayName"
+      ],
       "properties": {
         "userId": {
           "type": "string",
@@ -29,6 +40,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "passwordChangeRequired": {
+          "type": "boolean",
+          "description": "为 true 时当前会话仅可查询会话、退出或修改自己的初始密码；工作区与业务授权为空。旧服务未输出时视为 false。"
         }
       }
     },
@@ -40,7 +55,10 @@
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["idleExpiresAt", "absoluteExpiresAt"],
+      "required": [
+        "idleExpiresAt",
+        "absoluteExpiresAt"
+      ],
       "properties": {
         "idleExpiresAt": {
           "type": "string",
@@ -59,10 +77,20 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "entryPath", "icon", "displayOrder"],
+        "required": [
+          "id",
+          "name",
+          "entryPath",
+          "icon",
+          "displayOrder"
+        ],
         "properties": {
           "id": {
-            "enum": ["ops", "engineering", "diagnostics"]
+            "enum": [
+              "ops",
+              "engineering",
+              "diagnostics"
+            ]
           },
           "name": {
             "type": "string",
@@ -96,6 +124,12 @@
       "description": "写请求通过 X-CSRF-Token 回传；不得作为登录会话或持久化到 localStorage。",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "minimumPasswordCharacters": {
+      "type": "integer",
+      "minimum": 15,
+      "maximum": 128,
+      "description": "新建/重置/自行改密共用的部署策略；缺省15，不改变旧口令验证。"
     }
   }
 }

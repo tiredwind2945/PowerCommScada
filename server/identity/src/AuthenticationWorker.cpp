@@ -116,10 +116,16 @@ public:
         std::shared_ptr<QPromise<ProjectDirectoryResult>> completion;
     };
 
+    struct AdministrationPending
+    {
+        AdministrationRequest request;
+        std::shared_ptr<QPromise<AdministrationResult>> completion;
+    };
+
     using Pending = std::variant<AuthenticationPending, CurrentSessionPending,
                                  LogoutPending, PasswordChangePending,
                                  UserLookupPending, UserDirectoryPending,
-                                 ProjectDirectoryPending>;
+                                 ProjectDirectoryPending, AdministrationPending>;
 
     Impl(AuthenticationBackendFactory backendFactory,
          AuthenticationWorkerPolicy workerPolicy)
@@ -217,6 +223,10 @@ public:
                                                         UserDirectoryPending>) {
                         wipe(operation.request.rawToken);
                         operation.completion->addResult(userDirectoryUnavailable());
+                    } else if constexpr (std::is_same_v<Operation, AdministrationPending>) {
+                        wipe(operation.request.rawToken);
+                        wipe(operation.request.password);
+                        operation.completion->addResult(AdministrationResult{});
                     } else {
                         wipe(operation.request.rawToken);
                         operation.completion->addResult(projectDirectoryUnavailable());
@@ -254,6 +264,9 @@ public:
                                                         UserDirectoryPending>) {
                         operation.completion->addResult(
                             backend->listUsers(std::move(operation.request)));
+                    } else if constexpr (std::is_same_v<Operation, AdministrationPending>) {
+                        operation.completion->addResult(
+                            backend->administer(std::move(operation.request)));
                     } else {
                         operation.completion->addResult(
                             backend->listProjects(std::move(operation.request)));
@@ -279,6 +292,10 @@ public:
                     } else if constexpr (std::is_same_v<Operation,
                                                         UserDirectoryPending>) {
                         operation.completion->addResult(userDirectoryUnavailable());
+                    } else if constexpr (std::is_same_v<Operation, AdministrationPending>) {
+                        wipe(operation.request.rawToken);
+                        wipe(operation.request.password);
+                        operation.completion->addResult(AdministrationResult{});
                     } else {
                         operation.completion->addResult(projectDirectoryUnavailable());
                     }
@@ -303,6 +320,10 @@ public:
                     } else if constexpr (std::is_same_v<Operation,
                                                         UserDirectoryPending>) {
                         operation.completion->addResult(userDirectoryUnavailable());
+                    } else if constexpr (std::is_same_v<Operation, AdministrationPending>) {
+                        wipe(operation.request.rawToken);
+                        wipe(operation.request.password);
+                        operation.completion->addResult(AdministrationResult{});
                     } else {
                         operation.completion->addResult(projectDirectoryUnavailable());
                     }
@@ -559,6 +580,29 @@ ProjectDirectorySubmission BoundedAuthenticationWorker::submit(
     ++m_impl->inFlight;
     m_impl->pending.push_back(Impl::ProjectDirectoryPending{
         std::move(request), std::move(completion)});
+    m_impl->workAvailable.wakeOne();
+    return {AuthenticationSubmitStatus::Accepted, std::move(result)};
+}
+
+AdministrationSubmission BoundedAuthenticationWorker::submit(AdministrationRequest request)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    if (m_impl->state != Impl::State::Running
+        || m_impl->inFlight >= m_impl->policy.maximumInFlightRequests) {
+        const auto status = m_impl->state == Impl::State::Stopping
+            ? AuthenticationSubmitStatus::ShuttingDown
+            : m_impl->state != Impl::State::Running
+                ? AuthenticationSubmitStatus::NotRunning
+                : AuthenticationSubmitStatus::CapacityExceeded;
+        wipe(request.rawToken);
+        wipe(request.password);
+        return {status, {}};
+    }
+    auto completion = std::make_shared<QPromise<AdministrationResult>>();
+    completion->start();
+    auto result = completion->future();
+    ++m_impl->inFlight;
+    m_impl->pending.push_back(Impl::AdministrationPending{std::move(request), std::move(completion)});
     m_impl->workAvailable.wakeOne();
     return {AuthenticationSubmitStatus::Accepted, std::move(result)};
 }

@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "system-subject.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "systemId",
+    "projectId",
+    "displayName",
+    "nodeId",
+    "channelId",
+    "peerIdentity",
+    "trustMode",
+    "enabled",
+    "authzVersion",
+    "rowVersion",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "systemSubject"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "systemId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "nodeId": {
+      "type": "string",
+      "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$"
+    },
+    "channelId": {
+      "type": "string",
+      "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$"
+    },
+    "peerIdentity": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "trustMode": {
+      "enum": [
+        "unverified",
+        "certificate_fingerprint"
+      ]
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "authzVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 
 #include <QSqlDatabase>
@@ -20,7 +21,7 @@ public:
     {
     }
 
-    ~ConnectionRegistration() { QSqlDatabase::removeDatabase(m_connectionName); }
+    ~ConnectionRegistration() { removeMySqlDatabase(m_connectionName); }
 
 private:
     QString m_connectionName;
@@ -70,7 +71,7 @@ DbResult<MySqlProbeReport> MySqlConnectionProbe::run(const MySqlProbeConfig &con
         QStringLiteral("powercommscada-probe-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     ConnectionRegistration registration(connectionName);
-    QSqlDatabase database = QSqlDatabase::addDatabase(kDriverName, connectionName);
+    QSqlDatabase database = registerMySqlDatabase(connectionName);
     database.setHostName(config.host);
     database.setPort(config.port);
     database.setDatabaseName(config.databaseName);

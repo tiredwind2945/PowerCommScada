@@ -49,6 +49,7 @@ struct CurrentSessionSuccess
     UserAccount user;
     AuthorizationSnapshot authorization;
     WorkspaceAccessResult workspaceAccess;
+    int minimumPasswordCharacters = 15;
 };
 
 struct CurrentSessionResult
@@ -70,6 +71,7 @@ struct LogoutRequest
     QString rawToken;
     /// 由服务端身份工作线程取得的 UTC 时间，不接受客户端时间字段。
     QDateTime nowUtc;
+    audit::AuditContext auditContext;
 };
 
 enum class LogoutOutcome

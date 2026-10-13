@@ -95,11 +95,15 @@ CurrentSessionResult SessionService::evaluateRecord(
     if (m_sessionTokens.evaluate(session, user, nowUtc) != SessionState::Active)
         return invalid(CurrentSessionDiagnostic::SessionInactive);
 
-    auto authorization = m_authorizations.loadForHumanUser(user.userId);
-    if (!authorization)
-        return unavailable(CurrentSessionDiagnostic::AuthorizationReadFailed);
-    if (authorization.value().authzVersion != user.authzVersion)
-        return invalid(CurrentSessionDiagnostic::AuthorizationChanged);
+    AuthorizationSnapshot authorization{user.authzVersion, {}};
+    if (!user.passwordChangeRequired) {
+        auto loaded = m_authorizations.loadForHumanUser(user.userId);
+        if (!loaded)
+            return unavailable(CurrentSessionDiagnostic::AuthorizationReadFailed);
+        if (loaded.value().authzVersion != user.authzVersion)
+            return invalid(CurrentSessionDiagnostic::AuthorizationChanged);
+        authorization = loaded.takeValue();
+    }
 
     if (recordActivity) {
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -136,7 +140,7 @@ CurrentSessionResult SessionService::evaluateRecord(
     CurrentSessionSuccess success;
     success.session = std::move(session);
     success.user = std::move(user);
-    success.authorization = authorization.takeValue();
+    success.authorization = std::move(authorization);
     success.workspaceAccess = m_workspaceAccess.evaluate(
         success.user.userId, success.authorization.bindings,
         m_registeredWorkspaces, nowUtc);

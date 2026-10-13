@@ -88,6 +88,13 @@ struct UserDirectorySubmission
     }
 };
 
+struct AdministrationSubmission
+{
+    AuthenticationSubmitStatus status = AuthenticationSubmitStatus::NotRunning;
+    QFuture<AdministrationResult> result;
+    bool accepted() const { return status == AuthenticationSubmitStatus::Accepted && result.isValid(); }
+};
+
 struct ProjectDirectorySubmission
 {
     AuthenticationSubmitStatus status = AuthenticationSubmitStatus::NotRunning;
@@ -124,6 +131,7 @@ public:
     UserLookupSubmission submit(UserLookupRequest request);
     UserDirectorySubmission submit(UserDirectoryRequest request);
     ProjectDirectorySubmission submit(ProjectDirectoryRequest request);
+    AdministrationSubmission submit(AdministrationRequest request);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
 

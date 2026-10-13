@@ -384,12 +384,16 @@ void TestAuthenticationService::missingWrongDisabledAndBackendFailuresSharePubli
 
     identities.login = loginIdentity();
     identities.login->user.passwordChangeRequired = true;
+    identities.current->user.passwordChangeRequired = true;
     passwords.result = identity::PasswordVerification::Match;
     const auto passwordChange = service.authenticate(
         request(QStringLiteral("change-required"), QStringLiteral("ip:change")));
-    QCOMPARE(passwordChange.outcome,
-             identity::AuthenticationOutcome::PasswordChangeRequired);
-    QCOMPARE(sessions.createdCount, 0);
+    QVERIFY(passwordChange.succeeded());
+    QVERIFY(passwordChange.success->user.passwordChangeRequired);
+    QVERIFY(passwordChange.success->authorization.bindings.isEmpty());
+    QVERIFY(passwordChange.success->workspaceAccess.availableWorkspaces.isEmpty());
+    QCOMPARE(passwordChange.success->validatedReturnPath, QStringLiteral("/password"));
+    QCOMPARE(sessions.createdCount, 1);
 }
 
 void TestAuthenticationService::repeatedFailuresAreLimitedBeforePasswordWork()

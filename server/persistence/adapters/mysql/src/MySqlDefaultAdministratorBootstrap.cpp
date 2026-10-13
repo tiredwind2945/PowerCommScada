@@ -1,4 +1,6 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 
 #include "powercommscada/identity/IdentityAccount.h"
 #include "powercommscada/identity/PermissionCatalog.h"
@@ -60,7 +62,7 @@ public:
 
     ~ConnectionCleanup()
     {
-        QSqlDatabase::removeDatabase(m_connectionName);
+        removeMySqlDatabase(m_connectionName);
     }
 
 private:
@@ -161,8 +163,7 @@ MySqlDefaultAdministratorBootstrap::ensure(
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     {
         ConnectionCleanup cleanup(connectionName);
-        QSqlDatabase database = QSqlDatabase::addDatabase(
-            QStringLiteral("QMYSQL"), connectionName);
+        QSqlDatabase database = registerMySqlDatabase(connectionName);
         database.setHostName(config.host);
         database.setPort(config.port);
         database.setDatabaseName(config.databaseName);
@@ -269,7 +270,7 @@ MySqlDefaultAdministratorBootstrap::ensure(
                     "INSERT INTO iam_users "
                     "(user_id, username, username_normalized, display_name, enabled, "
                     "password_change_required, authz_version, row_version, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 1, 0, 2, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"),
+                    "VALUES (?, ?, ?, ?, 1, 1, 2, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"),
                 {kUserId, kUsername, candidate.user.normalizedUsername,
                  candidate.user.displayName},
                 &writeError, QStringLiteral("无法创建默认管理员用户"),
@@ -303,6 +304,30 @@ MySqlDefaultAdministratorBootstrap::ensure(
                 QStringLiteral("MYSQL_BOOTSTRAP_BINDING_CREATE_FAILED"));
         }
 
+        for (const QString &permission : permissions) {
+            if (!written) break;
+            written = execPrepared(database,QStringLiteral(
+                "INSERT INTO iam_role_delegable_permissions(role_id,permission_key,created_at) VALUES(?,?,UTC_TIMESTAMP(6)) "
+                "ON DUPLICATE KEY UPDATE permission_key=VALUES(permission_key)"),
+                {kRoleId,permission},&writeError,QStringLiteral("无法登记初始化授权上限"),
+                QStringLiteral("MYSQL_BOOTSTRAP_DELEGATION_CREATE_FAILED"));
+        }
+        if (written) written = execPrepared(database,QStringLiteral(
+            "INSERT INTO iam_project_users(project_id,user_id) VALUES(?,?)"),{kProjectId,kUserId},
+            &writeError,QStringLiteral("无法登记管理员工程成员"),QStringLiteral("MYSQL_BOOTSTRAP_MEMBER_CREATE_FAILED"));
+        if (written) written = execPrepared(database,QStringLiteral(
+            "INSERT IGNORE INTO iam_project_roles(project_id,role_id) VALUES(?,?)"),{kProjectId,kRoleId},
+            &writeError,QStringLiteral("无法登记管理员角色归属"),QStringLiteral("MYSQL_BOOTSTRAP_ROLE_DIRECTORY_FAILED"));
+        if (written) {
+            identity::audit::AuditEvent event;event.projectId=kProjectId;event.actorId=QStringLiteral("installation");
+            event.action=QStringLiteral("identity.bootstrap");event.subjectType=QStringLiteral("human_user");
+            event.subjectId=kUserId;event.outcome=QStringLiteral("success");event.occurredAtUtc=QDateTime::currentDateTimeUtc();
+            event.context.sourceId=QStringLiteral("installation");event.context.reasonCode=QStringLiteral("INITIAL_ADMINISTRATOR_SETUP");
+            event.details.insert(QStringLiteral("passwordChangeRequired"),true);
+            const auto saved=appendAuditWithinTransaction(database,event);
+            if (!saved) { written=false;writeError=saved.error(); }
+        }
+
         if (!written) {
             database.rollback();
             return DbResult<DefaultAdministratorBootstrapReport>::failure(
@@ -310,12 +335,16 @@ MySqlDefaultAdministratorBootstrap::ensure(
         }
         if (!database.commit()) {
             const QSqlError commitFailure = database.lastError();
-            if (commitFailure.type() != QSqlError::ConnectionError)
+            const QString native = commitFailure.nativeErrorCode().trimmed();
+            const bool unknown = commitFailure.type() == QSqlError::ConnectionError
+                || native == QStringLiteral("2006") || native == QStringLiteral("2013")
+                || native == QStringLiteral("2055");
+            if (!unknown)
                 database.rollback();
             const DbError error = fixedError(
-                commitFailure.type() == QSqlError::ConnectionError
+                unknown
                     ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
-                commitFailure.type() == QSqlError::ConnectionError
+                unknown
                     ? QStringLiteral("默认管理员初始化提交结果未知，需按稳定 ID 查证")
                     : QStringLiteral("无法提交默认管理员初始化事务"),
                 commitFailure.nativeErrorCode().isEmpty()

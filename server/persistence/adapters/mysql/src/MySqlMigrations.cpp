@@ -12,6 +12,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_alarm_migrations);
     Q_INIT_RESOURCE(powercommscada_equipment_migrations);
     Q_INIT_RESOURCE(powercommscada_identity_administration_migrations);
+    Q_INIT_RESOURCE(powercommscada_identity_audit_hardening_migrations);
     Q_INIT_RESOURCE(powercommscada_forwarding_migrations);
 }
 
@@ -328,6 +329,22 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         return DbResult<QVector<MigrationDefinition>>::failure(!forwardingConfigurations ? forwardingConfigurations.error() : forwardingOperations.error());
     migrations.push_back(MigrationDefinition{28, QStringLiteral("0028-forwarding-configurations"), MigrationPhase::Expand,
         {forwardingConfigurations.value(), forwardingOperations.value()}, QStringLiteral("保留中心转发草稿、修订及持久操作记录，核对迁移审计和引用后重试，不以保存替代节点应用"), true});
+    QStringList hardeningStatements;
+    for (const QString &file : {QStringLiteral("0029_01_identity_delegable_permissions.sql"),
+                               QStringLiteral("0029_02_01_legacy_permission_compatibility.sql"),
+                               QStringLiteral("0029_02_02_legacy_permission_compatibility.sql"),
+                               QStringLiteral("0029_02_03_legacy_permission_compatibility.sql"),
+                               QStringLiteral("0029_02_04_legacy_permission_compatibility.sql"),
+                               QStringLiteral("0029_02_05_legacy_permission_compatibility.sql"),
+                               QStringLiteral("0029_02_06_legacy_permission_compatibility.sql"),
+                               QStringLiteral("0029_02_identity_delegable_permissions_backfill.sql"),
+                               QStringLiteral("0029_03_shared_audit_context.sql")}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        hardeningStatements.push_back(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{29, QStringLiteral("0029-identity-audit-hardening"), MigrationPhase::Expand,
+        hardeningStatements, QStringLiteral("保留全部身份与审计，先核对兼容权限和委派回填，再核对审计context列；旧审计无摘要须标明证据缺口，禁止清空或伪造可信历史"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

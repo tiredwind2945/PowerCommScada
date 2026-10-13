@@ -46,6 +46,8 @@ add_library(powercommscada_app STATIC
     src/RealtimePointSetWebSocketApi.cpp
     include/powercommscada/app/RealtimePointSetWebSocketApi.h
     src/SessionHttpSecurity.cpp
+    include/powercommscada/app/IdentityAdministrationHttpApi.h
+    src/IdentityAdministrationHttpApi.cpp
     src/AuthenticationHttpApi.cpp
     src/AuthenticationHttpMapping.cpp
     src/ForwardIngress.cpp
@@ -125,6 +127,7 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/features/equipment/*"
     "${_powercommscada_web_root}/features/forwarding/*"
     "${_powercommscada_web_root}/features/data/*"
+    "${_powercommscada_web_root}/features/identity/*"
     "${_powercommscada_web_root}/workspaces/engineering/review-assets/*"
     "${_powercommscada_web_root}/shared/channel-ui/*"
     "${_powercommscada_web_root}/shared/point-ui/*"

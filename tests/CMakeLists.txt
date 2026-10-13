@@ -25,6 +25,9 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
             COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
                 "${PROJECT_SOURCE_DIR}/web/tests/data-${_data_web_test}.test.mjs")
     endforeach()
+    add_test(NAME powercommscada_web_identity_administration
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/identity-admin.test.mjs")
     add_test(NAME powercommscada_web_communication_inputs
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_communication_inputs.mjs")
@@ -101,4 +104,11 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_ops_monitor
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_ops_monitor.js")
+endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_contracts_identity_audit_v29
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_identity_audit_v29.py")
+    add_test(NAME powercommscada_contracts_audit_archive
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_archive.py")
 endif()

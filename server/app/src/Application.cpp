@@ -1,6 +1,7 @@
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/IdentityAdministrationHttpApi.h"
 #include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/ScreenHttpApi.h"
 #include "powercommscada/app/EquipmentHttpApi.h"
@@ -768,6 +769,11 @@ void Application::registerRoutes()
             return HealthCheckResult{m_equipmentHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_equipmentHttpApi->inFlight()).arg(m_equipmentHttpApi->rejectedCount())};
         });
+        m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy);
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/iam/administration"),
+            [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->read(request); });
+        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/iam/administration"),
+            [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->mutate(request); });
         m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
             createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/draft"),

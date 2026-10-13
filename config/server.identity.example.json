@@ -7,6 +7,8 @@
   "identity": {
     "enabled": true,
     "bootstrapDefaultAdministrator": true,
+    "bootstrapInitialPasswordSecretRef": "env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD",
+    "minimumPasswordCharacters": 15,
     "allowedOrigins": [
       "http://127.0.0.1:8000"
     ],

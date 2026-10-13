@@ -28,6 +28,7 @@ struct AuthenticationRequest
     QString returnPath;
     /// 由服务端认证工作线程取得的 UTC 时间，不接受客户端时间字段。
     QDateTime nowUtc;
+    audit::AuditContext auditContext;
 };
 
 enum class AuthenticationOutcome
@@ -72,6 +73,7 @@ struct AuthenticationSuccess
     WorkspaceAccessResult workspaceAccess;
     QString validatedReturnPath;
     bool passwordRehashRequired = false;
+    int minimumPasswordCharacters = 15;
 };
 
 struct AuthenticationResult

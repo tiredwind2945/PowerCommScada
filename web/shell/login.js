@@ -6,7 +6,6 @@ const API = Object.freeze({
   logout: "/api/v1/auth/logout",
   password: "/api/v1/auth/password",
   projects: "/api/v1/projects",
-  users: "/api/v1/iam/users",
   realtimeLatest: "/api/v1/realtime/points/latest",
   historyPoints: "/api/v1/history/points",
   historyEvents: "/api/v1/history/events",
@@ -23,9 +22,9 @@ const API = Object.freeze({
 
 function emptyEngineering() {
   return { projects: [], projectCursor: null, selectedProjectId: "",
-    users: [], userCursor: null, userMessage: "", loaded: false,
+    loaded: false,
     view: "acquisition", pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "",
-    loadingProjects: false, loadingUsers: false, message: "",
+    loadingProjects: false, message: "",
     publication: null, publicationMessage: "", loadingPublication: false,
     dispatchingPublication: false, creatingPublication: false,
     publicationCreateMessage: "",
@@ -75,6 +74,10 @@ const emptyWorkspaces = document.querySelector("#empty-workspaces");
 const workspacePanel = document.querySelector("#workspace-panel");
 const passwordPanel = document.querySelector("#password-panel");
 const passwordForm = document.querySelector("#password-form");
+function minimumPasswordCharacters() {
+  const value = state.session?.minimumPasswordCharacters;
+  return Number.isInteger(value) && value >= 15 && value <= 128 ? value : 15;
+}
 
 function setMessage(message, success = false) {
   loginMessage.textContent = message;
@@ -141,6 +144,10 @@ function internalWorkspacePath(path) {
 }
 
 function navigate(path, replace = false) {
+  if (state.engineering.pendingSources.identity && window.location.pathname === "/engineering" && path !== "/engineering") {
+    state.engineering.view = "users"; renderEngineering(); return;
+  }
+  if (state.session?.user?.passwordChangeRequired && path !== "/password") path = "/password";
   if (!internalWorkspacePath(path) && path !== "/login" && path !== "/workspaces" && path !== "/password")
     path = "/workspaces";
   if (path !== "/engineering") stopSimplePolling();
@@ -155,6 +162,7 @@ function workspaces() {
 }
 
 function routeAfterLogin() {
+  if (state.session?.user?.passwordChangeRequired) { navigate("/password", true); return; }
   const items = workspaces();
   if (items.length === 1) navigate(items[0].entryPath, true);
   else navigate("/workspaces", true);
@@ -224,6 +232,7 @@ function renderWorkspaceCards(items) {
 const engineeringViews = ["acquisition", "forwarding", "equipment", "screens", "publication", "users"];
 function renderEngineeringView() {
   const view = state.engineering.view;
+  document.querySelector("#engineering-main").setAttribute("data-identity-view", String(view === "users"));
   if (state.engineering.renderedView !== view) {
     const main = document.querySelector("#engineering-main");
     main.scrollTop = 0;
@@ -277,34 +286,6 @@ function renderEngineering() {
   moreProjects.disabled = data.loadingProjects || data.pendingEdits;
   moreProjects.textContent = data.projectCursor ? "加载更多工程" : "重试加载工程";
 
-  document.querySelector("#project-user-message").textContent = data.userMessage;
-  const rows = document.querySelector("#project-users");
-  rows.replaceChildren();
-  for (const user of data.users) {
-    const row = document.createElement("tr");
-    for (const value of [user.username, user.displayName,
-      user.enabled ? "启用" : "停用", user.userId]) {
-      const cell = document.createElement("td");
-      cell.textContent = value || "—";
-      row.append(cell);
-    }
-    rows.append(row);
-  }
-  if (!data.users.length) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 4;
-    cell.className = "muted";
-    cell.textContent = data.loadingUsers ? "正在读取用户…"
-      : data.selectedProjectId ? "当前没有可显示的用户" : "请先选择工程";
-    row.append(cell);
-    rows.append(row);
-  }
-  document.querySelector("#reload-project-users").disabled =
-    !data.selectedProjectId || data.loadingUsers;
-  const moreUsers = document.querySelector("#load-more-users");
-  moreUsers.hidden = !data.userCursor;
-  moreUsers.disabled = data.loadingUsers;
   document.querySelector("#publication-task-button").disabled =
     !data.selectedProjectId || data.loadingPublication;
   const selectedProject = data.projects.find(item =>
@@ -364,6 +345,9 @@ function renderEngineering() {
   window.PowerCommChannelUI?.updateForwarding?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
     refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
+  window.PowerCommChannelUI?.updateIdentity?.({projectId, csrfToken: state.csrfToken, epoch: state.epoch, actorId: state.session?.user?.userId, activeRevisionId: selectedProject?.activeRevisionId,
+    visible: window.location.pathname === "/engineering" && data.view === "users", onSessionExpired: () => {if (current()) expireSession();},
+    onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
   window.PowerCommChannelUI?.updateScreens?.({...commonContext, revisionId: data.screenRevisionId,
     refreshVersion: data.screenRefreshVersion, visible: data.view === "screens",
     onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: revisionId => changed("screen", revisionId)});
@@ -499,7 +483,6 @@ async function loadProjects(append = false) {
       document.querySelector("#publication-create-artifact-version").value = "";
     }
     data.message = projects.length ? "" : "当前没有可读取的工程";
-    if (data.selectedProjectId && !append && data.view === "users") void loadUsers(false);
   } catch (_) {
     if (epoch === state.epoch) data.message = "无法连接工程目录，请重试";
   } finally {
@@ -508,48 +491,6 @@ async function loadProjects(append = false) {
       renderEngineering();
       if (!append && !data.channelRevisionId && !data.pendingEdits && !simpleFlowLocked(data))
         void discoverEngineeringDrafts();
-    }
-  }
-}
-
-async function loadUsers(append = false) {
-  const data = state.engineering;
-  if (data.loadingUsers || !data.selectedProjectId) return;
-  const epoch = state.epoch;
-  const projectId = data.selectedProjectId;
-  data.loadingUsers = true;
-  if (!append) { data.users = []; data.userCursor = null; }
-  data.userMessage = "正在读取工程用户…";
-  renderEngineering();
-  try {
-    const params = new URLSearchParams({ projectId, limit: "20" });
-    if (append && data.userCursor)
-      params.set("afterUserId", data.userCursor);
-    const response = await fetch(`${API.users}?${params}`, {
-      credentials: "same-origin", cache: "no-store"
-    });
-    const payload = await responseJson(response);
-    if (epoch !== state.epoch || projectId !== data.selectedProjectId) return;
-    if (response.status === 401) { expireSession(); return; }
-    if (!response.ok) {
-      data.userMessage = response.status === 403 ? "没有读取此工程用户的权限"
-        : publicError(payload, "用户目录读取失败，请重试");
-      return;
-    }
-    if (payload.schemaVersion !== "1" || payload.projectId !== projectId
-        || !Array.isArray(payload.users)) throw new Error("invalid user directory");
-    data.users = append ? data.users.concat(payload.users) : payload.users;
-    data.userCursor = typeof payload.nextAfterUserId === "string"
-      ? payload.nextAfterUserId : null;
-    data.userMessage = data.users.length ? "" : "此工程当前没有可显示的用户";
-  } catch (_) {
-    if (epoch === state.epoch && projectId === data.selectedProjectId)
-      data.userMessage = "无法连接用户目录，请重试";
-  } finally {
-    if (epoch === state.epoch) {
-      data.loadingUsers = false;
-      renderEngineering();
-      if (projectId !== data.selectedProjectId) void loadUsers(false);
     }
   }
 }
@@ -1559,7 +1500,8 @@ function renderSimpleEngineering() {
     document.querySelector("#publication-dispatch-button").hidden = true;
   }
   for (const id of engineeringViews)
-    document.querySelector(`#engineering-nav-${id}`).disabled = ["preparing", "submitting"].includes(flow.phase);
+    document.querySelector(`#engineering-nav-${id}`).disabled = ["preparing", "submitting"].includes(flow.phase)
+      || Boolean(data.pendingSources.identity && id !== "users");
 }
 
 const pointIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -2211,6 +2153,17 @@ function renderOpsViews() {
 }
 
 function renderRoute() {
+  if (state.engineering.pendingSources.identity && window.location.pathname !== "/engineering") {
+    state.engineering.view = "users";
+    window.history.replaceState({}, "", "/engineering");
+  }
+  if (state.session?.user?.passwordChangeRequired && window.location.pathname !== "/password") {
+    navigate("/password", true); return;
+  }
+  if (window.location.pathname !== "/engineering") window.PowerCommChannelUI?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
+    csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession, onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
+  window.PowerCommChannelUI?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
+
   renderOpsViews();
   window.PowerCommChannelUI?.updateEquipmentRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
@@ -2239,7 +2192,11 @@ function renderRoute() {
   document.querySelector("#workspace-note").hidden = true;
   if (window.location.pathname === "/password") {
     document.querySelector("body").setAttribute("data-view", "password");
-    document.querySelector("#welcome-copy").textContent = "管理你的账户密码。";
+    document.querySelector("#welcome-copy").textContent = state.session.user?.passwordChangeRequired
+      ? "首次登录须先修改初始密码，完成后重新登录。" : "管理你的账户密码。";
+    document.querySelector("#password-policy-copy").textContent = `新密码至少 ${minimumPasswordCharacters()} 个字符，服务端拒绝常见弱口令。修改成功后，所有设备上的登录会话都会失效。`;
+    for (const id of ["#new-password", "#confirm-password"]) document.querySelector(id).setAttribute("minlength", String(minimumPasswordCharacters()));
+    document.querySelector("#back-from-password").hidden = !!state.session.user?.passwordChangeRequired;
     workspaceList.hidden = true;
     emptyWorkspaces.hidden = true;
     workspacePanel.hidden = true;
@@ -2258,7 +2215,9 @@ function renderRoute() {
     document.querySelector("#workspace-title").textContent = active.name;
     const engineering = active.id === "engineering";
     const ops = active.id === "ops";
-    document.querySelector("#workspace-placeholder").hidden = engineering || ops;
+    const diagnostics = active.id === "diagnostics";
+    document.querySelector("#workspace-placeholder").hidden = engineering || ops || diagnostics;
+    document.querySelector("#diagnostics-panel").hidden = !diagnostics;
     document.querySelector("#ops-panel").hidden = !ops;
     document.querySelector("#engineering-panel").hidden = !engineering;
     if (engineering) {
@@ -2416,7 +2375,6 @@ for (const id of engineeringViews) {
     if (id !== "publication" && state.engineering.flow.phase === "review") cancelSimpleReview(false);
     state.engineering.view = id;
     renderEngineering();
-    if (id === "users") void loadUsers(false);
   });
 }
 document.querySelector("#engineering-open-publication").addEventListener("click", () => {
@@ -2452,9 +2410,6 @@ document.querySelector("#project-select").addEventListener("change", event => {
   if (state.engineering.pendingEdits || simpleFlowLocked() || state.engineering.creatingDraft || state.engineering.discoveringDrafts) {event.currentTarget.value = state.engineering.selectedProjectId; return;}
   resetSimpleScope();
   state.engineering.selectedProjectId = event.currentTarget.value;
-  state.engineering.users = [];
-  state.engineering.userMessage = "";
-  state.engineering.userCursor = null;
   state.engineering.publication = null;
   state.engineering.publicationMessage = "";
   state.engineering.publicationCreateMessage = "";
@@ -2492,7 +2447,6 @@ document.querySelector("#project-select").addEventListener("change", event => {
   document.querySelector("#publication-create-artifact-version").value = "";
   renderEngineering();
   void discoverEngineeringDrafts();
-  if (state.engineering.view === "users") void loadUsers(false);
 });
 document.querySelector("#publication-task-form").addEventListener("submit", event => {
   event.preventDefault();
@@ -2531,10 +2485,6 @@ document.querySelector("#publication-dispatch-button").addEventListener("click",
   void dispatchPublicationTask());
 document.querySelector("#load-more-projects").addEventListener("click", () =>
   void loadProjects(Boolean(state.engineering.projectCursor)));
-document.querySelector("#reload-project-users").addEventListener("click", () =>
-  void loadUsers(false));
-document.querySelector("#load-more-users").addEventListener("click", () =>
-  void loadUsers(true));
 
 document.querySelector("#back-to-workspaces").addEventListener("click", () => navigate("/workspaces"));
 document.querySelector("#back-from-password").addEventListener("click", () => navigate("/workspaces"));
@@ -2550,8 +2500,8 @@ passwordForm.addEventListener("submit", async event => {
     message.textContent = "两次输入的新密码不一致";
     return;
   }
-  if (next.value.length < 12 || next.value === current.value) {
-    message.textContent = "新密码至少需要 12 个字符，且不能与旧密码相同";
+  if ([...next.value].length < minimumPasswordCharacters() || next.value === current.value) {
+    message.textContent = `新密码至少需要 ${minimumPasswordCharacters()} 个字符，且不能与旧密码相同`;
     return;
   }
   button.disabled = true;

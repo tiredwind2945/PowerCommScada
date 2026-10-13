@@ -1,0 +1,866 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/iam-administration-request.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "operation"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "operation": {
+      "enum": [
+        "createUser",
+        "updateUser",
+        "createRole",
+        "updateRole",
+        "createBinding",
+        "updateBinding",
+        "createSystem",
+        "updateSystem",
+        "resetPassword",
+        "revokeSession",
+        "addProjectMember",
+        "removeProjectMember"
+      ]
+    },
+    "expectedRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "password": {
+      "type": "string",
+      "minLength": 15,
+      "maxLength": 1024
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "userId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "displayName",
+        "enabled"
+      ]
+    },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "delegablePermissions": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        }
+      },
+      "required": [
+        "name",
+        "permissions",
+        "enabled"
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "subjectType": {
+          "enum": [
+            "human_user",
+            "system"
+          ]
+        },
+        "subjectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "roleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "scopeType": {
+          "enum": [
+            "project",
+            "station",
+            "area",
+            "equipment",
+            "point"
+          ]
+        },
+        "scopeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "validFrom": {
+          "type": "string"
+        },
+        "validUntil": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "subjectType",
+        "subjectId",
+        "roleId",
+        "scopeType",
+        "scopeId",
+        "enabled"
+      ]
+    },
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "systemId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "channelId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "peerIdentity": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "trustMode": {
+          "enum": [
+            "unverified",
+            "certificate_fingerprint"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "displayName",
+        "trustMode"
+      ]
+    },
+    "targetUserId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "createUser"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "user",
+          "password"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "expectedRowVersion"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "user": {
+            "required": [
+              "username"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "updateUser"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "user",
+          "expectedRowVersion"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "user": {
+            "required": [
+              "userId",
+              "enabled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "createRole"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "role"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "expectedRowVersion"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "updateRole"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "role",
+          "expectedRowVersion"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "role": {
+            "required": [
+              "roleId",
+              "enabled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "createBinding"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "binding"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "expectedRowVersion"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "updateBinding"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "binding",
+          "expectedRowVersion"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "binding": {
+            "required": [
+              "bindingId",
+              "enabled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "createSystem"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "system"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "expectedRowVersion"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "updateSystem"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "system",
+          "expectedRowVersion"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "targetUserId"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "system": {
+            "required": [
+              "systemId",
+              "enabled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "resetPassword"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "targetUserId",
+          "expectedRowVersion",
+          "password"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "revokeSession"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "targetUserId",
+          "expectedRowVersion",
+          "sessionId"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "addProjectMember"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "targetUserId",
+          "expectedRowVersion"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "removeProjectMember"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "targetUserId",
+          "expectedRowVersion"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "user"
+              ]
+            },
+            {
+              "required": [
+                "role"
+              ]
+            },
+            {
+              "required": [
+                "binding"
+              ]
+            },
+            {
+              "required": [
+                "system"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

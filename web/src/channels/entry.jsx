@@ -9,6 +9,7 @@ import {EquipmentEditor} from '../../features/equipment/EquipmentEditor.jsx';
 import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
 import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
 import {DataBrowser} from '../../features/data/DataBrowser.jsx';
+import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
 import {ScadaAcquisition} from '../engineering/ScadaAcquisition.jsx';
 import '../engineering-review/engineering-review.css';
 import '../engineering/scada.css';
@@ -48,6 +49,20 @@ export function updateDataBrowser(context) {
   dataBrowserRoot ||= createRoot(element);
   dataBrowserRoot.render(<DataBrowser key={context.epoch} context={context}/>);
 }
+let identityRoot;
+let identityAuditRoot;
+export function updateIdentity(context) {
+  const element = document.getElementById('identity-management-root');
+  if (!element) return;
+  identityRoot ||= createRoot(element);
+  identityRoot.render(<IdentityAdmin key={`${context.epoch}:${context.projectId}`} context={context}/>);
+}
+export function updateIdentityAudit(context) {
+  const element = document.getElementById('identity-audit-root');
+  if (!element) return;
+  identityAuditRoot ||= createRoot(element);
+  identityAuditRoot.render(<IdentityAuditWorkspace key={context.epoch} context={context}/>);
+}
 export function updateScreens(context) {
   const element = document.getElementById('screen-management-root');
   if (!element) return;
@@ -84,4 +99,4 @@ export function updateBindings(context) {
   bindingRoot ||= createRoot(element);
   bindingRoot.render(<ScadaBindings key={`${context.epoch}:${context.projectId}`} context={context}/>);
 }
-export function reset() {root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);dataBrowserRoot?.render(null);}
+export function reset() {identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);dataBrowserRoot?.render(null);}

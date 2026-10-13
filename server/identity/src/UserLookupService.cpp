@@ -21,6 +21,25 @@ void wipe(QString &value)
     value.clear();
 }
 
+bool canReadUserDirectory(const CurrentSessionSuccess &session,
+                         const ResourceContext &resource,
+                         const QDateTime &nowUtc)
+{
+    AuthorizationEvaluator evaluator;
+    if (!evaluator.allows(session.user.userId,session.authorization.bindings,
+                          u"iam.user.read",resource,nowUtc))
+        return false;
+    // This legacy directory is shared by all workspaces, but an API deep link must
+    // still require an entry grant in the same requested project.
+    for (const auto permission : {u"workspace.ops.enter",u"workspace.engineering.enter",
+                                 u"workspace.diagnostics.enter"}) {
+        if (evaluator.allows(session.user.userId,session.authorization.bindings,
+                             permission,resource,nowUtc))
+            return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 UserLookupService::UserLookupService(IIdentityRepository &identities,
@@ -52,9 +71,7 @@ UserLookupResult UserLookupService::lookup(UserLookupRequest request)
 
     ResourceContext resource;
     resource.projectId = request.projectId;
-    if (!m_evaluator.allows(current.success->user.userId,
-                            current.success->authorization.bindings,
-                            u"iam.user.read", resource, request.nowUtc)) {
+    if (!canReadUserDirectory(*current.success,resource,request.nowUtc)) {
         return {UserLookupOutcome::Forbidden, std::nullopt};
     }
 
@@ -101,9 +118,7 @@ UserDirectoryResult UserLookupService::list(UserDirectoryRequest request)
         return {UserLookupOutcome::ServiceUnavailable, {}, {}};
     ResourceContext resource;
     resource.projectId = request.projectId;
-    if (!m_evaluator.allows(current.success->user.userId,
-                            current.success->authorization.bindings,
-                            u"iam.user.read", resource, request.nowUtc)) {
+    if (!canReadUserDirectory(*current.success,resource,request.nowUtc)) {
         return {UserLookupOutcome::Forbidden, {}, {}};
     }
 

@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/project/NodeRuntimeArtifact.h"
 #include "powercommscada/project/PublicationTask.h"
+#include "powercommscada/identity/audit/AuditContext.h"
 
 #include <QHash>
 #include <QSet>
@@ -34,6 +35,7 @@ struct PublicationTaskCreationRequest
     quint64 artifactRowVersion = 0;
     QString expectedActualRevision;
     bool activationRequired = false;
+    identity::audit::AuditContext auditContext;
 };
 
 struct PublicationSourceSummary

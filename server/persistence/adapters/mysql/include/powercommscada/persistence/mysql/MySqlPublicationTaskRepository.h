@@ -50,6 +50,10 @@ public:
         quint64 expectedProjectRowVersion, QStringView actualRevisionId) override;
 
 private:
+    DbResult<project::PublicationTask> createPendingAudited(QStringView publicationId,
+        const project::NodeRuntimeArtifact &artifact,QStringView initiatedBy,
+        QStringView expectedActualRevision,bool activationRequired,
+        const identity::audit::AuditContext &context);
     DbResult<project::PublicationTask> commitApplied(
         QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
         QStringView actualRevisionId, project::PublicationTaskStatus expectedStatus);

@@ -1,10 +1,14 @@
 #include "powercommscada/identity/AuthorizationModels.h"
 #include "powercommscada/project/AuthorizationPackageCodec.h"
 #include "powercommscada/project/IdentityPackageCodec.h"
+#include "powercommscada/project/IdentityAdministrationPackageCodec.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include "powercommscada/project/ReferenceRewriteMap.h"
 
 #include <QTest>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 
 using powercommscada::identity::RoleDefinition;
 using powercommscada::identity::ScopeType;
@@ -70,6 +74,8 @@ private slots:
     void rejectsUnknownPermissionsAndInvalidProjectScope();
     void packageRoundTripsSameIdentityDomain();
     void crossDomainRewriteDisablesBindings();
+    void explicitDelegationRoundTripsWithoutGainingExecution();
+    void legacyRestoreRetainsOnlyOriginalDelegationAuthority();
 };
 
 void TestAuthorizationPersistence::rejectsUnknownPermissionsAndInvalidProjectScope()
@@ -119,6 +125,7 @@ void TestAuthorizationPersistence::packageRoundTripsSameIdentityDomain()
     PackageParticipantRegistry registry;
     QVERIFY(registry.add(descriptor));
     QVERIFY(registry.add(IdentityPackageCodec::descriptor()));
+    QVERIFY(registry.add(powercommscada::project::SystemSubjectPackageCodec::descriptor()));
     QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error),
@@ -166,6 +173,30 @@ void TestAuthorizationPersistence::crossDomainRewriteDisablesBindings()
         payload, AuthorizationPackageImportMode::Clone, incomplete,
         &rejected, &error));
     QVERIFY(error.contains(QStringLiteral("引用重写")));
+}
+
+void TestAuthorizationPersistence::explicitDelegationRoundTripsWithoutGainingExecution()
+{
+    auto sourceRole=role();sourceRole.permissions={QStringLiteral("iam.role.manage"),QStringLiteral("workspace.engineering.enter")};
+    sourceRole.delegablePermissions={QStringLiteral("point.read"),QStringLiteral("alarm.read")};
+    const auto bytes=AuthorizationPackageCodec::encode({{sourceRole},{binding()}});QVERIFY(!bytes.isEmpty());
+    AuthorizationPackageRecord restored;QVERIFY(AuthorizationPackageCodec::decode(bytes,AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
+    QCOMPARE(restored.roles.front().delegablePermissions,sourceRole.delegablePermissions);
+    QVERIFY(!restored.roles.front().permissions.contains(QStringLiteral("point.read")));
+    sourceRole.delegablePermissions.clear();const auto empty=AuthorizationPackageCodec::encode({{sourceRole},{binding()}});
+    QVERIFY(AuthorizationPackageCodec::decode(empty,AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
+    QVERIFY(restored.roles.front().delegablePermissions.isEmpty());
+}
+void TestAuthorizationPersistence::legacyRestoreRetainsOnlyOriginalDelegationAuthority()
+{
+    for(const bool manager:{false,true}) {
+        auto sourceRole=role();if(manager)sourceRole.permissions.insert(QStringLiteral("iam.role.manage"));
+        auto object=QJsonDocument::fromJson(AuthorizationPackageCodec::encode({{sourceRole},{binding()}})).object();object["schemaVersion"]=1;
+        auto roles=object["roles"].toArray();auto oldRole=roles[0].toObject();oldRole.remove("delegablePermissions");roles[0]=oldRole;object["roles"]=roles;
+        AuthorizationPackageRecord restored;QVERIFY(AuthorizationPackageCodec::decode(QJsonDocument(object).toJson(),AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
+        if(manager){QVERIFY(restored.roles.front().permissions.contains(QStringLiteral("iam.role.read")));QCOMPARE(restored.roles.front().delegablePermissions,restored.roles.front().permissions);}
+        else QVERIFY(restored.roles.front().delegablePermissions.isEmpty());
+    }
 }
 
 QTEST_APPLESS_MAIN(TestAuthorizationPersistence)

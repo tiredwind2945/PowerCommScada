@@ -40,6 +40,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <QSet>
+#include <QScopeGuard>
 
 #include <memory>
 
@@ -243,9 +244,9 @@ int main(int argc, char *argv[])
         const auto repeat = MySqlMigrationRunner::apply(
             options, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"),
             catalog.value());
-        if (migration.value().versionAfter != 19
-            || !repeat || repeat.value().versionAfter != 19) {
-            qCritical() << "MySQL schema 未到达画面场景版本 19";
+        if (migration.value().versionAfter != catalog.value().constLast().logicalVersion
+            || !repeat || repeat.value().versionAfter != catalog.value().constLast().logicalVersion) {
+            qCritical() << "MySQL schema 未到达当前迁移目录版本";
             return 1;
         }
 
@@ -1970,7 +1971,21 @@ int main(int argc, char *argv[])
             qCritical() << "无法设置认证组合根测试 pepper";
             return 1;
         }
+        const QByteArray compositionBootstrapVariable = QByteArrayLiteral(
+            "POWERCOMMSCADA_TEST_IDENTITY_COMPOSITION_BOOTSTRAP");
+        if (!qputenv(compositionBootstrapVariable.constData(),
+                     QByteArrayLiteral("Probe-Bootstrap-Password!2026"))) {
+            qCritical() << "无法设置认证组合根引导口令";
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        const auto bootstrapEnvironmentCleanup = qScopeGuard([&] {
+            qunsetenv(compositionBootstrapVariable.constData());
+        });
         AppConfig::IdentitySettings identitySettings;
+        identitySettings.bootstrapDefaultAdministrator = true;
+        identitySettings.bootstrapInitialPasswordSecretRef = QStringLiteral(
+            "env:POWERCOMMSCADA_TEST_IDENTITY_COMPOSITION_BOOTSTRAP");
         identitySettings.enabled = true;
         identitySettings.mysql.host = config.host;
         identitySettings.mysql.port = config.port;
@@ -2001,7 +2016,7 @@ int main(int argc, char *argv[])
         }
         auto defaultAdministratorLogin = authenticationWorker->submit(
             AuthenticationRequest{
-                QStringLiteral("admin"), QStringLiteral("admin123"),
+                QStringLiteral("admin"), QStringLiteral("Probe-Bootstrap-Password!2026"),
                 QStringLiteral("ip:127.0.0.4"), QStringLiteral("/workspaces"), {}});
         if (!defaultAdministratorLogin.accepted()) {
             qCritical() << "MySQL 身份组合根未接受默认管理员登录任务";
@@ -2010,9 +2025,51 @@ int main(int argc, char *argv[])
             return 1;
         }
         defaultAdministratorLogin.result.waitForFinished();
-        const auto defaultAdministratorAuthentication =
+        const auto restrictedAdministratorAuthentication =
             defaultAdministratorLogin.result.result();
+        if (!restrictedAdministratorAuthentication.succeeded()
+            || !restrictedAdministratorAuthentication.success->user.passwordChangeRequired
+            || !restrictedAdministratorAuthentication.success->authorization.bindings.isEmpty()
+            || !restrictedAdministratorAuthentication.success->workspaceAccess.availableWorkspaces.isEmpty()) {
+            qCritical() << "引导管理员未限制为首次改密会话";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        auto initialAdministratorChange = authenticationWorker->submit(
+            powercommscada::identity::PasswordChangeRequest{
+                restrictedAdministratorAuthentication.success->issuedSession.rawToken,
+                QStringLiteral("Probe-Bootstrap-Password!2026"),
+                QStringLiteral("Probe-Administrator-Password!2026"), {}});
+        if (!initialAdministratorChange.accepted()) {
+            qCritical() << "默认管理员首次改密任务未被接受";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        initialAdministratorChange.result.waitForFinished();
+        if (initialAdministratorChange.result.result().outcome
+            != powercommscada::identity::PasswordChangeOutcome::Success) {
+            qCritical() << "默认管理员首次改密失败";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        auto activatedAdministratorLogin = authenticationWorker->submit(
+            AuthenticationRequest{QStringLiteral("admin"),
+                QStringLiteral("Probe-Administrator-Password!2026"),
+                QStringLiteral("ip:127.0.0.4"),QStringLiteral("/workspaces"),{}});
+        if (!activatedAdministratorLogin.accepted()) {
+            qCritical() << "默认管理员改密后登录任务未被接受";
+            authenticationWorker->stop();
+            qunsetenv(compositionPepperVariable.constData());
+            return 1;
+        }
+        activatedAdministratorLogin.result.waitForFinished();
+        const auto defaultAdministratorAuthentication =
+            activatedAdministratorLogin.result.result();
         if (!defaultAdministratorAuthentication.succeeded()
+            || defaultAdministratorAuthentication.success->user.passwordChangeRequired
             || defaultAdministratorAuthentication.success->workspaceAccess.decision
                    != powercommscada::identity::WorkspaceEntryDecision::Choose
             || defaultAdministratorAuthentication.success->workspaceAccess
@@ -2230,7 +2287,7 @@ int main(int argc, char *argv[])
         const QByteArray administratorLoginBody = QJsonDocument(QJsonObject{
             {QStringLiteral("schemaVersion"), QStringLiteral("1")},
             {QStringLiteral("username"), QStringLiteral("admin")},
-            {QStringLiteral("password"), QStringLiteral("admin123")},
+            {QStringLiteral("password"), QStringLiteral("Probe-Administrator-Password!2026")},
             {QStringLiteral("returnPath"), QStringLiteral("/engineering")}}).toJson(QJsonDocument::Compact);
         const auto administratorLogin = sendHttp(&administratorClient, QByteArrayLiteral("POST"),
             loginUrl, administratorLoginBody, browserHeaders);

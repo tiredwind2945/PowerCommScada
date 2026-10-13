@@ -2,6 +2,9 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -51,6 +54,7 @@ private slots:
     void validConfigIsLoaded();
     void identityLoadsOnlySecretReferences();
     void identityLoadsDefaultAdministratorBootstrapSwitch();
+    void identityBootstrapRequiresSecretReferenceAndPasswordPolicy();
     void identityAllowsOnlyExplicitEmptyDatabasePassword();
     void identityRejectsInlineSecretsAndIncompleteConfiguration();
     void identityRejectsNonLoopbackHttpListener();
@@ -313,6 +317,33 @@ void TestAppConfig::identityLoadsDefaultAdministratorBootstrapSwitch()
     const AppConfigLoadResult result = loadAppConfig(path);
     QVERIFY2(result.ok(), qPrintable(result.errors.join(QLatin1Char('\n'))));
     QVERIFY(!result.config.identity.bootstrapDefaultAdministrator);
+}
+
+void TestAppConfig::identityBootstrapRequiresSecretReferenceAndPasswordPolicy()
+{
+    QTemporaryDir dir;
+    const auto encode = [](const QJsonObject &identity) {
+        return QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"identity", identity}}).toJson();
+    };
+    QJsonObject identity{{"enabled", true}, {"allowedOrigins", QJsonArray{"http://127.0.0.1:8080"}},
+        {"mysql", QJsonObject{{"databaseName", "powercommscada"}, {"username", "scada"}, {"allowEmptyPassword", true}}},
+        {"passwordPepperSecretRefs", QJsonObject{{"identity.password.pepper.v1", "env:TEST_PEPPER"}}}};
+    auto loaded = loadAppConfig(writeConfigFile(dir, encode(identity)));
+    QVERIFY(loaded.ok());
+    QVERIFY(!loaded.config.identity.bootstrapDefaultAdministrator);
+    identity.insert("bootstrapDefaultAdministrator", true);
+    QVERIFY(!loadAppConfig(writeConfigFile(dir, encode(identity))).ok());
+    identity.insert("bootstrapInitialPasswordSecretRef", "plain:known-password");
+    QVERIFY(!loadAppConfig(writeConfigFile(dir, encode(identity))).ok());
+    identity.insert("bootstrapInitialPasswordSecretRef", "env:TEST_INITIAL_PASSWORD");
+    identity.insert("minimumPasswordCharacters", 18);
+    loaded = loadAppConfig(writeConfigFile(dir, encode(identity)));
+    QVERIFY2(loaded.ok(), qPrintable(loaded.errors.join('\n')));
+    QCOMPARE(loaded.config.identity.passwordPolicy.minimumCharacters, 18);
+    for (const int invalid : {14, 129}) {
+        identity.insert("minimumPasswordCharacters", invalid);
+        QVERIFY(!loadAppConfig(writeConfigFile(dir, encode(identity))).ok());
+    }
 }
 
 void TestAppConfig::identityRejectsInlineSecretsAndIncompleteConfiguration()

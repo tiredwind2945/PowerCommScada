@@ -4,6 +4,7 @@
 #include "ForwardingArtifactPrivate.h"
 #include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
@@ -19,6 +20,21 @@
 
 namespace powercommscada::persistence::mysql {
 namespace {
+DbResult<void> appendPublicationAudit(QSqlDatabase &database,const project::PublicationTask &task,
+    QStringView action,QStringView fromState={},identity::audit::AuditContext context={})
+{
+    identity::audit::AuditEvent event;event.projectId=task.projectId;event.actorId=task.initiatedBy;
+    event.action=action.toString();event.subjectType=QStringLiteral("publication_task");event.subjectId=task.publicationId;
+    event.outcome=QStringLiteral("success");event.occurredAtUtc=QDateTime::currentDateTimeUtc();event.moduleId=QStringLiteral("project");
+    event.context=std::move(context);event.context.taskId=task.publicationId;event.context.configRevision=task.revisionId;
+    if(event.context.sourceId.isEmpty())event.context.sourceId=QStringLiteral("publication.repository");
+    if(event.context.reasonCode.isEmpty())event.context.reasonCode=QStringLiteral("SYSTEM_TASK_TRANSITION");
+    event.details={{"taskState",project::publicationTaskStatusName(task.status)},{"nodeId",task.nodeId},{"rowVersion",QString::number(task.rowVersion)}};
+    if(!fromState.isEmpty())event.details.insert(QStringLiteral("fromState"),fromState.toString());
+    auto saved=appendAuditWithinTransaction(database,event);
+    return saved?DbResult<void>::success():DbResult<void>::failure(saved.error());
+}
+
 DbError error(DbErrorCode code, QString message, QString diagnostic)
 {
     return {code, std::move(message), std::move(diagnostic), false};
@@ -119,59 +135,39 @@ DbResult<project::PublicationRecoverySummary>
 MySqlPublicationTaskRepository::reconcileInterrupted()
 {
     using Result = DbResult<project::PublicationRecoverySummary>;
-    const auto thread = m_impl->owner.verifyAccess(
-        QStringLiteral("mysql-publication-task-repository"));
-    if (!thread) return Result::failure(thread.error());
-    if (!m_impl->database.transaction())
-        return Result::failure(sqlError(
-            QStringLiteral("无法开始中断发布任务恢复事务"),
-            m_impl->database.lastError(),
-            QStringLiteral("PUBLICATION_RECOVERY_BEGIN_FAILED")));
-    const auto fail = [this](DbError failure) -> Result {
-        m_impl->database.rollback();
-        return Result::failure(std::move(failure));
-    };
-    QSqlQuery beforeActivation(m_impl->database);
-    if (!beforeActivation.exec(QStringLiteral(
-            "UPDATE project_publication_tasks SET task_status='failed', "
-            "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
-            "WHERE task_status IN ('preparing', 'prepared')")))
-        return fail(sqlError(QStringLiteral("无法恢复准备阶段发布任务"),
-            beforeActivation.lastError(),
-            QStringLiteral("PUBLICATION_RECOVERY_PREPARE_FAILED")));
-    const qint64 failedCount = beforeActivation.numRowsAffected();
-    if (failedCount < 0)
-        return fail(error(DbErrorCode::Internal,
-            QStringLiteral("无法确认准备阶段恢复数量"),
-            QStringLiteral("PUBLICATION_RECOVERY_PREPARE_COUNT_UNKNOWN")));
-    beforeActivation.finish();
-
-    QSqlQuery afterActivation(m_impl->database);
-    if (!afterActivation.exec(QStringLiteral(
-            "UPDATE project_publication_tasks SET task_status='actual_unknown', "
-            "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
-            "WHERE task_status IN ('activating', 'node_applied_pending_commit')")))
-        return fail(sqlError(QStringLiteral("无法恢复激活阶段发布任务"),
-            afterActivation.lastError(),
-            QStringLiteral("PUBLICATION_RECOVERY_ACTIVATE_FAILED")));
-    const qint64 unknownCount = afterActivation.numRowsAffected();
-    if (unknownCount < 0)
-        return fail(error(DbErrorCode::Internal,
-            QStringLiteral("无法确认激活阶段恢复数量"),
-            QStringLiteral("PUBLICATION_RECOVERY_ACTIVATE_COUNT_UNKNOWN")));
-    afterActivation.finish();
-    if (!m_impl->database.commit()) {
-        const QSqlError source = m_impl->database.lastError();
-        if (source.type() != QSqlError::ConnectionError)
-            m_impl->database.rollback();
-        return Result::failure(error(
-            source.type() == QSqlError::ConnectionError
-                ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
-            QStringLiteral("中断发布任务恢复提交结果未知"),
-            QStringLiteral("PUBLICATION_RECOVERY_COMMIT_UNKNOWN")));
+    const auto thread=m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if(!thread)return Result::failure(thread.error());
+    if(!m_impl->database.transaction())return Result::failure(sqlError(QStringLiteral("无法开始发布恢复事务"),m_impl->database.lastError(),QStringLiteral("PUBLICATION_RECOVERY_BEGIN_FAILED")));
+    const auto fail=[this](DbError failure)->Result{m_impl->database.rollback();return Result::failure(std::move(failure));};
+    QSqlQuery rows(m_impl->database);
+    if(!rows.exec(QStringLiteral("SELECT publication_id,project_id,revision_id,node_id,initiated_by,task_status,row_version FROM project_publication_tasks WHERE task_status IN ('preparing','prepared','activating','node_applied_pending_commit') ORDER BY publication_id LIMIT 10001 FOR UPDATE")))
+        return fail(sqlError(QStringLiteral("无法锁定中断任务"),rows.lastError(),QStringLiteral("PUBLICATION_RECOVERY_READ_FAILED")));
+    QVector<project::PublicationTask> tasks;
+    while(rows.next()) {
+        project::PublicationTask task;task.publicationId=rows.value(0).toString();task.projectId=rows.value(1).toString();task.revisionId=rows.value(2).toString();task.nodeId=rows.value(3).toString();task.initiatedBy=rows.value(4).toString();task.rowVersion=rows.value(6).toULongLong();
+        if(!project::parsePublicationTaskStatus(rows.value(5).toString(),&task.status)||!task.rowVersion||task.rowVersion==std::numeric_limits<quint64>::max())
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("中断任务版本无效"),QStringLiteral("PUBLICATION_RECOVERY_RECORD_INVALID")));
+        tasks.push_back(task);
     }
-    return Result::success({static_cast<quint64>(failedCount),
-                            static_cast<quint64>(unknownCount)});
+    rows.finish();
+    if(tasks.size()>10000)return fail(error(DbErrorCode::Unavailable,QStringLiteral("中断任务超过单次恢复容量，需受控维护"),QStringLiteral("PUBLICATION_RECOVERY_CAPACITY_EXCEEDED")));
+    project::PublicationRecoverySummary summary;
+    for(auto &task:tasks) {
+        const auto previous=project::publicationTaskStatusName(task.status);
+        const bool beforeActivation=task.status==project::PublicationTaskStatus::Preparing||task.status==project::PublicationTaskStatus::Prepared;
+        task.status=beforeActivation?project::PublicationTaskStatus::Failed:project::PublicationTaskStatus::ActualUnknown;
+        QSqlQuery update(m_impl->database);update.prepare(QStringLiteral("UPDATE project_publication_tasks SET task_status=?,row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE publication_id=? AND task_status=? AND row_version=?"));
+        update.addBindValue(project::publicationTaskStatusName(task.status));update.addBindValue(task.publicationId);update.addBindValue(previous);update.addBindValue(QVariant::fromValue(task.rowVersion));
+        if(!update.exec())return fail(sqlError(QStringLiteral("无法恢复中断任务"),update.lastError(),QStringLiteral("PUBLICATION_RECOVERY_UPDATE_FAILED")));
+        if(update.numRowsAffected()!=1)return fail(error(DbErrorCode::Conflict,QStringLiteral("中断任务已变化"),QStringLiteral("PUBLICATION_RECOVERY_CONFLICT")));
+        ++task.rowVersion;
+        identity::audit::AuditContext context;context.reasonCode=QStringLiteral("INTERRUPTED_TASK_RECOVERY");
+        const auto saved=appendPublicationAudit(m_impl->database,task,u"project.publication.recovery",previous,context);
+        if(!saved)return fail(saved.error());
+        if(beforeActivation)++summary.failedBeforeActivation;else ++summary.actualUnknownAfterActivation;
+    }
+    if(!m_impl->database.commit())return Result::failure(error(DbErrorCode::CommitResultUnknown,QStringLiteral("发布恢复提交结果未知"),QStringLiteral("PUBLICATION_RECOVERY_COMMIT_UNKNOWN")));
+    return Result::success(summary);
 }
 
 DbResult<QHash<QString, QString>>
@@ -369,15 +365,22 @@ MySqlPublicationTaskRepository::createPendingFromStored(
         return Result::failure(error(DbErrorCode::Conflict,
             QStringLiteral("发布节点工件或草稿版本已变化"),
             QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
-    return createPending(request.publicationId, artifact, initiatedBy,
+    return createPendingAudited(request.publicationId, artifact, initiatedBy,
                          request.expectedActualRevision,
-                         request.activationRequired);
+                         request.activationRequired,request.auditContext);
 }
 
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending(
     QStringView publicationId, const project::NodeRuntimeArtifact &artifact,
     QStringView initiatedBy, QStringView expectedActualRevision,
     bool activationRequired)
+{
+    return createPendingAudited(publicationId,artifact,initiatedBy,expectedActualRevision,activationRequired,{});
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPendingAudited(
+    QStringView publicationId,const project::NodeRuntimeArtifact &artifact,QStringView initiatedBy,
+    QStringView expectedActualRevision,bool activationRequired,const identity::audit::AuditContext &context)
 {
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
@@ -493,6 +496,11 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
         return fail(sqlError(QStringLiteral("无法保存发布任务"), insert.lastError(),
             QStringLiteral("PUBLICATION_TASK_INSERT_FAILED")));
     insert.finish();
+    project::PublicationTask auditTask;auditTask.publicationId=publicationId.toString();auditTask.projectId=artifact.projectId;
+    auditTask.revisionId=artifact.revisionId;auditTask.nodeId=artifact.nodeId;auditTask.initiatedBy=initiatedBy.toString();
+    auto creationContext=context;creationContext.reasonCode=QStringLiteral("PUBLICATION_TASK_CREATED");
+    const auto audit=appendPublicationAudit(m_impl->database,auditTask,u"project.publication.create",{},creationContext);
+    if(!audit)return fail(audit.error());
     if (!m_impl->database.commit()) {
         // QMYSQL may report a lost COMMIT acknowledgement as StatementError.
         // Retire this session and verify through the stable publication ID.
@@ -714,6 +722,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
         return fail(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("更新后无法确认发布任务"),
             QStringLiteral("PUBLICATION_TASK_TRANSITION_RESULT_UNKNOWN")));
+    const auto audit=appendPublicationAudit(m_impl->database,*stored.value(),u"project.publication.transition",project::publicationTaskStatusName(expectedStatus));
+    if(!audit)return fail(audit.error());
     if (!m_impl->database.commit())
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("无法确认发布任务状态提交结果"),
@@ -896,6 +906,11 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
             QStringLiteral("PUBLICATION_COMMIT_TASK_FAILED")));
     if (taskUpdate.numRowsAffected() != 1) return conflict();
     taskUpdate.finish();
+    const auto auditTask=find(publicationId);
+    if(!auditTask)return fail(auditTask.error());
+    if(!auditTask.value())return conflict();
+    const auto audit=appendPublicationAudit(m_impl->database,*auditTask.value(),u"project.publication.applied",project::publicationTaskStatusName(expectedStatus));
+    if(!audit)return fail(audit.error());
 
     if (!m_impl->database.commit())
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
@@ -932,9 +947,15 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     }
     if (task.expectedActualRevision.isEmpty() || observedRevision != task.expectedActualRevision)
         return conflict();
-    // One statement locks/checks the authoritative baseline and its immutable
-    // artifact while resolving the task. Unknown never transitions on a claim
-    // of the revision name alone.
+    // Keep the authoritative baseline CAS and its audit in one transaction.
+    // Unknown never transitions on a claim of the revision name alone.
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始发布核查事务"),
+            m_impl->database.lastError(), QStringLiteral("PUBLICATION_RECONCILE_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        if (!m_impl->database.rollback()) m_impl->database.close();
+        return Result::failure(std::move(failure));
+    };
     QSqlQuery update(m_impl->database);
     update.prepare(QStringLiteral(
         "UPDATE project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
@@ -948,12 +969,24 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     update.addBindValue(QVariant::fromValue(projectRowVersion));
     update.addBindValue(observedRevision.toString());
     update.addBindValue(QString::fromLatin1(observedModelSha256));
-    if (!update.exec()) return Result::failure(error(DbErrorCode::CommitResultUnknown,
-        QStringLiteral("发布核查保存结果未知，请重新读取任务"), QStringLiteral("PUBLICATION_RECONCILE_WRITE_UNKNOWN")));
-    if (update.numRowsAffected() != 1) return conflict();
+    if (!update.exec()) return fail(sqlError(QStringLiteral("无法保存发布核查结果"),
+        update.lastError(), QStringLiteral("PUBLICATION_RECONCILE_WRITE_FAILED")));
+    if (update.numRowsAffected() != 1) return fail(conflict().error());
+    update.finish();
     const auto result = find(publicationId);
-    if (!result || !result.value()) return Result::failure(error(DbErrorCode::CommitResultUnknown,
-        QStringLiteral("发布核查保存结果未知，请重新读取任务"), QStringLiteral("PUBLICATION_RECONCILE_READ_UNKNOWN")));
+    if (!result) return fail(result.error());
+    if (!result.value()) return fail(error(DbErrorCode::Internal,
+        QStringLiteral("无法确认发布核查结果"), QStringLiteral("PUBLICATION_RECONCILE_READ_FAILED")));
+    identity::audit::AuditContext context;
+    context.reasonCode = QStringLiteral("CONFIG_STATE_CONFIRMED_PREVIOUS_REVISION");
+    const auto audit = appendPublicationAudit(m_impl->database, *result.value(),
+        u"project.publication.reconcile", project::publicationTaskStatusName(project::PublicationTaskStatus::ActualUnknown), context);
+    if (!audit) return fail(audit.error());
+    if (!m_impl->database.commit()) {
+        m_impl->database.close();
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("发布核查提交结果未知，请按任务 ID 查证"), QStringLiteral("PUBLICATION_RECONCILE_COMMIT_UNKNOWN")));
+    }
     return Result::success(*result.value());
 }
 

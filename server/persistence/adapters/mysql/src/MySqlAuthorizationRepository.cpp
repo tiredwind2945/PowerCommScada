@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 
 #include "powercommscada/identity/PermissionCatalog.h"
@@ -96,7 +97,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
 
     DbResult<void> verifyThread() const
@@ -137,7 +138,7 @@ MySqlAuthorizationRepository::connect(const MySqlProbeConfig &config,
         QStringLiteral("powercommscada-authorization-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(connectionName);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), connectionName);
+    impl->database = registerMySqlDatabase(connectionName);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -213,6 +214,15 @@ DbResult<identity::RoleDefinition> MySqlAuthorizationRepository::createRole(
                 QStringLiteral("MYSQL_ROLE_PERMISSION_CREATE_FAILED"));
             m_impl->database.rollback();
             return DbResult<identity::RoleDefinition>::failure(error);
+        }
+    }
+    for (const QString &permission : role.delegablePermissions) {
+        QSqlQuery delegated(m_impl->database);
+        delegated.prepare(QStringLiteral("INSERT INTO iam_role_delegable_permissions (role_id,permission_key,created_at) VALUES(?,?,UTC_TIMESTAMP(6))"));
+        delegated.addBindValue(role.roleId); delegated.addBindValue(permission);
+        if (!delegated.exec()) {
+            auto error = sqlError(QStringLiteral("无法创建角色委派上限"),delegated.lastError(),QStringLiteral("MYSQL_ROLE_DELEGABLE_CREATE_FAILED"));
+            m_impl->database.rollback(); return DbResult<identity::RoleDefinition>::failure(error);
         }
     }
 
@@ -303,6 +313,17 @@ MySqlAuthorizationRepository::createBinding(
         return DbResult<identity::SubjectRoleScopeBinding>::failure(error);
     }
 
+    QSqlQuery membership(m_impl->database);
+    membership.prepare(QStringLiteral("INSERT IGNORE INTO iam_project_users(project_id,user_id) VALUES(?,?)"));
+    membership.addBindValue(binding.projectId); membership.addBindValue(binding.subjectId);
+    QSqlQuery ownership(m_impl->database);
+    ownership.prepare(QStringLiteral("INSERT IGNORE INTO iam_project_roles(project_id,role_id) VALUES(?,?)"));
+    ownership.addBindValue(binding.projectId); ownership.addBindValue(binding.roleId);
+    if (!membership.exec() || !ownership.exec()) {
+        auto error = sqlError(QStringLiteral("无法登记工程身份目录"),membership.lastError().isValid() ? membership.lastError() : ownership.lastError(),QStringLiteral("MYSQL_BINDING_DIRECTORY_FAILED"));
+        m_impl->database.rollback(); return DbResult<identity::SubjectRoleScopeBinding>::failure(error);
+    }
+
     QSqlQuery bumpVersion(m_impl->database);
     bumpVersion.prepare(QStringLiteral(
         "UPDATE iam_users SET authz_version=authz_version+1, "
@@ -342,12 +363,14 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
     query.prepare(QStringLiteral(
         "SELECT u.authz_version, b.binding_id, b.subject_id, b.role_id, b.project_id, b.scope_type, "
         "b.scope_id, b.valid_from, b.valid_until, b.enabled, b.row_version, "
-        "b.created_at, b.updated_at, r.enabled, p.permission_key "
+        "b.created_at, b.updated_at, r.enabled, p.permission_key, p.is_delegable "
         "FROM iam_users u "
         "LEFT JOIN iam_subject_role_scope_bindings b "
         "ON b.subject_type='human_user' AND b.subject_id=u.user_id "
+        "AND EXISTS(SELECT 1 FROM iam_project_users m WHERE m.user_id=u.user_id AND m.project_id=b.project_id) "
         "LEFT JOIN iam_roles r ON r.role_id=b.role_id "
-        "LEFT JOIN iam_role_permissions p ON p.role_id=r.role_id "
+        "LEFT JOIN (SELECT role_id,permission_key,0 AS is_delegable FROM iam_role_permissions "
+        "UNION ALL SELECT role_id,permission_key,1 AS is_delegable FROM iam_role_delegable_permissions) p ON p.role_id=r.role_id "
         "WHERE u.user_id=? "
         "ORDER BY b.binding_id, p.permission_key"));
     query.addBindValue(userId.toString());
@@ -434,8 +457,13 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
                 DbErrorCode::InvalidData, QStringLiteral("数据库角色包含未知权限"),
                 QStringLiteral("MYSQL_AUTHORIZATION_PERMISSION_UNKNOWN")));
         }
-        snapshot.bindings.back().permissions.insert(permission);
+        if (query.value(15).toBool()) snapshot.bindings.back().delegablePermissions.insert(permission);
+        else snapshot.bindings.back().permissions.insert(permission);
     } while (query.next());
+
+    for (const auto &binding : snapshot.bindings)
+        if (binding.permissions.isEmpty()) return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+            DbErrorCode::InvalidData,QStringLiteral("角色没有执行权限"),QStringLiteral("MYSQL_AUTHORIZATION_ROLE_EMPTY")));
 
     return DbResult<identity::AuthorizationSnapshot>::success(std::move(snapshot));
 }
@@ -602,6 +630,13 @@ MySqlAuthorizationRepository::findRole(QStringView roleId)
         if (!query.value(6).isNull())
             role.permissions.insert(query.value(6).toString());
     } while (query.next());
+
+    QSqlQuery delegable(m_impl->database);
+    delegable.prepare(QStringLiteral("SELECT permission_key FROM iam_role_delegable_permissions WHERE role_id=?"));
+    delegable.addBindValue(roleId.toString());
+    if (!delegable.exec()) return DbResult<identity::RoleDefinition>::failure(sqlError(
+        QStringLiteral("无法读取角色委派上限"),delegable.lastError(),QStringLiteral("MYSQL_ROLE_DELEGABLE_READ_FAILED")));
+    while (delegable.next()) role.delegablePermissions.insert(delegable.value(0).toString());
 
     QString validation;
     if (!identity::validateRoleDefinition(role, &validation)) {

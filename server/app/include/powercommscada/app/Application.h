@@ -22,6 +22,7 @@ class BoundedDraftArtifactWorker;
 namespace powercommscada::app {
 class ISecretProvider;
 class AuthenticationHttpApi;
+class IdentityAdministrationHttpApi;
 class ProjectHttpApi;
 class ScreenHttpApi;
 class EquipmentHttpApi;
@@ -81,6 +82,7 @@ private:
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
+    std::unique_ptr<IdentityAdministrationHttpApi> m_identityAdministrationHttpApi;
     std::unique_ptr<ProjectHttpApi> m_projectHttpApi;
     std::unique_ptr<ScreenHttpApi> m_screenHttpApi;
     std::unique_ptr<EquipmentHttpApi> m_equipmentHttpApi;

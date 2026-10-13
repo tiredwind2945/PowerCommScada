@@ -30,6 +30,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/LogicalPointPackageCodec.h
     include/powercommscada/project/AuthorizationPackageCodec.h
     include/powercommscada/project/IdentityPackageCodec.h
+    include/powercommscada/project/IdentityAdministrationPackageCodec.h
     include/powercommscada/project/PackageImportWorkflow.h
     include/powercommscada/project/PackageManifest.h
     include/powercommscada/project/PackageParticipantRegistry.h
@@ -54,6 +55,7 @@ target_sources(powercommscada_project PRIVATE
     src/PackageParticipantRegistry.cpp
     src/AuthorizationPackageCodec.cpp
     src/IdentityPackageCodec.cpp
+    src/IdentityAdministrationPackageCodec.cpp
     src/PackageImportWorkflow.cpp
     src/PackageManifest.cpp
     src/Project.cpp

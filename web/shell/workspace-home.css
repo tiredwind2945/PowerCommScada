@@ -1,4 +1,6 @@
 /* Shared light shell. Loaded after login.css; business layout stays intact. */
+.diagnostics-panel { min-width: 0; padding: 24px 0; }
+.engineering-content[data-identity-view="true"] :is(#engineering-start-edit, #engineering-draft-selector, #engineering-open-publication, #engineering-project-stage, #engineering-work-status, #engineering-draft-options, .eg-review-notice) { display: none !important; }
 :root {
   color-scheme: light;
   --bg: #f4f6f9;

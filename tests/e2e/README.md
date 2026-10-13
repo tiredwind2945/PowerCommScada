@@ -120,3 +120,13 @@ python3 tests/tools/run_screen_scene_mysql.py --build-dir .build/linux-scada
 ```
 
 `--screens` 在原真实链路中从页面创建接线图、选择授权点位、保存草稿、验证预览与草稿/运行隔离，随后经授权激活读取运行图及真实点流，并检查画面继承和二次发布。测试不拦截接口，不注入页面状态。截图默认在 `/tmp/powercommscada-screen-browser/`，可通过 `POWERCOMMSCADA_SCREEN_ARTIFACT_DIR` 指定输出目录。第二条命令是独立真实 MySQL 场景仓储/CAS/引用保护与资源继承验证。两者均只创建一次性本地测试库和模拟进程；国产库、现场设备及完整工程包验收范围见 [图形功能实现记录](../../docs/architecture/图形功能实现记录.md)。
+
+## 身份管理页面验收（2026-10-13）
+
+先运行 `python3 tests/tools/run_identity_administration_mysql.py --build-dir .build/linux-scada --serve-for-review`，待隔离 MySQL/API 回归通过并输出本机 URL 后，再执行：
+
+```sh
+node tests/e2e/identity_administration.cjs http://127.0.0.1:<输出端口> /tmp/powercommscada-identity-ui
+```
+
+使用临时测试管理员检查用户、角色、范围绑定、系统主体、审计与调试维护审计，打开并取消编辑表单；无路由拦截或应用状态注入。桌面/移动截图和 result.json 记录实际读取、错误及配置写请求数；全部留存按钮验证固定审计上界。写入/停用/改权/审计故障回滚由独立真实 MySQL 回归验证。核验结束在隔离服务终端按 Enter 停止 SCADA/MySQL 并删除临时数据；输入 r 可用最新可执行文件重启 SCADA。不要使用此夹具连接现场或既有业务数据库。

@@ -503,7 +503,7 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/auth/login")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/projects")));
-    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/iam/users")));
+    QVERIFY(script.contains(QByteArrayLiteral("updateIdentity")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/latest")));
     QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/subscribe")));
     const auto channelScript = requestBytes(&client,
@@ -511,6 +511,8 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QCOMPARE(statusCode, 200);
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
     QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/draft-channels/list")));
+    QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/iam/administration")));
+    QVERIFY(html.contains(QByteArrayLiteral("id=\"identity-management-root\"")));
     const auto channelStyles = requestBytes(&client,
         QUrl(baseUrl + QStringLiteral("/assets/channel-ui.css")), &statusCode, &contentType);
     QCOMPARE(statusCode, 200);

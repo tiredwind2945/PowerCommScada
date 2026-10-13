@@ -182,6 +182,8 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
         identity,
         {QStringLiteral("enabled"), QStringLiteral("mysql"),
          QStringLiteral("bootstrapDefaultAdministrator"),
+         QStringLiteral("bootstrapInitialPasswordSecretRef"),
+         QStringLiteral("minimumPasswordCharacters"),
          QStringLiteral("passwordPepperSecretRefs"),
          QStringLiteral("allowedOrigins"),
          QStringLiteral("authenticationQueueCapacity"),
@@ -206,6 +208,18 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
     }
 
     const QJsonValue mysqlValue = identity.value(QStringLiteral("mysql"));
+    const auto initialPasswordRef = identity.value(QStringLiteral("bootstrapInitialPasswordSecretRef"));
+    if (initialPasswordRef.isString())
+        config->identity.bootstrapInitialPasswordSecretRef = initialPasswordRef.toString();
+    else if (!initialPasswordRef.isUndefined())
+        errors->append(QStringLiteral("identity.bootstrapInitialPasswordSecretRef 必须是 SecretRef 字符串"));
+    const auto minimumPassword = identity.value(QStringLiteral("minimumPasswordCharacters"));
+    if (!minimumPassword.isUndefined()) {
+        if (!minimumPassword.isDouble() || minimumPassword.toDouble() != minimumPassword.toInt()
+            || minimumPassword.toInt() < 15 || minimumPassword.toInt() > 128)
+            errors->append(QStringLiteral("identity.minimumPasswordCharacters 必须为15至128的整数"));
+        else config->identity.passwordPolicy.minimumCharacters = minimumPassword.toInt();
+    }
     if (mysqlValue.isObject()) {
         const QJsonObject mysql = mysqlValue.toObject();
         if (mysql.contains(QStringLiteral("password"))) {
@@ -336,6 +350,9 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
         errors->append(QStringLiteral(
             "启用 identity 时必须配置 identity.allowedOrigins"));
     }
+    if (config->identity.bootstrapDefaultAdministrator
+        && !EnvironmentSecretProvider::isValidReference(config->identity.bootstrapInitialPasswordSecretRef))
+        errors->append(QStringLiteral("启用管理员引导时必须配置有效的 identity.bootstrapInitialPasswordSecretRef"));
     if (!mysqlValue.isObject())
         errors->append(QStringLiteral("启用 identity 时必须配置 identity.mysql"));
     if (config->identity.mysql.host.isEmpty()

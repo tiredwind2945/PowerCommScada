@@ -1,0 +1,99 @@
+.pc-iam-panel { min-width: 0; color: var(--text, #142238); font-size: 14px; }
+.pc-iam-panel *, .pc-iam-audit-workspace * { box-sizing: border-box; }
+.pc-iam-heading { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }
+.pc-iam-heading h2, .pc-iam-heading h3 { margin: 0 0 8px; font-weight: 650; }
+.pc-iam-heading h2 { font-size: 25px; }
+.pc-iam-heading p, .pc-iam-muted { margin: 0; color: var(--muted, #617087); line-height: 1.65; }
+.pc-iam-panel button, .pc-iam-audit-workspace button { min-height: 36px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 5px; background: white; color: #34445b; font: inherit; cursor: pointer; }
+.pc-iam-panel button:hover, .pc-iam-audit-workspace button:hover { border-color: #1768e8; color: #1155c6; }
+.pc-iam-panel button:disabled, .pc-iam-audit-workspace button:disabled { opacity: .5; cursor: default; }
+.pc-iam-panel button.pc-iam-primary { background: #1768e8; color: white; border-color: #1768e8; }
+.pc-iam-panel button:focus-visible, .pc-iam-audit-workspace button:focus-visible { outline: 2px solid #1768e8; outline-offset: 2px; }
+.pc-iam-actions, .pc-iam-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pc-iam-tabs { display: flex; gap: 8px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid #dce3ec; }
+.pc-iam-tabs button { border-color: transparent; background: transparent; }
+.pc-iam-tabs [aria-current="page"] { color: #1155c6; border-color: #bdd2f1; background: #eef4ff; font-weight: 600; }
+.pc-iam-message { margin: 12px 0 16px; min-height: 22px; color: #475d76; line-height: 1.6; overflow-wrap: anywhere; }
+.pc-iam-message.is-error { padding: 10px 14px; border: 1px solid #eec7ce; background: #fff3f5; border-radius: 5px; color: #aa293d; }
+.pc-iam-note { padding: 12px 14px; margin: 12px 0 16px; border: 1px solid #d7e3f1; border-radius: 5px; background: #f6f9fd; color: #52657c; line-height: 1.75; }
+.pc-iam-filter, .pc-iam-fields { display: grid; grid-template-columns: repeat(3, minmax(160px, 1fr)); gap: 14px 18px; }
+.pc-iam-filter { padding: 16px; margin-bottom: 14px; border: 1px solid #dce3ec; border-radius: 5px; background: #f8fafc; }
+.pc-iam-panel label, .pc-iam-project-form label { display: flex; flex-direction: column; gap: 7px; margin: 0; color: #475d76; font-weight: 400; }
+.pc-iam-panel input, .pc-iam-panel select, .pc-iam-project-form input, .pc-iam-project-form select { width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 4px; background: white; color: #142238; font: inherit; }
+.pc-iam-panel input:focus, .pc-iam-panel select:focus, .pc-iam-project-form input:focus { outline: 2px solid #bed6fc; border-color: #1768e8; }
+.pc-iam-panel input:disabled, .pc-iam-panel select:disabled { color: #617087; background: #f4f6f9; }
+.pc-iam-panel input[readonly] { background: #f4f6f9; color: #617087; }
+.pc-iam-panel .pc-iam-check { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 36px; }
+.pc-iam-check input { width: 17px; height: 17px; min-height: 0; margin: 0; flex: 0 0 auto; accent-color: #1768e8; }
+.pc-iam-table-wrap { overflow: auto; border: 1px solid #dce3ec; border-radius: 5px; margin-top: 14px; }
+.pc-iam-table-wrap table { border-collapse: collapse; width: 100%; min-width: 760px; margin: 0; background: white; }
+.pc-iam-table-wrap th { background: #f8fafc; color: #617087; text-align: left; font-weight: 500; white-space: nowrap; }
+.pc-iam-table-wrap th, .pc-iam-table-wrap td { padding: 12px 14px; border-bottom: 1px solid #e5eaf1; vertical-align: top; line-height: 1.6; }
+.pc-iam-table-wrap tr:last-child td { border-bottom: 0; }
+.pc-iam-table-wrap small, .pc-iam-check small { display: block; color: #617087; font-size: 12px; overflow-wrap: anywhere; }
+.pc-iam-table-wrap strong { font-weight: 600; }
+.pc-iam-table-wrap td.pc-iam-empty { padding: 32px; text-align: center; color: #617087; }
+.pc-iam-table-wrap details summary { color: #1768e8; cursor: pointer; }
+.pc-iam-table-wrap details ul { padding-left: 16px; max-width: 340px; margin: 12px 0; }
+.pc-iam-table-wrap details pre { width: min(440px, 70vw); max-height: 280px; overflow: auto; padding: 12px; border: 1px solid #dce3ec; background: #f8fafc; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 ui-monospace, monospace; }
+.pc-iam-id { overflow-wrap: anywhere; max-width: 240px; }
+.pc-iam-badge { display: inline-block; padding: 2px 9px; border-radius: 12px; background: #edf0f4; color: #617087; font-size: 12px; white-space: nowrap; }
+.pc-iam-badge.is-enabled { background: #e9f5ee; color: #187652; }
+.pc-iam-editor { margin-top: 22px; border: 1px solid #bdd2f1; border-radius: 6px; background: white; padding: 22px; }
+.pc-iam-editor .pc-iam-muted { margin-bottom: 18px; overflow-wrap: anywhere; }
+.pc-iam-editor .pc-iam-actions { margin-top: 20px; }
+.pc-iam-fields > .pc-iam-note, .pc-iam-permissions { grid-column: 1 / -1; }
+.pc-iam-permissions { display: grid; grid-template-columns: repeat(3, minmax(160px, 1fr)); gap: 12px 18px; border: 1px solid #dce3ec; border-radius: 5px; padding: 18px; min-width: 0; }
+.pc-iam-permissions legend { padding: 0 8px; font-weight: 600; }
+.pc-iam-permissions .pc-iam-check { align-items: flex-start; }
+.pc-iam-permissions input { margin-top: 3px; }
+.pc-iam-more { margin-top: 16px; }
+.pc-iam-project-form { display: flex; gap: 12px; align-items: flex-end; margin-bottom: 24px; }
+.pc-iam-project-form label { flex: 1; max-width: 420px; }
+.pc-iam-project-advanced { margin-bottom: 24px; }
+.pc-iam-project-advanced summary { color: #617087; cursor: pointer; margin-bottom: 12px; }
+.pc-iam-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+@media (max-width: 1050px) { .pc-iam-filter, .pc-iam-fields, .pc-iam-permissions { grid-template-columns: repeat(2, minmax(150px, 1fr)); } }
+@media (max-width: 650px) { .pc-iam-filter, .pc-iam-fields, .pc-iam-permissions { grid-template-columns: minmax(0, 1fr); } .pc-iam-editor { padding: 16px; } .pc-iam-heading h2 { font-size: 22px; } .pc-iam-project-form { align-items: stretch; flex-direction: column; } }
+.pc-iam-enrollment, .pc-iam-user-details { padding: 20px; margin: 18px 0; border: 1px solid #bdd2f1; border-radius: 6px; background: #f8fbff; }
+.pc-iam-enrollment h3 { margin: 0 0 8px; font-size: 16px; }
+.pc-iam-enrollment p { color: #52657c; line-height: 1.7; }
+.pc-iam-technical { margin-top: 8px; color: #617087; font-size: 12px; }
+.pc-iam-panel details summary { cursor: pointer; color: #1768e8; }
+.pc-iam-panel dl { margin: 10px 0; }
+.pc-iam-panel dl > div { display: grid; grid-template-columns: minmax(80px, 110px) minmax(0, 1fr); gap: 10px; padding: 5px 0; }
+.pc-iam-panel dt { font-weight: 500; color: #617087; }
+.pc-iam-panel dd { margin: 0; overflow-wrap: anywhere; }
+.pc-iam-panel dd button { margin-left: 8px; }
+.pc-iam-permission-editor { grid-column: 1 / -1; min-width: 0; }
+.pc-iam-permission-group { min-width: 0; border: 1px solid #dce3ec; border-radius: 5px; padding: 12px 16px; margin: 16px 0; }
+.pc-iam-permission-group legend { padding: 0 8px; font-weight: 600; }
+.pc-iam-permission-row { display: grid; grid-template-columns: minmax(0, 1fr) 105px 105px; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #e5eaf1; }
+.pc-iam-permission-row:last-child { border-bottom: 0; }
+.pc-iam-permission-row strong { font-weight: 500; margin-right: 10px; }
+.pc-iam-permission-row details { margin: 4px 0; font-size: 12px; }
+.pc-iam-permission-row small { display: block; color: #617087; }
+.pc-iam-name-picker, .pc-iam-scope-picker { min-width: 0; }
+.pc-iam-scope-picker { grid-column: 1 / -1; border: 1px solid #dce3ec; border-radius: 5px; padding: 14px; }
+.pc-iam-picker-search { display: flex; gap: 8px; margin-top: 8px; }
+.pc-iam-picker-search button { flex: 0 0 auto; }
+.pc-iam-name-picker small { display: block; margin-top: 6px; color: #617087; line-height: 1.6; }
+.pc-iam-scope-picker .pc-iam-name-picker { margin-top: 12px; }
+.pc-iam-access-card { padding: 18px; margin: 14px 0; border: 1px solid #dce3ec; background: white; border-radius: 5px; }
+.pc-iam-access-card h4, .pc-iam-access-card h5 { margin: 0 0 10px; }
+.pc-iam-access-card h5 { font-size: 13px; }
+.pc-iam-access-card p, .pc-iam-access-card ul { line-height: 1.7; }
+.pc-iam-access-card ul { display: flex; flex-wrap: wrap; gap: 8px 26px; padding-left: 18px; }
+.pc-iam-add-member { padding: 14px 16px; margin-bottom: 16px; border: 1px solid #dce3ec; border-radius: 5px; }
+.pc-iam-add-member > summary { margin-bottom: 12px; }
+.pc-iam-add-member .pc-iam-project-form { margin-bottom: 12px; }
+.pc-iam-filter-advanced { grid-column: 1 / -1; }
+.pc-iam-filter > .pc-iam-actions { grid-column: 1 / -1; }
+.pc-iam-filter-advanced .pc-iam-fields { margin-top: 14px; }
+@media (max-width: 650px) {
+  .pc-iam-enrollment, .pc-iam-user-details { padding: 14px; }
+  .pc-iam-permission-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pc-iam-permission-row > div:first-child { grid-column: 1 / -1; }
+  .pc-iam-picker-search { flex-wrap: wrap; }
+  .pc-iam-panel dl > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}

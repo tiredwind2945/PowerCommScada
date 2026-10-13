@@ -188,11 +188,6 @@ AuthenticationResult AuthenticationService::authenticate(
     }
 
     m_attempts.recordSuccess(normalizedUsername, request.nowUtc);
-    if (identity->user.passwordChangeRequired) {
-        return failure(AuthenticationOutcome::PasswordChangeRequired,
-                       AuthenticationDiagnostic::None);
-    }
-
     const auto refreshedResult = m_identities.findById(identity->user.userId);
     if (!refreshedResult || !refreshedResult.value().has_value()) {
         return failure(AuthenticationOutcome::ServiceUnavailable,
@@ -204,21 +199,21 @@ AuthenticationResult AuthenticationService::authenticate(
         return failure(AuthenticationOutcome::InvalidCredentials,
                        AuthenticationDiagnostic::IdentityChangedDuringLogin);
     }
-    if (refreshed.user.passwordChangeRequired) {
-        return failure(AuthenticationOutcome::PasswordChangeRequired,
-                       AuthenticationDiagnostic::None);
-    }
-
-    const auto authorizationResult =
-        m_authorizations.loadForHumanUser(refreshed.user.userId);
-    if (!authorizationResult) {
-        return failure(AuthenticationOutcome::ServiceUnavailable,
-                       AuthenticationDiagnostic::AuthorizationReadFailed);
-    }
-    const AuthorizationSnapshot authorization = authorizationResult.value();
-    if (authorization.authzVersion != refreshed.user.authzVersion) {
-        return failure(AuthenticationOutcome::ServiceUnavailable,
-                       AuthenticationDiagnostic::AuthorizationChangedDuringLogin);
+    // A temporary password proves identity only. Issue a session for the self-change
+    // endpoint, while withholding all role bindings and workspace access.
+    AuthorizationSnapshot authorization{refreshed.user.authzVersion, {}};
+    if (!refreshed.user.passwordChangeRequired) {
+        const auto authorizationResult =
+            m_authorizations.loadForHumanUser(refreshed.user.userId);
+        if (!authorizationResult) {
+            return failure(AuthenticationOutcome::ServiceUnavailable,
+                           AuthenticationDiagnostic::AuthorizationReadFailed);
+        }
+        authorization = authorizationResult.value();
+        if (authorization.authzVersion != refreshed.user.authzVersion) {
+            return failure(AuthenticationOutcome::ServiceUnavailable,
+                           AuthenticationDiagnostic::AuthorizationChangedDuringLogin);
+        }
     }
 
     auto issued = m_sessionTokens.issue(refreshed.user, request.nowUtc);
@@ -241,7 +236,8 @@ AuthenticationResult AuthenticationService::authenticate(
     success.workspaceAccess = m_workspaceAccess.evaluate(
         refreshed.user.userId, authorization.bindings,
         m_registeredWorkspaces, request.nowUtc);
-    success.validatedReturnPath = request.returnPath;
+    success.validatedReturnPath = refreshed.user.passwordChangeRequired
+        ? QStringLiteral("/password") : request.returnPath;
     success.passwordRehashRequired =
         m_policyHasher.needsRehash(refreshed.password);
     return AuthenticationResult{AuthenticationOutcome::Success,

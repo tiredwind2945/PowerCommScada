@@ -45,7 +45,7 @@ bool parseUInt64(const QJsonValue &value, quint64 *output)
         return false;
     bool ok = false;
     const quint64 result = value.toString().toULongLong(&ok);
-    if (!ok)
+    if (!ok || !result || QString::number(result) != value.toString())
         return false;
     *output = result;
     return true;
@@ -66,7 +66,7 @@ PackageParticipantDescriptor AuthorizationPackageCodec::descriptor()
         QStringLiteral("identity.authorization"),
         QStringLiteral("identity"),
         SchemaVersion,
-        {QStringLiteral("identity.accounts"), QStringLiteral("project.metadata")},
+        {QStringLiteral("identity.accounts"), QStringLiteral("identity.systemSubjects"), QStringLiteral("project.metadata")},
         {PackageCoverage::FullProject, PackageCoverage::FullBackup},
     };
 }
@@ -83,6 +83,7 @@ QByteArray AuthorizationPackageCodec::encode(const AuthorizationPackageRecord &r
             return {};
         }
         if (!role.createdAtUtc.isValid() || !role.updatedAtUtc.isValid()
+            || role.updatedAtUtc < role.createdAtUtc
             || roleIds.contains(role.roleId)) {
             fail(QStringLiteral("授权包角色缺少持久化时间或 roleId 重复"), error);
             return {};
@@ -94,10 +95,15 @@ QByteArray AuthorizationPackageCodec::encode(const AuthorizationPackageRecord &r
         QJsonArray permissionArray;
         for (const QString &permission : permissions)
             permissionArray.append(permission);
+        QStringList delegated = role.delegablePermissions.values();
+        std::sort(delegated.begin(), delegated.end());
+        QJsonArray delegatedArray;
+        for (const auto &permission : delegated) delegatedArray.append(permission);
         roles.append(QJsonObject{
             {QStringLiteral("roleId"), role.roleId},
             {QStringLiteral("name"), role.name},
             {QStringLiteral("permissions"), permissionArray},
+            {QStringLiteral("delegablePermissions"), delegatedArray},
             {QStringLiteral("enabled"), role.enabled},
             {QStringLiteral("rowVersion"), QString::number(role.rowVersion)},
             {QStringLiteral("createdAt"), utcText(role.createdAtUtc)},
@@ -114,6 +120,7 @@ QByteArray AuthorizationPackageCodec::encode(const AuthorizationPackageRecord &r
             return {};
         }
         if (!binding.createdAtUtc.isValid() || !binding.updatedAtUtc.isValid()
+            || binding.updatedAtUtc < binding.createdAtUtc
             || bindingIds.contains(binding.bindingId)
             || !roleIds.contains(binding.roleId)) {
             fail(QStringLiteral("授权包绑定缺少时间、ID 重复或引用未知角色"), error);
@@ -153,6 +160,8 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
 {
     if (!record)
         return fail(QStringLiteral("授权包解码输出不能为空"), error);
+    if (payload.isEmpty() || payload.size() > 32 * 1024 * 1024)
+        return fail(QStringLiteral("授权包载荷为空或超过限制"), error);
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload.toByteArray(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -161,13 +170,15 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
     const QJsonObject object = document.object();
     if (object.value(QStringLiteral("recordType")).toString()
             != QStringLiteral("identityAuthorization")
-        || object.value(QStringLiteral("schemaVersion")).toInt() != SchemaVersion
+        || (object.value(QStringLiteral("schemaVersion")) != QJsonValue(1)
+            && object.value(QStringLiteral("schemaVersion")) != QJsonValue(static_cast<int>(SchemaVersion)))
         || !object.value(QStringLiteral("roles")).isArray()
         || !object.value(QStringLiteral("bindings")).isArray()) {
         return fail(QStringLiteral("授权记录类型、版本或集合无效"), error);
     }
 
     const bool rewrite = mode != AuthorizationPackageImportMode::SameIdentityDomainRestore;
+    const bool legacy = object.value(QStringLiteral("schemaVersion")) == QJsonValue(1);
     AuthorizationPackageRecord decoded;
     QSet<QString> sourceRoleIds;
     QSet<QString> targetRoleIds;
@@ -179,6 +190,8 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
         const QString sourceRoleId = roleObject.value(QStringLiteral("roleId")).toString();
         role.roleId = sourceRoleId;
         role.name = roleObject.value(QStringLiteral("name")).toString();
+        if (!roleObject.value(QStringLiteral("enabled")).isBool())
+            return fail(QStringLiteral("授权包角色启用状态必须是布尔值"), error);
         role.enabled = roleObject.value(QStringLiteral("enabled")).toBool();
         if (!parseUInt64(roleObject.value(QStringLiteral("rowVersion")), &role.rowVersion)
             || !roleObject.value(QStringLiteral("permissions")).isArray()) {
@@ -186,14 +199,37 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
         }
         for (const QJsonValue &permission
              : roleObject.value(QStringLiteral("permissions")).toArray()) {
-            if (!permission.isString())
+            if (!permission.isString() || role.permissions.contains(permission.toString()))
                 return fail(QStringLiteral("授权包权限键必须是字符串"), error);
             role.permissions.insert(permission.toString());
+        }
+        if (legacy) {
+            if (roleObject.contains(QStringLiteral("delegablePermissions")))
+                return fail(QStringLiteral("旧授权包不得夹带未定义委派字段"), error);
+            for (const auto &compatibility : {
+                     qMakePair(QStringLiteral("iam.role.manage"),QStringLiteral("iam.role.read")),
+                     qMakePair(QStringLiteral("iam.system.manage"),QStringLiteral("iam.system.read")),
+                     qMakePair(QStringLiteral("iam.user.manage"),QStringLiteral("iam.member.manage")),
+                     qMakePair(QStringLiteral("iam.user.manage"),QStringLiteral("iam.user.reset_password")),
+                     qMakePair(QStringLiteral("iam.user.manage"),QStringLiteral("iam.session.read")),
+                     qMakePair(QStringLiteral("iam.user.manage"),QStringLiteral("iam.session.revoke"))})
+                if (role.permissions.contains(compatibility.first))role.permissions.insert(compatibility.second);
+            if (role.permissions.contains(QStringLiteral("iam.role.manage")))
+                role.delegablePermissions = role.permissions;
+        } else {
+            if (!roleObject.value(QStringLiteral("delegablePermissions")).isArray())
+                return fail(QStringLiteral("授权包缺少显式委派上限"), error);
+            for (const auto &permission : roleObject.value(QStringLiteral("delegablePermissions")).toArray()) {
+                if (!permission.isString() || role.delegablePermissions.contains(permission.toString()))
+                    return fail(QStringLiteral("授权包委派权限项无效或重复"), error);
+                role.delegablePermissions.insert(permission.toString());
+            }
         }
         if (!parseUtc(roleObject.value(QStringLiteral("createdAt")), false,
                       &role.createdAtUtc)
             || !parseUtc(roleObject.value(QStringLiteral("updatedAt")), false,
-                         &role.updatedAtUtc)) {
+                         &role.updatedAtUtc)
+            || role.updatedAtUtc < role.createdAtUtc) {
             return fail(QStringLiteral("授权包角色时间无效"), error);
         }
         if (sourceRoleIds.contains(sourceRoleId))
@@ -216,6 +252,7 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
     }
 
     QSet<QString> bindingIds;
+    QSet<QString> targetBindingIds;
     for (const QJsonValue &value : object.value(QStringLiteral("bindings")).toArray()) {
         if (!value.isObject())
             return fail(QStringLiteral("授权包绑定项必须是对象"), error);
@@ -250,6 +287,8 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
                          &binding.validUntilUtc)) {
             return fail(QStringLiteral("授权包绑定有效期无效"), error);
         }
+        if (!bindingObject.value(QStringLiteral("enabled")).isBool())
+            return fail(QStringLiteral("授权包绑定启用状态必须是布尔值"), error);
         binding.enabled = bindingObject.value(QStringLiteral("enabled")).toBool();
         if (!parseUInt64(bindingObject.value(QStringLiteral("rowVersion")),
                          &binding.rowVersion)) {
@@ -258,7 +297,8 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
         if (!parseUtc(bindingObject.value(QStringLiteral("createdAt")), false,
                       &binding.createdAtUtc)
             || !parseUtc(bindingObject.value(QStringLiteral("updatedAt")), false,
-                         &binding.updatedAtUtc)) {
+                         &binding.updatedAtUtc)
+            || binding.updatedAtUtc < binding.createdAtUtc) {
             return fail(QStringLiteral("授权包绑定记录时间无效"), error);
         }
 
@@ -296,6 +336,9 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
         QString validation;
         if (!identity::validateSubjectRoleScopeBinding(binding, &validation))
             return fail(QStringLiteral("授权包绑定校验失败：%1").arg(validation), error);
+        if (targetBindingIds.contains(binding.bindingId))
+            return fail(QStringLiteral("授权包多个绑定映射到同一目标"), error);
+        targetBindingIds.insert(binding.bindingId);
         decoded.bindings.push_back(std::move(binding));
     }
 

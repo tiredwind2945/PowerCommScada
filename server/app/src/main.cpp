@@ -1,11 +1,14 @@
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/Application.h"
+#include "powercommscada/app/AuthenticationComposition.h"
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QLoggingCategory>
 #include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <csignal>
 #include <utility>
@@ -49,6 +52,11 @@ int main(int argc, char *argv[])
         QStringLiteral("启动配置文件路径（JSON）。默认：<可执行文件目录>/server.json"),
         QStringLiteral("path"));
     parser.addOption(configOption);
+    const QCommandLineOption recoverOption(QStringLiteral("recover-administrator"),QStringLiteral("停止实例后，执行有审计的本机管理员恢复"));
+    const QCommandLineOption inspectRecoveryOption(QStringLiteral("inspect-administrator-recovery"),QStringLiteral("停止实例后只读查询管理员 CAS 版本，不返回凭据"));
+    const QCommandLineOption recoverySecretOption(QStringLiteral("recovery-password-secret-ref"),QStringLiteral("一次性恢复口令 SecretRef，禁止直接传入口令"),QStringLiteral("env:NAME"));
+    const QCommandLineOption recoveryVersionOption(QStringLiteral("recovery-expected-row-version"),QStringLiteral("管理员当前行版本，防止覆盖并发修改"),QStringLiteral("version"));
+    parser.addOptions({recoverOption,inspectRecoveryOption,recoverySecretOption,recoveryVersionOption});
     parser.process(app);
 
     const QString configPath = parser.isSet(configOption)
@@ -61,6 +69,34 @@ int main(int argc, char *argv[])
         for (const QString &error : std::as_const(loadResult.errors))
             qCritical().noquote() << QStringLiteral("配置错误：") << error;
         return 2;
+    }
+
+    if(parser.isSet(inspectRecoveryOption)) {
+        if(parser.isSet(recoverOption)||parser.isSet(recoverySecretOption)||parser.isSet(recoveryVersionOption)) {
+            qCritical().noquote()<<QStringLiteral("恢复版本查询不能同时提交恢复参数");return 2;
+        }
+        powercommscada::app::EnvironmentSecretProvider secrets;powercommscada::identity::UserAccount account;QString inspectError;
+        if(!powercommscada::app::inspectMySqlAdministrator(loadResult.config.identity,secrets,&account,&inspectError)) {
+            qCritical().noquote()<<inspectError;return 4;
+        }
+        qInfo().noquote()<<QJsonDocument(QJsonObject{{"userId",account.userId},{"rowVersion",QString::number(account.rowVersion)},{"enabled",account.enabled},{"passwordChangeRequired",account.passwordChangeRequired}}).toJson(QJsonDocument::Compact);
+        return 0;
+    }
+    if (parser.isSet(recoverOption)) {
+        bool versionOk=false;const auto expected=parser.value(recoveryVersionOption).toULongLong(&versionOk);
+        if(!versionOk || !expected || QString::number(expected)!=parser.value(recoveryVersionOption)) {
+            qCritical().noquote()<<QStringLiteral("离线恢复必须提供规范的 recovery-expected-row-version");return 2;
+        }
+        powercommscada::app::EnvironmentSecretProvider secrets;QString recoveryError;
+        if(!powercommscada::app::recoverMySqlAdministrator(loadResult.config.identity,secrets,
+            parser.value(recoverySecretOption),expected,&recoveryError)) {
+            qCritical().noquote()<<recoveryError;return 4;
+        }
+        qInfo().noquote()<<QStringLiteral("管理员已恢复为身份管理权限；旧会话及原授权已撤销，首次登录须修改一次性口令");
+        return 0;
+    }
+    if(parser.isSet(recoverySecretOption)||parser.isSet(recoveryVersionOption)) {
+        qCritical().noquote()<<QStringLiteral("恢复参数只能与 recover-administrator 一起使用");return 2;
     }
 
     powercommscada::app::Application application(loadResult.config);

@@ -36,7 +36,7 @@ bool RoleDefinition::operator==(const RoleDefinition &other) const
     return roleId == other.roleId && name == other.name
            && permissions == other.permissions && enabled == other.enabled
            && rowVersion == other.rowVersion && createdAtUtc == other.createdAtUtc
-           && updatedAtUtc == other.updatedAtUtc;
+           && updatedAtUtc == other.updatedAtUtc && delegablePermissions == other.delegablePermissions;
 }
 
 bool SubjectRoleScopeBinding::operator==(
@@ -128,12 +128,18 @@ bool validateRoleDefinition(const RoleDefinition &role, QString *error)
     const QString name = role.name.trimmed();
     if (name.isEmpty() || name.size() > 128)
         return fail(QStringLiteral("角色名称必须是 1～128 个非空字符"), error);
+    for (const auto character : name)
+        if (character.category() == QChar::Other_Control || character.category() == QChar::Other_Format || character.category() == QChar::Other_Surrogate)
+            return fail(QStringLiteral("角色名称不能包含控制字符"),error);
     if (role.permissions.isEmpty())
         return fail(QStringLiteral("角色至少需要一个已登记权限"), error);
     for (const QString &permission : role.permissions) {
         if (!PermissionCatalog::contains(permission))
             return fail(QStringLiteral("角色包含未知权限：%1").arg(permission), error);
     }
+    for (const QString &permission : role.delegablePermissions)
+        if (!PermissionCatalog::contains(permission))
+            return fail(QStringLiteral("角色包含未知可委派权限：%1").arg(permission), error);
     if (role.rowVersion == 0)
         return fail(QStringLiteral("角色 rowVersion 必须大于零"), error);
     const bool hasCreated = role.createdAtUtc.isValid();

@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -63,7 +64,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     ThreadBoundResource owner;
     QString connectionName;
@@ -91,7 +92,7 @@ MySqlPointCheckpointRepository::connect(
     const QString name = QStringLiteral("powercommscada-point-checkpoint-%1")
         .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);

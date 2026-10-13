@@ -2,7 +2,10 @@
 
 #include "powercommscada/identity/IIdentityRepository.h"
 #include "powercommscada/identity/PasswordVerificationExecutor.h"
+#include "powercommscada/identity/PasswordPolicy.h"
 #include "powercommscada/identity/SessionService.h"
+
+#include <functional>
 
 namespace powercommscada::identity {
 
@@ -12,6 +15,7 @@ struct PasswordChangeRequest
     QString currentPassword;
     QString newPassword;
     QDateTime nowUtc;
+    audit::AuditContext auditContext;
 };
 
 enum class PasswordChangeOutcome
@@ -37,13 +41,17 @@ class PasswordChangeService final
 public:
     PasswordChangeService(IIdentityRepository &identities,
                           SessionService &sessions,
-                          IPasswordVerificationExecutor &passwords);
+                          IPasswordVerificationExecutor &passwords,
+                          std::function<QDateTime()> now = QDateTime::currentDateTimeUtc,
+                          PasswordPolicy policy = {});
     PasswordChangeResult change(PasswordChangeRequest request);
 
 private:
     IIdentityRepository &m_identities;
     SessionService &m_sessions;
     IPasswordVerificationExecutor &m_passwords;
+    std::function<QDateTime()> m_now;
+    PasswordPolicy m_policy;
 };
 
 }  // namespace powercommscada::identity

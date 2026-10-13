@@ -16,4 +16,11 @@ createMySqlAuthenticationWorker(
     std::shared_ptr<const ISecretProvider> secrets,
     QString *error = nullptr);
 
+/// 显式本机维护入口。实例身份服务必须停止；口令只通过部署 SecretRef 读取。
+bool recoverMySqlAdministrator(const AppConfig::IdentitySettings &settings,
+    const ISecretProvider &secrets, QStringView passwordSecretRef,
+    quint64 expectedRowVersion, QString *error = nullptr);
+bool inspectMySqlAdministrator(const AppConfig::IdentitySettings &settings,
+    const ISecretProvider &secrets, identity::UserAccount *account, QString *error = nullptr);
+
 }  // namespace powercommscada::app

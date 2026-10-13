@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include <QJsonDocument>
@@ -23,7 +24,7 @@ public:
     ThreadBoundResource owner;
     QString name = QStringLiteral("event-inbox-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     QSqlDatabase db;
-    ~Impl() { db.close(); db = {}; QSqlDatabase::removeDatabase(name); }
+    ~Impl() { db.close(); db = {}; removeMySqlDatabase(name); }
 };
 MySqlEventInboxRepository::MySqlEventInboxRepository(std::unique_ptr<Impl> impl): m_impl(std::move(impl)) {}
 MySqlEventInboxRepository::~MySqlEventInboxRepository() = default;
@@ -31,7 +32,7 @@ DbResult<std::unique_ptr<MySqlEventInboxRepository>> MySqlEventInboxRepository::
     const MySqlProbeConfig &config, QStringView password) {
     using R = DbResult<std::unique_ptr<MySqlEventInboxRepository>>;
     auto p = std::make_unique<Impl>();
-    p->db = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), p->name);
+    p->db = registerMySqlDatabase(p->name);
     p->db.setHostName(config.host); p->db.setPort(config.port);
     p->db.setDatabaseName(config.databaseName); p->db.setConnectOptions(config.connectOptions);
     if (!p->db.open(config.username, password.toString())) return R::failure(error());

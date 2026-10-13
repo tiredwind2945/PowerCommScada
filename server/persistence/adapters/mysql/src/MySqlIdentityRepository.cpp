@@ -1,4 +1,6 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
@@ -99,7 +101,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
 
     DbResult<void> verifyThread() const
@@ -141,7 +143,7 @@ DbResult<std::unique_ptr<MySqlIdentityRepository>> MySqlIdentityRepository::conn
         QStringLiteral("powercommscada-identity-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(connectionName);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), connectionName);
+    impl->database = registerMySqlDatabase(connectionName);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
@@ -335,6 +337,14 @@ DbResult<void> MySqlIdentityRepository::changePassword(
     QStringView userId, quint64 expectedRowVersion,
     const identity::StoredPasswordHash &password, const QDateTime &nowUtc)
 {
+    return changePasswordAudited(userId,expectedRowVersion,password,nowUtc,{});
+}
+
+DbResult<void> MySqlIdentityRepository::changePasswordAudited(
+    QStringView userId, quint64 expectedRowVersion,
+    const identity::StoredPasswordHash &password, const QDateTime &nowUtc,
+    const identity::audit::AuditContext &context)
+{
     const auto thread = m_impl->verifyThread();
     if (!thread)
         return DbResult<void>::failure(thread.error());
@@ -404,6 +414,22 @@ DbResult<void> MySqlIdentityRepository::changePassword(
                                        QStringLiteral("MYSQL_PASSWORD_SESSIONS_REVOKE_FAILED"));
         m_impl->database.rollback();
         return DbResult<void>::failure(error);
+    }
+    QSqlQuery memberships(m_impl->database);
+    memberships.prepare(QStringLiteral("SELECT project_id FROM iam_project_users WHERE user_id=?"));
+    memberships.addBindValue(userId.toString());
+    if (!memberships.exec()) {
+        m_impl->database.rollback();return DbResult<void>::failure(sqlError(QStringLiteral("无法读取改密审计范围"),memberships.lastError(),QStringLiteral("MYSQL_PASSWORD_AUDIT_SCOPE_FAILED")));
+    }
+    QStringList projectIds;while(memberships.next())projectIds.push_back(memberships.value(0).toString());
+    if(projectIds.isEmpty())projectIds.push_back(QString{});
+    for(const auto &projectId:projectIds) {
+        identity::audit::AuditEvent event;event.projectId=projectId;event.actorId=userId.toString();
+        event.action=QStringLiteral("identity.password.change");event.subjectType=QStringLiteral("human_user");
+        event.subjectId=userId.toString();event.outcome=QStringLiteral("success");event.occurredAtUtc=nowUtc;
+        event.context=context;if(event.context.reasonCode.isEmpty())event.context.reasonCode=QStringLiteral("PASSWORD_CHANGED");
+        const auto saved=appendAuditWithinTransaction(m_impl->database,event);
+        if(!saved){m_impl->database.rollback();return DbResult<void>::failure(saved.error());}
     }
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();

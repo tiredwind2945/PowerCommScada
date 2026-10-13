@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/identity/IdentityAccount.h"
+#include "powercommscada/identity/audit/AuditContext.h"
 #include "powercommscada/persistence/DbContracts.h"
 
 #include <optional>
@@ -32,6 +33,13 @@ public:
             persistence::DbErrorCode::Unavailable,
             QStringLiteral("身份仓储不支持改密"),
             QStringLiteral("IDENTITY_PASSWORD_CHANGE_UNSUPPORTED"), false});
+    }
+    virtual persistence::DbResult<void> changePasswordAudited(
+        QStringView userId, quint64 expectedRowVersion, const StoredPasswordHash &password,
+        const QDateTime &nowUtc, const audit::AuditContext &context)
+    {
+        Q_UNUSED(context);
+        return changePassword(userId,expectedRowVersion,password,nowUtc);
     }
 };
 

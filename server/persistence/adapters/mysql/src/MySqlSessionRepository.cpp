@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -126,7 +127,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
 
     DbResult<void> verifyThread() const
@@ -165,7 +166,7 @@ DbResult<std::unique_ptr<MySqlSessionRepository>> MySqlSessionRepository::connec
         QStringLiteral("powercommscada-session-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(connectionName);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), connectionName);
+    impl->database = registerMySqlDatabase(connectionName);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);

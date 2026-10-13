@@ -1,5 +1,7 @@
 #pragma once
 
+#include "powercommscada/identity/PasswordPolicy.h"
+
 #include <QByteArray>
 #include <QHash>
 #include <QList>
@@ -42,9 +44,11 @@ struct AppConfig
         };
 
         bool enabled = false;
-        /// admin 不存在时创建 admin/admin123、默认工程和全权限角色。
+        /// 安装引导必须显式开启并通过 SecretRef 提供一次性口令。
         /// 已存在 admin 时绝不重建或重置该账号。
-        bool bootstrapDefaultAdministrator = true;
+        bool bootstrapDefaultAdministrator = false;
+        QString bootstrapInitialPasswordSecretRef;
+        powercommscada::identity::PasswordPolicy passwordPolicy;
         MySqlSettings mysql;
         /// 浏览器写请求允许的精确 Origin。生产使用 https；单脚本局域网预览可显式启用私网 http。
         QStringList allowedOrigins;

@@ -1,0 +1,708 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared safe audit event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "stableId",
+    "moduleId",
+    "projectId",
+    "actorId",
+    "action",
+    "subjectType",
+    "subjectId",
+    "outcome",
+    "occurredAt",
+    "context",
+    "details"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "auditEvent"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "stableId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "moduleId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$"
+    },
+    "actorId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "action": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "subjectType": {
+      "enum": [
+        "human_user",
+        "system",
+        "role",
+        "binding",
+        "project",
+        "session",
+        "membership",
+        "equipment",
+        "alarm",
+        "publication_task",
+        "point",
+        "node",
+        "channel",
+        "audit"
+      ]
+    },
+    "subjectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "outcome": {
+      "enum": [
+        "success",
+        "denied",
+        "failed",
+        "conflict"
+      ]
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestId",
+        "sourceId",
+        "reasonCode",
+        "taskId",
+        "commandId",
+        "configRevision",
+        "sessionId",
+        "authzVersion"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})?$"
+        },
+        "sourceId": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})?$"
+        },
+        "reasonCode": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})?$"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$"
+        },
+        "commandId": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$"
+        },
+        "configRevision": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^([A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12})?$"
+        },
+        "authzVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        }
+      }
+    },
+    "details": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "permissionCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "scopeType": {
+          "enum": [
+            "project",
+            "station",
+            "area",
+            "equipment",
+            "point"
+          ]
+        },
+        "scopeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "roleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "trustMode": {
+          "enum": [
+            "unverified",
+            "certificate_fingerprint"
+          ]
+        },
+        "export": {
+          "type": "boolean"
+        },
+        "authzVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "resultCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "expectedRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "previousRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "previousEnabled": {
+          "type": "boolean"
+        },
+        "subjectType": {
+          "enum": [
+            "human_user",
+            "system"
+          ]
+        },
+        "subjectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "validFrom": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": ""
+            },
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          ]
+        },
+        "validUntil": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": ""
+            },
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          ]
+        },
+        "previousRoleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "previousSubjectType": {
+          "enum": [
+            "human_user",
+            "system"
+          ]
+        },
+        "previousSubjectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "previousScopeType": {
+          "enum": [
+            "project",
+            "station",
+            "area",
+            "equipment",
+            "point"
+          ]
+        },
+        "previousScopeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "previousValidFrom": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": ""
+            },
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          ]
+        },
+        "previousValidUntil": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": ""
+            },
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          ]
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 63,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workspace.ops.enter",
+              "workspace.engineering.enter",
+              "workspace.diagnostics.enter",
+              "point.read",
+              "screen.view",
+              "alarm.read",
+              "alarm.export",
+              "alarm.ack",
+              "alarm.shelve",
+              "event.read",
+              "event.export",
+              "history.read",
+              "history.export",
+              "control.request",
+              "control.approve",
+              "control.cancel",
+              "project.read",
+              "project.edit",
+              "equipment.read",
+              "equipment.edit",
+              "project.structure.edit",
+              "channel.edit",
+              "point.edit",
+              "forwarding.read",
+              "forwarding.edit",
+              "screen.edit",
+              "rule.edit",
+              "project.validate",
+              "project.publish",
+              "project.rollback",
+              "project.export",
+              "project.import",
+              "backup.full.export",
+              "backup.full.restore",
+              "iam.user.read",
+              "identity.password.change_self",
+              "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
+              "iam.role.manage",
+              "iam.import",
+              "iam.export",
+              "iam.system.manage",
+              "iam.system.read",
+              "secret.use",
+              "secret.import",
+              "secret.export",
+              "diagnostics.read",
+              "logs.read",
+              "protocol.trace",
+              "network.test",
+              "channel.restart",
+              "protocol.interrogate",
+              "protocol.timeSync",
+              "simulation.manage",
+              "deployment.manage",
+              "project.activate",
+              "database.configure",
+              "audit.read",
+              "audit.export"
+            ]
+          }
+        },
+        "previousPermissions": {
+          "type": "array",
+          "maxItems": 63,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workspace.ops.enter",
+              "workspace.engineering.enter",
+              "workspace.diagnostics.enter",
+              "point.read",
+              "screen.view",
+              "alarm.read",
+              "alarm.export",
+              "alarm.ack",
+              "alarm.shelve",
+              "event.read",
+              "event.export",
+              "history.read",
+              "history.export",
+              "control.request",
+              "control.approve",
+              "control.cancel",
+              "project.read",
+              "project.edit",
+              "equipment.read",
+              "equipment.edit",
+              "project.structure.edit",
+              "channel.edit",
+              "point.edit",
+              "forwarding.read",
+              "forwarding.edit",
+              "screen.edit",
+              "rule.edit",
+              "project.validate",
+              "project.publish",
+              "project.rollback",
+              "project.export",
+              "project.import",
+              "backup.full.export",
+              "backup.full.restore",
+              "iam.user.read",
+              "identity.password.change_self",
+              "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
+              "iam.role.manage",
+              "iam.import",
+              "iam.export",
+              "iam.system.manage",
+              "iam.system.read",
+              "secret.use",
+              "secret.import",
+              "secret.export",
+              "diagnostics.read",
+              "logs.read",
+              "protocol.trace",
+              "network.test",
+              "channel.restart",
+              "protocol.interrogate",
+              "protocol.timeSync",
+              "simulation.manage",
+              "deployment.manage",
+              "project.activate",
+              "database.configure",
+              "audit.read",
+              "audit.export"
+            ]
+          }
+        },
+        "delegablePermissions": {
+          "type": "array",
+          "maxItems": 63,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workspace.ops.enter",
+              "workspace.engineering.enter",
+              "workspace.diagnostics.enter",
+              "point.read",
+              "screen.view",
+              "alarm.read",
+              "alarm.export",
+              "alarm.ack",
+              "alarm.shelve",
+              "event.read",
+              "event.export",
+              "history.read",
+              "history.export",
+              "control.request",
+              "control.approve",
+              "control.cancel",
+              "project.read",
+              "project.edit",
+              "equipment.read",
+              "equipment.edit",
+              "project.structure.edit",
+              "channel.edit",
+              "point.edit",
+              "forwarding.read",
+              "forwarding.edit",
+              "screen.edit",
+              "rule.edit",
+              "project.validate",
+              "project.publish",
+              "project.rollback",
+              "project.export",
+              "project.import",
+              "backup.full.export",
+              "backup.full.restore",
+              "iam.user.read",
+              "identity.password.change_self",
+              "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
+              "iam.role.manage",
+              "iam.import",
+              "iam.export",
+              "iam.system.manage",
+              "iam.system.read",
+              "secret.use",
+              "secret.import",
+              "secret.export",
+              "diagnostics.read",
+              "logs.read",
+              "protocol.trace",
+              "network.test",
+              "channel.restart",
+              "protocol.interrogate",
+              "protocol.timeSync",
+              "simulation.manage",
+              "deployment.manage",
+              "project.activate",
+              "database.configure",
+              "audit.read",
+              "audit.export"
+            ]
+          }
+        },
+        "previousDelegablePermissions": {
+          "type": "array",
+          "maxItems": 63,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workspace.ops.enter",
+              "workspace.engineering.enter",
+              "workspace.diagnostics.enter",
+              "point.read",
+              "screen.view",
+              "alarm.read",
+              "alarm.export",
+              "alarm.ack",
+              "alarm.shelve",
+              "event.read",
+              "event.export",
+              "history.read",
+              "history.export",
+              "control.request",
+              "control.approve",
+              "control.cancel",
+              "project.read",
+              "project.edit",
+              "equipment.read",
+              "equipment.edit",
+              "project.structure.edit",
+              "channel.edit",
+              "point.edit",
+              "forwarding.read",
+              "forwarding.edit",
+              "screen.edit",
+              "rule.edit",
+              "project.validate",
+              "project.publish",
+              "project.rollback",
+              "project.export",
+              "project.import",
+              "backup.full.export",
+              "backup.full.restore",
+              "iam.user.read",
+              "identity.password.change_self",
+              "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
+              "iam.role.manage",
+              "iam.import",
+              "iam.export",
+              "iam.system.manage",
+              "iam.system.read",
+              "secret.use",
+              "secret.import",
+              "secret.export",
+              "diagnostics.read",
+              "logs.read",
+              "protocol.trace",
+              "network.test",
+              "channel.restart",
+              "protocol.interrogate",
+              "protocol.timeSync",
+              "simulation.manage",
+              "deployment.manage",
+              "project.activate",
+              "database.configure",
+              "audit.read",
+              "audit.export"
+            ]
+          }
+        },
+        "currentDisplayName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "previousDisplayName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "currentRoleName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "previousRoleName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "targetUserId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "channelId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "equipmentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "alarmId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "transitionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "ruleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "pointId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "passwordChangeRequired": {
+          "type": "boolean"
+        },
+        "beforeDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "afterDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "changesDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "phase": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "taskState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "fromState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "toState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "availability": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "ruleRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "changedFields": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "displayName",
+              "name",
+              "enabled",
+              "permissions",
+              "delegablePermissions",
+              "scopeType",
+              "scopeId",
+              "subjectType",
+              "subjectId",
+              "roleId",
+              "validFrom",
+              "validUntil",
+              "nodeId",
+              "channelId",
+              "trustMode",
+              "peerIdentity",
+              "passwordChangeRequired",
+              "directory",
+              "rules",
+              "revision",
+              "state",
+              "acknowledgement"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

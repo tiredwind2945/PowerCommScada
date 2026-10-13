@@ -6,6 +6,10 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlMigrations.h
     include/powercommscada/persistence/mysql/MySqlAuthorizationRepository.h
     include/powercommscada/persistence/mysql/MySqlIdentityRepository.h
+    include/powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h
+    include/powercommscada/persistence/mysql/MySqlIdentityMaintenance.h
+    include/powercommscada/persistence/mysql/MySqlAuditAppend.h
+    include/powercommscada/persistence/mysql/MySqlAuditRepository.h
     include/powercommscada/persistence/mysql/MySqlProjectRepository.h
     include/powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h
     include/powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h
@@ -23,6 +27,12 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlMigrations.cpp
     src/MySqlAuthorizationRepository.cpp
     src/MySqlIdentityRepository.cpp
+    src/MySqlIdentityAdministrationRepository.cpp
+    src/MySqlIdentityMaintenance.cpp
+    src/MySqlAuditAppend.cpp
+    src/MySqlAuditRepository.cpp
+    src/MySqlDriverRegistration.h
+    src/MySqlDriverRegistration.cpp
     src/MySqlProjectRepository.cpp
     src/MySqlProjectRevisionRepository.cpp
     src/MySqlNodeRuntimeArtifactRepository.cpp
@@ -231,3 +241,16 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_forwarding_mig
     PREFIX "/powercommscada/migrations/mysql" FILES
     "${_event_migrations}/0028_forwarding_configurations.sql"
     "${_event_migrations}/0028_forwarding_operations.sql")
+
+set(_identity_audit_hardening_migrations)
+foreach(_audit_migration IN ITEMS
+    0029_01_identity_delegable_permissions.sql
+    0029_02_01_legacy_permission_compatibility.sql 0029_02_02_legacy_permission_compatibility.sql
+    0029_02_03_legacy_permission_compatibility.sql 0029_02_04_legacy_permission_compatibility.sql
+    0029_02_05_legacy_permission_compatibility.sql 0029_02_06_legacy_permission_compatibility.sql
+    0029_02_identity_delegable_permissions_backfill.sql 0029_03_shared_audit_context.sql)
+    set_source_files_properties("${_event_migrations}/${_audit_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_audit_migration}")
+    list(APPEND _identity_audit_hardening_migrations "${_event_migrations}/${_audit_migration}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_audit_hardening_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_identity_audit_hardening_migrations})

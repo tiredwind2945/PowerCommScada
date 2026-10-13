@@ -25,7 +25,7 @@ struct AuthorizationPackageRecord
 class AuthorizationPackageCodec
 {
 public:
-    static constexpr quint32 SchemaVersion = 1;
+    static constexpr quint32 SchemaVersion = 2;
 
     static PackageParticipantDescriptor descriptor();
     static QByteArray encode(const AuthorizationPackageRecord &record,

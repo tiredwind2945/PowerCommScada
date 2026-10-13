@@ -1,0 +1,860 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "nextAfter": {
+      "type": "string"
+    },
+    "users": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/user"
+      },
+      "maxItems": 100
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/role"
+      },
+      "maxItems": 100
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      },
+      "maxItems": 100
+    },
+    "systems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/system"
+      },
+      "maxItems": 100
+    },
+    "audit": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/audit"
+      },
+      "maxItems": 100
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "throughAuditId": {
+      "type": "string",
+      "pattern": "^(|0|[1-9][0-9]{0,19})$"
+    },
+    "availableActions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "maxItems": 64
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/session"
+      },
+      "maxItems": 100
+    },
+    "effectiveAccess": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/effectiveAccess"
+      },
+      "maxItems": 100
+    },
+    "permissionDescriptors": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "module",
+          "sensitive"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "module": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "sensitive": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "roleTemplates": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "templateId",
+          "name",
+          "permissions",
+          "delegablePermissions"
+        ],
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "permissions": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9_.]*$"
+            }
+          },
+          "delegablePermissions": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9_.]*$"
+            }
+          }
+        }
+      }
+    },
+    "targetUserId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        {
+          "const": ""
+        }
+      ]
+    },
+    "minimumPasswordCharacters": {
+      "type": "integer",
+      "minimum": 15,
+      "maximum": 128
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "users",
+    "roles",
+    "bindings",
+    "systems",
+    "audit",
+    "permissions",
+    "nextAfter"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "userId",
+        "username",
+        "displayName",
+        "enabled",
+        "passwordChangeRequired",
+        "authzVersion",
+        "rowVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "userId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "passwordChangeRequired": {
+          "type": "boolean"
+        },
+        "authzVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "updatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "roleId",
+        "name",
+        "permissions",
+        "enabled",
+        "rowVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "roleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z0-9_.]*$"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "updatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "delegablePermissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z0-9_.]*$"
+          }
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bindingId",
+        "subjectType",
+        "subjectId",
+        "roleId",
+        "projectId",
+        "scopeType",
+        "scopeId",
+        "validFrom",
+        "validUntil",
+        "enabled",
+        "rowVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "subjectType": {
+          "enum": [
+            "human_user",
+            "system"
+          ]
+        },
+        "subjectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "roleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "scopeType": {
+          "enum": [
+            "project",
+            "station",
+            "area",
+            "equipment",
+            "point"
+          ]
+        },
+        "scopeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "validFrom": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "validUntil": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "updatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        }
+      }
+    },
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "systemId",
+        "projectId",
+        "displayName",
+        "nodeId",
+        "channelId",
+        "peerIdentity",
+        "trustMode",
+        "enabled",
+        "authzVersion",
+        "rowVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "systemId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "channelId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "peerIdentity": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "trustMode": {
+          "enum": [
+            "unverified",
+            "certificate_fingerprint"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "authzVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "updatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "auditId",
+        "projectId",
+        "actorId",
+        "action",
+        "subjectType",
+        "subjectId",
+        "outcome",
+        "occurredAt",
+        "details"
+      ],
+      "properties": {
+        "auditId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "actorId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "subjectType": {
+          "enum": [
+            "human_user",
+            "system",
+            "role",
+            "binding",
+            "project",
+            "session",
+            "membership",
+            "equipment",
+            "alarm",
+            "publication_task",
+            "point",
+            "node",
+            "channel",
+            "audit"
+          ]
+        },
+        "subjectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "outcome": {
+          "enum": [
+            "success",
+            "denied",
+            "failed",
+            "conflict"
+          ]
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "details": {
+          "type": "object",
+          "maxProperties": 32
+        },
+        "moduleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "stableId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "payloadSha256": {
+          "type": "string",
+          "pattern": "^(|[a-f0-9]{64})$"
+        },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requestId",
+            "sessionId",
+            "sourceId",
+            "reasonCode",
+            "taskId",
+            "commandId",
+            "configRevision",
+            "authzVersion"
+          ],
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "sourceId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "reasonCode": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "taskId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "commandId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "configRevision": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "authzVersion": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            }
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "issuedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "lastActivityAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "idleExpiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "absoluteExpiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "revokedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "currentSession": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "userId",
+        "issuedAt",
+        "lastActivityAt",
+        "idleExpiresAt",
+        "absoluteExpiresAt",
+        "revokedAt",
+        "rowVersion",
+        "currentSession"
+      ]
+    },
+    "effectiveAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "roleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "scopeType": {
+          "enum": [
+            "project",
+            "station",
+            "area",
+            "equipment",
+            "point"
+          ]
+        },
+        "scopeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "validFrom": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "validUntil": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z0-9_.]*$"
+          }
+        },
+        "delegablePermissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z0-9_.]*$"
+          }
+        },
+        "roleEnabled": {
+          "type": "boolean"
+        },
+        "bindingEnabled": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "effective",
+            "disabled",
+            "not_yet_valid",
+            "expired",
+            "password_change_required"
+          ]
+        },
+        "subjectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "subjectType": {
+          "const": "human_user"
+        }
+      },
+      "required": [
+        "bindingId",
+        "roleId",
+        "projectId",
+        "scopeType",
+        "scopeId",
+        "validFrom",
+        "validUntil",
+        "permissions",
+        "delegablePermissions",
+        "roleEnabled",
+        "bindingEnabled",
+        "state",
+        "subjectId",
+        "subjectType"
+      ]
+    }
+  }
+}

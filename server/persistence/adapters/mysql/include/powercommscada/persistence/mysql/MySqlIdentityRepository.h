@@ -27,6 +27,9 @@ public:
     DbResult<void> changePassword(QStringView userId, quint64 expectedRowVersion,
                                   const identity::StoredPasswordHash &password,
                                   const QDateTime &nowUtc) override;
+    DbResult<void> changePasswordAudited(QStringView userId, quint64 expectedRowVersion,
+        const identity::StoredPasswordHash &password, const QDateTime &nowUtc,
+        const identity::audit::AuditContext &context) override;
 
 private:
     class Impl;

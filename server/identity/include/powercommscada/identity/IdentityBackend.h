@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/identity/AuthenticationService.h"
+#include "powercommscada/identity/IdentityAdministration.h"
 #include "powercommscada/identity/SessionService.h"
 #include "powercommscada/identity/PasswordChangeService.h"
 #include "powercommscada/identity/UserLookupService.h"
@@ -31,6 +32,11 @@ public:
     {
         Q_UNUSED(request);
         return {UserLookupOutcome::ServiceUnavailable, {}, {}};
+    }
+    virtual AdministrationResult administer(AdministrationRequest request)
+    {
+        Q_UNUSED(request);
+        return {};
     }
     virtual ProjectDirectoryResult listProjects(ProjectDirectoryRequest request)
     {

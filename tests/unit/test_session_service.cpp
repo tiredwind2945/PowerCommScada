@@ -185,6 +185,7 @@ private slots:
     void retriesOneOptimisticActivityConflict();
     void logoutIsIdempotentWithoutLeakingExistence();
     void rejectsMalformedTokensBeforeRepositoryAccess();
+    void mandatoryPasswordChangeNeverExposesAssignedRoles();
 };
 
 void TestSessionService::returnsCurrentContextAndRenewsActivity()
@@ -265,6 +266,23 @@ void TestSessionService::rejectsMalformedTokensBeforeRepositoryAccess()
         {QStringLiteral("not-a-token"), kNow});
     QCOMPARE(logout.outcome, identity::LogoutOutcome::InvalidRequest);
     QCOMPARE(fixture.sessions.revokeCount, 0);
+}
+
+void TestSessionService::mandatoryPasswordChangeNeverExposesAssignedRoles()
+{
+    Fixture fixture;
+    fixture.identities.value->user.passwordChangeRequired = true;
+    fixture.authorizations.value.bindings.front().permissions = {
+        QStringLiteral("workspace.ops.enter"), QStringLiteral("iam.user.manage"),
+        QStringLiteral("iam.role.manage"), QStringLiteral("control.execute")};
+    for (int index = 0; index < 2; ++index) {
+        const auto result = fixture.service.currentSession({fixture.issued.rawToken, kNow, index != 0});
+        QVERIFY(result.succeeded());
+        QVERIFY(result.success->user.passwordChangeRequired);
+        QVERIFY(result.success->authorization.bindings.isEmpty());
+        QVERIFY(result.success->workspaceAccess.availableWorkspaces.isEmpty());
+        QCOMPARE(result.success->authorization.authzVersion, result.success->user.authzVersion);
+    }
 }
 
 QTEST_APPLESS_MAIN(TestSessionService)

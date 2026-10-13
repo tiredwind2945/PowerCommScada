@@ -24,6 +24,7 @@ struct RoleDefinition
     quint64 rowVersion = 1;
     QDateTime createdAtUtc;
     QDateTime updatedAtUtc;
+    QSet<QString> delegablePermissions;
 
     bool operator==(const RoleDefinition &other) const;
 };

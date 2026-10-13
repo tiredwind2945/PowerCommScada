@@ -5,7 +5,9 @@
 #include "powercommscada/identity/PasswordVerificationExecutor.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityMaintenance.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 
 #include <QUuid>
@@ -21,6 +23,7 @@ Q_LOGGING_CATEGORY(lcIdentityBootstrap, "scada.security.identity-bootstrap")
 
 using persistence::mysql::MySqlAuthorizationRepository;
 using persistence::mysql::MySqlIdentityRepository;
+using persistence::mysql::MySqlIdentityAdministrationRepository;
 using persistence::mysql::MySqlProbeConfig;
 using persistence::mysql::MySqlSessionRepository;
 
@@ -96,16 +99,21 @@ class MySqlAuthenticationBackend final
 {
 public:
     MySqlAuthenticationBackend(
+        std::unique_ptr<persistence::mysql::MySqlIdentityMaintenance> maintenance,
         std::unique_ptr<MySqlIdentityRepository> identities,
         std::unique_ptr<MySqlAuthorizationRepository> authorizations,
         std::unique_ptr<MySqlSessionRepository> sessions,
+        std::unique_ptr<MySqlIdentityAdministrationRepository> administration,
         ConfiguredPepperProvider peppers,
         identity::StoredPasswordHash dummyPasswordRecord,
         const AppConfig::IdentitySettings &settings)
-        : m_identities(std::move(identities))
+        : m_maintenance(std::move(maintenance))
+        , m_identities(std::move(identities))
         , m_authorizations(std::move(authorizations))
         , m_sessions(std::move(sessions))
+        , m_administrationRepository(std::move(administration))
         , m_peppers(std::move(peppers))
+        , m_passwordMinimumCharacters(settings.passwordPolicy.minimumCharacters)
         , m_passwords(m_hasher, m_peppers, settings.passwordWorkerCount,
                       settings.passwordMaximumInFlight)
         , m_service(*m_identities, *m_authorizations, *m_sessions,
@@ -113,58 +121,132 @@ public:
                     registeredWorkspaces(), m_hasher)
         , m_sessionService(*m_identities, *m_authorizations, *m_sessions,
                            registeredWorkspaces())
-        , m_passwordChange(*m_identities, m_sessionService, m_passwords)
+        , m_passwordChange(*m_identities, m_sessionService, m_passwords,
+                           QDateTime::currentDateTimeUtc,settings.passwordPolicy)
         , m_userLookup(*m_identities, *m_authorizations, m_sessionService)
         , m_projectDirectory(*m_authorizations, m_sessionService)
+        , m_administration(*m_administrationRepository, m_sessionService, m_passwords,
+                           QDateTime::currentDateTimeUtc,settings.passwordPolicy)
     {
     }
 
     identity::AuthenticationResult authenticate(
         identity::AuthenticationRequest request) override
     {
-        return m_service.authenticate(std::move(request));
+        if(!leaseActive()){wipe(request.password);return {};}
+        const auto now = request.nowUtc;
+        auto auditContext = request.auditContext;
+        QString username = request.username;
+        ScopedStringWipe usernameWipe(username);
+        auto result = m_service.authenticate(std::move(request));
+        QString userId;
+        if (result.success) userId = result.success->user.userId;
+        else {
+            const auto found = m_identities->findForLogin(username);
+            if (found && found.value()) userId = found.value()->user.userId;
+        }
+        if(auditContext.sourceId.isEmpty())auditContext.sourceId=QStringLiteral("identity.worker");
+        auditContext.reasonCode=result.succeeded()?QStringLiteral("AUTHENTICATION_ACCEPTED")
+            : result.outcome==identity::AuthenticationOutcome::RateLimited?QStringLiteral("AUTHENTICATION_RATE_LIMITED"):QStringLiteral("AUTHENTICATION_REJECTED");
+        if(result.success){auditContext.sessionId=result.success->issuedSession.record.sessionId;auditContext.authzVersion=result.success->user.authzVersion;}
+        const auto audit = m_administrationRepository->appendAuthenticationAuditWithContext(
+            u"identity.login", userId,
+            result.succeeded() ? u"success" : u"failed", now,auditContext);
+        if (!audit) {
+            if (result.success) {
+                m_sessionService.logout({result.success->issuedSession.rawToken, now});
+                wipe(result.success->issuedSession.rawToken);
+            }
+            return {identity::AuthenticationOutcome::ServiceUnavailable,
+                identity::AuthenticationDiagnostic::SessionWriteFailed, std::nullopt};
+        }
+        if(!leaseActive()) {
+            if(result.success){m_sessionService.logout({result.success->issuedSession.rawToken,now});wipe(result.success->issuedSession.rawToken);}
+            return {};
+        }
+        if(result.success)result.success->minimumPasswordCharacters=m_passwordMinimumCharacters;
+        return result;
     }
 
     identity::CurrentSessionResult currentSession(
         identity::CurrentSessionRequest request) override
     {
-        return m_sessionService.currentSession(std::move(request));
+        if(!leaseActive()){wipe(request.rawToken);return {};}
+        auto result=m_sessionService.currentSession(std::move(request));
+        if(!leaseActive())return {};
+        if(result.success)result.success->minimumPasswordCharacters=m_passwordMinimumCharacters;
+        return result;
     }
 
     identity::LogoutResult logout(identity::LogoutRequest request) override
     {
-        return m_sessionService.logout(std::move(request));
+        if(!leaseActive()){wipe(request.rawToken);return {identity::LogoutOutcome::ServiceUnavailable};}
+        const auto now = request.nowUtc;
+        auto auditContext=request.auditContext;
+        const auto current = m_sessionService.currentSession({request.rawToken, now, false});
+        auto result = m_sessionService.logout(std::move(request));
+        if(current.success){auditContext.sessionId=current.success->session.sessionId;auditContext.authzVersion=current.success->user.authzVersion;}
+        auditContext.reasonCode=QStringLiteral("SESSION_LOGOUT");
+        if (current.succeeded() && result.succeeded()
+            && !m_administrationRepository->appendAuthenticationAuditWithContext(
+                u"identity.logout", current.success->user.userId, u"success", now,auditContext))
+            return {identity::LogoutOutcome::ServiceUnavailable};
+        return leaseActive()?result:identity::LogoutResult{identity::LogoutOutcome::ServiceUnavailable};
     }
 
     identity::PasswordChangeResult changePassword(
         identity::PasswordChangeRequest request) override
     {
-        return m_passwordChange.change(std::move(request));
+        if(!leaseActive()){wipe(request.rawToken);wipe(request.currentPassword);wipe(request.newPassword);return {identity::PasswordChangeOutcome::ServiceUnavailable};}
+        const auto now = request.nowUtc;
+        auto auditContext=request.auditContext;
+        const auto current = m_sessionService.currentSession({request.rawToken, now, false});
+        auto result = m_passwordChange.change(std::move(request));
+        if(current.success){auditContext.sessionId=current.success->session.sessionId;auditContext.authzVersion=current.success->user.authzVersion;}
+        auditContext.reasonCode=QStringLiteral("PASSWORD_CHANGE_REJECTED");
+        if (current.succeeded() && result.outcome != identity::PasswordChangeOutcome::Success
+            && !m_administrationRepository->appendAuthenticationAuditWithContext(
+                u"identity.password.change", current.success->user.userId, u"failed", now,auditContext))
+            return {identity::PasswordChangeOutcome::ServiceUnavailable};
+        return leaseActive()?result:identity::PasswordChangeResult{identity::PasswordChangeOutcome::ServiceUnavailable};
     }
 
     identity::UserLookupResult lookupUser(
         identity::UserLookupRequest request) override
     {
-        return m_userLookup.lookup(std::move(request));
+        if(!leaseActive()){wipe(request.rawToken);return {identity::UserLookupOutcome::ServiceUnavailable};}
+        auto result=m_userLookup.lookup(std::move(request));return leaseActive()?result:identity::UserLookupResult{identity::UserLookupOutcome::ServiceUnavailable};
     }
 
     identity::UserDirectoryResult listUsers(
         identity::UserDirectoryRequest request) override
     {
-        return m_userLookup.list(std::move(request));
+        if(!leaseActive()){wipe(request.rawToken);return {identity::UserLookupOutcome::ServiceUnavailable};}
+        auto result=m_userLookup.list(std::move(request));return leaseActive()?result:identity::UserDirectoryResult{identity::UserLookupOutcome::ServiceUnavailable};
     }
 
     identity::ProjectDirectoryResult listProjects(
         identity::ProjectDirectoryRequest request) override
     {
-        return m_projectDirectory.list(std::move(request));
+        if(!leaseActive()){wipe(request.rawToken);return {identity::ProjectDirectoryOutcome::ServiceUnavailable};}
+        auto result=m_projectDirectory.list(std::move(request));return leaseActive()?result:identity::ProjectDirectoryResult{identity::ProjectDirectoryOutcome::ServiceUnavailable};
+    }
+
+    identity::AdministrationResult administer(identity::AdministrationRequest request) override
+    {
+        if(!leaseActive()){wipe(request.rawToken);wipe(request.password);return {identity::AdministrationOutcome::ServiceUnavailable};}
+        auto result=m_administration.execute(std::move(request));return leaseActive()?result:identity::AdministrationResult{identity::AdministrationOutcome::ServiceUnavailable};
     }
 
 private:
+    bool leaseActive(){return bool(m_maintenance->verifyLease());}
+    std::unique_ptr<persistence::mysql::MySqlIdentityMaintenance> m_maintenance;
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
     std::unique_ptr<MySqlSessionRepository> m_sessions;
+    std::unique_ptr<MySqlIdentityAdministrationRepository> m_administrationRepository;
     ConfiguredPepperProvider m_peppers;
+    int m_passwordMinimumCharacters = 15;
     identity::PasswordHasher m_hasher;
     identity::LoginAttemptLimiter m_attempts;
     identity::BoundedPasswordVerificationExecutor m_passwords;
@@ -173,6 +255,7 @@ private:
     identity::PasswordChangeService m_passwordChange;
     identity::UserLookupService m_userLookup;
     identity::ProjectDirectoryService m_projectDirectory;
+    identity::IdentityAdministrationService m_administration;
 };
 
 std::unique_ptr<identity::IIdentityBackend> connectBackend(
@@ -182,6 +265,7 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
 {
     QString databasePassword;
     ScopedStringWipe passwordWipe(databasePassword);
+    if(!settings.passwordPolicy.valid()) {if(error)*error=QStringLiteral("部署密码策略无效");return nullptr;}
     if (!settings.mysql.allowEmptyPassword) {
         SecretResolution password = secrets->resolve(
             settings.mysql.passwordSecretRef);
@@ -200,6 +284,16 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     connection.databaseName = settings.mysql.databaseName;
     connection.username = settings.mysql.username;
     connection.connectOptions = settings.mysql.connectOptions;
+
+    auto maintenance = persistence::mysql::MySqlIdentityMaintenance::acquire(connection,databasePassword);
+    if (!maintenance) {
+        if (error) *error = QStringLiteral("身份服务或离线恢复已占用该实例（%1）").arg(maintenance.error().diagnosticCode);
+        return nullptr;
+    }
+    const auto installedAdministrator=maintenance.value()->inspectAdministrator();
+    if(!installedAdministrator&&installedAdministrator.error().code!=persistence::DbErrorCode::NotFound) {
+        if(error)*error=QStringLiteral("无法确认管理员账号状态");return nullptr;
+    }
 
     auto identities = MySqlIdentityRepository::connect(connection,
                                                         databasePassword);
@@ -226,6 +320,13 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
         return nullptr;
     }
 
+    auto administration = MySqlIdentityAdministrationRepository::connect(connection, databasePassword);
+    if (!administration) {
+        if (error) *error = QStringLiteral("MySQL 身份管理仓储初始化失败（%1）")
+            .arg(administration.error().diagnosticCode);
+        return nullptr;
+    }
+
     ConfiguredPepperProvider peppers(secrets,
                                      settings.passwordPepperSecretRefs);
     identity::PasswordHasher hasher;
@@ -239,9 +340,18 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
         return nullptr;
     }
     if (settings.bootstrapDefaultAdministrator
-        && !existingDefaultAdministrator.value().has_value()) {
-        QString bootstrapPassword = QStringLiteral("admin123");
+        && !installedAdministrator) {
+        auto initialPassword = secrets->resolve(settings.bootstrapInitialPasswordSecretRef);
+        if (!initialPassword.succeeded()) {
+            if (error) *error = QStringLiteral("管理员引导口令 SecretRef 无法解析");
+            return nullptr;
+        }
+        QString bootstrapPassword = QString::fromUtf8(initialPassword.value->bytes());
         ScopedStringWipe bootstrapPasswordWipe(bootstrapPassword);
+        if (!settings.passwordPolicy.accepts(bootstrapPassword,u"admin")) {
+            if (error) *error = QStringLiteral("管理员引导口令不满足统一密码策略");
+            return nullptr;
+        }
         identity::PasswordHashCreation bootstrapHash = hasher.create(
             bootstrapPassword, peppers);
         if (!bootstrapHash.succeeded()) {
@@ -263,7 +373,7 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
             qCWarning(lcIdentityBootstrap).noquote()
                 << QStringLiteral(
                        "已创建缺失的默认管理员和待激活默认工程；"
-                       "请在受控环境完成首次登录并尽快替换默认凭据");
+                       "首次登录只能修改引导口令，完成后重新登录");
         }
         const auto verifiedAdministrator =
             identities.value()->findForLogin(QStringLiteral("admin"));
@@ -273,6 +383,16 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
                 *error = QStringLiteral("默认管理员初始化后无法确认完整凭据");
             return nullptr;
         }
+    }
+    if(installedAdministrator&&!existingDefaultAdministrator.value().has_value()) {
+        if(error)*error=QStringLiteral("管理员凭据缺失，请停止实例后执行受控离线恢复");return nullptr;
+    }
+    if (existingDefaultAdministrator.value().has_value()
+        && !existingDefaultAdministrator.value()->user.passwordChangeRequired
+        && hasher.verify(u"admin123",existingDefaultAdministrator.value()->password,peppers)
+            == identity::PasswordVerification::Match) {
+        if (error) *error = QStringLiteral("检测到历史默认管理员口令；请停止服务后执行受控离线恢复");
+        return nullptr;
     }
     QString dummyPassword =
         QUuid::createUuid().toString(QUuid::WithoutBraces)
@@ -286,12 +406,61 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     }
 
     return std::make_unique<MySqlAuthenticationBackend>(
-        identities.takeValue(), authorizations.takeValue(),
-        sessions.takeValue(), std::move(peppers),
+        maintenance.takeValue(), identities.takeValue(), authorizations.takeValue(),
+        sessions.takeValue(), administration.takeValue(), std::move(peppers),
         std::move(*dummy.record), settings);
 }
 
 }  // namespace
+
+bool recoverMySqlAdministrator(const AppConfig::IdentitySettings &settings,
+    const ISecretProvider &secrets,QStringView passwordSecretRef,quint64 expectedRowVersion,QString *error)
+{
+    if (!settings.enabled || !EnvironmentSecretProvider::isValidReference(passwordSecretRef)
+        || !expectedRowVersion) {
+        if(error)*error=QStringLiteral("离线恢复需要有效身份配置、口令 SecretRef 和账号 CAS 版本");
+        return false;
+    }
+    QString databasePassword;ScopedStringWipe wipeDatabase(databasePassword);
+    if(!settings.mysql.allowEmptyPassword) {
+        auto secret=secrets.resolve(settings.mysql.passwordSecretRef);
+        if(!secret.succeeded()){if(error)*error=QStringLiteral("恢复所需数据库 SecretRef 无法解析");return false;}
+        databasePassword=QString::fromUtf8(secret.value->bytes());
+    }
+    MySqlProbeConfig connection;connection.host=settings.mysql.host;connection.port=settings.mysql.port;
+    connection.databaseName=settings.mysql.databaseName;connection.username=settings.mysql.username;connection.connectOptions=settings.mysql.connectOptions;
+    auto lease=persistence::mysql::MySqlIdentityMaintenance::acquire(connection,databasePassword);
+    if(!lease){if(error)*error=QStringLiteral("请停止该实例身份服务后再恢复（%1）").arg(lease.error().diagnosticCode);return false;}
+    auto secret=secrets.resolve(passwordSecretRef);
+    if(!secret.succeeded()){if(error)*error=QStringLiteral("恢复口令 SecretRef 无法解析");return false;}
+    QString temporary=QString::fromUtf8(secret.value->bytes());ScopedStringWipe wipeTemporary(temporary);
+    if(!settings.passwordPolicy.accepts(temporary,u"admin")){if(error)*error=QStringLiteral("恢复口令不满足统一密码策略");return false;}
+    const auto secretAlias=std::shared_ptr<const ISecretProvider>(&secrets,[](const ISecretProvider*){});
+    ConfiguredPepperProvider peppers(secretAlias,settings.passwordPepperSecretRefs);
+    auto hash=identity::PasswordHasher{}.create(temporary,peppers);
+    if(!hash.succeeded()){if(error)*error=QStringLiteral("恢复口令摘要计算失败");return false;}
+    auto recovered=lease.value()->recoverAdministrator(expectedRowVersion,*hash.record,QDateTime::currentDateTimeUtc());
+    if(!recovered){if(error)*error=QStringLiteral("离线恢复未完成（%1），请核验记录后再操作").arg(recovered.error().diagnosticCode);return false;}
+    return true;
+}
+
+bool inspectMySqlAdministrator(const AppConfig::IdentitySettings &settings,
+    const ISecretProvider &secrets,identity::UserAccount *account,QString *error)
+{
+    if(!settings.enabled||!account){if(error)*error=QStringLiteral("身份配置未启用");return false;}
+    QString password;ScopedStringWipe wipePassword(password);
+    if(!settings.mysql.allowEmptyPassword) {
+        auto secret=secrets.resolve(settings.mysql.passwordSecretRef);
+        if(!secret.succeeded()){if(error)*error=QStringLiteral("数据库 SecretRef 无法解析");return false;}
+        password=QString::fromUtf8(secret.value->bytes());
+    }
+    MySqlProbeConfig config;config.host=settings.mysql.host;config.port=settings.mysql.port;config.databaseName=settings.mysql.databaseName;config.username=settings.mysql.username;config.connectOptions=settings.mysql.connectOptions;
+    auto lease=persistence::mysql::MySqlIdentityMaintenance::acquire(config,password);
+    if(!lease){if(error)*error=QStringLiteral("请停止该实例身份服务后再查询恢复版本");return false;}
+    const auto inspected=lease.value()->inspectAdministrator();
+    if(!inspected){if(error)*error=QStringLiteral("无法读取管理员恢复版本（%1）").arg(inspected.error().diagnosticCode);return false;}
+    *account=inspected.value();return true;
+}
 
 std::unique_ptr<identity::BoundedAuthenticationWorker>
 createMySqlAuthenticationWorker(

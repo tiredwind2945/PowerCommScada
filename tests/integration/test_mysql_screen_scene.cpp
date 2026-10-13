@@ -129,7 +129,7 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     options.connection = config; options.actor = QStringLiteral("screen-scene-test"); options.backupConfirmed = true;
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
-    QCOMPARE(applied.value().versionAfter, quint64(19));
+    QCOMPARE(applied.value().versionAfter, migrations.value().constLast().logicalVersion);
     QVERIFY(MySqlMigrationRunner::apply(options, {}, migrations.value()));
     auto projects = MySqlProjectRepository::connect(config, {}); QVERIFY(projects);
     project::Project p; p.projectId = "screen-project"; p.name = "屏幕回归";

@@ -68,7 +68,7 @@ void EventHistoryPersistenceTest::realMySqlIdempotencyCheckpointsAndRestart() {
     MySqlProbeConfig db;db.host=QStringLiteral("127.0.0.1");db.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));db.databaseName=database;db.username=QStringLiteral("root");
     const auto migrations=loadMySqlMigrations();QVERIFY(migrations);
     MySqlMigrationOptions options;options.connection=db;options.actor=QStringLiteral("event-history-test");options.backupConfirmed=true;
-    auto migration=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migration,migration?"":qPrintable(migration.error().diagnosticCode));QCOMPARE(migration.value().versionAfter,quint64(19));
+    auto migration=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migration,migration?"":qPrintable(migration.error().diagnosticCode));QCOMPARE(migration.value().versionAfter,migrations.value().constLast().logicalVersion);
     migration=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY(migration);
     auto projects=MySqlProjectRepository::connect(db,{});QVERIFY(projects);
     project::Project p;p.projectId=stream.projectId;p.name=QStringLiteral("event history");p.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(p));

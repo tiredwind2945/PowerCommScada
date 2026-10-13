@@ -30,6 +30,8 @@ struct RoleBinding
     QDateTime validFrom;
     QDateTime validUntil;
     bool enabled = true;
+    /// Explicit grant authority; it never authorizes executing these actions.
+    QSet<QString> delegablePermissions;
 };
 
 /// 待访问资源及其祖先范围。访问设备时可同时给出所属站点/区域，供上级范围匹配。

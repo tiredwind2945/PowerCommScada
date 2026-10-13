@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 
 #include <QCryptographicHash>
@@ -10,8 +11,6 @@
 namespace powercommscada::persistence::mysql {
 namespace {
 
-const QString kDriverName = QStringLiteral("QMYSQL");
-
 class RegisteredConnection
 {
 public:
@@ -20,7 +19,7 @@ public:
     {
     }
 
-    ~RegisteredConnection() { QSqlDatabase::removeDatabase(m_name); }
+    ~RegisteredConnection() { removeMySqlDatabase(m_name); }
 
 private:
     QString m_name;
@@ -283,7 +282,7 @@ DbResult<MySqlMigrationReport> MySqlMigrationRunner::apply(
         QStringLiteral("powercommscada-migration-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     RegisteredConnection registration(connectionName);
-    QSqlDatabase database = QSqlDatabase::addDatabase(kDriverName, connectionName);
+    QSqlDatabase database = registerMySqlDatabase(connectionName);
     database.setHostName(options.connection.host);
     database.setPort(options.connection.port);
     database.setDatabaseName(options.connection.databaseName);

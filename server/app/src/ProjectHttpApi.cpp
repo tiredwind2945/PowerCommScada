@@ -2256,6 +2256,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createPublicationTaskWithScope(
     }
     auto requestData = *parsed;
     requestData.activationRequired = activationRequired;
+    requestData.auditContext.requestId=request.requestId;
+    requestData.auditContext.sourceId=request.peerAddress.isEmpty()?QStringLiteral("transport"):QStringLiteral("peer:")+request.peerAddress;
     auto current = m_worker.submit(identity::CurrentSessionRequest{
         QString::fromLatin1(session.value), {}, false});
     wipe(session.value);

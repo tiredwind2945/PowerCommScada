@@ -56,7 +56,10 @@ TaskResult createAuthorized(IPublicationTaskRepository &repository,
             && !evaluator.allows(session.user.userId, session.authorization.bindings,
                                  QStringLiteral("project.activate"), resource, now)))
         return denied(QStringLiteral("PUBLICATION_CREATE_PERMISSION_DENIED"));
-    return repository.createPendingFromStored(request, session.user.userId);
+    auto auditedRequest=request;
+    auditedRequest.auditContext.sessionId=session.session.sessionId;
+    auditedRequest.auditContext.authzVersion=session.user.authzVersion;
+    return repository.createPendingFromStored(auditedRequest, session.user.userId);
 }
 } // namespace
 

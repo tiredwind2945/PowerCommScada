@@ -1,3 +1,4 @@
+#include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlScreenSceneRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
@@ -52,7 +53,7 @@ public:
     {
         database.close();
         database = QSqlDatabase();
-        QSqlDatabase::removeDatabase(connectionName);
+        removeMySqlDatabase(connectionName);
     }
     ThreadBoundResource owner;
     QString connectionName;
@@ -76,7 +77,7 @@ DbResult<std::unique_ptr<MySqlScreenSceneRepository>> MySqlScreenSceneRepository
             QStringLiteral("MYSQL_SCREEN_CONFIG_INCOMPLETE")));
     const auto name = QStringLiteral("powercommscada-screen-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     auto impl = std::make_unique<Impl>(name);
-    impl->database = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), name);
+    impl->database = registerMySqlDatabase(name);
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);

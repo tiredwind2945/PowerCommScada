@@ -1,0 +1,331 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "section": {
+      "enum": [
+        "users",
+        "roles",
+        "bindings",
+        "systems",
+        "audit",
+        "permissions",
+        "sessions",
+        "access",
+        "memberCandidate",
+        "capabilities"
+      ]
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "after": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "fromUtc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "untilUtc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "actorId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "action": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "outcome": {
+      "enum": [
+        "success",
+        "failed",
+        "denied",
+        "conflict"
+      ]
+    },
+    "subjectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "export": {
+      "const": "true"
+    },
+    "throughAuditId": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "userId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "search": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "userStatus": {
+      "enum": [
+        "all",
+        "enabled",
+        "disabled",
+        "unassigned"
+      ]
+    },
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "moduleId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "commandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "reasonCode": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "relatedUserId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "section"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "section": {
+            "not": {
+              "const": "audit"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "fromUtc"
+              ]
+            },
+            {
+              "required": [
+                "untilUtc"
+              ]
+            },
+            {
+              "required": [
+                "actorId"
+              ]
+            },
+            {
+              "required": [
+                "action"
+              ]
+            },
+            {
+              "required": [
+                "outcome"
+              ]
+            },
+            {
+              "required": [
+                "subjectId"
+              ]
+            },
+            {
+              "required": [
+                "export"
+              ]
+            },
+            {
+              "required": [
+                "throughAuditId"
+              ]
+            },
+            {
+              "required": [
+                "moduleId"
+              ]
+            },
+            {
+              "required": [
+                "requestId"
+              ]
+            },
+            {
+              "required": [
+                "taskId"
+              ]
+            },
+            {
+              "required": [
+                "commandId"
+              ]
+            },
+            {
+              "required": [
+                "reasonCode"
+              ]
+            },
+            {
+              "required": [
+                "relatedUserId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "section": {
+            "enum": [
+              "sessions",
+              "access"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "userId"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "section": {
+            "not": {
+              "const": "users"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "search"
+              ]
+            },
+            {
+              "required": [
+                "userStatus"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "section": {
+            "const": "memberCandidate"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "username"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "after"
+              ]
+            },
+            {
+              "required": [
+                "limit"
+              ]
+            },
+            {
+              "required": [
+                "userId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "section": {
+            "not": {
+              "const": "memberCandidate"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "username"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "section": {
+            "not": {
+              "enum": [
+                "bindings",
+                "sessions",
+                "access"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "userId"
+          ]
+        }
+      }
+    }
+  ]
+}

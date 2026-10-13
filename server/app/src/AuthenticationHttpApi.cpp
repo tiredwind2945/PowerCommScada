@@ -6,12 +6,21 @@
 #include <QJsonParseError>
 #include <QLoggingCategory>
 #include <QRegularExpression>
+#include <QUuid>
 
 Q_LOGGING_CATEGORY(lcAuthenticationAudit, "scada.security.authentication")
 
 namespace powercommscada::app {
 using namespace session_http;
 namespace {
+
+identity::audit::AuditContext auditContext(const transport::HttpRequest &request,QString source = {})
+{
+    identity::audit::AuditContext result;
+    result.requestId=request.requestId.isEmpty()?QUuid::createUuid().toString(QUuid::WithoutBraces):request.requestId;
+    result.sourceId=source.isEmpty()?(request.peerAddress.isEmpty()?QStringLiteral("transport"):QStringLiteral("peer:")+request.peerAddress):QStringLiteral("trusted:")+source;
+    return result;
+}
 
 QJsonObject workspaceJson(const identity::WorkspaceDefinition &workspace)
 {
@@ -41,7 +50,7 @@ QJsonObject sessionJson(const identity::UserAccount &user,
                         const identity::AuthorizationSnapshot &authorization,
                         const identity::SessionRecord &session,
                         const identity::WorkspaceAccessResult &workspaceAccess,
-                        QByteArrayView csrfToken)
+                        QByteArrayView csrfToken,int minimumPasswordCharacters)
 {
     QJsonArray workspaces;
     for (const auto &workspace : workspaceAccess.availableWorkspaces)
@@ -51,7 +60,8 @@ QJsonObject sessionJson(const identity::UserAccount &user,
         {QStringLiteral("user"),
          QJsonObject{{QStringLiteral("userId"), user.userId},
                      {QStringLiteral("username"), user.username},
-                     {QStringLiteral("displayName"), user.displayName}}},
+                     {QStringLiteral("displayName"), user.displayName},
+                     {QStringLiteral("passwordChangeRequired"), user.passwordChangeRequired}}},
         {QStringLiteral("authzVersion"),
          QString::number(authorization.authzVersion)},
         {QStringLiteral("session"),
@@ -60,6 +70,7 @@ QJsonObject sessionJson(const identity::UserAccount &user,
                      {QStringLiteral("absoluteExpiresAt"),
                       session.absoluteExpiresAtUtc.toString(Qt::ISODateWithMs)}}},
         {QStringLiteral("availableWorkspaces"), workspaces},
+        {QStringLiteral("minimumPasswordCharacters"),minimumPasswordCharacters},
         {QStringLiteral("csrfToken"),
          QString::fromLatin1(csrfToken.data(), csrfToken.size())},
     };
@@ -257,6 +268,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
             context, 400, QStringLiteral("AUTH_REQUEST_INVALID"),
             QStringLiteral("登录请求无效")));
     }
+    parsed->auditContext = auditContext(request,source.sourceKey);
     auto submission = m_worker.submit(std::move(*parsed));
     if (!submission.accepted()) {
         qCInfo(lcAuthenticationAudit).noquote()
@@ -286,7 +298,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
             auto response = transport::HttpResponse::json(
                 sessionJson(success.user, success.authorization,
                             success.issuedSession.record,
-                            success.workspaceAccess, requestToken));
+                            success.workspaceAccess, requestToken,success.minimumPasswordCharacters));
             response.headers.push_back(
                 {QByteArrayLiteral("Set-Cookie"),
                  setCookie(kSessionCookieName, rawToken, true)});
@@ -345,7 +357,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::currentSession(
             auto response = transport::HttpResponse::json(
                 sessionJson(success.user, success.authorization,
                             success.session, success.workspaceAccess,
-                            requestToken));
+                            requestToken,success.minimumPasswordCharacters));
             wipe(requestToken);
             disableCaching(&response);
             return response;
@@ -397,7 +409,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::logout(
     }
 
     auto submission = m_worker.submit(identity::LogoutRequest{
-        QString::fromLatin1(session.value), {}});
+        QString::fromLatin1(session.value), {},auditContext(request)});
     wipe(session.value);
     if (!submission.accepted()) {
         return ready(unavailableResponse(
@@ -457,6 +469,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::changePassword(
                                  QStringLiteral("AUTH_REQUEST_INVALID"),
                                  QStringLiteral("改密请求无效")));
     }
+    parsed->auditContext = auditContext(request);
     auto submission = m_worker.submit(std::move(*parsed));
     if (!submission.accepted()) {
         return ready(unavailableResponse(
