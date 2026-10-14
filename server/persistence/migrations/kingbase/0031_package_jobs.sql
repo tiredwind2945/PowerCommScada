@@ -1,0 +1,26 @@
+-- kingbase migration input; real target database verification remains required.
+CREATE TABLE package_jobs (
+    job_id VARCHAR(64) NOT NULL,
+    operation_id VARCHAR(64) NOT NULL,
+    actor_id VARCHAR(64) NOT NULL,
+    artifact_id VARCHAR(64) NOT NULL,
+    artifact_sha256 VARCHAR(64) NOT NULL,
+    source_identity_domain_id VARCHAR(128) NOT NULL,
+    manifest_sha256 VARCHAR(64) NOT NULL,
+    validation_report_sha256 VARCHAR(64) NOT NULL,
+    staging_report_sha256 VARCHAR(64) NOT NULL,
+    rejection_code VARCHAR(64) NOT NULL,
+    job_state VARCHAR(32) NOT NULL,
+    row_version NUMERIC(20,0) NOT NULL,
+    created_at_utc TIMESTAMP(3) NOT NULL,
+    updated_at_utc TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (job_id),
+    CONSTRAINT uq_package_job_operation UNIQUE (operation_id),
+    CONSTRAINT uq_package_job_artifact UNIQUE (artifact_id),
+    CONSTRAINT chk_package_job_state CHECK (job_state IN ('uploaded','validating','staged','committing','pending_activation','rejected','cancelled','interrupted')),
+    CONSTRAINT chk_package_job_version CHECK (row_version BETWEEN 1 AND 18446744073709551615),
+    CONSTRAINT chk_package_job_times CHECK (updated_at_utc >= created_at_utc),
+    CONSTRAINT chk_package_job_hashes CHECK (CHAR_LENGTH(artifact_sha256)=64 AND CHAR_LENGTH(manifest_sha256) IN (0,64) AND CHAR_LENGTH(validation_report_sha256) IN (0,64) AND CHAR_LENGTH(staging_report_sha256) IN (0,64)),
+    CONSTRAINT chk_package_job_rejected CHECK (job_state<>'rejected' OR CHAR_LENGTH(rejection_code)>0),
+    CONSTRAINT chk_package_job_staged CHECK (job_state NOT IN ('staged','committing','pending_activation') OR (CHAR_LENGTH(source_identity_domain_id)>0 AND CHAR_LENGTH(manifest_sha256)=64 AND CHAR_LENGTH(validation_report_sha256)=64 AND CHAR_LENGTH(staging_report_sha256)=64))
+)

@@ -4,6 +4,13 @@
 namespace powercommscada::event {
 struct EventInputBatch { QString projectId, nodeId, streamId; QJsonArray events; };
 struct EventReceipt { QString checkpointId; quint64 nextSequence = 0; };
+// Exact event_input_streams row. Revisions and source generations belong to
+// individual raw events; this archival watermark carries no live session trust.
+struct EventInputStreamCheckpoint {
+    QString projectId, nodeId, streamId;
+    quint64 nextSequence = 1;
+    QString checkpointId;
+};
 // Stores recoverable raw input and deduplication atomically. No alarm, history,
 // notification or control consumer is claimed by a local persistence receipt.
 class IEventInboxRepository {

@@ -8,6 +8,8 @@ SCADA 工程画面编辑与运行只读展示共用模块。`ScreenEditor.jsx` �
 
 DWG 可先使用单独安装的 ODA File Converter 转换。本仓提供 `python3 tests/tools/convert_cad_for_screens.py input.dwg --output output.dxf`（无桌面的 Linux 可加 `--headless`）；在临时副本上转换，原图和已有输出不覆盖。浏览器导入和处理在本机 Worker 内完成，不上传原 CAD 或调用设备服务。ASCII DXF 不等于所有实体都支持：常用线、折线、圆弧、圆、文字和二维块展开可读，代理、填充等未支持实体明确报告；外部参照和阵列块需在 CAD 中处理后再导入。
 
+正式 SCADA 构建将 CAD Worker 及其依赖合并为独立 ES module `assets/cad-layout-worker.js`，与主 bundle 一起声明为 CMake 构建输出并编入 Qt Resource。服务只注册固定同源路径 `/assets/cad-layout-worker.js`，按 JavaScript MIME 返回并保留 `no-store`、`nosniff` 与 `same-origin` 头；页面 CSP 限制 `worker-src 'self'`。静态资源不是业务 API，不读取请求指定的文件路径。该交付路径需由 Application 资源集成测试和正式 Qt 页面的 DXF 读取共同验证，预览服务能读取产物不代表 Qt 已正确装配。
+
 `layout-25d.mjs` 严格校验本地布局 v1（[schema](../../../contracts/screens/layout/v1/layout.schema.json)），投影成普通 Scene v1 的地坪/墙面/文字和已有设备图元；局部比例保留，墙体及设备高度为示意。最多 24 房间、28 设备、96 墙段，绑定槽预算最多 32；最终仍受 2000 图元和 2 MiB 场景限制。布局可单独导出/导入 JSON，示例见 [动环布局](../../../config/screens/layout-25d.environment.example.json)。布局文件不是新的服务端实体；保存到工程的只有既有场景。
 
 生成回到编辑器时仍未保存，不自动发布或绑定真实点位。已有画面 ID、未保存编辑、只读上下文及画面数量上限均阻止覆盖/生成；保存继续复用现有当前授权、Origin/CSRF 和双 CAS。实际验证及未支持范围见 [生成实施记录](../../../docs/architecture/2.5D区域监控图生成实施记录.md)。

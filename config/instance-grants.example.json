@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "instanceId": "installation-a",
+  "grants": [
+    {
+      "grantId": "instance-maintenance-1",
+      "instanceId": "installation-a",
+      "subjectId": "replace-with-human-user-id",
+      "permissions": [
+        "backup.full.export",
+        "backup.full.restore",
+        "iam.export",
+        "iam.import",
+        "secret.export",
+        "secret.import"
+      ],
+      "authzVersion": "1",
+      "validFrom": "2026-10-13T00:00:00.000Z",
+      "validUntil": "2026-10-14T00:00:00.000Z",
+      "enabled": false
+    }
+  ]
+}

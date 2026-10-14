@@ -486,6 +486,8 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(html.contains(QByteArrayLiteral("id=\"ops-point-form\"")));
     QVERIFY(html.contains(QByteArrayLiteral("/assets/login.js")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("default-src 'self'")));
+    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("worker-src 'self';")));
+    QVERIFY(!contentSecurityPolicy.contains(QByteArrayLiteral("blob:")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
     QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("connect-src 'self' ws: wss:")));
 
@@ -512,6 +514,19 @@ void TestApplication::servesEmbeddedWebLoginPage()
     QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
     QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/draft-channels/list")));
     QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/iam/administration")));
+    QVERIFY(channelScript.contains(QByteArrayLiteral("/assets/cad-layout-worker.js")));
+    QHash<QByteArray, QByteArray> workerHeaders;
+    const auto cadWorker = requestBytes(&client,
+        QUrl(baseUrl + QStringLiteral("/assets/cad-layout-worker.js")),
+        &statusCode, &contentType, nullptr, &workerHeaders);
+    QCOMPARE(statusCode, 200);
+    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
+    QVERIFY(cadWorker.contains(QByteArrayLiteral("self.onmessage")));
+    QVERIFY(cadWorker.contains(QByteArrayLiteral("postMessage")));
+    QVERIFY(cadWorker.contains(QByteArrayLiteral("DXF")));
+    QCOMPARE(workerHeaders.value(QByteArrayLiteral("cache-control")), QByteArrayLiteral("no-store"));
+    QCOMPARE(workerHeaders.value(QByteArrayLiteral("x-content-type-options")), QByteArrayLiteral("nosniff"));
+    QCOMPARE(workerHeaders.value(QByteArrayLiteral("cross-origin-resource-policy")), QByteArrayLiteral("same-origin"));
     QVERIFY(html.contains(QByteArrayLiteral("id=\"identity-management-root\"")));
     const auto channelStyles = requestBytes(&client,
         QUrl(baseUrl + QStringLiteral("/assets/channel-ui.css")), &statusCode, &contentType);
@@ -586,6 +601,8 @@ void TestApplication::servesOnlyRegisteredWorkspaceHomeAssets()
              QStringLiteral("/assets/home/index.html"),
              QStringLiteral("/assets/home/home-brand.png/extra"),
              QStringLiteral("/assets/home/%2e%2e%2flogin.js"),
+             QStringLiteral("/assets/cad-layout-worker-unregistered.js"),
+             QStringLiteral("/assets/cad-layout-worker.js/extra"),
              QStringLiteral("/assets/workspace-home.css")}) {
         requestBytes(&client, QUrl(baseUrl + path), &statusCode, &contentType);
         QCOMPARE(statusCode, 404);

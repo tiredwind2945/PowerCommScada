@@ -406,17 +406,19 @@ async function main() {
       await page.locator("#engineering-nav-screens").click();
       await page.getByRole("button", {name: "新建画面", exact: true}).click();
       const newScene = page.locator("form.sc-new");
-      await newScene.getByLabel(/^画面 ID/).fill("loop-screen");
-      await newScene.getByLabel("名称", {exact: true}).fill("10kV 主接线监控图");
+      await newScene.locator(".sc-new-advanced > summary").click();
+      await newScene.getByLabel("新建画面 ID", {exact: true}).fill("loop-screen");
+      await newScene.getByLabel("新建画面名称", {exact: true}).fill("10kV 主接线监控图");
       await newScene.getByRole("button", {name: "创建", exact: true}).click();
       assert.ok(await page.locator("#screen-management-root svg.sc-scene").isVisible());
       await page.locator('#screen-management-root [data-element-kind="breaker"]').first().click();
-      await clickApi(".sc-properties button:has-text('读取点目录')", "/api/v1/screens/points", "GET");
-      await page.getByLabel("绑定逻辑点", {exact: true}).selectOption(JSON.stringify(["loop-point", "loop-node"]));
+      await page.locator(".sc-properties").getByRole("button", {name: "配置点位与状态 →", exact: true}).click();
+      await clickApi(".sc-properties button:has-text('刷新点目录')", "/api/v1/screens/points", "GET");
+      await page.locator("#screen-management-root").getByLabel("绑定逻辑点", {exact: true}).selectOption(JSON.stringify(["loop-point", "loop-node"]));
       const storedScreen = await clickApi("button.sc-primary:has-text('保存草稿')", "/api/v1/screens/draft", "PUT");
       assert.equal(storedScreen.scene.screenId, "loop-screen");
       assert.equal(storedScreen.scene.elements.filter(element => element.binding).length, 1);
-      assert.equal(await page.getByLabel("绑定逻辑点", {exact: true}).inputValue(), JSON.stringify(["loop-point", "loop-node"]), "saved binding remains selected while picker pages reload");
+      assert.equal(await page.locator("#screen-management-root").getByLabel("绑定逻辑点", {exact: true}).inputValue(), JSON.stringify(["loop-point", "loop-node"]), "saved binding remains selected while picker pages reload");
       assert.equal((await status()).clients, 0, "saving graphics must not start collection");
       const beforePublish = await context.request.get(`${origin}/api/v1/screens/published?projectId=default-project&screenId=loop-screen`);
       assert.equal(beforePublish.status(), 404, "draft is unavailable as running screen");
@@ -428,6 +430,8 @@ async function main() {
       fs.mkdirSync(graphicsDir, {recursive: true});
       await page.locator("#screen-management-root").screenshot({path: `${graphicsDir}/editor.png`});
       console.log("PASS: real browser scene template → point selector → MySQL draft save → isolated preview");
+      if (process.env.POWERCOMMSCADA_LOOP_CAD === "1")
+        await require("./cad_layout_scenario.cjs").createDraft({page, context, origin, clickApi, until});
     }
 
     if (alarmsEnabled) {
@@ -520,7 +524,17 @@ async function main() {
       const graphicsDir = process.env.POWERCOMMSCADA_SCREEN_ARTIFACT_DIR || "/tmp/powercommscada-screen-browser";
       await page.locator("#screen-runtime-root").screenshot({path: `${graphicsDir}/runtime.png`});
       await clickApi('#screen-runtime-root [aria-label="读取已发布画面"]', "/api/v1/screens/published", "GET");
-      await until(() => page.getByLabel("已发布画面", {exact: true}).inputValue(), value => value === "loop-screen", "single published scene reauthorized and selected after refresh");
+      if (process.env.POWERCOMMSCADA_LOOP_CAD === "1") {
+        await until(() => page.getByLabel("已发布画面", {exact: true}).locator('option[value="loop-screen"]').count(),
+          value => value === 1, "multiple published scenes are reauthorized after refresh");
+        assert.equal(await page.getByLabel("已发布画面", {exact: true}).inputValue(), "",
+          "multiple published scenes require an explicit selection");
+        const cadPublished = await context.request.get(`${origin}/api/v1/screens/published?projectId=default-project&screenId=loop-cad-screen`);
+        assert.equal(cadPublished.status(), 200);
+        assert.equal((await cadPublished.json()).scene.screenId, "loop-cad-screen");
+      } else {
+        await until(() => page.getByLabel("已发布画面", {exact: true}).inputValue(), value => value === "loop-screen", "single published scene reauthorized and selected after refresh");
+      }
       await page.getByLabel("已发布画面", {exact: true}).selectOption("loop-screen");
       await until(() => page.locator(".sc-runtime-metric").first().locator("strong").textContent(), value => value.replace(/\s/g, "") === "1/1", "same scene selectable after list refresh");
       console.log("PASS: published graphics → authorized real HTTP/WS point state → shared SVG renderer");
@@ -538,7 +552,11 @@ async function main() {
       value => value !== previousValue, "real WebSocket update");
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
       await page.locator("#ops-tab-screen").click();
-      await until(() => page.locator("#screen-runtime-root svg").textContent(), value => value.includes("分闸"), "breaker state follows real point update");
+      await until(() => page.getByLabel("已发布画面", {exact: true}).locator('option[value="loop-screen"]').count(),
+        value => value === 1, "published scene choice after returning to the runtime tab");
+      if (await page.getByLabel("已发布画面", {exact: true}).inputValue() !== "loop-screen")
+        await page.getByLabel("已发布画面", {exact: true}).selectOption("loop-screen");
+      await until(() => page.locator("#screen-runtime-root svg.sc-scene").textContent(), value => value.includes("分闸"), "breaker state follows real point update");
       await openDetails("#ops-point-tools");
       await page.locator("#ops-monitor-button").click();
       await textIs("#ops-availability", "当前");
@@ -751,12 +769,17 @@ async function main() {
       await showPublication();
       await clickApi("#publication-task-button", "/api/v1/publication-tasks", "GET");
       await textIs("#publication-dispatch-button", "核查节点实际配置");
+      // The shipped shell transfers an accepted legacy task to the common
+      // workflow. Its advanced button is intentionally disabled to prevent
+      // competing dispatch paths; use the visible read-only recovery action.
+      assert.equal(await page.locator("#publication-dispatch-button").isDisabled(), true);
+      await textIs("#publication-flow-prepare", "核查节点状态");
       const noCsrf = await context.request.post(`${origin}/api/v1/publication-tasks/reconcile`, {
         data: {schemaVersion: "1", projectId: "default-project", publicationId: "loop-publication-2", nodeId: "loop-node"}
       });
       assert.equal(noCsrf.status(), 403);
       await until(async () => {
-        const accepted = await clickApi("#publication-dispatch-button", "/api/v1/publication-tasks/reconcile", "POST", [202, 409]);
+        const accepted = await clickApi("#publication-flow-prepare", "/api/v1/publication-tasks/reconcile", "POST", [202, 409]);
         return accepted.accepted === true;
       }, value => value, "authenticated read-only reconciliation accepted");
       await until(async () => {

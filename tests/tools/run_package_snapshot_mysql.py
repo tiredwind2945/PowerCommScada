@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Run package-snapshot checks in a new disposable real MySQL 8 instance.
+
+The integration target and SELECT-only capture/independent verification run. The server binds
+loopback, uses an empty temporary datadir and is stopped before data removal.
+No existing MySQL instance, database or physical device is accessed.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def unsupported_source_capture(artifact, destination, key_hex):
+    """Change only authenticated manifest policy in memory, then reseal it.
+
+    The record stream/digests are preserved. This distinguishes source-version
+    policy rejection from a bad GCM tag. No plaintext/key is printed or saved.
+    """
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    with artifact.open("rb") as source:
+        sealed = source.read(64 * 1024 * 1024 + 1)
+    if not 36 <= len(sealed) <= 64 * 1024 * 1024 or sealed[:8] != b"PCSPKG2\n":
+        raise RuntimeError("Version-policy evidence size/header is invalid")
+    cipher = AESGCM(bytes.fromhex(key_hex))
+    plaintext = cipher.decrypt(sealed[8:20], sealed[20:], sealed[:20])
+    offset = 0
+    while offset < len(plaintext):
+        start = offset
+        if len(plaintext) - offset < 7:
+            raise RuntimeError("Version-policy frame evidence is truncated")
+        kind, id_size, payload_size = struct.unpack_from(">BHI", plaintext, offset)
+        offset += 7
+        if id_size + payload_size > len(plaintext) - offset:
+            raise RuntimeError("Version-policy frame evidence is truncated")
+        offset += id_size
+        payload = plaintext[offset:offset + payload_size]
+        offset += payload_size
+        if kind != 2:
+            continue
+        if id_size or offset != len(plaintext):
+            raise RuntimeError("Version-policy manifest evidence is not final")
+        manifest = json.loads(payload)
+        manifest["sourceSchemaVersion"] = 100
+        changed = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        replacement = plaintext[:start] + struct.pack(">BHI", 2, 0, len(changed)) + changed
+        header = b"PCSPKG2\n" + secrets.token_bytes(12)
+        with destination.open("xb") as target:
+            os.fchmod(target.fileno(), 0o600)
+            target.write(header + cipher.encrypt(header[8:20], replacement, header))
+        return
+    raise RuntimeError("Version-policy manifest evidence is missing")
+
+
+def run(args):
+    binary = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_snapshot"
+    jobs = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_job"
+    isolation = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_isolation"
+    target = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_target"
+    capture = Path(args.build_dir).resolve() / "server/persistence/adapters/mysql/powercommscada-package-capture"
+    if not isolation.is_file():
+        raise RuntimeError("Build powercommscada_integration_mysql_package_recovery_isolation first")
+    if not binary.is_file():
+        raise RuntimeError("Build powercommscada_integration_mysql_package_snapshot first")
+    if not capture.is_file():
+        raise RuntimeError("Build powercommscada-package-capture first")
+    if not jobs.is_file():
+        raise RuntimeError("Build powercommscada_integration_mysql_package_job first")
+    if not target.is_file():
+        raise RuntimeError("Build powercommscada_integration_mysql_package_recovery_target first")
+    for tool in (args.mysqld, args.mysql):
+        if not shutil.which(tool):
+            raise RuntimeError(f"Required installed tool missing: {tool}")
+    env = {key: value for key, value in os.environ.items()
+           if key != "MYSQL_PWD" and not key.startswith("POWERCOMMSCADA_")}
+    env.update(POWERCOMMSCADA_TEST_MYSQL_HOST="127.0.0.1",
+               POWERCOMMSCADA_TEST_MYSQL_USERNAME="root",
+               POWERCOMMSCADA_REQUIRE_QMYSQL="1")
+    version = subprocess.check_output([args.mysqld, "--version"], text=True,
+                                      timeout=10, env=env)
+    if "Ver 8." not in version or "MariaDB" in version:
+        raise RuntimeError("This regression requires real MySQL 8")
+    print(version.strip(), flush=True)
+    root = Path(tempfile.mkdtemp(prefix="powercommscada-package-snapshot-"))
+    server = None
+    client = None
+    try:
+        data = root / "data"
+        data.mkdir()
+        with (root / "initialize.log").open("w") as log:
+            subprocess.run([args.mysqld, "--no-defaults", "--initialize-insecure",
+                            f"--datadir={data}"], check=True, stdout=log,
+                           stderr=subprocess.STDOUT, timeout=60, env=env)
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        client = [args.mysql, "--no-defaults", f"--socket={root}/mysql.sock", "-uroot"]
+        server = subprocess.Popen([args.mysqld, "--no-defaults", f"--datadir={data}",
+            "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0",
+            f"--socket={root}/mysql.sock", f"--pid-file={root}/mysql.pid",
+            f"--log-error={root}/mysql.log"], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, env=env)
+        startup_deadline = time.monotonic() + 30
+        while time.monotonic() < startup_deadline:
+            if server.poll() is not None:
+                raise RuntimeError("Disposable MySQL failed to start")
+            if subprocess.run(client + ["-e", "SELECT 1"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL,
+                              timeout=min(5, max(0.1, startup_deadline - time.monotonic())),
+                              env=env).returncode == 0:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Disposable MySQL startup timed out")
+        database = "powercommscada_package_snapshot_acceptance"
+        subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"],
+                       check=True, timeout=10, env=env)
+        env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
+                   POWERCOMMSCADA_TEST_MYSQL_PORT=str(port),
+                   POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1",
+                   POWERCOMMSCADA_TEST_RECOVERY_PLAN_REPORT=str(root / "recovery-plan.json"),
+                   POWERCOMMSCADA_TEST_ISOLATION_RECEIPT_REPORT=str(root / "isolation-receipt.json"))
+        subprocess.run([str(binary)], check=True, timeout=120, env=env)
+        subprocess.run([str(target)], check=True, timeout=120, env=env)
+        recovery_schema = Path(__file__).resolve().parents[1] / "contracts/test_recovery_plan.py"
+        subprocess.run([sys.executable, str(recovery_schema), "--report", str(root / "recovery-plan.json")],
+                       check=True, timeout=30, env=env)
+        subprocess.run([str(isolation)], check=True, timeout=180, env=env)
+        isolation_schema = Path(__file__).resolve().parents[1] / "contracts/test_recovery_isolation.py"
+        subprocess.run([sys.executable, str(isolation_schema), "--response", str(root / "isolation-receipt.json")],
+                       check=True, timeout=30, env=env)
+        subprocess.run([str(jobs)], check=True, timeout=120, env=env)
+        inventory_query = "SELECT JSON_OBJECT('generations',(SELECT COUNT(*) FROM recovery_generations),'chunks',(SELECT COUNT(*) FROM recovery_chunks),'writingGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='writing'),'sealedGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='sealed'),'cancelledGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='cancelled'),'interruptedGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='interrupted'),'jobs',(SELECT COUNT(*) FROM package_jobs),'audits',(SELECT COUNT(*) FROM iam_administration_audit),'rawEvents',(SELECT COUNT(*) FROM event_inputs))"
+        inventory = json.loads(subprocess.check_output(client + ["--database", database, "-N", "-B", "-e", inventory_query],
+                                                       text=True, timeout=10, env=env))
+        if inventory["generations"] != 10 or inventory["writingGenerations"] != 0 or inventory["sealedGenerations"] != 2:
+            raise RuntimeError("Durable isolation inventory does not match the closed lifecycle fixture")
+        print("SQL isolation inventory: " + json.dumps(inventory, sort_keys=True), flush=True)
+        password = secrets.token_hex(24)
+        subprocess.run(client, input=(
+            "CREATE USER 'capture_reader'@'127.0.0.1' IDENTIFIED BY '" + password + "';\n"
+            f"GRANT SELECT ON {database}.* TO 'capture_reader'@'127.0.0.1';\n"),
+            text=True, check=True, stdout=subprocess.DEVNULL, timeout=10, env=env)
+        capture_env = dict(env, POWERCOMMSCADA_CAPTURE_KEY=secrets.token_hex(32),
+                           POWERCOMMSCADA_CAPTURE_DB_PASSWORD=password)
+        artifact = root / "instance.pcspkg"
+        exported = json.loads(subprocess.check_output([str(capture), "export", "--port", str(port),
+            "--database", database, "--username", "capture_reader", "--output", str(artifact),
+            "--source-deployment", "snapshot-source", "--source-identity-domain", "snapshot-identity",
+            "--key-reference", "test:ephemeral-key"], env=capture_env, text=True, timeout=120))
+        verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
+            env=capture_env, text=True, timeout=120))
+        expected_participants = 33 if int(exported["sourceSchemaVersion"]) >= 32 else 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
+        if exported != verified or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
+            raise RuntimeError("Complete instance metadata/participant coverage did not round trip")
+        if exported["accountCount"] != "4" or exported["projectCount"] != 2:
+            raise RuntimeError("Capture lost the committed global account or a project")
+        if not any(item["participantId"] == "project.packageJobs" and int(item["recordCount"]) > 0
+                   for item in exported["participants"]):
+            raise RuntimeError("Capture lost archived package-job metadata")
+        if not any(item["participantId"] == "project.recoveryGenerations" and int(item["recordCount"]) > 0
+                   for item in exported["participants"]):
+            raise RuntimeError("Capture lost encrypted recovery generation/header/chunk archives")
+        schema_check = Path(__file__).resolve().parents[1] / "contracts/test_package_v2.py"
+        subprocess.run([sys.executable, str(schema_check), "--capture", str(artifact)],
+                       env=capture_env, check=True, timeout=30)
+        unsupported = root / "unsupported-source.pcspkg"
+        unsupported_source_capture(artifact, unsupported, capture_env["POWERCOMMSCADA_CAPTURE_KEY"])
+        refused = subprocess.run([str(capture), "verify", "--input", str(unsupported)],
+                                 env=capture_env, text=True, capture_output=True, timeout=30)
+        if (refused.returncode != 2 or refused.stdout.strip()
+                or refused.stderr.strip() != "Package capture failed: CAPTURE_SOURCE_SCHEMA_UNSUPPORTED"):
+            raise RuntimeError("Authenticated unknown source schema was not safely rejected")
+        print("Authenticated source-version policy: unsupported source rejected before report", flush=True)
+        print("SELECT-only capture / native verification: " + json.dumps(exported, sort_keys=True), flush=True)
+    finally:
+        if server is not None and server.poll() is None:
+            if client is not None:
+                try:
+                    subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=10, env=env)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            try:
+                server.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                try:
+                    server.kill()
+                    server.wait(timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        if server is None or server.poll() is not None:
+            shutil.rmtree(root)
+        else:
+            raise RuntimeError(f"MySQL PID {server.pid} is still running; preserved {root}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--mysqld", default="mysqld")
+    parser.add_argument("--mysql", default="mysql")
+    try:
+        run(parser.parse_args())
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"Package snapshot regression failed: {error}\n")

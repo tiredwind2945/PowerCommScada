@@ -2,6 +2,17 @@ add_subdirectory(forward)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
+        "Python interpreter with tests/contracts/requirements.txt for package schema tests")
+    add_test(NAME powercommscada_contract_package_v2
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_package_v2.py")
+    set_tests_properties(powercommscada_contract_package_v2 PROPERTIES TIMEOUT 30)
+    add_test(NAME powercommscada_contract_recovery_isolation
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_recovery_isolation.py")
+    set_tests_properties(powercommscada_contract_recovery_isolation PROPERTIES TIMEOUT 30)
+    add_test(NAME powercommscada_contract_recovery_plan
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_recovery_plan.py")
+    set_tests_properties(powercommscada_contract_recovery_plan PROPERTIES TIMEOUT 30)
     add_test(NAME powercommscada_contract_compatibility
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_compatibility.py")
     add_test(NAME powercomm_product_profiles

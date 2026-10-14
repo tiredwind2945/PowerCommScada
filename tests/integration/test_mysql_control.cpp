@@ -39,7 +39,7 @@ void MySqlControlTest::initTestCase() {
         QSKIP("A new disposable real MySQL control database is required");
     m_config.databaseName=database;m_config.username="root";
     m_config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
-    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);QCOMPARE(migrations.value().last().logicalVersion,quint64(30));
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);QCOMPARE(migrations.value().last().logicalVersion,quint64(32));
     MySqlMigrationOptions options;options.connection=m_config;options.actor="control-test";options.backupConfirmed=true;
     auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());
     QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));

@@ -1,0 +1,413 @@
+#include "powercommscada/app/EventHistoryConsumer.h"
+#include "powercommscada/identity/PasswordHasher.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
+#include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
+#include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+#include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
+#include "powercommscada/project/AuthorizationPackageCodec.h"
+#include "powercommscada/project/Channel.h"
+#include "powercommscada/project/EventInputStreamPackageCodec.h"
+#include "powercommscada/project/IdentityAdministrationPackageCodec.h"
+#include "powercommscada/project/IdentityPackageCodec.h"
+#include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/project/PointCheckpointPackageCodec.h"
+#include "powercommscada/project/PackageJobPackageCodec.h"
+
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTest>
+
+#include <algorithm>
+
+using namespace powercommscada;
+using namespace persistence::mysql;
+
+namespace {
+QJsonObject sourceEvent(quint64 sequence)
+{
+    return {{"eventId", QStringLiteral("source-event-%1").arg(sequence)},
+        {"eventKind", "pointTransition"}, {"pointId", "point-event"},
+        {"bindingId", "binding-event"}, {"channelId", "channel-a"},
+        {"sourceGeneration", "7"}, {"sequence", QString::number(sequence)},
+        {"sourceEventId", QJsonValue::Null}, {"sourceSequence", QJsonValue::Null},
+        {"effectiveConfigRevision", "revision-a"}, {"origin", "replay"},
+        {"value", QJsonObject{{"kind", "singlePoint"}, {"value", sequence == 2}}},
+        {"quality", QJsonObject{{"validity", "good"}, {"freshness", "fresh"},
+            {"test", false}, {"substituted", false}, {"raw", QJsonValue::Null}}},
+        {"sourceTime", QJsonValue::Null},
+        {"receivedTime", QJsonObject{{"seconds", "1700000000"}, {"nanos", int(sequence * 123000000)}}}};
+}
+identity::audit::AuditEvent auditEvent(QString projectId, QString action)
+{
+    identity::audit::AuditEvent event;
+    event.projectId = std::move(projectId); event.actorId = "global-user";
+    event.moduleId = "identity"; event.action = std::move(action);
+    event.subjectType = "human_user"; event.subjectId = "global-user";
+    event.outcome = "success"; event.occurredAtUtc = QDateTime::currentDateTimeUtc();
+    event.context.sourceId = "snapshot.fixture";
+    return event;
+}
+}
+
+class MySqlPackageSnapshotTest final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase();
+    void nonemptyInstanceSnapshotSurvivesConcurrentCommit();
+    void sinkFailureAndCapacityCloseTheSnapshot();
+    void sourceBlobQuotaFailsBeforeSink();
+    void orphanRevisionAndAuthorizationSubjectsAreRefused();
+    void sinkTimeoutClosesCapture();
+    void brokenRawStreamAndConsumerWatermarkAreRefused();
+    void nonTransactionalTableIsRefused();
+    void cleanupTestCase();
+private:
+    bool execute(const QString &sql, const QVariantList &values = {});
+    MySqlProbeConfig m_config;
+    QSqlDatabase m_writer;
+    QString m_error;
+    bool m_available = false;
+};
+
+bool MySqlPackageSnapshotTest::execute(const QString &sql, const QVariantList &values)
+{
+    QSqlQuery query(m_writer);
+    query.prepare(sql);
+    for (const auto &value : values) query.addBindValue(value);
+    if (!query.exec()) { m_error = query.lastError().text(); return false; }
+    return true;
+}
+
+void MySqlPackageSnapshotTest::initTestCase()
+{
+    m_config.databaseName = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!m_config.databaseName.startsWith("powercommscada_package_snapshot_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable package-snapshot real MySQL database is required");
+    m_config.host = "127.0.0.1"; m_config.username = "root";
+    m_config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    m_config.connectOptions = "MYSQL_OPT_CONNECT_TIMEOUT=3;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5";
+    const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection = m_config;
+    options.actor = "package-snapshot-test"; options.backupConfirmed = true;
+    const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
+    QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
+    QCOMPARE(applied.value().versionAfter, quint64(migrations.value().last().logicalVersion));
+    m_writer = QSqlDatabase::addDatabase("QMYSQL", "package-snapshot-independent-writer");
+    m_writer.setHostName(m_config.host); m_writer.setPort(m_config.port);
+    m_writer.setDatabaseName(m_config.databaseName); m_writer.setConnectOptions(m_config.connectOptions);
+    QVERIFY(m_writer.open("root", {}));
+    QVERIFY(execute("SET time_zone='+00:00'"));
+    // Two independently active projects. Fixtures use domain codecs for payload
+    // columns; they do not claim field publication or protocol acceptance.
+    for (const auto suffix : {"a", "b"}) {
+        const auto project = QStringLiteral("snapshot-%1").arg(suffix);
+        const auto revision = QStringLiteral("revision-%1").arg(suffix);
+        QVERIFY2(execute("INSERT INTO projects VALUES(?,?,'pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+            {project, QStringLiteral("Project %1 old").arg(suffix)}), qPrintable(m_error));
+        QVERIFY2(execute("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES(?,?,NULL,1,'published','snapshot fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+            {revision, project}), qPrintable(m_error));
+        QVERIFY(execute("UPDATE projects SET project_status='active',active_revision_id=? WHERE project_id=?", {revision, project}));
+    }
+    auto accounts = MySqlIdentityRepository::connect(m_config, {}); QVERIFY(accounts);
+    for (const auto user : {"global-user", "user-a", "user-b"}) {
+        identity::LoginIdentityRecord record; record.user.userId = user;
+        record.user.username = user; record.user.normalizedUsername = user; record.user.displayName = "Old display";
+        record.password.algorithm = identity::PasswordHasher::algorithmId();
+        record.password.formatVersion = identity::PasswordHasher::formatVersion();
+        record.password.iterations = 600000; record.password.salt = QByteArray(16, 's');
+        record.password.derivedKey = QByteArray(32, 'h'); record.password.pepperRef = "fixture.pepper.v1";
+        QVERIFY(accounts.value()->create(record));
+    }
+    for (const auto role : {"global-role", "shared-role"}) {
+        QVERIFY(execute("INSERT INTO iam_roles VALUES(?,'Old role',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", {role}));
+        QVERIFY(execute("INSERT INTO iam_role_permissions VALUES(?,'point.read',UTC_TIMESTAMP(6))", {role}));
+    }
+    for (const auto suffix : {"a", "b"}) {
+        const auto project = QStringLiteral("snapshot-%1").arg(suffix), user = QStringLiteral("user-%1").arg(suffix);
+        QVERIFY(execute("INSERT INTO iam_project_users VALUES(?,?)", {project, user}));
+        QVERIFY(execute("INSERT INTO iam_project_roles VALUES(?,'shared-role')", {project}));
+        QVERIFY(execute("INSERT INTO iam_subject_role_scope_bindings VALUES(?,'human_user',?,'shared-role',?,'project',?,NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+            {QStringLiteral("binding-%1").arg(suffix), user, project, project}));
+    }
+    auto audit = MySqlAuditRepository::connect(m_config, {}); QVERIFY(audit);
+    QVERIFY(audit.value()->append(auditEvent({}, "identity.global_fixture")));
+    QVERIFY(audit.value()->append(auditEvent("snapshot-a", "identity.project_fixture")));
+    QVERIFY(execute("INSERT INTO iam_sessions VALUES('72ac6b3f-cd21-443d-b17f-010ea2861272','global-user',?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 8 HOUR),NULL,NULL,1)", {QByteArray(32, 'x')}));
+    identity::SystemSubject system;
+    system.systemId = "system-a"; system.projectId = "snapshot-a";
+    system.displayName = "Disabled unverified upstream"; system.nodeId = "node-a"; system.channelId = "channel-a";
+    system.peerIdentity = QStringLiteral(""); system.trustMode = "unverified"; system.enabled = false;
+    system.createdAtUtc = system.updatedAtUtc = QDateTime::currentDateTimeUtc();
+    QVERIFY(identity::validateSystemSubject(system));
+    QVERIFY(execute("INSERT INTO iam_system_subjects(system_id,project_id,display_name,node_id,channel_id,peer_identity,trust_mode,enabled,authz_version,row_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        {system.systemId, system.projectId, system.displayName, system.nodeId, system.channelId, system.peerIdentity,
+         system.trustMode, system.enabled, QVariant::fromValue(system.authzVersion), QVariant::fromValue(system.rowVersion), system.createdAtUtc, system.updatedAtUtc}));
+
+    project::Iec104ClientSettings settings; settings.remoteAddress = "127.0.0.1"; settings.stationTimeZone = "UTC";
+    QVERIFY(execute("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES('revision-a','channel-a','node-a','acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)",
+        {QString::fromUtf8(project::encodeIec104ClientSettings(settings))}));
+    for (const auto kind : {"event", "realtime"}) {
+        history::HistoryRecordPolicy policy; policy.onValueChange = true;
+        policy.inputSource = QString(kind) == "event" ? history::HistoryInputSource::Events : history::HistoryInputSource::Realtime;
+        const auto binding = QStringLiteral("binding-%1").arg(kind), point = QStringLiteral("point-%1").arg(kind);
+        const auto bindings = project::encodeIec104InputBindings({{binding, "channel-a", quint32(QString(kind) == "event" ? 1 : 2), 30, true}});
+        QVERIFY(execute("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy) VALUES('revision-a',?,'single_point',?,'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?)",
+            {point, point, QString::fromUtf8(bindings), QString::fromUtf8(project::encodeHistoryRecordPolicy(policy))}));
+    }
+    auto inbox = MySqlEventInboxRepository::connect(m_config, {}); QVERIFY(inbox);
+    QVERIFY(inbox.value()->persist({"snapshot-a", "node-a", "event-stream-a", {sourceEvent(1), sourceEvent(2)}}));
+    auto checkpoints = MySqlEventConsumerRepository::connect(m_config, {}); QVERIFY(checkpoints);
+    auto eventHistory = MySqlEventHistorySampleRepository::connect(m_config, {}); QVERIFY(eventHistory);
+    app::EventHistoryConsumer consumer(*checkpoints.value(), *eventHistory.value(),
+        [](QStringView project, QStringView revision, QStringView node)
+            -> std::optional<QHash<QString, history::HistoryRecordPolicy>> {
+            if (project != u"snapshot-a" || revision != u"revision-a" || node != u"node-a") return std::nullopt;
+            history::HistoryRecordPolicy policy; policy.onValueChange = true; policy.inputSource = history::HistoryInputSource::Events;
+            return QHash<QString, history::HistoryRecordPolicy>{{"point-event", policy}};
+        });
+    const auto consumed = consumer.process({"snapshot-a", "node-a", "event-stream-a"}); QVERIFY(consumed);
+    QCOMPARE(consumed.value().processed, qsizetype(2)); QCOMPARE(consumed.value().recorded, qsizetype(2));
+    realtime::PointState point; point.pointId = "point-realtime"; point.bindingId = "binding-realtime";
+    point.channelId = "channel-a"; point.sourceGeneration = 7; point.value = true;
+    point.quality.validity = realtime::Validity::Good; point.quality.freshness = realtime::Freshness::Fresh;
+    point.receivedTime = {1700000000, 987654321};
+    realtime::PointPartitionSnapshot snapshot;
+    snapshot.identity = {"snapshot-a", "node-a", "instance-a", "revision-a", "point-stream-a"};
+    snapshot.snapshotId = "snapshot-boundary-a"; snapshot.sessionEpoch = 1; snapshot.nextSequence = 3;
+    snapshot.points.insert(point.pointId, point); snapshot.sourceGenerations.insert(point.bindingId, 7);
+    realtime::PointCheckpoint record; QVERIFY(realtime::makePointCheckpoint(snapshot, &record));
+    auto pointCheckpoints = MySqlPointCheckpointRepository::connect(m_config, {}); QVERIFY(pointCheckpoints);
+    QVERIFY(pointCheckpoints.value()->replace(record, std::nullopt));
+    auto history = MySqlHistorySampleRepository::connect(m_config, {}); QVERIFY(history);
+    QVERIFY(history.value()->appendBatch({{snapshot.identity, 1, 2, point}}));
+    m_available = true;
+}
+
+void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+    QMap<QString, QVector<QByteArray>> payloads;
+    bool changed = false;
+    const auto result = repository.value()->captureInstance([&](QStringView participant, QByteArrayView payload, QString *) {
+        payloads[participant.toString()].append(payload.toByteArray());
+        if (changed) return true;
+        changed = true;
+        if (!m_writer.transaction()) return false;
+        const bool updated = execute("UPDATE iam_users SET display_name='New display',authz_version=2,row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE user_id='global-user'")
+            && execute("UPDATE projects SET name='Project a new',row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE project_id='snapshot-a'")
+            && execute("UPDATE iam_roles SET role_name='New role',row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE role_id='global-role'")
+            && execute("INSERT INTO iam_users SELECT 'late-user','late-user','late-user','Late display',enabled,password_change_required,1,1,created_at,updated_at FROM iam_users WHERE user_id='user-a'")
+            && execute("INSERT INTO iam_password_credentials SELECT 'late-user',algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at FROM iam_password_credentials WHERE user_id='user-a'")
+            && bool(appendAuditWithinTransaction(m_writer, auditEvent({}, "identity.after_snapshot")));
+        if (!updated) { m_writer.rollback(); return false; }
+        return m_writer.commit();
+    });
+    QVERIFY2(result, result ? "" : qPrintable(result.error().diagnosticCode));
+    QVERIFY(changed); QCOMPARE(result.value().projects.size(), 2);
+    QCOMPARE(result.value().identitySnapshot.accountCount, quint64(3));
+    QCOMPARE(result.value().identitySnapshot.roleCount, quint64(2));
+    QCOMPARE(result.value().identitySnapshot.bindingCount, quint64(2));
+    QVERIFY(result.value().recordCount > 0); QVERIFY(result.value().totalBytes > 0);
+    QCOMPARE(result.value().sourceSchemaVersion, quint64(32));
+    const auto packageJobs = payloads.value("project.packageJobs");
+    for (const auto &payload : packageJobs) {
+        std::optional<project::PackageJobArchive> archive;
+        QVERIFY(project::PackageJobPackageCodec::decode(payload, project::ProjectPackageImportMode::BackupRestore, &archive));
+        QVERIFY(archive); QVERIFY(!payload.contains("artifactId"));
+    }
+    QCOMPARE(payloads["identity.accounts"].size(), 3);
+    bool globalAccount = false, globalRole = false;
+    for (const auto &payload : payloads["identity.accounts"]) {
+        project::IdentityPackageRecord record;
+        QVERIFY(project::IdentityPackageCodec::decode(payload, project::IdentityPackageImportMode::SameIdentityDomainRestore, {}, &record));
+        QVERIFY(record.user.userId != "late-user");
+        if (record.user.userId == "global-user") {
+            globalAccount = true; QCOMPARE(record.user.displayName, QStringLiteral("Old display"));
+            QCOMPARE(record.user.authzVersion, quint64(1)); QVERIFY(record.password);
+        }
+    }
+    for (const auto &payload : payloads["identity.authorization"]) {
+        project::AuthorizationPackageRecord record;
+        QVERIFY(project::AuthorizationPackageCodec::decode(payload, project::AuthorizationPackageImportMode::SameIdentityDomainRestore, {}, &record));
+        if (record.roles.first().roleId == "global-role") {
+            globalRole = true; QCOMPARE(record.roles.first().name, QStringLiteral("Old role")); QVERIFY(record.bindings.isEmpty());
+        }
+    }
+    QVERIFY(globalAccount); QVERIFY(globalRole);
+    QCOMPARE(payloads["identity.systemSubjects"].size(), 1);
+    identity::SystemSubject system;
+    QVERIFY(project::SystemSubjectPackageCodec::decode(payloads["identity.systemSubjects"].first(),
+        project::SystemSubjectPackageImportMode::SameIdentityDomainBackupRestore, {}, &system));
+    QCOMPARE(system.systemId, QStringLiteral("system-a")); QCOMPARE(system.projectId, QStringLiteral("snapshot-a"));
+    QCOMPARE(system.trustMode, QStringLiteral("unverified")); QVERIFY(!system.enabled);
+    QCOMPARE(payloads["identity.administrationAudit"].size(), 2);
+    int globalAudit = 0;
+    for (const auto &payload : payloads["identity.administrationAudit"]) {
+        std::optional<project::IdentityAuditPackageRecord> record;
+        QVERIFY(project::IdentityAuditPackageCodec::decode(payload, project::ProjectPackageImportMode::BackupRestore, &record));
+        QVERIFY(record); QVERIFY(record->record.action != "identity.after_snapshot");
+        if (record->record.projectId.isEmpty()) ++globalAudit;
+    }
+    QCOMPARE(globalAudit, 1);
+    for (const auto &project : result.value().projects) {
+        QCOMPARE(project.projectRowVersion, quint64(1)); QVERIFY(!project.configurationSha256.isEmpty());
+        QCOMPARE(project.revisions.size(), 1);
+    }
+    for (const auto &participant : {"realtime.pointCheckpoints", "history.samples", "event.inputs",
+                                   "event.inputStreamCheckpoints", "event.consumerCheckpoints", "history.eventSamples"})
+        QVERIFY2(!payloads[participant].isEmpty(), participant);
+    bool streamBoundary = false;
+    for (const auto &watermark : result.value().watermarks) {
+        if (watermark.participantId != "event.inputStreamCheckpoints") continue;
+        streamBoundary = true; QCOMPARE(watermark.projectId, QStringLiteral("snapshot-a"));
+        QCOMPARE(watermark.nodeId, QStringLiteral("node-a")); QCOMPARE(watermark.streamId, QStringLiteral("event-stream-a"));
+        QCOMPARE(watermark.nextSequence, quint64(3)); QCOMPARE(watermark.recordCount, quint64(1));
+        const auto framed = payloads["event.inputStreamCheckpoints"].first() + '\n';
+        QCOMPARE(watermark.contentSha256, QCryptographicHash::hash(framed, QCryptographicHash::Sha256).toHex());
+    }
+    QVERIFY(streamBoundary);
+    for (const auto &table : result.value().tableCounts) {
+        if (table.tableName == "iam_sessions") { QCOMPARE(table.recordCount, quint64(1)); QVERIFY(!table.payloadIncluded); }
+        if (table.tableName == "iam_administration_audit") QCOMPARE(table.recordCount, quint64(2));
+    }
+    QVERIFY(!payloads.contains("identity.sessions"));
+    auto fresh = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(fresh);
+    const auto newer = fresh.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    QVERIFY2(newer, newer ? "" : qPrintable(newer.error().diagnosticCode));
+    QCOMPARE(newer.value().identitySnapshot.accountCount, quint64(4));
+    const auto projectA = std::find_if(newer.value().projects.cbegin(), newer.value().projects.cend(), [](const auto &p) { return p.projectId == "snapshot-a"; });
+    QVERIFY(projectA != newer.value().projects.cend()); QCOMPARE(projectA->projectRowVersion, quint64(2));
+    QVERIFY(newer.value().identitySnapshot.contentSha256 != result.value().identitySnapshot.contentSha256);
+    QVERIFY(newer.value().identitySnapshot.authzVectorSha256 != result.value().identitySnapshot.authzVectorSha256);
+}
+
+void MySqlPackageSnapshotTest::sinkFailureAndCapacityCloseTheSnapshot()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+    const auto sinkFailure = repository.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return false; });
+    QVERIFY(!sinkFailure); QCOMPARE(sinkFailure.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_SINK_FAILED"));
+    const auto closed = repository.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    QVERIFY(!closed); QCOMPARE(closed.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_CONNECTION_CLOSED"));
+    for (const auto limit : {0, 1, 2}) {
+        auto limited = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(limited);
+        PackageSnapshotOptions options;
+        if (limit == 0) options.maximumRecords = 1;
+        if (limit == 1) options.maximumRecordBytes = 32;
+        if (limit == 2) { options.maximumRecordBytes = 4096; options.maximumTotalBytes = 4096; }
+        const auto refused = limited.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; }, options);
+        QVERIFY(!refused); QCOMPARE(refused.error().code, persistence::DbErrorCode::CapacityExceeded);
+        QCOMPARE(refused.error().diagnosticCode, limit == 1
+            ? QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT")
+            : QStringLiteral("PACKAGE_SNAPSHOT_CAPACITY_EXCEEDED"));
+    }
+}
+
+void MySqlPackageSnapshotTest::sourceBlobQuotaFailsBeforeSink()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    { QSqlQuery query(m_writer); QVERIFY(query.exec("SELECT OCTET_LENGTH(snapshot_bytes) FROM realtime_point_checkpoints"));
+      QVERIFY(query.next()); QVERIFY(query.value(0).toULongLong() > 64); }
+    auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+    PackageSnapshotOptions options; options.maximumRecordBytes = 64;
+    bool sinkCalled = false;
+    const auto refused = repository.value()->captureInstance([&](QStringView, QByteArrayView, QString *) { sinkCalled = true; return true; }, options);
+    QVERIFY(!refused); QVERIFY(!sinkCalled);
+    QCOMPARE(refused.error().code, persistence::DbErrorCode::CapacityExceeded);
+    QCOMPARE(refused.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"));
+    auto fresh = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(fresh);
+    const auto healthy = fresh.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    QVERIFY2(healthy, healthy ? "" : qPrintable(healthy.error().diagnosticCode));
+}
+
+void MySqlPackageSnapshotTest::orphanRevisionAndAuthorizationSubjectsAreRefused()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    const QVector<QPair<QString, QString>> mutations{
+        {"UPDATE project_revisions SET based_on_revision_id='revision-b' WHERE revision_id='revision-a'",
+         "UPDATE project_revisions SET based_on_revision_id=NULL WHERE revision_id='revision-a'"},
+        {"UPDATE projects SET active_revision_id='missing-revision' WHERE project_id='snapshot-a'",
+         "UPDATE projects SET active_revision_id='revision-a' WHERE project_id='snapshot-a'"},
+        {"UPDATE iam_subject_role_scope_bindings SET subject_id='missing-human' WHERE binding_id='binding-a'",
+         "UPDATE iam_subject_role_scope_bindings SET subject_id='user-a' WHERE binding_id='binding-a'"},
+        {"UPDATE iam_subject_role_scope_bindings SET subject_type='system',subject_id='system-a',project_id='snapshot-b',scope_id='snapshot-b' WHERE binding_id='binding-a'",
+         "UPDATE iam_subject_role_scope_bindings SET subject_type='human_user',subject_id='user-a',project_id='snapshot-a',scope_id='snapshot-a' WHERE binding_id='binding-a'"}};
+    for (const auto &[mutate, undo] : mutations) {
+        QVERIFY2(execute(mutate), qPrintable(m_error));
+        auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+        const auto refused = repository.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+        const bool restored = execute(undo);
+        QVERIFY2(restored, qPrintable(m_error)); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_REFERENCE_INCOMPLETE"));
+        auto fresh = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(fresh);
+        const auto healthy = fresh.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+        QVERIFY2(healthy, healthy ? "" : qPrintable(healthy.error().diagnosticCode));
+    }
+}
+
+void MySqlPackageSnapshotTest::sinkTimeoutClosesCapture()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+    // Leave a generous SQL setup margin; wait only 20 ms beyond the bounded
+    // capture deadline so this exercises the post-sink timeout check.
+    PackageSnapshotOptions options; options.timeoutMilliseconds = 1000;
+    bool sinkCalled = false;
+    const auto refused = repository.value()->captureInstance([&](QStringView, QByteArrayView, QString *) {
+        sinkCalled = true; QTest::qSleep(options.timeoutMilliseconds + 20); return true;
+    }, options);
+    QVERIFY(sinkCalled); QVERIFY(!refused);
+    QCOMPARE(refused.error().code, persistence::DbErrorCode::Timeout);
+    QCOMPARE(refused.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_TIMEOUT"));
+    const auto closed = repository.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    QVERIFY(!closed); QCOMPARE(closed.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_CONNECTION_CLOSED"));
+}
+
+void MySqlPackageSnapshotTest::brokenRawStreamAndConsumerWatermarkAreRefused()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    QVERIFY(execute("DELETE FROM event_inputs WHERE project_id='snapshot-a' AND node_id='node-a' AND stream_id='event-stream-a' AND sequence=1"));
+    auto broken = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(broken);
+    const auto gap = broken.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    const auto restored = execute("INSERT INTO event_inputs VALUES('snapshot-a','node-a','event-stream-a',1,'source-event-1',?)",
+        {QJsonDocument(sourceEvent(1)).toJson(QJsonDocument::Compact)});
+    QVERIFY2(restored, qPrintable(m_error)); QVERIFY(!gap);
+    QCOMPARE(gap.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_EVENT_INPUT_INVALID"));
+    QVERIFY(execute("UPDATE event_consumer_checkpoints SET next_sequence=4 WHERE project_id='snapshot-a' AND consumer_id='history-events-v1'"));
+    auto consumer = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(consumer);
+    const auto ahead = consumer.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    QVERIFY(execute("UPDATE event_consumer_checkpoints SET next_sequence=3 WHERE project_id='snapshot-a' AND consumer_id='history-events-v1'"));
+    QVERIFY(!ahead); QCOMPARE(ahead.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_EVENT_CONSUMER_AHEAD"));
+}
+
+void MySqlPackageSnapshotTest::nonTransactionalTableIsRefused()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    QVERIFY2(execute("ALTER TABLE powercommscada_schema_migration_runs ENGINE=MyISAM"), qPrintable(m_error));
+    auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+    const auto refused = repository.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
+    const bool restored = execute("ALTER TABLE powercommscada_schema_migration_runs ENGINE=InnoDB");
+    QVERIFY2(restored, qPrintable(m_error)); QVERIFY(!refused);
+    QCOMPARE(refused.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_NON_TRANSACTIONAL_TABLE"));
+}
+
+void MySqlPackageSnapshotTest::cleanupTestCase()
+{
+    if (m_writer.isValid()) { m_writer.close(); m_writer = {}; QSqlDatabase::removeDatabase("package-snapshot-independent-writer"); }
+}
+
+QTEST_GUILESS_MAIN(MySqlPackageSnapshotTest)
+#include "test_mysql_package_snapshot.moc"

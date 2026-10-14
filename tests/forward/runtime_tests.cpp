@@ -31,6 +31,7 @@
 #include <QtEndian>
 
 #include <limits>
+#include <algorithm>
 
 using namespace PowerComm::App;
 using PowerCommForwarder::ForwardRuntimeHost;
@@ -93,6 +94,58 @@ PointBinding streamBinding(int number)
     binding.channelId = {QStringLiteral("channel-1")};
     binding.address = Iec104Address{quint32(number), 1};
     return binding;
+}
+
+ProjectModel projectWithDerivedOutput()
+{
+    auto model = project();
+    auto input = streamBinding(1);
+    input.channelId = {QStringLiteral("input")};
+    PointDefinition original;
+    original.id = input.pointId;
+    original.name = QStringLiteral("original logical point");
+    original.kind = PointKind::Status;
+    original.valueType = ValueType::Boolean;
+    auto derived = original;
+    derived.id = {QStringLiteral("forward-derived")};
+    derived.name = QStringLiteral("runtime-only output");
+    model.points = {original, derived};
+    ChannelDefinition output;
+    output.id = {QStringLiteral("output")};
+    output.name = QStringLiteral("local UDP output");
+    output.protocol = ProtocolKind::Udp;
+    output.role = ChannelRole::Sender;
+    UdpSenderConfig udp;
+    udp.remoteAddress = QStringLiteral("127.0.0.1");
+    udp.remotePort = 19001;
+    output.config = udp;
+    model.channels.append(output);
+    PointBinding outgoing;
+    outgoing.id = {QStringLiteral("output-binding")};
+    outgoing.pointId = derived.id;
+    outgoing.channelId = output.id;
+    outgoing.mode = BindingMode::DataOutput;
+    outgoing.address = UdpPointAddress{QStringLiteral("position")};
+    model.bindings = {input, outgoing};
+    MappingGroupDefinition group;
+    group.id = {QStringLiteral("inversion")};
+    group.name = QStringLiteral("inversion");
+    model.mappingGroups = {group};
+    MappingRule mapping;
+    mapping.id = {QStringLiteral("invert")};
+    mapping.sourcePointId = original.id;
+    mapping.targetPointId = derived.id;
+    mapping.operation = MappingOperation::BoolInvert;
+    mapping.groupId = group.id;
+    model.mappings = {mapping};
+    ForwardRule route;
+    route.id = {QStringLiteral("route")};
+    route.sourceChannelId = input.channelId;
+    route.targetChannelId = output.id;
+    route.mappingGroupId = group.id;
+    route.sendPolicy.mode = ForwardSendMode::EveryUpdate;
+    model.forwardRules = {route};
+    return model;
 }
 
 PointStoreEvent streamEvent(const PointBinding &binding, quint64 storeSequence,
@@ -318,6 +371,7 @@ private slots:
     void managedPointSourceDoesNotSilentlySkipUnsupportedEnabledInputs();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
+    void managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput();
 };
 
 void RuntimeTests::collectorCapturesOnlySourceSoeAndRejectsBindingMismatch()
@@ -656,11 +710,8 @@ void RuntimeTests::managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt()
     QSignalSpy ready(&queue, &PowerCommForwarder::DurableEventQueue::ready);
     QVERIFY(queue.open(directory.filePath("events.db")));
     QTRY_COMPARE(ready.size(), 1); QVERIFY(ready.first().first().toBool());
-    ProjectModel model = project();
-    PointBinding binding = streamBinding(1); binding.channelId = {"input"};
-    PointDefinition point; point.id = binding.pointId; point.name = "Status";
-    point.kind = PointKind::Status; point.valueType = ValueType::Boolean;
-    model.points.append(point); model.bindings.append(binding);
+    ProjectModel model = projectWithDerivedOutput();
+    const PointBinding binding = model.bindings.first();
     const auto encoded = ProjectModelJsonCodec::encode(model); QVERIFY(encoded);
     Scada::PrepareConfig prepared;
     QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()), &prepared));
@@ -760,6 +811,106 @@ void RuntimeTests::managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt()
     QVERIFY(service.runtime().pointStore()->update(invalid, failed.propagation));
     QTRY_VERIFY(!service.canRecoveryAnchor());
     QCOMPARE(service.captureId(), capture);
+    QVERIFY(service.runtime().stop());
+}
+
+void RuntimeTests::managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    PowerCommForwarder::DurableEventQueue queue;
+    QSignalSpy ready(&queue, &PowerCommForwarder::DurableEventQueue::ready);
+    QVERIFY(queue.open(directory.filePath(QStringLiteral("events.db"))));
+    QTRY_COMPARE(ready.size(), 1);
+    QVERIFY(ready.first().first().toBool());
+    const auto model = projectWithDerivedOutput();
+    const auto inputBinding = model.bindings.first();
+    const auto outputBinding = model.bindings.last();
+    const auto encoded = ProjectModelJsonCodec::encode(model);
+    QVERIFY(encoded);
+    Scada::PrepareConfig prepared;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()), &prepared));
+    const auto path = directory.filePath(QStringLiteral("applied.json"));
+    QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
+    Scada::ManagedConfigService service(5000, path);
+    service.setEventQueue(&queue);
+    const auto beforeRestore = service.captureFailureGeneration();
+    auto factory = std::make_shared<SimulatedFactory>();
+    QSignalSpy restored(&service, &Scada::ManagedConfigService::restored);
+    QSignalSpy errors(&service.runtime(), &ProjectRuntime::runtimeError);
+    QSignalSpy invalidated(&service, &Scada::ManagedConfigService::recoveryCaptureInvalidated);
+    QVERIFY(service.restore(QStringLiteral("node-1"), factory));
+    QTRY_COMPARE(restored.size(), 1);
+    QVERIFY(restored.first().first().toBool());
+    // No synthetic runtime error: output startup really tries to synchronize
+    // before the first input exists and produces the Framework diagnostic.
+    QTRY_VERIFY(std::any_of(errors.cbegin(), errors.cend(), [&](const auto &arguments) {
+        const auto error = qvariant_cast<AppError>(arguments.first());
+        return error.code == AppErrorCode::ReferenceNotFound
+            && error.context.size() == 3
+            && error.context.value(QStringLiteral("bindingId")).toString() == outputBinding.id.value
+            && error.context.value(QStringLiteral("pointId")).toString() == outputBinding.pointId.value
+            && error.context.value(QStringLiteral("channelId")).toString() == outputBinding.channelId.value;
+    }));
+    QVERIFY(!service.runtime().pointStore()->value(outputBinding.pointId));
+    QVERIFY(service.pointSource()->latest().isEmpty());
+    QVERIFY(service.canRecoveryAnchor());
+    QCOMPARE(service.captureFailureGeneration(), beforeRestore + 1); // attachCapture establishes a new capture.
+    QCOMPARE(invalidated.size(), 1);
+    const auto capture = service.captureId();
+    const auto failureGeneration = service.captureFailureGeneration();
+    QVERIFY(!capture.isEmpty());
+    auto *input = factory->endpoints.value(inputBinding.channelId.value);
+    QVERIFY(input);
+    const auto observation = [&](bool value, PointEventKind kind) {
+        EndpointDataEvent event;
+        event.channelId = inputBinding.channelId;
+        event.generation = input->generation();
+        event.address = inputBinding.address;
+        event.value = value;
+        event.quality.validity = Validity::Good;
+        event.quality.protocolRawCode = QByteArray(1, char(0));
+        event.receiveTimestamp.absoluteUtc = QDateTime::currentDateTimeUtc();
+        event.eventKind = kind;
+        return event;
+    };
+    input->dataReceived(observation(true, PointEventKind::SequenceOfEvents));
+    QTRY_COMPARE(service.pointSource()->lastStoreSequence(), quint64(2));
+    QTRY_COMPARE(queue.status().value(QStringLiteral("count")).toInt(), 1);
+    const auto derived = service.runtime().pointStore()->value(outputBinding.pointId);
+    QVERIFY(derived);
+    QCOMPARE(std::get<bool>(derived->value), false);
+    QCOMPARE(service.pointSource()->latest().size(), 1);
+    QVERIFY(!service.pointSource()->latest().contains(outputBinding.pointId.value));
+    QVERIFY(service.canRecoveryAnchor());
+    QCOMPARE(service.captureFailureGeneration(), failureGeneration);
+    input->dataReceived(observation(false, PointEventKind::CurrentValue));
+    QTRY_COMPARE(service.pointSource()->lastStoreSequence(), quint64(4));
+    QVERIFY(service.canRecoveryAnchor());
+    QCOMPARE(service.captureFailureGeneration(), failureGeneration);
+    QCOMPARE(invalidated.size(), 1);
+
+    // A genuine unmatched input emits the same error code, with a different
+    // source context, and must still invalidate the original capture forever.
+    const auto priorErrors = errors.size();
+    auto unmatched = observation(true, PointEventKind::SequenceOfEvents);
+    unmatched.address = Iec104Address{65432, 1};
+    input->dataReceived(unmatched);
+    QTRY_COMPARE(errors.size(), priorErrors + 1);
+    const auto rejected = qvariant_cast<AppError>(errors.last().first());
+    QCOMPARE(rejected.code, AppErrorCode::ReferenceNotFound);
+    QVERIFY(rejected.context.contains(QStringLiteral("address")));
+    QVERIFY(rejected.context.contains(QStringLiteral("generation")));
+    QVERIFY(!service.canRecoveryAnchor());
+    QCOMPARE(service.captureFailureGeneration(), failureGeneration + 1);
+    QCOMPARE(invalidated.size(), 2);
+    input->dataReceived(observation(true, PointEventKind::SequenceOfEvents));
+    QTRY_COMPARE(service.pointSource()->lastStoreSequence(), quint64(6));
+    QTRY_COMPARE(queue.status().value(QStringLiteral("count")).toInt(), 2);
+    QVERIFY(service.pointSource()->canStream());
+    QVERIFY(!service.canRecoveryAnchor());
+    QCOMPARE(service.captureId(), capture);
+    QCOMPARE(service.captureFailureGeneration(), failureGeneration + 1);
     QVERIFY(service.runtime().stop());
 }
 

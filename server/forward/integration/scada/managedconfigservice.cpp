@@ -4,6 +4,7 @@
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QUuid>
+#include <algorithm>
 #include <limits>
 
 namespace PowerCommForwarder::Scada {
@@ -21,7 +22,9 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
     connect(&m_eventCollector, &SoeEventCollector::captureFailed,
             this, [this] { invalidateCapture(); });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::runtimeError,
-            this, [this] { invalidateCapture(); });
+            this, [this](const PowerComm::App::AppError &error) {
+        if (!isPendingOutputSnapshot(error)) invalidateCapture();
+    });
     m_activationDeadline.setSingleShot(true);
     m_activationDeadline.setInterval(qMax(1, activationTimeoutMs));
     connect(&m_activationDeadline, &QTimer::timeout, this, [this] {
@@ -117,6 +120,47 @@ void ManagedConfigService::invalidateCapture()
     if (m_captureFailureGeneration != std::numeric_limits<quint64>::max())
         ++m_captureFailureGeneration;
     emit recoveryCaptureInvalidated();
+}
+
+bool ManagedConfigService::isPendingOutputSnapshot(const PowerComm::App::AppError &error)
+{
+    using namespace PowerComm::App;
+    // Framework reports an output's missing first value as a runtime diagnostic.
+    // It has not dropped an input observation. Recognize only the declared,
+    // output-only binding and this exact context shape; all other errors still
+    // invalidate capture, and this exception never restores an invalid capture.
+    if (error.code != AppErrorCode::ReferenceNotFound || error.cause
+        || error.context.size() != 3) return false;
+    const auto channelValue = error.context.value(QStringLiteral("channelId"));
+    const auto bindingValue = error.context.value(QStringLiteral("bindingId"));
+    const auto pointValue = error.context.value(QStringLiteral("pointId"));
+    if (channelValue.metaType().id() != QMetaType::QString
+        || bindingValue.metaType().id() != QMetaType::QString
+        || pointValue.metaType().id() != QMetaType::QString) return false;
+    const auto channelId = channelValue.toString();
+    const auto bindingId = bindingValue.toString();
+    const auto pointId = pointValue.toString();
+    if (channelId.isEmpty() || bindingId.isEmpty() || pointId.isEmpty()
+        || m_pointSource.bindings().contains(pointId)) return false;
+    auto &runtime = m_host.runtime();
+    const auto &model = runtime.project();
+    if (runtime.pointStore()->value(PointId{pointId})
+        || std::any_of(model.bindings.cbegin(), model.bindings.cend(),
+            [&](const PointBinding &binding) {
+                return binding.pointId.value == pointId && binding.mode == BindingMode::DataInput;
+            })) return false;
+    const auto binding = std::find_if(model.bindings.cbegin(), model.bindings.cend(),
+        [&](const PointBinding &candidate) {
+            return candidate.enabled && candidate.mode == BindingMode::DataOutput
+                && candidate.id.value == bindingId && candidate.channelId.value == channelId
+                && candidate.pointId.value == pointId;
+        });
+    if (binding == model.bindings.cend()) return false;
+    return std::any_of(model.channels.cbegin(), model.channels.cend(),
+        [&](const ChannelDefinition &channel) {
+            return channel.enabled && channel.id.value == channelId
+                && (channel.role == ChannelRole::Server || channel.role == ChannelRole::Sender);
+        });
 }
 
 bool ManagedConfigService::canRecoveryAnchor() const

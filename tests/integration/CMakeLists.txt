@@ -1,4 +1,28 @@
+add_executable(powercommscada_integration_mysql_package_recovery_isolation test_mysql_package_recovery_isolation.cpp)
+target_link_libraries(powercommscada_integration_mysql_package_recovery_isolation PRIVATE
+    powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_package_recovery_isolation COMMAND powercommscada_integration_mysql_package_recovery_isolation)
+set_tests_properties(powercommscada_integration_mysql_package_recovery_isolation PROPERTIES
+    TIMEOUT 180 LABELS "integration;mysql;database;package-recovery-isolation")
 # 应用级集成测试使用真实回环端口，验证组合根、HTTP 适配与模块生命周期。
+add_executable(powercommscada_integration_mysql_package_recovery_target test_mysql_package_recovery_target.cpp)
+target_link_libraries(powercommscada_integration_mysql_package_recovery_target PRIVATE
+    powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_package_recovery_target COMMAND powercommscada_integration_mysql_package_recovery_target)
+set_tests_properties(powercommscada_integration_mysql_package_recovery_target PROPERTIES
+    TIMEOUT 120 LABELS "integration;mysql;database;package-recovery-target")
+add_executable(powercommscada_integration_mysql_package_job test_mysql_package_job.cpp)
+target_link_libraries(powercommscada_integration_mysql_package_job PRIVATE
+    powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_package_job COMMAND powercommscada_integration_mysql_package_job)
+set_tests_properties(powercommscada_integration_mysql_package_job PROPERTIES
+    TIMEOUT 120 LABELS "integration;mysql;database;package-job")
+add_executable(powercommscada_integration_mysql_package_snapshot test_mysql_package_snapshot.cpp)
+target_link_libraries(powercommscada_integration_mysql_package_snapshot PRIVATE
+    powercommscada_app powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_package_snapshot COMMAND powercommscada_integration_mysql_package_snapshot)
+set_tests_properties(powercommscada_integration_mysql_package_snapshot PROPERTIES
+    TIMEOUT 120 LABELS "integration;mysql;database;package-snapshot")
 add_executable(powercommscada_integration_mysql_runtime_catalog test_mysql_runtime_catalog.cpp)
 target_link_libraries(powercommscada_integration_mysql_runtime_catalog PRIVATE
     powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
@@ -29,6 +53,12 @@ add_test(
 
 get_target_property(_qt_core_location Qt6::Core LOCATION)
 get_filename_component(QT_BIN_DIR "${_qt_core_location}" DIRECTORY)
+set_tests_properties(powercommscada_integration_mysql_package_recovery_target PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
+set_tests_properties(powercommscada_integration_mysql_package_job PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
+set_tests_properties(powercommscada_integration_mysql_package_snapshot PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 set_tests_properties(powercommscada_integration_mysql_runtime_catalog PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 set_tests_properties(powercommscada_integration_application PROPERTIES

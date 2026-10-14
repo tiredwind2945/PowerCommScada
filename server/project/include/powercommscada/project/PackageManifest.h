@@ -32,13 +32,55 @@ struct PackageSecurityMetadata
     QString keyReference;
 };
 
+enum class PackageScope { Project, Instance };
+
+struct PackageRevisionSnapshot
+{
+    QString revisionId;
+    quint64 rowVersion = 0;
+    QByteArray contentSha256;
+};
+
+struct PackageProjectSnapshot
+{
+    QString projectId;
+    QString activeRevisionId;
+    quint64 projectRowVersion = 0;
+    QVector<PackageRevisionSnapshot> revisions;
+    QByteArray configurationSha256;
+};
+
+struct PackageIdentitySnapshot
+{
+    quint64 accountCount = 0;
+    quint64 roleCount = 0;
+    quint64 bindingCount = 0;
+    QByteArray contentSha256;
+    QByteArray authzVectorSha256;
+};
+
+/// A fixed snapshot's participant/stream boundary. nextSequence=0 means that
+/// this participant has no sequence cursor; it is never inferred from time.
+struct PackageWatermarkSummary
+{
+    QString participantId;
+    QString projectId;
+    QString nodeId;
+    QString streamId;
+    quint64 nextSequence = 0;
+    quint64 recordCount = 0;
+    QByteArray contentSha256;
+};
+
 struct PackageManifest
 {
-    static constexpr quint32 CurrentFormatVersion = 1;
+    static constexpr quint32 LegacyFormatVersion = 1;
+    static constexpr quint32 CurrentFormatVersion = 2;
 
     QString packageId;
     PackageCoverage packageType = PackageCoverage::FullProject;
-    quint32 formatVersion = CurrentFormatVersion;
+    // Existing callers remain explicit legacy single-project packages.
+    quint32 formatVersion = LegacyFormatVersion;
     QString producerVersion;
     QString sourceDeploymentId;
     QString sourceIdentityDomainId;
@@ -50,6 +92,14 @@ struct PackageManifest
     QVector<PackageModuleRequirement> modules;
     QVector<PackageEntry> entries;
     QStringList unmetDependencies;
+    PackageScope scope = PackageScope::Project;
+    QVector<PackageProjectSnapshot> projects;
+    PackageIdentitySnapshot identitySnapshot;
+    QVector<PackageWatermarkSummary> watermarks;
+    /// Captured database migration version, never an instruction to replay DDL.
+    quint32 sourceSchemaVersion = 0;
+    /// Names of unresolved external recovery prerequisites, never secret bytes.
+    QStringList externalSecretRefs;
 };
 
 struct PackageLimits
@@ -95,5 +145,7 @@ public:
 
 QString packageCoverageName(PackageCoverage coverage);
 bool parsePackageCoverage(QStringView value, PackageCoverage *coverage);
+QString packageScopeName(PackageScope scope);
+bool parsePackageScope(QStringView value, PackageScope *scope);
 
 }  // namespace powercommscada::project

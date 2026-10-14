@@ -11,7 +11,8 @@ contracts/
 ├── package/
 │   ├── v1/         中立工程包 manifest、旧版记录、节点工件与发布任务备份 schema
 │   ├── v2/         工程修订、通道、逻辑点记录 v2 schema
-│   └── v3/         带逐点历史策略的逻辑点记录 v3 schema
+│   ├── v3/         带逐点历史策略的逻辑点记录 v3 schema
+│   └── operations/v1/ 显式部署实例授权，默认停用且尚未装配HTTP
 ├── project/v1/     草稿协议参数、输入绑定与历史策略 schema
 ├── project/forwarding/v1/  中心转发目标、映射、策略、草稿双 CAS 与操作回执
 ├── equipment/v1/   站点/区域/手工设备目录、双版本保存与持久操作回执
@@ -109,6 +110,12 @@ contracts/
 | 认证公开错误 | `http/v1/auth-error.schema.json` | HTTP 状态/稳定错误码映射已实现；内部诊断不会进入响应 | `tests/unit/test_authentication_transport.cpp` |
 
 | 工程包 manifest v1 | `package/v1/manifest.schema.json` | 清单编解码、语义/配额校验和导入状态机已实现；ZIP64/暂存文件/API 待实现 | `tests/unit/test_package_foundation.cpp` |
+| 实例备份 manifest v2 / 认证密文捕获 | `package/v2/manifest.schema.json`、`package/v2/encrypted-capture.md` | 显式Instance范围；按源版本要求必需参与器/零条目（v30为31项，v31为32项，v32为33项）、工程修订向量、身份/水位摘要和SecretRef。单一MySQL只读快照→AES-256-GCM有界本机捕获/认证已接入；应用屏障、实例HTTP、恢复/替换/激活未完成，见[说明](../docs/interfaces/实例快照捕获工具.md) | 包foundation/crypto单测、MySQL snapshot、联合Chrome/控制实库捕获 |
+| 持久包任务与历史归档 | `package/v2/job-lifecycle.md`、`package/v2/package-job-archive.schema.json` | v31 `package_jobs`，operation幂等、工件唯一关联、owner/CAS、同事务审计和启动中断；FullBackup新增`project.packageJobs`。归档不含工件ID/密钥/执行资格，不可实例化为活跃任务，见[任务说明](../docs/interfaces/持久工程包任务基础.md) | 包任务单测与真实MySQL专项、快照归档往返 |
+| 实例包操作授权与导入准备 | [实例授权v1](package/operations/v1/README.md)、`package/v2/import-preparation.md` | 同一显式部署grant同时满足实例备份/IAM/Secret权限；当前人类会话与版本逐次查证。私有密文认证后才访问typed记录，预检只到Staged且`commitEligible=false`；未装配HTTP/恢复提交，见[授权说明](../docs/interfaces/实例工程包操作授权.md) | 实例授权、实际安全文件读取/撤权、私有暂存与准备服务回归 |
+| 认证源目录与恢复计划 | `package/v2/recovery-source-catalog.md`、`package/v2/recovery-plan.schema.json`、`package/v2/recovery-plan.md` | 已认证 Staged 密文与真实 MySQL 目标共同快照按类型化稳定键比对；同 ID 内容、主体类型、登录名冲突阻断，秘密/信任证据默认未核验。复核逐次授权、重读源/目标/依赖/任务，追加 inventory 单独报告；始终不可执行，尚无业务恢复 SQL/HTTP/激活，见[门禁说明](../docs/interfaces/恢复计划与安全门禁.md) | 源目录与计划领域回归、独立报告 schema/摘要、真实 MySQL 目标与生产门禁桥接 |
+| 完整载荷SQL隔离与来源归档 | `package/v2/recovery-isolation.md`、`package/v2/generation-archive.schema.json`、`package/v2/isolation-response.schema.json` | 目标key域AES256GCM分块保存全部原typed载荷，SQL读回重验后任务/代次/审计同事务封存；Writing/Sealed/Cancelled/Interrupted来源归档包含实际密文，不恢复为活跃任务。Isolated不构成待启用登记或live安装，接口见[隔离说明](../docs/interfaces/实例恢复隔离与完成状态.md) | chunk crypto/完整档案往返、独立JSON/schema与真实MySQL生产服务/故障专项 |
+| 事件输入流水位备份 v1 | `package/v1/event-input-stream-checkpoint.schema.json` | 准确对应project/node/stream/nextSequence/checkpointId五列，原修订/代次在逐事件中；捕获验证连续原输入和消费者位置，恢复不授予节点身份 | `tests/unit/test_event_input_stream_package.cpp`、`tests/integration/test_mysql_package_snapshot.cpp` |
 | 工程修订记录 v1/v2 | `package/v1/project-revision.schema.json`、`package/v2/project-revision.schema.json` | v2 可携带按草稿行版本绑定的 Framework/app schemaVersion 6 派生工件及 SHA-256；内部单节点生成使用一致性快照与版本条件保存，多节点按节点生成只读结果且不写入此字段；解码兼容 v1，完整备份保留工件，导入与克隆清除工件并转草稿；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/unit/test_forward_runtime_model_validator.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 节点运行工件备份 v1 | `package/v1/node-runtime-artifact.schema.json` | `project.nodeRuntimeArtifacts` 仅参加完整备份，校验后保留模型字节、摘要和来源版本；普通工程导入与克隆丢弃该派生记录，需重新生成；完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 发布任务备份 v1/v2 | `package/v1/publication-task.schema.json`、`package/v2/publication-task.schema.json` | `project.publicationTasks` 仅参加完整备份；v2 任务记录支持待授权、准备、激活、完成及实际未知等状态，解码兼容仅含待授权/过期的 v1，引用节点工件的版本与摘要；持久状态本身不构成发布许可；导入与克隆校验后丢弃，完整工程包容器未实现 | `tests/unit/test_package_foundation.cpp`、`tests/integration/test_mysql_probe.cpp` |

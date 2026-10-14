@@ -128,6 +128,8 @@
 
 根 CMake 只提供 `SCADA` / `FORWARD` 两种 profile；Linux 使用 `linux-scada` / `linux-forward`，Windows 使用 `windows-scada` / `windows-forward`，`QT_ROOT` 指向本机 Qt 套件。两种产品均要求 Qt 6.10 与 ZLIB，Framework 仍为外部精确依赖。配置、构建、测试使用对应同名 preset；完整 SCADA 可通过 `Forward` / `Scada` 安装组件分机部署。单转发构建说明见 [`docs/forward/README.md`](docs/forward/README.md)。以下旧工具链记录保留历史语境。
 
+SCADA 的实例快照捕获新增 OpenSSL 3.x Crypto 开发依赖及匹配运行库；`FORWARD` 不配置或链接此业务工具。Linux本轮已验证，Windows和最终安装包依赖部署仍待验证，见[捕获工具](docs/interfaces/实例快照捕获工具.md)。
+
 已实测组合：Windows / MSVC 19.44 / Qt 6.10.0 `msvc2022_64` / CMake 4.2.1。
 
 ```bash
@@ -145,6 +147,16 @@ powercommscada-server -c config/server.example.json   # 默认读 <可执行文�
 启动失败会以可读原因退出：配置错误退出码 2，监听失败退出码 3。停止用 Ctrl+C / SIGTERM，走优雅停止路径。当前仅监听回环地址；已实现 health、身份登录/会话/改密、授权工程目录、工程范围用户目录及授权发布任务状态查询接口。启用 Forward 入口和身份服务时还注册单点最新值查询与 WebSocket 订阅，具体边界见 `contracts/README.md`。
 
 ## 9. 当前状态
+
+2026-10-13 SQL隔离增量：v32新增recovery_generations/recovery_chunks与Job Isolating/Isolated，完整原typed载荷以目标受保护key分块AES256GCM保存，SQL读回完整重验后封存；不写live工程/身份/历史/控制/实时表，不改activeRevision或推进消费者。Job/代次/审计开始、封存、取消与启动中断使用同一事务；原准备取消和旧JobRepo拒隔离跃迁。新增第33项FullBackup归档包含全部实际块，旧source30/31保留31/32项，实际MySQL目标32。输出isolatedDataPersisted仅Sealed=true，pendingRegistrationComplete/liveDataInstalled/activationEligible恒false；目标key提供者默认不可用、无HTTP/AppConfig装配。固定计划blockers与历史内容/唯一键、IAM/机密、live存储代次/屏障及独立激活前置仍保留，不能把Isolated说成PendingActivation或完整恢复已完成。接口见[SQL隔离恢复载荷](docs/interfaces/实例恢复隔离与完成状态.md)，实测结果见[收口](docs/architecture/实施收口顺序与联合验收.md)。
+
+2026-10-13 恢复计划增量：认证 Staged 密文建立有界源目录，目标通过原生 MySQL 同一 RR 快照盘点；类型化稳定键、规范登录名、主体类型和全局修订归属冲突阻断覆盖。SecretRef 只记录未知/兼容/缺失/重置/重封装等依赖证据，不读取秘密，默认全部未核验。内部计划和复核绑定当前同条实例 grant、任务 owner/版本、源证据、部署与目标配置/IAM/授权、机密/信任版本及120秒时效；持续追加 inventory 另行报告，不授执行资格。输出始终 executionEligible=false / activationEligible=false，无新持久实体/迁移、HTTP、业务恢复提交、存储 generation/写入屏障或激活。Required 引用闭包不代替历史逐行去重/内容 join 和 checkpoint↔anchor header 完整关联证明。真实验证与边界见[实施收口](docs/architecture/实施收口顺序与联合验收.md)和[门禁](docs/interfaces/恢复计划与安全门禁.md)。
+
+2026-10-13 工程包准备增量：v31新增持久任务与仅FullBackup的历史任务参与器，当前32项参与器、41表库存及38表载荷；旧v30/31项捕获继续按原范围验证。实例授权要求单条显式部署grant同时具备完整备份/IAM/Secret权限，当前人类会话逐次复核；配置默认停用，尚未接入AppConfig或HTTP。私有密文上传/认证/typed预检已由内部准备服务关联持久CAS任务，状态与共享audit同事务，Staged报告始终`commitEligible=false`。来源pepper实际引用必须在清单声明；目标身份冲突、秘密解析/重封装、业务SQL提交、应用写入屏障和独立激活仍待实施。UNIX受保护文件路径已实现，Windows ACL适配保持关闭。当前验证和限制登记在[实施收口](docs/architecture/实施收口顺序与联合验收.md)，接口见[持久任务](docs/interfaces/持久工程包任务基础.md)和[实例授权](docs/interfaces/实例工程包操作授权.md)。
+
+2026-10-13 工程包阶段增量：生产注册31参与器、format2全实例清单和原事件输入流水位已落地；独立MySQL连接可在同一只读RR快照捕获40表的37表领域载荷，包含全球账号/共享角色/无成员身份/NULL工程审计及全部当前保留业务记录，会话与迁移日志不恢复。OpenSSL AES-256-GCM捕获/认证工具已实测，实库并发与故障专项、联合Chrome及模拟控制非空捕获通过。当前只关闭共同数据库快照与密文捕获，不关闭P7完整导入/备份恢复、应用写入屏障、实例任务授权、秘密重封装、已有工程切换与独立激活；外部Forward未交接队列及未提交输入不在文件中。范围与记录见[实施收口](docs/architecture/实施收口顺序与联合验收.md)及[快照工具](docs/interfaces/实例快照捕获工具.md)。
+
+2026-10-13 实施收口增量：正式 CAD Worker 的 Vite/CMake/Qt Resource/精确路由装配已补齐；Forward 精确识别纯输出待首值诊断，原始输入/队列/其他错误仍使恢复捕获失效。两 profile 构建、Web 575/575、普通 CTest、15 组临时真实 MySQL 专项及正式 Chrome 的 CAD/设备/转发/画面/告警/发布失败恢复/actual_unknown/重启/撤权联合闭环通过；模拟控制、诊断和 MMS API 尾段分别验证。普通 CTest 的环境跳过不计实库通过，初轮旧浏览器选择器失败与针对性复验分别保留。具体证据、限制与用户确认的全实例完整备份范围见[实施收口顺序与联合验收](docs/architecture/实施收口顺序与联合验收.md)。完整工程包、完整恢复/targetCommitted、统一 Web、规则与设备模型剩余能力及现场/容量/正式发布门槛未因此关闭。
 
 2026-10-11 单仓模块化迁移：Forward 服务、管理契约、React/Vite Web、专项测试、打包和文档已迁入本仓，源码来源 `01fb0ae142f85e3eac4d5ee7e2173e758a7418f4`，旧仓不再维护。当前结构见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)。下文 9 月/10 月历史记录中的“同级 Forward”“两仓”和当时缺口保留当次语境；Forward 后续既有能力与验收见 [docs/forward](docs/forward/README.md)，迁移后的实测结果单独记录，不以路径迁移宣称新的现场或生产验收。
 

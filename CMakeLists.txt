@@ -54,6 +54,7 @@ find_package(Qt6 6.10 REQUIRED COMPONENTS Core Network Sql WebSockets Xml Concur
 find_package(ZLIB REQUIRED)
 if(POWERCOMMSCADA_BUILD_SERVER)
     find_package(Qt6 6.10 REQUIRED COMPONENTS HttpServer)
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 endif()
 
 include(server/integration/cmake/FrameworkDependency.cmake)

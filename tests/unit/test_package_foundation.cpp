@@ -1,6 +1,7 @@
 #include "powercommscada/project/PackageParticipantRegistry.h"
 #include "powercommscada/project/PackageImportWorkflow.h"
 #include "powercommscada/project/PackageManifest.h"
+#include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
@@ -17,6 +18,7 @@
 #include <QJsonObject>
 
 #include <utility>
+#include <limits>
 
 using powercommscada::project::PackageCoverage;
 using powercommscada::project::PackageParticipantDescriptor;
@@ -30,6 +32,10 @@ using powercommscada::project::PackageManifestCodec;
 using powercommscada::project::PackageManifestValidator;
 using powercommscada::project::PackageModuleRequirement;
 using powercommscada::project::PackageValidationReport;
+using powercommscada::project::PackageScope;
+using powercommscada::project::PackageWatermarkSummary;
+using powercommscada::project::productionPackageParticipantDescriptors;
+using powercommscada::project::registerProductionPackageParticipants;
 using powercommscada::project::ReferenceRewriteMap;
 using powercommscada::project::Project;
 using powercommscada::project::ProjectPackageCodec;
@@ -77,6 +83,35 @@ PackageManifest validManifest(const QByteArray &content)
     return manifest;
 }
 
+PackageManifest validInstanceManifest(quint32 sourceSchemaVersion = 30)
+{
+    const QByteArray record("{}\n");
+    const auto emptyHash = QCryptographicHash::hash(QByteArray{}, QCryptographicHash::Sha256).toHex();
+    const auto recordHash = QCryptographicHash::hash(record, QCryptographicHash::Sha256).toHex();
+    auto manifest = validManifest(record);
+    manifest.formatVersion = PackageManifest::CurrentFormatVersion;
+    manifest.packageType = PackageCoverage::FullBackup;
+    manifest.scope = PackageScope::Instance;
+    manifest.sourceSchemaVersion = sourceSchemaVersion;
+    manifest.externalSecretRefs = {QStringLiteral("identity.password.pepper.v1")};
+    manifest.projectId.clear(); manifest.projectRevisionId.clear(); manifest.authzVersion.clear();
+    manifest.security = {true, QStringLiteral("AES-256-GCM"), QStringLiteral("package.key.v1")};
+    manifest.projects = {{QStringLiteral("project-a"), QStringLiteral("revision-a"), 9007199254740993ULL,
+        {{QStringLiteral("revision-a"), 18446744073709551615ULL, recordHash}}, recordHash}};
+    manifest.identitySnapshot = {1, 0, 0, recordHash, recordHash};
+    manifest.modules.clear(); manifest.entries.clear();
+    for (const auto &descriptor : productionPackageParticipantDescriptors()) {
+        if (descriptor.introducedSourceSchemaVersion > sourceSchemaVersion) continue;
+        manifest.modules.append({descriptor.participantId, descriptor.schemaVersion, true});
+        const quint64 count = descriptor.participantId == u"project.metadata"
+            || descriptor.participantId == u"project.revisions" || descriptor.participantId == u"identity.accounts" ? 1 : 0;
+        manifest.entries.append({QStringLiteral("records/") + descriptor.participantId + QStringLiteral(".ndjson"),
+            descriptor.participantId, count, count ? quint64(record.size()) : 0, count ? recordHash : emptyHash});
+        manifest.watermarks.append({descriptor.participantId, {}, {}, {}, 0, count, count ? recordHash : emptyHash});
+    }
+    return manifest;
+}
+
 }  // namespace
 
 class TestPackageFoundation : public QObject
@@ -99,6 +134,13 @@ private slots:
     void pointCheckpointBackupRoundTripsAndImportDropsState();
     void manifestRoundTripsAndVerifiesContent();
     void manifestRejectsUnsafePathsQuotasAndRequiredModules();
+    void productionRegistryIsCompleteAndAtomic();
+    void instanceManifestRoundTripsExactSnapshotsAndZeroParticipants();
+    void sourceMigrationVersionGatesNewCompleteBackupParticipants();
+    void instanceManifestRejectsIncompleteAndMismatchedClaims();
+    void legacyManifestCannotClaimInstanceScope();
+    void manifestRejectsMalformedFieldsAndCanonicalCounts();
+    void watermarkIdentityIncludesNodeAndCountsMatch();
     void importWorkflowRequiresExplicitOptionalConfirmationAndNeverActivates();
 };
 
@@ -852,6 +894,186 @@ void TestPackageFoundation::importWorkflowRequiresExplicitOptionalConfirmationAn
     PackageImportWorkflow rejected(QStringLiteral("import-job-2"), manifest.packageId);
     QVERIFY(!rejected.acceptValidation(rejectedReport, {}, &error));
     QCOMPARE(rejected.state(), PackageImportState::Rejected);
+}
+
+void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
+{
+    PackageParticipantRegistry registry;
+    QString error;
+    QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
+    QCOMPARE(registry.descriptors().size(), qsizetype(33));
+    QVector<PackageParticipantDescriptor> ordered;
+    QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
+    QCOMPARE(ordered.size(), qsizetype(33));
+    QSet<QString> seen;
+    for (const auto &descriptor : ordered) {
+        QVERIFY(!seen.contains(descriptor.participantId));
+        for (const auto &dependency : descriptor.dependencies) QVERIFY(seen.contains(dependency));
+        seen.insert(descriptor.participantId);
+    }
+    QVERIFY(seen.contains(QStringLiteral("event.inputStreamCheckpoints")));
+    QVERIFY(!registerProductionPackageParticipants(&registry, &error));
+    QCOMPARE(registry.descriptors().size(), qsizetype(33));
+    QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
+    for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
+}
+
+void TestPackageFoundation::instanceManifestRoundTripsExactSnapshotsAndZeroParticipants()
+{
+    PackageParticipantRegistry registry;
+    QVERIFY(registerProductionPackageParticipants(&registry));
+    const auto source = validInstanceManifest();
+    PackageManifest decoded;
+    QString error;
+    const auto encoded = PackageManifestCodec::encode(source);
+    QVERIFY2(PackageManifestCodec::decode(encoded, {}, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.scope, PackageScope::Instance);
+    QCOMPARE(decoded.formatVersion, quint32(2));
+    QCOMPARE(decoded.projects.first().projectRowVersion, quint64(9007199254740993ULL));
+    QCOMPARE(decoded.projects.first().revisions.first().rowVersion, std::numeric_limits<quint64>::max());
+    QCOMPARE(decoded.identitySnapshot.accountCount, quint64(1));
+    QCOMPARE(decoded.sourceSchemaVersion, quint32(30));
+    QCOMPARE(decoded.externalSecretRefs, QStringList{QStringLiteral("identity.password.pepper.v1")});
+    const auto report = PackageManifestValidator::validate(decoded, registry);
+    QVERIFY2(report.isValid(), qPrintable(report.errors.join(u';')));
+    QCOMPARE(report.totalRecords, quint64(3));
+    QCOMPARE(decoded.entries.size(), qsizetype(31));
+    QCOMPARE(PackageManifestCodec::encode(decoded), encoded);
+}
+
+void TestPackageFoundation::sourceMigrationVersionGatesNewCompleteBackupParticipants()
+{
+    PackageParticipantRegistry registry; QVERIFY(registerProductionPackageParticipants(&registry));
+    auto old = validInstanceManifest(30);
+    QCOMPARE(old.modules.size(), qsizetype(31));
+    PackageManifest decoded; QString error;
+    QVERIFY(PackageManifestCodec::decode(PackageManifestCodec::encode(old), {}, &decoded, &error));
+    QVERIFY2(PackageManifestValidator::validate(decoded, registry).isValid(), qPrintable(error));
+    auto incompleteNew = old; incompleteNew.sourceSchemaVersion = 31;
+    QVERIFY(!PackageManifestValidator::validate(incompleteNew, registry).isValid());
+    auto current = validInstanceManifest(31);
+    QCOMPARE(current.modules.size(), qsizetype(32));
+    const auto report = PackageManifestValidator::validate(current, registry);
+    QVERIFY2(report.isValid(), qPrintable(report.errors.join(u';')));
+    QCOMPARE(current.entries.last().participantId, QStringLiteral("project.packageJobs"));
+    QCOMPARE(current.entries.last().recordCount, quint64(0));
+    current.sourceSchemaVersion = 30;
+    QVERIFY(!PackageManifestValidator::validate(current, registry).isValid());
+    auto missingIsolation = validInstanceManifest(31); missingIsolation.sourceSchemaVersion = 32;
+    QVERIFY(!PackageManifestValidator::validate(missingIsolation, registry).isValid());
+    auto withIsolation = validInstanceManifest(32);
+    QCOMPARE(withIsolation.modules.size(), qsizetype(33));
+    QVERIFY(PackageManifestValidator::validate(withIsolation, registry).isValid());
+    withIsolation.sourceSchemaVersion = 31;
+    QVERIFY(!PackageManifestValidator::validate(withIsolation, registry).isValid());
+}
+
+void TestPackageFoundation::instanceManifestRejectsIncompleteAndMismatchedClaims()
+{
+    PackageParticipantRegistry registry;
+    QVERIFY(registerProductionPackageParticipants(&registry));
+    const auto rejected = [&](const PackageManifest &manifest) {
+        return !PackageManifestValidator::validate(manifest, registry).isValid();
+    };
+    auto candidate = validInstanceManifest();
+    candidate.modules.removeLast(); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.entries.removeLast(); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.modules.last().required = false; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.watermarks.removeLast(); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.identitySnapshot.accountCount = 2; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.projectId = "project-a"; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.packageType = PackageCoverage::FullProject; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.security.encrypted = false; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.security.algorithm = "unverified"; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.projects.first().activeRevisionId = "unlisted"; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.projects.append(candidate.projects.first()); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.modules.last().schemaVersion = 999; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.modules.append({"unknown.required", 1, true}); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.entries.last().sha256 = QByteArray(64, '0'); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.watermarks.last().recordCount = 1; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.watermarks.last().contentSha256 = QByteArray(64, '0'); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest();
+    for (auto &watermark : candidate.watermarks)
+        if (watermark.participantId == u"identity.accounts") watermark.contentSha256 = QByteArray(64, '0');
+    QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.sourceSchemaVersion = 0; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.externalSecretRefs.append(candidate.externalSecretRefs.first()); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.externalSecretRefs = {QStringLiteral("secret bytes\n")}; QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.producerVersion = QString(65, u'x'); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.producerVersion = QStringLiteral(" \n"); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.security.keyReference = QString(257, u'x'); QVERIFY(rejected(candidate));
+    candidate = validInstanceManifest(); candidate.security.keyReference = QStringLiteral(" \n"); QVERIFY(rejected(candidate));
+    PackageParticipantRegistry subset;
+    QVERIFY(subset.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(!PackageManifestValidator::validate(validInstanceManifest(), subset).isValid());
+}
+
+void TestPackageFoundation::legacyManifestCannotClaimInstanceScope()
+{
+    auto source = validManifest(QByteArrayLiteral("record"));
+    PackageManifest decoded;
+    QString error;
+    QVERIFY(PackageManifestCodec::decode(PackageManifestCodec::encode(source), {}, &decoded));
+    QCOMPARE(decoded.formatVersion, quint32(1));
+    QCOMPARE(decoded.scope, PackageScope::Project);
+    source.scope = PackageScope::Instance;
+    QVERIFY(!PackageManifestCodec::decode(PackageManifestCodec::encode(source), {}, &decoded, &error));
+    QVERIFY(error.contains(QStringLiteral("旧格式")));
+    PackageParticipantRegistry registry;
+    QVERIFY(registry.add(ProjectPackageCodec::descriptor()));
+    QVERIFY(!PackageManifestValidator::validate(source, registry).isValid());
+    auto wire = QJsonDocument::fromJson(PackageManifestCodec::encode(validManifest(QByteArrayLiteral("record")))).object();
+    wire.insert("projects", QJsonArray{});
+    QVERIFY(!PackageManifestCodec::decode(QJsonDocument(wire).toJson(), {}, &decoded));
+}
+
+void TestPackageFoundation::manifestRejectsMalformedFieldsAndCanonicalCounts()
+{
+    const auto source = QJsonDocument::fromJson(PackageManifestCodec::encode(validInstanceManifest())).object();
+    PackageManifest decoded;
+    const auto rejected = [&](const QJsonObject &wire) {
+        return !PackageManifestCodec::decode(QJsonDocument(wire).toJson(), {}, &decoded);
+    };
+    auto wire = source; wire.insert("formatVersion", 2.5); QVERIFY(rejected(wire));
+    wire = source; auto security = wire["security"].toObject(); security["encrypted"] = "true";
+    wire["security"] = security; QVERIFY(rejected(wire));
+    wire = source; auto modules = wire["modules"].toArray(); auto module = modules.first().toObject();
+    module["required"] = "true"; modules[0] = module; wire["modules"] = modules; QVERIFY(rejected(wire));
+    wire = source; auto entries = wire["entries"].toArray(); auto entry = entries.first().toObject();
+    entry["recordCount"] = "01"; entries[0] = entry; wire["entries"] = entries; QVERIFY(rejected(wire));
+    wire = source; auto projects = wire["projects"].toArray(); auto project = projects.first().toObject();
+    project["projectRowVersion"] = 1; projects[0] = project; wire["projects"] = projects; QVERIFY(rejected(wire));
+    wire = source; auto identity = wire["identitySnapshot"].toObject(); identity["accountCount"] = "18446744073709551616";
+    wire["identitySnapshot"] = identity; QVERIFY(rejected(wire));
+    wire = source; wire.insert("unexpected", false); QVERIFY(rejected(wire));
+    wire = source; wire.insert("sourceSchemaVersion", "30"); QVERIFY(rejected(wire));
+    wire = source; wire.insert("sourceSchemaVersion", 1.5); QVERIFY(rejected(wire));
+    wire = source; wire.insert("externalSecretRefs", QJsonArray{true}); QVERIFY(rejected(wire));
+}
+
+void TestPackageFoundation::watermarkIdentityIncludesNodeAndCountsMatch()
+{
+    PackageParticipantRegistry registry;
+    QVERIFY(registerProductionPackageParticipants(&registry));
+    auto manifest = validInstanceManifest();
+    const QString id("event.inputStreamCheckpoints");
+    const auto hash = QCryptographicHash::hash(QByteArrayLiteral("records"), QCryptographicHash::Sha256).toHex();
+    for (auto &entry : manifest.entries) if (entry.participantId == id) {
+        entry.recordCount = 2; entry.uncompressedBytes = 7; entry.sha256 = hash;
+    }
+    for (qsizetype i = 0; i < manifest.watermarks.size(); ++i)
+        if (manifest.watermarks.at(i).participantId == id) { manifest.watermarks.removeAt(i); break; }
+    manifest.watermarks.append({id, "project-a", "node-a", "stream-a", 9007199254740993ULL, 1, hash});
+    manifest.watermarks.append({id, "project-a", "node-b", "stream-a", 2, 1, hash});
+    const auto report = PackageManifestValidator::validate(manifest, registry);
+    QVERIFY2(report.isValid(), qPrintable(report.errors.join(u';')));
+    PackageManifest decoded;
+    QVERIFY(PackageManifestCodec::decode(PackageManifestCodec::encode(manifest), {}, &decoded));
+    QCOMPARE(decoded.watermarks.at(decoded.watermarks.size() - 2).nextSequence, quint64(9007199254740993ULL));
+    manifest.watermarks.last().nodeId = "node-a";
+    QVERIFY(!PackageManifestValidator::validate(manifest, registry).isValid());
+    manifest.watermarks.last().nodeId = "node-b"; manifest.watermarks.last().projectId = "outside";
+    QVERIFY(!PackageManifestValidator::validate(manifest, registry).isValid());
 }
 
 QTEST_APPLESS_MAIN(TestPackageFoundation)

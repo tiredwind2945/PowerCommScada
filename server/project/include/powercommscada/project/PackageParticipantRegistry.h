@@ -21,6 +21,9 @@ struct PackageParticipantDescriptor
     quint32 schemaVersion = 0;
     QStringList dependencies;
     QVector<PackageCoverage> coverage;
+    // Zero denotes a participant predating source-schema tracking. Complete
+    // instance manifests only require participants present at their source.
+    quint32 introducedSourceSchemaVersion = 0;
 };
 
 class PackageParticipantRegistry

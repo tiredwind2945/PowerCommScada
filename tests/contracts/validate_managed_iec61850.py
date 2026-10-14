@@ -7,6 +7,7 @@ import jsonschema
 ROOT=Path(__file__).resolve().parents[2]
 MAPPING={
  ("POST","/api/v1/auth/login"):"auth-session.schema.json",
+ ("POST","/api/v1/auth/password"):"auth-password-change-response.schema.json",
  ("POST","/api/v1/draft-revisions"):"draft-revision-response.schema.json",
  ("POST","/api/v1/draft-channels"):"draft-channel-response.schema.json",
  ("POST","/api/v1/draft-points"):"draft-point-response.schema.json",

@@ -710,6 +710,8 @@ void Application::registerRoutes()
         [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelScript(); });
     m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/channel-ui.css"),
         [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelStylesheet(); });
+    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/cad-layout-worker.js"),
+        [this](const transport::HttpRequest &) { return m_webShellHttpApi->cadLayoutWorker(); });
     using HomeAsset = WebShellHttpApi::HomeAsset;
     struct HomeAssetRoute { QString path; HomeAsset asset; };
     const std::array homeAssets = {

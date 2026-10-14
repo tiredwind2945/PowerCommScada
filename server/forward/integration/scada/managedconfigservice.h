@@ -63,6 +63,7 @@ private:
     bool attachCapture(const QString &projectId, const QString &nodeId,
                        const QString &revision);
     void invalidateCapture();
+    bool isPendingOutputSnapshot(const PowerComm::App::AppError &error);
     enum class Transition { None, StopCandidate, StartCandidate, StopRollback, StartRollback };
     Transition m_transition = Transition::None;
     std::optional<PrepareConfig> m_committed;

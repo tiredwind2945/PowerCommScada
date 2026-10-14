@@ -6,9 +6,11 @@ running system database. All listeners bind loopback; temporary data is deleted
 after the processes stop. Dependencies and commands are documented in README.md.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
+import secrets
 import socket
 import subprocess
 import tempfile
@@ -16,11 +18,16 @@ import time
 
 
 def run(args):
+    cad_enabled = getattr(args, "cad", False)
+    capture_enabled = getattr(args, "package_capture", False)
     build = Path(args.build_dir).resolve()
     probe = build / "tests/integration/powercommscada_integration_mysql_probe"
     fixture = build / "tests/integration/powercommscada_minimal_loop_fixture"
+    capture = build / "server/persistence/adapters/mysql/powercommscada-package-capture"
     if not fixture.is_file() or (not args.only_browser and not probe.is_file()):
         raise RuntimeError("Build the MySQL probe and minimal-loop fixture targets first")
+    if capture_enabled and not capture.is_file():
+        raise RuntimeError("Build powercommscada-package-capture first")
     for tool in (args.mysqld, args.mysql, args.node, "openssl"):
         if not shutil.which(tool):
             raise RuntimeError(f"Required executable is unavailable: {tool}")
@@ -77,8 +84,10 @@ def run(args):
             if not args.only_browser:
                 env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_probe"
                 subprocess.run([str(probe)], env=env, check=True, timeout=120)
-            if args.screens:
+            if args.screens or cad_enabled:
                 env["POWERCOMMSCADA_LOOP_SCREENS"] = "1"
+            if cad_enabled:
+                env["POWERCOMMSCADA_LOOP_CAD"] = "1"
             if args.equipment:
                 env["POWERCOMMSCADA_LOOP_EQUIPMENT"] = "1"
             if args.control:
@@ -99,6 +108,52 @@ def run(args):
             script = Path(__file__).resolve().parents[1] / "e2e/minimal_loop.cjs"
             subprocess.run([args.node, str(script), str(fixture)], env=env,
                            check=True, timeout=180)
+            if capture_enabled:
+                # This new account is confined to the disposable database and
+                # has no write privilege. Neither secret appears in argv/logs.
+                password = secrets.token_hex(24)
+                subprocess.run(client, input=(
+                    "CREATE USER 'capture_reader'@'127.0.0.1' IDENTIFIED BY '" + password + "';\n"
+                    "GRANT SELECT ON powercommscada_loop_browser.* TO 'capture_reader'@'127.0.0.1';\n"),
+                    text=True, check=True, stdout=subprocess.DEVNULL, timeout=10)
+                capture_env = {key: value for key, value in env.items()
+                               if not key.startswith("POWERCOMMSCADA_CAPTURE_")}
+                capture_env.update(POWERCOMMSCADA_CAPTURE_KEY=secrets.token_hex(32),
+                                   POWERCOMMSCADA_CAPTURE_DB_PASSWORD=password)
+                artifact = root / "instance.pcspkg"
+                command = [str(capture), "export", "--port", str(port),
+                    "--database", "powercommscada_loop_browser", "--username", "capture_reader",
+                    "--output", str(artifact), "--source-deployment", "loop-source",
+                    "--source-identity-domain", "loop-identity", "--key-reference", "test:ephemeral-key"]
+                output = subprocess.check_output(command, env=capture_env, text=True, timeout=120)
+                exported = json.loads(output)
+                verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
+                    env=capture_env, text=True, timeout=120))
+                expected_participants = 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
+                if exported != verified or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
+                    raise RuntimeError("Full-instance capture metadata/coverage did not round trip")
+                counts = {p["participantId"]: int(p["recordCount"]) for p in exported["participants"]}
+                print("Encrypted full-instance capture: " + output.strip(), flush=True)
+                required = ["project.metadata", "project.revisions", "project.channels", "project.logicalPoints",
+                            "identity.accounts", "identity.authorization", "realtime.pointCheckpoints"]
+                required.append("history.eventSamples" if env.get("POWERCOMMSCADA_LOOP_EVENTS") == "1"
+                                else "history.samples")
+                if args.screens or cad_enabled:
+                    required.append("screens.scenes")
+                if args.equipment:
+                    required.append("equipment.directory")
+                if args.forwarding:
+                    required.extend(["project.forwardingConfiguration", "event.inputs", "event.inputStreamCheckpoints"])
+                if args.alarms:
+                    required.extend(["alarm.rules", "alarm.runtimeStates", "alarm.transitions",
+                                     "alarm.recoveryAnchors", "alarm.recoveryCheckpoints"])
+                if args.control:
+                    required.append("control.commands")
+                missing = [p for p in required if counts.get(p, 0) == 0]
+                if missing:
+                    raise RuntimeError("Expected populated participant was missing from full capture: " + ", ".join(missing))
+                capture_env.pop("POWERCOMMSCADA_CAPTURE_KEY", None)
+                capture_env.pop("POWERCOMMSCADA_CAPTURE_DB_PASSWORD", None)
         finally:
             # MySQL may run under an AppArmor profile which rejects signals
             # from this harness. Use the authenticated shutdown command first.
@@ -122,6 +177,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--screens", action="store_true", help="Also verify the shipped graphic editor, authorized point selector, draft save, published runtime and inherited scene")
+    parser.add_argument("--cad", action="store_true", help="Also verify the shipped Qt module Worker, DXF parsing and generated scene MySQL draft; implies --screens")
+    parser.add_argument("--package-capture", action="store_true", help="Capture the populated disposable instance using a SELECT-only account and authenticate/count all participants; does not restore")
     parser.add_argument("--control", action="store_true", help="Verify explicit managed control simulator, durable command status and shipped runtime UI")
     parser.add_argument("--equipment", action="store_true", help="Verify shipped station/area/manual-equipment editing, durable draft save, publication and live point navigation")
     parser.add_argument("--forwarding", action="store_true", help="Verify shipped center forwarding configuration and real loopback UDP output through publication, replacement and restart")

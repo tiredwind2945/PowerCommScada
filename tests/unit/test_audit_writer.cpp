@@ -16,6 +16,17 @@ identity::audit::AuditEvent makeAuditEvent(){
 class TestAuditWriter final:public QObject {
  Q_OBJECT
 private slots:
+ void packageJobAuditKeepsOnlyCorrelatedEvidence(){
+    auto e=makeAuditEvent();e.projectId.clear();e.moduleId="project";e.action="package.job.created";
+    e.subjectType="package_job";e.subjectId="package-job-1";e.context.taskId=e.subjectId;
+    e.details={{"operationId","operation-1"},{"taskState","uploaded"},{"rowVersion","1"},
+        {"afterDigest",QString(64,'a')}};
+    identity::audit::PreparedAuditEvent prepared;
+    QVERIFY(identity::audit::AuditWriter::prepare(e,&prepared,nullptr,"audit-package-1"));
+    QVERIFY(identity::audit::AuditWriter::verify(prepared));
+    e.details["artifactPath"]="private";
+    QVERIFY(!identity::audit::AuditWriter::prepare(e,&prepared));
+ }
  void canonicalDigestIsStableAndDetectsMetadataTampering(){
     auto e=makeAuditEvent();identity::audit::PreparedAuditEvent a,b;
     QVERIFY(identity::audit::AuditWriter::prepare(e,&a,nullptr,"audit-1"));

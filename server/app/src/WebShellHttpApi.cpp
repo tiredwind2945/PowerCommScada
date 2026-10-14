@@ -31,7 +31,7 @@ void addSecurityHeaders(transport::HttpResponse *response, bool document)
     response->headers.push_back(
         {QByteArrayLiteral("Content-Security-Policy"),
          QByteArrayLiteral(
-             "default-src 'self'; script-src 'self'; style-src 'self'; "
+             "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; "
              "img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; "
              "frame-ancestors 'none'; form-action 'self'")});
     response->headers.push_back(
@@ -94,6 +94,12 @@ transport::HttpResponse WebShellHttpApi::channelStylesheet() const
 {
     return resource(QStringLiteral(":/powercommscada/web/shell/channel-ui.css"),
                     QByteArrayLiteral("text/css; charset=utf-8"), false);
+}
+
+transport::HttpResponse WebShellHttpApi::cadLayoutWorker() const
+{
+    return resource(QStringLiteral(":/powercommscada/web/shell/cad-layout-worker.js"),
+                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
 }
 
 transport::HttpResponse WebShellHttpApi::homeAsset(HomeAsset asset) const

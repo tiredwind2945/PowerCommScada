@@ -1,5 +1,20 @@
 # 单节点首次激活与二次发布验收
 
+## 当前源码联合开发基线（2026-10-13）
+
+```sh
+cmake --build --preset linux-scada --parallel 3
+cmake --build --preset linux-forward --parallel 3
+python3 tests/tools/run_scada_baseline.py --plan
+python3 tests/tools/run_scada_baseline.py --output-dir /tmp/powercommscada-joint-baseline
+```
+
+输出目录必须新建；运行器顺序执行两产品常规 CTest、Web、全部当前 MySQL 专项和联合 Chrome/控制/诊断/MMS 检查，清除继承数据库口令与产品测试环境，保留命令、源码差异/新文件摘要、结果和日志。每个实库 runner 创建自己的回环 MySQL/空库，关闭后删除临时数据；常规 CTest 的环境跳过不计实库通过。MMS 是真实 API 链路，不宣称 Chrome UI。超时先向隔离进程组发中断，使 Python runner 执行数据库关闭清理，仍不退出时再终止该组。
+
+联合浏览器新增 `--cad`（同时启用 `--screens`）：从正式 Qt 页面加载独立 Worker、读取 ASCII DXF 图层/几何、生成未保存场景、MySQL 草稿往返和授权发布。多个画面必须明确选择，原单画面自动选择断言保留。已受理的高级发布任务由公共流程接管，恢复核查使用正常“核查节点状态”操作，不能点击被防并发机制禁用的旧高级按钮。不能删除实际未知、无 CSRF、失败恢复或撤权断言来追求通过。
+
+独立运行目录实库专项可用 `python3 tests/tools/run_runtime_catalog_mysql.py --build-dir .build/linux-scada`。本轮实际结果、首次失败与针对性复验及范围见[实施收口顺序与联合验收](../../docs/architecture/实施收口顺序与联合验收.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量、国产库或正式发布验收。
+
 中心转发配置在同一真实链路追加验收：
 
 ```sh
@@ -268,3 +283,6 @@ Forward 进程重启、入口停止期间持续采集与恢复。该宿主仅装
 本地队列确认清理，不替代生产 Application/浏览器的告警恢复、消费者 `targetCommitted`、
 异常断电、现场设备或长稳验收。历史 450/600 失败记录保持原次测试语境，后续结果
 须按新的运行证据单独登记。
+`run_minimal_loop.py --package-capture` 在浏览器流程成功后，用新建的 SELECT-only 账号捕获同一临时实例的全部31参与器，并原生认证清单/计数；历史断言按原配置的inputSource选择，仍核验不重复记录。可与 `--cad --equipment --forwarding --alarms --reconcile` 或独立 `--control` 组合。新增 `run_package_snapshot_mysql.py` 专项验证全球身份/多工程/NULL审计/并发MVCC和拒绝故障，另以生产CLI密文及独立Python AESGCM/JSON Schema核对。本轮不执行导入、恢复或激活。
+
+源数据库 v31 起，捕获增加 `project.packageJobs` 归档参与器，共 32 项；此前 v30/31 项的验收保留原语境。runner 根据 sourceSchemaVersion 核对集合，旧完整捕获继续兼容。当前专项按“原快照夹具 → 目标一致性目录与恢复计划 → 持久任务与真实准备服务 → SELECT-only 完整捕获”顺序执行。目标目录测试验证全载荷元数据属于同一原生 RR 视图、可信部署绑定、配置/身份/授权摘要变化，以及持续事件/审计追加与完整库存摘要变化的区分；真实私有暂存、会话、受保护实例 grant、持久 Staged 任务接入恢复计划与重新授权门禁，独立 Python 核对原生计划报告。任务专项覆盖 ascii_bin 归属/幂等、独占工件、中断与审计故障回滚；独立新目标库仍只走到 Staged，目标工程数始终为零。重启收口、撤权查询拒绝、取消/拒绝密文清理及来源版本策略另行核对，不执行 SQL 领域恢复或激活，计划执行资格固定关闭。实际通过结果见相应验证记录。

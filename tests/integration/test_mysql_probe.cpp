@@ -807,8 +807,20 @@ int main(int argc, char *argv[])
             qCritical() << "基线点位隔离、基线版本冲突或活动版本边界失败";
             return 1;
         }
-        const QByteArray runtimeModel = QByteArrayLiteral(
-            "{\"schemaVersion\":6,\"channels\":[]}");
+        // A saved native artifact must pass the same canonical Framework
+        // validation as production. Preserve the complete empty model rather
+        // than relying on the former schemaVersion-only fixture.
+        const QByteArray runtimeModel = QJsonDocument(QJsonObject{
+            {QStringLiteral("schemaVersion"), 6},
+            {QStringLiteral("channelFailurePolicy"), 0},
+            {QStringLiteral("forwardConflictPolicy"), 0},
+            {QStringLiteral("channels"), QJsonArray{}},
+            {QStringLiteral("points"), QJsonArray{}},
+            {QStringLiteral("bindings"), QJsonArray{}},
+            {QStringLiteral("mappings"), QJsonArray{}},
+            {QStringLiteral("mappingGroups"), QJsonArray{}},
+            {QStringLiteral("forwardRules"), QJsonArray{}},
+        }).toJson(QJsonDocument::Compact);
         const auto savedRuntime = revisions->saveDraftForwardRuntimeModel(
             inheritedDraft.revisionId, 3, runtimeModel);
         const auto staleRuntime = revisions->saveDraftForwardRuntimeModel(
@@ -823,6 +835,8 @@ int main(int argc, char *argv[])
             || invalidRuntime || invalidRuntime.error().code
                    != powercommscada::persistence::DbErrorCode::InvalidData) {
             qCritical() << "MySQL 草稿运行工件保存、摘要或版本冲突失败";
+            if (!savedRuntime)
+                qCritical().noquote() << savedRuntime.error().diagnosticCode;
             return 1;
         }
         const auto invalidatedRuntime = revisions->updateDraftNote(

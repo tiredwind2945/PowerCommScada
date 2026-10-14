@@ -1,6 +1,40 @@
 powercommscada_add_module(powercommscada_project project)
 
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/IPackageRecoveryTargetRepository.h
+    src/PackageRecoveryTargetSnapshot.cpp
+    include/powercommscada/project/PackageRecoveryCatalog.h
+    src/PackageRecoveryCatalog.cpp
+    include/powercommscada/project/PackageRecoverySourceCatalog.h
+    src/PackageRecoverySourceCatalog.cpp
+    src/PackageSensitiveKeyPrivate.h
+    include/powercommscada/project/PackageRecoveryPlan.h
+    src/PackageRecoveryPlan.cpp
+    include/powercommscada/project/PackageRecoveryPlanningService.h
+    src/PackageRecoveryPlanningService.cpp)
+
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/PackageJob.h src/PackageJob.cpp
+    include/powercommscada/project/IPackageJobRepository.h
+    include/powercommscada/project/PackageJobPackageCodec.h src/PackageJobPackageCodec.cpp)
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/PackageOperationAuthorization.h
+    src/PackageOperationAuthorization.cpp)
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/ProductionPackagePayloadValidator.h src/ProductionPackagePayloadValidator.cpp
+    include/powercommscada/project/PackageImportStaging.h src/PackageImportStaging.cpp
+    include/powercommscada/project/PackageImportPreparationService.h src/PackageImportPreparationService.cpp)
+
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/ProductionPackageParticipants.h
+    src/ProductionPackageParticipants.cpp
+    include/powercommscada/project/EventInputStreamPackageCodec.h
+    src/EventInputStreamPackageCodec.cpp
+    include/powercommscada/project/EncryptedPackageCapture.h
+    src/EncryptedPackageCapture.cpp)
+target_link_libraries(powercommscada_project PRIVATE OpenSSL::Crypto)
+
+target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ControlPackageCodec.h
     src/ControlPackageCodec.cpp)
 target_link_libraries(powercommscada_project PUBLIC powercommscada_control)
@@ -99,3 +133,11 @@ target_link_libraries(powercommscada_project
            powercommscada_integration_forward powercommscada_history powercommscada_event)
 target_link_libraries(powercommscada_project PUBLIC powercommscada_screens)
 target_link_libraries(powercommscada_project PUBLIC powercommscada_alarm)
+
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/PackageRecoveryIsolation.h
+    include/powercommscada/project/IPackageRecoveryIsolationRepository.h
+    include/powercommscada/project/PackageRecoveryIsolationService.h
+    src/PackageRecoveryIsolation.cpp
+    src/PackageRecoveryIsolationService.cpp
+    src/PackageRecoveryIsolationReceipt.cpp)

@@ -90,7 +90,7 @@ bool validateAuditContext(const AuditContext &c,QString *error) {
     return true;
 }
 bool validateAuditEvent(const AuditEvent &e,QString *error) {
-    static const QSet<QString> subjects={"human_user","system","role","binding","project","session","membership","equipment","alarm","publication_task","point","node","channel","audit"};
+    static const QSet<QString> subjects={"human_user","system","role","binding","project","session","membership","equipment","alarm","publication_task","package_job","point","node","channel","audit"};
     if(!id(e.projectId,64,true)||!id(e.actorId)||!id(e.action,128)||!id(e.subjectId)||!subjects.contains(e.subjectType)
         ||!id(e.moduleId)||!QSet<QString>{"success","denied","failed","conflict"}.contains(e.outcome)
         ||!e.occurredAtUtc.isValid()||e.occurredAtUtc.timeSpec()!=Qt::UTC)

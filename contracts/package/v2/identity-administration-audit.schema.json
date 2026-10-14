@@ -62,7 +62,8 @@
         "point",
         "node",
         "channel",
-        "audit"
+        "audit",
+        "package_job"
       ]
     },
     "subjectId": {

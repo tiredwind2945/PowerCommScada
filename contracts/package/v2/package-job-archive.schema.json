@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/package/v2/package-job-archive.schema.json",
+  "title": "Package job historical archive; never an executable task",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "archived",
+    "jobId",
+    "operationId",
+    "actorId",
+    "artifactSha256",
+    "sourceIdentityDomainId",
+    "manifestSha256",
+    "validationReportSha256",
+    "stagingReportSha256",
+    "rejectionCode",
+    "originalState",
+    "rowVersion",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "packageJobArchive"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "enum": [1, 2]
+    },
+    "archived": {
+      "const": true
+    },
+    "jobId": {
+      "$ref": "#/$defs/id"
+    },
+    "operationId": {
+      "$ref": "#/$defs/id"
+    },
+    "actorId": {
+      "$ref": "#/$defs/id"
+    },
+    "artifactSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "sourceIdentityDomainId": {
+      "$ref": "#/$defs/optionalDomain"
+    },
+    "manifestSha256": {
+      "$ref": "#/$defs/optionalSha256"
+    },
+    "validationReportSha256": {
+      "$ref": "#/$defs/optionalSha256"
+    },
+    "stagingReportSha256": {
+      "$ref": "#/$defs/optionalSha256"
+    },
+    "rejectionCode": {
+      "type": "string",
+      "pattern": "^(?:|[A-Z][A-Z0-9_]{0,63})(?![\\s\\S])"
+    },
+    "originalState": {
+      "enum": [
+        "uploaded",
+        "validating",
+        "staged",
+        "isolating",
+        "isolated",
+        "committing",
+        "pending_activation",
+        "rejected",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "rowVersion": {
+      "description": "无损、无前导零的十进制 uint64，范围 1～18446744073709551615。",
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)(?![\\s\\S])"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(?![\\s\\S])"
+    },
+    "domain": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+    },
+    "optionalDomain": {
+      "anyOf": [
+        {
+          "const": ""
+        },
+        {
+          "$ref": "#/$defs/domain"
+        }
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "optionalSha256": {
+      "anyOf": [
+        {
+          "const": ""
+        },
+        {
+          "$ref": "#/$defs/sha256"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "schemaVersion": { "const": 1 } } },
+      "then": { "properties": { "originalState": { "not": { "enum": ["isolating", "isolated"] } } } }
+    },
+    {
+      "if": {
+        "properties": {
+          "originalState": {
+            "enum": [
+              "staged",
+              "isolating",
+              "isolated",
+              "committing",
+              "pending_activation"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sourceIdentityDomainId": {
+            "minLength": 1
+          },
+          "manifestSha256": {
+            "minLength": 1
+          },
+          "validationReportSha256": {
+            "minLength": 1
+          },
+          "stagingReportSha256": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "originalState": {
+            "const": "rejected"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rejectionCode": {
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+ALTER TABLE package_jobs DROP CONSTRAINT chk_package_job_staged, ADD CONSTRAINT chk_package_job_staged CHECK (job_state NOT IN ('staged','isolating','isolated','committing','pending_activation') OR (LENGTH(source_identity_domain_id)>0 AND LENGTH(manifest_sha256)=64 AND LENGTH(validation_report_sha256)=64 AND LENGTH(staging_report_sha256)=64))

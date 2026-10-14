@@ -35,6 +35,6 @@ role 兼容新增 `delegablePermissions` 数组（省略即空）；这是可授
 
 `section=capabilities` 仅用于能力发现：当前有效会话另须所选工程工程配置或诊断入口，返回 availableActions，不返回任何用户/角色/系统/审计目录。空动作列表表示该工程无管理能力；主体不能借此取得其他工程资格。
 
-审计响应兼容新增 moduleId、stableId、context（requestId/sessionId/sourceId/reasonCode/taskId/commandId/configRevision/authzVersion）、payloadSha256。时标和上下文由服务端生成；sessionId是稳定会话UUID，绝非会话令牌。新增业务subjectType为membership/equipment/alarm/publication_task/point/node/channel/audit。新记录摘要用于归档完整性校验，旧记录空摘要明确标为未验证，不能声称数据库管理员不可篡改。默认新口令策略至少15个Unicode字符，部署可提高最低长度，允许长口令与空格，不强制字符种类组合。
+审计响应兼容新增 moduleId、stableId、context（requestId/sessionId/sourceId/reasonCode/taskId/commandId/configRevision/authzVersion）、payloadSha256。时标和上下文由服务端生成；sessionId是稳定会话UUID，绝非会话令牌。新增业务subjectType为membership/equipment/alarm/publication_task/package_job/point/node/channel/audit；package_job关联任务、操作、状态和报告摘要，不记录密钥或文件路径。新记录摘要用于归档完整性校验，旧记录空摘要明确标为未验证，不能声称数据库管理员不可篡改。默认新口令策略至少15个Unicode字符，部署可提高最低长度，允许长口令与空格，不强制字符种类组合。
 
 审计可按 moduleId/requestId/taskId/commandId/reasonCode 精确关联筛选；relatedUserId 匹配操作者、human_user直接对象及已持久记录的subjectId/targetUserId关联，保持相同高水位。不能用今天的角色绑定反推出过去每次角色修改的受影响用户；页面须明确关联范围。

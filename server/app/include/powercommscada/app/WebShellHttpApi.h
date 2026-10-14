@@ -24,6 +24,7 @@ public:
     transport::HttpResponse script() const;
     transport::HttpResponse channelScript() const;
     transport::HttpResponse channelStylesheet() const;
+    transport::HttpResponse cadLayoutWorker() const;
     transport::HttpResponse homeAsset(HomeAsset asset) const;
 
 private:

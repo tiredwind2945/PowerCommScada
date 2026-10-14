@@ -15,6 +15,8 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_identity_audit_hardening_migrations);
     Q_INIT_RESOURCE(powercommscada_forwarding_migrations);
     Q_INIT_RESOURCE(powercommscada_control_migrations);
+    Q_INIT_RESOURCE(powercommscada_package_job_migrations);
+    Q_INIT_RESOURCE(powercommscada_recovery_isolation_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -356,6 +358,19 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{30, QStringLiteral("0030-control-targets-commands"), MigrationPhase::Expand,
         controlStatements, QStringLiteral("保留控制目标、命令、审批及审计证据；重启已派发未终结命令仅置结果未知，备份恢复命令只作归档，不恢复执行资格"), true});
+    const auto packageJobs = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0031_package_jobs.sql"));
+    if (!packageJobs) return DbResult<QVector<MigrationDefinition>>::failure(packageJobs.error());
+    migrations.push_back(MigrationDefinition{31, QStringLiteral("0031-package-jobs"), MigrationPhase::Expand,
+        {packageJobs.value()}, QStringLiteral("保留任务和摘要；核对迁移记录后重试，任务恢复只置中断，不恢复密文工件、授权或执行资格"), true});
+    QStringList isolationStatements;
+    for (const auto &file : {QStringLiteral("0032_01_package_job_states.sql"), QStringLiteral("0032_02_package_job_evidence.sql"),
+                            QStringLiteral("0032_03_recovery_generations.sql"), QStringLiteral("0032_04_recovery_chunks.sql")}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        isolationStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{32, QStringLiteral("0032-recovery-isolation"), MigrationPhase::Expand,
+        isolationStatements, QStringLiteral("保留隔离代与所有已写密文块；核对迁移步骤后人工恢复DDL，中断任务不自动续写、不登记待启用工程、不修改活跃配置"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

@@ -1,6 +1,8 @@
 #include "powercommscada/project/PackageParticipantRegistry.h"
 
 #include <algorithm>
+#include <QRegularExpression>
+#include <QSet>
 
 namespace powercommscada::project {
 namespace {
@@ -10,6 +12,12 @@ bool covers(const PackageParticipantDescriptor &descriptor, PackageCoverage cove
     return descriptor.coverage.contains(coverage);
 }
 
+bool stableId(QStringView value)
+{
+    static const QRegularExpression pattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\\z"));
+    return pattern.matchView(value).hasMatch();
+}
+
 }  // namespace
 
 bool PackageParticipantRegistry::add(PackageParticipantDescriptor descriptor, QString *error)
@@ -17,12 +25,28 @@ bool PackageParticipantRegistry::add(PackageParticipantDescriptor descriptor, QS
     descriptor.participantId = descriptor.participantId.trimmed();
     descriptor.moduleId = descriptor.moduleId.trimmed();
 
-    if (descriptor.participantId.isEmpty() || descriptor.moduleId.isEmpty()
+    if (!stableId(descriptor.participantId) || !stableId(descriptor.moduleId)
         || descriptor.schemaVersion == 0 || descriptor.coverage.isEmpty()) {
         if (error)
             *error = QStringLiteral("工程包参与器缺少 ID、模块、schemaVersion 或覆盖范围");
         return false;
     }
+
+    if (m_descriptors.size() >= 10000) {
+        if (error) *error = QStringLiteral("工程包参与器数量超过上限");
+        return false;
+    }
+    for (const auto &dependency : descriptor.dependencies)
+        if (!stableId(dependency)) {
+            if (error) *error = QStringLiteral("工程包参与器依赖 ID 无效");
+            return false;
+        }
+    for (const auto coverage : descriptor.coverage)
+        if (coverage != PackageCoverage::FullProject && coverage != PackageCoverage::FullBackup
+            && coverage != PackageCoverage::SanitizedTemplate) {
+            if (error) *error = QStringLiteral("工程包参与器覆盖范围无效");
+            return false;
+        }
     if (indexOf(descriptor.participantId) >= 0) {
         if (error)
             *error = QStringLiteral("工程包参与器重复注册：%1").arg(descriptor.participantId);

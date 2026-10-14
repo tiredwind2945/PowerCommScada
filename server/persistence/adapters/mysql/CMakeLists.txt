@@ -1,4 +1,22 @@
 add_library(powercommscada_persistence_mysql STATIC
+    include/powercommscada/persistence/mysql/MySqlPackageRecoveryIsolationRepository.h
+    src/MySqlPackageRecoveryIsolationRepository.cpp
+    src/PackageIsolationPersistencePrivate.h
+    src/PackageSnapshotIsolation.cpp
+    include/powercommscada/persistence/mysql/MySqlPackageRecoveryTargetRepository.h
+    src/MySqlPackageRecoveryTargetRepository.cpp
+    include/powercommscada/persistence/mysql/MySqlPackageJobRepository.h
+    src/MySqlPackageJobRepository.cpp
+    src/PackageJobPersistencePrivate.h
+    src/PackageSnapshotJobs.cpp
+    include/powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h
+    src/MySqlPackageSnapshotRepository.cpp
+    src/PackageSnapshotPrivate.h
+    src/PackageSnapshotEngineering.cpp
+    src/PackageSnapshotIdentity.cpp
+    src/PackageSnapshotData.cpp
+    src/PackageSnapshotRuntime.cpp
+    src/PackageSnapshotValidation.cpp
     include/powercommscada/persistence/mysql/MySqlConnectionProbe.h
     include/powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h
     include/powercommscada/persistence/mysql/MySqlIdentityMaintenance.h
@@ -64,6 +82,11 @@ add_executable(powercommscada-migrate-mysql
     "${PROJECT_SOURCE_DIR}/install/migrate-mysql.cpp")
 target_link_libraries(powercommscada-migrate-mysql PRIVATE
     Qt6::Core Qt6::Sql powercommscada_persistence_mysql)
+
+add_executable(powercommscada-package-capture "${PROJECT_SOURCE_DIR}/install/package-capture.cpp")
+target_link_libraries(powercommscada-package-capture PRIVATE
+    Qt6::Core powercommscada_persistence_mysql powercommscada_project OpenSSL::Crypto)
+install(TARGETS powercommscada-package-capture RUNTIME DESTINATION bin COMPONENT Scada)
 
 foreach(_forwarding_migration IN ITEMS 0028_forwarding_configurations.sql 0028_forwarding_operations.sql)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_forwarding_migration}"
@@ -260,3 +283,16 @@ foreach(_control_migration IN ITEMS 0030_01_control_targets.sql 0030_02_control_
 endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_control_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_control_migrations})
+
+set_source_files_properties("${_event_migrations}/0031_package_jobs.sql" PROPERTIES QT_RESOURCE_ALIAS "0031_package_jobs.sql")
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_package_job_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0031_package_jobs.sql")
+
+set(_recovery_isolation_migrations)
+foreach(_file IN ITEMS 0032_01_package_job_states.sql 0032_02_package_job_evidence.sql 0032_03_recovery_generations.sql 0032_04_recovery_chunks.sql)
+    set(_path "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_file}")
+    set_source_files_properties("${_path}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
+    list(APPEND _recovery_isolation_migrations "${_path}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_recovery_isolation_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_recovery_isolation_migrations})

@@ -1,0 +1,461 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/package/v2/manifest.schema.json",
+  "title": "PowerCommSCADA package manifest v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "packageId",
+    "packageType",
+    "formatVersion",
+    "producerVersion",
+    "sourceDeploymentId",
+    "sourceIdentityDomainId",
+    "projectId",
+    "projectRevisionId",
+    "authzVersion",
+    "exportBoundary",
+    "security",
+    "modules",
+    "entries",
+    "unmetDependencies",
+    "scope",
+    "projects",
+    "identitySnapshot",
+    "watermarks",
+    "externalSecretRefs",
+    "sourceSchemaVersion"
+  ],
+  "properties": {
+    "packageId": {
+      "$ref": "#/$defs/stableId"
+    },
+    "packageType": {
+      "enum": [
+        "full_project",
+        "full_backup",
+        "sanitized_template"
+      ]
+    },
+    "formatVersion": {
+      "const": 2
+    },
+    "producerVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "sourceDeploymentId": {
+      "$ref": "#/$defs/stableId"
+    },
+    "sourceIdentityDomainId": {
+      "$ref": "#/$defs/stableId"
+    },
+    "projectId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "projectRevisionId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "authzVersion": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "exportBoundary": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "encrypted",
+        "algorithm",
+        "keyReference"
+      ],
+      "properties": {
+        "encrypted": {
+          "type": "boolean"
+        },
+        "algorithm": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "keyReference": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participantId",
+          "schemaVersion",
+          "required"
+        ],
+        "properties": {
+          "participantId": {
+            "$ref": "#/$defs/stableId"
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "participantId",
+          "recordCount",
+          "uncompressedBytes",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*[\\\\:]).+(?![\\s\\S])"
+          },
+          "participantId": {
+            "$ref": "#/$defs/stableId"
+          },
+          "recordCount": {
+            "$ref": "#/$defs/uint64String"
+          },
+          "uncompressedBytes": {
+            "$ref": "#/$defs/uint64String"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          }
+        }
+      }
+    },
+    "unmetDependencies": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
+    "scope": {
+      "enum": [
+        "project",
+        "instance"
+      ]
+    },
+    "projects": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "projectId",
+          "activeRevisionId",
+          "projectRowVersion",
+          "revisions",
+          "configurationSha256"
+        ],
+        "properties": {
+          "projectId": {
+            "$ref": "#/$defs/stableId"
+          },
+          "activeRevisionId": {
+            "$ref": "#/$defs/optionalStableId"
+          },
+          "projectRowVersion": {
+            "$ref": "#/$defs/uint64String"
+          },
+          "revisions": {
+            "type": "array",
+            "maxItems": 10000,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "revisionId",
+                "rowVersion",
+                "contentSha256"
+              ],
+              "properties": {
+                "revisionId": {
+                  "$ref": "#/$defs/stableId"
+                },
+                "rowVersion": {
+                  "$ref": "#/$defs/uint64String"
+                },
+                "contentSha256": {
+                  "$ref": "#/$defs/sha256"
+                }
+              }
+            }
+          },
+          "configurationSha256": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "identitySnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accountCount",
+        "roleCount",
+        "bindingCount",
+        "contentSha256",
+        "authzVectorSha256"
+      ],
+      "properties": {
+        "accountCount": {
+          "$ref": "#/$defs/uint64String"
+        },
+        "roleCount": {
+          "$ref": "#/$defs/uint64String"
+        },
+        "bindingCount": {
+          "$ref": "#/$defs/uint64String"
+        },
+        "contentSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "authzVectorSha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "watermarks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participantId",
+          "projectId",
+          "nodeId",
+          "streamId",
+          "nextSequence",
+          "recordCount",
+          "contentSha256"
+        ],
+        "properties": {
+          "participantId": {
+            "$ref": "#/$defs/stableId"
+          },
+          "projectId": {
+            "$ref": "#/$defs/optionalStableId"
+          },
+          "nodeId": {
+            "$ref": "#/$defs/optionalStableId"
+          },
+          "streamId": {
+            "$ref": "#/$defs/optionalStableId"
+          },
+          "nextSequence": {
+            "$ref": "#/$defs/uint64String"
+          },
+          "recordCount": {
+            "$ref": "#/$defs/uint64String"
+          },
+          "contentSha256": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "externalSecretRefs": {
+      "type": "array",
+      "maxItems": 10000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}(?![\\s\\S])"
+      }
+    },
+    "sourceSchemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    }
+  },
+  "$defs": {
+    "stableId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+    },
+    "uint64String": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)(?![\\s\\S])"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "optionalStableId": {
+      "anyOf": [
+        {
+          "const": ""
+        },
+        {
+          "$ref": "#/$defs/stableId"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "instance"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "packageType": {
+            "const": "full_backup"
+          },
+          "projectId": {
+            "const": ""
+          },
+          "projectRevisionId": {
+            "const": ""
+          },
+          "authzVersion": {
+            "const": ""
+          },
+          "security": {
+            "properties": {
+              "encrypted": {
+                "const": true
+              },
+              "algorithm": {
+                "const": "AES-256-GCM"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "project"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "projectId": {
+            "$ref": "#/$defs/stableId"
+          },
+          "projectRevisionId": {
+            "$ref": "#/$defs/stableId"
+          },
+          "authzVersion": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "packageType": {
+            "enum": [
+              "full_project",
+              "full_backup"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "security": {
+            "properties": {
+              "encrypted": {
+                "const": true
+              },
+              "algorithm": {
+                "const": "AES-256-GCM"
+              },
+              "keyReference": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "project"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authzVersion": {
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "security": {
+            "properties": {
+              "encrypted": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "security": {
+            "properties": {
+              "keyReference": {
+                "pattern": "\\S"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
