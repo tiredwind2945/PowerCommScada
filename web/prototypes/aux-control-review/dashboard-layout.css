@@ -312,3 +312,32 @@ html[data-theme] .device-groups .device-grid>.empty{grid-column:1/-1;min-width:0
   html[data-theme] .device-groups .device-area{padding-left:0}
   html[data-theme] .device-groups .device-bottom{font-size:10px;gap:4px 8px}
 }
+
+/* Let complete card contents set the minimum row size; never squeeze summaries outside cards. */
+@media (min-width:1100px) {
+  html[data-theme] .card-overview-workspace .card-dashboard .overview-modules-panel>.module-grid {
+    grid-template-rows:none;
+    grid-auto-rows:minmax(max-content,1fr);
+  }
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-card {
+    height:auto;
+    min-height:min-content;
+    padding:12px;
+  }
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-card>* {flex-shrink:0}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-desc {margin:5px 0 8px}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-footer {padding-top:7px;gap:8px}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-insight {
+    margin-top:8px;
+    min-height:0;
+    padding:7px 9px;
+    gap:3px;
+  }
+}
+@media (min-width:1100px) and (max-height:950px) {
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-card {padding:10px 12px}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-desc {font-size:12px;margin:4px 0 6px}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-insight {display:block;font-size:12px;line-height:1.5;padding:7px 8px}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-insight>span {font-size:11px;margin-right:6px}
+  html[data-theme] .card-overview-workspace .overview-modules-panel .module-insight>strong {font-size:12px;line-height:1.5}
+}
