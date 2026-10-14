@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
+  <title id="title">变电站二层楼层示意布局</title>
+  <desc id="desc">上方依次为值班室、资料室、会议室，中部为走廊，下方为设备间与休息室。此图是示意布局。</desc>
+  <defs>
+    <style>
+      .wall { fill:none; stroke:#a8b8c9; stroke-width:5; stroke-linecap:square; stroke-linejoin:miter; }
+      .outer { stroke-width:6; }
+      .door { fill:none; stroke:#b1bfcd; stroke-width:1.7; }
+      .leaf { fill:none; stroke:#94a8bb; stroke-width:2.5; }
+      .label { fill:#617487; font:600 18px 'Noto Sans SC','Microsoft YaHei',sans-serif; text-anchor:middle; }
+      .small { fill:#8a9bac; font:12px 'Noto Sans SC','Microsoft YaHei',sans-serif; }
+      .window { fill:none; stroke:#c2d5e3; stroke-width:3; }
+    </style>
+  </defs>
+  <rect width="960" height="560" fill="#fff"/>
+  <rect x="70" y="64" width="820" height="424" rx="1" fill="#f8fafc"/>
+  <rect x="70" y="250" width="820" height="60" fill="#f0f4f8"/>
+  <path class="wall outer" d="M797 488H70V64H890V488H847"/>
+  <path class="wall" d="M330 64V250 M612 64V250 M480 310V488"/>
+  <path class="wall" d="M70 250H222 M270 250H474 M522 250H746 M794 250H890"/>
+  <path class="wall" d="M70 310H274 M322 310H680 M728 310H890"/>
+  <path class="leaf" d="M222 250V202 M474 250V202 M746 250V202"/>
+  <path class="door" d="M270 250A48 48 0 0 0 222 202 M522 250A48 48 0 0 0 474 202 M794 250A48 48 0 0 0 746 202"/>
+  <path class="leaf" d="M274 310V358 M680 310V358 M797 488V438"/>
+  <path class="door" d="M322 310A48 48 0 0 1 274 358 M728 310A48 48 0 0 1 680 358 M847 488A50 50 0 0 0 797 438"/>
+  <path d="M142 64H218 M433 64H509 M690 64H812 M70 135V193 M890 135V193 M70 385V443 M182 488H308 M604 488H730" fill="none" stroke="#fff" stroke-width="9"/>
+  <path class="window" d="M142 61H218 M142 67H218 M433 61H509 M433 67H509 M690 61H812 M690 67H812 M67 135V193 M73 135V193 M887 135V193 M893 135V193 M67 385V443 M73 385V443 M182 485H308 M182 491H308 M604 485H730 M604 491H730"/>
+  <text class="label" x="200" y="221">值班室</text>
+  <text class="label" x="471" y="221">资料室</text>
+  <text class="label" x="751" y="221">会议室</text>
+  <text class="label" x="480" y="286" style="font-size:15px;fill:#91a0ae;letter-spacing:8px">走廊</text>
+  <text class="label" x="275" y="461">设备间</text>
+  <text class="label" x="685" y="461">休息室</text>
+  <g transform="translate(922 75)">
+    <text class="small" x="0" y="-15" text-anchor="middle" style="font-size:13px;font-weight:600">N</text>
+    <path d="M0 0L-6 17L0 13L6 17Z" fill="#8ca0b4"/>
+    <path d="M0 13V41" stroke="#8ca0b4" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(70 526)">
+    <path d="M0 -4V4 M0 0H100 M50 -4V4 M100 -4V4" fill="none" stroke="#9aabba" stroke-width="1.5"/>
+    <text class="small" x="0" y="19">0</text>
+    <text class="small" x="100" y="19" text-anchor="end">5 m</text>
+  </g>
+  <text class="small" x="890" y="529" text-anchor="end">二层 · 示意布局</text>
+</svg>

@@ -27,3 +27,7 @@ Forward Web 的构建与测试见 [forward/README.md](forward/README.md)，输�
 `forward/dist/client/`，与 SCADA 原生外壳及共享组件构建分开。
 
 长期实现路线为 TypeScript + React/Vite，收敛为同一产品应用；当前原生 JS 外壳按切片迁移。先复用 `shared/communication-inputs/` 版本化无框架包：两个宿主共享端口、公共地址和 IOA 约束，身份、事务及发布语义差异通过适配显式保留。共享包不持有身份、权限或配置写入状态。[ADR-0002](../docs/architecture/ADR-0002-跨仓兼容与Web复用.md) 记录了原跨仓复用背景；当前源码已在单仓维护。组件、图表、场景库仍须逐项锁定版本、许可证和离线资源策略，迁移保持登录契约、工作区数量分流与 CSP/同源安全边界。
+
+## 交互评审原型
+
+[辅控交互原型](prototypes/aux-control-review/README.md) 保存首页、六个辅控子模块与主题布局的演示源码，可独立本地预览；不纳入正式产品构建，也不表示相应业务已接入服务端。
