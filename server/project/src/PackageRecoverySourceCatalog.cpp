@@ -202,6 +202,22 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         if(!text(o,"forwardRuntimeModelBase64").isEmpty())check("DERIVED_RUNTIME_ARTIFACT_REBUILD_REQUIRED");
         return text(o,"basedOnRevisionId").isEmpty()||ref(k,revision(p,text(o,"basedOnRevisionId")),Ref::Required,error);
     }
+    if(participant==u"project.engineeringSetups"){
+        const auto k=scoped(QStringLiteral("engineering_setup"),p,r,QStringLiteral("setup"));
+        if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
+        const auto setup=o["setup"].toObject();
+        for(const auto &v:setup["sources"].toArray()){
+            const auto source=v.toObject();if(!node(k,text(source,"nodeId"),error))return false;
+        }
+        // Previous generator baselines are provenance, not additional live entities.
+        const auto g=setup["generated"].toObject();
+        for(const auto &kind:{"channels","points","equipment","screens"}){
+            const auto values=g[QLatin1String(kind)].toObject();
+            const auto type=QByteArrayView(kind)==QByteArrayView("channels",8)?QStringLiteral("channel"):QByteArrayView(kind)==QByteArrayView("points",6)?QStringLiteral("logical_point"):QByteArrayView(kind)==QByteArrayView("equipment",9)?QStringLiteral("equipment"):QStringLiteral("screen");
+            for(auto i=values.begin();i!=values.end();++i)if(!ref(k,scoped(type,p,r,i.key()),Ref::HistoricalProvenance,error))return false;
+        }
+        check("ENGINEERING_IMPORTED_SOURCE_REVIEW_REQUIRED");return true;
+    }
     if(participant==u"project.channels"){
         const auto k=scoped(QStringLiteral("channel"),p,r,text(o,"channelId"));
         if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error)||!node(k,text(o,"nodeId"),error))return false;
@@ -439,7 +455,7 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         const auto from=archive(payload,p,r);if(!historical(from,p,r,{},{},{},error)||!node(from,text(o,"nodeId"),error))return false;
         if(!text(o,"expectedActualRevision").isEmpty()&&!ref(from,revision(p,text(o,"expectedActualRevision")),Ref::HistoricalProvenance,error))return false;
         if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"initiatedBy")),Ref::HistoricalProvenance,error))return false;
-    }else if(participant==u"equipment.operations"||participant==u"project.forwardingOperations"){
+    }else if(participant==u"project.engineeringOperations"||participant==u"equipment.operations"||participant==u"project.forwardingOperations"){
         const auto from=archive(payload,p,r);if(!historical(from,p,r,{},{},{},error))return false;
         if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"actorUserId")),Ref::HistoricalProvenance,error))return false;
     }else if(participant==u"control.commands"||participant==u"control.targetOperations"){
@@ -567,7 +583,7 @@ bool PackageRecoverySourceCatalogBuilder::build(QIODevice &source,QByteArrayView
     auto checked=control;const auto prior=checked.validateAuthenticatedManifest;
     checked.validateAuthenticatedManifest=[&](const PackageManifest&m,QString *why){
         if(m.formatVersion!=2||m.scope!=PackageScope::Instance||m.packageType!=PackageCoverage::FullBackup)return fail(why,"STAGING_INSTANCE_BACKUP_REQUIRED");
-        if(m.sourceSchemaVersion!=30&&m.sourceSchemaVersion!=31&&m.sourceSchemaVersion!=32)return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
+        if(m.sourceSchemaVersion!=30&&m.sourceSchemaVersion!=31&&m.sourceSchemaVersion!=32&&m.sourceSchemaVersion!=33)return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
         declaredSecrets=QSet<QString>(m.externalSecretRefs.cbegin(),m.externalSecretRefs.cend());
         return !prior||prior(m,why);
     };

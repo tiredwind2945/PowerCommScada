@@ -46,12 +46,12 @@ QByteArray aad(const PackageRecoveryGeneration &g,const PackageRecoveryEncrypted
         {"recordSha256",hex(c.recordSha256)},{"chunkIndex",QString::number(c.chunkIndex)},{"chunkCount",QString::number(c.chunkCount)},{"plaintextBytes",QString::number(c.ciphertext.size())}}}});}
 bool parseSource(const QJsonObject&o,PackageRecoveryIsolationSource*s){
     if(!fields(o,{"packageId","deploymentId","identityDomainId","schemaVersion","encryptedSha256","manifestSha256","validationReportSha256","stagingReportSha256","catalogSha256"})||!o["schemaVersion"].isDouble())return false;
-    const auto v=o["schemaVersion"].toDouble();if(v!=30&&v!=31&&v!=32)return false;s->schemaVersion=quint32(v);
+    const auto v=o["schemaVersion"].toDouble();if(v!=30&&v!=31&&v!=32&&v!=33)return false;s->schemaVersion=quint32(v);
     return string(o,"packageId",&s->packageId)&&string(o,"deploymentId",&s->deploymentId)&&string(o,"identityDomainId",&s->identityDomainId)&&digest(o,"encryptedSha256",&s->encryptedSha256)&&digest(o,"manifestSha256",&s->manifestSha256)&&digest(o,"validationReportSha256",&s->validationReportSha256)&&digest(o,"stagingReportSha256",&s->stagingReportSha256)&&digest(o,"catalogSha256",&s->catalogSha256);
 }
 bool parseTarget(const QJsonObject&o,PackageRecoveryTargetEvidence*t){
     if(!fields(o,{"instanceId","deploymentId","identityDomainId","schemaVersion","inventorySha256","configurationSha256","identitySha256","authzVectorSha256"})||!o["schemaVersion"].isDouble())return false;
-    const auto v=o["schemaVersion"].toDouble();if(v!=31&&v!=32)return false;t->schemaVersion=quint32(v);
+    const auto v=o["schemaVersion"].toDouble();if(v!=31&&v!=32&&v!=33)return false;t->schemaVersion=quint32(v);
     return string(o,"instanceId",&t->binding.instanceId)&&string(o,"deploymentId",&t->binding.deploymentId)&&string(o,"identityDomainId",&t->binding.identityDomainId)&&digest(o,"inventorySha256",&t->inventorySha256)&&digest(o,"configurationSha256",&t->configurationSha256)&&digest(o,"identitySha256",&t->identitySha256)&&digest(o,"authzVectorSha256",&t->authzVectorSha256);
 }
 bool duplicateKeys(QByteArrayView bytes){
@@ -83,8 +83,8 @@ bool parsePackageRecoveryGenerationState(QStringView s,PackageRecoveryGeneration
 bool validatePackageRecoveryIsolationLimits(const PackageRecoveryIsolationLimits &l){return l.maximumGenerations>0&&l.maximumGenerations<=10000&&l.maximumGenerationPayloadBytes>0&&l.maximumGenerationPayloadBytes<=10ULL*1024*1024*1024&&l.maximumStoredCiphertextBytes>0&&l.maximumStoredCiphertextBytes<=20ULL*1024*1024*1024&&l.maximumChunks>0&&l.maximumChunks<=100000000;}
 bool validatePackageRecoveryGeneration(const PackageRecoveryGeneration &g,QString*error){
     const auto &s=g.source;const auto &t=g.target;
-    if(!id(g.generationId)||!id(g.jobId)||!id(g.ownerActorId)||!id(s.packageId,128)||!id(s.deploymentId,128)||!id(s.identityDomainId,128)||(s.schemaVersion!=30&&s.schemaVersion!=31&&s.schemaVersion!=32)
-        ||!hash(s.encryptedSha256)||!hash(s.manifestSha256)||!hash(s.validationReportSha256)||!hash(s.stagingReportSha256)||!hash(s.catalogSha256)||!validatePackageRecoveryTargetBinding(t.binding)||(t.schemaVersion!=31&&t.schemaVersion!=32)
+    if(!id(g.generationId)||!id(g.jobId)||!id(g.ownerActorId)||!id(s.packageId,128)||!id(s.deploymentId,128)||!id(s.identityDomainId,128)||(s.schemaVersion!=30&&s.schemaVersion!=31&&s.schemaVersion!=32&&s.schemaVersion!=33)
+        ||!hash(s.encryptedSha256)||!hash(s.manifestSha256)||!hash(s.validationReportSha256)||!hash(s.stagingReportSha256)||!hash(s.catalogSha256)||!validatePackageRecoveryTargetBinding(t.binding)||(t.schemaVersion!=31&&t.schemaVersion!=32&&t.schemaVersion!=33)
         ||!hash(t.inventorySha256)||!hash(t.configurationSha256)||!hash(t.identitySha256)||!hash(t.authzVectorSha256)||!id(g.targetKeyReference,256)||!id(g.targetKeyVersion,128)||!hash(g.planSha256)
         ||g.sourceManifest.isEmpty()||quint64(g.sourceManifest.size())>RecoveryManifestMaximumBytes||g.blockers.size()>128||!g.blockers.contains("RECOVERY_SQL_COMMIT_UNIMPLEMENTED")||packageRecoveryGenerationStateName(g.state).isEmpty()
         ||!g.createdAtUtc.isValid()||!g.updatedAtUtc.isValid()||g.createdAtUtc.timeSpec()!=Qt::UTC||g.updatedAtUtc.timeSpec()!=Qt::UTC||g.updatedAtUtc<g.createdAtUtc)

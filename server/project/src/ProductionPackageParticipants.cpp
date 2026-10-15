@@ -1,3 +1,4 @@
+#include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/PackageRecoveryIsolation.h"
 
@@ -36,6 +37,7 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
     auto inputs = EventInputPackageCodec::descriptor();
     return {
         ProjectPackageCodec::descriptor(), ProjectRevisionPackageCodec::descriptor(),
+        EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(),
         ChannelPackageCodec::descriptor(), LogicalPointPackageCodec::descriptor(),
         NodeRuntimeArtifactPackageCodec::descriptor(), PublicationTaskPackageCodec::descriptor(),
         ForwardingConfigurationPackageCodec::descriptor(), ForwardingOperationPackageCodec::descriptor(),

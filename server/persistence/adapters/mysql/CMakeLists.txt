@@ -1,4 +1,6 @@
 add_library(powercommscada_persistence_mysql STATIC
+    include/powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h
+    src/MySqlEngineeringSetupRepository.cpp
     include/powercommscada/persistence/mysql/MySqlPackageRecoveryIsolationRepository.h
     src/MySqlPackageRecoveryIsolationRepository.cpp
     src/PackageIsolationPersistencePrivate.h
@@ -296,3 +298,12 @@ foreach(_file IN ITEMS 0032_01_package_job_states.sql 0032_02_package_job_eviden
 endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_recovery_isolation_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_recovery_isolation_migrations})
+
+set(_engineering_migrations)
+foreach(_file IN ITEMS 0033_01_engineering_setups.sql 0033_02_engineering_operations.sql)
+    set(_path "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_file}")
+    set_source_files_properties("${_path}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
+    list(APPEND _engineering_migrations "${_path}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_engineering_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_engineering_migrations})

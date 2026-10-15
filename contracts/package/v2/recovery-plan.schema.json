@@ -96,7 +96,7 @@
           "enum": [
             30,
             31,
-            32
+            32, 33
           ]
         },
         "encryptedSha256": {
@@ -141,7 +141,7 @@
         },
         "schemaVersion": {
           "type": "integer",
-          "enum": [31, 32]
+          "enum": [31, 32, 33]
         },
         "inventorySha256": {
           "$ref": "#/$defs/sha256"

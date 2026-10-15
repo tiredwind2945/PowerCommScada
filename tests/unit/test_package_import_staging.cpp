@@ -342,7 +342,7 @@ void TestPackageImportStaging::persistentOwnedArtifactsContainOnlyCipherAndMetad
 
 void TestPackageImportStaging::referencesTamperingAndSourceVersionsFailClosed() {
     QTemporaryDir temp; const auto root = QDir(temp.path()).filePath(QStringLiteral("private"));
-    const auto participants = registry(32);
+    const auto participants = registry(100);
     auto store = PackageImportStaging::open(root, participants); QVERIFY(store);
     OwnedPackageArtifactRef ref; QVERIFY(upload(*store, capture(temp.path(), 30), &ref));
     PackageImportPreflightReport report; QString error;

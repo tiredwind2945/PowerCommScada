@@ -45,6 +45,8 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ControlForwardBridge.h
     src/EquipmentHttpApi.cpp
     include/powercommscada/app/EquipmentHttpApi.h
+    src/EngineeringHttpApi.cpp
+    include/powercommscada/app/EngineeringHttpApi.h
     src/ForwardingHttpApi.cpp
     include/powercommscada/app/ForwardingHttpApi.h
     src/AlarmHttpApi.cpp

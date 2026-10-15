@@ -64,7 +64,7 @@ DbResult<PackageSnapshotResult> MySqlPackageSnapshotRepository::captureInstance(
         // This closed table inventory is also the explicit schema compatibility
         // boundary. Count reads hold metadata locks through the transaction.
         const QStringList tables{
-            "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
+            "project_engineering_setups", "project_engineering_operations", "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
             "project_screen_scenes", "project_alarm_rules", "project_equipment_directories", "project_equipment_operations",
             "project_forwarding_configs", "project_forwarding_operations", "project_control_targets", "project_control_operations", "control_commands",
             "iam_users", "iam_password_credentials", "iam_roles", "iam_role_permissions", "iam_role_delegable_permissions",
@@ -129,6 +129,7 @@ DbResult<PackageSnapshotResult> MySqlPackageSnapshotRepository::captureInstance(
             {"projects","project.metadata"},{"project_revisions","project.revisions"},{"logical_points","project.logicalPoints"},{"package_jobs","project.packageJobs"},
             {"project_channels","project.channels"},{"project_node_runtime_artifacts","project.nodeRuntimeArtifacts"},{"project_publication_tasks","project.publicationTasks"},
             {"project_screen_scenes","screens.scenes"},{"project_alarm_rules","alarm.rules"},{"project_equipment_directories","equipment.directory"},
+            {"project_engineering_setups","project.engineeringSetups"},{"project_engineering_operations","project.engineeringOperations"},
             {"project_equipment_operations","equipment.operations"},{"project_forwarding_configs","project.forwardingConfiguration"},{"project_forwarding_operations","project.forwardingOperations"},
             {"project_control_targets","control.targets"},{"project_control_operations","control.targetOperations"},{"control_commands","control.commands"},
             {"iam_users","identity.accounts"},{"iam_roles","identity.authorization"},{"iam_system_subjects","identity.systemSubjects"},{"iam_administration_audit","identity.administrationAudit"},

@@ -1,3 +1,4 @@
+#include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
 #include "powercommscada/project/PackageRecoveryIsolation.h"
 #include "powercommscada/project/PackageJobPackageCodec.h"
@@ -33,6 +34,8 @@ bool validateProductionPackagePayload(QStringView id,QByteArrayView bytes) {
     if(id==u"project.recoveryGenerations")return PackageRecoveryGenerationPackageCodec::validateArchive(bytes);
     const auto mode=ProjectPackageImportMode::BackupRestore;const ReferenceRewriteMap rewrites;
     if(id==u"project.packageJobs"){std::optional<PackageJobArchive> r;return PackageJobPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"project.engineeringSetups"){EngineeringSetupRecord r;return EngineeringSetupPackageCodec::decode(bytes,mode,rewrites,&r);}
+    if(id==u"project.engineeringOperations"){std::optional<EngineeringOperationRecord> r;return EngineeringOperationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.metadata"){Project r;return ProjectPackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"project.revisions"){ProjectRevision r;return ProjectRevisionPackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"project.logicalPoints"){LogicalPoint r;return LogicalPointPackageCodec::decode(bytes,mode,rewrites,&r);}

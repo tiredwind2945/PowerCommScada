@@ -26,6 +26,7 @@ class IdentityAdministrationHttpApi;
 class ProjectHttpApi;
 class ScreenHttpApi;
 class EquipmentHttpApi;
+class EngineeringHttpApi;
 class ControlHttpApi;
 class ForwardingHttpApi;
 class AlarmHttpApi;
@@ -90,6 +91,7 @@ private:
     std::unique_ptr<ScreenHttpApi> m_screenHttpApi;
     std::unique_ptr<ControlHttpApi> m_controlHttpApi;
     std::unique_ptr<EquipmentHttpApi> m_equipmentHttpApi;
+    std::unique_ptr<EngineeringHttpApi> m_engineeringHttpApi;
     std::unique_ptr<ForwardingHttpApi> m_forwardingHttpApi;
     std::unique_ptr<AlarmHttpApi> m_alarmHttpApi;
     std::unique_ptr<AlarmPipeline> m_alarmPipeline;

@@ -1,3 +1,4 @@
+#include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "PackageSnapshotPrivate.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
@@ -71,6 +72,14 @@ void captureEngineering(Context &c) {
     c.scan(QStringLiteral("SELECT project_id,revision_id,operation_id,actor_user_id,request_sha256,content_sha256,saved_directory_row_version,saved_revision_row_version,created_at FROM project_equipment_operations ORDER BY project_id,operation_id"),[&](QSqlQuery &q){
         equipment::EquipmentOperationRecord r{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),q.value(3).toString(),binaryDigest(q.value(4)),binaryDigest(q.value(5)),number(q.value(6)),number(q.value(7)),utc(q.value(8))};
         c.write(EquipmentOperationPackageCodec::descriptor().participantId,EquipmentOperationPackageCodec::encode(r));
+    });
+    c.scan(QStringLiteral("SELECT r.project_id,e.revision_id,e.row_version,e.setup_json FROM project_engineering_setups e JOIN project_revisions r ON r.revision_id=e.revision_id ORDER BY e.revision_id"),[&](QSqlQuery &q){
+        EngineeringSetupRecord r{q.value(0).toString(),q.value(1).toString(),number(q.value(2)),q.value(3).toByteArray()};
+        c.write(EngineeringSetupPackageCodec::descriptor().participantId,EngineeringSetupPackageCodec::encode(r,PackageCoverage::FullBackup),r.projectId,true);
+    });
+    c.scan(QStringLiteral("SELECT project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at FROM project_engineering_operations ORDER BY project_id,operation_id"),[&](QSqlQuery &q){
+        EngineeringOperationRecord r{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),q.value(3).toString(),q.value(4).toString(),q.value(5).toByteArray(),number(q.value(6)),number(q.value(7)),utc(q.value(8))};
+        c.write(EngineeringOperationPackageCodec::descriptor().participantId,EngineeringOperationPackageCodec::encode(r));
     });
     c.scan(QStringLiteral("SELECT r.project_id,f.revision_id,f.row_version,f.configuration_json FROM project_forwarding_configs f JOIN project_revisions r ON r.revision_id=f.revision_id ORDER BY f.revision_id"),[&](QSqlQuery &q){
         ForwardingConfigurationRecord r;r.projectId=q.value(0).toString();r.revisionId=q.value(1).toString();r.rowVersion=number(q.value(2));r.configurationJson=q.value(3).toByteArray();

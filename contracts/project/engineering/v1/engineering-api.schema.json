@@ -1,0 +1,663 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/engineering-api.schema.json",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/initialize"
+    },
+    {
+      "$ref": "#/$defs/save"
+    },
+    {
+      "$ref": "#/$defs/plan"
+    },
+    {
+      "$ref": "#/$defs/generate"
+    },
+    {
+      "$ref": "#/$defs/receipt"
+    },
+    {
+      "$ref": "#/$defs/setupResponse"
+    },
+    {
+      "$ref": "#/$defs/planResponse"
+    }
+  ],
+  "$defs": {
+    "initialize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "expectedProjectRowVersion",
+        "name",
+        "scheme"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "expectedProjectRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "scheme": {
+          "enum": [
+            "forward",
+            "auxiliary",
+            "central"
+          ]
+        }
+      }
+    },
+    "save": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "expectedRevisionRowVersion",
+        "expectedSetupRowVersion",
+        "setup"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "expectedRevisionRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "expectedSetupRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "setup": {
+          "$ref": "engineering-input.schema.json#/$defs/editable"
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "expectedRevisionRowVersion",
+        "expectedSetupRowVersion"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "expectedRevisionRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "expectedSetupRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      }
+    },
+    "generate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "expectedRevisionRowVersion",
+        "expectedSetupRowVersion",
+        "planSha256",
+        "planToken",
+        "planCreatedAtUtc"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "expectedRevisionRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "expectedSetupRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "planSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "planToken": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "planCreatedAtUtc": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "action",
+        "setupRowVersion",
+        "revisionRowVersion",
+        "requestSha256",
+        "replayed",
+        "activeRevisionChanged"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "action": {
+          "enum": [
+            "initialize",
+            "save",
+            "generate"
+          ]
+        },
+        "setupRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "activeRevisionChanged": {
+          "const": false
+        }
+      }
+    },
+    "setupQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "revisionId"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        }
+      }
+    },
+    "operationQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "operationId"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        }
+      }
+    },
+    "fileQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "revisionId",
+        "fileId"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "fileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        }
+      }
+    },
+    "setupResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "projectStatus": {
+          "enum": [
+            "active",
+            "pending_activation",
+            "disabled"
+          ]
+        },
+        "activeRevisionId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "setupRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "setup": {
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "engineering-input.schema.json#/$defs/summary"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nodeIds": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          }
+        },
+        "channelCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pointCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "screenCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generationCurrent": {
+          "type": "boolean"
+        },
+        "canGenerate": {
+          "type": "boolean"
+        },
+        "supportedPointFormats": {
+          "const": [
+            "csv",
+            "tsv",
+            "xlsx"
+          ]
+        },
+        "supportedAutomaticProtocols": {
+          "const": [
+            "iec104"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "projectName",
+        "projectStatus",
+        "activeRevisionId",
+        "revisionRowVersion",
+        "setupRowVersion",
+        "setup",
+        "nodeIds",
+        "channelCount",
+        "pointCount",
+        "screenCount",
+        "generationCurrent",
+        "canGenerate",
+        "supportedPointFormats",
+        "supportedAutomaticProtocols"
+      ]
+    },
+    "planResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "setupRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "planSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "templateVersion": {
+          "const": "auxiliary-monitor.v1"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "issueCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "issuesTruncated": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "channelId": {
+                "type": "string"
+              },
+              "fileId": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "resolutionKey": {
+                "type": "string"
+              },
+              "row": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "target",
+              "channelId",
+              "fileId",
+              "field",
+              "resolutionKey",
+              "row"
+            ]
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fileId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              },
+              "channelId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              },
+              "sheets": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "headers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "name"
+                  ]
+                }
+              },
+              "mapping": {
+                "type": "object"
+              },
+              "sampleRows": {
+                "type": "array",
+                "maxItems": 5
+              },
+              "sheetName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "fileId",
+              "channelId",
+              "sheets",
+              "headers",
+              "mapping",
+              "sampleRows"
+            ]
+          }
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object"
+          }
+        },
+        "channels": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object"
+          }
+        },
+        "channelCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pointCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "equipmentCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "screenCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "drawingCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeRevisionChanged": {
+          "const": false
+        },
+        "siteConnected": {
+          "const": false
+        },
+        "planCreatedAtUtc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "planToken": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "revisionRowVersion",
+        "setupRowVersion",
+        "planSha256",
+        "templateVersion",
+        "ready",
+        "issueCount",
+        "issuesTruncated",
+        "issues",
+        "warnings",
+        "files",
+        "candidates",
+        "channels",
+        "channelCount",
+        "pointCount",
+        "equipmentCount",
+        "screenCount",
+        "drawingCount",
+        "activeRevisionChanged",
+        "siteConnected",
+        "planCreatedAtUtc",
+        "planToken"
+      ]
+    }
+  }
+}

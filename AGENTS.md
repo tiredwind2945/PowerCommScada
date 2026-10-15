@@ -148,6 +148,8 @@ powercommscada-server -c config/server.example.json   # 默认读 <可执行文�
 
 ## 9. 当前状态
 
+2026-10-15 工程配置增量：正式 SCADA Web 接入保留工程初始化、多通道/多文件输入、缺项检查、三方差异与原子组态生成。schema 33 两表同步 Repository、三库迁移输入、草稿继承、完整工程/完整备份参与器及克隆重写，生产完整备份注册35项。真实范围为 MySQL8、IEC104 单点/双点/模拟量、UTF-8 CSV/TSV/XLSX；CAD仅原图附件，启用沿既有授权发布。两台独立模拟装置、两通道首次/二次发布与实时显示已实测，原工程与逻辑点身份保持；国产库/现场/容量、自动CAD、其他自动协议、完整工程包恢复与统一Forward Web不因此关闭。详见[落地验证](docs/architecture/工程配置落地验证记录.md)与[接口](docs/interfaces/工程初始化与自动组态接口.md)。
+
 2026-10-13 SQL隔离增量：v32新增recovery_generations/recovery_chunks与Job Isolating/Isolated，完整原typed载荷以目标受保护key分块AES256GCM保存，SQL读回完整重验后封存；不写live工程/身份/历史/控制/实时表，不改activeRevision或推进消费者。Job/代次/审计开始、封存、取消与启动中断使用同一事务；原准备取消和旧JobRepo拒隔离跃迁。新增第33项FullBackup归档包含全部实际块，旧source30/31保留31/32项，实际MySQL目标32。输出isolatedDataPersisted仅Sealed=true，pendingRegistrationComplete/liveDataInstalled/activationEligible恒false；目标key提供者默认不可用、无HTTP/AppConfig装配。固定计划blockers与历史内容/唯一键、IAM/机密、live存储代次/屏障及独立激活前置仍保留，不能把Isolated说成PendingActivation或完整恢复已完成。接口见[SQL隔离恢复载荷](docs/interfaces/实例恢复隔离与完成状态.md)，实测结果见[收口](docs/architecture/实施收口顺序与联合验收.md)。
 
 2026-10-13 恢复计划增量：认证 Staged 密文建立有界源目录，目标通过原生 MySQL 同一 RR 快照盘点；类型化稳定键、规范登录名、主体类型和全局修订归属冲突阻断覆盖。SecretRef 只记录未知/兼容/缺失/重置/重封装等依赖证据，不读取秘密，默认全部未核验。内部计划和复核绑定当前同条实例 grant、任务 owner/版本、源证据、部署与目标配置/IAM/授权、机密/信任版本及120秒时效；持续追加 inventory 另行报告，不授执行资格。输出始终 executionEligible=false / activationEligible=false，无新持久实体/迁移、HTTP、业务恢复提交、存储 generation/写入屏障或激活。Required 引用闭包不代替历史逐行去重/内容 join 和 checkpoint↔anchor header 完整关联证明。真实验证与边界见[实施收口](docs/architecture/实施收口顺序与联合验收.md)和[门禁](docs/interfaces/恢复计划与安全门禁.md)。

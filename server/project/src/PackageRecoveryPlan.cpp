@@ -83,11 +83,11 @@ bool planKey(const PackageRecoveryEntityKey &k) {
 }
 bool sourceShape(const PackageRecoverySourceEvidence &e) {
     return id(e.artifactId) && id(e.packageId, 128) && id(e.deploymentId, 128) && id(e.identityDomainId, 128)
-        && (e.schemaVersion == 30 || e.schemaVersion == 31 || e.schemaVersion == 32) && hash(e.encryptedSha256) && hash(e.manifestSha256)
+        && (e.schemaVersion == 30 || e.schemaVersion == 31 || e.schemaVersion == 32 || e.schemaVersion == 33) && hash(e.encryptedSha256) && hash(e.manifestSha256)
         && hash(e.validationReportSha256) && hash(e.stagingReportSha256) && hash(e.catalogSha256);
 }
 bool targetShape(const PackageRecoveryTargetEvidence &e) {
-    return validatePackageRecoveryTargetBinding(e.binding) && (e.schemaVersion == 31 || e.schemaVersion == 32) && hash(e.inventorySha256)
+    return validatePackageRecoveryTargetBinding(e.binding) && (e.schemaVersion == 31 || e.schemaVersion == 32 || e.schemaVersion == 33) && hash(e.inventorySha256)
         && hash(e.configurationSha256) && hash(e.identitySha256) && hash(e.authzVectorSha256);
 }
 bool decisionShape(const PackageRecoveryDecision &d) {
@@ -114,7 +114,7 @@ bool runtimeParticipant(QStringView id) {
 bool archiveParticipant(QStringView id) {
     return id == u"identity.administrationAudit" || id == u"project.publicationTasks" || id == u"project.packageJobs"
         || id == u"project.recoveryGenerations"
-        || id == u"control.commands" || id == u"control.targetOperations" || id == u"equipment.operations"
+        || id == u"control.commands" || id == u"control.targetOperations" || id == u"project.engineeringOperations" || id == u"equipment.operations"
         || id == u"project.forwardingOperations";
 }
 }

@@ -158,7 +158,7 @@ def run(args):
             "--key-reference", "test:ephemeral-key"], env=capture_env, text=True, timeout=120))
         verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
             env=capture_env, text=True, timeout=120))
-        expected_participants = 33 if int(exported["sourceSchemaVersion"]) >= 32 else 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
+        expected_participants = 35 if int(exported["sourceSchemaVersion"]) >= 33 else 33 if int(exported["sourceSchemaVersion"]) >= 32 else 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
         if exported != verified or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
             raise RuntimeError("Complete instance metadata/participant coverage did not round trip")
         if exported["accountCount"] != "4" or exported["projectCount"] != 2:

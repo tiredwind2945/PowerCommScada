@@ -1,0 +1,370 @@
+#include "powercommscada/project/EngineeringSetup.h"
+#include "powercomm/pointtable/PointTableImport.h"
+#include "powercomm/pointtable/XlsxPointTable.h"
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QMap>
+#include <QSet>
+#include <QHostAddress>
+#include <QTimeZone>
+#include <algorithm>
+#include <limits>
+
+namespace powercommscada::project {
+namespace {
+using Import=powercomm::pointtable::PointTableImport;
+QString stable(QStringView prefix,const QStringList &parts) {
+    QJsonArray values;for(const auto &part:parts)values.append(part);
+    return prefix.toString()+QString::fromLatin1(engineeringDigest({{"keys",values}}).left(40));
+}
+QJsonObject object(QByteArrayView bytes) {return QJsonDocument::fromJson(bytes.toByteArray()).object();}
+QJsonObject channelJson(const Channel &c) {return {{"nodeId",c.nodeId},{"protocolId",c.protocolId},{"enabled",c.enabled},
+    {"iec104Client",c.iec104Client?QJsonValue(object(encodeIec104ClientSettings(*c.iec104Client))):QJsonValue(QJsonValue::Null)}};}
+QJsonObject pointJson(const LogicalPoint &p) {return {{"type",logicalPointTypeName(p.type)},{"name",p.name},{"unit",p.unit},
+    {"inputs",QJsonDocument::fromJson(encodeIec104InputBindings(p.iec104Inputs)).array()},
+    {"historyPolicy",p.historyPolicy?QJsonValue(object(encodeHistoryRecordPolicy(*p.historyPolicy))):QJsonValue(QJsonValue::Null)}};}
+QString category(const QString &value) {
+    static const QMap<QString,QString> names={{"general","general"},{"通用","general"},{"通用设备","general"},
+        {"fire","fire"},{"消防","fire"},{"security","security"},{"安防","security"},
+        {"environment","environment"},{"动环","environment"},{"环境","environment"},
+        {"power","power"},{"电源","power"},{"water","water"},{"给排水","water"},
+        {"lighting","lighting"},{"照明","lighting"}};
+    return names.value(value.trimmed().toCaseFolded());
+}
+QString categoryName(const QString &value) {
+    return QMap<QString,QString>{{"general","设备监视"},{"fire","消防监视"},{"security","安防监视"},
+        {"environment","环境监测"},{"power","电源监视"},{"water","给排水监视"},{"lighting","照明监视"}}.value(value,value);
+}
+bool decimal(const QString &v,quint32 maximum,quint32 *out) {
+    if(v.isEmpty()||v.size()>10)return false;for(const auto c:v)if(c<'0'||c>'9')return false;
+    bool ok=false;const auto n=v.toULongLong(&ok);if(!ok||n>maximum)return false;*out=quint32(n);return true;
+}
+const QMap<QString,QStringList> aliases={
+    {"sourcePointId",{"sourcepointid","源点编码","测点编码","点编码"}},
+    {"pointId",{"pointid","点id","逻辑点id"}},{"name",{"name","pointname","点名","测点名称","点名称"}},
+    {"type",{"type","pointtype","点类型","测点类型","信号类型"}},{"ioa",{"ioa","信息体地址","点地址"}},
+    {"typeId",{"typeid","asdu类型","类型标识","类型标识号"}},{"unit",{"unit","单位"}},
+    {"equipmentCode",{"equipmentcode","devicecode","设备编码"}},{"equipmentName",{"equipmentname","devicename","设备名称"}},
+    {"category",{"category","devicetype","equipmenttype","设备类型","设备类别"}},
+    {"propertyCode",{"propertycode","属性编码","测点属性编码"}},
+    {"stationCode",{"stationcode","站点编码","站编码"}},{"stationName",{"stationname","站点名称","站名"}},
+    {"remoteAddress",{"remoteaddress","ip","装置地址","设备ip"}},{"port",{"port","端口"}},
+    {"commonAddress",{"commonaddress","公共地址"}},{"nodeId",{"nodeid","节点id","节点编码"}}
+};
+QJsonObject element(QString id,QString kind,int x,int y,int width,int height,QString text) {
+    return {{"id",id},{"kind",kind},{"x",x},{"y",y},{"width",width},{"height",height},
+        {"rotation",0},{"layer",1},{"templateVersion",1},{"stroke","#33465f"},
+        {"fill","none"},{"strokeWidth",0},{"text",text}};
+}
+struct Planner {
+    const EngineeringSnapshot &snapshot;
+    QStringList nodes;
+    QJsonObject data,old,resolutions;
+    QJsonArray issues,warnings,files,rows;
+    QMap<QString,Channel> channels;
+    QMap<QString,LogicalPoint> points;
+    QJsonObject baselineChannels,baselinePoints,baselineEquipment,baselineScreens,origins,screenKeys;
+    QMap<QString,QJsonObject> devices;
+    QMap<QString,equipment::Station> stations;
+    QMap<QString,QString> pointCategories,pointEquipment;
+    QSet<QString> importedPoints;
+    int rowCount=0,issueCount=0;
+
+    void issue(QString code,QString message,QString target="sources",QString channelId={},QString fileId={},int row=0,QString field={},QString key={}) {
+        ++issueCount;if(issues.size()>=1000)return;
+        issues.append(QJsonObject{{"code",code},{"message",message},{"target",target},{"channelId",channelId},
+            {"fileId",fileId},{"row",row},{"field",field},{"resolutionKey",key}});
+    }
+    QJsonObject merge(const QString &kind,const QString &id,const QJsonObject &previous,
+        const QJsonObject &current,const QJsonObject &proposed) {
+        if(previous.isEmpty()) {
+            if(!current.isEmpty())issue("UNOWNED_COLLISION",QStringLiteral("生成对象与已有人工对象冲突：%1").arg(id),"conflicts",{}, {},0,{},kind+"."+id);
+            return current.isEmpty()?proposed:current;
+        }
+        if(current.isEmpty()) {
+            const auto key=kind+"."+id+".missing";
+            const auto choice=resolutions.value(key).toString();
+            if(choice=="use_source")return proposed;
+            if(choice!="keep_manual")issue("MANUAL_REMOVAL",QStringLiteral("对象曾被人工移除，请确认是否重新生成：%1").arg(id),"conflicts",{}, {},0,{},key);
+            return {};
+        }
+        auto result=current;
+        QSet<QString> keys;for(auto i=previous.begin();i!=previous.end();++i)keys.insert(i.key());for(auto i=proposed.begin();i!=proposed.end();++i)keys.insert(i.key());
+        for(const auto &field:keys) {
+            const auto before=previous.value(field),now=current.value(field),next=proposed.value(field);
+            if(now==before) {if(next.isUndefined())result.remove(field);else result.insert(field,next);}
+            else if(next!=before&&next!=now) {
+                const auto key=kind+"."+id+"."+field,choice=resolutions.value(key).toString();
+                if(choice=="use_source") {if(next.isUndefined())result.remove(field);else result.insert(field,next);}
+                else if(choice!="keep_manual")issue("MANUAL_CONFLICT",QStringLiteral("来源与人工修改同时改变了 %1 的 %2，请选择保留人工值或采用来源").arg(id,field),"conflicts",{}, {},0,field,key);
+            }
+        }
+        return result;
+    }
+    void readFile(const QJsonObject &source,const QJsonObject &file) {
+        const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
+        const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());
+        QStringList headers;QJsonObject mapping=file.value("mapping").toObject();QJsonArray sheetNames,samples;
+        QString sheet=file.value("sheetName").toString();const int headerRow=file.value("headerRow").toInt();
+        if(file.value("format")=="xlsx") {
+            const auto inspected=powercomm::pointtable::XlsxPointTable::inspect(raw);
+            if(!inspected.valid){issue(inspected.code,inspected.message,"mapping",channelId,fileId);return;}
+            sheetNames=inspected.sheets;
+            if(sheet.isEmpty()&&sheetNames.size()==1)sheet=sheetNames.first().toObject().value("name").toString();
+            if(sheet.isEmpty()) {
+                files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheets",sheetNames},{"headers",QJsonArray{}},{"mapping",mapping},{"sampleRows",QJsonArray{}}});
+                issue("SHEET_REQUIRED",QStringLiteral("请选择工作表"),"mapping",channelId,fileId);return;
+            }
+        }
+        bool headerSeen=false;
+        auto consume=[&](const Import::Record &record) {
+            if(record.row<headerRow)return true;
+            if(!headerSeen) {
+                headerSeen=true;headers=record.cells;
+                if(headers.isEmpty()){issue("HEADER_EMPTY",QStringLiteral("表头为空"),"mapping",channelId,fileId,record.row);return false;}
+                for(auto field=aliases.begin();field!=aliases.end();++field) {
+                    if(mapping.contains(field.key())) {
+                        if(mapping.value(field.key()).toInt()>=headers.size())issue("MAPPING_OUTSIDE",QStringLiteral("字段映射超过表头宽度"),"mapping",channelId,fileId,record.row,field.key());
+                        continue;
+                    }
+                    QList<int> matches;for(int index=0;index<headers.size();++index)if(field.value().contains(headers[index].trimmed().toCaseFolded()))matches.append(index);
+                    if(matches.size()==1)mapping.insert(field.key(),matches.first());
+                    else if(matches.size()>1)issue("HEADER_AMBIGUOUS",QStringLiteral("字段 %1 对应多列，请明确选择").arg(field.key()),"mapping",channelId,fileId,record.row,field.key());
+                }
+                return true;
+            }
+            bool blank=true;for(const auto &cell:record.cells)blank&=cell.trimmed().isEmpty();if(blank&&record.errors.isEmpty())return true;
+            if(++rowCount>MaximumEngineeringRows){issue("ROW_LIMIT",QStringLiteral("本次全部点表超过 2000 行"),"sources",channelId,fileId,record.row);return false;}
+            if(samples.size()<5)samples.append(QJsonObject{{"row",record.row},{"cells",QJsonArray::fromStringList(record.cells)}});
+            if(record.cells.size()!=headers.size()) {issue("ROW_WIDTH",QStringLiteral("数据列数与表头不一致"),"mapping",channelId,fileId,record.row);return true;}
+            if(!record.errors.isEmpty()) {for(const auto &v:record.errors){const auto e=v.toObject();issue(e.value("code").toString(),e.value("message").toString(),"mapping",channelId,fileId,record.row);}return true;}
+            auto cell=[&](const QString &field) {
+                if(mapping.contains(field)){const int index=mapping.value(field).toInt();if(index>=0&&index<record.cells.size()&&!record.cells[index].trimmed().isEmpty())return record.cells[index].trimmed();}
+                return file.value("defaults").toObject().value(field).toString().trimmed();
+            };
+            readRow(source,file,record.row,cell);
+            return true;
+        };
+        Import::ReadError error;
+        if(file.value("format")=="xlsx")error=powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,headerRow,consume);
+        else error=Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume);
+        if(!error.code.isEmpty())issue(error.code,error.message,"mapping",channelId,fileId,error.row);
+        if(!headerSeen&&error.code.isEmpty())issue("HEADER_MISSING",QStringLiteral("未找到指定表头行"),"mapping",channelId,fileId);
+        QJsonArray headings;for(int i=0;i<headers.size();++i)headings.append(QJsonObject{{"index",i},{"name",headers[i]}});
+        files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheetName",sheet},{"sheets",sheetNames},{"headers",headings},{"mapping",mapping},{"sampleRows",samples}});
+    }
+    void readRow(const QJsonObject &source,const QJsonObject &file,int row,const std::function<QString(const QString &)> &cell) {
+        const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
+        const int before=issueCount;
+        auto bad=[&](QString code,QString message,QString field){issue(code,message,"mapping",channelId,fileId,row,field);};
+        quint32 ioa=0,typeId=0;
+        if(!decimal(cell("ioa"),16777215,&ioa))bad("IOA_INVALID",QStringLiteral("须提供有效 IEC104 信息体地址"),"ioa");
+        if(!decimal(cell("typeId"),255,&typeId))bad("TYPE_ID_REQUIRED",QStringLiteral("须明确提供 IEC104 类型标识，不能按名称猜测"),"typeId");
+        auto typeText=cell("type").toCaseFolded();LogicalPointType type;
+        const auto translated=QMap<QString,QString>{{"遥信","single_point"},{"单点","single_point"},{"bool","single_point"},
+            {"双点","double_point"},{"遥测","analog"},{"模拟量","analog"},{"累计量","counter"},{"枚举","enumeration"},{"文本","text"}}.value(typeText,typeText);
+        if(translated.isEmpty()) {
+            if(typeId==1||typeId==30)type=LogicalPointType::SinglePoint;
+            else if(typeId==3||typeId==31)type=LogicalPointType::DoublePoint;
+            else if(QSet<quint32>{9,11,13,34,35,36}.contains(typeId))type=LogicalPointType::Analog;
+            else {type=LogicalPointType::Text;bad("POINT_TYPE_REQUIRED",QStringLiteral("点语义缺失或不受自动运行模型支持"),"type");}
+        } else if(!parseLogicalPointType(translated,&type)){type=LogicalPointType::Text;bad("POINT_TYPE_INVALID",QStringLiteral("点类型无法识别，请明确映射"),"type");}
+        if(type!=LogicalPointType::SinglePoint&&type!=LogicalPointType::DoublePoint&&type!=LogicalPointType::Analog)
+            bad("POINT_TYPE_UNSUPPORTED",QStringLiteral("当前自动运行模型只支持单点、双点和模拟量；原语义未转换"),"type");
+        const auto equipmentCode=cell("equipmentCode").isEmpty()?source.value("equipmentCode").toString():cell("equipmentCode");
+        if(equipmentCode.isEmpty())bad("EQUIPMENT_CODE_REQUIRED",QStringLiteral("须提供设备编码，或在来源设置中明确指定默认设备"),"equipmentCode");
+        const auto equipmentName=cell("equipmentName").isEmpty()?source.value("equipmentName").toString():cell("equipmentName");
+        const auto categoryText=cell("category").isEmpty()?source.value("category").toString():cell("category");
+        const auto categoryId=category(categoryText);if(categoryId.isEmpty())bad("CATEGORY_REQUIRED",QStringLiteral("请选择明确的设备类别，或选择通用设备"),"category");
+        const auto name=cell("name");if(name.isEmpty()||name.size()>200)bad("POINT_NAME_REQUIRED",QStringLiteral("点名称为空或超过 200 字符"),"name");
+        const auto sourceKey=!cell("sourcePointId").isEmpty()?cell("sourcePointId"):!cell("pointId").isEmpty()?cell("pointId"):
+            !cell("propertyCode").isEmpty()?equipmentCode+"/"+cell("propertyCode"):QString{};
+        if(sourceKey.isEmpty())bad("SOURCE_KEY_REQUIRED",QStringLiteral("请映射稳定的源点编码，或同时提供设备编码与属性编码；信息体地址不能作为业务点身份"),"sourcePointId");
+        auto pointId=stable(u"p-",{snapshot.project.projectId,channelId,sourceKey});
+        const auto previousOrigins=old.value("origins").toObject();
+        for(auto i=previousOrigins.begin();i!=previousOrigins.end();++i){const auto origin=i.value().toObject();
+            if(origin.value("channelId")==channelId&&origin.value("sourcePointKey")==sourceKey){pointId=i.key();break;}}
+        if(importedPoints.contains(pointId))bad("SOURCE_DUPLICATE",QStringLiteral("同一来源点编码在多份文件或多行中重复"),"sourcePointId");
+        importedPoints.insert(pointId);
+        Channel c;c.projectId=snapshot.project.projectId;c.revisionId=snapshot.revision.revisionId;c.channelId=channelId;
+        c.nodeId=source.value("nodeId").toString().isEmpty()?cell("nodeId"):source.value("nodeId").toString();if(c.nodeId.isEmpty()&&nodes.size()==1)c.nodeId=nodes.first();
+        c.protocolId=source.value("protocolId").toString();c.enabled=true;
+        Iec104ClientSettings settings;settings.remoteAddress=source.value("remoteAddress").toString().isEmpty()?cell("remoteAddress"):source.value("remoteAddress").toString();
+        quint32 port=quint32(source.value("port").toInt()),common=quint32(source.value("commonAddress").toInt());
+        if(!port&&!cell("port").isEmpty()&&!decimal(cell("port"),65535,&port))bad("PORT_INVALID",QStringLiteral("装置端口无效"),"port");
+        if(!common&&!cell("commonAddress").isEmpty()&&!decimal(cell("commonAddress"),65535,&common))bad("COMMON_ADDRESS_INVALID",QStringLiteral("公共地址无效"),"commonAddress");
+        settings.port=quint16(port);settings.commonAddress=quint16(common);settings.stationTimeZone=source.value("stationTimeZone").toString();c.iec104Client=settings;
+        if(c.nodeId.isEmpty()||!nodes.contains(c.nodeId))bad("NODE_REQUIRED",QStringLiteral("请选择部署中登记的采集节点"),"nodeId");
+        QString validation;QHostAddress endpoint;
+        if(!endpoint.setAddress(settings.remoteAddress))bad("REMOTE_ADDRESS_REQUIRED",QStringLiteral("请填写有效的装置 IPv4 或 IPv6 地址"),"remoteAddress");
+        if(!settings.port)bad("PORT_REQUIRED",QStringLiteral("请填写装置端口（1～65535）"),"port");
+        if(!settings.commonAddress)bad("COMMON_ADDRESS_REQUIRED",QStringLiteral("请填写 IEC104 公共地址（1～65535）"),"commonAddress");
+        if(!settings.stationTimeZone.isEmpty()&&!QTimeZone(settings.stationTimeZone.toUtf8()).isValid())bad("TIMEZONE_INVALID",QStringLiteral("装置时区无效，例如 Asia/Shanghai 或 UTC"),"stationTimeZone");
+        if(before==issueCount&&!validateChannel(c,&validation))bad("CONNECTION_INVALID",validation,"remoteAddress");
+        if(channels.contains(channelId)&&channelJson(channels.value(channelId))!=channelJson(c))bad("CHANNEL_CONFLICT",QStringLiteral("同一通道的节点、地址或公共地址不一致，请分为不同通道"),"remoteAddress");
+        LogicalPoint p;p.projectId=c.projectId;p.revisionId=c.revisionId;p.pointId=pointId;p.name=name;p.unit=cell("unit");p.type=type;
+        auto bindingId=stable(u"b-",{c.projectId,channelId,sourceKey});
+        for(const auto &v:old.value("points").toObject().value(pointId).toObject().value("inputs").toArray())
+            if(v.toObject().value("channelId")==channelId){bindingId=v.toObject().value("bindingId").toString();break;}
+        p.iec104Inputs.append({bindingId,channelId,ioa,quint8(typeId),true});
+        if(!validateLogicalPoint(p,&validation))bad("POINT_INVALID",validation,"typeId");
+        if(before!=issueCount)return;
+        channels.insert(channelId,c);points.insert(pointId,p);
+        auto stationCode=cell("stationCode").isEmpty()?source.value("stationCode").toString():cell("stationCode");if(stationCode.isEmpty())stationCode="site";
+        auto stationName=cell("stationName").isEmpty()?source.value("stationName").toString():cell("stationName");if(stationName.isEmpty())stationName=snapshot.project.name;
+        auto stationId=stable(u"s-",{c.projectId,stationCode});
+        auto deviceId=stable(u"e-",{c.projectId,stationCode,channelId,equipmentCode});
+        for(const auto &v:previousOrigins){const auto origin=v.toObject();
+            if(origin.value("stationCode")==stationCode&&!origin.value("stationId").toString().isEmpty())stationId=origin.value("stationId").toString();
+            if(origin.value("stationCode")==stationCode&&origin.value("channelId")==channelId&&origin.value("equipmentCode")==equipmentCode)deviceId=origin.value("equipmentId").toString();}
+        if(stations.contains(stationId)&&stations.value(stationId).name!=stationName)bad("STATION_CONFLICT",QStringLiteral("相同站点编码对应不同名称"),"stationCode");
+        stations.insert(stationId,{stationId,stationName,stationCode,{}});
+        const auto displayName=equipmentName.isEmpty()?equipmentCode:equipmentName;
+        if(devices.contains(deviceId)&&(devices.value(deviceId).value("name")!=displayName||devices.value(deviceId).value("category")!=categoryId))
+            bad("EQUIPMENT_CONFLICT",QStringLiteral("相同设备编码对应不同名称或类别"),"equipmentCode");
+        if(!devices.contains(deviceId))devices.insert(deviceId,{{"equipmentId",deviceId},{"stationId",stationId},{"areaId",QString{}},
+            {"name",displayName},{"category",categoryId},{"code",channelId+":"+equipmentCode},
+            {"description",QStringLiteral("来源：%1；设备编码：%2").arg(source.value("name").toString(),equipmentCode)},{"configurationStatus","ready"},
+            {"attributeDefinitions",QJsonArray{}},{"attributeValues",QJsonArray{}},{"slots",QJsonArray{}},{"pointBindings",QJsonArray{}}});
+        auto device=devices.value(deviceId);auto slotValues=device.value("slots").toArray(),bindings=device.value("pointBindings").toArray();
+        auto slotId=stable(u"slot-",{pointId}),equipmentBindingId=stable(u"eb-",{deviceId,pointId});
+        for(const auto &v:old.value("equipment").toObject().value(deviceId).toObject().value("pointBindings").toArray()){
+            const auto existing=v.toObject();if(existing.value("pointId")==pointId){slotId=existing.value("slotId").toString();equipmentBindingId=existing.value("bindingId").toString();break;}}
+        slotValues.append(QJsonObject{{"slotId",slotId},{"name",name},{"allowedPointTypes",QJsonArray{logicalPointTypeName(type)}},{"unit",p.unit},{"required",true}});
+        bindings.append(QJsonObject{{"bindingId",equipmentBindingId},{"slotId",slotId},{"pointId",pointId}});
+        device.insert("slots",slotValues);device.insert("pointBindings",bindings);devices.insert(deviceId,device);
+        pointCategories.insert(pointId,categoryId);pointEquipment.insert(pointId,displayName);
+        origins.insert(pointId,QJsonObject{{"channelId",channelId},{"sourcePointKey",sourceKey},{"fileId",fileId},{"row",row},
+            {"equipmentId",deviceId},{"equipmentCode",equipmentCode},{"stationId",stationId},{"stationCode",stationCode}});
+        rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},
+            {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",deviceId},{"equipmentName",displayName},{"category",categoryId},{"unit",p.unit}});
+    }
+};
+} // namespace
+
+EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const QStringList &defaultNodeIds) {
+    EngineeringPlan plan;Planner p{snapshot,defaultNodeIds};QString validation;
+    if(!validateEngineeringSetupRecord(snapshot.setup,&validation)||snapshot.setup.projectId!=snapshot.project.projectId
+        ||snapshot.setup.revisionId!=snapshot.revision.revisionId||snapshot.revision.rowVersion==std::numeric_limits<quint64>::max()||snapshot.revision.status!=ProjectRevisionStatus::Draft
+        ||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId) {
+        p.issue("SETUP_INVALID",validation.isEmpty()?QStringLiteral("输入与当前草稿基线不一致"):validation);return {{ {"ready",false},{"issues",p.issues}}, {}, {}, false};
+    }
+    decodeEngineeringSetup(snapshot.setup.setupJson,&p.data);p.old=p.data.value("generated").toObject();p.resolutions=p.data.value("resolutions").toObject();
+    p.baselineChannels=p.old.value("channels").toObject();p.baselinePoints=p.old.value("points").toObject();
+    p.baselineEquipment=p.old.value("equipment").toObject();p.baselineScreens=p.old.value("screens").toObject();p.origins=p.old.value("origins").toObject();
+    p.screenKeys=p.old.value("screenKeys").toObject();
+    const auto sources=p.data.value("sources").toArray();
+    if(sources.isEmpty())p.issue("SOURCE_REQUIRED",QStringLiteral("请添加至少一条采集来源和点表"));
+    for(const auto &v:sources){const auto source=v.toObject();const auto channelId=source.value("channelId").toString();
+        const auto reviewKey=QStringLiteral("channel.%1.imported").arg(channelId);
+        if(p.resolutions.value(reviewKey)=="keep_manual")p.issue("IMPORT_SOURCE_REVIEW",QStringLiteral("导入工程需复核此通道的节点与装置连接参数"),"conflicts",channelId,{},0,{},reviewKey);
+        if(source.value("protocolId")!="iec104"){p.issue("PROTOCOL_UNSUPPORTED",QStringLiteral("当前自动运行模型仅支持 IEC104 输入，未转换为其他协议"),"sources",channelId);continue;}
+        if(source.value("files").toArray().isEmpty())p.issue("FILE_REQUIRED",QStringLiteral("此通道尚未选择点表"),"sources",channelId);
+        for(const auto &f:source.value("files").toArray()){p.readFile(source,f.toObject());if(p.rowCount>MaximumEngineeringRows)break;}
+        if(p.rowCount>MaximumEngineeringRows)break;
+    }
+    QMap<QString,Channel> existingChannels;for(const auto &c:snapshot.channels)existingChannels.insert(c.channelId,c);
+    QMap<QString,LogicalPoint> existingPoints;for(const auto &point:snapshot.points)existingPoints.insert(point.pointId,point);
+    const auto oldChannels=p.old.value("channels").toObject(),oldPoints=p.old.value("points").toObject();
+    for(auto i=p.channels.begin();i!=p.channels.end();++i){const auto proposed=channelJson(i.value());const auto current=existingChannels.contains(i.key())?channelJson(existingChannels.value(i.key())):QJsonObject{};
+        const auto merged=p.merge("channel",i.key(),oldChannels.value(i.key()).toObject(),current,proposed);p.baselineChannels.insert(i.key(),proposed);
+        if(merged.isEmpty()){existingChannels.remove(i.key());continue;}auto c=i.value();c.nodeId=merged.value("nodeId").toString();c.protocolId=merged.value("protocolId").toString();c.enabled=merged.value("enabled").toBool();
+        Iec104ClientSettings settings;if(!decodeIec104ClientSettings(QJsonDocument(merged.value("iec104Client").toObject()).toJson(QJsonDocument::Compact),&settings))p.issue("CHANNEL_MERGE_INVALID",QStringLiteral("人工通道参数与来源不兼容"),"conflicts",i.key());
+        else c.iec104Client=settings;existingChannels.insert(i.key(),c);}
+    for(auto i=p.points.begin();i!=p.points.end();++i){const auto proposed=pointJson(i.value());const auto current=existingPoints.contains(i.key())?pointJson(existingPoints.value(i.key())):QJsonObject{};
+        const auto merged=p.merge("point",i.key(),oldPoints.value(i.key()).toObject(),current,proposed);p.baselinePoints.insert(i.key(),proposed);
+        if(merged.isEmpty()){existingPoints.remove(i.key());continue;}auto point=i.value();point.name=merged.value("name").toString();point.unit=merged.value("unit").toString();
+        if(!parseLogicalPointType(merged.value("type").toString(),&point.type)
+            ||!decodeIec104InputBindings(QJsonDocument(merged.value("inputs").toArray()).toJson(QJsonDocument::Compact),&point.iec104Inputs))p.issue("POINT_MERGE_INVALID",QStringLiteral("点位人工修改与来源不兼容"),"conflicts");
+        if(merged.value("historyPolicy").isObject()){history::HistoryRecordPolicy policy;if(decodeHistoryRecordPolicy(QJsonDocument(merged.value("historyPolicy").toObject()).toJson(QJsonDocument::Compact),&policy))point.historyPolicy=policy;else p.issue("HISTORY_MERGE_INVALID",QStringLiteral("历史策略无法保留"),"conflicts");}
+        existingPoints.insert(i.key(),point);}
+    for(auto i=oldPoints.begin();i!=oldPoints.end();++i)if(!p.importedPoints.contains(i.key())){
+        const auto key="point."+i.key()+".removed";
+        if(p.resolutions.value(key)!="retain")p.issue("SOURCE_REMOVED",QStringLiteral("原来源已移除点 %1；请明确确认保留原点及其人工配置").arg(i.key()),"conflicts",{}, {},0,{},key);
+        p.baselinePoints.insert(i.key(),i.value());}
+    QSet<QString> endpoints,bindingIds;
+    for(const auto &c:existingChannels)if(c.enabled&&c.iec104Client){const auto &settings=*c.iec104Client;
+        const auto endpoint=QHostAddress(settings.remoteAddress).toString()+"/"+QString::number(settings.port)+"/"+QString::number(settings.commonAddress);
+        if(endpoints.contains(endpoint))p.issue("CONNECTION_DUPLICATE",QStringLiteral("多个通道重复采集同一装置地址、端口与公共地址；请合并为同一通道的多份点表，或更正装置参数"),"sources",c.channelId);
+        endpoints.insert(endpoint);}
+    QSet<QString> addresses;
+    for(const auto &point:existingPoints){if(!validateLogicalPoint(point,&validation))p.issue("POINT_INVALID",validation,"conflicts");
+        int activeInputs=0;
+        for(const auto &input:point.iec104Inputs)if(input.enabled){const auto c=existingChannels.value(input.channelId);
+            ++activeInputs;
+            if(bindingIds.contains(input.bindingId))p.issue("BINDING_DUPLICATE",QStringLiteral("不同点位不能共用同一来源绑定身份"),"conflicts");bindingIds.insert(input.bindingId);
+            if(!existingChannels.contains(input.channelId)||!c.iec104Client){p.issue("INPUT_CHANNEL_MISSING",QStringLiteral("输入引用缺少通道参数"),"sources",input.channelId);continue;}
+            if(!c.enabled)p.issue("CHANNEL_DISABLED",QStringLiteral("导入点引用了被人工停用的通道，请明确处理"),"conflicts",input.channelId);
+            const auto key=c.nodeId+"/"+c.iec104Client->remoteAddress.toCaseFolded()+"/"+QString::number(c.iec104Client->port)+"/"+QString::number(c.iec104Client->commonAddress)+"/"+QString::number(input.ioa);
+            if(addresses.contains(key))p.issue("ADDRESS_DUPLICATE",QStringLiteral("同一采集节点的设备来源地址重复"),"sources",input.channelId);addresses.insert(key);}
+        if(activeInputs>1||(p.importedPoints.contains(point.pointId)&&activeInputs!=1))p.issue("INPUT_REQUIRED",QStringLiteral("导入点须保留唯一启用输入，不能将缺失绑定当作可运行"),"conflicts");
+    }
+    equipment::EquipmentDirectory directory;directory.projectId=snapshot.project.projectId;
+    if(!snapshot.directory.directoryJson.isEmpty()&&!equipment::decodeEquipmentDirectory(snapshot.directory.directoryJson,&directory,&validation))p.issue("DIRECTORY_INVALID",validation,"equipment");
+    auto directoryJson=equipment::equipmentDirectoryToJson(directory);auto equipmentArray=directoryJson.value("equipment").toArray();
+    QMap<QString,QJsonObject> equipmentObjects;for(const auto &v:equipmentArray)equipmentObjects.insert(v.toObject().value("equipmentId").toString(),v.toObject());
+    if(p.data.value("scheme")!="forward") {
+        for(const auto &station:p.stations){bool found=false;for(const auto &existing:directory.stations)found|=existing.stationId==station.stationId;if(!found)directory.stations.append(station);}
+        directoryJson=equipment::equipmentDirectoryToJson(directory);
+        for(auto i=p.devices.begin();i!=p.devices.end();++i){const auto merged=p.merge("equipment",i.key(),p.old.value("equipment").toObject().value(i.key()).toObject(),equipmentObjects.value(i.key()),i.value());
+            p.baselineEquipment.insert(i.key(),i.value());if(!merged.isEmpty())equipmentObjects.insert(i.key(),merged);}
+        equipmentArray={};for(const auto &value:equipmentObjects)equipmentArray.append(value);directoryJson.insert("equipment",equipmentArray);
+        if(!equipment::decodeEquipmentDirectory(QJsonDocument(directoryJson).toJson(QJsonDocument::Compact),&directory,&validation))p.issue("DIRECTORY_INVALID",validation,"equipment");
+    }
+    QMap<QString,screens::ScreenSceneRecord> scenes;for(const auto &scene:snapshot.screens)scenes.insert(scene.screenId,scene);
+    QMap<QString,QStringList> categories;for(auto i=p.pointCategories.begin();i!=p.pointCategories.end();++i)if(existingPoints.contains(i.key()))categories[i.value()].append(i.key());
+    if(p.data.value("scheme")!="forward")for(auto group=categories.begin();group!=categories.end();++group){const auto ids=group.value();for(int start=0;start<ids.size();start+=300){
+        const auto screenKey=group.key()+":"+QString::number(start/300+1);
+        const int count=qMin(300,int(ids.size())-start);const int screenWidth=qMin(3,count)*400+56;
+        const auto screenId=p.screenKeys.contains(screenKey)?p.screenKeys.value(screenKey).toString():"auto-"+group.key()+"-"+QString::number(start/300+1);
+        p.screenKeys.insert(screenKey,screenId);QJsonArray elements;
+        const auto previousElements=p.old.value("screens").toObject().value(screenId).toObject().value("elements").toArray();
+        elements.append(element("heading","text",28,20,screenWidth-56,36,categoryName(group.key())));
+        for(int offset=0;offset<300&&start+offset<ids.size();++offset){const auto point=existingPoints.value(ids[start+offset]);const int x=28+(offset%3)*400,y=82+(offset/3)*94;
+            const auto input=std::find_if(point.iec104Inputs.begin(),point.iec104Inputs.end(),[](const auto &v){return v.enabled;});
+            if(input==point.iec104Inputs.end())continue;
+            auto labelId="label-"+point.pointId,valueId="value-"+point.pointId;
+            for(const auto &v:previousElements){const auto previous=v.toObject();const auto id=previous.value("id").toString();
+                if(previous.value("binding").toObject().value("pointId")==point.pointId&&id.startsWith("value-")){valueId=id;labelId="label-"+id.mid(6);break;}}
+            elements.append(element(labelId,"text",x,y,374,30,p.pointEquipment.value(point.pointId)+" / "+point.name));
+            auto value=element(valueId,"value",x,y+34,374,32,point.name);
+            QJsonArray states;const auto addState=[&](QString key,QString label){states.append(QJsonObject{{"value",key},{"label",label},{"color","#33465f"}});};
+            if(point.type==LogicalPointType::SinglePoint){addState("false","0");addState("true","1");}
+            if(point.type==LogicalPointType::DoublePoint){addState("off","off");addState("on","on");addState("intermediate",QStringLiteral("中间态"));addState("indeterminate",QStringLiteral("不确定"));}
+            const auto c=existingChannels.value(input->channelId);
+            value.insert("binding",QJsonObject{{"pointId",point.pointId},{"nodeId",c.nodeId},{"property","value"},{"unit",point.unit},{"decimals",2},{"states",states}});elements.append(value);}
+        QJsonObject scene{{"schemaVersion",1},{"projectId",snapshot.project.projectId},{"screenId",screenId},{"name",categoryName(group.key())+(start?QStringLiteral(" %1").arg(start/300+1):QString{})},
+            {"width",screenWidth},{"height",qMax(260,140+((count+2)/3)*94)},{"background","#f4f6f9"},{"gridSize",10},{"elements",elements},{"resources",QJsonArray{}}};
+        const auto current=scenes.contains(screenId)?object(scenes.value(screenId).sceneJson):QJsonObject{};
+        const auto merged=p.merge("screen",screenId,p.old.value("screens").toObject().value(screenId).toObject(),current,scene);p.baselineScreens.insert(screenId,scene);
+        if(!merged.isEmpty()){screens::ScreenSceneRecord record{snapshot.project.projectId,snapshot.revision.revisionId,screenId,1,QJsonDocument(merged).toJson(QJsonDocument::Compact)};
+            if(!screens::validateScreenSceneRecord(record,&validation))p.issue("SCREEN_INVALID",validation,"screens");else scenes.insert(screenId,record);}
+    }}
+    if(!p.rowCount)p.issue("POINTS_EMPTY",QStringLiteral("点表中没有可导入的数据行"));
+    if(existingPoints.size()>MaximumEngineeringRows)p.issue("POINT_BUDGET",QStringLiteral("当前草稿点数超出自动组态预算"));
+    if(existingChannels.size()>256||scenes.size()>screens::MaximumRevisionScreens)p.issue("MODEL_BUDGET",QStringLiteral("通道或画面数量超出预算"));
+    plan.projection.channels=existingChannels.values();plan.projection.points=existingPoints.values();plan.projection.directory=directory;plan.projection.screens=scenes.values();
+    plan.projection.generated={{"templateVersion",EngineeringTemplateVersion},{"channels",p.baselineChannels},{"points",p.baselinePoints},
+        {"equipment",p.baselineEquipment},{"screens",p.baselineScreens},{"origins",p.origins},{"screenKeys",p.screenKeys},
+        {"inputSha256",QString::fromLatin1(engineeringDigest(engineeringEditableSetup(p.data)))},
+        {"revisionRowVersion",QString::number(snapshot.revision.rowVersion+1)}};
+    QJsonArray channelEvidence,pointEvidence,sceneEvidence;for(const auto &c:snapshot.channels)channelEvidence.append(QJsonObject{{"id",c.channelId},{"version",QString::number(c.rowVersion)},{"content",channelJson(c)}});
+    for(const auto &point:snapshot.points)pointEvidence.append(QJsonObject{{"id",point.pointId},{"version",QString::number(point.rowVersion)},{"content",pointJson(point)}});
+    for(const auto &s:snapshot.screens)sceneEvidence.append(QJsonObject{{"id",s.screenId},{"version",QString::number(s.rowVersion)},{"sha256",QString::fromLatin1(QCryptographicHash::hash(s.sceneJson,QCryptographicHash::Sha256).toHex())}});
+    plan.sha256=engineeringDigest({{"input",p.data},{"revisionVersion",QString::number(snapshot.revision.rowVersion)},
+        {"projectVersion",QString::number(snapshot.project.rowVersion)},{"activeRevisionId",snapshot.project.activeRevisionId},
+        {"setupVersion",QString::number(snapshot.setup.rowVersion)},{"nodes",QJsonArray::fromStringList(defaultNodeIds)},
+        {"channels",channelEvidence},{"points",pointEvidence},{"directory",QString::fromLatin1(QCryptographicHash::hash(snapshot.directory.directoryJson,QCryptographicHash::Sha256).toHex())},
+        {"screens",sceneEvidence},{"templateVersion",EngineeringTemplateVersion}});
+    plan.ready=p.issueCount==0;
+    QJsonArray reviewChannels;for(const auto &c:plan.projection.channels){auto value=channelJson(c);value.insert("channelId",c.channelId);reviewChannels.append(value);}
+    plan.report={{"schemaVersion","1"},{"projectId",snapshot.project.projectId},{"revisionId",snapshot.revision.revisionId},
+        {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
+        {"planSha256",QString::fromLatin1(plan.sha256)},{"templateVersion",EngineeringTemplateVersion},{"ready",plan.ready},
+        {"issueCount",p.issueCount},{"issuesTruncated",p.issueCount>p.issues.size()},{"issues",p.issues},{"warnings",p.warnings},
+        {"files",p.files},{"candidates",p.rows},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
+        {"equipmentCount",p.devices.size()},{"screenCount",p.baselineScreens.size()},{"drawingCount",p.data.value("drawings").toArray().size()},
+        {"activeRevisionChanged",false},{"siteConnected",false}};
+    return plan;
+}
+} // namespace powercommscada::project

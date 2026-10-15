@@ -384,6 +384,19 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(failure);
         }
         copyEquipment.finish();
+        QSqlQuery copyEngineering(m_impl->database);
+        copyEngineering.prepare(QStringLiteral(
+            "INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) "
+            "SELECT ?,1,setup_json FROM project_engineering_setups WHERE revision_id=?"));
+        copyEngineering.addBindValue(draft.revisionId);
+        copyEngineering.addBindValue(draft.basedOnRevisionId);
+        if (!copyEngineering.exec()) {
+            const auto failure=sqlError(QStringLiteral("无法复制工程输入与生成来源"),copyEngineering.lastError(),
+                QStringLiteral("MYSQL_REVISION_ENGINEERING_COPY_FAILED"));
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(failure);
+        }
+        copyEngineering.finish();
         QSqlQuery copyForwarding(m_impl->database);
         copyForwarding.prepare(QStringLiteral(
             "INSERT INTO project_forwarding_configs(revision_id,row_version,configuration_json) "

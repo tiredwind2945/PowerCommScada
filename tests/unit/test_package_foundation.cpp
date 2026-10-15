@@ -901,10 +901,10 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     PackageParticipantRegistry registry;
     QString error;
     QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(33));
+    QCOMPARE(registry.descriptors().size(), qsizetype(35));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
-    QCOMPARE(ordered.size(), qsizetype(33));
+    QCOMPARE(ordered.size(), qsizetype(35));
     QSet<QString> seen;
     for (const auto &descriptor : ordered) {
         QVERIFY(!seen.contains(descriptor.participantId));
@@ -913,7 +913,7 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     }
     QVERIFY(seen.contains(QStringLiteral("event.inputStreamCheckpoints")));
     QVERIFY(!registerProductionPackageParticipants(&registry, &error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(33));
+    QCOMPARE(registry.descriptors().size(), qsizetype(35));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
     for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
 }

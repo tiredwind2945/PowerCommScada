@@ -1,3 +1,4 @@
+import {ProjectSetup} from '../engineering/ProjectSetup.jsx';
 import {ControlEditor} from '../../features/control/ControlEditor.jsx';
 import {ControlRuntime} from '../../features/control/ControlRuntime.jsx';
 import React from 'react';
@@ -20,6 +21,13 @@ import '../engineering-review/engineering-review.css';
 import '../engineering/scada.css';
 export {engineeringIcons as icons} from '../common/engineering-ui.jsx';
 export {createEngineeringWorkflow} from '../engineering/workflow.mjs';
+let setupRoot;
+export function updateProjectSetup(context) {
+  const element=document.getElementById('engineering-setup-root');
+  if(!element)return;
+  setupRoot ||= createRoot(element);
+  setupRoot.render(<ProjectSetup key={`${context.epoch}:${context.project?.projectId||''}`} context={context}/>);
+}
 let root;
 let pointRoot;
 let bindingRoot;

@@ -193,6 +193,10 @@ int main(int argc, char **argv)
     const quint16 devicePort = unusedPort();
     if (!devicePort) return 1;
     device.start("127.0.0.1", devicePort, 1);
+    const bool secondaryEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_SECOND_DEVICE")==1;
+    PowerComm::Iec104::Iec104Server secondaryDevice;
+    const quint16 secondaryDevicePort=secondaryEnabled?unusedPort():0;
+    if(secondaryEnabled){if(!secondaryDevicePort)return 1;secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);}
     QProcess forward;
     // Forward output stays out of the JSON control channel.
     forward.setStandardOutputFile(files.filePath("forward.log"));
@@ -277,7 +281,7 @@ int main(int argc, char **argv)
                 }
                 update.value = input.value("value").toBool();
             }
-            if (!device.requestPointUpdate(update))
+            if (!(secondaryEnabled&&input.value("device").toInt()==2?secondaryDevice:device).requestPointUpdate(update))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
         } else if (action == "event-status") {
             const QString observerName=QStringLiteral("event-test-observer");
@@ -358,7 +362,7 @@ int main(int argc, char **argv)
     }
     QTextStream(stdout) << QJsonDocument(QJsonObject{
         {"httpPort", config.http.port}, {"controlPort", controlListener.serverPort()},
-        {"devicePort", devicePort}, {"controlToken", QString::fromLatin1(controlToken)},
+        {"devicePort", devicePort}, {"secondaryDevicePort", secondaryDevicePort}, {"controlToken", QString::fromLatin1(controlToken)},
         {"forwardingUdpPort",forwardingReceiver.localPort()},
         {"certificate", config.forwardIngress.serverCertificatePath},
         {"key", config.forwardIngress.serverPrivateKeyPath},
@@ -375,6 +379,6 @@ int main(int argc, char **argv)
     const int result = eventLoop.exec();
     stopForward();
     stopScada();
-    device.stop();
+    device.stop();secondaryDevice.stop();
     return result;
 }

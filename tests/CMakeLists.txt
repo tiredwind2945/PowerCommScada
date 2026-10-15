@@ -4,6 +4,8 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
+    add_test(NAME powercommscada_contract_engineering_setup
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_engineering_setup.py")
     add_test(NAME powercommscada_contract_package_v2
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_package_v2.py")
     set_tests_properties(powercommscada_contract_package_v2 PROPERTIES TIMEOUT 30)
@@ -99,6 +101,8 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
             "${PROJECT_SOURCE_DIR}/web/tests/diagnostics.test.mjs"
             "${PROJECT_SOURCE_DIR}/web/tests/diagnostics-query.test.mjs"
             "${PROJECT_SOURCE_DIR}/web/tests/diagnostics-render.test.mjs")
+    add_test(NAME powercommscada_web_engineering_setup
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/engineering-setup.test.mjs")
     add_test(NAME powercommscada_web_point_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/point-model.test.mjs")

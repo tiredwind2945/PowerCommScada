@@ -17,6 +17,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_control_migrations);
     Q_INIT_RESOURCE(powercommscada_package_job_migrations);
     Q_INIT_RESOURCE(powercommscada_recovery_isolation_migrations);
+    Q_INIT_RESOURCE(powercommscada_engineering_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -371,6 +372,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{32, QStringLiteral("0032-recovery-isolation"), MigrationPhase::Expand,
         isolationStatements, QStringLiteral("保留隔离代与所有已写密文块；核对迁移步骤后人工恢复DDL，中断任务不自动续写、不登记待启用工程、不修改活跃配置"), true});
+    QStringList engineeringStatements;
+    for (const auto &file : {QStringLiteral("0033_01_engineering_setups.sql"), QStringLiteral("0033_02_engineering_operations.sql")}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        engineeringStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{33, QStringLiteral("0033-engineering-onboarding"), MigrationPhase::Expand,
+        engineeringStatements, QStringLiteral("保留工程输入、原始附件、稳定生成来源与操作凭证；核对迁移记录后重试，禁止通过重建工程或清空点表处理失败"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

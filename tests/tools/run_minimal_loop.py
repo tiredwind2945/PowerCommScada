@@ -129,7 +129,7 @@ def run(args):
                 exported = json.loads(output)
                 verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
                     env=capture_env, text=True, timeout=120))
-                expected_participants = 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
+                expected_participants = 35 if int(exported["sourceSchemaVersion"]) >= 33 else 33 if int(exported["sourceSchemaVersion"]) >= 32 else 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
                 if exported != verified or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
                     raise RuntimeError("Full-instance capture metadata/coverage did not round trip")
                 counts = {p["participantId"]: int(p["recordCount"]) for p in exported["participants"]}

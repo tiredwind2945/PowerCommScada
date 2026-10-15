@@ -1,6 +1,13 @@
 powercommscada_add_module(powercommscada_project project)
 
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/EngineeringSetup.h
+    include/powercommscada/project/IEngineeringSetupRepository.h
+    src/EngineeringSetup.cpp src/EngineeringPlanner.cpp src/EngineeringGenerated.cpp
+    src/EngineeringSetupPackageCodec.cpp)
+target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable)
+
+target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IPackageRecoveryTargetRepository.h
     src/PackageRecoveryTargetSnapshot.cpp
     include/powercommscada/project/PackageRecoveryCatalog.h

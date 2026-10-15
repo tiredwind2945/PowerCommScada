@@ -11,9 +11,12 @@ import time
 
 
 def run(args):
-    binary = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_equipment"
+    target = getattr(args, "target", "equipment")
+    if target not in ("equipment", "engineering"):
+        raise RuntimeError("Unsupported disposable regression target")
+    binary = Path(args.build_dir).resolve() / f"tests/integration/powercommscada_integration_mysql_{target}"
     if not binary.is_file():
-        raise RuntimeError("Build powercommscada_integration_mysql_equipment first")
+        raise RuntimeError(f"Build powercommscada_integration_mysql_{target} first")
     for tool in (args.mysqld, args.mysql):
         if not shutil.which(tool):
             raise RuntimeError(f"Required installed tool missing: {tool}")
@@ -21,7 +24,7 @@ def run(args):
     if "Ver 8." not in version or "MariaDB" in version:
         raise RuntimeError("This regression requires real MySQL 8")
     print(version.strip(), flush=True)
-    root = Path(tempfile.mkdtemp(prefix="powercommscada-equipment-"))
+    root = Path(tempfile.mkdtemp(prefix=f"powercommscada-{target}-"))
     server = None
     client = None
     try:
@@ -47,7 +50,7 @@ def run(args):
             time.sleep(0.2)
         else:
             raise RuntimeError("Disposable MySQL startup timed out")
-        database = "powercommscada_equipment_acceptance"
+        database = f"powercommscada_{target}_acceptance"
         subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"],
                        check=True, timeout=10)
         env = os.environ.copy()

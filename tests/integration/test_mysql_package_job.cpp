@@ -63,7 +63,7 @@ void MySqlPackageJobTest::initTestCase() {
         || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
         QSKIP("A new disposable package real MySQL database is required");
     m_config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT")); m_config.username = "root";
-    const auto catalog = loadMySqlMigrations(); QVERIFY(catalog); QCOMPARE(catalog.value().last().logicalVersion, quint64(32));
+    const auto catalog = loadMySqlMigrations(); QVERIFY(catalog); QCOMPARE(catalog.value().last().logicalVersion, quint64(33));
     MySqlMigrationOptions options; options.connection = m_config; options.actor = "package-job-test"; options.backupConfirmed = true;
     auto migration = MySqlMigrationRunner::apply(options, {}, catalog.value());
     QVERIFY2(migration, migration ? "" : qPrintable(migration.error().diagnosticCode));

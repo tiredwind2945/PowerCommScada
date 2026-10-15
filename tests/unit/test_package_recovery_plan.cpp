@@ -26,12 +26,12 @@ template<class T> DbResult<T> failure(const char *code) {
     return DbResult<T>::failure({DbErrorCode::Unavailable, QStringLiteral("测试拒绝"), QString::fromLatin1(code), false});
 }
 PackageParticipantRegistry registry() {
-    PackageParticipantRegistry r; registerProductionPackageParticipants(&r); return r;
+    PackageParticipantRegistry r; for(const auto &d:productionPackageParticipantDescriptors())if(d.introducedSourceSchemaVersion<=32)r.add(d); return r;
 }
 PackageRecoveryCatalog emptyCatalog() {
     PackageRecoveryCatalog c; c.sourceSchemaVersion = 31;
     for (const auto &descriptor : productionPackageParticipantDescriptors())
-        c.participants.append({descriptor.participantId, 0, 0, sha(QByteArray{})});
+        if(descriptor.introducedSourceSchemaVersion<=31)c.participants.append({descriptor.participantId, 0, 0, sha(QByteArray{})});
     sealPackageRecoveryCatalog(&c); return c;
 }
 PackageRecoveryTargetSnapshot target(PackageRecoveryCatalog catalog = emptyCatalog()) {

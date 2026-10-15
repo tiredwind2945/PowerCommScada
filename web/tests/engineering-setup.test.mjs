@@ -1,0 +1,36 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {createSetupClient,emptySetup,readSetupFile} from '../src/engineering/setup-client.mjs';
+const reply=(value,status=200)=>({ok:status===200,status,json:async()=>value});
+const receipt={schemaVersion:'1',projectId:'p',revisionId:'r',operationId:'op-1',action:'save',setupRowVersion:'2',revisionRowVersion:'3'};
+test('engineering save carries project query, csrf and optimistic versions',async()=>{
+  let call;const client=createSetupClient({projectId:'p',csrfToken:'csrf',makeId:()=> 'op-1',fetchImpl:async(url,options)=>{call={url,options};return reply(receipt);}});
+  await client.save({revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1',setup:emptySetup('p')});
+  assert.equal(call.url,'/api/v1/engineering/setup?projectId=p');assert.equal(call.options.headers['X-CSRF-Token'],'csrf');
+  const body=JSON.parse(call.options.body);assert.equal(body.schemaVersion,'1');assert.equal(body.operationId,'op-1');assert.equal(body.expectedRevisionRowVersion,'2');assert.equal(body.setup.scheme,'auxiliary');
+});
+test('uncertain write is looked up by original operation ID without resubmission',async()=>{
+  const calls=[];const client=createSetupClient({projectId:'p',csrfToken:'csrf',makeId:()=> 'op-1',fetchImpl:async(url,options)=>{calls.push({url,options});if(options.method==='POST')throw Error('connection lost');return reply(receipt);}});
+  assert.equal((await client.save({revisionId:'r'})).operationId,'op-1');assert.equal(calls.length,2);assert.equal(calls.filter(c=>c.options.method==='POST').length,1);assert.ok(calls[1].url.includes('operationId=op-1'));
+});
+test('unknown commit remains uncertain and mismatched receipt cannot claim success',async()=>{
+  const client=createSetupClient({projectId:'p',csrfToken:'csrf',makeId:()=> 'op-1',fetchImpl:async(url,options)=>options.method==='POST'?reply({...receipt,revisionId:'wrong'}):reply({message:'not found'},404)});
+  await assert.rejects(client.save({revisionId:'r'}),error=>error.operationId==='op-1');
+});
+test('forbidden writes fail directly and stale session responses are discarded',async()=>{
+  let calls=0;const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>{calls++;return reply({message:'denied'},403);}});
+  await assert.rejects(client.save({revisionId:'r'}),e=>e.status===403);assert.equal(calls,1);
+  const stale=createSetupClient({projectId:'p',csrfToken:'csrf',isCurrent:()=>false,fetchImpl:async()=>{throw Error('must not send');}});await assert.rejects(stale.save({revisionId:'r'}),/切换/);
+});
+test('plan is bound to the exact revision and versions',async()=>{
+  const fields={revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1'};
+  const report={schemaVersion:'1',projectId:'p',revisionId:'r',revisionRowVersion:'2',setupRowVersion:'1',ready:false,issues:[],files:[],candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)};
+  const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>reply({...report,setupRowVersion:'2'})});await assert.rejects(client.plan(fields),/无法核验/);
+});
+test('upload keeps exact UTF8 bytes and rejects unsupported or oversized files',async()=>{
+  globalThis.crypto ||= webcrypto;
+  const raw=Buffer.from('测点名称,设备编码\n烟感,smoke01\n');const file={name:'消防.csv',size:raw.length,arrayBuffer:async()=>raw};
+  const result=await readSetupFile(file);assert.deepEqual(Buffer.from(result.contentBase64,'base64'),raw);assert.equal(result.sha256.length,64);
+  await assert.rejects(readSetupFile({...file,name:'data.xls'}),/支持/);await assert.rejects(readSetupFile({...file,size:2*1024*1024+1}),/2 MiB/);
+});

@@ -1,0 +1,227 @@
+#include "powercommscada/app/EngineeringHttpApi.h"
+#include "powercommscada/identity/Authorization.h"
+#include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
+#include <QCryptographicHash>
+#include <QDeadlineTimer>
+#include <QJsonDocument>
+#include <QMessageAuthenticationCode>
+#include <QMutexLocker>
+#include <QPromise>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QRunnable>
+#include <QThread>
+#include <QUrl>
+#include <QUrlQuery>
+#include <limits>
+
+namespace powercommscada::app {
+using namespace session_http;
+using namespace project;
+namespace {
+bool validSession(const identity::CurrentSessionResult &s) {
+    return s.succeeded()&&s.evaluatedAtUtc.isValid()&&s.evaluatedAtUtc.timeSpec()==Qt::UTC
+        &&s.success->authorization.authzVersion==s.success->user.authzVersion&&s.success->user.authzVersion>0
+        &&identity::SessionTokenService{}.evaluate(s.success->session,s.success->user,s.evaluatedAtUtc)==identity::SessionState::Active;
+}
+bool allowed(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download) {
+    if(!validSession(s))return false;
+    QStringList permissions{"project.read","project.edit"};
+    if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit"});
+    if(download)permissions.append("project.export");
+    identity::ResourceContext resource;resource.projectId=projectId;
+    for(const auto &binding:s.success->authorization.bindings){bool matches=true;
+        for(const auto &permission:permissions)matches&=identity::AuthorizationEvaluator{}.allows(s.success->user.userId,{binding},permission,resource,s.evaluatedAtUtc);
+        if(matches)return true;}
+    return false;
+}
+transport::HttpResponse denied(const transport::HttpRequest &context){return publicError(context,403,"ENGINEERING_ACCESS_DENIED",QStringLiteral("当前无权执行此工程操作"));}
+transport::HttpResponse storage(const transport::HttpRequest &context,const persistence::DbError &error) {
+    using persistence::DbErrorCode;
+    switch(error.code){
+    case DbErrorCode::NotFound:return publicError(context,404,"ENGINEERING_NOT_FOUND",QStringLiteral("工程、草稿或操作不存在"));
+    case DbErrorCode::Conflict:return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("工程、草稿或操作记录已变化，请重新核对"));
+    case DbErrorCode::InvalidData:return publicError(context,422,"ENGINEERING_INVALID",QStringLiteral("工程输入、引用或预算不符合要求，请检查详细配置"));
+    case DbErrorCode::PermissionDenied:return denied(context);
+    case DbErrorCode::CommitResultUnknown:return publicError(context,503,"ENGINEERING_RESULT_UNKNOWN",QStringLiteral("提交结果未知，请按原操作 ID 查证"));
+    default:return unavailableResponse(context,error.code==DbErrorCode::CapacityExceeded);}
+}
+bool fields(const QJsonObject &o,const QSet<QString> &required) {
+    if(o.size()!=required.size())return false;for(auto i=o.begin();i!=o.end();++i)if(!required.contains(i.key()))return false;return true;
+}
+bool version(const QJsonValue &v,quint64 *out,bool zero=false) {
+    static const QRegularExpression pattern(QStringLiteral("\\A(0|[1-9][0-9]*)\\z"));
+    if(!v.isString()||!pattern.match(v.toString()).hasMatch())return false;bool ok=false;*out=v.toString().toULongLong(&ok);
+    return ok&&(zero||*out>0)&&*out<std::numeric_limits<quint64>::max();
+}
+bool hash(const QJsonValue &v) {static const QRegularExpression p(QStringLiteral("\\A[a-f0-9]{64}\\z"));return v.isString()&&p.match(v.toString()).hasMatch();}
+QJsonObject receipt(const EngineeringOperationRecord &r,bool replayed) {
+    return {{"schemaVersion","1"},{"projectId",r.projectId},{"revisionId",r.revisionId},{"operationId",r.operationId},
+        {"action",r.action},{"setupRowVersion",QString::number(r.setupRowVersion)},{"revisionRowVersion",QString::number(r.revisionRowVersion)},
+        {"requestSha256",QString::fromLatin1(r.requestSha256)},{"replayed",replayed},{"activeRevisionChanged",false}};
+}
+QJsonObject findFile(const QJsonObject &setup,const QString &id) {
+    for(const auto &v:setup.value("sources").toArray())for(const auto &f:v.toObject().value("files").toArray())if(f.toObject().value("fileId")==id)return f.toObject();
+    for(const auto &f:setup.value("drawings").toArray())if(f.toObject().value("fileId")==id)return f.toObject();return {};
+}
+bool materialize(QJsonObject *input,const QJsonObject &previous) {
+    if(!input||!fields(*input,{"schemaVersion","projectId","scheme","sources","drawings","resolutions"})||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
+    auto resolve=[&](QJsonObject file) {
+        file.remove("size");
+        if(!file.contains("contentBase64")){const auto existing=findFile(previous,file.value("fileId").toString());
+            if(existing.isEmpty()||existing.value("sha256")!=file.value("sha256"))return QJsonObject{};
+            file.insert("contentBase64",existing.value("contentBase64"));}
+        return file;
+    };
+    auto sources=input->value("sources").toArray(),drawings=input->value("drawings").toArray();
+    for(int i=0;i<sources.size();++i){if(!sources[i].isObject())return false;auto s=sources[i].toObject();if(!s.value("files").isArray())return false;auto files=s.value("files").toArray();
+        for(int n=0;n<files.size();++n){if(!files[n].isObject())return false;auto f=resolve(files[n].toObject());if(f.isEmpty())return false;files[n]=f;}s["files"]=files;sources[i]=s;}
+    for(int i=0;i<drawings.size();++i){if(!drawings[i].isObject())return false;auto f=resolve(drawings[i].toObject());if(f.isEmpty())return false;drawings[i]=f;}
+    input->insert("sources",sources);input->insert("drawings",drawings);input->insert("generated",previous.value("generated").toObject());return true;
+}
+QByteArray planToken(const QByteArray &key,const EngineeringPlan &plan,const identity::CurrentSessionResult &session,const QString &issuedAt) {
+    const QJsonObject binding{{"projectId",plan.report.value("projectId")},{"revisionId",plan.report.value("revisionId")},
+        {"planSha256",QString::fromLatin1(plan.sha256)},{"issuedAt",issuedAt},{"sessionId",session.success->session.sessionId},
+        {"actorId",session.success->user.userId},{"authzVersion",QString::number(session.success->user.authzVersion)}};
+    return QMessageAuthenticationCode::hash(QJsonDocument(binding).toJson(QJsonDocument::Compact),key,QCryptographicHash::Sha256).toHex();
+}
+}
+
+EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets) {
+    return [settings=std::move(settings),secrets=std::move(secrets)]()->std::unique_ptr<IEngineeringSetupRepository>{
+        if(!settings.enabled||!secrets)return {};QString password;
+        if(!settings.mysql.allowEmptyPassword){auto value=secrets->resolve(settings.mysql.passwordSecretRef);if(!value.succeeded()||!value.value||value.value->isEmpty())return {};const auto bytes=value.value->bytes();password=QString::fromUtf8(bytes.data(),bytes.size());}
+        struct Wipe{QString &s;~Wipe(){wipe(s);}}wipePassword{password};
+        persistence::mysql::MySqlProbeConfig config;config.host=settings.mysql.host;config.port=settings.mysql.port;config.databaseName=settings.mysql.databaseName;config.username=settings.mysql.username;config.connectOptions=settings.mysql.connectOptions;
+        auto connected=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);return connected?connected.takeValue():nullptr;
+    };
+}
+EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes)
+    :m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_nodes(std::move(nodes)) {
+    m_pool.setMaxThreadCount(2);for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
+}
+EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
+void EngineeringHttpApi::resume(){QMutexLocker lock(&m_mutex);m_stopping=false;}
+void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();}
+qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
+quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
+QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::plan(const transport::HttpRequest &r){return handle(r,Mode::Plan);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::generate(const transport::HttpRequest &r){return handle(r,Mode::Generate);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::operation(const transport::HttpRequest &r){return handle(r,Mode::Operation);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::file(const transport::HttpRequest &r){return handle(r,Mode::File);}
+
+QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode) {
+    const bool write=mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::Generate;
+    const auto context=responseContext(request);
+    if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
+    auto raw=cookie(request,kSessionCookieName);
+    if(raw.state!=CookieState::Found||!canonicalToken(raw.value)){wipe(raw.value);auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return ready(r);}
+    if(write){auto supplied=request.headers.value("x-csrf-token").toLatin1(),expected=csrfToken(raw.value);const bool valid=canonicalToken(supplied)&&constantTimeEqual(supplied,expected);wipe(supplied);wipe(expected);
+        if(!valid){wipe(raw.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
+    QMap<QString,QString> query;bool validQuery=request.query.size()<=512;
+    const QSet<QString> allowedQuery=write?QSet<QString>{"projectId"}:mode==Mode::Operation?QSet<QString>{"projectId","operationId"}:mode==Mode::File?QSet<QString>{"projectId","revisionId","fileId"}:QSet<QString>{"projectId","revisionId"};
+    for(const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)){if(query.contains(item.first)||!allowedQuery.contains(item.first)||!equipment::isEquipmentIdentifier(item.second)){validQuery=false;break;}query.insert(item.first,item.second);}
+    validQuery&=query.size()==allowedQuery.size();
+    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>MaximumBodyBytes):!request.body.isEmpty())){
+        wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
+    auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
+    {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
+    QString token=QString::fromLatin1(raw.value);wipe(raw.value);
+    const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
+    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
+        struct End{EngineeringHttpApi *self;QString &token;~End(){wipe(token);QMutexLocker lock(&self->m_mutex);--self->m_inFlight;}}end{this,token};
+        auto current=[&](){ {QMutexLocker lock(&m_mutex);if(m_stopping||deadline.hasExpired())return identity::CurrentSessionResult{};}
+            auto submitted=m_auth.submit(identity::CurrentSessionRequest{token,{},false});if(!submitted.accepted())return identity::CurrentSessionResult{};
+            while(!submitted.result.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
+            return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
+        auto execute=[&]()->transport::HttpResponse{
+            const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation,download=mode==Mode::File;
+            auto authorization=current();
+            if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
+            if(!allowed(authorization,projectId,change,download))return denied(context);
+            auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
+            QJsonObject body;QString revisionId=query.value("revisionId"),operationId;quint64 expectedRevision=0,expectedSetup=0,expectedProject=0;
+            if(write){QJsonParseError error;const auto parsed=QJsonDocument::fromJson(bodyBytes,&error);
+                if(error.error!=QJsonParseError::NoError||!parsed.isObject())return invalid();body=parsed.object();
+                QSet<QString> required{"schemaVersion","projectId","revisionId"};
+                if(mode==Mode::Initialize)required.unite({"operationId","expectedProjectRowVersion","name","scheme"});
+                if(mode==Mode::Save)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","setup"});
+                if(mode==Mode::Plan)required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion"});
+                if(mode==Mode::Generate)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","planSha256","planToken","planCreatedAtUtc"});
+                revisionId=body.value("revisionId").toString();operationId=body.value("operationId").toString();
+                if(!fields(body,required)||body.value("schemaVersion")!="1"||body.value("projectId")!=projectId||!equipment::isEquipmentIdentifier(revisionId))return invalid();
+                if(mode!=Mode::Plan&&!equipment::isEquipmentIdentifier(operationId))return invalid();
+                if(mode==Mode::Initialize){if(!version(body.value("expectedProjectRowVersion"),&expectedProject)||!body.value("name").isString()||!body.value("scheme").isString())return invalid();}
+                else if(!version(body.value("expectedRevisionRowVersion"),&expectedRevision)||!version(body.value("expectedSetupRowVersion"),&expectedSetup,true))return invalid();
+            }
+            auto backend=m_backend?m_backend():nullptr;if(!backend||deadline.hasExpired())return unavailableResponse(context,false);
+            auto final=[&](transport::HttpResponse response){disableCaching(&response);return response;};
+            if(mode==Mode::Operation){auto found=backend->operation(projectId,query.value("operationId"));if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_OPERATION_NOT_FOUND",QStringLiteral("操作尚无已提交凭证"));
+                if(!validateEngineeringOperationRecord(*found.value())||found.value()->projectId!=projectId||found.value()->operationId!=query.value("operationId"))return unavailableResponse(context,false);
+                if(found.value()->actorUserId!=authorization.success->user.userId)return denied(context);return final(transport::HttpResponse::json(receipt(*found.value(),true)));}
+            EngineeringWriteContext writeContext;writeContext.operationId=operationId;writeContext.actorUserId=authorization.success->user.userId;writeContext.requestSha256=engineeringDigest(body);
+            writeContext.auditContext.requestId=context.requestId;writeContext.auditContext.sourceId=sourceId;writeContext.auditContext.sessionId=authorization.success->session.sessionId;writeContext.auditContext.authzVersion=authorization.success->user.authzVersion;
+            writeContext.authorize=[&](){const auto latest=current();return allowed(latest,projectId,true,false)&&latest.success->user.userId==writeContext.actorUserId;};
+            auto savedResponse=[&](const persistence::DbResult<EngineeringWriteResult> &result,const QString &action){
+                if(!result)return storage(context,result.error());const auto &r=result.value().operation;
+                if(!validateEngineeringOperationRecord(r)||r.projectId!=projectId||r.revisionId!=revisionId||r.operationId!=operationId
+                    ||r.actorUserId!=writeContext.actorUserId||r.requestSha256!=writeContext.requestSha256||r.action!=action
+                    ||(action!="initialize"&&(r.revisionRowVersion!=expectedRevision+1||r.setupRowVersion!=expectedSetup+1)))return unavailableResponse(context,false);
+                return final(transport::HttpResponse::json(receipt(r,result.value().replayed)));
+            };
+            if(write&&mode!=Mode::Plan){auto previous=backend->operation(projectId,operationId);if(!previous)return storage(context,previous.error());if(previous.value()){
+                    const auto &r=*previous.value();const auto action=mode==Mode::Initialize?"initialize":mode==Mode::Save?"save":"generate";
+                    if(!validateEngineeringOperationRecord(r)||r.projectId!=projectId||r.operationId!=operationId)return unavailableResponse(context,false);
+                    if(r.actorUserId!=writeContext.actorUserId||r.requestSha256!=writeContext.requestSha256||r.revisionId!=revisionId||r.action!=action)return publicError(context,409,"ENGINEERING_OPERATION_CONFLICT",QStringLiteral("操作 ID 已用于其他内容"));
+                    return final(transport::HttpResponse::json(receipt(r,true)));}}
+            if(mode==Mode::Initialize){auto result=backend->initialize(projectId,revisionId,expectedProject,body.value("name").toString(),body.value("scheme").toString(),writeContext);
+                return savedResponse(result,"initialize");}
+            auto loaded=backend->snapshot(projectId,revisionId);if(!loaded)return storage(context,loaded.error());const auto &snapshot=loaded.value();
+            if(snapshot.project.projectId!=projectId||snapshot.revision.projectId!=projectId||snapshot.revision.revisionId!=revisionId
+                ||snapshot.setup.projectId!=projectId||snapshot.setup.revisionId!=revisionId)return unavailableResponse(context,false);
+            QStringList nodes=m_nodes?m_nodes(projectId):QStringList{};nodes.removeDuplicates();nodes.sort();
+            if(mode==Mode::Setup)return final(transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"revisionId",revisionId},
+                {"projectName",snapshot.project.name},{"projectStatus",projectStatusName(snapshot.project.status)},
+                {"activeRevisionId",snapshot.project.activeRevisionId.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(snapshot.project.activeRevisionId)},
+                {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
+                {"setup",snapshot.setup.rowVersion?QJsonValue(engineeringSetupSummary(snapshot.setup)):QJsonValue(QJsonValue::Null)},
+                {"nodeIds",QJsonArray::fromStringList(nodes)},{"channelCount",snapshot.channels.size()},{"pointCount",snapshot.points.size()},{"screenCount",snapshot.screens.size()},
+                {"generationCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup))&&g.value("revisionRowVersion").toString()==QString::number(snapshot.revision.rowVersion);}()},
+                {"canGenerate",allowed(authorization,projectId,true,false)},{"supportedPointFormats",QJsonArray{"csv","tsv","xlsx"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
+            QJsonObject data;if(snapshot.setup.rowVersion&&!decodeEngineeringSetup(snapshot.setup.setupJson,&data))return unavailableResponse(context,false);
+            if(mode==Mode::File){const auto selected=findFile(data,query.value("fileId"));if(selected.isEmpty())return publicError(context,404,"ENGINEERING_FILE_NOT_FOUND",QStringLiteral("附件不存在"));
+                transport::HttpResponse response;response.contentType="application/octet-stream";response.body=QByteArray::fromBase64(selected.value("contentBase64").toString().toLatin1());
+                response.headers.append({"Content-Disposition","attachment; filename=\"engineering-file."+selected.value("format").toString().toLatin1()+"\"; filename*=UTF-8''"+QUrl::toPercentEncoding(selected.value("name").toString())});
+                response.headers.append(qMakePair(QByteArrayLiteral("X-Content-Type-Options"),QByteArrayLiteral("nosniff")));return final(std::move(response));}
+            if(snapshot.revision.rowVersion!=expectedRevision||snapshot.setup.rowVersion!=expectedSetup||snapshot.revision.status!=ProjectRevisionStatus::Draft||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId)
+                return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("工程或草稿已变化，请重新读取"));
+            if(mode==Mode::Save){auto input=body.value("setup").toObject();if(!materialize(&input,data)||input.value("projectId")!=projectId)return invalid(QStringLiteral("输入资料或原文件引用无效"));
+                const auto serialized=QJsonDocument(input).toJson(QJsonDocument::Compact);QJsonObject checked;QString error;if(!decodeEngineeringSetup(serialized,&checked,&error))return invalid(error);
+                auto result=backend->save(snapshot,expectedSetup,serialized,writeContext);return savedResponse(result,"save");}
+            if(!snapshot.setup.rowVersion)return publicError(context,409,"ENGINEERING_SETUP_REQUIRED",QStringLiteral("请先保存配置资料，再生成检查结果"));
+            const auto plan=planEngineeringSetup(snapshot,nodes);
+            authorization=current();if(!allowed(authorization,projectId,true,false))return denied(context);
+            if(mode==Mode::Plan){auto report=plan.report;const auto issuedAt=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+                report.insert("planCreatedAtUtc",issuedAt);report.insert("planToken",QString::fromLatin1(planToken(m_planKey,plan,authorization,issuedAt)));return final(transport::HttpResponse::json(report));}
+            const auto issuedText=body.value("planCreatedAtUtc").toString();const auto issued=QDateTime::fromString(issuedText,Qt::ISODateWithMs);const auto now=QDateTime::currentDateTimeUtc();
+            if(!hash(body.value("planSha256"))||!hash(body.value("planToken"))||!issued.isValid()||issued.timeSpec()!=Qt::UTC||issued.toString(Qt::ISODateWithMs)!=issuedText||issued>now||issued.msecsTo(now)>120000
+                ||body.value("planSha256").toString().toLatin1()!=plan.sha256||!constantTimeEqual(body.value("planToken").toString().toLatin1(),planToken(m_planKey,plan,authorization,issuedText)))
+                return publicError(context,409,"ENGINEERING_PLAN_EXPIRED",QStringLiteral("计划已过期或配置、会话发生变化，请重新检查"));
+            if(!plan.ready)return publicError(context,422,"ENGINEERING_NOT_READY",QStringLiteral("仍有阻断项，请先处理检查清单"));
+            auto result=backend->generate(snapshot,plan,writeContext);return savedResponse(result,"generate");
+        };
+        transport::HttpResponse response;try{
+            response=execute();const auto latest=current();
+            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation,mode==Mode::File)) {
+                if(latest.outcome==identity::CurrentSessionOutcome::InvalidSession){response=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&response);}
+                else response=validSession(latest)?denied(context):unavailableResponse(context,false);
+            }
+            disableCaching(&response);
+        }catch(...){response=unavailableResponse(context,false);}
+        promise->addResult(std::move(response));promise->finish();
+    }));return future;
+}
+} // namespace powercommscada::app

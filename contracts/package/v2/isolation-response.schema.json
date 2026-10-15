@@ -198,7 +198,7 @@
           "enum": [
             30,
             31,
-            32
+            32, 33
           ]
         },
         "encryptedSha256": {
@@ -245,7 +245,7 @@
           "type": "integer",
           "enum": [
             31,
-            32
+            32, 33
           ]
         },
         "inventorySha256": {

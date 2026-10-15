@@ -1,0 +1,126 @@
+#include "powercommscada/app/EngineeringHttpApi.h"
+#include "powercommscada/identity/Session.h"
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QMutexLocker>
+#include <QTest>
+#include <QThread>
+#include <atomic>
+using namespace powercommscada;
+using namespace project;
+namespace {
+template<class T>persistence::DbResult<T> okay(T value){return persistence::DbResult<T>::success(std::move(value));}
+template<class T>persistence::DbResult<T> failure(persistence::DbErrorCode code){return persistence::DbResult<T>::failure({code,QStringLiteral("private SQL /internal/path"),"PRIVATE",false});}
+QStringList permissions(){return {"project.read","project.edit","project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit","project.export"};}
+identity::RoleBinding binding(QStringList actions,identity::ScopeType scope=identity::ScopeType::Project) {
+    identity::RoleBinding b;b.subjectId="user-1";b.roleId="role-1";b.projectId="project-1";b.scopeType=scope;b.scopeId=scope==identity::ScopeType::Project?"project-1":"point-1";
+    for(const auto &permission:actions)b.permissions.insert(permission);return b;
+}
+struct State {
+    QMutex mutex;identity::UserAccount user;identity::AuthorizationSnapshot authorization;identity::IssuedSession session;
+    EngineeringSnapshot snapshot;QMap<QString,EngineeringOperationRecord> operations;
+    std::atomic<int> factories{0},writes{0};bool revokeOnRead=false,revokeBeforeCommit=false,wrongThread=false;
+    QThread *mainThread=QThread::currentThread();
+};
+std::shared_ptr<State> initial() {
+    auto s=std::make_shared<State>();const auto now=QDateTime::currentDateTimeUtc();s->user.userId="user-1";s->user.username="engineer";s->user.normalizedUsername="engineer";s->user.displayName="Engineer";s->user.authzVersion=2;s->user.createdAtUtc=now;s->user.updatedAtUtc=now;
+    s->authorization.authzVersion=2;s->authorization.bindings={binding(permissions())};s->session=*identity::SessionTokenService{}.issue(s->user,now);
+    auto &snapshot=s->snapshot;snapshot.project.projectId="project-1";snapshot.project.name="Station";snapshot.revision.projectId="project-1";snapshot.revision.revisionId="draft-1";snapshot.revision.revisionNumber=1;
+    const QByteArray csv="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,category\np1,Temperature,analog,100,13,degC,env,environment\n";
+    QJsonObject f{{"fileId","file-1"},{"name","points.csv"},{"format","csv"},{"contentBase64",QString::fromLatin1(csv.toBase64())},
+        {"sha256",QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex())},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};
+    QJsonObject source{{"channelId","channel-1"},{"name","Collection"},{"vendor","Vendor"},{"protocolId","iec104"},{"nodeId","node-1"},
+        {"remoteAddress","192.0.2.10"},{"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},{"equipmentCode",""},{"equipmentName",""},{"category","general"},{"stationCode","site"},{"stationName","Station"},{"files",QJsonArray{f}}};
+    auto input=emptyEngineeringSetup(u"project-1",u"auxiliary");input["sources"]=QJsonArray{source};snapshot.setup={"project-1","draft-1",1,QJsonDocument(input).toJson(QJsonDocument::Compact)};return s;
+}
+class AuthBackend:public identity::IIdentityBackend {
+    std::shared_ptr<State> s;
+public:
+    explicit AuthBackend(std::shared_ptr<State> state):s(std::move(state)){}
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest)override{return {};}
+    identity::LogoutResult logout(identity::LogoutRequest)override{return {};}
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest request)override{
+        QMutexLocker lock(&s->mutex);if(request.rawToken!=s->session.rawToken)return {identity::CurrentSessionOutcome::InvalidSession,identity::CurrentSessionDiagnostic::SessionNotFound,std::nullopt};
+        identity::CurrentSessionSuccess success;success.user=s->user;success.session=s->session.record;success.authorization=s->authorization;
+        return {identity::CurrentSessionOutcome::Success,identity::CurrentSessionDiagnostic::None,std::move(success),request.nowUtc};}
+};
+class Backend:public IEngineeringSetupRepository {
+    std::shared_ptr<State> s;QThread *thread;
+    persistence::DbResult<EngineeringWriteResult> commit(QString action,const EngineeringWriteContext &c) {
+        if(s->revokeBeforeCommit){QMutexLocker lock(&s->mutex);s->authorization.bindings.clear();}
+        if(!c.authorize||!c.authorize())return failure<EngineeringWriteResult>(persistence::DbErrorCode::PermissionDenied);
+        QMutexLocker lock(&s->mutex);++s->writes;++s->snapshot.setup.rowVersion;++s->snapshot.revision.rowVersion;
+        EngineeringOperationRecord r{"project-1","draft-1",c.operationId,c.actorUserId,action,c.requestSha256,s->snapshot.setup.rowVersion,s->snapshot.revision.rowVersion,QDateTime::currentDateTimeUtc()};s->operations.insert(r.operationId,r);return okay(EngineeringWriteResult{r,false});
+    }
+public:
+    explicit Backend(std::shared_ptr<State> state):s(std::move(state)),thread(QThread::currentThread()){++s->factories;if(thread==s->mainThread)s->wrongThread=true;}
+    ~Backend()override{if(thread!=QThread::currentThread())s->wrongThread=true;}
+    persistence::DbResult<EngineeringSnapshot> snapshot(QStringView,QStringView)override{QMutexLocker lock(&s->mutex);auto result=s->snapshot;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);}
+    persistence::DbResult<EngineeringWriteResult> initialize(QStringView,QStringView,quint64,QStringView,QStringView,const EngineeringWriteContext &c)override{return commit("initialize",c);}
+    persistence::DbResult<EngineeringWriteResult> save(const EngineeringSnapshot &,quint64,const QByteArray &data,const EngineeringWriteContext &c)override{auto result=commit("save",c);if(result){QMutexLocker lock(&s->mutex);s->snapshot.setup.setupJson=data;}return result;}
+    persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,const EngineeringWriteContext &c)override{return commit("generate",c);}
+    persistence::DbResult<std::optional<EngineeringOperationRecord>> operation(QStringView,QStringView id)override{QMutexLocker lock(&s->mutex);return okay(s->operations.contains(id.toString())?std::optional{s->operations.value(id.toString())}:std::nullopt);}
+};
+struct Harness {
+    std::shared_ptr<State> s=initial();identity::BoundedAuthenticationWorker auth{[state=s](QString*){return std::make_unique<AuthBackend>(state);}};
+    app::EngineeringHttpApi api{auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};}};
+    Harness(){if(!auth.start())qFatal("authentication worker failed");}
+    ~Harness(){api.stop();auth.stop();}
+    transport::HttpRequest request(QString action="setup",bool post=false) {
+        transport::HttpRequest r;r.method=post?"POST":"GET";r.path="/api/v1/engineering/"+action;r.query="projectId=project-1";
+        if(!post)r.query+="&revisionId=draft-1";
+        r.headers.insert("cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+s->session.rawToken);
+        r.headers.insert("origin","https://scada.example");r.headers.insert("content-type","application/json");r.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(s->session.rawToken.toLatin1())));return r;
+    }
+    QJsonObject base(){return {{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","draft-1"},{"expectedRevisionRowVersion","1"},{"expectedSetupRowVersion","1"}};}
+    transport::HttpRequest planRequest(){auto r=request("plan",true);r.body=QJsonDocument(base()).toJson(QJsonDocument::Compact);return r;}
+    transport::HttpRequest generateRequest(const QJsonObject &plan){auto r=request("generate",true);auto body=base();body["operationId"]="generate-1";for(const auto &key:{"planSha256","planToken","planCreatedAtUtc"})body[key]=plan.value(key);r.body=QJsonDocument(body).toJson(QJsonDocument::Compact);return r;}
+};
+transport::HttpResponse wait(QFuture<transport::HttpResponse> f){f.waitForFinished();return f.result();}
+QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJson(r.body).object();}
+}
+class EngineeringHttpApiTest:public QObject {
+    Q_OBJECT
+private slots:
+    void sessionOriginCsrfAndDuplicateParametersFailBeforeBackend() {
+        Harness h;auto r=h.planRequest();r.headers.remove("cookie");QCOMPARE(wait(h.api.plan(r)).status,401);
+        r=h.planRequest();r.headers["origin"]="https://attacker.example";QCOMPARE(wait(h.api.plan(r)).status,403);
+        r=h.planRequest();r.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.plan(r)).status,403);
+        r=h.planRequest();r.query+="&projectId=project-1";QCOMPARE(wait(h.api.plan(r)).status,400);QCOMPARE(h.s->factories.load(),0);
+    }
+    void actionsCannotBeCombinedAcrossBindingsOrPointScope() {
+        Harness h;{QMutexLocker lock(&h.s->mutex);auto all=permissions();all.removeAll("point.edit");h.s->authorization.bindings={binding(all),binding({"point.edit"})};}
+        QCOMPARE(wait(h.api.plan(h.planRequest())).status,403);QCOMPARE(h.s->factories.load(),0);
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding(permissions(),identity::ScopeType::Point)};}
+        QCOMPARE(wait(h.api.plan(h.planRequest())).status,403);QCOMPARE(h.s->factories.load(),0);
+    }
+    void realPlanHasNoSideEffectsAndCannotBeForgedOrUsedAcrossSessions() {
+        Harness h;const auto response=wait(h.api.plan(h.planRequest()));QCOMPARE(response.status,200);const auto plan=json(response);QVERIFY(plan["ready"].toBool());QCOMPARE(h.s->writes.load(),0);QVERIFY(!h.s->wrongThread);
+        auto forged=plan;forged["planToken"]=QString(64,'0');QCOMPARE(wait(h.api.generate(h.generateRequest(forged))).status,409);QCOMPARE(h.s->writes.load(),0);
+        auto stale=plan;stale["planCreatedAtUtc"]=QDateTime::currentDateTimeUtc().addSecs(-121).toString(Qt::ISODateWithMs);QCOMPARE(wait(h.api.generate(h.generateRequest(stale))).status,409);
+        {QMutexLocker lock(&h.s->mutex);h.s->session=*identity::SessionTokenService{}.issue(h.s->user,QDateTime::currentDateTimeUtc());}
+        QCOMPARE(wait(h.api.generate(h.generateRequest(plan))).status,409);QCOMPARE(h.s->writes.load(),0);
+    }
+    void commitsRequireFreshAuthorizationAndReceiptsAreQueryable() {
+        Harness h;const auto plan=json(wait(h.api.plan(h.planRequest())));auto request=h.generateRequest(plan);
+        const auto committed=wait(h.api.generate(request));QCOMPARE(committed.status,200);QCOMPARE(h.s->writes.load(),1);
+        QCOMPARE(json(committed)["revisionRowVersion"].toString(),QString("2"));QVERIFY(!json(committed)["activeRevisionChanged"].toBool());
+        QCOMPARE(wait(h.api.generate(request)).status,200);QCOMPARE(h.s->writes.load(),1);
+        auto lookup=h.request("operation");lookup.query="projectId=project-1&operationId=generate-1";QCOMPARE(wait(h.api.operation(lookup)).status,200);
+        Harness revoked;const auto another=json(wait(revoked.api.plan(revoked.planRequest())));revoked.s->revokeBeforeCommit=true;
+        QCOMPARE(wait(revoked.api.generate(revoked.generateRequest(another))).status,403);QCOMPARE(revoked.s->writes.load(),0);
+    }
+    void revocationDuringReadsSuppressesAllProtectedResults() {
+        Harness h;h.s->revokeOnRead=true;const auto response=wait(h.api.setup(h.request()));QCOMPARE(response.status,403);
+        QVERIFY(!response.body.contains("Station"));QVERIFY(!response.body.contains("points.csv"));QVERIFY(!response.body.contains("contentBase64"));
+    }
+    void summariesHideSourceBytesAndDownloadsNeedExportOnSameGrant() {
+        Harness h;const auto summary=wait(h.api.setup(h.request()));QCOMPARE(summary.status,200);QVERIFY(!summary.body.contains("contentBase64"));
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding({"project.read","project.edit"}),binding({"project.export"})};}
+        auto download=h.request("file");download.query+="&fileId=file-1";QCOMPARE(wait(h.api.file(download)).status,403);
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding(permissions())};}
+        const auto file=wait(h.api.file(download));QCOMPARE(file.status,200);QVERIFY(file.body.startsWith("sourcePointId,"));
+    }
+};
+QTEST_GUILESS_MAIN(EngineeringHttpApiTest)
+#include "test_engineering_http_api.moc"
