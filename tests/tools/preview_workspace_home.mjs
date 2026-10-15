@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const port = Number(process.env.POWERCOMM_HOME_PREVIEW_PORT || 18110);
+const projectSetupReview = process.env.POWERCOMM_HOME_PREVIEW_FLOW === 'project-setup';
 const entries = [
   {id:'ops',name:'运行监控',entryPath:'/ops'},
   {id:'engineering',name:'工程配置',entryPath:'/engineering'},
@@ -14,6 +15,12 @@ const entries = [
 const modes = {full:entries,forward:entries.slice(1),single:entries.slice(0,1),none:[]};
 const pages = new Set(['/','/login','/workspaces','/password','/ops','/engineering','/diagnostics']);
 const assets = new Map([
+  ['/assets/project-setup.js',['web/prototypes/project-setup-review/app.js','text/javascript; charset=utf-8']],
+  ['/assets/project-setup-model.mjs',['web/prototypes/project-setup-review/model.mjs','text/javascript; charset=utf-8']],
+  ['/assets/project-setup-quick.mjs',['web/prototypes/project-setup-review/quick-flow.mjs','text/javascript; charset=utf-8']],
+  ['/assets/project-setup-runtime.js',['web/prototypes/project-setup-review/runtime-review.mjs','text/javascript; charset=utf-8']],
+  ['/assets/project-setup-runtime.css',['web/prototypes/project-setup-review/runtime-review.css','text/css; charset=utf-8']],
+  ['/assets/project-setup.css',['web/prototypes/project-setup-review/styles.css','text/css; charset=utf-8']],
   ['/assets/engineering-review.js',['web/dist/engineering-review/engineering-review.js','text/javascript; charset=utf-8']],
   ['/assets/engineering-review.css',['web/dist/engineering-review/engineering-review.css','text/css; charset=utf-8']],
   ['/assets/channel-ui.js',['web/dist/channels/channel-ui.js','text/javascript; charset=utf-8']],
@@ -44,9 +51,26 @@ const server = http.createServer(async(req,res)=>{
     const mode = stored || 'full';
     const previewMode = /^\/preview\/(full|forward|single|none)$/.exec(url.pathname)?.[1];
     if(req.method==='GET' && previewMode){res.writeHead(302,{...commonHeaders,'Set-Cookie':cookie(previewMode),Location:'/login'});res.end();return;}
+    if(req.method==='GET' && projectSetupReview && url.pathname.startsWith('/review/auxiliary/')) {
+      if(!modes[mode]?.some(entry=>entry.id==='ops')) { send(res,403,'text/plain; charset=utf-8','Preview workspace unavailable'); return; }
+      const relative=url.pathname.slice('/review/auxiliary/'.length);
+      if(!relative) {
+        let html=await fs.readFile(path.join(root,'web/prototypes/aux-control-review/index.html'),'utf8');
+        html=html.replace('<html lang="zh-CN"','<html class="review-gated" lang="zh-CN"');
+        html=html.replace('</head>','<link rel="stylesheet" href="/assets/project-setup-runtime.css"><script type="module" src="/assets/project-setup-runtime.js"></script></head>');
+        send(res,200,'text/html; charset=utf-8',html,{'Content-Security-Policy':csp.replace("style-src 'self'","style-src 'self' 'unsafe-inline'"),'X-Frame-Options':'DENY'});return;
+      }
+      if(!/^(?:[a-z0-9-]+\.(?:css|js)|assets\/[a-zA-Z0-9._-]+\.(?:svg|png|jpg|webp))$/.test(relative)) {
+        send(res,404,'text/plain; charset=utf-8','Preview asset unavailable');return;
+      }
+      const extension=path.extname(relative);
+      const types={'.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp'};
+      send(res,200,types[extension],await fs.readFile(path.join(root,'web/prototypes/aux-control-review',relative)));return;
+    }
     if(req.method==='GET' && pages.has(url.pathname)) {
       if(url.pathname==='/engineering') {
-        let html=await fs.readFile(path.join(root,'web/workspaces/engineering/review.html'),'utf8');
+        let html=await fs.readFile(path.join(root,projectSetupReview
+          ? 'web/prototypes/project-setup-review/index.html' : 'web/workspaces/engineering/review.html'),'utf8');
         html=html.replace('data-review-product="SCADA"',`data-review-product="${mode==='forward'?'FORWARD':'SCADA'}"`);
         send(res,200,'text/html; charset=utf-8',html,{'Content-Security-Policy':csp,'X-Frame-Options':'DENY',...(!stored?{'Set-Cookie':cookie('full')}:{})});return;
       }
@@ -62,8 +86,9 @@ const server = http.createServer(async(req,res)=>{
       const js=await Promise.all(['web/shared/communication-inputs/browser.js','web/shell/login.js'].map(name=>fs.readFile(path.join(root,name),'utf8')));
       // Review-only bridge: the production native shell keeps its real engineering route.
       // Only this isolated fixture loads the new review workspace as a full document.
-      const script=js.join('\n').replace('function navigate(path, replace = false) {',
+      let script=js.join('\n').replace('function navigate(path, replace = false) {',
         'function navigate(path, replace = false) { if (path === "/engineering") { window.location.assign(path); return; }');
+      if(projectSetupReview) script=script.replace('配置采集设备、点表和转发','创建当前工程，配置采集与业务');
       send(res,200,'text/javascript; charset=utf-8',script);return;
     }
     if(req.method==='GET' && assets.has(url.pathname)) {

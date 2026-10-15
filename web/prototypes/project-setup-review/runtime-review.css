@@ -1,0 +1,13 @@
+html.review-gated #app{visibility:hidden}
+#review-entry-banner{position:fixed;top:0;left:0;right:0;height:44px;min-height:44px;display:flex;align-items:center;gap:18px;padding:8px 24px;box-sizing:border-box;background:#eaf2ff;border-bottom:1px solid #c7d9f4;color:#254467;font:12px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;z-index:100}
+#review-entry-banner strong{font-weight:600;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#review-entry-banner span{flex:1}
+#review-entry-banner a{color:#1768e8;text-decoration:none;padding:4px 10px;border:1px solid #9dbbe8;border-radius:4px;white-space:nowrap;background:#fff}
+html .topbar{top:44px}
+html[data-theme] .main{margin-top:calc(var(--header-height) + 44px);height:calc(100dvh - var(--header-height) - var(--bottom-nav-height) - 44px)}
+html[data-presentation="true"] .main{margin-top:44px;height:calc(100dvh - var(--bottom-nav-height) - 44px)}
+.review-gate-message{max-width:680px;margin:80px auto;padding:32px;background:#fff;border:1px solid #dce3ec;border-radius:6px;font:14px/1.9 sans-serif;color:#142238}
+.review-gate-message a{color:#1768e8}
+@media(max-width:900px){#review-entry-banner{gap:10px;padding:7px 14px}#review-entry-banner strong{max-width:180px}#review-entry-banner span{font-size:11px}}
+@media(max-width:650px){#review-entry-banner{height:70px;align-items:flex-start;flex-wrap:wrap;gap:3px 12px;padding:6px 12px}#review-entry-banner strong{max-width:calc(100% - 100px);flex:1}#review-entry-banner span{width:100%;order:3;flex:auto}#review-entry-banner a{font-size:11px}html .topbar{top:70px}html[data-theme] .main{margin-top:calc(var(--header-height) + 70px);height:calc(100dvh - var(--header-height) - var(--bottom-nav-height) - 70px)}html[data-presentation="true"] .main{margin-top:70px;height:calc(100dvh - var(--bottom-nav-height) - 70px)}}
+
