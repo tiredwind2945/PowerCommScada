@@ -65,14 +65,12 @@ powercomm_forward_library(powercommforwarder_configuration
     application/iec104configuration.h
     application/iec61850resources.cpp
     application/iec61850resources.h
-    application/pointtableimport.cpp
     application/pointtableimport.h
-    application/xlsxpointtable.cpp
     application/xlsxpointtable.h
     application/pointimportjobs.cpp
     application/pointimportjobs.h
 )
-target_link_libraries(powercommforwarder_configuration PUBLIC Qt6::Core PowerComm::App)
+target_link_libraries(powercommforwarder_configuration PUBLIC Qt6::Core PowerComm::App powercomm_pointtable)
 target_link_libraries(powercommforwarder_configuration PRIVATE ZLIB::ZLIB)
 
 powercomm_forward_library(powercommforwarder_runtime

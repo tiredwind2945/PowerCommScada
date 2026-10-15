@@ -1,4 +1,4 @@
-#include "xlsxpointtable.h"
+#include "powercomm/pointtable/XlsxPointTable.h"
 
 #include <QHash>
 #include <QLocale>
@@ -12,7 +12,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace PowerCommForwarder {
+namespace powercomm::pointtable {
 namespace {
 using Import = PointTableImport;
 using Error = Import::ReadError;
@@ -805,4 +805,17 @@ Import::Result XlsxPointTable::build(const Import::Request &request, const Impor
     } catch (const Failure &failure) { return failed(failure.error); }
 }
 
-} // namespace PowerCommForwarder
+PointTableImport::ReadError XlsxPointTable::readRecords(const QByteArray &bytes,
+    const QString &sheetName, int headerRow,
+    const std::function<bool(const PointTableImport::Record &)> &consume,
+    const PointTableImport::Callbacks &callbacks)
+{
+    try {
+        selectionValid(sheetName, headerRow, false);
+        Archive archive(bytes, callbacks); archive.open();
+        Workbook workbook(archive, callbacks); workbook.open();
+        return worksheet(archive, workbook.select(sheetName), headerRow,
+            workbook.strings(), workbook.dateStyles(), callbacks, consume);
+    } catch (const Failure &failure) { return failure.error; }
+}
+} // namespace powercomm::pointtable

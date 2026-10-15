@@ -1,4 +1,4 @@
-#include "pointtableimport.h"
+#include "powercomm/pointtable/PointTableImport.h"
 
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -6,7 +6,7 @@
 #include <QStringConverter>
 #include <QStringList>
 
-namespace PowerCommForwarder {
+namespace powercomm::pointtable {
 namespace {
 using Import = PointTableImport;
 using Problem = Import::ReadError;
@@ -371,4 +371,19 @@ PointTableImport::Result PointTableImport::buildRecords(const Request &request, 
     return result;
 }
 
-} // namespace PowerCommForwarder
+PointTableImport::ReadError PointTableImport::readRecords(const QByteArray &bytes,
+    QChar delimiter, const std::function<bool(const Record &)> &consume,
+    const Callbacks &callbacks)
+{
+    ReadError error;
+    if (!sourceValid(bytes, delimiter, callbacks.cancelled, &error)) return error;
+    bool exceeded = false;
+    error = scan(bytes, delimiter, callbacks, [&](const Record &record) {
+        if (record.row > MaximumRows + 1) { exceeded = true; return false; }
+        return consume(record);
+    });
+    if (exceeded) return {QStringLiteral("ROW_LIMIT_EXCEEDED"),
+        QStringLiteral("点表超过 10000 行"), MaximumRows + 2, -1, false};
+    return error;
+}
+} // namespace powercomm::pointtable
