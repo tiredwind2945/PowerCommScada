@@ -35,6 +35,12 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_dwg_original_and_stateless_conversion_are_versioned_and_strict(self):
+        value=setup();drawing=deepcopy(value['sources'][0]['files'][0]);drawing.update(fileId='cad-1',name='floor.dwg',format='dwg');value['drawings']=[drawing];validator('engineering-input','persisted').validate(value)
+        request=dict(schemaVersion='1',projectId='project-1',sourceSha256='a'*64,contentBase64='QUJDRA==');v=validator('engineering-api','cadConvert');v.validate(request)
+        for key in ['path','url','converterPath','approved']:
+            changed={**request,key:'untrusted'};self.assertFalse(v.is_valid(changed))
+        validator('engineering-api','cadConverted').validate({**request,'format':'dxf','sha256':'b'*64})
     def test_raw_files_and_generated_baselines_are_strict(self):
         v=validator('engineering-input','persisted');value=setup();v.validate(value)
         for key in ['approved','activeRevisionId']:

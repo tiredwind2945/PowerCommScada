@@ -511,6 +511,10 @@
               }
             },
             "description": "Optional read-only secondary state points. Primary and all secondary point/node pairs share the scene limit of 32 unique sources, enforced by Web/Server validation. No commands, conditions or expressions."
+          },
+          "equipmentId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
           }
         },
         "allOf": [
@@ -773,6 +777,9 @@
         "$ref": "#/$defs/ComponentTemplate"
       },
       "description": "Optional embedded component definitions; at most 2000 elements across all templates. Resources are local to each template. The entire scene including all definitions is still bounded by 2 MiB, with a total decoded resource budget of 2 MiB."
+    },
+    "cadBackground": {
+      "$ref": "#/$defs/CadBackground"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -987,6 +994,246 @@
           }
         }
       ]
+    },
+    "CadPoint": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "minimum": -1000000000000.0,
+        "maximum": 1000000000000.0
+      }
+    },
+    "CadPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "units",
+        "layers",
+        "segments",
+        "polygons",
+        "texts",
+        "bounds",
+        "warnings"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "units": {
+          "enum": [
+            "relative",
+            "m",
+            "mm"
+          ]
+        },
+        "layers": {
+          "type": "array",
+          "maxItems": 2048,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "count"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200000
+              }
+            }
+          }
+        },
+        "segments": {
+          "type": "array",
+          "maxItems": 8000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "a",
+              "b",
+              "layer"
+            ],
+            "properties": {
+              "a": {
+                "$ref": "#/$defs/CadPoint"
+              },
+              "b": {
+                "$ref": "#/$defs/CadPoint"
+              },
+              "layer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "polygons": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "points",
+              "layer"
+            ],
+            "properties": {
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 2048,
+                "items": {
+                  "$ref": "#/$defs/CadPoint"
+                }
+              },
+              "layer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "texts": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "text",
+              "layer"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              },
+              "y": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "layer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "bounds": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": -1000000000000.0,
+            "maximum": 1000000000000.0
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "CadBackground": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "sourceFileId",
+        "sourceSha256",
+        "sourceName",
+        "stationId",
+        "areaId",
+        "unitsConfirmed",
+        "transform",
+        "plan"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "sourceFileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "stationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "areaId": {
+          "type": "string",
+          "pattern": "^(|[A-Za-z0-9][A-Za-z0-9._:-]{0,63})$"
+        },
+        "unitsConfirmed": {
+          "const": true
+        },
+        "transform": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scale",
+            "offsetX",
+            "offsetY"
+          ],
+          "properties": {
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000.0
+            },
+            "offsetX": {
+              "type": "number",
+              "minimum": -1000000000000000.0,
+              "maximum": 1000000000000000.0
+            },
+            "offsetY": {
+              "type": "number",
+              "minimum": -1000000000000000.0,
+              "maximum": 1000000000000000.0
+            }
+          }
+        },
+        "plan": {
+          "$ref": "#/$defs/CadPlan"
+        }
+      }
     }
   }
 }

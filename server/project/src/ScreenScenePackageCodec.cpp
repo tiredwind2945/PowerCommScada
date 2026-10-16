@@ -92,7 +92,10 @@ QByteArray ScreenScenePackageCodec::encode(const screens::ScreenSceneRecord &rec
     if (!screens::validateScreenSceneRecord(record)) return {};
     QJsonObject scene;
     if (!screens::decodeScreenScene(record.sceneJson, &scene)) return {};
-    if (coverage == PackageCoverage::SanitizedTemplate) clearNodeAssignments(&scene);
+    if (coverage == PackageCoverage::SanitizedTemplate) {
+        clearNodeAssignments(&scene);scene.remove("cadBackground");auto elements=scene["elements"].toArray();
+        for(qsizetype i=0;i<elements.size();++i){auto element=elements[i].toObject();element.remove("equipmentId");elements[i]=element;}scene["elements"]=elements;
+    }
     return QJsonDocument(QJsonObject{
         {QStringLiteral("recordType"), QStringLiteral("screenScene")},
         {QStringLiteral("schemaVersion"), int(SchemaVersion)},
@@ -141,6 +144,11 @@ bool ScreenScenePackageCodec::decode(QByteArrayView payload, ProjectPackageImpor
         result.screenId = screenId;
         scene["projectId"] = projectId;
         scene["screenId"] = screenId;
+        if(scene.contains("cadBackground")){
+            auto cad=scene["cadBackground"].toObject();const auto station=rewrites.rewrite(u"station",cad["stationId"].toString());
+            if(station.isEmpty())return fail(u"克隆底图缺少站点 ID 重写",error);cad["stationId"]=station;
+            if(!cad["areaId"].toString().isEmpty()){const auto area=rewrites.rewrite(u"area",cad["areaId"].toString());if(area.isEmpty())return fail(u"克隆底图缺少区域 ID 重写",error);cad["areaId"]=area;}scene["cadBackground"]=cad;
+        }
         auto resources = scene.value("resources").toArray();
         for (qsizetype index = 0; index < resources.size(); ++index) {
             auto resource = resources.at(index).toObject();
@@ -153,6 +161,7 @@ bool ScreenScenePackageCodec::decode(QByteArrayView payload, ProjectPackageImpor
         auto elements = scene.value("elements").toArray();
         for (qsizetype index = 0; index < elements.size(); ++index) {
             auto element = elements.at(index).toObject();
+            if(element.contains("equipmentId")){const auto target=rewrites.rewrite(u"equipment",element["equipmentId"].toString());if(target.isEmpty())return fail(u"克隆定位图元缺少设备 ID 重写",error);element["equipmentId"]=target;}
             if (element.contains("binding")) {
                 auto binding = element.value("binding").toObject();
                 const auto target = rewrites.rewrite(u"logicalPoint", binding.value("pointId").toString());

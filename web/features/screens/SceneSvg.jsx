@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import {CadBackgroundSvg} from './CadBackgroundSvg.jsx';
 import {StationGraphic} from './StationGraphic.jsx';
 import {stationSymbolMap} from './station/catalog.mjs';
 import {stationContactState, discreteMeaning, equipmentStatuses} from './equipment-status.mjs';
@@ -279,6 +280,7 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
       <circle cx="0" cy="0" r=".8" fill="#94a3b8" />
     </pattern></defs>
     <rect width={scene.width} height={scene.height} fill={scene.background} />
+    <CadBackgroundSvg background={scene.cadBackground}/>
     {showGrid && <rect width={scene.width} height={scene.height} fill={`url(#${gridId})`} />}
     {scene.elements.filter(e => !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
       .sort((a, b) => a.layer - b.layer).map(e => {

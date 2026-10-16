@@ -82,6 +82,12 @@ struct AppConfig
     HttpSettings http;
     IdentitySettings identity;
     ForwardIngressSettings forwardIngress;
+    struct CadConversionSettings {
+        bool enabled=false;
+        QString converterPath;
+        QString xvfbRunPath;
+        QString bubblewrapPath;
+    } cadConversion;
     // Only an explicitly configured managed Forward simulator is supported.
     bool controlEnabled = false;
 

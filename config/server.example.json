@@ -9,5 +9,8 @@
   },
   "control": {
     "enabled": false
+  },
+  "cadConversion": {
+    "enabled": false
   }
 }

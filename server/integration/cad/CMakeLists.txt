@@ -1,0 +1,3 @@
+add_library(powercommscada_integration_cad STATIC OdaDwgConverter.cpp)
+target_include_directories(powercommscada_integration_cad PUBLIC include)
+target_link_libraries(powercommscada_integration_cad PUBLIC Qt6::Core)

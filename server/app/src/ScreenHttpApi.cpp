@@ -145,6 +145,8 @@ transport::HttpResponse storageError(const transport::HttpRequest &context, cons
         return screenError(context, 400, QStringLiteral("SCREEN_INVALID"), QStringLiteral("画面或绑定无效"));
     case persistence::DbErrorCode::CommitResultUnknown:
         return screenError(context, 503, QStringLiteral("SCREEN_SAVE_RESULT_UNKNOWN"), QStringLiteral("保存结果未知，请重新读取画面版本"));
+    case persistence::DbErrorCode::CapacityExceeded:
+        return screenError(context,422,QStringLiteral("SCREEN_CAPACITY_EXCEEDED"),QStringLiteral("画面数量或全部内容超出预算，请简化 CAD 图层或裁剪范围"));
     default: return unavailableResponse(context, error.code == persistence::DbErrorCode::CapacityExceeded);
     }
 }
@@ -171,6 +173,12 @@ bool allowed(const identity::CurrentSessionResult &session, const ScreenRequest 
             published ? QStringLiteral("screen.view") : QStringLiteral("screen.edit"),
             resource, session.evaluatedAtUtc)) return false;
     if (scene) {
+        bool equipment=scene->contains("cadBackground");for(const auto &v:scene->value("elements").toArray())equipment|=v.toObject().contains("equipmentId");
+        if(equipment){bool sameGrant=false;for(const auto &binding:success.authorization.bindings)
+            sameGrant|=evaluator.allows(success.user.userId,{binding},published?QStringLiteral("screen.view"):QStringLiteral("screen.edit"),resource,session.evaluatedAtUtc)
+                &&evaluator.allows(success.user.userId,{binding},QStringLiteral("equipment.read"),resource,session.evaluatedAtUtc);
+            if(!sameGrant)return false;
+        }
         for (const auto &reference : screens::screenPointReferences(*scene)) {
             resource.scopeIds.insert(identity::ScopeType::Point, reference.pointId);
             if (!evaluator.allows(success.user.userId, success.authorization.bindings,
@@ -207,7 +215,7 @@ public:
     DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override { return revisions->findById(id); }
     DbResult<QList<screens::ScreenSceneRecord>> list(QStringView projectId, QStringView revisionId) override { return screens->list(projectId, revisionId); }
     DbResult<std::optional<screens::ScreenSceneRecord>> find(QStringView projectId, QStringView revisionId, QStringView screenId) override { return screens->find(projectId, revisionId, screenId); }
-    DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &record, quint64 expectedScreen, quint64 expectedRevision) override { return screens->saveDraft(record, expectedScreen, expectedRevision); }
+    DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &record, quint64 expectedScreen, quint64 expectedRevision, std::function<bool()> authorize = {}) override { return screens->saveDraft(record, expectedScreen, expectedRevision,std::move(authorize)); }
     DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) override
     {
         auto point = points->find(revisionId, reference.pointId);
@@ -511,7 +519,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                 candidate.projectId = query.projectId; candidate.revisionId = query.revisionId;
                 candidate.screenId = query.screenId; candidate.rowVersion = query.expectedScreen + 1;
                 candidate.sceneJson = QJsonDocument(query.scene).toJson(QJsonDocument::Compact);
-                auto stored = backend->save(candidate, query.expectedScreen, query.expectedRevision);
+                auto stored = backend->save(candidate, query.expectedScreen, query.expectedRevision,[&]{authorization=current();return allowed(authorization,query,false,&query.scene);});
                 if (!stored) return storageError(context, stored.error());
                 if (stored.value().screen.projectId != query.projectId || stored.value().screen.revisionId != query.revisionId
                     || stored.value().screen.screenId != query.screenId || !stored.value().revisionRowVersion
@@ -554,9 +562,11 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                 if (!allowed(authorization, query, published, &scene)) continue;
                 if (auto failure = checkBindings(scene)) return *failure;
                 visibleScenes.append(scene);
-                summaries.append(QJsonObject{{QStringLiteral("screenId"), record.screenId},
+                QJsonObject summary{{QStringLiteral("screenId"), record.screenId},
                     {QStringLiteral("name"), scene.value(QStringLiteral("name"))},
-                    {QStringLiteral("rowVersion"), QString::number(record.rowVersion)}});
+                    {QStringLiteral("rowVersion"), QString::number(record.rowVersion)}};
+                if(scene.contains("cadBackground")){const auto cad=scene["cadBackground"].toObject();summary["cadSourceFileId"]=cad["sourceFileId"];summary["cadSourceSha256"]=cad["sourceSha256"];}
+                summaries.append(summary);
             }
             authorization = current();
             if (!validSession(authorization)) return authError(authorization);

@@ -1,6 +1,7 @@
 #include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlScreenSceneRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -144,7 +145,7 @@ DbResult<QList<screens::ScreenSceneRecord>> MySqlScreenSceneRepository::list(
 
 DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
     const screens::ScreenSceneRecord &candidate, quint64 expectedScreenRowVersion,
-    quint64 expectedRevisionRowVersion)
+    quint64 expectedRevisionRowVersion, std::function<bool()> authorize)
 {
     using Result = DbResult<screens::ScreenSaveResult>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-screen-repository"));
@@ -185,6 +186,16 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
         || revision.value(3).toULongLong() != expectedRevisionRowVersion)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("修订已变化、不是当前基线草稿或已经发布"), QStringLiteral("SCREEN_REVISION_CONFLICT")));
     revision.finish();
+    bool equipmentReferences=scene.contains("cadBackground");
+    for(const auto &v:scene.value("elements").toArray())equipmentReferences|=v.toObject().contains("equipmentId");
+    if(equipmentReferences){
+        QSqlQuery query(m_impl->database);query.prepare(QStringLiteral("SELECT directory_json FROM project_equipment_directories WHERE revision_id=?"));query.addBindValue(candidate.revisionId);
+        if(!query.exec())return fail(sqlError(QStringLiteral("无法核对定位设备目录"),query.lastError(),QStringLiteral("MYSQL_SCREEN_EQUIPMENT_READ_FAILED")));
+        equipment::EquipmentDirectory directory;QString validation;
+        if(!query.next()||!equipment::decodeEquipmentDirectory(query.value(0).toByteArray(),&directory)
+            ||!screens::validateScreenEquipmentReferences(scene,directory,&validation))
+            return fail(error(DbErrorCode::InvalidData,validation.isEmpty()?QStringLiteral("定位设备目录不存在"):validation,QStringLiteral("SCREEN_EQUIPMENT_REFERENCE_INVALID")));
+    }
     // The same revision lock serializes all existing point/channel draft edits.
     // Check source references again inside this transaction, independent of API checks.
     for (const auto &reference : screens::screenPointReferences(scene)) {
@@ -210,16 +221,16 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
         if (!target.exec()) return fail(sqlError(QStringLiteral("无法检查画面跳转目标"), target.lastError(), QStringLiteral("MYSQL_SCREEN_LINK_CHECK_FAILED")));
         if (!target.next()) return fail(error(DbErrorCode::InvalidData, QStringLiteral("画面跳转目标不存在"), QStringLiteral("SCREEN_LINK_REFERENCE_INVALID")));
     }
-    if (!expectedScreenRowVersion) {
-        QSqlQuery count(m_impl->database);
-        count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_screen_scenes WHERE revision_id=?"));
-        count.addBindValue(candidate.revisionId);
-        if (!count.exec() || !count.next()) return fail(sqlError(QStringLiteral("无法检查画面容量"), count.lastError(), QStringLiteral("MYSQL_SCREEN_COUNT_FAILED")));
-        if (count.value(0).toULongLong() >= quint64(screens::MaximumRevisionScreens))
-            return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订最多 100 张画面"), QStringLiteral("SCREEN_COUNT_LIMIT")));
-    }
-    QSqlQuery write(m_impl->database);
     const auto canonical = QJsonDocument(scene).toJson(QJsonDocument::Compact);
+    QSqlQuery count(m_impl->database);
+    count.prepare(QStringLiteral("SELECT COUNT(*),COALESCE(SUM(OCTET_LENGTH(scene_json)),0),COALESCE(MAX(CASE WHEN screen_id=? THEN OCTET_LENGTH(scene_json) ELSE 0 END),0) FROM project_screen_scenes WHERE revision_id=?"));
+    count.addBindValue(candidate.screenId);count.addBindValue(candidate.revisionId);
+    if(!count.exec()||!count.next())return fail(sqlError(QStringLiteral("无法检查画面容量"),count.lastError(),QStringLiteral("MYSQL_SCREEN_COUNT_FAILED")));
+    if((!expectedScreenRowVersion&&count.value(0).toULongLong()>=quint64(screens::MaximumRevisionScreens))
+        ||count.value(1).toULongLong()-count.value(2).toULongLong()+quint64(canonical.size())>quint64(screens::MaximumScreenListBytes))
+        return fail(error(DbErrorCode::CapacityExceeded,QStringLiteral("全部画面内容超过数量或 16 MiB 总容量预算"),QStringLiteral("SCREEN_TOTAL_LIMIT")));
+    count.finish();
+    QSqlQuery write(m_impl->database);
     if (!expectedScreenRowVersion) {
         write.prepare(QStringLiteral("INSERT INTO project_screen_scenes (revision_id, screen_id, row_version, scene_json) VALUES (?, ?, 1, ?)"));
         write.addBindValue(candidate.revisionId);
@@ -244,6 +255,7 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
     if (bump.numRowsAffected() != 1)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("草稿版本已变化"), QStringLiteral("SCREEN_REVISION_CONFLICT")));
     bump.finish();
+    if(authorize&&!authorize())return fail(error(DbErrorCode::PermissionDenied,QStringLiteral("画面提交前当前授权已失效"),QStringLiteral("SCREEN_SAVE_AUTHORIZATION_CHANGED")));
     if (!m_impl->database.commit()) {
         const auto source = m_impl->database.lastError();
         const bool unknown = source.type() == QSqlError::ConnectionError;

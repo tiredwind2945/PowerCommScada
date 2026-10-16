@@ -6,7 +6,7 @@ import {equipmentStatuses, sceneBindingDisplayRows} from './equipment-status.mjs
 import {collectBindings, displayState, kinds} from './model.mjs';
 import {fitZoom} from './geometry.mjs';
 import {sceneCanvasHeight} from './scene-viewport.mjs';
-import {statusLabel, qualityLabel, formatPointTime, exactPointTime, pointKindLabel} from './presentation.mjs';
+import {statusLabel, qualityLabel, formatPointTime, exactPointTime, pointKindLabel, usesValueLegend} from './presentation.mjs';
 import {SceneSvg} from './SceneSvg.jsx';
 import {SceneNavigation} from './SceneNavigation.jsx';
 import {Icon} from './ScreenUI.jsx';
@@ -181,7 +181,7 @@ export function ScreenRuntime({context}) {
           </>:<div className="sc-runtime-detail-placeholder"><Icon name="monitor" size={28}/><strong>选择图元查看详情</strong><p>点击画面图元或点值列表，查看状态、质量及来源时间。</p></div>}</div>
         </aside>}
       </div>
-      <footer className="sc-runtime-foot"><div className="sc-runtime-legend" aria-label="内置状态图例">{scene.elements.every(element=>['text','value'].includes(element.kind))?<><span>当前有效</span><span data-state="invalid">陈旧 / 待同步 / 无效</span><small>数值含义按工程映射显示</small></>:<><span data-state="closed">合位</span><span data-state="open">分位</span><span data-state="invalid">待同步 / 无效</span><small>内置配色，图元可自定义映射</small></>}</div><div className="sc-runtime-sync"><span>{lastUpdated?`最近更新 ${lastUpdated.toLocaleTimeString('zh-CN',{hour12:false})}`:bindings.length?'等待实时确认':'静态场景'}</span><details><summary>发布信息</summary><span>已发布修订 {document.revisionId}</span><span>场景版本 {document.rowVersion}</span></details></div></footer>
+      <footer className="sc-runtime-foot"><div className="sc-runtime-legend" aria-label="内置状态图例">{usesValueLegend(scene)?<><span>当前有效</span><span data-state="invalid">陈旧 / 待同步 / 无效</span><small>数值含义按工程映射显示</small></>:<><span data-state="closed">合位</span><span data-state="open">分位</span><span data-state="invalid">待同步 / 无效</span><small>内置配色，图元可自定义映射</small></>}</div><div className="sc-runtime-sync"><span>{lastUpdated?`最近更新 ${lastUpdated.toLocaleTimeString('zh-CN',{hour12:false})}`:bindings.length?'等待实时确认':'静态场景'}</span><details><summary>发布信息</summary><span>已发布修订 {document.revisionId}</span><span>场景版本 {document.rowVersion}</span></details></div></footer>
     </>:<div className="sc-runtime-empty"><Icon name="monitor" size={44}/><h3>{busy?'正在读取已发布画面':'开始查看监控画面'}</h3><p>{page&&!page.screens.length?'工程画面发布后，将在此处显示。':'选择工程和已发布画面，设备状态与点位数据将按当前权限同步。'}</p><span>监控图 · 电气接线图 · 点值与质量</span></div>}
   </section>;
 }

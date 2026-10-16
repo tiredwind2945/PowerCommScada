@@ -95,6 +95,7 @@ export function captureComponent(scene, ids, name) {
   const transformed = {...scene, elements: scene.elements.map(element => {
     if (!chosenIds.has(element.id)) return element;
     const result = clone(element);
+    delete result.equipmentId;
     if (result.binding && !result.bindingSlot) {
       const binding = result.binding;
       const signature = JSON.stringify([binding.nodeId, binding.pointId, binding.property, binding.unit, binding.decimals]);

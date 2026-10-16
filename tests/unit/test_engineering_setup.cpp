@@ -44,6 +44,17 @@ bool has(const EngineeringPlan &p,const QString &code){for(const auto &v:p.repor
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void dwgOriginalBytesSurviveArchiveWithoutActivation() {
+        auto s=snapshot();QByteArray bytes("AC1032");bytes.append(QByteArray(128,'\0'));
+        auto f=upload(bytes,"drawing-1");f["format"]="dwg";f["name"]="floor.dwg";
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["drawings"]=QJsonArray{f};s.setup.setupJson=encoded(input);
+        QString error;QVERIFY2(validateEngineeringSetupRecord(s.setup,&error),qPrintable(error));
+        const auto archive=EngineeringSetupPackageCodec::encode(s.setup);QVERIFY(validateProductionPackagePayload(u"project.engineeringSetups",archive));
+        EngineeringSetupRecord restored;QVERIFY(EngineeringSetupPackageCodec::decode(archive,ProjectPackageImportMode::BackupRestore,{},&restored,&error));
+        QCOMPARE(QJsonDocument::fromJson(restored.setupJson).object()["drawings"],input["drawings"]);
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);QVERIFY(s.project.activeRevisionId.isEmpty());
+        f["format"]="dxf";input["drawings"]=QJsonArray{f};s.setup.setupJson=encoded(input);QVERIFY(!validateEngineeringSetupRecord(s.setup));
+    }
     void realFilesProduceBoundTypedModelsWithoutCad() {
         const auto s=snapshot();QString error;QVERIFY2(validateEngineeringSetupRecord(s.setup,&error),qPrintable(error));
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
@@ -156,7 +167,7 @@ private slots:
         QVERIFY(!planEngineeringSetup(s,{"node-1"}).ready);
     }
     void packageRoundTripRewritesCanonicalIdentitiesAndRequiresConnectionReview() {
-        auto original=generated();auto payload=EngineeringSetupPackageCodec::encode(original.setup);QVERIFY(!payload.isEmpty());
+        auto original=generated();auto withDrawing=QJsonDocument::fromJson(original.setup.setupJson).object();QByteArray dwg("AC1032");dwg.append(QByteArray(128,'\0'));auto drawing=upload(dwg,"cad-1");drawing["format"]="dwg";drawing["name"]="floor.dwg";withDrawing["drawings"]=QJsonArray{drawing};original.setup.setupJson=encoded(withDrawing);auto payload=EngineeringSetupPackageCodec::encode(original.setup);QVERIFY(!payload.isEmpty());
         EngineeringSetupRecord restored;QString error;ReferenceRewriteMap rewrites;
         QVERIFY(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::BackupRestore,rewrites,&restored,&error));QCOMPARE(restored.setupJson,original.setup.setupJson);
         QVERIFY(validateProductionPackagePayload(u"project.engineeringSetups",payload));
@@ -171,7 +182,7 @@ private slots:
         for(const auto &scene:original.screens)add("screen",scene.screenId);
         QVERIFY2(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::Clone,rewrites,&restored,&error),qPrintable(error));
         const auto cloned=QJsonDocument::fromJson(restored.setupJson).object();QCOMPARE(cloned["sources"].toArray()[0].toObject()["files"],input["sources"].toArray()[0].toObject()["files"]);
-        QCOMPARE(restored.projectId,rewrites.rewrite(u"project",original.project.projectId));QCOMPARE(restored.rowVersion,quint64(1));
+        QCOMPARE(cloned["drawings"],input["drawings"]);QCOMPARE(restored.projectId,rewrites.rewrite(u"project",original.project.projectId));QCOMPARE(restored.rowVersion,quint64(1));
         auto fresh=original;fresh.project.projectId=restored.projectId;fresh.revision.projectId=restored.projectId;fresh.revision.revisionId=restored.revisionId;fresh.setup=restored;fresh.channels.clear();fresh.points.clear();fresh.directory={};fresh.screens.clear();
         QVERIFY(has(planEngineeringSetup(fresh,{"node-1"}),"IMPORT_SOURCE_REVIEW"));
         auto edited=cloned;auto sources=edited["sources"].toArray();auto source=sources[0].toObject();source["nodeId"]="node-1";source["remoteAddress"]="192.0.2.10";source["port"]=2404;source["commonAddress"]=1;sources[0]=source;edited["sources"]=sources;edited["resolutions"]=QJsonObject{{QStringLiteral("channel.%1.imported").arg(source["channelId"].toString()),"use_source"}};

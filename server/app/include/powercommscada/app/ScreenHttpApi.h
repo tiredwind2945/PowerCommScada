@@ -26,7 +26,7 @@ public:
     virtual persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView revisionId) = 0;
     virtual persistence::DbResult<QList<screens::ScreenSceneRecord>> list(QStringView projectId, QStringView revisionId) = 0;
     virtual persistence::DbResult<std::optional<screens::ScreenSceneRecord>> find(QStringView projectId, QStringView revisionId, QStringView screenId) = 0;
-    virtual persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &screen, quint64 expectedScreenRowVersion, quint64 expectedRevisionRowVersion) = 0;
+    virtual persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &screen, quint64 expectedScreenRowVersion, quint64 expectedRevisionRowVersion, std::function<bool()> authorize = {}) = 0;
     virtual persistence::DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) = 0;
     virtual persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView afterPointId, int limit) = 0;
     virtual persistence::DbResult<QList<project::LogicalPoint>> searchPoints(

@@ -3,5 +3,5 @@ powercommscada_add_module(powercommscada_screens screens)
 target_sources(powercommscada_screens PRIVATE
     include/powercommscada/screens/ScreenScene.h
     include/powercommscada/screens/IScreenSceneRepository.h
-    src/ScreenScene.cpp)
-target_link_libraries(powercommscada_screens PUBLIC powercommscada_persistence)
+    src/ScreenScene.cpp src/CadBackground.cpp)
+target_link_libraries(powercommscada_screens PUBLIC powercommscada_persistence powercommscada_equipment)

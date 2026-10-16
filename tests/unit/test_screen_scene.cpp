@@ -3,6 +3,8 @@
 #include "powercommscada/project/LogicalPointPackageCodec.h"
 #include "powercommscada/project/ChannelPackageCodec.h"
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
+#include <QFile>
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -206,9 +208,44 @@ private slots:
     void componentTemplateLimitsAreBounded();
     void componentTemplatesRoundTripEveryImportMode();
     void measurementWidgetsRequireOnlyTheirOwnOrderedRanges();
+    void cadBackgroundAndEquipmentReferencesRoundTrip();
+    void cadBackgroundRejectsUncheckedUnsafeAndOversizedInput();
 private:
     void symbolRoundTrip(const QString &kind);
 };
+
+void ScreenSceneTest::cadBackgroundAndEquipmentReferencesRoundTrip() {
+    QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/cad-floor.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto raw=file.readAll();QJsonObject scene;QString error;QVERIFY2(screens::decodeScreenScene(raw,&scene,&error),qPrintable(error));
+    equipment::EquipmentDirectory directory;directory.projectId="project-1";directory.stations.append({"station-1","Station",{}, {}});
+    equipment::Area area;area.areaId="area-1";area.stationId="station-1";directory.areas.append(area);
+    equipment::Equipment device;device.equipmentId="device-1";device.stationId="station-1";device.pointBindings.append({"b","slot-1","point-1"});directory.equipment.append(device);
+    QVERIFY(screens::validateScreenEquipmentReferences(scene,directory));
+    directory.equipment[0].pointBindings[0].pointId="other-point";QVERIFY(!screens::validateScreenEquipmentReferences(scene,directory));directory.equipment[0].pointBindings[0].pointId="point-1";
+    directory.areas.clear();QVERIFY(!screens::validateScreenEquipmentReferences(scene,directory));
+    const screens::ScreenSceneRecord record{"project-1","revision-1",scene["screenId"].toString(),1,raw};
+    const auto encoded=project::ScreenScenePackageCodec::encode(record);QVERIFY(!encoded.isEmpty());project::ReferenceRewriteMap rewrites;
+    for(const auto &entry:QList<QPair<QString,QString>>{{"project","project-1"},{"projectRevision","revision-1"},{"screen",record.screenId},{"station","station-1"},{"area","area-1"},{"equipment","device-1"},{"logicalPoint","point-1"}})
+        QVERIFY(rewrites.add(entry.first,entry.second,entry.second+"-copy"));
+    for(const auto mode:{project::ProjectPackageImportMode::BackupRestore,project::ProjectPackageImportMode::ProjectImport,project::ProjectPackageImportMode::Clone}){
+        screens::ScreenSceneRecord restored;QVERIFY2(project::ScreenScenePackageCodec::decode(encoded,mode,rewrites,&restored,&error),qPrintable(error));
+        const auto result=QJsonDocument::fromJson(restored.sceneJson).object();QCOMPARE(result["cadBackground"].toObject()["plan"],scene["cadBackground"].toObject()["plan"]);
+        const auto suffix=mode==project::ProjectPackageImportMode::Clone?QString("-copy"):QString{};
+        QCOMPARE(result["cadBackground"].toObject()["stationId"].toString(),"station-1"+suffix);QCOMPARE(result["cadBackground"].toObject()["areaId"].toString(),"area-1"+suffix);
+        QCOMPARE(result["elements"].toArray()[0].toObject()["equipmentId"].toString(),"device-1"+suffix);
+        QCOMPARE(result["cadBackground"].toObject()["sourceFileId"].toString(),QString("file-floor1"));
+    }
+    const auto sanitized=project::ScreenScenePackageCodec::encode(record,project::PackageCoverage::SanitizedTemplate);QVERIFY(!sanitized.isEmpty());
+    const auto templateScene=QJsonDocument::fromJson(sanitized).object()["scene"].toObject();QVERIFY(!templateScene.contains("cadBackground"));QVERIFY(!templateScene["elements"].toArray()[0].toObject().contains("equipmentId"));
+}
+void ScreenSceneTest::cadBackgroundRejectsUncheckedUnsafeAndOversizedInput() {
+    QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/cad-floor.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));const auto scene=QJsonDocument::fromJson(file.readAll()).object();
+    const auto original=scene["cadBackground"].toObject();QVERIFY(screens::validateCadBackground(original));
+    for(const auto &field:QStringList{"script","url","svg"}){auto bad=original;bad[field]="untrusted";QVERIFY(!screens::validateCadBackground(bad));}
+    auto bad=original;bad["unitsConfirmed"]=false;QVERIFY(!screens::validateCadBackground(bad));bad=original;auto transform=bad["transform"].toObject();transform["scale"]=0;bad["transform"]=transform;QVERIFY(!screens::validateCadBackground(bad));
+    bad=original;auto plan=bad["plan"].toObject();auto segment=plan["segments"].toArray()[0].toObject();segment["a"]=QJsonArray{100,100};plan["segments"]=QJsonArray{segment};bad["plan"]=plan;QVERIFY(!screens::validateCadBackground(bad));
+    bad=original;plan=bad["plan"].toObject();QJsonArray segments;for(int i=0;i<8001;++i)segments.append(plan["segments"].toArray()[0]);plan["segments"]=segments;bad["plan"]=plan;QVERIFY(!screens::validateCadBackground(bad));
+}
 
 void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
 {

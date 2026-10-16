@@ -522,6 +522,30 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     readHttpSettings(root, &result.config, &result.errors);
     readIdentitySettings(root, &result.config, &result.errors);
     readForwardIngressSettings(root, &result.config, &result.errors);
+    const auto cad = root.value(QStringLiteral("cadConversion"));
+    if (!cad.isUndefined()) {
+        if (!cad.isObject()) result.errors.append(QStringLiteral("cadConversion 必须是对象"));
+        else {
+            const auto object=cad.toObject();
+            rejectUnknownFields(object,{"enabled","converterPath","xvfbRunPath","bubblewrapPath"},u"cadConversion",&result.errors);
+            if (!object.value("enabled").isBool()) result.errors.append(QStringLiteral("cadConversion.enabled 必须是布尔值"));
+            else result.config.cadConversion.enabled=object.value("enabled").toBool();
+            readOptionalString(object,u"converterPath",u"cadConversion",&result.config.cadConversion.converterPath,&result.errors);
+            readOptionalString(object,u"xvfbRunPath",u"cadConversion",&result.config.cadConversion.xvfbRunPath,&result.errors);
+            readOptionalString(object,u"bubblewrapPath",u"cadConversion",&result.config.cadConversion.bubblewrapPath,&result.errors);
+            for (const auto &program:{result.config.cadConversion.converterPath,result.config.cadConversion.xvfbRunPath,result.config.cadConversion.bubblewrapPath})
+                if (!program.isEmpty()&&(!QFileInfo(program).isAbsolute()||!QFileInfo(program).isFile()||!QFileInfo(program).isExecutable()))
+                    result.errors.append(QStringLiteral("CAD 转换程序须为已有可执行文件的绝对路径"));
+            if(result.config.cadConversion.enabled&&result.config.cadConversion.converterPath.isEmpty())
+                result.errors.append(QStringLiteral("启用 CAD 转换须指定 converterPath"));
+#ifdef Q_OS_LINUX
+            if(result.config.cadConversion.enabled&&result.config.cadConversion.bubblewrapPath.isEmpty())
+                result.errors.append(QStringLiteral("Linux CAD 转换须指定 bubblewrapPath 以隔离文件和网络"));
+#else
+            if(result.config.cadConversion.enabled) result.errors.append(QStringLiteral("当前平台尚未装配 DWG 转换隔离宿主"));
+#endif
+        }
+    }
     const auto control = root.value(QStringLiteral("control"));
     if (!control.isUndefined()) {
         if (!control.isObject() || control.toObject().size() != 1

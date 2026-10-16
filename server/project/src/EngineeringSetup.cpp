@@ -29,8 +29,8 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
         ||!number(o.value("headerRow"),1000,1)||!o.value("mapping").isObject()||!o.value("defaults").isObject()) return fail(QStringLiteral("文件元数据无效或文件 ID 重复"),error);
     ids.insert(o.value("fileId").toString());
     const auto format=o.value("format").toString();
-    if (drawing ? format!="dxf" : !QSet<QString>{"csv","tsv","xlsx"}.contains(format))
-        return fail(QStringLiteral("文件格式不受支持；点表支持 CSV/TSV/XLSX，CAD 附件支持 ASCII DXF"),error);
+    if (drawing ? !QSet<QString>{"dxf","dwg"}.contains(format) : !QSet<QString>{"csv","tsv","xlsx"}.contains(format))
+        return fail(QStringLiteral("文件格式不受支持；点表支持 CSV/TSV/XLSX，CAD 附件支持 DXF/DWG"),error);
     if (!o.value("contentBase64").isString()||o.value("contentBase64").toString().size()>MaximumEngineeringFileBytes*4/3+8)
         return fail(QStringLiteral("文件超过 2 MiB"),error);
     const auto encoded=o.value("contentBase64").toString().toLatin1();
@@ -39,8 +39,10 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
         ||!o.value("sha256").isString()||QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex()!=o.value("sha256").toString().toLatin1())
         return fail(QStringLiteral("文件正文或 SHA-256 无法核验"),error);
     bytes+=raw.size(); if (bytes>MaximumEngineeringRawBytes) return fail(QStringLiteral("原始文件总量超过 8 MiB"),error);
-    if (drawing && (raw.contains('\0') || !raw.contains("SECTION") || !raw.contains("EOF")))
-        return fail(QStringLiteral("CAD 附件不是受支持的 ASCII DXF；DWG 须先转换"),error);
+    if (drawing && format=="dxf" && (raw.contains('\0') || !raw.contains("SECTION") || !raw.contains("EOF")))
+        return fail(QStringLiteral("CAD 附件不是受支持的 ASCII DXF"),error);
+    if (drawing && format=="dwg" && (raw.size()<128||!QSet<QByteArray>{"AC1015","AC1018","AC1021","AC1024","AC1027","AC1032"}.contains(raw.first(6))))
+        return fail(QStringLiteral("DWG 原件须为受支持的 2000～2018 格式；文件头识别不代替转换检查"),error);
     const auto mapping=o.value("mapping").toObject();
     for (auto i=mapping.begin();i!=mapping.end();++i) if (!columns.contains(i.key())||!number(i.value(),63,-1))
         return fail(QStringLiteral("字段映射只接受已声明字段与 0～63 列号"),error);

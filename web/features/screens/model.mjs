@@ -1,3 +1,4 @@
+import {validateCadBackground} from './cad-background.mjs';
 import {stationSymbols, stationSymbolMap} from './station/catalog.mjs';
 import {stateMeanings, statusRoleKeys} from './state-config.mjs';
 import { elementBounds } from './geometry.mjs';
@@ -208,7 +209,8 @@ export function validateScene(scene) {
   };
   const text = (value, max, path, min = 0) => { if (!isText(value, max, min)) error(path, `文字长度必须在 ${min}～${max} 内`); };
   const color = (value, path, none = false) => { if (!isColor(value, none)) error(path, '颜色必须是 #RRGGBB' + (none ? ' 或 none' : '')); };
-  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates', 'navigation'], '场景')) return errors;
+  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates', 'navigation', 'cadBackground'], '场景')) return errors;
+  if(own(scene,'cadBackground')) for(const message of validateCadBackground(scene.cadBackground))error('cadBackground',message);
   if (scene.schemaVersion !== 1) error('schemaVersion', '仅支持版本 1');
   checkId(scene.projectId, 'projectId'); checkId(scene.screenId, 'screenId'); text(scene.name, 128, 'name', 1);
   if (typeof scene.name === 'string' && !scene.name.trim()) error('name', '画面名称不能为空白');
@@ -244,7 +246,8 @@ export function validateScene(scene) {
   if (Array.isArray(scene.elements)) for (const [index, element] of scene.elements.slice(0, 2000).entries()) {
     const path = `elements[${index}]`;
     if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
-      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius', 'statusBindings', 'fillGradient'], path)) continue;
+      ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius', 'statusBindings', 'fillGradient', 'equipmentId'], path)) continue;
+    if(own(element,'equipmentId'))checkId(element.equipmentId,`${path}.equipmentId`);
     checkId(element.id, `${path}.id`);
     if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
     ids.add(element.id);
@@ -370,7 +373,7 @@ export function validateScene(scene) {
       templateElements += Array.isArray(template.elements) ? template.elements.length : 0;
       const slots = new Map();
       if (Array.isArray(template.elements)) for (const element of template.elements) {
-        if (element && (own(element, 'binding') || own(element, 'statusBindings') || own(element, 'linkScreenId'))) error(path, '组件模板不保存实际点位绑定或画面跳转');
+        if (element && (own(element, 'binding') || own(element, 'statusBindings') || own(element, 'linkScreenId') || own(element, 'equipmentId'))) error(path, '组件模板不保存实际点位绑定或画面跳转');
         if (element?.bindingSlot) {
           const slot = element.bindingSlot, signature = JSON.stringify([slot.label, slot.property, slot.unit, slot.decimals]);
           if (slots.has(slot.key) && slots.get(slot.key) !== signature) error(path, '相同插槽的显示设置必须一致');

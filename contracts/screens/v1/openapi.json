@@ -92,6 +92,14 @@
                               "rowVersion": {
                                 "type": "string",
                                 "pattern": "^[1-9][0-9]{0,19}$"
+                              },
+                              "cadSourceFileId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                              },
+                              "cadSourceSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
                               }
                             }
                           }
@@ -363,6 +371,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "SCREEN_CAPACITY_EXCEEDED: 100 scenes / 16 MiB aggregate budget; simplify CAD layers or crop bounds."
           }
         }
       }
@@ -444,6 +455,14 @@
                               "rowVersion": {
                                 "type": "string",
                                 "pattern": "^[1-9][0-9]{0,19}$"
+                              },
+                              "cadSourceFileId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                              },
+                              "cadSourceSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
                               }
                             }
                           }

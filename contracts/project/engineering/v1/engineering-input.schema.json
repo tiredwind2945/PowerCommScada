@@ -31,7 +31,8 @@
             "csv",
             "tsv",
             "xlsx",
-            "dxf"
+            "dxf",
+            "dwg"
           ]
         },
         "contentBase64": {
@@ -271,7 +272,8 @@
             "csv",
             "tsv",
             "xlsx",
-            "dxf"
+            "dxf",
+            "dwg"
           ]
         },
         "contentBase64": {

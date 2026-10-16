@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {formatPointTime, exactPointTime, qualityLabel, statusLabel, pointKindLabel} from '../features/screens/presentation.mjs';
+import {formatPointTime, exactPointTime, qualityLabel, statusLabel, pointKindLabel, usesValueLegend} from '../features/screens/presentation.mjs';
 
 test('readable UTC time retains every nanosecond and source trust', () => {
   const time = {seconds: '0', nanos: 123456789, precision: 'nanosecond', trust: 'untrusted'};
@@ -22,4 +22,11 @@ test('quality presentation preserves freshness, test and substituted flags', () 
   assert.equal(statusLabel('unknown'), '待同步');
   assert.equal(statusLabel('indeterminate'), '不确定态');
   assert.equal(pointKindLabel('uint64'), '无符号 64 位整数');
+});
+
+ test('CAD and static layout shapes do not turn raw auxiliary values into switch-position legends', () => {
+  const scene={elements:[{kind:'roundRectangle'},{kind:'text'},{kind:'value',binding:{pointId:'p'}}]};
+  assert.equal(usesValueLegend(scene),true);
+  scene.elements.push({kind:'breaker',binding:{pointId:'switch'}});
+  assert.equal(usesValueLegend(scene),false);
 });

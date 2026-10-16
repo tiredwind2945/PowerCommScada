@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/screens/ScreenScene.h"
 
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
@@ -311,6 +312,15 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         }
     }
     const auto references = equipment::equipmentPointReferences(directory);
+    QSqlQuery scenes(m_impl->database);scenes.prepare(QStringLiteral("SELECT scene_json FROM project_screen_scenes WHERE revision_id=? LIMIT 101"));scenes.addBindValue(candidate.revisionId);
+    if(!scenes.exec())return fail(sqlError(QStringLiteral("无法核对画面设备引用"),scenes.lastError(),QStringLiteral("MYSQL_EQUIPMENT_SCREEN_READ_FAILED")));
+    qsizetype screenCount=0,screenBytes=0;
+    while(scenes.next()){
+        const auto raw=scenes.value(0).toByteArray();screenBytes+=raw.size();QJsonObject scene;QString validation;
+        if(++screenCount>screens::MaximumRevisionScreens||screenBytes>screens::MaximumScreenListBytes||!screens::decodeScreenScene(raw,&scene)
+            ||!screens::validateScreenEquipmentReferences(scene,directory,&validation))
+            return fail(error(DbErrorCode::Conflict,QStringLiteral("目录变更影响画面设备或底图位置，请先处理关联画面"),QStringLiteral("EQUIPMENT_SCREEN_REFERENCED")));
+    }
     QHash<QString, QPair<QString, QString>> pointSemantics;
     QSet<QString> distinctPoints;
     for (const auto &reference : references) distinctPoints.insert(reference.pointId);

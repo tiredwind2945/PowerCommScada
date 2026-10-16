@@ -96,8 +96,8 @@ EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::Identi
         auto connected=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);return connected?connected.takeValue():nullptr;
     };
 }
-EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes)
-    :m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_nodes(std::move(nodes)) {
+EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter)
+    :m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)) {
     m_pool.setMaxThreadCount(2);for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
@@ -112,9 +112,10 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::plan(const transport::HttpR
 QFuture<transport::HttpResponse> EngineeringHttpApi::generate(const transport::HttpRequest &r){return handle(r,Mode::Generate);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::operation(const transport::HttpRequest &r){return handle(r,Mode::Operation);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::file(const transport::HttpRequest &r){return handle(r,Mode::File);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::convertCad(const transport::HttpRequest &r){return handle(r,Mode::ConvertCad);}
 
 QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode) {
-    const bool write=mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::Generate;
+    const bool write=mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::Generate||mode==Mode::ConvertCad;
     const auto context=responseContext(request);
     if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
@@ -143,6 +144,28 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
             if(!allowed(authorization,projectId,change,download))return denied(context);
             auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
+            if(mode==Mode::ConvertCad){
+                if(bodyBytes.size()>integration::cad::MaximumDwgBytes*4/3+4096)return publicError(context,422,"CAD_INPUT_INVALID",QStringLiteral("DWG 原件不能超过 2 MiB"));
+                const auto parsed=QJsonDocument::fromJson(bodyBytes);const auto value=parsed.object();
+                if(!parsed.isObject()||!fields(value,{"schemaVersion","projectId","sourceSha256","contentBase64"})
+                    ||value.value("schemaVersion")!="1"||value.value("projectId")!=projectId||!hash(value.value("sourceSha256"))||!value.value("contentBase64").isString())return invalid();
+                const auto encoded=value.value("contentBase64").toString().toLatin1();
+                const auto input=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
+                if(input.toBase64()!=encoded||!integration::cad::supportedDwgHeader(input)
+                    ||QCryptographicHash::hash(input,QCryptographicHash::Sha256).toHex()!=value.value("sourceSha256").toString().toLatin1())
+                    return publicError(context,422,"CAD_INPUT_INVALID",QStringLiteral("DWG 内容、版本或摘要无效；请使用 2000～2018 格式原图"));
+                if(!m_dwgConverter)return publicError(context,503,"CAD_CONVERTER_UNAVAILABLE",QStringLiteral("服务器尚未启用 DWG 转换，请联系管理员或先导出 ASCII DXF"));
+                const auto converted=m_dwgConverter(input,[&]{return allowed(current(),projectId,true,false);});
+                if(converted.status!=200){
+                    const auto message=converted.status==403?QStringLiteral("工程授权已变化"):converted.status==429?QStringLiteral("DWG 转换正在处理其他文件，请稍后重试"):
+                        converted.status==504?QStringLiteral("DWG 转换超时，请先裁剪图纸后重试"):converted.status==503?QStringLiteral("DWG 转换工具不可用，请联系管理员"):
+                        converted.code=="CAD_OUTPUT_LIMIT"?QStringLiteral("转换后的 DXF 超过 8 MiB，请先裁剪图纸"):QStringLiteral("DWG 转换失败，请检查文件是否损坏或加密，并在 CAD 中另存后重试");
+                    return publicError(context,converted.status,converted.code,message);
+                }
+                if(converted.dxf.isEmpty()||converted.dxf.size()>integration::cad::MaximumConvertedDxfBytes)return unavailableResponse(context,false);
+                return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"sourceSha256",value.value("sourceSha256")},
+                    {"format","dxf"},{"sha256",QString::fromLatin1(QCryptographicHash::hash(converted.dxf,QCryptographicHash::Sha256).toHex())},{"contentBase64",QString::fromLatin1(converted.dxf.toBase64())}});
+            }
             QJsonObject body;QString revisionId=query.value("revisionId"),operationId;quint64 expectedRevision=0,expectedSetup=0,expectedProject=0;
             if(write){QJsonParseError error;const auto parsed=QJsonDocument::fromJson(bodyBytes,&error);
                 if(error.error!=QJsonParseError::NoError||!parsed.isObject())return invalid();body=parsed.object();
@@ -190,7 +213,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 {"setup",snapshot.setup.rowVersion?QJsonValue(engineeringSetupSummary(snapshot.setup)):QJsonValue(QJsonValue::Null)},
                 {"nodeIds",QJsonArray::fromStringList(nodes)},{"channelCount",snapshot.channels.size()},{"pointCount",snapshot.points.size()},{"screenCount",snapshot.screens.size()},
                 {"generationCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup))&&g.value("revisionRowVersion").toString()==QString::number(snapshot.revision.rowVersion);}()},
-                {"canGenerate",allowed(authorization,projectId,true,false)},{"supportedPointFormats",QJsonArray{"csv","tsv","xlsx"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
+                {"generationInputCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup));}()},
+                {"canGenerate",allowed(authorization,projectId,true,false)},{"cadConversionEnabled",bool(m_dwgConverter)},{"supportedPointFormats",QJsonArray{"csv","tsv","xlsx"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
             QJsonObject data;if(snapshot.setup.rowVersion&&!decodeEngineeringSetup(snapshot.setup.setupJson,&data))return unavailableResponse(context,false);
             if(mode==Mode::File){const auto selected=findFile(data,query.value("fileId"));if(selected.isEmpty())return publicError(context,404,"ENGINEERING_FILE_NOT_FOUND",QStringLiteral("附件不存在"));
                 transport::HttpResponse response;response.contentType="application/octet-stream";response.body=QByteArray::fromBase64(selected.value("contentBase64").toString().toLatin1());

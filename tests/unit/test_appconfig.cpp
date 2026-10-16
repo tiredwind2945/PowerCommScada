@@ -61,7 +61,23 @@ private slots:
     void identityLanHttpOriginNeedsPreviewOptIn();
     void failedLoadDoesNotExposePartialConfig();
     void forwardIngressRequiresPinnedRegistration();
+    void cadConversionRequiresExplicitInstalledPaths();
 };
+
+void TestAppConfig::cadConversionRequiresExplicitInstalledPaths()
+{
+    QTemporaryDir dir;
+    auto result=loadAppConfig(writeConfigFile(dir,R"({"schemaVersion":1,"cadConversion":{"enabled":false}})"));
+    QVERIFY(result.ok());QVERIFY(!result.config.cadConversion.enabled);
+    for(const auto &body:{QByteArray(R"({"enabled":true})"),QByteArray(R"({"enabled":true,"converterPath":"ODAFileConverter"})"),QByteArray(R"({"enabled":false,"command":"anything"})")}){
+        result=loadAppConfig(writeConfigFile(dir,"{\"schemaVersion\":1,\"cadConversion\":"+body+"}"));QVERIFY(!result.ok());QVERIFY(!result.config.cadConversion.enabled);
+    }
+#ifdef Q_OS_LINUX
+    const auto executable=QStringLiteral("/usr/bin/true");
+    result=loadAppConfig(writeConfigFile(dir,QJsonDocument(QJsonObject{{"schemaVersion",1},{"cadConversion",QJsonObject{{"enabled",true},{"converterPath",executable},{"bubblewrapPath",executable}}}}).toJson()));
+    QVERIFY2(result.ok(),qPrintable(result.errors.join(u'\n')));QVERIFY(result.config.cadConversion.enabled);
+#endif
+}
 
 void TestAppConfig::forwardIngressRequiresPinnedRegistration()
 {

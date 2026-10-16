@@ -5,6 +5,7 @@
 
 #include <QList>
 #include <optional>
+#include <functional>
 
 namespace powercommscada::screens {
 
@@ -22,7 +23,7 @@ public:
     /// is incremented, making previously generated runtime artifacts stale.
     virtual persistence::DbResult<ScreenSaveResult> saveDraft(
         const ScreenSceneRecord &record, quint64 expectedScreenRowVersion,
-        quint64 expectedRevisionRowVersion) = 0;
+        quint64 expectedRevisionRowVersion, std::function<bool()> authorize = {}) = 0;
 };
 
 }  // namespace powercommscada::screens

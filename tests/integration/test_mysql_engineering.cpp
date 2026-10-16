@@ -4,6 +4,8 @@
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlScreenSceneRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
+#include <QFile>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QTest>
@@ -28,7 +30,10 @@ QByteArray inputs(QString projectId) {
     QJsonObject source{{"channelId","channel-1"},{"name","Environment collection"},{"vendor","Vendor A"},{"protocolId","iec104"},
         {"nodeId","node-1"},{"remoteAddress","192.0.2.10"},{"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},
         {"equipmentCode",""},{"equipmentName",""},{"category","general"},{"stationCode","site"},{"stationName","Station"},{"files",QJsonArray{f}}};
-    auto setup=emptyEngineeringSetup(projectId,u"auxiliary");setup["sources"]=QJsonArray{source};return QJsonDocument(setup).toJson(QJsonDocument::Compact);
+    auto setup=emptyEngineeringSetup(projectId,u"auxiliary");setup["sources"]=QJsonArray{source};
+    QFile dwg(QFINDTESTDATA("../fixtures/cad/simple-floor-2018.dwg"));if(!dwg.open(QIODevice::ReadOnly))qFatal("DWG fixture missing");const auto raw=dwg.readAll();
+    auto drawing=f;drawing["fileId"]="drawing-1";drawing["name"]="floor.dwg";drawing["format"]="dwg";drawing["contentBase64"]=QString::fromLatin1(raw.toBase64());drawing["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());setup["drawings"]=QJsonArray{drawing};
+    return QJsonDocument(setup).toJson(QJsonDocument::Compact);
 }
 }
 class MySqlEngineeringTest:public QObject {
@@ -60,10 +65,29 @@ private slots:
         auto readback=repository->snapshot(p.projectId,u"draft-1");QVERIFY2(readback,readback?"":qPrintable(readback.error().diagnosticCode));
         QCOMPARE(readback.value().channels.size(),1);QCOMPARE(readback.value().points.size(),2);QCOMPARE(readback.value().screens.size(),2);
         QCOMPARE(readback.value().setup.rowVersion,quint64(3));QCOMPARE(readback.value().revision.rowVersion,quint64(3));
+        const QJsonValue originalDrawings=QJsonDocument::fromJson(inputs(p.projectId)).object().value("drawings");
+        QCOMPARE(QJsonDocument::fromJson(readback.value().setup.setupJson).object()["drawings"],originalDrawings);
         QCOMPARE(readback.value().project.status,ProjectStatus::PendingActivation);QVERIFY(readback.value().project.activeRevisionId.isEmpty());
         const auto again=planEngineeringSetup(readback.value(),{"node-1"});QVERIFY2(again.ready,qPrintable(QString::fromUtf8(QJsonDocument(again.report).toJson())));
         auto receipt=repository->operation(p.projectId,u"generate-1");QVERIFY(receipt&&receipt.value());QCOMPARE(receipt.value()->actorUserId,QString("engineer"));
         auto changed=context("generate-1");changed.requestSha256=QByteArray(64,'a');auto conflict=repository->generate(source.value(),plan,changed);QVERIFY(!conflict);QCOMPARE(conflict.error().code,DbErrorCode::Conflict);
+        QFile cadExample(QFINDTESTDATA("../../contracts/screens/v1/examples/cad-floor.scene.json"));QVERIFY(cadExample.open(QIODevice::ReadOnly));
+        auto cad=QJsonDocument::fromJson(cadExample.readAll()).object();cad["projectId"]=p.projectId;cad["screenId"]="cad-native";
+        equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(readback.value().directory.directoryJson,&directory));
+        const auto device=directory.equipment.first();const auto pointId=device.pointBindings.first().pointId;
+        auto background=cad["cadBackground"].toObject();background["stationId"]=device.stationId;background["areaId"]="";cad["cadBackground"]=background;
+        auto elements=cad["elements"].toArray();for(qsizetype i=0;i<elements.size();++i){auto element=elements[i].toObject();element["equipmentId"]=device.equipmentId;if(element.contains("binding")){auto binding=element["binding"].toObject();binding["pointId"]=pointId;binding["nodeId"]="node-1";element["binding"]=binding;}elements[i]=element;}cad["elements"]=elements;
+        auto screenRepository=MySqlScreenSceneRepository::connect(config,{});QVERIFY(screenRepository);
+        screens::ScreenSceneRecord floor{p.projectId,QStringLiteral("draft-1"),"cad-native",1,QJsonDocument(cad).toJson(QJsonDocument::Compact)};
+        auto floorSaved=screenRepository.value()->saveDraft(floor,0,readback.value().revision.rowVersion);QVERIFY2(floorSaved,floorSaved?"":qPrintable(floorSaved.error().diagnosticCode));
+        auto floorRead=screenRepository.value()->find(p.projectId,u"draft-1",u"cad-native");QVERIFY(floorRead&&floorRead.value());QCOMPARE(QJsonDocument::fromJson(floorRead.value()->sceneJson).object(),cad);
+        auto invalid=cad;auto invalidElements=elements;auto element=invalidElements[0].toObject();element["equipmentId"]="foreign-device";invalidElements[0]=element;invalid["elements"]=invalidElements;auto badFloor=floor;badFloor.sceneJson=QJsonDocument(invalid).toJson(QJsonDocument::Compact);
+        auto rejected=screenRepository.value()->saveDraft(badFloor,1,floorSaved.value().revisionRowVersion);QVERIFY(!rejected);QCOMPARE(rejected.error().code,DbErrorCode::InvalidData);
+        auto revokedScreen=screenRepository.value()->saveDraft(floor,1,floorSaved.value().revisionRowVersion,[]{return false;});QVERIFY(!revokedScreen);QCOMPARE(revokedScreen.error().code,DbErrorCode::PermissionDenied);
+        floorRead=screenRepository.value()->find(p.projectId,u"draft-1",u"cad-native");QVERIFY(floorRead&&floorRead.value());QCOMPARE(floorRead.value()->rowVersion,quint64(1));
+        readback=repository->snapshot(p.projectId,u"draft-1");QVERIFY(readback);QVERIFY(planEngineeringSetup(readback.value(),{"node-1"}).ready);QVERIFY(readback.value().project.activeRevisionId.isEmpty());
+        auto directoryRepository=MySqlEquipmentRepository::connect(config,{});QVERIFY(directoryRepository);auto badDirectory=readback.value().directory;directory.equipment.removeFirst();badDirectory.directoryJson=equipment::encodeEquipmentDirectory(directory);badDirectory.sha256=QCryptographicHash::hash(badDirectory.directoryJson,QCryptographicHash::Sha256);
+        auto removal=directoryRepository.value()->saveDraft(badDirectory,badDirectory.rowVersion,readback.value().revision.rowVersion,u"remove-located-device",u"engineer",[]{return true;});QVERIFY(!removal);QCOMPARE(removal.error().diagnosticCode,QString("EQUIPMENT_SCREEN_REFERENCED"));
         auto capture=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(capture);quint64 setups=0,receipts=0;
         PackageParticipantRegistry registry;QVERIFY(registerProductionPackageParticipants(&registry));PackageRecoveryCatalogProjector projector(registry);QString catalogError;
         auto captured=capture.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString*){
@@ -80,6 +104,24 @@ private slots:
         QTest::addColumn<QString>("choice");
         QTest::newRow("keep_manual")<<QString("keep_manual");
         QTest::newRow("use_source")<<QString("use_source");
+    }
+    void sceneCapacityRejectsUnreadableProjectsAndAllowsSmallerReplacements() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="capacity-project";p.name="Bounded CAD scenes";QVERIFY(projects.value()->create(p));
+        auto engineering=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(engineering);QVERIFY(engineering.value()->initialize(p.projectId,u"capacity-draft",1,p.name,u"auxiliary",context("capacity-initialize")));
+        auto screens=MySqlScreenSceneRepository::connect(config,{});QVERIFY(screens);
+        QJsonArray elements;for(int n=0;n<2000;++n)elements.append(QJsonObject{{"id","t-"+QString::number(n)},{"kind","text"},{"x",0},{"y",0},{"width",100},{"height",20},{"rotation",0},{"layer",0},{"templateVersion",1},{"stroke","#33465f"},{"fill","none"},{"strokeWidth",0},{"text",QString(512,'A')}});
+        QJsonObject scene{{"schemaVersion",1},{"projectId",p.projectId},{"screenId","cap-0"},{"name","Capacity"},{"width",1000},{"height",800},{"background","#ffffff"},{"gridSize",10},{"elements",elements},{"resources",QJsonArray{}}};
+        quint64 version=1;int saved=0;bool refused=false;
+        for(int n=0;n<20;++n){scene["screenId"]="cap-"+QString::number(n);screens::ScreenSceneRecord candidate{p.projectId,"capacity-draft",scene["screenId"].toString(),1,QJsonDocument(scene).toJson(QJsonDocument::Compact)};
+            QVERIFY(screens::validateScreenSceneRecord(candidate));auto result=screens.value()->saveDraft(candidate,0,version);
+            if(!result){QCOMPARE(result.error().code,DbErrorCode::CapacityExceeded);refused=true;break;}version=result.value().revisionRowVersion;++saved;}
+        QVERIFY(refused);QVERIFY(saved>1);auto readable=screens.value()->list(p.projectId,u"capacity-draft");QVERIFY(readable);QCOMPARE(readable.value().size(),saved);
+        auto snapshot=engineering.value()->snapshot(p.projectId,u"capacity-draft");QVERIFY(snapshot);QCOMPARE(snapshot.value().revision.rowVersion,version);QVERIFY(snapshot.value().project.activeRevisionId.isEmpty());
+        scene["screenId"]="cap-0";scene["elements"]=QJsonArray{};screens::ScreenSceneRecord smaller{p.projectId,"capacity-draft","cap-0",1,QJsonDocument(scene).toJson(QJsonDocument::Compact)};
+        QVERIFY(screens.value()->saveDraft(smaller,1,version));
     }
     void manualScreenCollisionResolutionPersists() {
         QFETCH(QString,choice);

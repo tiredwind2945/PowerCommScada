@@ -22,6 +22,12 @@
     },
     {
       "$ref": "#/$defs/planResponse"
+    },
+    {
+      "$ref": "#/$defs/cadConvert"
+    },
+    {
+      "$ref": "#/$defs/cadConverted"
     }
   ],
   "$defs": {
@@ -408,6 +414,12 @@
           "const": [
             "iec104"
           ]
+        },
+        "generationInputCurrent": {
+          "type": "boolean"
+        },
+        "cadConversionEnabled": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -658,6 +670,71 @@
         "planCreatedAtUtc",
         "planToken"
       ]
+    },
+    "cadConvert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "sourceSha256",
+        "contentBase64"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "contentBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 2796204
+        }
+      }
+    },
+    "cadConverted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "sourceSha256",
+        "contentBase64",
+        "format",
+        "sha256"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "contentBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 11184812
+        },
+        "format": {
+          "const": "dxf"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   }
 }

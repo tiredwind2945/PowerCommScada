@@ -338,6 +338,10 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
         for(const auto &reference:screens::screenPointReferences(o["scene"].toObject()))
             if(!ref(k,scoped(QStringLiteral("logical_point"),p,r,reference.pointId),Ref::Required,error)||!node(k,reference.nodeId,error))return false;
+        const auto scene=o["scene"].toObject(),cad=scene["cadBackground"].toObject();
+        if(!cad.isEmpty()&&(!ref(k,scoped(QStringLiteral("station"),p,r,text(cad,"stationId")),Ref::Required,error)
+            ||(!text(cad,"areaId").isEmpty()&&!ref(k,scoped(QStringLiteral("area"),p,r,text(cad,"areaId")),Ref::Required,error))))return false;
+        for(const auto &v:scene["elements"].toArray()){const auto e=v.toObject();if(e.contains("equipmentId")&&!ref(k,scoped(QStringLiteral("equipment"),p,r,text(e,"equipmentId")),Ref::Required,error))return false;}
         return true;
     }
     if(participant==u"control.targets"){

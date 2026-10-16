@@ -1,4 +1,5 @@
 import {createScadaRequester, ScadaApiError} from '../common/scada-http.mjs';
+import {createCadWorkerClient} from '../../features/screens/cad-worker-client.mjs';
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < 18446744073709551615n;
 export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, makeId = () => 'op-' + crypto.randomUUID()}) {
@@ -27,9 +28,10 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
 }
 export function emptySetup(projectId,scheme='auxiliary'){return {schemaVersion:1,projectId,scheme,sources:[],drawings:[],resolutions:{}};}
 export function newSource(){return {channelId:'channel-'+crypto.randomUUID(),name:'采集通道',vendor:'',protocolId:'iec104',nodeId:'',remoteAddress:'',port:0,commonAddress:0,stationTimeZone:'UTC',equipmentCode:'',equipmentName:'',category:'general',stationCode:'site',stationName:'',files:[]};}
-export async function readSetupFile(file, drawing=false) {
+export async function readSetupFile(file, drawing=false,{cadReaderFactory=createCadWorkerClient,convertDwg}={}) {
   if(file.size===0||file.size>2*1024*1024)throw Error('每个文件须为 1 字节至 2 MiB。');
-  const format=file.name.split('.').pop().toLowerCase();if(!(drawing?['dxf']:['csv','tsv','xlsx']).includes(format))throw Error(drawing?'CAD 原文件目前支持 ASCII DXF，请先从 CAD 软件导出。':'点表支持 UTF-8 CSV / TSV 和 XLSX。');
+  const format=file.name.split('.').pop().toLowerCase();if(!(drawing?['dxf','dwg']:['csv','tsv','xlsx']).includes(format))throw Error(drawing?'CAD 原文件支持 ASCII DXF / DWG。':'点表支持 UTF-8 CSV / TSV 和 XLSX。');
+  if(drawing){if(format==='dwg'&&!convertDwg)throw Error('服务器尚未启用 DWG 转换，请先导出 ASCII DXF。');const converted=format==='dwg'?await convertDwg(file):file;const reader=cadReaderFactory();try{await reader.load(converted);}finally{reader.close();}}
   const bytes=new Uint8Array(await file.arrayBuffer());const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   let binary='';for(let n=0;n<bytes.length;n+=16384)binary+=String.fromCharCode(...bytes.subarray(n,n+16384));
   return {fileId:'file-'+crypto.randomUUID(),name:file.name,format,contentBase64:btoa(binary),sha256:hash,sheetName:'',headerRow:1,mapping:{},defaults:{}};

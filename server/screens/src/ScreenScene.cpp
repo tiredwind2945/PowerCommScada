@@ -361,7 +361,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
         const auto elementId = element.value("id").toString();
         const auto kind = element.value("kind").toString();
         if (component && (element.contains("binding") || element.contains("statusBindings")
-                || element.contains("linkScreenId")))
+                || element.contains("linkScreenId") || element.contains("equipmentId")))
             return fail(u"组件模板不得包含实际点位绑定或画面跳转", error);
         if (!fields(element, {QStringLiteral("id"), QStringLiteral("kind"), QStringLiteral("x"),
                 QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height"),
@@ -371,7 +371,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
                 QStringLiteral("binding"), QStringLiteral("statusBindings"), QStringLiteral("points"), QStringLiteral("resourceId"),
                 QStringLiteral("bindingSlot"), QStringLiteral("range"),
                 QStringLiteral("flow"), QStringLiteral("zones"), QStringLiteral("arc"),
-                QStringLiteral("cornerRadius"), QStringLiteral("fillGradient")})
+                QStringLiteral("cornerRadius"), QStringLiteral("fillGradient"), QStringLiteral("equipmentId")})
             || !id(element.value("id")) || elementIds.contains(elementId)
             || !element.value("kind").isString() || !kinds.contains(kind)
             || !number(element.value("x"), -100000, 100000)
@@ -384,6 +384,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || !color(element.value("stroke"), true) || !color(element.value("fill"), true)
             || !number(element.value("strokeWidth"), 0, 20)
             || !text(element.value("text"), 512)
+            || (element.contains("equipmentId") && !id(element.value("equipmentId")))
             || (element.contains("groupId") && !id(element.value("groupId")))
             || (element.contains("linkScreenId") && !id(element.value("linkScreenId")))
             || (element.contains("bindingSlot") && (!element.value("bindingSlot").isObject()
@@ -474,7 +475,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             QStringLiteral("screenId"), QStringLiteral("name"), QStringLiteral("width"),
             QStringLiteral("height"), QStringLiteral("background"),
             QStringLiteral("gridSize"), QStringLiteral("elements"),
-            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation")})
+            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation"), QStringLiteral("cadBackground")})
         || !number(object.value("schemaVersion"), 1, 1, true)
         || !id(object.value("projectId")) || !id(object.value("screenId"))
         || !text(object.value("name"), 128, true)
@@ -484,6 +485,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
         || !number(object.value("gridSize"), 1, 100, true)
         || !object.value("elements").isArray() || !object.value("resources").isArray())
         return fail(u"画面字段、版本或画布参数无效", error);
+    if (object.contains("cadBackground") && !validateCadBackground(object.value("cadBackground"), error)) return false;
     qsizetype resourceBytes = 0;
     QSet<QString> resourceIds;
     if (!resourcesValid(object.value("resources").toArray(), &resourceIds, &resourceBytes, error)

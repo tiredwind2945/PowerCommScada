@@ -430,3 +430,5 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 [工程配置 v1](project/engineering/v1/README.md) 登记保留工程的首次初始化、多来源/多文件输入、只读检查、原子生成和提交查证。正式 SCADA Web 使用这些中心接口，原型的浏览器存储与模拟启用不参与正式流程。新增 schema 33 的 `project.engineeringSetups` / `project.engineeringOperations` 参与器，完整工程保留输入附件、映射和生成基线，完整备份另保留不可执行的操作凭证；备份生产注册共 35 项，旧 source 30/31/32 保持原参与器范围。
 
 实际首范围为 UTF-8 CSV/TSV、XLSX 与 IEC104 三种已有点类型；CAD 为可选 ASCII DXF 原始附件，转换与定位仍使用既有编辑器。生成不连接装置、不改变 activeRevision；启用沿既有授权发布。接口、预算、权限和验证记录见[实施说明](../docs/interfaces/工程初始化与自动组态接口.md)。
+
+2026-10-16 DWG 工程输入增量：原件新增 `dwg` 格式，授权临时转换 `POST /api/v1/engineering/cad-convert` 保留版本、摘要与同条工程导入复合授权，不改变 activeRevision。隔离宿主、预算、错误码与依赖配置见 [DWG 转换](project/engineering/v1/DWG转换.md)。

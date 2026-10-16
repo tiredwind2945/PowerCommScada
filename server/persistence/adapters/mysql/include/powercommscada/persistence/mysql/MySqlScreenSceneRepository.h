@@ -21,7 +21,7 @@ public:
         QStringView projectId, QStringView revisionId) override;
     DbResult<screens::ScreenSaveResult> saveDraft(
         const screens::ScreenSceneRecord &record, quint64 expectedScreenRowVersion,
-        quint64 expectedRevisionRowVersion) override;
+        quint64 expectedRevisionRowVersion, std::function<bool()> authorize = {}) override;
 
 private:
     class Impl;

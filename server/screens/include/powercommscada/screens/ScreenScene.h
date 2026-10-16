@@ -5,6 +5,8 @@
 #include <QString>
 #include <QVector>
 
+namespace powercommscada::equipment { struct EquipmentDirectory; }
+
 namespace powercommscada::screens {
 
 inline constexpr qsizetype MaximumScreenSceneBytes = 2 * 1024 * 1024;
@@ -43,6 +45,9 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene,
                        QString *error = nullptr);
 bool validateScreenSceneRecord(const ScreenSceneRecord &record,
                                QString *error = nullptr);
+bool validateCadBackground(const QJsonValue &background, QString *error = nullptr);
+bool validateScreenEquipmentReferences(const QJsonObject &scene,
+    const equipment::EquipmentDirectory &directory, QString *error = nullptr);
 /// Input must have passed decodeScreenScene. Unique point/node pairs only.
 QVector<ScreenPointReference> screenPointReferences(const QJsonObject &scene);
 

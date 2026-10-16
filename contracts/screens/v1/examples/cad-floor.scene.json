@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "projectId": "project-1",
+  "screenId": "cad-file-floor1",
+  "name": "一层",
+  "width": 1600,
+  "height": 1000,
+  "background": "#ffffff",
+  "gridSize": 20,
+  "elements": [
+    {
+      "id": "placed-1",
+      "kind": "roundRectangle",
+      "x": 250,
+      "y": 200,
+      "width": 210,
+      "height": 38,
+      "rotation": 0,
+      "layer": 0,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "#ffffff",
+      "strokeWidth": 2,
+      "text": "消防设备",
+      "cornerRadius": 12,
+      "groupId": "placed-device-1",
+      "equipmentId": "device-1"
+    },
+    {
+      "id": "placed-2",
+      "kind": "value",
+      "x": 250,
+      "y": 244,
+      "width": 210,
+      "height": 30,
+      "rotation": 0,
+      "layer": 0,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "状态",
+      "groupId": "placed-device-1",
+      "equipmentId": "device-1",
+      "binding": {
+        "pointId": "point-1",
+        "nodeId": "node-1",
+        "property": "value",
+        "unit": "",
+        "decimals": 2,
+        "states": [
+          {
+            "value": "false",
+            "label": "0",
+            "color": "#33465f"
+          },
+          {
+            "value": "true",
+            "label": "1",
+            "color": "#33465f"
+          },
+          {
+            "value": "off",
+            "label": "off",
+            "color": "#33465f"
+          },
+          {
+            "value": "on",
+            "label": "on",
+            "color": "#33465f"
+          },
+          {
+            "value": "intermediate",
+            "label": "中间态",
+            "color": "#33465f"
+          },
+          {
+            "value": "indeterminate",
+            "label": "不确定",
+            "color": "#33465f"
+          }
+        ]
+      }
+    }
+  ],
+  "resources": [],
+  "cadBackground": {
+    "schemaVersion": 1,
+    "sourceFileId": "file-floor1",
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceName": "一层.dxf",
+    "stationId": "station-1",
+    "areaId": "area-1",
+    "unitsConfirmed": true,
+    "transform": {
+      "scale": 45.2,
+      "offsetX": 122,
+      "offsetY": 952
+    },
+    "plan": {
+      "schemaVersion": 1,
+      "units": "m",
+      "layers": [
+        {
+          "name": "WALL",
+          "count": 1
+        }
+      ],
+      "segments": [
+        {
+          "a": [
+            0,
+            0
+          ],
+          "b": [
+            30,
+            20
+          ],
+          "layer": "WALL"
+        }
+      ],
+      "polygons": [],
+      "texts": [
+        {
+          "text": "设备室",
+          "x": 10,
+          "y": 10,
+          "layer": "WALL"
+        }
+      ],
+      "bounds": [
+        0,
+        0,
+        30,
+        20
+      ],
+      "warnings": []
+    }
+  }
+}

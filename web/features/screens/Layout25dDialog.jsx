@@ -6,6 +6,7 @@ import {stationSymbols} from './station/catalog.mjs';
 import {isometricSymbols} from './isometric/catalog.mjs';
 import {createDefaultLayout25d, createLayout25dScene, normalizeLayout25d, validateLayout25d} from './layout-25d.mjs';
 import './layout-25d.css';
+import {convertDwgFile} from './cad-conversion-client.mjs';
 
 const MAX_DXF_BYTES = 80 * 1024 * 1024, MAX_JSON_BYTES = 256 * 1024;
 const presets = [{id: 'environment', label: '动环布局', detail: '环境监测与辅助设备'},
@@ -47,7 +48,7 @@ const sourceRange = (values, layers) => {
 };
 
 /** Generates a new, unsaved SCADA scene. CAD is only a local layout reference. */
-export function Layout25dDialog({projectId, onGenerate, onClose}) {
+export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose}) {
   const [layout, setLayout] = useState(() => createDefaultLayout25d('environment'));
   const [preset, setPreset] = useState('environment'), [source, setSource] = useState('preset');
   const [screenId, setScreenId] = useState(() => `layout-25d-${Date.now().toString(36)}`);
@@ -58,6 +59,7 @@ export function Layout25dDialog({projectId, onGenerate, onClose}) {
   const [origin, setOrigin] = useState([0,0]), [selectedRoom, setSelectedRoom] = useState(''), [drag, setDrag] = useState(null);
   const worker = useRef(null), pending = useRef(new Map()), requestId = useRef(0), generation = useRef(0), mounted = useRef(true);
   const dragStart = useRef(null), downloadUrls = useRef(new Set());
+  const conversion=useRef(null);
   const signature = JSON.stringify([layers,range]);
   const planReady = Boolean(plan && signature === appliedSignature);
   const coordinateLimit = layout.units === 'mm' ? 10000000 : 10000;
@@ -82,6 +84,7 @@ export function Layout25dDialog({projectId, onGenerate, onClose}) {
   }, [selected,plan,origin]);
 
   function stopWorker() {
+    conversion.current?.abort();conversion.current=null;
     worker.current?.terminate();worker.current = null;
     const error = Object.assign(new Error('CAD 读取已取消。'), {name: 'AbortError'});
     for (const request of pending.current.values()) request.reject(error);
@@ -130,9 +133,10 @@ export function Layout25dDialog({projectId, onGenerate, onClose}) {
     const file = event.target.files?.[0];event.target.value = '';
     if (!file) return;
     const type = file.name.toLowerCase();
-    if (type.endsWith('.dwg')) {setReadError('当前网页不能直接读取 DWG。请用 CAD 软件将图纸另存为 DXF（文本格式），再选择转换后的 .dxf 文件。');return;}
+    const dwg=type.endsWith('.dwg');
     const json = type.endsWith('.json');
-    if (!json && !type.endsWith('.dxf')) {setReadError('请选择 ASCII DXF 或布局 JSON 文件。');return;}
+    if (!json && !dwg && !type.endsWith('.dxf')) {setReadError('请选择 ASCII DXF、DWG 或布局 JSON 文件。');return;}
+    if(dwg&&file.size>2*1024*1024){setReadError('DWG 原件不能超过 2 MiB，请先裁剪图纸。');return;}
     if (file.size > (json ? MAX_JSON_BYTES : MAX_DXF_BYTES)) {
       setReadError(json ? '布局 JSON 文件不能超过 256 KiB。' : 'DXF 文件不能超过 80 MiB。');return;
     }
@@ -143,7 +147,10 @@ export function Layout25dDialog({projectId, onGenerate, onClose}) {
         if (!mounted.current || token !== generation.current) return;
         setLayout(value);setSource('json');setPlan(null);setCadInfo(null);setOrigin([0,0]);setSelectedRoom('');setFileName(file.name);
       } else {
-        const info = await readInWorker('load',{file});
+        conversion.current?.abort();const abort=new AbortController();conversion.current=abort;
+        const converted=dwg?await convertDwgFile({projectId,csrfToken,signal:abort.signal,isCurrent:()=>mounted.current&&token===generation.current},file):file;
+        if(!mounted.current||token!==generation.current)return;
+        const info = await readInWorker('load',{file:converted});
         if (!mounted.current || token !== generation.current) return;
         const selectedLayers = info.layers.map(layer => layer.name);
         setCadInfo(info);setLayers(selectedLayers);setRange(['','','','']);setSource('cad');setFileName(file.name);
@@ -263,10 +270,10 @@ export function Layout25dDialog({projectId, onGenerate, onClose}) {
     </div>
     <div className="sc-layout25d-sources">{presets.map(item => <button type="button" key={item.id} aria-pressed={source === 'preset' && preset === item.id}
       onClick={() => choosePreset(item.id)}><strong>{item.label}</strong><span>{item.detail}</span></button>)}
-      <label className="sc-layout25d-file">导入 DXF / 布局<input aria-label="导入 ASCII DXF 或布局 JSON" type="file" accept=".dxf,.json" onChange={importFile} />
-        <span>DXF ≤ 80 MiB · JSON ≤ 256 KiB</span></label>
+      <label className="sc-layout25d-file">导入 CAD / 布局<input aria-label="导入 ASCII DXF、DWG 或布局 JSON" type="file" accept=".dxf,.dwg,.json" onChange={importFile} />
+        <span>DXF ≤ 80 MiB · DWG ≤ 2 MiB · JSON ≤ 256 KiB</span></label>
     </div>
-    <p className="sc-layout25d-note">支持 DXF 文本格式和布局 JSON。DWG 请先用 CAD 软件另存为 DXF，或使用本机转换工具。CAD 线条与文字供布局参考；房间、设备和名称需核对，墙高为示意。</p>
+    <p className="sc-layout25d-note">支持 DXF 文本、DWG 和布局 JSON。DWG 会发送至当前 SCADA 服务器转换，需要工程导入权限和已启用的转换器；DXF / JSON 在本机处理。CAD 线条与文字供布局参考；房间、设备和名称需核对，墙高为示意。</p>
     {busy && <div className="sc-layout25d-reading" role="status"><span>正在本机读取布局文件…</span><button type="button" onClick={() => {generation.current++;stopWorker();setBusy(false);setReadError('读取已取消，可重新选择文件。');}}>停止读取</button></div>}
     {readError && <p className="sc-error" role="alert">{readError}</p>}
     <div className="sc-layout25d-workbench">

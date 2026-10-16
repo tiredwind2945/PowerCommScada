@@ -346,6 +346,8 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     if(!p.rowCount)p.issue("POINTS_EMPTY",QStringLiteral("点表中没有可导入的数据行"));
     if(existingPoints.size()>MaximumEngineeringRows)p.issue("POINT_BUDGET",QStringLiteral("当前草稿点数超出自动组态预算"));
     if(existingChannels.size()>256||scenes.size()>screens::MaximumRevisionScreens)p.issue("MODEL_BUDGET",QStringLiteral("通道或画面数量超出预算"));
+    qsizetype sceneBytes=0;for(const auto &s:scenes)sceneBytes+=s.sceneJson.size();
+    if(sceneBytes>screens::MaximumScreenListBytes)p.issue("SCREEN_BYTES_BUDGET",QStringLiteral("全部画面内容合计超过 16 MiB，请简化 CAD 图层、裁剪范围或拆分内容"),"screens");
     plan.projection.channels=existingChannels.values();plan.projection.points=existingPoints.values();plan.projection.directory=directory;plan.projection.screens=scenes.values();
     plan.projection.generated={{"templateVersion",EngineeringTemplateVersion},{"channels",p.baselineChannels},{"points",p.baselinePoints},
         {"equipment",p.baselineEquipment},{"screens",p.baselineScreens},{"origins",p.origins},{"screenKeys",p.screenKeys},

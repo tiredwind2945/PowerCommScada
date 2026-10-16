@@ -63,8 +63,8 @@ public:
 };
 struct Harness {
     std::shared_ptr<State> s=initial();identity::BoundedAuthenticationWorker auth{[state=s](QString*){return std::make_unique<AuthBackend>(state);}};
-    app::EngineeringHttpApi api{auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};}};
-    Harness(){if(!auth.start())qFatal("authentication worker failed");}
+    app::EngineeringHttpApi api;
+    Harness(integration::cad::DwgConverter converter={}):api(auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};},std::move(converter)){if(!auth.start())qFatal("authentication worker failed");}
     ~Harness(){api.stop();auth.stop();}
     transport::HttpRequest request(QString action="setup",bool post=false) {
         transport::HttpRequest r;r.method=post?"POST":"GET";r.path="/api/v1/engineering/"+action;r.query="projectId=project-1";
@@ -82,6 +82,24 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void cadConversionIsAuthorizedBoundedAndDoesNotWrite() {
+        int calls=0;bool authorized=false;Harness h([&](QByteArrayView input,const std::function<bool()> &authorize){++calls;authorized=authorize();return integration::cad::DwgConversionResult{"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n",{},200};});
+        QByteArray raw("AC1032");raw.append(QByteArray(128,'\0'));
+        auto r=h.request("cad-convert",true);QJsonObject body{{"schemaVersion","1"},{"projectId","project-1"},{"sourceSha256",QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())},{"contentBase64",QString::fromLatin1(raw.toBase64())}};
+        auto encode=[&]{r.body=QJsonDocument(body).toJson(QJsonDocument::Compact);};encode();
+        auto response=wait(h.api.convertCad(r));QCOMPARE(response.status,200);QCOMPARE(json(response)["sourceSha256"],body["sourceSha256"]);QCOMPARE(json(response)["format"].toString(),QString("dxf"));QCOMPARE(calls,1);QVERIFY(authorized);QCOMPARE(h.s->factories.load(),0);QCOMPARE(h.s->writes.load(),0);
+        auto invalid=r;invalid.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.convertCad(invalid)).status,403);
+        body["sourceSha256"]=QString(64,'0');encode();QCOMPARE(wait(h.api.convertCad(r)).status,422);QCOMPARE(calls,1);
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding({"project.read","project.edit"}),binding(permissions(),identity::ScopeType::Point)};}
+        QCOMPARE(wait(h.api.convertCad(r)).status,403);QCOMPARE(calls,1);
+        Harness absent;auto other=absent.request("cad-convert",true);body["sourceSha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());other.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(absent.api.convertCad(other)).status,503);
+    }
+    void conversionResultIsSuppressedAfterRevocation() {
+        std::shared_ptr<State> state;Harness h([&](QByteArrayView,const std::function<bool()> &){QMutexLocker lock(&state->mutex);state->authorization.bindings.clear();return integration::cad::DwgConversionResult{"private drawing geometry",{},200};});state=h.s;
+        QByteArray raw("AC1032");raw.append(QByteArray(128,'\0'));auto r=h.request("cad-convert",true);
+        r.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"sourceSha256",QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())},{"contentBase64",QString::fromLatin1(raw.toBase64())}}).toJson(QJsonDocument::Compact);
+        const auto response=wait(h.api.convertCad(r));QCOMPARE(response.status,403);QVERIFY(!response.body.contains("contentBase64"));QCOMPARE(h.s->writes.load(),0);
+    }
     void sessionOriginCsrfAndDuplicateParametersFailBeforeBackend() {
         Harness h;auto r=h.planRequest();r.headers.remove("cookie");QCOMPARE(wait(h.api.plan(r)).status,401);
         r=h.planRequest();r.headers["origin"]="https://attacker.example";QCOMPARE(wait(h.api.plan(r)).status,403);

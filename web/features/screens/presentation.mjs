@@ -40,3 +40,7 @@ export function pointKindLabel(kind) {
     uint64: '无符号 64 位整数', float64: '浮点数', decimal: '精确十进制',
     enumeration: '枚举', text: '文本'}[kind] || '未知类型';
 }
+export function usesValueLegend(scene) {
+  return scene.elements.filter(element=>element.binding||Object.keys(element.statusBindings||{}).length)
+    .every(element=>['text','value'].includes(element.kind)&&!Object.keys(element.statusBindings||{}).length);
+}

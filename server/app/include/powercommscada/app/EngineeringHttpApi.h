@@ -4,6 +4,7 @@
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
 #include "powercommscada/project/IEngineeringSetupRepository.h"
+#include "powercommscada/integration/cad/OdaDwgConverter.h"
 #include <QMutex>
 #include <QThreadPool>
 
@@ -15,7 +16,7 @@ public:
     static constexpr qsizetype MaximumInFlight=4;
     static constexpr qsizetype MaximumBodyBytes=project::MaximumEngineeringSetupBytes+8192;
     using NodesForProject=std::function<QStringList(QStringView)>;
-    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={});
+    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={});
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
@@ -24,12 +25,14 @@ public:
     QFuture<transport::HttpResponse> generate(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> operation(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> file(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> convertCad(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Setup,Initialize,Save,Plan,Generate,Operation,File};
+    enum class Mode {Setup,Initialize,Save,Plan,Generate,Operation,File,ConvertCad};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;
+    integration::cad::DwgConverter m_dwgConverter;
     QThreadPool m_pool;mutable QMutex m_mutex;qsizetype m_inFlight=0;quint64 m_rejected=0;bool m_stopping=false;
 };
 }

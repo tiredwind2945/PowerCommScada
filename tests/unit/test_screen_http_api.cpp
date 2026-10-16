@@ -151,8 +151,9 @@ public:
                 return okay(std::optional{record});
         return okay(std::optional<screens::ScreenSceneRecord>{});
     }
-    persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &candidate, quint64 expectedScreen, quint64 expectedRevision) override
+    persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &candidate, quint64 expectedScreen, quint64 expectedRevision, std::function<bool()> authorize = {}) override
     {
+        if(authorize&&!authorize())return persistence::DbResult<screens::ScreenSaveResult>::failure({persistence::DbErrorCode::PermissionDenied,{},{},false});
         QMutexLocker lock(&m_state->mutex);
         if (m_state->conflictOnSave || expectedRevision != m_state->draft.rowVersion) return conflict<screens::ScreenSaveResult>();
         if (m_state->unknownCommit) return persistence::DbResult<screens::ScreenSaveResult>::failure(
@@ -320,6 +321,17 @@ private slots:
         QCOMPARE(wait(h.api.saveDraft(request)).status, 403);
         QCOMPARE(h.state->factories.load(), 0);
         QCOMPARE(h.state->saves.load(), 0);
+    }
+    void positionedEquipmentRequiresReadAndScreenActionInTheSameGrant()
+    {
+        Harness h;auto input=scene();auto elements=input["elements"].toArray();auto element=elements[0].toObject();element["equipmentId"]="device-1";elements[0]=element;input["elements"]=elements;
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(input))).status,403);
+        h.state->authorization.bindings.append(binding("equipment.read",identity::ScopeType::Project,"project-1"));
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(input))).status,403);
+        QCOMPARE(h.state->saves.load(),0);
+        h.state->authorization.bindings[0].permissions.insert("equipment.read");
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(input))).status,200);
+        QCOMPARE(h.state->saves.load(),1);
     }
     void rejectsOversizeAndUnknownFields()
     {
