@@ -78,8 +78,11 @@ struct Planner {
     QJsonObject merge(const QString &kind,const QString &id,const QJsonObject &previous,
         const QJsonObject &current,const QJsonObject &proposed) {
         if(previous.isEmpty()) {
-            if(!current.isEmpty())issue("UNOWNED_COLLISION",QStringLiteral("生成对象与已有人工对象冲突：%1").arg(id),"conflicts",{}, {},0,{},kind+"."+id);
-            return current.isEmpty()?proposed:current;
+            if(current.isEmpty())return proposed;
+            const auto key=kind+"."+id,choice=resolutions.value(key).toString();
+            if(choice=="use_source")return proposed;
+            if(choice!="keep_manual")issue("UNOWNED_COLLISION",QStringLiteral("生成对象与已有人工对象冲突：%1").arg(id),"conflicts",{}, {},0,{},key);
+            return current;
         }
         if(current.isEmpty()) {
             const auto key=kind+"."+id+".missing";

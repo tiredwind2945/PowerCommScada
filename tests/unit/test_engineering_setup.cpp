@@ -71,6 +71,66 @@ private slots:
         QCOMPARE(plan.projection.points.size(),old.size());for(int i=0;i<old.size();++i){QCOMPARE(plan.projection.points[i].pointId,old[i].pointId);QCOMPARE(plan.projection.points[i].iec104Inputs[0].bindingId,old[i].iec104Inputs[0].bindingId);}
         QVERIFY(plan.sha256!=planEngineeringSetup(generated(),{"node-1"}).sha256);
     }
+    void existingManualObjectsRequireAndHonorAnExplicitChoice_data() {
+        QTest::addColumn<QString>("kind");QTest::addColumn<QString>("choice");
+        for(const auto &kind:QStringList{"channel","point","equipment","screen"})
+            for(const auto &choice:QStringList{"keep_manual","use_source"})
+                QTest::newRow(qPrintable(kind+"-"+choice))<<kind<<choice;
+    }
+    void existingManualObjectsRequireAndHonorAnExplicitChoice() {
+        QFETCH(QString,kind);QFETCH(QString,choice);
+        auto s=snapshot();const auto initial=planEngineeringSetup(s,{"node-1"});QVERIFY(initial.ready);
+        QString id,field;QJsonValue manualValue,sourceValue;
+        if(kind=="channel") {
+            auto channel=initial.projection.channels.first();id=channel.channelId;field="iec104Client";
+            sourceValue=initial.projection.generated["channels"].toObject()[id].toObject()[field];
+            channel.iec104Client->port=2504;s.channels.append(channel);
+            auto settings=sourceValue.toObject();settings["port"]=2504;manualValue=settings;
+        } else if(kind=="point") {
+            auto point=initial.projection.points.first();id=point.pointId;field="name";sourceValue=point.name;
+            point.name="Manual point label";manualValue=point.name;s.points.append(point);
+        } else if(kind=="equipment") {
+            auto directory=initial.projection.directory;auto device=directory.equipment.first();id=device.equipmentId;field="name";sourceValue=device.name;
+            device.name="Manual equipment label";manualValue=device.name;directory.equipment={device};
+            s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(directory)};
+        } else {
+            auto screen=initial.projection.screens.first();id=screen.screenId;field="name";
+            auto scene=QJsonDocument::fromJson(screen.sceneJson).object();sourceValue=scene[field];
+            scene[field]="Manual screen label";manualValue=scene[field];screen.sceneJson=encoded(scene);s.screens.append(screen);
+        }
+        const auto key=kind+"."+id;
+        const auto blocked=planEngineeringSetup(s,{"node-1"});QVERIFY(!blocked.ready);QVERIFY(has(blocked,"UNOWNED_COLLISION"));
+        bool located=false;for(const auto &v:blocked.report["issues"].toArray())
+            located|=v.toObject()["code"]=="UNOWNED_COLLISION"&&v.toObject()["resolutionKey"]==key;
+        QVERIFY(located);
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["resolutions"]=QJsonObject{{key,"retain"}};s.setup.setupJson=encoded(input);
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"UNOWNED_COLLISION"));
+        input["resolutions"]=QJsonObject{{key,choice}};s.setup.setupJson=encoded(input);
+        const auto resolved=planEngineeringSetup(s,{"node-1"});QVERIFY2(resolved.ready,qPrintable(QString::fromUtf8(encoded(resolved.report))));
+        const auto expected=choice=="keep_manual"?manualValue:sourceValue;
+        auto selected=[&](const EngineeringPlan &plan)->QJsonValue {
+            if(kind=="channel")return QJsonDocument::fromJson(encodeIec104ClientSettings(*plan.projection.channels.first().iec104Client)).object();
+            if(kind=="point"){for(const auto &point:plan.projection.points)if(point.pointId==id)return point.name;}
+            if(kind=="equipment"){for(const auto &device:plan.projection.directory.equipment)if(device.equipmentId==id)return device.name;}
+            if(kind=="screen"){for(const auto &screen:plan.projection.screens)if(screen.screenId==id)return QJsonDocument::fromJson(screen.sceneJson).object()[field];}
+            return {};
+        };
+        QCOMPARE(selected(resolved),expected);
+        const auto collection=kind=="equipment"?QString("equipment"):kind+"s";
+        QCOMPARE(resolved.projection.generated[collection].toObject()[id],initial.projection.generated[collection].toObject()[id]);
+        s.channels=resolved.projection.channels;s.points=resolved.projection.points;s.screens=resolved.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(resolved.projection.directory)};
+        input["generated"]=resolved.projection.generated;input["resolutions"]=QJsonObject{};s.setup.setupJson=encoded(input);++s.revision.rowVersion;
+        const auto reimported=planEngineeringSetup(s,{"node-1"});QVERIFY2(reimported.ready,qPrintable(QString::fromUtf8(encoded(reimported.report))));
+        QCOMPARE(selected(reimported),expected);QVERIFY(!has(reimported,"UNOWNED_COLLISION"));QVERIFY(s.project.activeRevisionId.isEmpty());
+    }
+    void keepingManualChannelDoesNotBypassInputValidation() {
+        auto s=snapshot();auto channel=planEngineeringSetup(s,{"node-1"}).projection.channels.first();
+        channel.enabled=false;s.channels.append(channel);
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["resolutions"]=QJsonObject{{"channel."+channel.channelId,"keep_manual"}};
+        s.setup.setupJson=encoded(input);const auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY(!plan.ready);QVERIFY(!has(plan,"UNOWNED_COLLISION"));QVERIFY(has(plan,"CHANNEL_DISABLED"));
+    }
     void manualOverridesAreKeptAndConcurrentSourceEditsNeedResolution() {
         auto s=generated();auto point=std::find_if(s.points.begin(),s.points.end(),[](const auto&p){return p.name=="Temperature";});QVERIFY(point!=s.points.end());point->name="Operator label";
         auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));

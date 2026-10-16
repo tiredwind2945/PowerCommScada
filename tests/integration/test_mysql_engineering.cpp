@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+#include "powercommscada/persistence/mysql/MySqlScreenSceneRepository.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QTest>
@@ -74,6 +75,45 @@ private slots:
         QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(33));QCOMPARE(captured.value().tableCounts.size(),45);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
         PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(33,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),35);
 
+    }
+    void manualScreenCollisionResolutionPersists_data() {
+        QTest::addColumn<QString>("choice");
+        QTest::newRow("keep_manual")<<QString("keep_manual");
+        QTest::newRow("use_source")<<QString("use_source");
+    }
+    void manualScreenCollisionResolutionPersists() {
+        QFETCH(QString,choice);
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="engineering-test";options.backupConfirmed=true;
+        QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="collision-"+choice;p.name="Manual scene project";QVERIFY(projects.value()->create(p));
+        const auto revisionId=p.projectId+"-draft";
+        auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
+        QVERIFY(repository->initialize(p.projectId,revisionId,1,p.name,u"auxiliary",context("collision-initialize-"+choice)));
+        auto initial=repository->snapshot(p.projectId,revisionId);QVERIFY(initial);
+        QVERIFY(repository->save(initial.value(),1,inputs(p.projectId),context("collision-input-"+choice)));
+        auto source=repository->snapshot(p.projectId,revisionId);QVERIFY(source);const auto candidate=planEngineeringSetup(source.value(),{"node-1"});QVERIFY(candidate.ready);
+        auto manual=candidate.projection.screens.first();auto scene=QJsonDocument::fromJson(manual.sceneJson).object();const QJsonValue sourceName=scene["name"];
+        scene["name"]="Manual screen";scene["elements"]=QJsonArray{scene["elements"].toArray().first()};manual.sceneJson=QJsonDocument(scene).toJson(QJsonDocument::Compact);
+        auto screens=MySqlScreenSceneRepository::connect(config,{});QVERIFY(screens);
+        QVERIFY(screens.value()->saveDraft(manual,0,source.value().revision.rowVersion));
+        source=repository->snapshot(p.projectId,revisionId);QVERIFY(source);const auto conflict=planEngineeringSetup(source.value(),{"node-1"});QVERIFY(!conflict.ready);
+        auto input=QJsonDocument::fromJson(source.value().setup.setupJson).object();input["resolutions"]=QJsonObject{{"screen."+manual.screenId,choice}};
+        QVERIFY(repository->save(source.value(),source.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("collision-choice-"+choice)));
+        source=repository->snapshot(p.projectId,revisionId);QVERIFY(source);const auto resolved=planEngineeringSetup(source.value(),{"node-1"});QVERIFY2(resolved.ready,qPrintable(QString::fromUtf8(QJsonDocument(resolved.report).toJson())));
+        QVERIFY(repository->generate(source.value(),resolved,context("collision-generate-"+choice)));
+        const auto persisted=screens.value()->find(p.projectId,revisionId,manual.screenId);QVERIFY(persisted&&persisted.value());
+        const auto expected=choice=="keep_manual"?scene["name"]:sourceName;
+        QCOMPARE(QJsonDocument::fromJson(persisted.value()->sceneJson).object()["name"],expected);
+        auto readback=repository->snapshot(p.projectId,revisionId);QVERIFY(readback);QCOMPARE(readback.value().screens.size(),2);QVERIFY(readback.value().project.activeRevisionId.isEmpty());
+        input=QJsonDocument::fromJson(readback.value().setup.setupJson).object();input["resolutions"]=QJsonObject{};
+        QVERIFY(repository->save(readback.value(),readback.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("collision-reimport-"+choice)));
+        readback=repository->snapshot(p.projectId,revisionId);QVERIFY(readback);const auto again=planEngineeringSetup(readback.value(),{"node-1"});QVERIFY(again.ready);
+        QVERIFY(repository->generate(readback.value(),again,context("collision-regenerate-"+choice)));
+        const auto reimported=screens.value()->find(p.projectId,revisionId,manual.screenId);QVERIFY(reimported&&reimported.value());
+        QCOMPARE(QJsonDocument::fromJson(reimported.value()->sceneJson).object()["name"],expected);
     }
 };
 QTEST_GUILESS_MAIN(MySqlEngineeringTest)
