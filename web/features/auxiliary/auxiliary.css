@@ -1,0 +1,36 @@
+/* Host boundaries only. All page layout, themes, panels, markers, dialogs and
+   navigation come directly from aux-control-review's original stylesheets. */
+.aux-native{position:relative;height:100dvh;min-width:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;isolation:isolate}
+.aux-native .topbar{position:absolute}
+.aux-native .bottom-navigation{position:absolute}
+.aux-native .overlay-backdrop,.aux-native .drawer,.aux-native .modal,.aux-native .appearance-panel{position:absolute}
+.aux-native[data-preview=true]{height:760px;max-height:90dvh;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.aux-native .drawer-readings{display:block}
+.aux-native .drawer-readings>.facts{margin-block:12px 18px}
+.aux-native .facts dd{overflow-wrap:anywhere}
+.aux-native .drawer-readings>.drawer-actions{margin-bottom:24px}
+.aux-native .aux-location{min-width:0;width:100%;background:var(--surface)}
+.aux-native .aux-location>header{display:flex;gap:12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+.aux-native .aux-location>header h3{margin:0 auto 0 0}
+.aux-native .aux-location>header label{font-size:12px;display:flex;align-items:center;gap:8px}
+.aux-native .aux-location>p{padding:12px 14px;color:var(--muted);font-size:12px}
+.aux-native .aux-location-canvas{overflow:auto;max-height:650px}
+.aux-native .aux-location-canvas .sc-scene{max-width:none;margin:12px auto}
+.aux-native .station-view-body [data-aux-location-root]{width:100%;height:100%;overflow:auto}
+.aux-native .aux-monitor-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
+.aux-monitor-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.aux-monitor-switch button{border:1px solid #e2e8f0;border-radius:5px;background:#fff;padding:8px 12px;color:#526278;font-size:12px;cursor:pointer}
+.aux-monitor-switch button[aria-pressed=true]{background:#edf4ff;color:#1768e8}
+.aux-monitor-switch button:disabled{opacity:.45;cursor:default}
+.aux-native .aux-monitor-switch button{color:var(--ink);border-color:var(--line);background:var(--surface)}
+.aux-native .aux-monitor-switch button[aria-pressed=true]{color:var(--blue);background:var(--blue-soft)}
+/* A mounted native page uses its own original topbar. Other workspaces retain
+   the same shell and all its actions remain reachable through native callbacks. */
+body:has(.aux-monitor .aux-prototype-host[data-preview=false])>.brand-bar{display:none}
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]) .aux-monitor{position:fixed;inset:0;z-index:80;background:#f4f6f9}
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]) .ops-tabs,
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]) #back-to-workspaces,
+body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:none}
+
+.aux-prototype-host{display:block;height:100dvh;min-width:0;background:#f4f6f9}
+.aux-prototype-host[data-preview=true]{height:760px;max-height:90dvh;overflow:auto}

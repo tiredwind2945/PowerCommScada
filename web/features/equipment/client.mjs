@@ -7,7 +7,9 @@ export function createEquipmentClient(context,fetcher=globalThis.fetch){
   const request=createScadaRequester(fetcher),points=createScadaPointClient(context,fetcher);
   const query=fields=>new URLSearchParams({projectId:context.projectId,...fields}).toString();
   function directory(body,draft){
-    if(!exact(body,['schemaVersion','projectId','revisionId','revisionRowVersion','rowVersion','directory']) || body.schemaVersion!==1 || body.projectId!==context.projectId || !validId(body.revisionId) || draft && body.revisionId!==context.revisionId || !validVersion(body.revisionRowVersion) || body.revisionRowVersion==='0' || !validVersion(body.rowVersion) || body.directory?.projectId!==context.projectId || validateDirectory(body.directory).length)fail('设备目录的范围、版本或内容不匹配。');
+    const fields=['schemaVersion','projectId','revisionId','revisionRowVersion','rowVersion','directory'];
+    if(!draft && body && Object.hasOwn(body,'projectScheme'))fields.push('projectScheme');
+    if(!exact(body,fields) || Object.hasOwn(body||{},'projectScheme') && !['auxiliary','central','forward','custom'].includes(body.projectScheme) || body.schemaVersion!==1 || body.projectId!==context.projectId || !validId(body.revisionId) || draft && body.revisionId!==context.revisionId || !validVersion(body.revisionRowVersion) || body.revisionRowVersion==='0' || !validVersion(body.rowVersion) || body.directory?.projectId!==context.projectId || validateDirectory(body.directory).length)fail('设备目录的范围、版本或内容不匹配。');
     return body;
   }
   function receipt(body,operationId){

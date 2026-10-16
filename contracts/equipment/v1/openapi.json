@@ -182,7 +182,8 @@
           "503": {
             "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
           }
-        }
+        },
+        "description": "读取当前已发布设备目录及 projectScheme（auxiliary/central/forward/custom）。方案从同一生效修订读取，仅用于默认画面呈现；无方案旧工程返回 custom。仍须同一条工程范围绑定同时具有 equipment.read 和 point.read，返回前再次复核授权及工程版本。"
       }
     },
     "/api/v1/equipment/operations": {

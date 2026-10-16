@@ -85,3 +85,5 @@ Scene v1 可选 `navigation: {placement: 'bottom', groupId}` 显式引用现有�
 ## DWG 服务器转换（2026-10-16）
 
 工程资料和 2.5D 弹窗均可选择 DWG（最多 2 MiB），需当前工程导入复合权限及部署启用的 ODA/bubblewrap 宿主。DWG 发送到本机 SCADA 转换服务，不发送至 ODA 云端；DXF/JSON 仍使用既有本地 Worker。原始工程 DWG 与转换出的底图同时保留各自含义，替换不重建设备/点身份。具体配置、预算、错误码和平台范围见 [DWG 转换](../../../contracts/project/engineering/v1/DWG转换.md)。上文“DWG 须先手工转换”为此次增量前的使用方式。
+
+2026-10-16 默认画面入口调整：正式辅控工程改由 `features/auxiliary/` 的固定业务页面呈现，工程资料中的辅控预览也使用真实设备草稿。本文的图元编辑器和辅控八页套包继续作为备选，集控仍以图元组态为主要方式；已有场景不改写。可选设备位置视图复用本文 Scene v1、CAD 底图与设备关联。详见[正式辅控模块](../auxiliary/README.md)。

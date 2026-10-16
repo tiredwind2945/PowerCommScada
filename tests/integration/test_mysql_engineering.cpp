@@ -52,6 +52,8 @@ private slots:
         auto replay=repository->initialize(p.projectId,u"draft-1",1,u"Actual auxiliary project",u"auxiliary",init);QVERIFY(replay&&replay.value().replayed);
         auto project=projects.value()->findById(p.projectId);QVERIFY(project&&project.value());QCOMPARE(project.value()->name,QString("Actual auxiliary project"));QVERIFY(project.value()->activeRevisionId.isEmpty());
         auto initial=repository->snapshot(p.projectId,u"draft-1");QVERIFY2(initial,initial?"":qPrintable(initial.error().diagnosticCode));QVERIFY(initial.value().channels.isEmpty());
+        auto scheme=repository->projectScheme(p.projectId,u"draft-1");QVERIFY(scheme);QCOMPARE(scheme.value(),QString("auxiliary"));
+        QVERIFY(!repository->projectScheme(u"other-project",u"draft-1"));
         auto saved=repository->save(initial.value(),1,inputs(p.projectId),context("save-1"));QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
         auto stale=repository->save(initial.value(),1,inputs(p.projectId),context("stale-save"));QVERIFY(!stale);QCOMPARE(stale.error().code,DbErrorCode::Conflict);
         auto source=repository->snapshot(p.projectId,u"draft-1");QVERIFY(source);QCOMPARE(source.value().revision.rowVersion,quint64(2));

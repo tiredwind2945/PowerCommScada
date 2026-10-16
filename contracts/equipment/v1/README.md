@@ -13,6 +13,8 @@
 
 接口定义见 `openapi.json`，目录 schema 见 `equipment-directory.schema.json`，写入与读响应/回执 schema 见 `equipment-api.schema.json`。版本及所有 64 位整数使用十进制字符串；属性 `bool` 是 JSON 布尔，`int64`/`decimal`、日期、UTC 日期时间及其他属性值是字符串。未知字段、未知类型、类型错误和无效引用拒绝。
 
+2026-10-16 兼容新增：published 响应携带可选 `projectScheme: auxiliary|central|forward|custom`，从相同已发布修订的既有工程资料读取，无资料的旧工程为 `custom`；草稿响应不增加此字段。方案仅决定默认呈现，不是产品能力或授权。正式客户端接受旧响应，缺省保持图元画面；`auxiliary` 默认固定辅控业务页面，可显式切换原图元画面。模块按已发布设备类别装配，点值经现有运行目录解析可信来源并逐点授权，未映射类别放入“其他设备”，不按名称猜分类。本增量不新增实体、迁移、点表或执行权限。
+
 记录级工程包载荷见 `equipment-package.schema.json`。目录参与 `FullProject` / `FullBackup`，本切片明确拒绝 `SanitizedTemplate`；操作证据仅参与 `FullBackup`，普通导入及克隆不安装原成功操作回执。记录编解码不代表完整工程包执行任务已经完成。
 
 保存同时校验修订和目录版本。`operationId` 在工程内唯一，相同身份及完整输入摘要重放返回原回执；同 ID 不同输入拒绝。回执包含工程、修订、操作 ID、目录/修订版本、内容摘要及 `replayed`，不返回重复全目录。客户端重新读取目录核验。提交不确定时以原操作 ID 查询，不能换 ID 自动重放。

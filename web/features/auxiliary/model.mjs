@@ -1,0 +1,45 @@
+import {createDataClient} from '../data/client.mjs';
+import {uniqueSource,referenceKey,readingStatus,valueLabel} from '../data/model.mjs';
+export const auxiliaryModules=Object.freeze([
+  {id:'fire',label:'消防系统',icon:'fire',description:'探测器 · 手报 · 分区状态'},
+  {id:'security',label:'安防系统',icon:'security',description:'门磁 · 入侵 · 防区状态'},
+  {id:'monitoring',label:'在线监测',icon:'chart',description:'设备量测 · 在线状态'},
+  {id:'environment',label:'环境监测',icon:'environment',description:'温湿度 · 空调 · 水浸'},
+  {id:'lighting',label:'照明监视',icon:'lighting',description:'照明回路 · 开关状态'},
+  {id:'water',label:'给排水',icon:'drop',description:'水位 · 水泵 · 排水状态'},
+  {id:'power',label:'交直流电源',icon:'power',description:'电源设备 · 电压 · 电流'},
+  {id:'general',label:'其他设备',icon:'devices',description:'通用及未映射类别'}
+]);
+const categoryIds=new Set(auxiliaryModules.map(module=>module.id));
+// Categories are explicit engineering data; equipment names never classify devices.
+export const moduleFor=device=>categoryIds.has(device.category)?device.category:'general';
+export const modulesFor=devices=>auxiliaryModules.filter(module=>devices.some(device=>moduleFor(device)===module.id));
+export function slotRows(device,slots=device.slots){
+  return slots.map(slot=>({device,slot,pointId:device.pointBindings.find(binding=>binding.slotId===slot.slotId)?.pointId || ''}));
+}
+export function visiblePointIds(rows){return [...new Set(rows.map(row=>row.pointId).filter(Boolean))].slice(0,32);}
+export function slotReading(row,points,readings,preview=false){
+  if(preview)return {value:'—',status:row.pointId?'草稿预览':'待绑定',tone:'unknown',state:null};
+  if(!row.pointId)return {value:'—',status:'待绑定',tone:'unknown',state:null};
+  const point=points.find(item=>item.pointId===row.pointId);
+  if(!point)return {value:'—',status:'未同步 / 无可读来源',tone:'unknown',state:null};
+  if(!point.canReadRealtime)return {value:'—',status:'无点值读取权限',tone:'unknown',state:null};
+  const source=uniqueSource(point),reading=source?readings[referenceKey({nodeId:source.nodeId,pointId:row.pointId})]:null;
+  const status=readingStatus(point,reading);
+  return {value:valueLabel(reading?.state?.point?.value),status,tone:status==='当前有效'?'current':'unknown',state:reading?.state || null};
+}
+export async function resolveVisiblePoints(projectId,revisionId,pointIds,signal,fetcher=globalThis.fetch){
+  if(pointIds.length>32 || new Set(pointIds).size!==pointIds.length)throw new Error('当前页最多读取 32 个不同测点。');
+  const client=createDataClient({projectId,purpose:'realtime'},fetcher),pending=[...pointIds],results=new Map();let failed=false;
+  await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
+    while(pending.length && !failed && !signal?.aborted){const pointId=pending.shift();
+      let body;try{body=await client.points({projectId,exactPointId:pointId,expectedActiveRevisionId:revisionId,limit:1},signal);}catch(error){failed=true;throw error;}
+      if(body.points[0])results.set(pointId,body.points[0]);
+    }
+  }));
+  return pointIds.map(id=>results.get(id)).filter(Boolean);
+}
+export function scopedAlarms(states,devices){
+  const points=new Set(devices.flatMap(device=>device.pointBindings.map(binding=>binding.pointId)));
+  return states.filter(record=>points.has(record.rule.pointId) && (record.state.active || record.state.occurrenceId && !record.state.acknowledged));
+}

@@ -120,3 +120,9 @@ test('failed session storage blocks persistence and corrupt or wrongly scoped re
     const fake={getItem:()=>typeof value==='string'?value:JSON.stringify(value)};assert.equal(readPendingEquipmentOperation(actor,fake),null);
   }
 });
+
+test('published presentation scheme is optional and validated; draft cannot accept presentation metadata',async()=>{
+  for(const projectScheme of ['auxiliary','central','forward','custom'])assert.equal((await createEquipmentClient(context,async()=>response({...page,projectScheme})).published()).projectScheme,projectScheme);
+  await assert.rejects(createEquipmentClient(context,async()=>response({...page,projectScheme:'guessed'})).published(),{status:502});
+  await assert.rejects(createEquipmentClient(context,async()=>response({...page,projectScheme:'auxiliary'})).draft(),{status:502});
+});

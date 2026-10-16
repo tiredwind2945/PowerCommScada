@@ -1,6 +1,7 @@
 #include "powercommscada/app/EquipmentHttpApi.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include <QCryptographicHash>
@@ -120,9 +121,11 @@ public:
     std::unique_ptr<project::IProjectRepository> projects;
     std::unique_ptr<project::IProjectRevisionRepository> revisions;
     std::unique_ptr<equipment::IEquipmentRepository> equipmentRepository;
+    std::unique_ptr<persistence::mysql::MySqlEngineeringSetupRepository> engineering;
     DbResult<std::optional<project::Project>> project(QStringView id) override { return projects->findById(id); }
     DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override { return revisions->findById(id); }
     DbResult<std::optional<equipment::EquipmentDirectoryRecord>> find(QStringView p, QStringView r) override { return equipmentRepository->find(p,r); }
+    DbResult<QString> projectScheme(QStringView p, QStringView r) override { return engineering->projectScheme(p,r); }
     DbResult<equipment::EquipmentSaveResult> save(const equipment::EquipmentDirectoryRecord &r, quint64 d, quint64 v,
         QStringView operation, QStringView actor, std::function<bool()> authorize) override {
         return equipmentRepository->saveDraft(r,d,v,operation,actor,std::move(authorize));
@@ -153,9 +156,11 @@ EquipmentHttpBackendFactory createMySqlEquipmentHttpBackendFactory(AppConfig::Id
         if (!revisions) return {};
         auto equipment=persistence::mysql::MySqlEquipmentRepository::connect(config,password);
         if (!equipment) return {};
+        auto engineering=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);
+        if (!engineering) return {};
         auto result=std::make_unique<MySqlBackend>();
         result->projects=projects.takeValue(); result->revisions=revisions.takeValue();
-        result->equipmentRepository=equipment.takeValue(); return result;
+        result->equipmentRepository=equipment.takeValue();result->engineering=engineering.takeValue();return result;
     };
 }
 EquipmentHttpApi::EquipmentHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
@@ -241,6 +246,10 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpR
             equipment::EquipmentDirectory directory;directory.projectId=query.projectId;quint64 row=0;
             if(found.value()){const auto&r=*found.value();if(r.projectId!=query.projectId||r.revisionId!=query.revisionId
                 ||!equipment::validateEquipmentDirectoryRecord(r)||!equipment::decodeEquipmentDirectory(r.directoryJson,&directory))return unavailableResponse(context,false);row=r.rowVersion;}
+            QString scheme;
+            if(published){auto profile=backend->projectScheme(query.projectId,query.revisionId);
+                if(!profile)return storageError(context,profile.error());scheme=profile.value();
+                if(!QSet<QString>{"auxiliary","central","forward","custom"}.contains(scheme))return unavailableResponse(context,false);}
             auto latestProject=backend->project(query.projectId);auto latestRevision=backend->revision(query.revisionId);
             if(!latestProject)return storageError(context,latestProject.error());if(!latestRevision)return storageError(context,latestRevision.error());
             if(!latestProject.value()||!latestRevision.value()||latestProject.value()->activeRevisionId!=project.value()->activeRevisionId
@@ -248,9 +257,11 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpR
                 ||latestRevision.value()->status!=revision.value()->status)return publicError(context,409,"EQUIPMENT_VERSION_CONFLICT",QStringLiteral("工程版本已变化"));
             authorization=current();if(!sessionValid(authorization))return authError(authorization);
             if(!allows(authorization,query,false,published,false)||deadline.hasExpired())return denied(context);
-            return transport::HttpResponse::json({{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},
+            QJsonObject body{{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},
                 {"revisionRowVersion",QString::number(revision.value()->rowVersion)},{"rowVersion",QString::number(row)},
-                {"directory",equipment::equipmentDirectoryToJson(directory)}});
+                {"directory",equipment::equipmentDirectoryToJson(directory)}};
+            if(published)body.insert("projectScheme",scheme);
+            return transport::HttpResponse::json(body);
         };
         auto response=execute();disableCaching(&response);promise->addResult(std::move(response));promise->finish();
     }));

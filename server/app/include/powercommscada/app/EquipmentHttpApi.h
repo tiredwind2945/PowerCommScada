@@ -21,6 +21,7 @@ public:
     virtual persistence::DbResult<std::optional<project::Project>> project(QStringView) = 0;
     virtual persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView) = 0;
     virtual persistence::DbResult<std::optional<equipment::EquipmentDirectoryRecord>> find(QStringView, QStringView) = 0;
+    virtual persistence::DbResult<QString> projectScheme(QStringView, QStringView) = 0;
     virtual persistence::DbResult<equipment::EquipmentSaveResult> save(
         const equipment::EquipmentDirectoryRecord &, quint64, quint64, QStringView,
         QStringView, std::function<bool()>) = 0;

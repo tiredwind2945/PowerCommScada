@@ -28,6 +28,7 @@ function CheckpointEvidence({checkpoint}) {
 
 export function AlarmRuntime({context}) {
   const [input,setInput]=useState(''),[projectId,setProjectId]=useState('');
+  useEffect(()=>{if(context.projectId){setInput(context.projectId);setProjectId(context.projectId);}},[context.projectId]);
   const [page,setPage]=useState(null),[selected,setSelected]=useState(''),[events,setEvents]=useState(null);
   const [currentFilters,setCurrentFilters]=useState({activity:'all',confirmation:'all',certainty:'all'});
   const [historyPoint,setHistoryPoint]=useState(''),[historyFrom,setHistoryFrom]=useState(()=>utcInput(Date.now()-3600000)),[historyThrough,setHistoryThrough]=useState(()=>utcInput(Date.now()+1000));

@@ -141,6 +141,16 @@
         },
         "directory": {
           "$ref": "equipment-directory.schema.json"
+        },
+        "projectScheme": {
+          "type": "string",
+          "enum": [
+            "auxiliary",
+            "central",
+            "forward",
+            "custom"
+          ],
+          "description": "仅 published 返回；来自同一已发布修订的工程方案。旧工程无方案返回 custom；不读取草稿，不改变授权。auxiliary 默认固定业务页面，其余保持图元画面。"
         }
       },
       "required": [

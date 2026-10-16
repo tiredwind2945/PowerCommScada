@@ -7,7 +7,7 @@ import {ScadaChannels} from './ScadaChannels.jsx';
 import {ScadaPoints} from '../points/ScadaPoints.jsx';
 import {ScadaBindings} from '../bindings/ScadaBindings.jsx';
 import {ScreenEditor} from '../../features/screens/ScreenEditor.jsx';
-import {ScreenRuntime} from '../../features/screens/ScreenRuntime.jsx';
+import {MonitorRuntime} from '../../features/auxiliary/MonitorRuntime.jsx';
 import {AlarmEditor} from '../../features/alarms/AlarmEditor.jsx';
 import {AlarmRuntime} from '../../features/alarms/AlarmRuntime.jsx';
 import {DataBrowser} from '../../features/data/DataBrowser.jsx';
@@ -95,7 +95,7 @@ export function updateAlarmRuntime(context) {
   const element = document.getElementById('alarm-runtime-root');
   if (!element) return;
   alarmRuntimeRoot ||= createRoot(element);
-  alarmRuntimeRoot.render(<AlarmRuntime key={context.epoch} context={context}/>);
+  alarmRuntimeRoot.render(<AlarmRuntime key={`${context.epoch}:${context.projectId||''}`} context={context}/>);
 }
 export function updateScreens(context) {
   const element = document.getElementById('screen-management-root');
@@ -107,7 +107,7 @@ export function updateScreenRuntime(context) {
   const element = document.getElementById('screen-runtime-root');
   if (!element) return;
   screenRuntimeRoot ||= createRoot(element);
-  screenRuntimeRoot.render(<ScreenRuntime key={context.epoch} context={context}/>);
+  screenRuntimeRoot.render(<MonitorRuntime key={context.epoch} context={context}/>);
 }
 export function updateAcquisition(context) {
   const element = document.getElementById('acquisition-management-root');

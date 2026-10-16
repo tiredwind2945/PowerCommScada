@@ -26,6 +26,7 @@ QJsonObject pointJson(const LogicalPoint &p) {return {{"type",logicalPointTypeNa
 QString category(const QString &value) {
     static const QMap<QString,QString> names={{"general","general"},{"通用","general"},{"通用设备","general"},
         {"fire","fire"},{"消防","fire"},{"security","security"},{"安防","security"},
+        {"monitoring","monitoring"},{"在线监测","monitoring"},
         {"environment","environment"},{"动环","environment"},{"环境","environment"},
         {"power","power"},{"电源","power"},{"water","water"},{"给排水","water"},
         {"lighting","lighting"},{"照明","lighting"}};
@@ -33,7 +34,7 @@ QString category(const QString &value) {
 }
 QString categoryName(const QString &value) {
     return QMap<QString,QString>{{"general","设备监视"},{"fire","消防监视"},{"security","安防监视"},
-        {"environment","环境监测"},{"power","电源监视"},{"water","给排水监视"},{"lighting","照明监视"}}.value(value,value);
+        {"monitoring","在线监测"},{"environment","环境监测"},{"power","电源监视"},{"water","给排水监视"},{"lighting","照明监视"}}.value(value,value);
 }
 bool decimal(const QString &v,quint32 maximum,quint32 *out) {
     if(v.isEmpty()||v.size()>10)return false;for(const auto c:v)if(c<'0'||c>'9')return false;

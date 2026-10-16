@@ -124,6 +124,21 @@ DbResult<std::unique_ptr<MySqlEngineeringSetupRepository>> MySqlEngineeringSetup
     }catch(const Failure &e){return Result::failure(e.error);}
 }
 
+DbResult<QString> MySqlEngineeringSetupRepository::projectScheme(QStringView projectId,QStringView revisionId) {
+    try {
+        m_impl->thread();
+        if(!equipment::isEquipmentIdentifier(projectId)||!equipment::isEquipmentIdentifier(revisionId))
+            reject(DbErrorCode::InvalidData,QStringLiteral("工程或修订 ID 无效"),QStringLiteral("ENGINEERING_QUERY_INVALID"));
+        m_impl->revisionRecord(projectId,revisionId);
+        const auto record=m_impl->setupRecord(projectId,revisionId);
+        if(!record.rowVersion)return DbResult<QString>::success(QStringLiteral("custom"));
+        QJsonObject setup;
+        if(!decodeEngineeringSetup(record.setupJson,&setup)||setup.value("projectId")!=projectId.toString())
+            reject(DbErrorCode::InvalidData,QStringLiteral("工程方案无法核验"),QStringLiteral("ENGINEERING_SETUP_INVALID"));
+        return DbResult<QString>::success(setup.value("scheme").toString());
+    }catch(const Failure &e){return DbResult<QString>::failure(e.error);}
+}
+
 DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringView projectId,QStringView revisionId) {
     using Result=DbResult<EngineeringSnapshot>;
     try {

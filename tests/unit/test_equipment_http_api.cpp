@@ -30,6 +30,8 @@ struct State
     bool revokeAfterCommit = false;
     bool revokeOnRead = false;
     bool changeRevisionOnRead = false;
+    QString projectScheme = QStringLiteral("auxiliary");
+    QString schemeRevisionRead;
     bool unknownCommit = false;
     bool failBeforeCommit = false;
     project::Project project;
@@ -98,6 +100,11 @@ private:
 class EquipmentBackend final : public app::IEquipmentHttpBackend
 {
 public:
+    persistence::DbResult<QString> projectScheme(QStringView, QStringView revisionId) override {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->schemeRevisionRead=revisionId.toString();
+        return okay(m_state->projectScheme);
+    }
     explicit EquipmentBackend(std::shared_ptr<State> state)
         : m_state(std::move(state)), m_thread(QThread::currentThread())
     {
@@ -312,12 +319,16 @@ private slots:
         auto response = wait(h.api.draft(h.request()));
         QCOMPARE(response.status, 200);
         QCOMPARE(json(response).value("rowVersion").toString(), QStringLiteral("0"));
+        QVERIFY(!json(response).contains("projectScheme"));
+        QVERIFY(h.state->schemeRevisionRead.isEmpty());
         QVERIFY(json(response).value("directory").toObject().value("stations").toArray().isEmpty());
         h.addDirectory("revision-live", directory(QStringLiteral("运行设备")));
         h.addDirectory("revision-draft", directory(QStringLiteral("草稿设备")));
         response = wait(h.api.published(h.request(false, true)));
         QCOMPARE(response.status, 200);
         QCOMPARE(json(response).value("revisionId").toString(), QStringLiteral("revision-live"));
+        QCOMPARE(json(response).value("projectScheme").toString(), QStringLiteral("auxiliary"));
+        QCOMPARE(h.state->schemeRevisionRead,QStringLiteral("revision-live"));
         QVERIFY(response.body.contains(QStringLiteral("运行设备").toUtf8()));
         QVERIFY(!response.body.contains(QStringLiteral("草稿设备").toUtf8()));
         auto request = h.request(false, true);
@@ -328,6 +339,19 @@ private slots:
         QCOMPARE(wait(h.api.draft(request)).status, 409);
         h.state->draft.basedOnRevisionId = "old-live";
         QCOMPARE(wait(h.api.draft(h.request())).status, 409);
+    }
+    void presentationSchemeIsValidatedAndDoesNotChangeAuthorization()
+    {
+        Harness h;
+        for(const auto &scheme:QStringList{"auxiliary","central","forward","custom"}){
+            h.state->projectScheme=scheme;
+            const auto response=wait(h.api.published(h.request(false,true)));
+            QCOMPARE(response.status,200);QCOMPARE(json(response).value("projectScheme").toString(),scheme);
+        }
+        h.state->projectScheme="invalid";
+        QCOMPARE(wait(h.api.published(h.request(false,true))).status,503);
+        h.state->authorization.bindings={binding({"equipment.read"}),binding({"point.read"})};
+        QCOMPARE(wait(h.api.published(h.request(false,true))).status,403);
     }
     void saveReturnsDurableReceiptAndReplaysOldResultAfterNewerSaves()
     {

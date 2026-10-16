@@ -44,6 +44,13 @@ bool has(const EngineeringPlan &p,const QString &code){for(const auto &v:p.repor
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void onlineMonitoringIsAnExplicitImportCategory() {
+        auto source=snapshot();auto csv=goodCsv;csv.replace(",fire\n",",monitoring\n");replaceFiles(source,{upload(csv)});
+        const auto plan=planEngineeringSetup(source,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        bool found=false;for(const auto &device:plan.projection.directory.equipment)found|=device.category=="monitoring";QVERIFY(found);
+        auto input=QJsonDocument::fromJson(source.setup.setupJson).object();input.insert("generated",plan.projection.generated);
+        QString error;QJsonObject restored;QVERIFY2(decodeEngineeringSetup(encoded(input),&restored,&error),qPrintable(error));
+    }
     void dwgOriginalBytesSurviveArchiveWithoutActivation() {
         auto s=snapshot();QByteArray bytes("AC1032");bytes.append(QByteArray(128,'\0'));
         auto f=upload(bytes,"drawing-1");f["format"]="dwg";f["name"]="floor.dwg";
