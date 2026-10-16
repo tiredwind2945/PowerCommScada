@@ -9,8 +9,9 @@ import {createAlarmClient} from '../../../web/features/alarms/client.mjs';
 import {createControlClient} from '../../../web/features/control/client.mjs';
 import {pointCsv} from './catalog.mjs';
 import {locationScenes} from './scenes.mjs';
+import {configureDemoCards} from './card-config.mjs';
 const root=path.resolve(process.argv[2]),manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'))),secrets=JSON.parse(fs.readFileSync(path.join(root,'secrets.json')));
-const origin=manifest.origin,projectId=manifest.projectId,revisionId='auxiliary-demo-v1';let cookie='',csrfToken='';
+const origin=manifest.origin,projectId=manifest.projectId;let revisionId='auxiliary-demo-v1';let cookie='',csrfToken='';
 async function fetcher(url,options={}){
   const response=await fetch(new URL(url,origin),{...options,headers:{Origin:origin,...options.headers,...(cookie?{Cookie:cookie}:{})},signal:options.signal||AbortSignal.timeout(30000)});
   const raw=response.headers.getSetCookie().find(v=>v.startsWith('__Secure-PowerCommSCADA-Session='));if(raw)cookie=raw.split(';')[0];return response;
@@ -25,8 +26,8 @@ if(auth.user.passwordChangeRequired){await api('/api/v1/auth/password',{schemaVe
 const clients={projectId,revisionId,csrfToken},flow=createEngineeringWorkflow({projectId,csrfToken,fetchImpl:fetcher,makeId:p=>p+'-'+randomUUID()});
 const current=async()=>(await api('/api/v1/projects?limit=20')).projects.find(p=>p.projectId===projectId);
 if((await current()).activeRevisionId){
-  const published=await createEquipmentClient(clients,fetcher).published();if(published.revisionId!==revisionId||published.directory.equipment.length!==manifest.devices.length)throw Error('Existing demo has changed; refusing to overwrite it');
-  console.log('Existing published demo preserved.');
+  const published=await createEquipmentClient(clients,fetcher).published();const accepted=JSON.parse(fs.readFileSync(path.join(root,'provisioned.json'))).revisionId;if(published.revisionId!==accepted||published.directory.equipment.length!==manifest.devices.length)throw Error('Existing demo has changed; refusing to overwrite it');
+  revisionId=published.revisionId;console.log('Existing published demo preserved.');
 }else{
   console.log('Creating auxiliary engineering inputs through authorized APIs…');
   const setupClient=createSetupClient({projectId,csrfToken,fetchImpl:fetcher});
@@ -48,12 +49,13 @@ if((await current()).activeRevisionId){
   const rooms=[...new Set(manifest.devices.map(d=>`${d.floor}:${d.room}`))];
   directory.areas=rooms.map((room,i)=>({areaId:'room-'+i,stationId:directory.stations[0].stationId,parentAreaId:'',type:'room',code:'R'+i,name:room[0]+'层 · '+room.slice(2),description:'沿用辅控原型房间布局',sortOrder:i}));
   for(const e of directory.equipment){const d=manifest.devices.find(d=>e.code===`aux-${d.module}:${d.id}`);e.areaId=directory.areas[rooms.indexOf(d.floor+':'+d.room)].areaId;e.description=`本机 IEC104 模拟设备；原型 ${d.floor} 层 / ${d.room}；不连接现场`;}
-  await equipmentClient.save(directory,equipment.rowVersion,equipment.revisionRowVersion,'equipment-'+randomUUID());
   const pointMap=new Map();let cursor='',revisionRowVersion;
   do{const page=await api('/api/v1/draft-points/list?'+new URLSearchParams({projectId,revisionId,limit:'50',...(cursor?{afterPointId:cursor}:{})}));revisionRowVersion=page.revisionRowVersion;
     for(const point of page.points){const input=point.iec104Inputs[0],source=manifest.points.find(p=>p.channelId===input.channelId&&p.ioa===input.ioa);if(!source)throw Error('Unmapped generated point');pointMap.set(source.sourcePointId,{...source,...point,input});}cursor=page.nextAfterPointId;
   }while(cursor);
   if(pointMap.size!==manifest.points.length)throw Error('Generated point table is incomplete');
+  configureDemoCards(manifest,directory,[...pointMap.values()]);
+  const equipmentReceipt=await equipmentClient.save(directory,equipment.rowVersion,revisionRowVersion,'equipment-'+randomUUID());revisionRowVersion=equipmentReceipt.revisionRowVersion;
   console.log(`Configuring ${pointMap.size} point histories, device locations, alarms and simulation targets…`);
   for(const p of pointMap.values()){
     const saved=await api('/api/v1/draft-points',{schemaVersion:'1',projectId,revisionId,pointId:p.pointId,type:p.type,name:p.name,unit:p.unit,iec104Inputs:p.iec104Inputs,expectedRevisionRowVersion:revisionRowVersion,expectedPointRowVersion:p.rowVersion,historyPolicy:{schemaVersion:1,onValueChange:true,onQualityChange:true,periodicMillis:10000,maximumGapMillis:30000,floatDeadband:p.type==='analog'?.01:0,inputSource:'realtime'}},'PUT');

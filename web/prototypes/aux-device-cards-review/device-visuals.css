@@ -1,19 +1,19 @@
 /* The same illustration follows the card's layout and feedback at every size. */
-.device-card{display:grid;grid-template-columns:minmax(0,1fr) 56px;grid-template-rows:auto minmax(0,1fr) auto;column-gap:12px;row-gap:0}
+.aux-equipment-card{display:grid;grid-template-columns:minmax(0,1fr) 48px;grid-template-rows:auto minmax(0,1fr) auto;column-gap:12px;row-gap:0}
 .card-heading{grid-column:1/-1;grid-row:1}
 .card-content{grid-column:1;grid-row:2}
 .card-footer{grid-column:1/-1;grid-row:3}
-.device-motif{--motif-size:56px;position:relative;display:flex;align-items:center;justify-content:center;grid-column:2;grid-row:2;align-self:center;justify-self:end;width:var(--motif-size);height:var(--motif-size);font-size:var(--motif-size);color:var(--green);pointer-events:none;isolation:isolate}
+.device-motif{--motif-size:48px;position:relative;display:flex;align-items:center;justify-content:center;grid-column:2;grid-row:2;align-self:center;justify-self:end;width:var(--motif-size);height:var(--motif-size);font-size:var(--motif-size);color:var(--green);pointer-events:none;isolation:isolate}
 .device-motif .motif-icon{display:block;width:68%;height:68%;filter:var(--green-icon-filter)}
-.device-card[data-tone=warning] .device-motif{color:var(--amber)}
-.device-card[data-tone=warning] .motif-icon{filter:var(--amber-icon-filter)}
-.device-card[data-tone=danger] .device-motif{color:var(--red)}
-.device-card[data-tone=danger] .motif-icon{filter:var(--red-icon-filter)}
+.aux-equipment-card[data-tone=warning] .device-motif{color:var(--amber)}
+.aux-equipment-card[data-tone=warning] .motif-icon{filter:var(--amber-icon-filter)}
+.aux-equipment-card[data-tone=danger] .device-motif{color:var(--red)}
+.aux-equipment-card[data-tone=danger] .motif-icon{filter:var(--red-icon-filter)}
 .device-motif[data-motion=unknown],.device-motif[data-motion=idle]{color:var(--muted)}
 .device-motif[data-motion=unknown] .motif-icon,.device-motif[data-motion=idle] .motif-icon{filter:var(--unknown-icon-filter)}
 .device-motif[data-motion=unknown]{opacity:.6}
 .device-motif i,.device-motif span{position:absolute;display:block}
-.device-motif .motion-part{animation-duration:3.2s;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-name:none}
+.device-motif .motion-part{animation-duration:3.2s;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-name:none;animation-delay:calc(var(--aux-motion-clock,0s) + var(--aux-motion-stagger,0s))}
 .device-motif[data-motion=active] .status-led{animation-name:indicator-breathe}
 .status-led{width:9%;height:9%;right:8%;top:14%;background:currentColor;border-radius:50%}
 .device-motif[data-motion=alert] .status-led{animation-name:indicator-breathe;animation-duration:1.8s}
@@ -26,7 +26,7 @@
 .air-streams>i{top:0;width:1.5px;height:80%;border-radius:2px;background:currentColor;opacity:.35}
 .air-streams>i:nth-child(2){left:50%}.air-streams>i:nth-child(3){right:0}
 .motif-air[data-motion=active] .air-streams>i{animation-name:air-flow;animation-duration:2.2s}
-.air-streams>i:nth-child(2){animation-delay:-.7s}.air-streams>i:nth-child(3){animation-delay:-1.4s}
+.air-streams>i:nth-child(2){--aux-motion-stagger:-.7s}.air-streams>i:nth-child(3){--aux-motion-stagger:-1.4s}
 .motif-air[data-motion=idle] .air-streams{opacity:.2}
 
 /* Fan: the housing stays still while its rotor turns. */
@@ -40,7 +40,7 @@
 .motif-water[data-motion=alert] .water-ripple{animation-name:water-ripple;animation-duration:2.4s}
 .smoke-trails{top:2%;left:24%;width:52%;height:30%;opacity:0}
 .smoke-trails>i{bottom:0;width:1px;height:60%;background:currentColor;border-radius:50%;left:10%}
-.smoke-trails>i:nth-child(2){left:50%;animation-delay:-.6s}.smoke-trails>i:nth-child(3){left:85%;animation-delay:-1.2s}
+.smoke-trails>i:nth-child(2){left:50%;--aux-motion-stagger:-.6s}.smoke-trails>i:nth-child(3){left:85%;--aux-motion-stagger:-1.2s}
 .motif-smoke[data-motion=alert] .smoke-trails{opacity:1}
 .motif-smoke[data-motion=alert] .smoke-trails>i{animation-name:heat-rise;animation-duration:2.2s}
 .manual-plate{width:63%;height:68%;border:1.5px solid currentColor;border-radius:4px;background:color-mix(in srgb,currentColor 4%,var(--surface))}
@@ -64,7 +64,7 @@
 .motif-light[data-motion=active] .light-halo{opacity:.8;animation-name:light-glow;animation-duration:3.8s}
 .pump-pipe{left:8%;right:8%;bottom:9%;height:11%;border-top:1px solid currentColor;border-bottom:1px solid currentColor;overflow:hidden}
 .pump-pipe>i{left:0;top:25%;width:10%;height:50%;border-radius:2px;background:currentColor;opacity:.3}
-.pump-pipe>i:nth-child(2){left:33%;animation-delay:-.65s}.pump-pipe>i:nth-child(3){left:66%;animation-delay:-1.3s}
+.pump-pipe>i:nth-child(2){left:33%;--aux-motion-stagger:-.65s}.pump-pipe>i:nth-child(3){left:66%;--aux-motion-stagger:-1.3s}
 .motif-pump[data-motion=active] .pump-pipe>i{animation-name:pump-flow;animation-duration:2s;animation-timing-function:linear}
 .motif-pump[data-motion=idle] .pump-pipe>i{opacity:0}
 .level-tank{width:57%;height:75%;left:22%;top:12%;border:1.5px solid currentColor;border-top:0;border-radius:0 0 4px 4px;overflow:hidden;background:color-mix(in srgb,var(--surface) 60%,transparent)}
@@ -74,29 +74,33 @@
 .gas-label{position:relative!important;font-size:.3em;font-weight:650;letter-spacing:-.02em}
 .gas-particles{inset:4%}
 .gas-particles>i{width:10%;height:10%;border:1px solid currentColor;border-radius:50%;top:14%;left:13%;opacity:.65}
-.gas-particles>i:nth-child(2){left:75%;top:32%;animation-delay:-1.1s}.gas-particles>i:nth-child(3){left:36%;top:78%;animation-delay:-2.3s}
+.gas-particles>i:nth-child(2){left:75%;top:32%;--aux-motion-stagger:-1.1s}.gas-particles>i:nth-child(3){left:36%;top:78%;--aux-motion-stagger:-2.3s}
 .motif-sf6[data-motion=active] .gas-particles>i{animation-name:gas-drift;animation-duration:4.5s}
 .signal-trace{left:10%;top:17%;height:65%;width:3px;border-radius:2px;background:currentColor;opacity:.22}
 .motif-pd[data-motion=active] .signal-trace{animation-name:signal-sweep;animation-duration:3.6s;animation-timing-function:linear}
 .heat-streams{right:3%;top:17%;width:17%;height:55%}
 .heat-streams>i{bottom:0;width:1px;height:44%;border-radius:50%;background:currentColor;left:0;opacity:.25}
-.heat-streams>i:nth-child(2){left:50%;animation-delay:-1s}.heat-streams>i:nth-child(3){left:100%;animation-delay:-2s}
+.heat-streams>i:nth-child(2){left:50%;--aux-motion-stagger:-1s}.heat-streams>i:nth-child(3){left:100%;--aux-motion-stagger:-2s}
 .motif-oil[data-motion=active] .heat-streams>i{animation-name:heat-rise;animation-duration:3s}
 .power-pulse{inset:10%;border:1px solid currentColor;border-radius:50%;opacity:.12}
 .motif-ups[data-motion=active] .power-pulse{animation-name:power-monitor;animation-duration:4.2s}
 
+/* UPS puts explicit labels beside readings to retain every field in 120px. */
+:where(.aux-equipment-card[data-type=ups]) .dual-readings>div{display:flex;align-items:baseline;gap:3px}
+:where(.aux-equipment-card[data-type=ups]) .reading-label{display:inline;margin:0;font-size:9px;white-space:nowrap}
+
 /* Two readings keep the full width; the smaller illustration joins their title. */
-.device-card[data-layout=wide] .card-heading{grid-column:1}
-.device-card[data-layout=wide] .card-content{grid-column:1/-1}
-.device-card[data-layout=wide] .device-motif{--motif-size:30px;grid-row:1}
-.device-card[data-layout=wide]{grid-template-columns:minmax(0,1fr) 30px}
-.compact .device-card{grid-template-columns:minmax(0,1fr) 25px;grid-template-rows:13px minmax(0,1fr);column-gap:5px;row-gap:2px}
+.aux-equipment-card[data-layout=wide] .card-heading{grid-column:1}
+.aux-equipment-card[data-layout=wide] .card-content{grid-column:1/-1}
+.aux-equipment-card[data-layout=wide] .device-motif{--motif-size:24px;grid-row:1}
+.aux-equipment-card[data-layout=wide]{grid-template-columns:minmax(0,1fr) 24px}
+.compact .aux-equipment-card{grid-template-columns:minmax(0,1fr) 25px;grid-template-rows:13px minmax(0,1fr);column-gap:5px;row-gap:2px}
 .compact .device-motif{--motif-size:25px}
 .compact .reading.text{font-size:15px}
-.compact .device-card[data-compact-layout=heading]{grid-template-columns:minmax(0,1fr) 15px;grid-template-rows:15px minmax(0,1fr)}
-.compact .device-card[data-compact-layout=heading] .card-heading{grid-column:1}
-.compact .device-card[data-compact-layout=heading] .card-content{grid-column:1/-1}
-.compact .device-card[data-compact-layout=heading] .device-motif{--motif-size:15px;grid-row:1}
+.compact .aux-equipment-card[data-compact-layout=heading]{grid-template-columns:minmax(0,1fr) 15px;grid-template-rows:15px minmax(0,1fr)}
+.compact .aux-equipment-card[data-compact-layout=heading] .card-heading{grid-column:1}
+.compact .aux-equipment-card[data-compact-layout=heading] .card-content{grid-column:1/-1}
+.compact .aux-equipment-card[data-compact-layout=heading] .device-motif{--motif-size:15px;grid-row:1}
 .compact .device-motif .air-unit,.compact .device-motif .manual-plate,.compact .device-motif .door-frame,.compact .device-motif .level-tank{border-width:1px}
 .compact .manual-button{border-width:1px}
 .compact .air-unit>i:nth-child(2),.compact .heat-streams>i:last-child,.compact .smoke-trails>i:last-child{display:none}
@@ -106,7 +110,7 @@
 .compact .level-wave{height:2px}
 .compact .reading-row{flex-wrap:nowrap}
 .compact .subreading{flex-wrap:wrap;gap:1px 4px}
-.compact .device-card[data-type=light] .subreading,.compact .device-card[data-type=pump] .subreading{font-size:8px}
+.compact .aux-equipment-card[data-type=light] .subreading,.compact .aux-equipment-card[data-type=pump] .subreading{font-size:8px}
 
 html[data-motion=paused] .device-motif .motion-part{animation-play-state:paused}
 @keyframes fan-rotation{to{transform:rotate(1turn)}}
@@ -122,13 +126,13 @@ html[data-motion=paused] .device-motif .motion-part{animation-play-state:paused}
 @keyframes signal-sweep{0%{transform:translateX(0);opacity:0}20%,80%{opacity:.6}100%{transform:translateX(.7em);opacity:0}}
 @keyframes heat-rise{0%{transform:translateY(.1em);opacity:0}40%{opacity:.65}100%{transform:translateY(-.1em);opacity:0}}
 @keyframes power-monitor{0%,100%{transform:scale(.86);opacity:.12}50%{transform:scale(1.06);opacity:.4}}
-@media(prefers-reduced-motion:reduce){html[data-theme] .device-card .device-motif .motion-part{animation:none}.door-leaf{transition:none}}
+@media(prefers-reduced-motion:reduce){html[data-theme] .aux-equipment-card .device-motif .motion-part{animation:none}.door-leaf{transition:none}}
 @media(max-width:680px){
- .device-card{grid-template-columns:minmax(0,1fr) 38px;column-gap:7px}
+ .aux-equipment-card{grid-template-columns:minmax(0,1fr) 38px;column-gap:7px}
  .device-motif{--motif-size:38px}
- :where(.device-card:not([data-layout=wide])) .reading.text{font-size:19px}
- :where(.device-card:not([data-layout=wide])) .reading{font-size:24px}
- :where(.device-card:not([data-layout=wide])) .operating-note{font-size:9px}
- :where(.device-card:not([data-layout=wide])) .reading-row{gap:4px;flex-wrap:wrap}
- :where(.device-card:not([data-layout=wide])) .subreading{flex-wrap:wrap;gap:3px}
+ :where(.aux-equipment-card:not([data-layout=wide])) .reading.text{font-size:19px}
+ :where(.aux-equipment-card:not([data-layout=wide])) .reading{font-size:24px}
+ :where(.aux-equipment-card:not([data-layout=wide])) .operating-note{font-size:9px}
+ :where(.aux-equipment-card:not([data-layout=wide])) .reading-row{gap:4px;flex-wrap:wrap}
+ :where(.aux-equipment-card:not([data-layout=wide])) .subreading{flex-wrap:wrap;gap:3px}
 }

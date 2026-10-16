@@ -10,6 +10,53 @@
 .aux-native .facts dd{overflow-wrap:anywhere}
 .aux-native .drawer-readings>.drawer-actions{margin-bottom:24px}
 .aux-native .aux-location{min-width:0;width:100%;background:var(--surface)}
+.aux-native .aux-module-cards .device-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));grid-auto-rows:120px;align-content:start;gap:12px}
+.aux-native .aux-runtime-compact{min-width:0;display:grid;container:aux-summary-card / inline-size}
+.aux-native .aux-summary-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:88px;gap:8px;padding:10px}
+/* Single-reading cards give the animation its own space beside the value.
+   Multi-reading cards put a larger icon above the full-width readings. */
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout]{display:grid;width:100%;max-width:100%;height:88px;min-height:88px;margin:0;padding:9px 10px;grid-template-columns:minmax(0,1fr) 36px;grid-template-rows:16px minmax(0,1fr);column-gap:8px;row-gap:7px;align-items:stretch;justify-content:normal}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout] .card-heading{grid-column:1/-1;grid-row:1;gap:4px;line-height:1.4}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .device-name{font-size:10px;font-weight:550}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .health-icon{display:none}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout] .device-motif{--motif-size:36px;grid-column:2;grid-row:2;align-self:center}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout] .card-content{grid-column:1;grid-row:2;min-width:0;gap:4px;justify-content:center}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .reading{margin:0;font-size:24px;line-height:1.15}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .reading small{font-size:10px;margin-left:3px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .reading.text{font-size:18px;line-height:1.25}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .operating-note{font-size:10px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .subreading{font-size:10px;line-height:1.3;gap:4px 8px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .subreading b{margin-left:4px;font-weight:500}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .dual-readings{gap:10px;align-items:baseline}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .dual-readings>div:last-child .reading{font-size:16px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout=wide][data-compact-layout]{grid-template-rows:28px minmax(0,1fr);row-gap:4px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout=wide] .card-heading{grid-column:1}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout=wide][data-compact-layout] .device-motif{--motif-size:32px;grid-row:1;align-self:start}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout=wide] .card-content{grid-column:1/-1;justify-content:flex-end;gap:1px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout=wide] .subreading{font-size:9px}
+@container aux-summary-card (max-width:145px){
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout][data-layout]{padding-inline:8px;column-gap:4px;grid-template-columns:minmax(0,1fr) 28px;grid-template-rows:24px minmax(0,1fr);row-gap:4px}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout] .card-heading{grid-column:1}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout][data-layout] .device-motif{--motif-size:28px;grid-row:1;align-self:start}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-layout] .card-content{grid-column:1/-1}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .reading{font-size:21px}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .reading.text{font-size:17px}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .dual-readings{gap:4px}
+  .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card .dual-readings>div:last-child .reading{font-size:13px}
+}
+.aux-native[data-card-motion=paused] .aux-equipment-card .motion-part{animation-play-state:paused}
+.aux-app.aux-native[data-theme] .station-dashboard>.station-column{overflow-y:auto;scrollbar-width:thin}
+.aux-app.aux-native[data-theme] .station-column>.station-health-panel{min-height:calc(var(--station-ring,92px) + 70px)}
+.aux-app.aux-native[data-theme] .station-column>.station-monitoring-panel{flex:0 0 auto;max-height:none}
+.aux-app.aux-native[data-theme] .station-column>.station-environment-panel{flex:0 0 auto;max-height:none}
+/* Let the bottom summary absorb the left column's remaining height instead
+   of overflowing its shared row and cutting off the bottom border. */
+.aux-app.aux-native[data-theme] .station-column>.station-utilities-panel{flex:1 1 var(--station-utilities-height,94px);min-height:76px}
+.aux-app.aux-native[data-theme] .station-utilities-panel .utility-summary{padding-block:7px;gap:3px}
+.aux-app.aux-native[data-theme] .station-environment-panel .environment-facts{height:auto;flex:0 0 auto;grid-template-rows:repeat(2,88px);grid-auto-rows:88px;gap:8px;padding:10px}
+@media (min-width:1200px){
+  .aux-app.aux-native[data-theme] .station-dashboard:not(.compact-summaries){grid-template-columns:minmax(340px,.92fr) minmax(420px,2.4fr) minmax(340px,.92fr)}
+}
 .aux-native .aux-location>header{display:flex;gap:12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
 .aux-native .map-body>[data-aux-location-root]{width:100%;min-width:0;max-width:100%;flex:1 1 auto;align-self:stretch;overflow:auto}
 .aux-native .aux-location>header{flex-wrap:wrap}
@@ -46,8 +93,10 @@
 .aux-native .environment-device-state>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aux-native .environment-device-state>b{flex:0 0 auto;max-width:45%;padding:0;color:var(--ink);font-size:10px;line-height:1.2;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aux-native .aux-location>p{padding:12px 14px;color:var(--muted);font-size:12px}
-.aux-native .aux-location-canvas{overflow:auto;max-height:650px}
-.aux-native .aux-location-canvas .sc-scene{max-width:none;margin:12px auto}
+.aux-app.aux-native[data-theme] .aux-location{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden}
+.aux-native .aux-location>header,.aux-native .aux-location>p{flex:0 0 auto}
+.aux-native .aux-location-canvas{display:flex;align-items:center;justify-content:center;flex:1 1 0;min-height:0;overflow:auto;padding:8px}
+.aux-native .aux-location-canvas .sc-scene{display:block;flex:none;max-width:none;margin:auto}
 .aux-native .station-view-body [data-aux-location-root]{width:100%;height:100%;overflow:auto}
 .aux-native .aux-monitor-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
 .aux-monitor-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
@@ -66,3 +115,37 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:no
 
 .aux-prototype-host{display:block;height:100dvh;min-width:0;background:#f4f6f9}
 .aux-prototype-host[data-preview=true]{height:760px;max-height:90dvh;overflow:auto}
+
+/* Keep the extra motion control from pushing filters over the module title. */
+@media (min-width:1001px) and (max-width:1450px){
+  .aux-app.aux-native[data-theme] .main.module-workspace>.context-row{grid-template-columns:minmax(0,1fr);gap:10px}
+  .aux-app.aux-native[data-theme] .main.module-workspace .heading-actions{justify-content:flex-start;height:auto;flex-wrap:wrap}
+  .aux-app.aux-native[data-theme] .main.module-workspace>.context-row>.heading-actions>.toolbar{flex:1 1 600px;justify-content:flex-start;height:auto;flex-wrap:wrap}
+}
+/* Position views reuse the source prototype's artwork, markers and tokens. */
+.aux-app.aux-native[data-theme] .map-canvas-panel>[data-aux-location-root]{display:flex;flex:1 1 0;min-height:0;width:100%;overflow:hidden}
+.aux-app.aux-native[data-theme] .aux-location>header.panel-head{height:46px;min-height:46px;padding:7px 16px;flex-wrap:nowrap;justify-content:space-between}
+.aux-native .aux-location .map-controls .button{height:30px;min-height:30px;padding:5px 9px;font-size:12px}
+.aux-native .aux-location .map-controls .button .icon{width:14px;height:14px}
+.aux-native .aux-location .floor-tabs{min-width:0;overflow:auto;scrollbar-width:thin}
+.aux-native .aux-location .floor-tabs button{white-space:nowrap}
+.aux-native .aux-location .map-controls{flex:0 0 auto}
+.aux-native .aux-location-picker{display:flex;gap:8px;align-items:center;min-width:0;font-size:12px}
+.aux-native .aux-location-picker select{max-width:220px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
+.aux-app.aux-native[data-theme] .aux-location-body{display:flex;flex:1 1 0;flex-direction:column;min-height:0;width:100%;padding:10px 14px;gap:6px;overflow:hidden;background:var(--surface-soft)}
+.aux-app.aux-native[data-theme] .aux-location-canvas{flex:1 1 0;width:100%;padding:0;min-height:0;overflow:hidden}
+.aux-app.aux-native[data-theme] .aux-location-plan.site-plan{flex:none;min-height:0;max-height:none;max-width:none;aspect-ratio:auto;margin:auto;box-shadow:none}
+.aux-native .aux-location-plan>.sc-scene{position:absolute;inset:0;border:0;border-radius:0;box-shadow:none;background:transparent}
+.aux-native .aux-location-plan>.plan-marker{cursor:pointer}
+.aux-app.aux-native[data-theme] .aux-location-body>.plan-top-note{flex:0 0 auto;margin:0;font-size:10px;line-height:1.4;gap:8px}
+.aux-app.aux-native[data-theme] .aux-location-body>.map-legend{flex:0 0 auto;width:100%;height:25px;margin:0;padding:0;gap:18px;align-items:center;font-size:10px}
+.aux-native .device-side-item>.device-code{flex:0 0 auto;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aux-native .device-side-item>.device-side-copy{min-width:0;flex:1}
+.aux-native .device-side-item>.device-side-copy :is(strong,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aux-native .selected-device-fields{display:grid;gap:6px;margin:14px 0}
+.aux-native .selected-device-fields>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12px;color:var(--muted)}
+.aux-native .selected-device-fields strong{font-size:15px;font-weight:600;color:var(--ink);text-align:right;overflow-wrap:anywhere}
+@media(max-width:1000px){
+  .aux-app.aux-native[data-theme] .map-canvas-panel>[data-aux-location-root]{min-height:360px}
+  .aux-app.aux-native[data-theme] .aux-location{height:460px}
+}

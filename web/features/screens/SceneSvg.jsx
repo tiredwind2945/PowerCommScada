@@ -260,7 +260,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   </g>;
 }
 
-export function SceneSvg({scene, readings = {}, selection = [], showGrid = false, onElementPointer,
+export function SceneSvg({scene, readings = {}, selection = [], showGrid = false, onElementPointer,isElementInteractive,
   onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false}) {
   const gridId = useId().replaceAll(':', '');
   const selected = new Set(selectedElementIds(scene, selection));
@@ -285,12 +285,13 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
     {scene.elements.filter(e => !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
       .sort((a, b) => a.layer - b.layer).map(e => {
       const box = elementBounds(e);
-      const actionable = Boolean(onElementPointer || (onElementActivate && e.linkScreenId));
+      const acceptsInteraction = !isElementInteractive || isElementInteractive(e);
+      const actionable = acceptsInteraction && Boolean(onElementPointer || (onElementActivate && (isElementInteractive || e.linkScreenId)));
       return <g key={e.id} data-element-id={e.id} data-element-kind={e.kind} className={selected.has(e.id) ? 'sc-element sc-element-selected' : 'sc-element'}
         tabIndex={actionable ? 0 : undefined} role={actionable ? 'button' : undefined}
         aria-label={`${labels[e.kind]}${e.text ? ` ${e.text}` : ''}${e.binding ? `，逻辑点 ${e.binding.pointId}` : ''}${e.linkScreenId ? '，打开关联画面' : onElementPointer ? '，选择图元' : ''}`}
         aria-pressed={onResizePointer ? selected.has(e.id) : undefined}
-        onPointerDown={event => onElementPointer?.(event, e)} onClick={event => onElementActivate?.(event, e)}
+        onPointerDown={event => {if(acceptsInteraction)onElementPointer?.(event, e);}} onClick={event => {if(acceptsInteraction)onElementActivate?.(event, e);}}
         onKeyDown={event => {
           if (actionable && ['Enter', ' '].includes(event.key)) { event.preventDefault(); event.stopPropagation(); activate(event, e); }
         }}>

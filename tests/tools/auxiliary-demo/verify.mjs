@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createAlarmClient} from '../../../web/features/alarms/client.mjs';
 import {createControlClient} from '../../../web/features/control/client.mjs';
+import {moduleFor} from '../../../web/features/auxiliary/model.mjs';
 const root=path.resolve(process.argv[2]||'runtime/auxiliary-six-module'),manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'))),access=JSON.parse(fs.readFileSync(path.join(root,'access.json'))),points=JSON.parse(fs.readFileSync(path.join(root,'engineering/point-table.json')));
 const projectId=manifest.projectId;let cookie='',csrfToken='';const evidence={};
 async function fetcher(url,options={}){return fetch(new URL(url,manifest.origin),{...options,headers:{Origin:manifest.origin,Cookie:cookie,...options.headers},signal:options.signal||AbortSignal.timeout(15000)});}
@@ -13,7 +14,7 @@ async function until(read,check){for(let i=0;i<100;i++){const result=await read(
 const login=await fetcher('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schemaVersion:'1',username:access.username,password:access.password})});assert.equal(login.status,200);cookie=login.headers.getSetCookie().find(v=>v.startsWith('__Secure-PowerCommSCADA-Session=')).split(';')[0];csrfToken=(await login.json()).csrfToken;
 function scenario(mode){const target=path.join(root,'scenario.json'),temp=target+'.tmp';fs.writeFileSync(temp,JSON.stringify({mode,overrides:{}}),{mode:0o600});fs.renameSync(temp,target);}
 try{
-  const published=await read('/api/v1/equipment/published?projectId='+projectId);assert.equal(published.projectScheme,'auxiliary');assert.equal(published.directory.equipment.length,33);assert.deepEqual(new Set(published.directory.equipment.map(d=>d.category)),new Set(Object.keys(manifest.modules)));
+  const published=await read('/api/v1/equipment/published?projectId='+projectId);assert.equal(published.projectScheme,'auxiliary');assert.equal(published.directory.equipment.length,33);assert.deepEqual(new Set(published.directory.equipment.map(moduleFor)),new Set(Object.keys(manifest.modules)));
   evidence.equipment=33;evidence.points=points.length;
   const latest=p=>read('/api/v1/realtime/points/latest?'+new URLSearchParams({projectId,nodeId:manifest.nodeId,pointId:p.pointId}));
   const sample=await latest(points.find(p=>p.sourcePointId==='t1.temperature'));assert.equal(sample.availability,'current');assert.ok(sample.point.sourceTime);assert.ok(sample.point.receivedTime);evidence.sample=sample;

@@ -6,12 +6,14 @@ import {prototypeAsset} from './native-assets.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 import './prototype.css';
 import './auxiliary.css';
+import '../../prototypes/aux-device-cards-review/card-styles.css';
+import '../../prototypes/aux-device-cards-review/device-visuals.css';
 // React owns the data lifecycle. The original native prototype owns its DOM,
 // layout, appearance dialog, navigation and detail drawer in both entry points.
 export function AuxiliaryView(props){
   const root=useRef(null),surface=useRef(null),page=useRef(null),callbacks=useRef(props),[targets,setTargets]=useState({location:null,picker:null});callbacks.current=props;
   const snapshot=useMemo(()=>projectAuxiliarySnapshot(props),[props.directory,props.revisionId,props.projectName,props.points,props.readings,props.alarms,props.alarmMessage,props.message,props.preview]);
-  const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:prototypeAsset,onVisiblePoints:invoke('onVisiblePoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onAcknowledge:invoke('onAcknowledge'),onOpenGraphic:invoke('onOpenGraphic'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:host=>{const next={location:host.querySelector('[data-aux-location-root]'),picker:host.querySelector('[data-aux-project-picker]')};setTargets(previous=>previous.location===next.location&&previous.picker===next.picker?previous:next);}};}
+  const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:prototypeAsset,onVisiblePoints:invoke('onVisiblePoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onAcknowledge:invoke('onAcknowledge'),onOpenGraphic:invoke('onOpenGraphic'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:(host,context)=>{const next={context,contextKey:JSON.stringify(context),location:host.querySelector('[data-aux-location-root]'),picker:host.querySelector('[data-aux-project-picker]')};setTargets(previous=>previous.location===next.location&&previous.picker===next.picker&&previous.contextKey===next.contextKey?previous:next);}};}
   useEffect(()=>{
     let disposed=false;const shadow=root.current.shadowRoot||root.current.attachShadow({mode:'open'}),styles=document.createElement('link'),host=document.createElement('section');
     styles.rel='stylesheet';styles.href='/assets/channel-ui.css';host.className='aux-app aux-native';host.dataset.preview=String(props.preview===true);host.setAttribute('aria-label',props.preview?'辅控业务页面草稿预览':'辅控运行监控');surface.current=host;shadow.replaceChildren(styles,host);
@@ -22,7 +24,7 @@ export function AuxiliaryView(props){
   useEffect(()=>{page.current?.update(snapshot);},[snapshot]);
   const onLocationPoints=useRef(ids=>page.current?.setLocationPoints(ids));
   return <><section ref={root} className="aux-prototype-host" data-preview={String(props.preview===true)} aria-label={props.preview?'辅控业务页面草稿预览':'辅控运行监控'}><p>{props.preview?'草稿预览 · 待发布':'正在读取辅控监控画面…'}</p></section>
-    {targets.location&&createPortal(props.preview?<p className="empty">草稿预览不读取运行位置图，请在工程配置中查看设备定位。</p>:<AuxiliaryLocation projectId={props.directory.projectId} revisionId={props.revisionId} devices={props.directory.equipment} readings={props.readings} onSelectDevice={device=>page.current?.openDevice(device.equipmentId)} onPoints={onLocationPoints.current} onSessionExpired={props.onSessionExpired}/>,targets.location)}
+    {targets.location&&createPortal(props.preview?<p className="empty">草稿预览不读取运行位置图，请在工程配置中查看设备定位。</p>:<AuxiliaryLocation projectId={props.directory.projectId} revisionId={props.revisionId} devices={props.directory.equipment} models={snapshot.devices} readings={props.readings} context={targets.context} onSelectDevice={device=>page.current?.selectLocationDevice(device.equipmentId)} onPoints={onLocationPoints.current} onSessionExpired={props.onSessionExpired}/>,targets.location)}
     {targets.picker&&props.toolbar&&createPortal(props.toolbar,targets.picker)}
   </>;
 }

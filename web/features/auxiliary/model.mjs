@@ -1,5 +1,6 @@
 import {createDataClient} from '../data/client.mjs';
 import {uniqueSource,referenceKey,readingStatus,valueLabel} from '../data/model.mjs';
+import {cardDefinitionForCategory} from './device-cards/definitions.mjs';
 export const auxiliaryModules=Object.freeze([
   {id:'fire',label:'消防系统',icon:'fire',description:'探测器 · 手报 · 分区状态'},
   {id:'security',label:'安防系统',icon:'security',description:'门磁 · 入侵 · 防区状态'},
@@ -12,7 +13,7 @@ export const auxiliaryModules=Object.freeze([
 ]);
 const categoryIds=new Set(auxiliaryModules.map(module=>module.id));
 // Categories are explicit engineering data; equipment names never classify devices.
-export const moduleFor=device=>categoryIds.has(device.category)?device.category:'general';
+export const moduleFor=device=>cardDefinitionForCategory(device.category)?.module||(categoryIds.has(device.category)?device.category:'general');
 export const modulesFor=devices=>auxiliaryModules.filter(module=>devices.some(device=>moduleFor(device)===module.id));
 export function slotRows(device,slots=device.slots){
   return slots.map(slot=>({device,slot,pointId:device.pointBindings.find(binding=>binding.slotId===slot.slotId)?.pointId || ''}));

@@ -1,10 +1,9 @@
-// Decorative status illustrations for the standalone review page only.
+// Shared decorative status illustrations: formal values and independent review samples.
 // Motion never generates readings, changes feedback, or executes controls.
-const assets='../aux-control-review/assets/';
 export const motionDescriptions={
  air:'运行反馈有效时显示送风线；停止时送风线静止。不推断制冷／制热模式。',
  fan:'运行反馈有效时叶片匀速转动；停止时静止。转速仅为示意。',
- sensor:'温湿度图标配轻微扫描线；读数保持示例值，不随动画变化。',
+ sensor:'温湿度图标配轻微扫描线；读数不随动画变化。',
  water:'正常时探测指示轻微呼吸，水浸报警时出现扩散水纹。',
  smoke:'正常时探测指示轻微呼吸，烟雾报警时显示上升烟迹。',
  manual:'正常时状态指示轻微呼吸，触发时报警环扩散；不模拟自动按下按钮。',
@@ -12,7 +11,7 @@ export const motionDescriptions={
  infrared:'明确已布防时显示探测扫描；撤防时静止，入侵报警时扩散提示。',
  light:'开启反馈有效时灯光柔和明暗变化；关闭时静止、熄灭。',
  pump:'运行反馈有效时显示输水流动；停止时流动停止。不表示实际流量。',
- level:'水面位置按本页已配置0～2m示例量程和当前液位确定，只做横向波纹，不改变水位。',
+ level:'水面位置按已配置量程和当前液位确定，只做横向波纹，不改变水位。',
  sf6:'气体粒子轻微浮动表示监测示意，不表示浓度变化或实际气流。',
  pd:'信号扫描沿固定波形移动，不表示实时波形、频谱或放电频率。',
  oil:'温度图标旁显示轻微热流，不改变油温读数，不表示正在升温。',
@@ -29,14 +28,14 @@ export function motionFor(type,sample){
  if(type.id==='infrared')return v.armed===true?'active':'idle';
  return 'active';
 }
-export function renderDeviceVisual(type,sample){
- const image=name=>`<img class="motif-icon" src="${assets+name}.svg" alt="">`;
+export function renderDeviceVisual(type,sample,asset=name=>new URL('../aux-control-review/assets/'+name,import.meta.url).href){
+ const image=name=>`<img class="motif-icon" src="${asset(name+'.svg')}" alt="">`;
  const led='<i class="status-led motion-part"></i>';
  const streams=css=>`<span class="${css}"><i class="motion-part"></i><i class="motion-part"></i><i class="motion-part"></i></span>`;
  let content='';
  switch(type.id){
   case'air':content=`<span class="air-unit"><i></i><i></i><i></i></span>${streams('air-streams')}`;break;
-  case'fan':content=`<img class="motif-icon fan-rotor motion-part" src="${assets}fan.svg" alt="">`;break;
+  case'fan':content=`<img class="motif-icon fan-rotor motion-part" src="${asset('fan.svg')}" alt="">`;break;
   case'sensor':content=`${image('environment')}<i class="scan-line motion-part"></i>`;break;
   case'water':content=`${image('drop')}${led}<i class="water-ripple motion-part"></i>`;break;
   case'smoke':content=`${image('fire')}${led}${streams('smoke-trails')}`;break;
@@ -46,9 +45,9 @@ export function renderDeviceVisual(type,sample){
   case'light':content=`<i class="light-halo motion-part"></i>${image('lighting')}`;break;
   case'pump':content=`${image('drop')}${streams('pump-pipe')}`;break;
   case'level':{
-   const value=sample.values.level,range=type.range;
+   const raw=sample.values.level,value=typeof raw==='string'?Number(raw):raw,range=type.range;
    const fill=!sample.unknown&&Number.isFinite(value)&&range&&range[1]>range[0]?Math.max(0,Math.min(100,(value-range[0])/(range[1]-range[0])*100)):0;
-   content=`<span class="level-tank"><span class="level-fill" style="height:${fill}%"><i class="level-wave motion-part"></i></span></span>`;break;
+   content=range?`<span class="level-tank"><span class="level-fill" style="height:${fill}%"><i class="level-wave motion-part"></i></span></span>`:`${image('drop')}${led}`;break;
   }
   case'sf6':content=`<span class="gas-label">SF₆</span>${streams('gas-particles')}`;break;
   case'pd':content=`${image('chart')}<i class="signal-trace motion-part"></i>`;break;

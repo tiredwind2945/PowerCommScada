@@ -1,5 +1,6 @@
 import {types,modules,scenarioNames,scenarioFor,reviewFindings} from './review-data.mjs';
-import {renderDeviceVisual,motionDescriptions} from './device-visuals.mjs';
+import {motionDescriptions} from './device-visuals.mjs';
+import {renderDeviceCard} from './card-renderer.mjs';
 const $=s=>document.querySelector(s),assets='../aux-control-review/assets/',esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=name=>`<img src="${assets+name}.svg" alt="" aria-hidden="true">`;
 const moduleName=id=>modules.find(m=>m.id===id)?.label||id;
@@ -10,36 +11,10 @@ function notify(message){$('#toast').textContent=message;$('#toast').classList.a
 function sample(type,scenario=state.scenario){const result=scenarioFor(type,scenario);if(scenario==='normal')Object.assign(result.values,state.overrides[type.id]||{});return result;}
 function displayValue(value){return typeof value==='number'?String(Number(value.toFixed(2))):String(value??'—');}
 function renderCard(type,scenario=state.scenario,{interactive=true}={}){
- const s=sample(type,scenario),role=id=>type.roles.find(r=>r.id===id),raw=id=>s.unknown?null:s.values[id];
- const number=(id,css='')=>{const r=role(id),value=raw(id),shown=type.id==='sensor'&&id==='temperature'&&typeof value==='number'?Number(value.toFixed(1)):value;return `<strong class="reading ${css}" title="${esc(r?.name)}：${esc(value===null?'当前未知':displayValue(value)+(r?.unit||''))}">${esc(displayValue(shown))}<small>${esc(r?.unit)}</small></strong>`;};
- const binary=id=>{const r=role(id);return raw(id)===null?(r?.bound?'未知':'未绑定'):raw(id)?r?.on:r?.off;};
- const text=(value,css='')=>`<strong class="reading text ${css}">${esc(value)}</strong>`;
- const detail=(label,value)=>`<span>${esc(label)}<b>${esc(value)}</b></span>`;
- const faultFeedback=!s.unknown&&s.values.fault===true;
- let content='',kind='';
- switch(type.id){
-  case'air':content=`<div class="reading-row">${number('setpoint')}<span class="operating-note">${esc(binary('running'))}</span></div><div class="subreading">${faultFeedback?'设备故障':detail('电流',raw('current')===null?'—':displayValue(raw('current'))+'A')}<span class="standard-only unbound-text">室温未绑定</span></div>`;break;
-  case'fan':content=`${text(binary('running'))}<div class="subreading">${faultFeedback?'设备故障':esc(binary('auto'))}<span class="standard-only">${faultFeedback?esc(binary('auto')):esc(binary('fault'))}</span></div>`;break;
-  case'sensor':content=`<div class="dual-readings"><div><span class="reading-label">温度</span>${number('temperature')}</div><div><span class="reading-label">湿度</span>${number('humidity')}</div></div><div class="subreading${faultFeedback?'':' standard-only'}">${esc(faultFeedback?'设备故障':s.tone==='warning'?'温度越限 · 上限32℃':'温度上限 32℃ · 湿度上限 75%')}</div>`;break;
-  case'water':content=`${text(faultFeedback?'设备故障':binary('alarm'))}<div class="subreading">${esc(s.unknown?'状态未知':s.values.alarm?'请检查探测区域':'水浸探测')}<span class="standard-only">${esc(binary('fault'))}</span></div>`;break;
-  case'smoke':content=`${text(faultFeedback?'设备故障':binary('alarm'))}<div class="subreading">${esc(binary('fault'))}<span class="standard-only">烟雾报警反馈</span></div>`;break;
-  case'manual':content=`${text(faultFeedback?'设备故障':binary('alarm'))}<div class="subreading">${esc(binary('fault'))}<span class="standard-only">人工触发反馈</span></div>`;break;
-  case'door':content=`${text(binary('open'))}<div class="subreading">${esc(s.unknown?'状态未知':s.values.tamper?'防拆报警':s.values.timeout?'开启超时':'未超时')}<span class="standard-only">${esc(binary('tamper'))}</span></div>`;break;
-  case'infrared':content=`${text(faultFeedback?'设备故障':binary('alarm'))}<div class="subreading">${esc(binary('armed'))}<span class="standard-only">${esc(binary('fault'))}</span></div>`;break;
-  case'light':content=`${text(binary('state'))}<div class="subreading">${faultFeedback?'设备故障':esc(binary('auto'))+detail('电流',raw('current')===null?'—':displayValue(raw('current'))+'A')}</div>`;break;
-  case'pump':content=`${text(binary('running'))}<div class="subreading">${faultFeedback?'设备故障':esc(binary('auto'))+detail('电流',raw('current')===null?'—':displayValue(raw('current'))+'A')}</div><span class="standard-only unbound-text">关联液位未绑定</span>`;break;
-  case'level':content=`${number('level')}<div class="subreading">${esc(s.unknown?'液位状态未知':faultFeedback?'设备故障':s.values.high?'高水位报警':s.values.low?'低水位报警':'未达高位')}<span class="standard-only">高位 1.20m</span></div>${s.unknown?'':`<meter class="mini-progress" min="0" max="2" value="${s.values.level}" aria-label="示例液位量程0至2米">${s.values.level}m</meter>`}`;break;
-  case'sf6':kind='gas';content=`${number('concentration')}<div class="subreading">${faultFeedback?'设备故障':detail('氧气',raw('oxygen')===null?'—':displayValue(raw('oxygen'))+'%')}<span class="standard-only">SF₆ 上限1000ppm</span></div>`;break;
-  case'pd':content=`${number('discharge')}<div class="subreading">${faultFeedback?'设备故障':'上限 50pC'}<span class="standard-only">${faultFeedback?'':esc(binary('fault'))}</span></div>`;break;
-  case'oil':content=`${number('temperature')}<div class="subreading">${faultFeedback?'设备故障':'上限 85℃'}<span class="standard-only">${faultFeedback?'':esc(binary('fault'))}</span></div>`;break;
-  case'ups':kind='ups';content=`<div class="dual-readings"><div><span class="reading-label">输出电压</span>${number('outputVoltage')}</div><div><span class="reading-label">负载率</span>${number('load')}</div></div><div class="aux-metrics">${detail('输入',raw('inputVoltage')===null?'—':displayValue(raw('inputVoltage'))+'V')}${detail('电池',raw('batteryVoltage')===null?'—':displayValue(raw('batteryVoltage'))+'V')}</div><div class="subreading">${faultFeedback?'设备故障':esc(binary('bypass'))}<span class="standard-only unbound-text">模式未绑定</span></div>`;break;
-  default:content=`${number('primary')}<div class="subreading">按绑定角色显示</div>`;
- }
- const healthIcon=({normal:'check',warning:'warning',danger:'alarm',unknown:'offline'})[s.tone];
- const tooltip=[type.device,`示例状态：${s.status}`,type.main,...type.roles.map(r=>`${r.name}：${!r.bound?'未绑定':s.unknown?'当前未知':r.type==='singlePoint'?s.values[r.id]?r.on:r.off:displayValue(s.values[r.id])+r.unit}`),`图标动效：${motionDescriptions[type.id]}`].join('\n');
- const tag=interactive?'button':'div';
- const wide=['sensor','sf6','ups'].includes(type.id),compactHeading=['air','sensor','sf6','pd','oil','ups','generic'].includes(type.id);
- return `<${tag} class="device-card" data-type="${type.id}" data-tone="${s.tone}" data-layout="${wide?'wide':'regular'}" data-compact-layout="${compactHeading?'heading':'inline'}" ${interactive?`aria-label="查看${esc(type.name)}卡片定义"`:''} title="${esc(tooltip)}"><div class="card-heading"><img class="health-icon" src="${assets+healthIcon}.svg" alt="${esc(s.status)}"><span class="device-name" title="${esc(type.device)}">${esc(type.short)}</span></div><div class="card-content ${kind}">${content}</div>${renderDeviceVisual(type,s)}<div class="card-footer"><span>${esc(type.location)}</span><span>${esc(s.tone==='normal'?'数据有效':s.status)}</span></div></${tag}>`;
+ const value=sample(type,scenario),thresholds={};
+ const key=({sensor:'temperature',level:'level',sf6:'concentration',pd:'discharge',oil:'temperature',generic:'primary'})[type.id];
+ if(key&&Number.isFinite(type.threshold))thresholds[key]={value:type.threshold,unit:type.roles.find(r=>r.id===key)?.unit||''};
+ return renderDeviceCard(type,{...value,thresholds},{interactive,className:'device-card'});
 }
 function reviewStatus(id){const r=state.reviews[id];return {key:r?.status||'pending',label:({pending:'待评审',approved:'认可',adjust:'需调整'})[r?.status||'pending']};}
 function renderFilters(){
@@ -50,7 +25,7 @@ function renderGallery(){
  $('#card-grid').className='card-grid'+(state.size==='compact'?' compact':'');
  $('#card-grid').innerHTML=visible.map((t,i)=>{const r=reviewStatus(t.id),s=sample(t);return `<section class="specimen"><div class="specimen-heading">${icon(t.icon)}<h2>${esc(t.name)}</h2>${r.key!=='pending'?'<span class="review-dot" title="已记录评审意见"></span>':''}<small>${t.count?t.count+'台':'兜底'}</small></div>${renderCard(t)}<p class="specimen-caption"><strong>${esc(t.main)}</strong><br>${esc(s.message||t.secondary)}</p><button class="specimen-review-link" data-open="${t.id}">点位定义与评审意见</button></section>`;}).join('');
  $('#empty-state').hidden=visible.length>0;
- $('#result-count').textContent=`${visible.length} 类 · ${state.size==='compact'?'112 × 72px 窄卡实测':'模块卡片 177px'}`;
+ $('#result-count').textContent=`${visible.length} 类 · ${state.size==='compact'?'112 × 72px 窄卡实测':'模块卡片 120px'}`;
  document.querySelectorAll('[data-size]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.size===state.size));
  renderFilters();
 }

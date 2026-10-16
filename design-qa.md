@@ -1,3 +1,46 @@
+# 位置视图原型保真核对（2026-10-16，当前迭代）
+
+- Source visual truth：用户截图 `/tmp/codex-clipboard-a9f06e70-db18-41bf-9ee4-3d78a75969c2.png`；运行原型 `http://127.0.0.1:18081/aux-control-review/#fire`。
+- Source capture：`runtime/auxiliary-six-module/screenshots/location-prototype-reference.jpg`。
+- Implementation：`http://127.0.0.1:18080/ops`；最终截图 `runtime/auxiliary-six-module/screenshots/location-style-restored.jpg`，初轮截图 `location-implementation-first.jpg`。
+- Viewport：源与正式页均为 CSS 1295×905、截图1295×905、DPR 1，无像素密度缩放。初轮并排比较2590×905：`runtime/auxiliary-six-module/screenshots/location-comparison-first.jpg`。
+- State：浅色、消防一层、选择蓄电池室烟感 S03。原型红色演示告警、正式工程当前未报警是实际数据差异；不复制原型故障或告警到正式工程。
+
+## Findings / 比较历史
+
+1. [P1，已修复] 旧实现仅使用通用图元小圆点、图元选框与小字，丢失原型图标、房间字号、指北针和比例尺，并出现两层重复标题。依据为上一轮 `position-views-fixed.jpg` 与本次用户截图。本轮按实际发布背景几何完整匹配原 SVG，复用原图原件与主题样式；已发布坐标、equipmentId/pointId仍为唯一定位输入。非匹配场景、CAD和未知设备保留原生场景呈现。
+2. [P2，已修复并复验] 初轮图形额外扣除了画布内边距，页签标题高度也偏高；空调图标与原型不符。去除重复的8px适应留白、将页签行恢复46px，空调/SF6采用原型的风机/量测图标。重新构建后同尺寸完整比较为 `runtime/auxiliary-six-module/screenshots/location-comparison-final.jpg`（2590×905）；选中标记原像素比较为 `location-marker-comparison.jpg`（480×170），双方标记均为31×31px，图标均为17×17px，编号/名称的字体、边框和阴影一致。
+3. [P2，已修复并复验] 在线监测初轮为UPS增加量测气泡，挡住旁边的SF6图标。按原型恢复UPS电源标记，读数保留在摘要；SF6、油温、局放继续显示量测气泡。最终图 `location-monitoring-final.jpg` 可见各图标与读数均无交叠。
+
+无剩余可操作的 P0/P1/P2 视觉问题。1295px下的原有工具栏多一行、正式工程的8台模块目录与原型5台本层目录，以及实际未报警的绿色标记均为保留已接入功能/真实数据的差异；不伪造告警、改变设备身份或删除筛选入口以匹配原型演示内容。
+
+## 必查保真面
+
+- 字体：原型系统字体、31px设备标记、17px图标、短编号字体、选中名称标签和SVG原房间文字；初轮已按实际可见效果核对。
+- 布局：单层楼层页签、原图比例、浮动编号、蓝色选中环、底部图例。正式页既有筛选/搜索/暂停按钮在1295px窗口保持第二行，仍占据约55px高度，属于保留现有功能的布局差异；不删除筛选入口以凑原型高度。
+- 色彩：直接使用原型主题变量与状态过滤器，状态来自实际质量/类型化角色与告警，未知显示灰色，不填充假正常。
+- 图像与图标：直接复用SVG原件和原Phosphor图标，无另绘底图或图标替代；不同布局或含动态/额外背景的场景不套用原图。
+- 文案：楼层标签、提示、图例与原型一致；正式设备目录显示短编号和语义状态，详情保留真实质量、时标与稳定点位。设备数及告警状态差异保留。
+
+## Implementation checklist
+
+- [x] 原图匹配必须检查完整背景、资源、绑定与CAD输入。
+- [x] 原型标记/短编号/选择与图例，真实设备摘要和原授权详情。
+- [x] 场景绑定及可见设备健康点优先进入既有32点预算。
+- [x] 最终完整与标记细节并排比较已打开检查：字体、间距、色彩、SVG/图标质量与文案五项均核对。
+- [x] 六模块正式图标/原件加载：消防5、安防5、在线4、环境9、照明3、给排水3个一层设备标记，数量由发布关联决定。
+- [x] 消防二层页签、S07标记选择、同一实际设备详情和有效点值/质量/源时间/接收时间、同层刷新、一层S03键盘Enter选择通过。
+- [x] 1280×720复验：底图536.56×313px完整容纳在872×313px画布，图例在569～597px可见，没有挤入底部导航。证据 `runtime/auxiliary-six-module/screenshots/location-style-narrow.jpg`；临时视口覆盖已重置。
+- [x] 控制台 error/warn 为空；正式服务目标构建、全量Web及9项位置专项测试通过。
+
+## Follow-up Polish
+
+- P3：正式页保留的区域/搜索/动效工具栏在较窄桌面占用第二行，底图会按实际剩余高度完整适应；本轮不移除既有操作。
+
+final result: passed
+
+---
+
 # 辅控原型原生页面直接接入验收（2026-10-16，现行）
 
 用户否定了前两轮复刻，要求直接用原型网页接数据。本轮已移除 React 重建的页面树；原型独立入口与正式入口共用 `web/prototypes/aux-control-review/runtime.mjs` 和原 CSS。以下记录取代之前的内部样式验收结论；旧记录保留历史语境。

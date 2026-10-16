@@ -9,11 +9,12 @@
 从仓库根目录执行（需要 Python 3，无需 npm 安装或构建）：
 
 ```bash
-python3 -m http.server 4317 --bind 127.0.0.1 --directory web/prototypes/aux-control-review
+python3 web/prototypes/aux-control-review/preview.py --port 8000 --bind 127.0.0.1
 ```
 
-打开 <http://127.0.0.1:4317/#overview>，Ctrl+C 停止。若端口已占用，先停止旧原型预览进程或选择其他端口。
+打开 <http://127.0.0.1:8000/#overview>，Ctrl+C 停止。若端口已占用，先停止旧原型预览进程或通过 `--port` 选择其他端口。
 保留相同地址与端口可继续使用原来的浏览器显示偏好。
+预览脚本同时提供相邻目录的共用设备卡片模块，并保留根地址入口；只以本目录为根启动 `http.server` 会使跨目录模块返回 404，导致白屏。
 
 ## 文件与功能
 

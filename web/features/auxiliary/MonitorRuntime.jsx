@@ -19,7 +19,10 @@ export function MonitorRuntime({context}){
     return()=>{stopped=true;controller.abort();};
   },[projectClient,visible,after,refresh]);
   useEffect(()=>{
-    setProfile(null);setForbidden(false);if(!visible||!projectId)return;let stopped=false,inflight=false;const controller=new AbortController();
+    // A same-project refresh must not remount the native page and lose its
+    // module/location selection. Project/visibility changes and read failures
+    // still clear the profile; all refresh requests keep their authorization.
+    setForbidden(false);if(!visible||!projectId){setProfile(null);return;}let stopped=false,inflight=false;const controller=new AbortController();
     async function load(){if(stopped||inflight)return;inflight=true;try{const result=await client.published(controller.signal);if(stopped)return;setProfile(previous=>previous?.revisionId===result.revisionId&&previous?.rowVersion===result.rowVersion&&previous?.projectScheme===result.projectScheme?previous:result);setForbidden(false);setMessage('');}
       catch(error){if(!stopped){setProfile(null);setForbidden(error.status===403);setMessage(error.status===403?'当前无权读取设备业务页面，可使用获授权的图元画面。':error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}}finally{inflight=false;}}
     void load();const timer=setInterval(()=>void load(),15000);return()=>{stopped=true;clearInterval(timer);controller.abort();};
