@@ -31,7 +31,11 @@ export function validAttributeValue(definition,value) {
 function validateDirectoryUnchecked(directory) {
   const errors=[];
   if(new TextEncoder().encode(JSON.stringify(directory)).length>2*1024*1024)return ['设备目录超过 2 MiB。'];
-  if(!keys(directory,['schemaVersion','projectId','stations','areas','equipment']) || directory.schemaVersion!==1 || !validId(directory.projectId) || ['stations','areas','equipment'].some(key=>!Array.isArray(directory[key])))return ['设备目录格式或版本无效。'];
+  if(!keys(directory,['schemaVersion','projectId','stations','areas','equipment'],['auxiliaryPresentation']) || directory.schemaVersion!==1 || !validId(directory.projectId) || ['stations','areas','equipment'].some(key=>!Array.isArray(directory[key])))return ['设备目录格式或版本无效。'];
+  if(Object.hasOwn(directory,'auxiliaryPresentation')){
+    const p=directory.auxiliaryPresentation,allowed=['fire','security','monitoring','environment','lighting','water','power','general'];
+    if(!keys(p,['schemaVersion','enabledModules'])||p.schemaVersion!==1||!Array.isArray(p.enabledModules)||p.enabledModules.length>8||new Set(p.enabledModules).size!==p.enabledModules.length||p.enabledModules.some(id=>!allowed.includes(id)))return ['辅控模块配置无效、重复或包含未知模块。'];
+  }
   const {stations,areas,equipment}=directory;
   if([...stations,...areas,...equipment].some(item=>!object(item)))return ['设备目录对象格式无效。'];
   if(stations.length+areas.length+equipment.length>2000 || equipment.reduce((sum,item)=>sum+['attributeDefinitions','attributeValues','slots','pointBindings'].reduce((n,key)=>n+(item[key]?.length || 0),0),0)>10000)return ['设备目录超出当前有界编辑范围。'];

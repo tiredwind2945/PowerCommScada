@@ -19,6 +19,7 @@ public:
     EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={});
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> save(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> plan(const transport::HttpRequest &);
@@ -28,7 +29,7 @@ public:
     QFuture<transport::HttpResponse> convertCad(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Setup,Initialize,Save,Plan,Generate,Operation,File,ConvertCad};
+    enum class Mode {Setup,Published,Initialize,Save,Plan,Generate,Operation,File,ConvertCad};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;

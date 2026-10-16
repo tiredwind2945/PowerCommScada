@@ -82,6 +82,60 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void publishedConfigurationReadsActualObjectsWithoutWriting() {
+        Harness h;
+        auto &s=h.s->snapshot;
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
+        s.channels=plan.projection.channels;s.points=plan.projection.points;
+        s.directory.projectId="project-1";s.directory.revisionId="draft-1";s.directory.rowVersion=1;
+        s.directory.directoryJson=equipment::encodeEquipmentDirectory(plan.projection.directory);
+        s.directory.sha256=QCryptographicHash::hash(s.directory.directoryJson,QCryptographicHash::Sha256);
+        s.project.activeRevisionId="draft-1";s.revision.status=ProjectRevisionStatus::Published;
+        auto request=h.request("published");request.headers.remove("x-csrf-token");request.headers.remove("origin");
+        const auto response=wait(h.api.published(request));QCOMPARE(response.status,200);
+        const auto body=json(response);QCOMPARE(body["revisionId"].toString(),QString("draft-1"));
+        QCOMPARE(body["channels"].toArray().size(),1);QCOMPARE(body["points"].toArray().size(),1);
+        QCOMPARE(body["channels"].toArray()[0].toObject()["iec104Client"].toObject()["remoteAddress"].toString(),QString("192.0.2.10"));
+        QCOMPARE(body["nodeActualStatus"].toString(),QString("not_verified"));QVERIFY(body["directory"].isObject());
+        QVERIFY(!response.body.contains("contentBase64"));QVERIFY(!response.body.contains("points.csv"));
+        QCOMPARE(h.s->writes.load(),0);QVERIFY(!h.s->wrongThread);
+        s.project.activeRevisionId="another-version";QCOMPARE(wait(h.api.published(request)).status,409);
+        s.project.activeRevisionId="draft-1";s.revision.status=ProjectRevisionStatus::Draft;
+        QCOMPARE(wait(h.api.published(request)).status,409);QCOMPARE(h.s->writes.load(),0);
+    }
+    void publishedConfigurationChecksSameGrantScopeAndRevocation() {
+        Harness h;h.s->snapshot.project.activeRevisionId="draft-1";h.s->snapshot.revision.status=ProjectRevisionStatus::Published;
+        {QMutexLocker lock(&h.s->mutex);auto all=permissions();all.removeAll("channel.edit");h.s->authorization.bindings={binding(all),binding({"channel.edit"})};}
+        QCOMPARE(wait(h.api.published(h.request())).status,403);QCOMPARE(h.s->factories.load(),0);
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding(permissions(),identity::ScopeType::Point)};}
+        QCOMPARE(wait(h.api.published(h.request())).status,403);QCOMPARE(h.s->factories.load(),0);
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding({"project.read","project.edit","channel.edit","point.edit","point.read","equipment.read"})};}
+        QCOMPARE(wait(h.api.published(h.request())).status,200);
+        h.s->revokeOnRead=true;const auto response=wait(h.api.published(h.request()));
+        QCOMPARE(response.status,403);QVERIFY(!response.body.contains("channels"));QVERIFY(!response.body.contains("Station"));QCOMPARE(h.s->writes.load(),0);
+    }
+    void publishedConfigurationRejectsInvalidRequestsAndCapacity() {
+        Harness h;auto request=h.request("published");request.query+="&revisionId=draft-1";
+        QCOMPARE(wait(h.api.published(request)).status,400);QCOMPARE(h.s->factories.load(),0);
+        request=h.request("published");request.body="{}";QCOMPARE(wait(h.api.published(request)).status,400);
+        request=h.request("published");request.headers.remove("cookie");QCOMPARE(wait(h.api.published(request)).status,401);
+        h.s->snapshot.project.activeRevisionId="draft-1";h.s->snapshot.revision.status=ProjectRevisionStatus::Published;
+        h.s->snapshot.channels=QList<Channel>(257);const auto response=wait(h.api.published(h.request()));
+        QCOMPARE(response.status,422);QCOMPARE(json(response)["code"].toString(),QString("ENGINEERING_PUBLISHED_LIMIT"));QCOMPARE(h.s->writes.load(),0);
+    }
+    void publishedConfigurationRejectsOversizedSerializedResponse() {
+        Harness h;auto &s=h.s->snapshot;const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
+        s.channels=plan.projection.channels;s.project.activeRevisionId="draft-1";s.revision.status=ProjectRevisionStatus::Published;
+        for(int i=0;i<2000;++i){
+            auto point=plan.projection.points.first();point.pointId=QStringLiteral("point-%1").arg(i);point.name=QString(200,'x');
+            const auto input=point.iec104Inputs.first();point.iec104Inputs.clear();
+            for(int j=0;j<16;++j){auto binding=input;binding.bindingId=QStringLiteral("binding-%1-%2-").arg(i).arg(j)+QString(40,'x');binding.ioa=i*16+j;point.iec104Inputs.append(binding);}
+            s.points.append(point);
+        }
+        const auto response=wait(h.api.published(h.request()));QCOMPARE(response.status,422);
+        QCOMPARE(json(response)["code"].toString(),QString("ENGINEERING_PUBLISHED_LIMIT"));
+        QVERIFY(response.body.size()<4096);QCOMPARE(h.s->writes.load(),0);
+    }
     void cadConversionIsAuthorizedBoundedAndDoesNotWrite() {
         int calls=0;bool authorized=false;Harness h([&](QByteArrayView input,const std::function<bool()> &authorize){++calls;authorized=authorize();return integration::cad::DwgConversionResult{"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n",{},200};});
         QByteArray raw("AC1032");raw.append(QByteArray(128,'\0'));

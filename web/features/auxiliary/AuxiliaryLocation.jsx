@@ -7,10 +7,10 @@ import {floorArtwork} from './floor-artwork.mjs';
 import {prototypeAsset} from './native-assets.mjs';
 import {locationDevicePresentation,locationMarkers} from '../../prototypes/aux-control-review/location-presentation.mjs';
 
-export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readings,context,onSelectDevice,onPoints,onSessionExpired}){
+export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readings,context,onSelectDevice,onPoints,onSessionExpired,onLocationChange}){
   const [catalog,setCatalog]=useState([]),[selected,setSelected]=useState(''),[scene,setScene]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
   const canvas=useRef(null),[size,setSize]=useState({width:320,height:240}),[fit,setFit]=useState(0);
-  const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired};
+  const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired,onLocationChange};
   const scopeKey=JSON.stringify([context?.stationId,context?.equipmentIds||[]]);
   const choices=useMemo(()=>scopedLocations(catalog,context),[catalog,scopeKey]);
   const focus=JSON.stringify([context?.selectedEquipmentId,context?.focus]),previousFocus=useRef('');
@@ -23,10 +23,10 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   },[projectId,revisionId,context?.reload]);
   useEffect(()=>{
     const changed=previousFocus.current!==focus;previousFocus.current=focus;
-    setSelected(previous=>chooseLocation(catalog,context,changed?'':previous));
+    setSelected(previous=>chooseLocation(catalog,context,changed?(context?.preferredScreenId||''):previous));
   },[catalog,scopeKey,focus]);
   useEffect(()=>{
-    setScene(null);callbacks.current.onPoints?.([]);if(!selected){if(catalog.length)setMessage('当前筛选没有可用的设备位置图。');return;}
+    setScene(null);callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);if(!selected){if(catalog.length)setMessage('当前筛选没有可用的设备位置图。');return;}
     let stopped=false;const controller=new AbortController();setMessage('正在读取已发布平面图…');
     void createScreenClient({projectId}).get(selected,true,controller.signal).then(body=>{
       if(stopped)return;
@@ -34,10 +34,10 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
       const entry=locationEntry(body.scene,body.rowVersion);
       if(!entry||!scopedLocations([entry],context).length)throw new Error('此画面没有当前设备的位置关联。');
       if(entry.overBudget)throw new Error('此位置图超过32个实时点，请拆分位置图。');
-      setScene(body.scene);setMessage('已打开对应设备平面图，点击设备查看详情。');
+      setScene(body.scene);callbacks.current.onLocationChange?.({projectId,revisionId,screenId:body.scene.screenId,screenName:body.scene.name});setMessage('已打开对应设备平面图，点击设备查看详情。');
       callbacks.current.onPoints?.(locationPointIds(body.scene,devices));
     }).catch(error=>{if(!stopped){setMessage(error.message);callbacks.current.onPoints?.([]);if(error.status===401)callbacks.current.onSessionExpired?.();}});
-    return()=>{stopped=true;controller.abort();};
+    return()=>{stopped=true;controller.abort();callbacks.current.onLocationChange?.(null);};
   },[projectId,revisionId,selected,context?.reload]);
   useEffect(()=>{
     const element=canvas.current;if(!element)return;

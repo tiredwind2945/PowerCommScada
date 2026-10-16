@@ -24,11 +24,12 @@ bool validSession(const identity::CurrentSessionResult &s) {
         &&s.success->authorization.authzVersion==s.success->user.authzVersion&&s.success->user.authzVersion>0
         &&identity::SessionTokenService{}.evaluate(s.success->session,s.success->user,s.evaluatedAtUtc)==identity::SessionState::Active;
 }
-bool allowed(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download) {
+bool allowed(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false) {
     if(!validSession(s))return false;
     QStringList permissions{"project.read","project.edit"};
     if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit"});
     if(download)permissions.append("project.export");
+    if(published)permissions.append({"channel.edit","point.edit","point.read","equipment.read"});
     identity::ResourceContext resource;resource.projectId=projectId;
     for(const auto &binding:s.success->authorization.bindings){bool matches=true;
         for(const auto &permission:permissions)matches&=identity::AuthorizationEvaluator{}.allows(s.success->user.userId,{binding},permission,resource,s.evaluatedAtUtc);
@@ -106,6 +107,7 @@ void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_
 qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::published(const transport::HttpRequest &r){return handle(r,Mode::Published);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::plan(const transport::HttpRequest &r){return handle(r,Mode::Plan);}
@@ -142,7 +144,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation,download=mode==Mode::File;
             auto authorization=current();
             if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
-            if(!allowed(authorization,projectId,change,download))return denied(context);
+            if(!allowed(authorization,projectId,change,download,mode==Mode::Published))return denied(context);
             auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
             if(mode==Mode::ConvertCad){
                 if(bodyBytes.size()>integration::cad::MaximumDwgBytes*4/3+4096)return publicError(context,422,"CAD_INPUT_INVALID",QStringLiteral("DWG 原件不能超过 2 MiB"));
@@ -205,6 +207,36 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             auto loaded=backend->snapshot(projectId,revisionId);if(!loaded)return storage(context,loaded.error());const auto &snapshot=loaded.value();
             if(snapshot.project.projectId!=projectId||snapshot.revision.projectId!=projectId||snapshot.revision.revisionId!=revisionId
                 ||snapshot.setup.projectId!=projectId||snapshot.setup.revisionId!=revisionId)return unavailableResponse(context,false);
+            if(mode==Mode::Published){
+                if(snapshot.project.activeRevisionId!=revisionId||snapshot.revision.status!=ProjectRevisionStatus::Published)
+                    return publicError(context,409,"ENGINEERING_PUBLISHED_CHANGED",QStringLiteral("已发布版本发生变化，请刷新工程概况"));
+                if(snapshot.channels.size()>256||snapshot.points.size()>MaximumEngineeringRows)
+                    return publicError(context,422,"ENGINEERING_PUBLISHED_LIMIT",QStringLiteral("当前工程超过只读快照预算"));
+                QJsonArray channels,points;
+                for(const auto &c:snapshot.channels){
+                    if(c.projectId!=projectId||c.revisionId!=revisionId||!validateChannel(c))return unavailableResponse(context,false);
+                    channels.append(QJsonObject{{"channelId",c.channelId},{"nodeId",c.nodeId},{"role",channelRoleName(c.role)},
+                        {"protocolId",c.protocolId},{"enabled",c.enabled},{"rowVersion",QString::number(c.rowVersion)},
+                        {"iec104Client",c.iec104Client?QJsonValue(QJsonDocument::fromJson(encodeIec104ClientSettings(*c.iec104Client)).object()):QJsonValue::Null}});
+                }
+                for(const auto &p:snapshot.points){
+                    if(p.projectId!=projectId||p.revisionId!=revisionId||!validateLogicalPoint(p))return unavailableResponse(context,false);
+                    points.append(QJsonObject{{"pointId",p.pointId},{"type",logicalPointTypeName(p.type)},{"name",p.name},{"unit",p.unit},
+                        {"rowVersion",QString::number(p.rowVersion)},{"iec104Inputs",QJsonDocument::fromJson(encodeIec104InputBindings(p.iec104Inputs)).array()},
+                        {"historyPolicy",p.historyPolicy?QJsonValue(QJsonDocument::fromJson(encodeHistoryRecordPolicy(*p.historyPolicy)).object()):QJsonValue::Null}});
+                }
+                QJsonValue directory=QJsonValue::Null;
+                if(snapshot.directory.rowVersion){
+                    if(snapshot.directory.projectId!=projectId||snapshot.directory.revisionId!=revisionId
+                        ||!equipment::validateEquipmentDirectoryRecord(snapshot.directory))return unavailableResponse(context,false);
+                    directory=QJsonDocument::fromJson(snapshot.directory.directoryJson).object();
+                }
+                auto response=transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"projectName",snapshot.project.name},
+                    {"revisionId",revisionId},{"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},
+                    {"nodeActualStatus","not_verified"},{"channels",channels},{"points",points},{"directory",directory}});
+                if(response.body.size()>4*1024*1024)return publicError(context,422,"ENGINEERING_PUBLISHED_LIMIT",QStringLiteral("只读快照超过4MiB，请缩小工程范围"));
+                return final(std::move(response));
+            }
             QStringList nodes=m_nodes?m_nodes(projectId):QStringList{};nodes.removeDuplicates();nodes.sort();
             if(mode==Mode::Setup)return final(transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"revisionId",revisionId},
                 {"projectName",snapshot.project.name},{"projectStatus",projectStatusName(snapshot.project.status)},
@@ -239,7 +271,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         };
         transport::HttpResponse response;try{
             response=execute();const auto latest=current();
-            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation,mode==Mode::File)) {
+            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation,mode==Mode::File,mode==Mode::Published)) {
                 if(latest.outcome==identity::CurrentSessionOutcome::InvalidSession){response=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&response);}
                 else response=validSession(latest)?denied(context):unavailableResponse(context,false);
             }

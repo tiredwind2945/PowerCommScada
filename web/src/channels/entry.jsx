@@ -1,4 +1,6 @@
+import {EquipmentPlacement} from '../engineering/EquipmentPlacement.jsx';
 import {ProjectSetup} from '../engineering/ProjectSetup.jsx';
+import {PublishedConfiguration} from '../engineering/PublishedConfiguration.jsx';
 import {ControlEditor} from '../../features/control/ControlEditor.jsx';
 import {ControlRuntime} from '../../features/control/ControlRuntime.jsx';
 import React from 'react';
@@ -22,6 +24,18 @@ import '../engineering/scada.css';
 export {engineeringIcons as icons} from '../common/engineering-ui.jsx';
 export {createEngineeringWorkflow} from '../engineering/workflow.mjs';
 let setupRoot;
+let publishedRoot;
+let placementRoot;
+export function updateEquipmentPlacement(context){
+ const element=document.getElementById('equipment-placement-root');if(!element)return;
+ placementRoot ||= createRoot(element);placementRoot.render(<EquipmentPlacement key={`${context.epoch}:${context.project?.projectId||''}`} context={context}/>);
+}
+export function updatePublishedConfiguration(context) {
+  const element = document.getElementById('engineering-published-root');
+  if (!element) return;
+  publishedRoot ||= createRoot(element);
+  publishedRoot.render(<PublishedConfiguration key={`${context.epoch}:${context.project?.projectId || ''}`} context={context}/>);
+}
 export function updateProjectSetup(context) {
   const element=document.getElementById('engineering-setup-root');
   if(!element)return;
@@ -136,4 +150,4 @@ export function updateBindings(context) {
 let controlRoot,controlRuntimeRoot;
 export function updateControl(context){const element=document.getElementById("control-management-root");if(!element)return;controlRoot ||= createRoot(element);controlRoot.render(<ControlEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);}
 export function updateControlRuntime(context){const element=document.getElementById("control-runtime-root");if(!element)return;controlRuntimeRoot ||= createRoot(element);controlRuntimeRoot.render(<ControlRuntime key={context.epoch} context={context}/>);}
-export function reset() {pointDiagnosticsRoot?.render(null);controlRoot?.render(null);controlRuntimeRoot?.render(null);identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);alarmRoot?.render(null);alarmRuntimeRoot?.render(null);dataBrowserRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);}
+export function reset() {placementRoot?.render(null);publishedRoot?.render(null);setupRoot?.render(null);pointDiagnosticsRoot?.render(null);controlRoot?.render(null);controlRuntimeRoot?.render(null);identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);alarmRoot?.render(null);alarmRuntimeRoot?.render(null);dataBrowserRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);}

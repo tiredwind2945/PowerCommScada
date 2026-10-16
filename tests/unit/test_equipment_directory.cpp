@@ -49,6 +49,7 @@ class EquipmentDirectoryTest final : public QObject
     Q_OBJECT
 private slots:
     void emptyLegacyDirectoryHasExplicitSchema();
+    void auxiliaryPresentationIsExplicitBoundedAndBackwardCompatible();
     void identifiersUseStrict64CharacterAsciiBoundaries();
     void mixedElectricalAndAuxiliaryTreeRoundTrips();
     void rejectsCyclesOrphansCrossStationAndDepth();
@@ -99,6 +100,33 @@ void EquipmentDirectoryTest::mixedElectricalAndAuxiliaryTreeRoundTrips()
     QVERIFY(validateEquipmentDirectory(decoded));
     QCOMPARE(decoded.equipment.first().equipmentId, directory.equipment.first().equipmentId);
     QCOMPARE(decoded.equipment.first().pointBindings.first().pointId, QStringLiteral("point-1"));
+}
+
+void EquipmentDirectoryTest::auxiliaryPresentationIsExplicitBoundedAndBackwardCompatible()
+{
+    auto directory = sample();
+    const auto legacy = encodeEquipmentDirectory(directory);
+    QVERIFY(!QJsonDocument::fromJson(legacy).object().contains("auxiliaryPresentation"));
+    for (const auto &modules : {QStringList{}, QStringList{"fire", "environment", "general"}}) {
+        directory.auxiliaryModules = modules;
+        const auto payload = encodeEquipmentDirectory(directory);
+        EquipmentDirectory restored;
+        QVERIFY(decodeEquipmentDirectory(payload, &restored));
+        QVERIFY(restored.auxiliaryModules.has_value());
+        QCOMPARE(*restored.auxiliaryModules, modules);
+        QCOMPARE(encodeEquipmentDirectory(restored), payload);
+    }
+    for (const auto &modules : {QStringList{"fire", "fire"}, QStringList{"unknown"}}) {
+        directory.auxiliaryModules = modules;
+        QVERIFY(!validateEquipmentDirectory(directory));
+    }
+    for (const auto &presentation : {QJsonValue{}, QJsonValue(true), QJsonValue(QJsonObject{{"schemaVersion", 2}, {"enabledModules", QJsonArray{}}}), QJsonValue(QJsonObject{{"schemaVersion", 1}, {"enabledModules", QJsonArray{true}}}), QJsonValue(QJsonObject{{"schemaVersion", 1}, {"enabledModules", QJsonArray{}}, {"ignored", true}})}) {
+        auto object = QJsonDocument::fromJson(legacy).object();object.insert("auxiliaryPresentation", presentation);
+        EquipmentDirectory restored;
+        QVERIFY(!decodeEquipmentDirectory(QJsonDocument(object).toJson(), &restored));
+    }
+    directory.auxiliaryModules.reset();
+    QCOMPARE(encodeEquipmentDirectory(directory), legacy);
 }
 
 void EquipmentDirectoryTest::identifiersUseStrict64CharacterAsciiBoundaries()

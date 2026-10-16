@@ -11,6 +11,7 @@
 | 方法与路径 | 用途 |
 | --- | --- |
 | GET `/api/v1/engineering/setup?projectId&revisionId` | 当前草稿输入摘要、来源清单、生成状态与能力范围；不返回文件正文 |
+| GET `/api/v1/engineering/published?projectId&revisionId` | 已发布配置只读快照：通道连接、逻辑点及输入绑定、站点设备目录；revisionId 必须等于同一快照中的 activeRevisionId，不创建或选择草稿 |
 | POST `/api/v1/engineering/initialize` | 以 projectId、operationId、revisionId、expectedProjectRowVersion、name、scheme 初始化尚未配置且无生效版本的授权工程；原子保存名称、初始草稿及输入记录 |
 | POST `/api/v1/engineering/setup` | 保存来源和文件、字段映射、人工修正；expectedRevisionRowVersion 与 expectedSetupRowVersion 双 CAS；不生成点、设备或运行连接 |
 | POST `/api/v1/engineering/plan` | 基于已保存输入与一致性草稿，生成有界导入/组态差异计划；不修改工程 |
@@ -47,6 +48,12 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 生成后仍为草稿，不修改 activeRevision、不连接现场。实际配置校验、工件生成、待授权激活/发布任务、显式派发与节点实际生效继续使用既有接口。只有持久任务完成且当前生效版本核验一致后，才进入真实运行工作区；多节点分别核验，部分失败或 actual_unknown 不报告工程已启用。原型中的“模拟启用”不进入正式代码。
 
 当前文件为实施契约，完成和实测范围以后续验证记录为准。
+
+## 已发布配置只读浏览
+
+`published` 复用既有工程快照 Repository，按同一条当前工程范围角色绑定同时核验 `project.read`、`project.edit`、`channel.edit`、`point.edit`、`point.read`、`equipment.read`；返回前再次核验，不合并多条绑定。既有配置权限覆盖读取配置参数与绑定的动作，不要求导入、发布或设备控制权限。Cookie、参数严格校验与无缓存规则沿用本接口族。
+
+响应见 `published-configuration-response.schema.json`。只返回同一已发布修订的实际配置，不以原点表输入摘要代替配置；没有设备目录时 directory 为 null。节点列表仅表示配置归属，nodeActualStatus 固定为 `not_verified`，不推断在线或实际生效。旧修订、草稿或发布基线变化返回409 `ENGINEERING_PUBLISHED_CHANGED`。沿用当前快照预算（256通道、2000逻辑点及既有设备/画面读取预算），序列化响应最多4MiB，超限显式拒绝，不能截断后报告完整。没有新增持久实体或修改运行配置。
 
 通道中显式填写的 nodeId、remoteAddress、port、commonAddress 优先于点表的同名连接字段；空字符串或 0 表示从点表读取。文件级 defaults 仍只填补空单元格。所有生效候选连接参数在计划和发布确认中列出，便于核对；原文件不改写。稳定来源键必须明确提供，不以 IOA 或名称推断身份。
 字段 mapping 为 0～63 的列下标；显式 `-1` 表示忽略该列并使用文件 defaults / 来源默认值，缺少字段则尝试自动识别。忽略不会改写原文件，也不能绕过必填语义、来源键和类型校验。

@@ -29,6 +29,37 @@
       "items": {
         "$ref": "#/$defs/equipment"
       }
+    },
+    "auxiliaryPresentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "enabledModules"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "enabledModules": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "fire",
+              "security",
+              "monitoring",
+              "environment",
+              "lighting",
+              "water",
+              "power",
+              "general"
+            ]
+          }
+        }
+      }
     }
   },
   "required": [

@@ -33,6 +33,7 @@ class Element {
   trigger(type) {if (!this.disabled) this.listeners.get(type)?.({preventDefault() {}, currentTarget: this});}
   // A queued event can reach a handler after the control has become disabled.
   fire(type) {this.listeners.get(type)?.({preventDefault() {}, currentTarget: this});}
+  dispatchEvent(event) {this.listeners.get(event.type)?.({preventDefault(){},currentTarget:this});}
   focus() {}
 }
 
@@ -51,7 +52,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   deferArtifact = false, taskStatuses = ["activating", "completed"], dispatchStatus = 202,
   taskCreateStatus = 201, taskQueryFailures = 0, seededTasks = [],
   restoredTask = null, restoredStatuses = ["pending_authorization"], deferRestoration = false,
-  deferDraftCreation = false,
+  deferDraftCreation = false, autoStartEditing = true,
   channels = [{channelId: "channel-1", nodeId: "node-1", protocolId: "iec104", enabled: true}]} = {}) {
   const elements = new Map(), requests = [], timers = new Map(), tasks = new Map();
   const draftsById = new Map(drafts.map(draft => [draft.revisionId, clone(draft)]));
@@ -162,10 +163,12 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     setTimeout(callback, milliseconds) {const id = nextTimer++; timers.set(id, {callback, milliseconds}); return id;},
     clearTimeout(id) {timers.delete(id);}
   };
-  const context = vm.createContext({window, URL, URLSearchParams, AbortController, structuredClone,
+  const context = vm.createContext({window, URL, URLSearchParams, AbortController, structuredClone,Event,
     crypto: window.crypto, fetch: fetchImpl, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
     document: {querySelector: element, createElement: tag => new Element(tag), createTextNode: text => String(text)}});
   vm.runInContext(source, context); await flush();
+  // Publication tests arrange an explicit editing action; initial browsing does not adopt a draft.
+  if (autoStartEditing && drafts.length === 1) {element('#engineering-start-edit').trigger('click');await flush();}
   return {element, requests, project, window, timers, releaseArtifact: artifactWait.resolve,
     releaseRestoration: restorationWait.resolve, releaseDraftCreation: draftCreationWait.resolve,
     get acquisition() {return acquisitionContext;}, evaluate(code) {return vm.runInContext(code, context);},
@@ -177,13 +180,24 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
 
 (async () => {
   const {createEngineeringWorkflow} = await import(pathToFileURL(path.join(__dirname, "../../web/src/engineering/workflow.mjs")));
-  const single = await harness(createEngineeringWorkflow, {drafts: [savedDraft("existing-draft")]});
+  const single = await harness(createEngineeringWorkflow, {drafts: [savedDraft("existing-draft")], autoStartEditing: false});
   assert.ok(single.requests.some(request => request.route === "/api/v1/draft-revisions/list"));
+  assert.equal(single.evaluate('state.engineering.view'), 'overview');
+  assert.equal(single.acquisition.channel.revisionId, '');
+  assert.equal(single.acquisition.channel.editable, false);
+  assert.equal(single.requests.some(request => request.route === '/api/v1/draft-revisions'), false);
+  assert.equal(single.writes('/api/v1/draft-revisions').length, 0);
+  await single.click('#engineering-nav-acquisition');
+  assert.equal(single.evaluate('state.engineering.browsingPublished'), true);
+  assert.equal(single.acquisition.channel.editable, false);
+  await single.click('#engineering-start-edit');
   assert.ok(single.requests.some(request => request.route === "/api/v1/draft-revisions" && request.query.get("revisionId") === "existing-draft"));
   assert.equal(single.acquisition.channel.revisionId, "existing-draft");
   assert.equal(single.writes("/api/v1/draft-revisions").length, 0, "sole existing draft is adopted without replacement");
   single.acquisition.onPendingChange(true);
   assert.equal(single.element("#project-select").disabled, true);
+  await single.click('#engineering-nav-overview');
+  assert.equal(single.evaluate('state.engineering.browsingPublished'), false, 'unsaved fields cannot be abandoned by switching to read-only browsing');
   single.element("#project-select").value = "project-2";
   single.element("#project-select").trigger("change"); await flush();
   assert.equal(single.evaluate("state.engineering.selectedProjectId"), "project-1", "pending editing preserves project scope");
@@ -193,6 +207,13 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(single.element("#project-select").disabled, true);
   single.evaluate("engineeringPendingChanged(false, 'screens')");
   assert.equal(single.evaluate("state.engineering.pendingEdits"), false, "only all editors saved/canceled releases scope");
+  await single.click('#engineering-nav-overview');
+  assert.equal(single.evaluate('state.engineering.browsingPublished'), true);
+  assert.equal(single.acquisition.channel.editable, false);
+  assert.equal(single.acquisition.channel.revisionId, 'existing-draft', 'returning to published browsing retains the saved draft');
+  await single.click('#engineering-start-edit');
+  assert.equal(single.acquisition.channel.editable, true);
+  assert.equal(single.writes('/api/v1/draft-revisions').length, 0, 'resuming a retained draft cannot create a replacement');
 
   const empty = await harness(createEngineeringWorkflow);
   assert.equal(empty.writes("/api/v1/draft-revisions").length, 0, "loading an empty directory cannot create a draft");
@@ -392,6 +413,31 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     } finally {restoreRace.releaseRestoration(); await flush();}
   }
 
+  const deviceHandoff = await harness(createEngineeringWorkflow, {drafts:[savedDraft("device-draft")],autoStartEditing:false});
+  deviceHandoff.evaluate(`state.opsProjectId='project-1';openAuxiliaryEngineering({projectId:'project-1',equipmentId:'equipment-27',equipmentName:'二层风机',screenId:'floor-2',revisionId:'live-1',target:'placement'})`);
+  await flush();
+  assert.equal(deviceHandoff.evaluate("state.engineering.view"),'placement');
+  assert.equal(deviceHandoff.evaluate("state.engineering.browsingPublished"),true);
+  assert.equal(deviceHandoff.acquisition.channel.revisionId,'','object handoff remains read-only until an explicit editing action');
+  await deviceHandoff.click('#engineering-start-edit');
+  assert.equal(deviceHandoff.evaluate("state.engineering.view"),'placement');
+  assert.equal(deviceHandoff.acquisition.channel.revisionId,'device-draft');
+  assert.equal(deviceHandoff.evaluate("state.engineering.openReference.screenId"),'floor-2');
+  assert.equal(deviceHandoff.evaluate("state.engineering.openReference.equipmentId"),'equipment-27');
+  deviceHandoff.evaluate("engineeringPendingChanged(true,'placement')");
+  deviceHandoff.evaluate(`openAuxiliaryEngineering({projectId:'project-2',equipmentId:'other-device',target:'equipment'})`);
+  assert.equal(deviceHandoff.evaluate("state.engineering.selectedProjectId"),'project-1','a cross-project device link cannot drop pending edits');
+  assert.equal(deviceHandoff.evaluate("state.engineering.openReference.equipmentId"),'equipment-27');
+  deviceHandoff.evaluate("engineeringPendingChanged(false,'placement')");
+  deviceHandoff.evaluate(`openAuxiliaryEngineering({projectId:'project-2',equipmentId:'other-device',target:'equipment'})`);await flush();
+  assert.equal(deviceHandoff.evaluate("state.engineering.selectedProjectId"),'project-2');
+  assert.equal(deviceHandoff.acquisition.channel.revisionId,'','switching project cannot retain the old project draft');
+  assert.equal(deviceHandoff.evaluate("state.engineering.openReference.equipmentId"),'other-device');
+  deviceHandoff.evaluate("state.engineering.pendingSources={};state.engineering.pendingEdits=false;state.opsOpenPoint={projectId:'project-1',equipmentId:'equipment-27',pointId:'point-27',history:true};state.opsView='history';returnToAuxiliaryDevice(state.opsOpenPoint)");
+  assert.equal(deviceHandoff.evaluate("state.opsView"),'screen');
+  assert.equal(deviceHandoff.evaluate("state.opsReturnReference.equipmentId"),'equipment-27');
+
+
   const preparingRace = await harness(createEngineeringWorkflow, {drafts: [savedDraft("restore-preparing")], restoredTask: pendingTask("stale-preparing", "restore-preparing"), restoredStatuses: ["actual_unknown"], deferRestoration: true, deferArtifact: true});
   try {
     await preparingRace.click("#engineering-open-publication");
@@ -431,6 +477,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(restoredUnknown.acquisition.channel.revisionId, "");
   assert.equal(restoredUnknown.evaluate("state.engineering.flow.phase"), "unknown");
   assert.equal(restoredUnknown.element("#publication-flow-prepare").disabled, false, "restored actual_unknown remains queryable without an editable draft");
+  assert.equal(restoredUnknown.element('#engineering-nav-publication').hidden, false, 'published browsing retains access to an existing unresolved publication');
   restoredUnknown.element("#publication-dispatch-button").fire("click"); await flush();
   assert.equal(restoredUnknown.writes("/api/v1/publication-tasks/dispatch").length, 0);
   assert.equal(restoredUnknown.writes("/api/v1/publication-tasks/reconcile").length, 0,

@@ -20,6 +20,7 @@ equipment::EquipmentDirectory sourceDirectory()
     second.code = QStringLiteral("QF102");
     second.pointBindings.first().bindingId = QStringLiteral("binding-2");
     directory.equipment.append(second);
+    directory.auxiliaryModules = QStringList{"fire", "water", "general"};
     return directory;
 }
 equipment::EquipmentDirectoryRecord sourceRecord()
@@ -100,6 +101,8 @@ void EquipmentPackageTest::cloneRewritesHierarchyAndInstanceLocalDefinitions()
     equipment::EquipmentDirectory directory;
     QVERIFY(equipment::decodeEquipmentDirectory(restored.directoryJson, &directory));
     QCOMPARE(directory.projectId, restored.projectId);
+    QVERIFY(directory.auxiliaryModules.has_value());
+    QCOMPARE(*directory.auxiliaryModules, (QStringList{"fire", "water", "general"}));
     QCOMPARE(directory.areas.last().parentAreaId, QStringLiteral("voltage-copy"));
     QCOMPARE(directory.areas.last().stationId, QStringLiteral("station-copy"));
     for (qsizetype index = 0; index < directory.equipment.size(); ++index) {

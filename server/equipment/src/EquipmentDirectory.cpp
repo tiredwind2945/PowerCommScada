@@ -366,8 +366,14 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
             {"configurationStatus", configurationStatusName(instance.configurationStatus)},
             {"attributeDefinitions", definitions}, {"attributeValues", values}, {"slots", slotValues}, {"pointBindings", bindings}});
     }
-    return {{"schemaVersion", 1}, {"projectId", directory.projectId},
+    QJsonObject result{{"schemaVersion", 1}, {"projectId", directory.projectId},
         {"stations", stations}, {"areas", areas}, {"equipment", instances}};
+    if (directory.auxiliaryModules) {
+        QJsonArray modules;
+        for (const auto &id : *directory.auxiliaryModules) modules.append(id);
+        result.insert("auxiliaryPresentation", QJsonObject{{"schemaVersion", 1}, {"enabledModules", modules}});
+    }
+    return result;
 }
 
 QByteArray encodeEquipmentDirectory(const EquipmentDirectory &directory)
@@ -389,7 +395,7 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
     EquipmentDirectory result;
     QJsonArray stations, areas, instances;
     int schemaVersion = 0;
-    if (!fields(object, {"schemaVersion", "projectId", "stations", "areas", "equipment"}, {}, error)
+    if (!fields(object, {"schemaVersion", "projectId", "stations", "areas", "equipment"}, {"auxiliaryPresentation"}, error)
         || !integerField(object, "schemaVersion", 1, 1, &schemaVersion, error)
         || !stringField(object, "projectId", &result.projectId, error)
         || !arrayField(object, "stations", MaximumEquipmentDirectoryNodes, &stations, error)
@@ -397,6 +403,21 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         || !arrayField(object, "equipment", MaximumEquipmentDirectoryNodes, &instances, error)) return false;
     if (stations.size() + areas.size() + instances.size() > MaximumEquipmentDirectoryNodes)
         return fail(error, QStringLiteral("设备目录节点总数超限"));
+    if (object.contains("auxiliaryPresentation")) {
+        if (!object.value("auxiliaryPresentation").isObject())
+            return fail(error, QStringLiteral("辅控模块配置格式无效"));
+        const auto presentation = object.value("auxiliaryPresentation").toObject();
+        QJsonArray modules;
+        int version = 0;
+        if (!fields(presentation, {"schemaVersion", "enabledModules"}, {}, error)
+            || !integerField(presentation, "schemaVersion", 1, 1, &version, error)
+            || !arrayField(presentation, "enabledModules", 8, &modules, error)) return false;
+        result.auxiliaryModules = QStringList{};
+        for (const auto &module : modules) {
+            if (!module.isString()) return fail(error, QStringLiteral("辅控模块键必须是字符串"));
+            result.auxiliaryModules->append(module.toString());
+        }
+    }
     for (const auto &item : stations) {
         Station value;
         if (!item.isObject()) return fail(error, QStringLiteral("站点类型无效"));
@@ -495,6 +516,15 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
 
 bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *error)
 {
+    if (directory.auxiliaryModules) {
+        const QSet<QString> allowed{"fire", "security", "monitoring", "environment", "lighting", "water", "power", "general"};
+        QSet<QString> seen;
+        for (const auto &id : *directory.auxiliaryModules) {
+            if (!allowed.contains(id) || seen.contains(id))
+                return fail(error, QStringLiteral("辅控模块键未知或重复"));
+            seen.insert(id);
+        }
+    }
     if (!isEquipmentIdentifier(directory.projectId)
         || directory.stations.size() + directory.areas.size() + directory.equipment.size() > MaximumEquipmentDirectoryNodes)
         return fail(error, QStringLiteral("工程身份无效或设备目录节点超限"));

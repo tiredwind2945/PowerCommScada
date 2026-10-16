@@ -67,6 +67,7 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     auto empty = repository->find(p.projectId, draft.revisionId); QVERIFY(empty && !empty.value());
     auto unpublished = repository->findPublished(p.projectId); QVERIFY(unpublished && !unpublished.value());
     equipment::EquipmentDirectory directory; directory.projectId = p.projectId;
+    directory.auxiliaryModules = QStringList{"fire", "environment"};
     equipment::Station station; station.stationId = "station-1"; station.name = "回归变电站"; directory.stations.append(station);
     equipment::Area area; area.areaId = "bay-1"; area.stationId = station.stationId; area.name = "1号间隔";
     area.type = equipment::AreaType::Bay; directory.areas.append(area);
@@ -174,6 +175,10 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     }
     QSqlDatabase::removeDatabase(fixtureName);
     const auto published = repository->findPublished(p.projectId); QVERIFY(published && published.value());
+    equipment::EquipmentDirectory publishedDirectory;
+    QVERIFY(equipment::decodeEquipmentDirectory(published.value()->directoryJson, &publishedDirectory));
+    QVERIFY(publishedDirectory.auxiliaryModules.has_value());
+    QCOMPARE(*publishedDirectory.auxiliaryModules, (QStringList{"fire", "environment"}));
     QCOMPARE(published.value()->rowVersion, quint64(2));
     rejected = repository->saveDraft(record, 2, 6, u"edit-published", u"engineer-1"); QVERIFY(!rejected);
     QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("EQUIPMENT_REVISION_CONFLICT"));

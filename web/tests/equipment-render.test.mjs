@@ -9,7 +9,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require=createRequire(import.meta.url);
-const compiled=await build({entryPoints:['EquipmentEditor','EquipmentRuntime','EquipmentUI'].map(name=>new URL(`../features/equipment/${name}.jsx`,import.meta.url).pathname),outdir:'unused-equipment-render',bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
+const compiled=await build({entryPoints:['EquipmentEditor','EquipmentRuntime','EquipmentUI'].map(name=>new URL(`../features/equipment/${name}.jsx`,import.meta.url).pathname),outdir:'unused-equipment-render',bundle:true,write:false,define:{'import.meta.glob':'auxiliaryTestGlob'},banner:{js:'const auxiliaryTestGlob=()=>({});'},format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty','.svg':'text'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
 const temporary=await mkdtemp(join(tmpdir(),'powercomm-equipment-render-'));
 let EquipmentEditor,EquipmentRuntime,EquipmentProjectPicker,EquipmentUnknownSave;
 try{

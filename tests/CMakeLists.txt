@@ -35,6 +35,11 @@ add_subdirectory(integration)
 
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_web_published_configuration
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/published-configuration.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/published-configuration-render.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-alarm-summary.test.mjs")
     add_test(NAME powercommscada_web_identity_administration
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/identity-admin.test.mjs")

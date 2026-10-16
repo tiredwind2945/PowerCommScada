@@ -896,6 +896,7 @@ void Application::registerRoutes()
             },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/published",[this](const auto &r){return m_engineeringHttpApi->published(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/plan",[this](const auto &r){return m_engineeringHttpApi->plan(r);});

@@ -49,3 +49,8 @@ test('unknown issue strings and metadata render as escaped text', () => {
   const body = report();body.published.name = '<img src=x onerror=alert(1)>';body.issues = ['<script>bad</script>'];
   const markup = render(DiagnosticReport, {report: body});assert.match(markup, /&lt;img/);assert.match(markup, /&lt;script&gt;bad/);assert.doesNotMatch(markup, /<img|<script>/);
 });
+
+test('device handoff keeps the stable point reference and offers a return to the same device',()=>{
+ const html=render(PointDiagnostics,{context:{visible:true,epoch:1,openPoint:{projectId:'project-1',pointId:'point-1',equipmentId:'equipment-1',equipmentName:'门厅门磁',nonce:1}}});
+ assert.match(html,/来自设备：门厅门磁/);assert.match(html,/point-1/);assert.match(html,/返回设备详情/);
+});

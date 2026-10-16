@@ -35,6 +35,17 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_published_configuration_is_read_only_and_does_not_claim_node_application(self):
+        schema=json.loads((PATH/'published-configuration-response.schema.json').read_text())
+        v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
+        body=dict(schemaVersion='1',projectId='project-1',projectName='Station',revisionId='published-1',revisionRowVersion='2',nodeActualStatus='not_verified',channels=[],points=[],directory=None)
+        v.validate(body)
+        for change in [dict(nodeActualStatus='applied'),dict(revisionRowVersion=2),dict(approved=True)]:
+            self.assertFalse(v.is_valid({**body,**change}))
+        body['channels']=[dict(channelId='channel-1',nodeId='node-1',role='acquisition',protocolId='iec104',enabled=True,rowVersion='1',iec104Client=dict(schemaVersion=1,configType='iec104Client',remoteAddress='192.0.2.1',port=2404,commonAddress=1,localAddress='',stationTimeZone='UTC',autoReconnect=True,reconnectIntervalMs=5000,automaticGeneralInterrogation=True))]
+        body['points']=[dict(pointId='point-1',type='single_point',name='Door',unit='',rowVersion='1',historyPolicy=None,iec104Inputs=[dict(bindingId='binding-1',channelId='channel-1',ioa=1,typeId=1,enabled=True)])]
+        v.validate(body)
+        body['channels'][0]['password']='not-a-configuration-field';self.assertFalse(v.is_valid(body))
     def test_dwg_original_and_stateless_conversion_are_versioned_and_strict(self):
         value=setup();drawing=deepcopy(value['sources'][0]['files'][0]);drawing.update(fileId='cad-1',name='floor.dwg',format='dwg');value['drawings']=[drawing];validator('engineering-input','persisted').validate(value)
         request=dict(schemaVersion='1',projectId='project-1',sourceSha256='a'*64,contentBase64='QUJDRA==');v=validator('engineering-api','cadConvert');v.validate(request)

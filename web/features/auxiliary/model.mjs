@@ -15,6 +15,7 @@ const categoryIds=new Set(auxiliaryModules.map(module=>module.id));
 // Categories are explicit engineering data; equipment names never classify devices.
 export const moduleFor=device=>cardDefinitionForCategory(device.category)?.module||(categoryIds.has(device.category)?device.category:'general');
 export const modulesFor=devices=>auxiliaryModules.filter(module=>devices.some(device=>moduleFor(device)===module.id));
+export const enabledModulesFor=directory=>directory.auxiliaryPresentation?.enabledModules ?? modulesFor(directory.equipment).map(module=>module.id);
 export function slotRows(device,slots=device.slots){
   return slots.map(slot=>({device,slot,pointId:device.pointBindings.find(binding=>binding.slotId===slot.slotId)?.pointId || ''}));
 }

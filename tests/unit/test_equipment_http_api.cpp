@@ -69,6 +69,7 @@ equipment::EquipmentDirectory directory(QString name = QStringLiteral("草稿设
 {
     equipment::EquipmentDirectory result;
     result.projectId = "project-1";
+    result.auxiliaryModules=QStringList{"fire", "environment"};
     result.stations.append({"station-1", std::move(name), "", ""});
     return result;
 }
@@ -329,6 +330,7 @@ private slots:
         QCOMPARE(json(response).value("revisionId").toString(), QStringLiteral("revision-live"));
         QCOMPARE(json(response).value("projectScheme").toString(), QStringLiteral("auxiliary"));
         QCOMPARE(h.state->schemeRevisionRead,QStringLiteral("revision-live"));
+        QCOMPARE(json(response).value("directory").toObject().value("auxiliaryPresentation").toObject().value("enabledModules").toArray(), (QJsonArray{"fire", "environment"}));
         QVERIFY(response.body.contains(QStringLiteral("运行设备").toUtf8()));
         QVERIFY(!response.body.contains(QStringLiteral("草稿设备").toUtf8()));
         auto request = h.request(false, true);

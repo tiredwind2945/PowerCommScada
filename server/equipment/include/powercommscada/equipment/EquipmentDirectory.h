@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <QString>
 #include <QStringView>
+#include <QStringList>
 #include <QVector>
 #include <optional>
 
@@ -98,6 +99,8 @@ struct EquipmentDirectory
     QVector<Station> stations;
     QVector<Area> areas;
     QVector<Equipment> equipment;
+    /// Missing retains legacy category-derived presentation; empty hides module pages.
+    std::optional<QStringList> auxiliaryModules;
 };
 
 /// The JSON document excludes revisionId; the enclosing record owns revision/CAS.

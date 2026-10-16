@@ -6,7 +6,7 @@ const shown = value => value === undefined || value === null || value === '' ? '
 
 // This read view exposes the stored channel fields. Editing continues through
 // the shared ChannelEditor and the authoritative draft client.
-export function AcquisitionConnection({channel}) {
+export function AcquisitionConnection({channel, published = false}) {
   if (!channel) return null;
   const settings = channel.settings || {};
   const mms = channel.protocol === 'iec61850';
@@ -36,7 +36,7 @@ export function AcquisitionConnection({channel}) {
           {mms && <p className="eg-editor-note">MMS 连接、报告订阅和 SCL 资源在高级运行模型工件中核验。</p>}
         </div>
       </details>
-      <p className="eg-connection-footer eg-connection-note">保存的配置，发布后生效。</p>
+      <p className="eg-connection-footer eg-connection-note">{published ? '以上为中心已发布参数；连接与节点实际生效状态另行核验。' : '保存的配置，发布后生效。'}</p>
     </div>
   </>;
 }

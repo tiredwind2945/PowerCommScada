@@ -27,13 +27,13 @@ constexpr std::array kPermissionKeys = {
     "project.read",
     "project.edit",
     "equipment.read", // First slice: one project-scoped binding; no ancestor grants.
-    "equipment.edit",
+    "equipment.edit", // Includes versioned auxiliary module presentation and explicit device-card configuration in the same draft directory.
     "project.structure.edit",
-    "channel.edit", // Create, edit and delete draft channels; deletion must protect references.
-    "point.edit", // Draft point definitions, typed input bindings and existing per-point history policy.
+    "channel.edit", // Draft channel changes and engineering published-configuration reads; no runtime connection claim.
+    "point.edit", // Draft point definitions and engineering published input/history-configuration reads.
     "forwarding.read",
     "forwarding.edit",
-    "screen.edit",
+    "screen.edit", // Includes moving equipment-associated elements; keeps the same scene CAS and publication authorization.
     "rule.edit",
     "project.validate",
     "project.publish", // Includes authenticated actual_unknown reconciliation; no blind reactivation.

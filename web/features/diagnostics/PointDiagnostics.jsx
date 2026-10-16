@@ -42,10 +42,11 @@ export function PointDiagnostics({context}) {
   }, onSessionExpired: () => callbacks.current.onSessionExpired?.()}), [client, context.epoch]);
   useLayoutEffect(() => {query.clear();return () => query.cancel();}, [query, context.visible]);
   useLayoutEffect(() => () => query.dispose(), [query]);
+  useLayoutEffect(()=>{const reference=context.openPoint;if(!context.visible||!reference)return;query.clear();setProjectId(reference.projectId);setPointId(reference.pointId);if(!context.preview)void query.run({projectId:reference.projectId,pointId:reference.pointId});},[query,context.visible,context.openPoint?.nonce]);
   function change(setValue, value) {query.clear();setValue(value);}
   if (!context.visible) return null;
   return <section className="pc-diag-panel" aria-label="单点来源与版本诊断">
-    <h2>单点来源与版本核对</h2>
+    <h2>单点来源与版本核对</h2>{context.openPoint&&<p className="pc-diag-context">来自设备：{context.openPoint.equipmentName||context.openPoint.equipmentId} · {context.openPoint.pointId} <button type="button" onClick={()=>context.onReturn?.()}>返回设备详情</button></p>}
     <p className="pc-diag-muted">只读核对已发布来源、认证连接声明、点快照版本、质量和时间。填写已获诊断权限的工程与逻辑点；每次查询由服务端核验当前授权。没有实时自动刷新，按“查询 / 重新核对”读取新的状态。</p>
     <form className="pc-diag-form" onSubmit={event => {event.preventDefault();if (context.visible && !context.preview) void query.run({projectId: projectId.trim(), pointId: pointId.trim()});}}>
       <label><span>工程 ID</span><input aria-label="诊断工程 ID" autoComplete="off" maxLength={64} value={projectId} placeholder="已获授权的工程 ID" required onChange={event => change(setProjectId, event.target.value)}/></label>
