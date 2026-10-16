@@ -147,6 +147,7 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/prototypes/aux-control-review/assets/*"
     "${_powercommscada_web_root}/prototypes/aux-control-review/*.css"
     "${_powercommscada_web_root}/prototypes/aux-control-review/runtime.mjs"
+    "${_powercommscada_web_root}/prototypes/aux-control-review/dom-update.mjs"
     "${_powercommscada_web_root}/prototypes/aux-control-review/alarm-summary.mjs"
     "${_powercommscada_web_root}/prototypes/aux-control-review/location-presentation.mjs"
     "${_powercommscada_web_root}/prototypes/aux-device-cards-review/card-renderer.mjs"

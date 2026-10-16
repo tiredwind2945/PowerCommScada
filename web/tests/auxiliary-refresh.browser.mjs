@@ -1,0 +1,86 @@
+// Browser regression: serve web/ with Vite and open /tests/auxiliary-refresh.html.
+// It uses an in-memory directory only; no login, API calls or device actions.
+import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
+import {cardDefinitions} from '../features/auxiliary/device-cards/definitions.mjs';
+import {writeAuxiliaryHTML} from '../prototypes/aux-control-review/dom-update.mjs';
+import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+const host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
+const check=(name,pass)=>checks.push({name,pass:!!pass});
+try{
+  const typeIds=['smoke','door','oil','sensor','light','pump'],counts=[8,6,4,9,3,3],points=[],readings={};
+  const equipment=typeIds.flatMap((typeId,index)=>Array.from({length:counts[index]},(_,i)=>{
+    const type=cardDefinitions.find(type=>type.id===typeId),equipmentId=typeId+i,roles=type.roles.filter(role=>role.required);
+    const slots=roles.map(role=>({slotId:role.id,name:role.name,unit:role.unit,allowedPointTypes:[role.type==='analog'?'analog':'single_point']}));
+    const pointBindings=roles.map(role=>{const pointId=equipmentId+'.'+role.id;points.push({pointId,metadataRevisionId:'r',sourceStatus:'active',canReadRealtime:true,sources:[{nodeId:'n',channelId:'c',bindingId:pointId,enabled:true}]});readings[JSON.stringify(['n',pointId])]={confirmed:true,state:{availability:'current',configRevision:'r',point:{value:role.type==='analog'?{kind:'float64',value:24.5}:{kind:'singlePoint',value:false},quality:{validity:'good',freshness:'fresh',test:false,substituted:false},sourceTime:{seconds:'1792100000',nanos:0},receivedTime:{seconds:'1792100000',nanos:0}}}};return {slotId:role.id,pointId};});
+    return {equipmentId,stationId:'s',areaId:'',code:equipmentId,name:(typeId==='smoke'?'烟感':'设备')+i,category:type.category,configurationStatus:'ready',slots,pointBindings};
+  }));
+  const directory={projectId:'p',stations:[{stationId:'s',code:'S',name:'刷新回归站'}],areas:[],equipment};
+  const snapshot=()=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
+  let rendered=0,visibleChanges=0;
+  const page=mountAuxiliaryPrototype(host,{snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onRendered(){rendered++;},onVisiblePoints(){visibleChanges++;}});
+  host.querySelector('[data-view="fire"]').click();host.querySelector('[data-mode="cards"]').click();
+  const header=host.querySelector('.topbar'),nav=host.querySelector('.bottom-navigation'),input=host.querySelector('[data-input="device-search"]'),row=host.querySelector('tbody tr'),detail=row.querySelector('[data-device]');
+  const observer=new MutationObserver(()=>{});observer.observe(host,{subtree:true,childList:true});
+  const start=performance.now(),beforeRendered=rendered;
+  for(let i=1;i<=100;i++){Object.values(readings)[0].state.point.sourceTime.nanos=i*1000000;page.update(snapshot());}
+  const mutations=observer.takeRecords(),elapsed=performance.now()-start;observer.disconnect();
+  check('100次点值更新保留顶栏、导航、搜索和设备行',header.isConnected&&nav.isConnected&&input.isConnected&&row.isConnected&&detail.isConnected);
+  check('每次更新只通知一次渲染完成',rendered-beforeRendered===100);
+  const matchingRow=host.querySelectorAll('tbody tr')[1];
+  input.focus();input.value='烟感1';input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,data:'烟感1'}));page.update(snapshot());
+  check('中文组合输入不被点值更新替换或清空',input.isConnected&&host.querySelector('[data-input="device-search"]')===input&&input.value==='烟感1'&&host.querySelectorAll('tbody tr').length===8);
+  input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'烟感1'}));
+  check('组合输入结束后筛选并保留同设备行',host.querySelectorAll('tbody tr').length===1&&host.querySelector('tbody tr')===matchingRow);
+  const search=host.querySelector('[data-input="device-search"]');search.value='';search.dispatchEvent(new InputEvent('input',{bubbles:true}));
+  page.openDevice(equipment[0].equipmentId);const drawer=host.querySelector('.drawer'),pointAction=host.querySelector('[data-point-action]');page.update(snapshot());
+  check('详情与点值操作节点保持连接',drawer?.isConnected&&pointAction?.isConnected);
+  host.querySelector('[data-action="close"]').click();host.querySelector('[data-mode="map"]').click();
+  let detached=0;customElements.define('aux-refresh-probe',class extends HTMLElement{disconnectedCallback(){detached++;}});
+  const portal=host.querySelector('[data-aux-location-root]'),owned=document.createElement('aux-refresh-probe');owned.textContent='React-owned location';portal.append(owned);page.update(snapshot());
+  check('位置图宿主与其独立渲染内容均不拆卸',portal.isConnected&&owned.isConnected&&portal.contains(owned)&&detached===0);
+  host.querySelector('[data-mode="cards"]').click();host.querySelector('[data-action="appearance"]').click();page.update(snapshot());
+  check('实时更新保留外观等非设备弹窗',!!host.querySelector('#appearance-body'));
+  host.querySelector('[data-action="close"]').click();
+  page.update(projectAuxiliarySnapshot({directory,revisionId:'r',points,readings:{},alarms:[]}));
+  check('清除实时输入后立即显示未知',host.querySelector('tbody').textContent.includes('未知')&&!host.querySelector('tbody').textContent.includes('数据有效'));
+  // A key change must replace an opaque portal; form properties and template
+  // styles still update without replacing unrelated nodes.
+  const scratch=document.createElement('div');host.append(scratch);
+  writeAuxiliaryHTML(scratch,'<input type="checkbox" checked><div data-aux-location-root data-dom-key="a"><b>owned</b></div><span style="color:red">1</span>');
+  const checkbox=scratch.querySelector('input'),oldPortal=scratch.querySelector('div');
+  writeAuxiliaryHTML(scratch,'<input type="checkbox"><div data-aux-location-root data-dom-key="b"></div><span style="color:blue">2</span>',{patch:true});
+  check('绑定切换、表单状态与CSSOM样式正确更新',!oldPortal.isConnected&&!checkbox.checked&&scratch.querySelector('span').style.color==='blue');scratch.remove();
+  const assets=document.createElement('div');host.append(assets);let resolved=0;
+  const write=()=>writeAuxiliaryHTML(assets,'<img src="aux-asset:station.svg"><details><summary>身份</summary><p>设备</p></details>',{patch:true,resolveAsset(){resolved++;return 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E';}});
+  write();assets.querySelector('details').open=true;for(let i=0;i<10;i++)write();
+  check('嵌入图片只解析一次且保留手动展开内容',resolved===1&&assets.querySelector('details').open);assets.remove();
+  host.querySelector('[data-view="overview"]').click();
+  page.setOverviewLocations([{id:'floor1',label:'控制楼 1F'},{id:'floor2',label:'控制楼 2F'}]);
+  const beforeFloor=visibleChanges;
+  page.setLocationPoints(points.map(point=>point.pointId).reverse());host.querySelector('[data-overview-scope="floor1"]').click();
+  check('首页恢复三段切换且相同点集不因楼层顺序而重新订阅',host.querySelectorAll('[data-overview-scope]').length===3&&visibleChanges===beforeFloor);
+  const healthSnapshot=snapshot(),health=()=>host.querySelector('.station-health-panel');
+  page.update(healthSnapshot);
+  check('运行概况区分可用率、设备总数和启用模块',health().querySelector('.health-ring strong').textContent==='100%'&&health().querySelector('.health-inventory strong').textContent==='33'&&health().querySelector('.health-inventory').textContent.includes('6 个启用模块'));
+  page.update({...healthSnapshot,devices:healthSnapshot.devices.map((d,i)=>i?d:{...d,status:'warning'})});
+  check('有异常但有效的设备仍计入数据可用率',health().querySelector('.health-ring strong').textContent==='100%'&&health().querySelector('.health-indicator b').textContent==='1');
+  page.update({...healthSnapshot,devices:healthSnapshot.devices.map((d,i)=>i?d:{...d,status:'offline'})});
+  check('未知设备降低可用率且独立计数',health().querySelector('.health-ring strong').textContent==='96.9%'&&health().querySelectorAll('.health-indicator b')[2].textContent==='1');
+  const healthAlarms=[{id:'recovered',device:equipment[0].equipmentId,title:'恢复未确认',severity:'warning',time:'记录',state:'recovered',ack:false},{id:'active',device:equipment[0].equipmentId,title:'活动已确认',severity:'warning',time:'记录',state:'active',ack:true}];
+  page.update({...healthSnapshot,alarms:healthAlarms});
+  check('待确认统计保留恢复未确认并排除已确认',health().querySelector('[data-health-pending] b').textContent==='1');
+  health().querySelector('[data-health-pending]').click();
+  const alarmStatus=host.querySelector('[data-change="alarm-status"]');alarmStatus.value='active';alarmStatus.dispatchEvent(new Event('change',{bubbles:true}));
+  host.querySelector('.bottom-navigation [data-view="overview"]').click();health().querySelector('[data-health-pending]').click();
+  check('运行概况入口重置旧筛选并进入待确认告警',host.querySelector('[data-change="alarm-status"]').value==='pending'&&host.querySelector('tbody').textContent.includes('恢复未确认')&&!host.querySelector('tbody').textContent.includes('活动已确认'));
+  host.querySelector('.bottom-navigation [data-view="overview"]').click();
+  for(const flags of [{alarmReady:false},{alarmUncertain:true},{preview:true}]){
+    page.update({...healthSnapshot,...flags});
+    check('告警未同步或预览不显示虚假零值 '+JSON.stringify(flags),health().querySelector('[data-health-pending]').disabled&&health().querySelector('[data-health-pending] b').textContent==='—'&&health().querySelector('.health-indicator b').textContent==='—');
+  }
+  page.update({...healthSnapshot,devices:[]});
+  check('无设备时可用率显示缺省而非百分百',health().querySelector('.health-ring strong').textContent==='—'&&health().querySelector('.health-footer').textContent.includes('尚未配置设备'));
+  page.destroy();
+  const report={equipment:equipment.length,updates:100,elapsedMs:Number(elapsed.toFixed(1)),removedNodes:mutations.reduce((n,m)=>n+m.removedNodes.length,0),addedNodes:mutations.reduce((n,m)=>n+m.addedNodes.length,0),checks};
+  result.textContent=JSON.stringify(report,null,2);result.dataset.outcome=checks.every(check=>check.pass)?'passed':'failed';
+}catch(error){result.textContent=error.stack;result.dataset.outcome='failed';}

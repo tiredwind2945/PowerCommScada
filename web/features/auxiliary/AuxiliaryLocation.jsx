@@ -6,8 +6,9 @@ import {chooseLocation,loadLocationCatalog,locationEntry,locationZoom,locationPo
 import {floorArtwork} from './floor-artwork.mjs';
 import {prototypeAsset} from './native-assets.mjs';
 import {locationDevicePresentation,locationMarkers} from '../../prototypes/aux-control-review/location-presentation.mjs';
+import {authorizeOverviewLocation} from './overview-locations.mjs';
 
-export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readings,context,onSelectDevice,onPoints,onSessionExpired,onLocationChange}){
+export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readings,context,overviewGroup,onSelectDevice,onPoints,onSessionExpired,onLocationChange}){
   const [catalog,setCatalog]=useState([]),[selected,setSelected]=useState(''),[scene,setScene]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
   const canvas=useRef(null),[size,setSize]=useState({width:320,height:240}),[fit,setFit]=useState(0);
   const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired,onLocationChange};
@@ -16,16 +17,24 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   const focus=JSON.stringify([context?.selectedEquipmentId,context?.focus]),previousFocus=useRef('');
   useEffect(()=>{
     let stopped=false;const controller=new AbortController();setCatalog([]);setSelected('');setScene(null);callbacks.current.onPoints?.([]);setMessage('正在读取工程位置图目录…');
+    if(overviewGroup){
+      void authorizeOverviewLocation(overviewGroup,createScreenClient({projectId}),revisionId,controller.signal).then(()=>{
+        if(!stopped){setScene(overviewGroup.scene);callbacks.current.onPoints?.(overviewGroup.pointIds);}
+      }).catch(error=>{if(!stopped){setScene(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
+      return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
+    }
     void loadLocationCatalog(createScreenClient({projectId}),revisionId,controller.signal).then(entries=>{
       if(stopped)return;setCatalog(entries);setMessage(entries.length?'当前筛选没有可用的设备位置图。':'尚未配置工程位置图，可在工程配置中生成或导入平面图并定位设备。');
     }).catch(error=>{if(!stopped){controller.abort();setCatalog([]);setScene(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
-  },[projectId,revisionId,context?.reload]);
+  },[projectId,revisionId,context?.reload,overviewGroup]);
   useEffect(()=>{
+    if(overviewGroup)return;
     const changed=previousFocus.current!==focus;previousFocus.current=focus;
     setSelected(previous=>chooseLocation(catalog,context,changed?(context?.preferredScreenId||''):previous));
-  },[catalog,scopeKey,focus]);
+  },[catalog,scopeKey,focus,overviewGroup]);
   useEffect(()=>{
+    if(overviewGroup)return;
     setScene(null);callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);if(!selected){if(catalog.length)setMessage('当前筛选没有可用的设备位置图。');return;}
     let stopped=false;const controller=new AbortController();setMessage('正在读取已发布平面图…');
     void createScreenClient({projectId}).get(selected,true,controller.signal).then(body=>{
@@ -38,7 +47,13 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
       callbacks.current.onPoints?.(locationPointIds(body.scene,devices));
     }).catch(error=>{if(!stopped){setMessage(error.message);callbacks.current.onPoints?.([]);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();callbacks.current.onLocationChange?.(null);};
-  },[projectId,revisionId,selected,context?.reload]);
+  },[projectId,revisionId,selected,context?.reload,overviewGroup]);
+  useEffect(()=>{
+    if(!overviewGroup||!scene)return;
+    const entry=overviewGroup.entries.find(entry=>entry.equipmentIds.includes(context?.selectedEquipmentId))||overviewGroup.entries[0];
+    callbacks.current.onLocationChange?.({projectId,revisionId,screenId:entry.screenId,screenName:entry.name});
+    return()=>callbacks.current.onLocationChange?.(null);
+  },[overviewGroup,scene,context?.selectedEquipmentId]);
   useEffect(()=>{
     const element=canvas.current;if(!element)return;
     const resize=()=>{if(element.clientWidth>0&&element.clientHeight>0)setSize(previous=>previous.width===element.clientWidth&&previous.height===element.clientHeight?previous:{width:element.clientWidth,height:element.clientHeight});};
@@ -58,18 +73,18 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   const onThisMap=scene?.elements.some(element=>element.equipmentId===context?.selectedEquipmentId);
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   return <section className="aux-location" aria-label="已发布设备位置视图">
-    <header className="panel-head">
+    {!overviewGroup&&<header className="panel-head">
       {choices.length<=3?<div className="floor-tabs" role="tablist" aria-label="已发布设备位置图">{choices.map(item=><button type="button" role="tab" key={item.screenId} aria-selected={selected===item.screenId} className={selected===item.screenId?'active':''} disabled={item.overBudget} title={item.name} onClick={()=>setSelected(item.screenId)}>{floorArtwork(item)?.label||item.name}</button>)}</div>
       :<label className="aux-location-picker">位置图<select aria-label="已发布设备位置图" value={selected} onChange={event=>setSelected(event.target.value)}>{choices.map(item=><option key={item.screenId} value={item.screenId} disabled={item.overBudget}>{item.name}</option>)}</select></label>}
       <div className="map-controls">{art&&<span className="badge blue">{art.badge}</span>}<button type="button" className="button" onClick={()=>setFit(value=>value+1)}><img className="icon" src={prototypeAsset('expand.svg')} alt=""/>适应画面</button></div>
-    </header>
+    </header>}
     <div className="map-body aux-location-body">
-      <div className="plan-top-note" role="status"><span>{scene?'点击编号或清单查看设备摘要':message}</span><span>{scene&&(onThisMap||!context?.selectedEquipmentId)?art?'示意布局':'已发布位置图':scene?'所选设备未在本图定位':''}</span></div>
+      {(!overviewGroup||!scene)&&<div className="plan-top-note" role="status"><span>{scene?'点击编号或清单查看设备摘要':message}</span><span>{scene&&(onThisMap||!context?.selectedEquipmentId)?art?'示意布局':'已发布位置图':scene?'所选设备未在本图定位':''}</span></div>}
       <div ref={canvas} className="aux-location-canvas">{scene&&<div className="site-plan aux-location-plan" data-published-location="true" role="group" aria-label={scene.name} style={{width:scene.width*zoom,height:height*zoom}}>
         {art&&<img src={art.src} alt={art.label+'平面示意图'}/>}
         {(!art||background.elements.length>0)&&<SceneSvg scene={background} readings={readings} zoom={zoom} hideNavigation isElementInteractive={element=>devices.some(device=>device.equipmentId===element.equipmentId)} onElementPointer={activate} onElementActivate={activate}/>}
         {markers.map(marker=>{
-          const device=visibleModels.get(marker.equipmentId),view=locationDevicePresentation(device),x=marker.x/scene.width*100,y=marker.y/height*100,chosen=context?.selectedEquipmentId===marker.equipmentId;
+          const device=visibleModels.get(marker.equipmentId),presentation=locationDevicePresentation(device),view=overviewGroup?{...presentation,readings:[]}:presentation,x=marker.x/scene.width*100,y=marker.y/height*100,chosen=context?.selectedEquipmentId===marker.equipmentId;
           const nearAbove=view.readings.length&&markers.some(other=>other.key!==marker.key&&marker.y>other.y&&marker.y-other.y<scene.height*.12&&Math.abs(marker.x-other.x)<scene.width*.18);
           const nearRight=view.readings.length&&markers.some(other=>other.key!==marker.key&&other.x>marker.x&&other.x-marker.x<scene.width*.2&&Math.abs(other.y-marker.y)<scene.height*.05);
           const side=y<12?'bottom':y>88||nearRight?'top':x>85||nearAbove?'left':'right';
@@ -79,7 +94,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
           </button>;
         })}
       </div>}</div>
-      <div className="map-legend"><span><span className="dot"/>正常</span><span><span className="dot red"/>告警</span><span><span className="dot amber"/>异常</span><span><span className="dot gray"/>数据未知</span></div>
+      {!overviewGroup&&<div className="map-legend"><span><span className="dot"/>正常</span><span><span className="dot red"/>告警</span><span><span className="dot amber"/>异常</span><span><span className="dot gray"/>数据未知</span></div>}
     </div>
   </section>;
 }
