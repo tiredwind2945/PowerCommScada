@@ -4,6 +4,8 @@ import {SceneSvg} from '../screens/SceneSvg.jsx';
 import {collectBindings} from '../screens/model.mjs';
 export function AuxiliaryLocation({projectId,revisionId,devices,readings,onSelectDevice,onPoints,onSessionExpired}){
   const [list,setList]=useState([]),[selected,setSelected]=useState(''),[scene,setScene]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
+  const host=useRef(null),[width,setWidth]=useState(320);
+  useEffect(()=>{const element=host.current;if(!element)return;const resize=()=>setWidth(element.clientWidth);resize();const observer=new ResizeObserver(resize);observer.observe(element);return()=>observer.disconnect();},[]);
   const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired};
   useEffect(()=>{let stopped=false;const controller=new AbortController();setList([]);setSelected('');setScene(null);
     void createScreenClient({projectId}).list(true,controller.signal).then(body=>{if(stopped)return;if(body.revisionId!==revisionId)throw new Error('工程已换版，请重新读取。');setList(body.screens);setMessage(body.screens.length?'选择已发布的设备位置图。':'尚未配置工程位置图，可在工程资料中使用 CAD 底图与设备定位。');}).catch(error=>{if(!stopped){setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
@@ -18,5 +20,5 @@ export function AuxiliaryLocation({projectId,revisionId,devices,readings,onSelec
     return()=>{stopped=true;controller.abort();};
   },[projectId,revisionId,selected]);
   const activate=(_event,element)=>{const device=devices.find(item=>item.equipmentId===element.equipmentId);if(device)onSelectDevice(device);};
-  return <section className="aux-panel aux-location"><header><h3>工程设备位置</h3><label>位置图<select aria-label="已发布设备位置图" value={selected} onChange={event=>setSelected(event.target.value)}><option value="">选择位置图</option>{list.map(item=><option key={item.screenId} value={item.screenId}>{item.name}</option>)}</select></label></header><p className="aux-muted" role="status">{message}</p>{scene&&<div className="aux-location-canvas"><SceneSvg scene={scene} readings={readings} zoom={Math.min(1,900/scene.width)} hideNavigation onElementPointer={activate} onElementActivate={activate}/></div>}</section>;
+  return <section ref={host} className="aux-panel aux-location"><header><h3>工程设备位置</h3><label>位置图<select aria-label="已发布设备位置图" value={selected} onChange={event=>setSelected(event.target.value)}><option value="">选择位置图</option>{list.map(item=><option key={item.screenId} value={item.screenId}>{item.name}</option>)}</select></label></header><p className="aux-muted" role="status">{message}</p>{scene&&<div className="aux-location-canvas"><SceneSvg scene={scene} readings={readings} zoom={Math.min(1,Math.max(1,width-24)/scene.width)} hideNavigation onElementPointer={activate} onElementActivate={activate}/></div>}</section>;
 }

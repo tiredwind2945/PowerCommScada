@@ -99,6 +99,8 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     set_tests_properties(powercommscada_integration_forward_event_delivery PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;forward;events")
 
     add_executable(powercommscada_minimal_loop_fixture minimal_loop_fixture.cpp)
+    add_executable(powercommscada_auxiliary_demo_simulator auxiliary_demo_simulator.cpp)
+    target_link_libraries(powercommscada_auxiliary_demo_simulator PRIVATE PowerComm::App Qt6::Network)
     target_link_libraries(powercommscada_minimal_loop_fixture PRIVATE
         powercommscada_app powercommscada_persistence_mysql
         PowerComm::App Qt6::HttpServer Qt6::Network Qt6::Sql)

@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {AuxiliaryView} from './AuxiliaryView.jsx';
 import {resolveVisiblePoints} from './model.mjs';
-import {subscribePage} from '../data/live.mjs';
+import {subscribeAuxiliaryPoints} from './live.mjs';
 import {createAlarmClient} from '../alarms/client.mjs';
 export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar}){
   const [ids,setIds]=useState([]),[points,setPoints]=useState([]),[readings,setReadings]=useState({}),[message,setMessage]=useState(''),[alarms,setAlarms]=useState(null),[alarmMessage,setAlarmMessage]=useState('');
@@ -16,7 +16,7 @@ export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar}){
     function fail(error){if(stopped)return;setReadings({});if([401,403,409,502].includes(error.status))setPoints([]);setMessage(error.message||'测点同步失败，请重新读取。');if(error.status===401)callbacks.current.onSessionExpired?.();if([403,409].includes(error.status))callbacks.current.onDirectoryInvalid?.(error);}
     void resolveVisiblePoints(projectId,revisionId,JSON.parse(idsKey),controller.signal).then(metadata=>{
       if(stopped)return;setPoints(metadata);setDataScope(scope);
-      unsubscribe=subscribePage({projectId,activeRevisionId:revisionId,points:metadata},values=>{if(!stopped){setReadings(values);if(Object.values(values).some(value=>value.confirmed))setMessage('');}},fail);
+      unsubscribe=subscribeAuxiliaryPoints({projectId,activeRevisionId:revisionId,points:metadata},values=>{if(!stopped){setReadings(values);if(Object.values(values).some(value=>value.confirmed))setMessage('');}},fail);
     }).catch(fail);
     return()=>{stopped=true;controller.abort();unsubscribe();};
   },[context.visible,projectId,revisionId,page.rowVersion,idsKey,context.refreshVersion]);

@@ -8,6 +8,8 @@
 
 2026-10-16 辅控画面增量：正式运行与工程草稿预览接入辅控原型的固定业务页面，按真实设备分类、点位槽及当前授权展示；集控以图元组态为主要方式，辅控保留图元备选。站区插图仅作模块导航，可选位置图复用已发布 CAD/设备定位场景。验证与剩余配置能力见[接入记录](docs/architecture/辅控固定业务页面接入验证记录.md)。
 
+本机可运行的[六模块辅控演示工程](docs/architecture/辅控六模块可运行演示工程.md)包含33台原型设备、98点、6条IEC104采集通道、原型两层平面位置图，以及告警/历史/隔离模拟控制。使用独立MySQL与SCADA/Forward进程，经正式API生成并发布；构建后运行 `python3 tests/tools/run_auxiliary_demo.py start`，入口默认为 <http://127.0.0.1:18080/ops>。
+
 工程包阶段已落地全实例共同MySQL快照和认证加密捕获/校验本机工具；包含全局身份与NULL工程审计，并以并发提交和真实浏览器数据验证。v31准备增量加入持久任务、32个参与器、显式实例授权和私有密文导入预检；旧v30的31项捕获保持可验证。任务状态与审计同事务，预检成功只达到Staged，报告仍为`commitEligible=false`。SCADA使用OpenSSL3.x Crypto，工具与边界见[实例快照捕获工具](docs/interfaces/实例快照捕获工具.md)、[持久任务](docs/interfaces/持久工程包任务基础.md)和[实例授权](docs/interfaces/实例工程包操作授权.md)。认证源目录、真实MySQL目标共同快照和身份/实体冲突及秘密依赖计划已接入内部复核服务，计划始终不可执行，见[恢复计划与门禁](docs/interfaces/恢复计划与安全门禁.md)。应用屏障、HTTP/任务中心、实际秘密解析/重封装、业务恢复SQL提交和独立激活仍待接入。
 
 2026-10-11 起，旧 Forward 核心、管理端、契约、测试和打包工具迁入本仓，后续只在本仓维护。产品只保留两种：`POWERCOMM_PRODUCT_PROFILE=FORWARD` 只编译转发服务，不依赖 SCADA 告警、历史、画面或业务数据库；默认 `SCADA` 构建完整 SCADA 的两个独立服务，可通过 `Forward` / `Scada` 安装组件分机部署。决定与源码来源见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)，Forward 资料见 [模块说明](docs/forward/README.md)。以下既有联调记录保留原日期和环境，不构成迁移后重新验收。

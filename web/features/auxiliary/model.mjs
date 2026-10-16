@@ -29,7 +29,7 @@ export function slotReading(row,points,readings,preview=false){
   return {value:valueLabel(reading?.state?.point?.value),status,tone:status==='当前有效'?'current':'unknown',state:reading?.state || null};
 }
 export async function resolveVisiblePoints(projectId,revisionId,pointIds,signal,fetcher=globalThis.fetch){
-  if(pointIds.length>32 || new Set(pointIds).size!==pointIds.length)throw new Error('当前页最多读取 32 个不同测点。');
+  if(pointIds.length>128 || new Set(pointIds).size!==pointIds.length)throw new Error('辅控总览最多读取 128 个不同测点。');
   const client=createDataClient({projectId,purpose:'realtime'},fetcher),pending=[...pointIds],results=new Map();let failed=false;
   await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
     while(pending.length && !failed && !signal?.aborted){const pointId=pending.shift();

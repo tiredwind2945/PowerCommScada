@@ -11,8 +11,40 @@
 .aux-native .drawer-readings>.drawer-actions{margin-bottom:24px}
 .aux-native .aux-location{min-width:0;width:100%;background:var(--surface)}
 .aux-native .aux-location>header{display:flex;gap:12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+.aux-native .map-body>[data-aux-location-root]{width:100%;min-width:0;max-width:100%;flex:1 1 auto;align-self:stretch;overflow:auto}
+.aux-native .aux-location>header{flex-wrap:wrap}
 .aux-native .aux-location>header h3{margin:0 auto 0 0}
 .aux-native .aux-location>header label{font-size:12px;display:flex;align-items:center;gap:8px}
+.aux-native .aux-location select{max-width:100%;min-width:0}
+.aux-native .station-column>.station-environment-panel{flex:0 0 auto}
+.aux-native .station-environment-panel .environment-facts{flex:0 0 auto;grid-template-rows:none;grid-auto-rows:72px;gap:6px;padding:8px 10px}
+.aux-native .station-environment-panel .environment-facts .environment-device-summary{min-width:0;min-height:0;height:72px;padding:6px 8px;gap:2px;justify-content:center;overflow:hidden}
+.aux-native .environment-device-summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.aux-native .station-environment-panel .environment-facts .environment-device-summary[data-summary-state=normal]{background:var(--green-soft);border-color:var(--green-line)}
+.aux-native .station-environment-panel .environment-facts .environment-device-summary[data-summary-state=offline]{background:var(--unknown-soft);border-color:var(--line)}
+.aux-native .station-environment-panel .environment-facts .environment-device-summary[data-summary-state=warning]{background:var(--amber-soft);border-color:var(--amber-line)}
+.aux-native .station-environment-panel .environment-facts .environment-device-summary[data-summary-state=danger]{background:var(--red-soft);border-color:var(--red-line)}
+.aux-native .environment-device-summary>.environment-device-heading{display:flex;align-items:center;gap:4px;width:100%;min-width:0;font-size:10px;line-height:1.3;font-weight:600}
+.aux-native .environment-device-heading>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aux-native .environment-device-heading .environment-status-mark{flex:0 0 auto;color:var(--green);font-size:9px}
+.aux-native [data-summary-state=offline] .environment-status-mark{color:var(--unknown)}
+.aux-native [data-summary-state=warning] .environment-status-mark{color:var(--amber)}
+.aux-native [data-summary-state=danger] .environment-status-mark{color:var(--red)}
+.aux-native .environment-device-summary>.environment-device-main{display:flex;align-items:baseline;gap:5px;width:100%;min-width:0}
+.aux-native .station-environment-panel .environment-facts .environment-device-value{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:23px;line-height:1.1;margin:1px 0;font-variant-numeric:tabular-nums}
+.aux-native .station-environment-panel .environment-facts .environment-device-state-value{font-size:18px;line-height:1.2}
+.aux-native .environment-device-main>.environment-device-value{flex:0 1 auto}
+.aux-native .environment-device-main>.environment-device-operation,.aux-native .environment-device-summary>.environment-device-mode{flex:0 0 auto;align-self:baseline;width:max-content;max-width:100%;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:9px;line-height:1.3;font-weight:400;white-space:nowrap}
+.aux-native .environment-device-main>.environment-device-operation{margin-left:auto}
+.aux-native .environment-device-value small{margin-left:3px;font-size:10px;font-weight:400;color:var(--muted)}
+.aux-native .environment-device-summary>.environment-device-secondary{display:flex;align-items:baseline;gap:4px;width:100%;min-width:0;font-size:9px}
+.aux-native .environment-device-secondary>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.aux-native .environment-device-secondary>b{flex:0 0 auto;color:var(--ink);font-size:10px;white-space:nowrap}
+.aux-native .environment-device-secondary small{margin-left:2px;font-weight:400;font-size:9px;color:var(--muted)}
+.aux-native .environment-device-summary>.environment-device-states{display:flex;flex-direction:column;gap:4px;width:100%;min-width:0;margin-top:3px}
+.aux-native .environment-device-state{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0;font-size:10px;line-height:1.3;color:var(--muted)}
+.aux-native .environment-device-state>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aux-native .environment-device-state>b{flex:0 0 auto;max-width:45%;padding:0;color:var(--ink);font-size:10px;line-height:1.2;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aux-native .aux-location>p{padding:12px 14px;color:var(--muted);font-size:12px}
 .aux-native .aux-location-canvas{overflow:auto;max-height:650px}
 .aux-native .aux-location-canvas .sc-scene{max-width:none;margin:12px auto}

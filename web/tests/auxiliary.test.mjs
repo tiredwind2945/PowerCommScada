@@ -32,7 +32,7 @@ test('visible metadata is resolved only through the granted catalog with bounded
   const result=await resolveVisiblePoints('project','r',ids,new AbortController().signal,fetcher);
   assert.equal(result.length,12);assert.ok(maximum<=4);assert.ok(calls.every(query=>query.get('projectId')==='project'&&query.get('limit')==='1'));
   await assert.rejects(resolveVisiblePoints('project','new',ids.slice(0,1),new AbortController().signal,fetcher),{status:502});
-  await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:33},(_,i)=>'p'+i),null,fetcher),/32/);
+  await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:129},(_,i)=>'p'+i),null,fetcher),/128/);
   await assert.rejects(resolveVisiblePoints('project','r',['p0'],null,async()=>new Response(JSON.stringify({code:'DENIED',message:'denied'}),{status:403})),{status:403});
 });
 test('alarm summaries use authorized server rule states scoped by actual device bindings',()=>{
