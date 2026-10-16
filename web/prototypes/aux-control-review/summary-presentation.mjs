@@ -11,6 +11,12 @@ export function compactSignalLabel(deviceName,label){
   const suffix=full.slice(name.length);
   return /^[\s·:：*＊]/.test(suffix)?suffix.replace(/^[\s·:：*＊]+/,'')||full:full;
 }
+// Compact only the calendar display; exact source text remains in the tooltip.
+// Truncate to milliseconds without rounding into another second or changing
+// source precision/trust annotations and out-of-calendar fallback values.
+export function compactPointTime(text){
+  return String(text).replace(/(\d{2}:\d{2}:\d{2}\.\d{3})\d+(?= UTC(?: ·|$))/g,'$1');
+}
 export function binarySignalPresentation(row,label){
   const signal=Object.hasOwn(binarySignals,label)?binarySignals[label]:null;
   if(!signal||row.valueKind!=='singlePoint')return null;

@@ -34,7 +34,15 @@ try{
   const search=host.querySelector('[data-input="device-search"]');search.value='';search.dispatchEvent(new InputEvent('input',{bubbles:true}));
   page.openDevice(equipment[0].equipmentId);const drawer=host.querySelector('.drawer'),pointAction=host.querySelector('[data-point-action]');page.update(snapshot());
   check('详情与点值操作节点保持连接',drawer?.isConnected&&pointAction?.isConnected);
-  host.querySelector('[data-action="close"]').click();host.querySelector('[data-mode="map"]').click();
+  const drawerObserver=new MutationObserver(()=>{});drawerObserver.observe(host.querySelector('#overlay'),{childList:true});
+  pointAction.focus();
+  for(let i=101;i<=200;i++){Object.values(readings)[0].state.point.sourceTime.nanos=i*1000000;page.update(snapshot());}
+  const drawerMutations=drawerObserver.takeRecords();drawerObserver.disconnect();
+  check('详情在100次持续点值更新中不重建、不重播打开动画且保留焦点',drawer.isConnected&&host.querySelector('.drawer')===drawer&&pointAction===document.activeElement&&drawerMutations.every(record=>!record.removedNodes.length&&!record.addedNodes.length));
+  host.querySelector('[data-action="close"]').click();
+  for(let i=201;i<=210;i++){Object.values(readings)[0].state.point.sourceTime.nanos=i*1000000;page.update(snapshot());}
+  check('手动关闭详情后持续点值更新不会重新打开',!host.querySelector('.drawer')&&!host.querySelector('#overlay').children.length);
+  host.querySelector('[data-mode="map"]').click();
   let detached=0;customElements.define('aux-refresh-probe',class extends HTMLElement{disconnectedCallback(){detached++;}});
   const portal=host.querySelector('[data-aux-location-root]'),owned=document.createElement('aux-refresh-probe');owned.textContent='React-owned location';portal.append(owned);page.update(snapshot());
   check('位置图宿主与其独立渲染内容均不拆卸',portal.isConnected&&owned.isConnected&&portal.contains(owned)&&detached===0);
@@ -81,6 +89,6 @@ try{
   page.update({...healthSnapshot,devices:[]});
   check('无设备时可用率显示缺省而非百分百',health().querySelector('.health-ring strong').textContent==='—'&&health().querySelector('.health-footer').textContent.includes('尚未配置设备'));
   page.destroy();
-  const report={equipment:equipment.length,updates:100,elapsedMs:Number(elapsed.toFixed(1)),removedNodes:mutations.reduce((n,m)=>n+m.removedNodes.length,0),addedNodes:mutations.reduce((n,m)=>n+m.addedNodes.length,0),checks};
+  const report={equipment:equipment.length,updates:100,detailUpdates:100,elapsedMs:Number(elapsed.toFixed(1)),removedNodes:mutations.reduce((n,m)=>n+m.removedNodes.length,0),addedNodes:mutations.reduce((n,m)=>n+m.addedNodes.length,0),drawerRemovedNodes:drawerMutations.reduce((n,m)=>n+m.removedNodes.length,0),checks};
   result.textContent=JSON.stringify(report,null,2);result.dataset.outcome=checks.every(check=>check.pass)?'passed':'failed';
 }catch(error){result.textContent=error.stack;result.dataset.outcome='failed';}

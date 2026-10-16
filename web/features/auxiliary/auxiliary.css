@@ -6,9 +6,13 @@
 .aux-native .overlay-backdrop,.aux-native .drawer,.aux-native .modal,.aux-native .appearance-panel{position:absolute}
 .aux-native[data-preview=true]{height:760px;max-height:90dvh;overflow:auto;border:1px solid var(--line);border-radius:7px}
 .aux-native .drawer-readings{display:block}
-.aux-native .drawer-readings>.facts{margin-block:12px 18px}
+.aux-native .drawer-readings>.facts,.aux-native .drawer-point>.facts{margin-block:12px 18px}
 .aux-native .facts dd{overflow-wrap:anywhere}
 .aux-native .drawer-readings>.drawer-actions{margin-bottom:24px}
+.aux-native .drawer-point+.drawer-point{margin-top:22px;padding-top:22px;border-top:1px solid var(--line)}
+.aux-native .drawer-point-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:start;gap:14px;margin-bottom:5px}
+.aux-native .drawer-point-heading h3{min-width:0;font-size:18px;line-height:1.4;font-weight:650;overflow-wrap:anywhere}
+.aux-native .drawer-point-heading .reading-value{min-width:0;font-size:20px;line-height:1.3;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .aux-native .aux-location{min-width:0;width:100%;background:var(--surface)}
 .aux-native .aux-runtime-compact{min-width:0;display:grid;container:aux-summary-card / inline-size}
 .aux-native .aux-summary-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:88px;gap:8px;padding:10px}
