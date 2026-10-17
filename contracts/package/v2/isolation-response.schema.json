@@ -198,7 +198,9 @@
           "enum": [
             30,
             31,
-            32, 33
+            32,
+            33,
+            34
           ]
         },
         "encryptedSha256": {
@@ -245,7 +247,9 @@
           "type": "integer",
           "enum": [
             31,
-            32, 33
+            32,
+            33,
+            34
           ]
         },
         "inventorySha256": {
@@ -491,8 +495,12 @@
           "maxLength": 1398104,
           "allOf": [
             {
-              "if": { "minLength": 1398104 },
-              "then": { "pattern": "==(?![\\s\\S])" }
+              "if": {
+                "minLength": 1398104
+              },
+              "then": {
+                "pattern": "==(?![\\s\\S])"
+              }
             }
           ]
         },

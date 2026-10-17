@@ -35,6 +35,22 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_name_recognition_report_cannot_grant_binding_or_control(self):
+        recognition=dict(schemaVersion=1,ruleVersion='2026-10-17.2',originalName='空调适配器1#温度',normalizedName='空调1#温度',direction='input',status='matched',bindingEligible=False,device={},signal={},prefixes=[])
+        v=validator('engineering-api','nameRecognition');v.validate(recognition)
+        self.assertFalse(v.is_valid({**recognition,'bindingEligible':True}))
+        self.assertFalse(v.is_valid({**recognition,'direction':'execute'}))
+        structure=dict(automatic=True,module='environment',groupName='空调1',ruleId='structure.airProperty',application='generated')
+        v=validator('engineering-api','nameStructure');v.validate(structure)
+        self.assertFalse(v.is_valid({**structure,'application':'activated'}))
+        self.assertFalse(v.is_valid({**structure,'approved':True}))
+    def test_auxiliary_runtime_requires_explicit_typed_mapping_without_activation_fields(self):
+        value=setup();mapping=dict(equipmentId='e-1',slotId='s-1',pointId='p-1',inputBindingId='i-1',equipmentBindingId='b-1',channelId='channel-1',fileId='file-1',sourceKey='row-1',sourceSheet='遥信',sourceRow=2,ioa=10000,typeId=30,unit='')
+        value['auxiliaryDraft']=dict(schemaVersion=1,identitySeed='seed-1',stationName='Site',acquisitionMode='collect',forwardingTargets=[],runtime=dict(schemaVersion=1,purpose='simulation',confirmed=True,mappings=[mapping]))
+        v=validator('engineering-input','persisted');v.validate(value)
+        for change in [dict(typeId=45),dict(ioa=16777216),dict(sourceRow=0),dict(pointId=''),dict(approved=True)]:
+            changed=deepcopy(value);changed['auxiliaryDraft']['runtime']['mappings'][0].update(change);self.assertFalse(v.is_valid(changed))
+        changed=deepcopy(value);changed['auxiliaryDraft']['runtime']['activeRevisionId']='r';self.assertFalse(v.is_valid(changed))
     def test_published_configuration_is_read_only_and_does_not_claim_node_application(self):
         schema=json.loads((PATH/'published-configuration-response.schema.json').read_text())
         v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
@@ -52,6 +68,14 @@ class EngineeringContracts(unittest.TestCase):
         for key in ['path','url','converterPath','approved']:
             changed={**request,key:'untrusted'};self.assertFalse(v.is_valid(changed))
         validator('engineering-api','cadConverted').validate({**request,'format':'dxf','sha256':'b'*64})
+    def test_auxiliary_structure_options_and_pdf_are_additive_but_strict(self):
+        value=setup()
+        value['auxiliaryDraft']=dict(schemaVersion=1,identitySeed='seed-1',stationName='Site',acquisitionMode='collect',forwardingTargets=[])
+        drawing=deepcopy(value['sources'][0]['files'][0]);drawing.update(fileId='pdf-1',name='plan.pdf',format='pdf');value['drawings']=[drawing]
+        v=validator('engineering-input','persisted');v.validate(value)
+        changed=deepcopy(value);changed['auxiliaryDraft']['activate']=True;self.assertFalse(v.is_valid(changed))
+        changed=deepcopy(value);changed['sources'][0]['files'][0]['format']='pdf';self.assertFalse(v.is_valid(changed))
+        changed=deepcopy(value);changed['auxiliaryDraft']['acquisitionMode']='automatic';self.assertFalse(v.is_valid(changed))
     def test_raw_files_and_generated_baselines_are_strict(self):
         v=validator('engineering-input','persisted');value=setup();v.validate(value)
         for key in ['approved','activeRevisionId']:

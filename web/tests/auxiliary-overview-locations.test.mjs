@@ -23,10 +23,14 @@ test('module filters retain floor tabs and remove other modules from both placem
   assert.equal(groups.length,2);assert.deepEqual(groups[0].pointIds,['fire.value','fire.fault']);
   assert.equal(groups[1].scene.elements.some(element=>element.equipmentId),false);assert.deepEqual(groups[1].pointIds,[]);
 });
+test('an equipment floor can cover all 581 points using the existing bounded auxiliary view budget',()=>{
+  const bound=devices.map((device,i)=>({...device,pointBindings:Array.from({length:i===0?581:0},(_,i)=>({pointId:'p-'+i}))}));
+  const group=overviewLocations(catalog,bound,context,artwork)[0];assert.equal(group.pointIds.filter(id=>id.startsWith('p-')).length,581);assert.equal(group.overBudget,false);
+});
 test('unrecognized drawings retain their real names; over-budget input and overview groups do not invent accessible floors',()=>{
   const groups=overviewLocations(catalog,devices,context,()=>null);assert.deepEqual(groups.map(group=>group.id),['scene:fire','scene:sensor','scene:upper']);
   assert.equal(overviewLocations(catalog.map(entry=>({...entry,overBudget:true})),devices,context,artwork).length,0);
-  const huge=devices.map(device=>({...device,pointBindings:Array.from({length:129},(_,i)=>({pointId:device.equipmentId+i}))}));
+  const huge=devices.map(device=>({...device,pointBindings:Array.from({length:1025},(_,i)=>({pointId:device.equipmentId+i}))}));
   assert.equal(overviewLocations(catalog,huge,context,artwork)[0].overBudget,true);
 });
 test('opening a floor reauthorizes every actual source scene at bounded concurrency and rejects denied or changed versions',async()=>{
@@ -36,4 +40,15 @@ test('opening a floor reauthorizes every actual source scene at bounded concurre
   await assert.rejects(authorizeOverviewLocation(group,{get:async()=>({revisionId:'r2',rowVersion:'7'})},'r',signal),/版本/);
   const denied=Object.assign(new Error('denied'),{status:403});await assert.rejects(authorizeOverviewLocation(group,{get:async()=>{throw denied;}},'r',signal),error=>error===denied);
   const aborted=new AbortController();aborted.abort();await assert.rejects(authorizeOverviewLocation(group,client,'r',aborted.signal),{name:'AbortError'});
+});
+test('unplaced PDF pages retain every authorized image as distinct project references without point subscriptions',async()=>{
+  const entries=Array.from({length:6},(_,i)=>{const scene={screenId:'pdf-'+i,name:'参考平面 '+(6-i),width:960,height:560,resources:[{id:'resource-'+i,mediaType:'image/jpeg',dataBase64:'image-'+i}],elements:[{id:'image-'+i,kind:'image',resourceId:'resource-'+i}]};return {...locationEntry(scene,'7'),scene};});
+  const before=structuredClone(entries),groups=overviewLocations(entries,devices,context,()=>null);
+  assert.equal(groups.length,6);assert.deepEqual(groups.map(g=>g.label),Array.from({length:6},(_,i)=>'参考平面 '+(i+1)));
+  for(const group of groups){
+    assert.equal(group.projectReference,true);assert.equal(group.entries.length,1);assert.deepEqual(group.pointIds,[]);
+    assert.equal(group.scene.resources[0].id,group.scene.elements[0].resourceId);assert.deepEqual(group.scene.elements.filter(e=>e.equipmentId),[]);
+    await assert.rejects(authorizeOverviewLocation(group,{get:async()=>{throw Object.assign(Error('denied'),{status:403});}},'r',new AbortController().signal),error=>error.status===403);
+  }
+  assert.deepEqual(entries,before);
 });

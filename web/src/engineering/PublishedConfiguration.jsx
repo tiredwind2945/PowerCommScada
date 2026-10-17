@@ -3,6 +3,7 @@ import {createPublishedConfigurationClient} from './published-client.mjs';
 import {AcquisitionConnection} from './AcquisitionConnection.jsx';
 import {equipmentLocation, pointTypes} from '../../features/equipment/model.mjs';
 import {auxiliaryModules,enabledModulesFor} from '../../features/auxiliary/model.mjs';
+import {PointRecognitionPanel} from './PointRecognitionPanel.jsx';
 import './published-configuration.css';
 
 const PAGE = 16, POINT_PAGE = 32;
@@ -42,7 +43,8 @@ function EquipmentConfiguration({data,openReference}) {
   </> : <p>选择设备查看已发布属性与点位绑定。</p>}</section></div>;
 }
 export function PublishedConfigurationContent({data, section = 'overview', onSection, onRuntime,openReference}) {
-  return <>{section === 'overview' ? <><div className="eg-published-stats">{[['采集通道', data.channels.length], ['逻辑点', data.points.length], ['业务设备', data.directory?.equipment.length ?? 0], ['站点', data.directory?.stations.length ?? 0]].map(([label, count]) => <div className="eg-published-card" key={label}><strong>{count}</strong><span>{label}</span></div>)}</div><section className="eg-published-card"><h2>查看当前配置</h2><p>以下内容来自中心已发布修订，配置启用不代表设备在线或节点已实际生效。</p><p>辅控模块：{data.directory?auxiliaryModules.filter(module=>enabledModulesFor(data.directory).includes(module.id)).map(module=>module.label).join('、')||'未启用业务模块':'未配置设备目录'}</p><div className="eg-published-actions"><button type="button" onClick={() => onSection?.('acquisition')}>查看采集配置与点表</button><button type="button" onClick={() => onSection?.('equipment')}>查看站点与设备</button><button type="button" disabled={!onRuntime} onClick={onRuntime}>进入运行监控</button></div></section></> : section === 'equipment' ? <EquipmentConfiguration data={data} openReference={openReference}/> : <ChannelConfiguration data={data}/>}</>;
+  const recognitionRecords=useMemo(()=>data.points.map(point=>({name:point.name,pointId:point.id,channelId:point.inputs.length===1?point.inputs[0].channelId:undefined})),[data.points]);
+  return <>{section === 'overview' ? <><div className="eg-published-stats">{[['采集通道', data.channels.length], ['逻辑点', data.points.length], ['业务设备', data.directory?.equipment.length ?? 0], ['站点', data.directory?.stations.length ?? 0]].map(([label, count]) => <div className="eg-published-card" key={label}><strong>{count}</strong><span>{label}</span></div>)}</div><section className="eg-published-card"><h2>查看当前配置</h2><p>以下内容来自中心已发布修订，配置启用不代表设备在线或节点已实际生效。</p><p>辅控模块：{data.directory?auxiliaryModules.filter(module=>enabledModulesFor(data.directory).includes(module.id)).map(module=>module.label).join('、')||'未启用业务模块':'未配置设备目录'}</p><div className="eg-published-actions"><button type="button" onClick={() => onSection?.('acquisition')}>查看采集配置与点表</button><button type="button" onClick={() => onSection?.('equipment')}>查看站点与设备</button><button type="button" disabled={!onRuntime} onClick={onRuntime}>进入运行监控</button></div></section><PointRecognitionPanel records={recognitionRecords} sourceLabel="已发布逻辑点"/></> : section === 'equipment' ? <EquipmentConfiguration data={data} openReference={openReference}/> : <ChannelConfiguration data={data}/>}</>;
 }
 export function PublishedConfiguration({context}) {
   const callbacks = useRef(context);callbacks.current = context;

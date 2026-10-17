@@ -5,6 +5,7 @@ import {projectDeviceCard} from '../features/auxiliary/device-cards/projection.m
 import {moduleFor} from '../features/auxiliary/model.mjs';
 import {renderDeviceCard} from '../prototypes/aux-device-cards-review/card-renderer.mjs';
 import {motionFor} from '../prototypes/aux-device-cards-review/device-visuals.mjs';
+import {equipmentCardVisual} from '../features/auxiliary/device-cards/visuals.mjs';
 function fixture(id,values={}){
  const type=cardDefinitions.find(t=>t.id===id),device={category:type.category,name:'任意改名设备',attributeDefinitions:[],attributeValues:[]};
  const rows=type.roles.filter(r=>r.required||Object.hasOwn(values,r.id)).map(r=>({slotId:'slot-'+r.id,pointId:'point-'+r.id,label:r.name,unit:r.units[0],allowedPointTypes:[r.type==='analog'?'analog':'single_point'],current:true,value:String(values[r.id]??(r.type==='analog'?24:false)),typedValue:{kind:r.type==='analog'?'float64':'singlePoint',value:values[r.id]??(r.type==='analog'?24:false)}}));
@@ -31,4 +32,52 @@ test('optional stale values stay unknown; raw precision, thresholds and quality 
 test('preview is unknown, range has no default, and selecting a type preserves existing point identity',()=>{
  const f=fixture('level');assert.equal(f.project().type.range,undefined);assert.match(renderDeviceCard(f.project().type,f.project().sample),/量程未配置/);assert.equal(projectDeviceCard(f.device,f.rows,[],{preview:true}).sample.unknown,true);
  const source={slots:[{slotId:'existing',name:'原有自定义槽'}],pointBindings:[{slotId:'existing',pointId:'stable'}],category:'environment'};const copy=configureCardType(source,'fan',()=> 'new-'+Math.random());assert.deepEqual(copy.pointBindings,source.pointBindings);assert.equal(copy.slots[0],source.slots[0]);assert.equal(copy.category,'aux.fan.v1');
+});
+test('imported generic cards prefer actual measurements to communication bits and keep display precision separate from source values',()=>{
+ const device={category:'environment',name:'温湿度1#110kV室'};
+ const row=(label,kind,value,types,unit='')=>({pointId:label,label,allowedPointTypes:types,unit,current:true,value:String(value),typedValue:{kind,value}});
+ const rows=[row(device.name+'#通信状态','singlePoint',false,['single_point']),row(device.name+'#温度','float64',27.55896759033203,['analog']),row(device.name+'#湿度','float64',55.123456,['analog'])];
+ const card=projectDeviceCard(device,rows),html=renderDeviceCard(card.type,card.sample);
+ assert.equal(card.type.id,'generic');assert.equal(card.type.roles[0].name,'温度');assert.equal(card.sample.values.primary,27.55896759033203);assert.match(html,/>27\.56</);assert.match(html,/>55\.12</);assert.doesNotMatch(html,/>false</);assert.match(html,/27\.55896759033203/);
+ const bit=projectDeviceCard({category:'security',name:'红外'},[row('红外_状态','singlePoint',false,['single_point','double_point','enumeration'])]);
+ assert.match(renderDeviceCard(bit.type,bit.sample),/未置位/);assert.doesNotMatch(renderDeviceCard(bit.type,bit.sample),/>false<|已关闭|正常运行/);
+ const exact=projectDeviceCard({category:'general',name:'计数'},[row('计数','uint64','18446744073709551615',['analog'])]);assert.match(renderDeviceCard(exact.type,exact.sample),/18446744073709551615/);
+ const partial=projectDeviceCard(device,rows.map((r,i)=>i===2?{...r,current:false}:r));assert.equal(partial.sample.unknown,true);assert.doesNotMatch(renderDeviceCard(partial.type,partial.sample),/>27\.56</);
+});
+test('imported named equipment has distinct static illustrations without changing card roles or source meanings',()=>{
+ const examples=[['environment','空调','air'],['environment','空调控制器2#110kV主控室西北2','air'],['environment','SF6_110kVGIS室#SF6监测1','sf6'],['environment','温湿度1#泵房','sensor'],['environment','泵房风机','fan'],['environment','220kV一次电缆入户出东水浸','water'],['environment','微气象','weather'],['fire','海湾消防主机##控制室烟感#3','smoke'],['fire','海湾消防主机##控制室手报','manual'],['fire','海湾消防主机##控制室声光#4','sounder'],['fire','海湾消防主机##蓄电池室防爆感温#2','heat'],['fire','海湾消防主机#通信状态','firePanel'],['security','电子围栏东防区','fence'],['security','35kV开关室西红外双鉴','infrared'],['security','东门禁控制器下','door'],['lighting','灯控1#站用变','light'],['water','水位传感器#','level']];
+ for(const [category,name,visual] of examples){
+  const device={category,name},row={pointId:'stable-point',label:name+'通信状态',unit:'',allowedPointTypes:['single_point'],current:true,value:'false',typedValue:{kind:'singlePoint',value:false}},before=structuredClone({device,row});
+  const card=projectDeviceCard(device,[row]),html=renderDeviceCard(card.type,card.sample,{asset:name=>name});
+  assert.equal(card.type.id,'generic');assert.equal(card.type.visual.id,visual,name);assert.equal(motionFor(card.type,card.sample),'static');
+  assert.match(html,new RegExp(`data-visual="${visual}"`));assert.match(html,/data-motion="static"/);assert.match(html,/未置位/);assert.doesNotMatch(html,/运行中|已开启|旁路投入/);
+  assert.deepEqual(card.pointIds,['stable-point']);assert.deepEqual({device,row},before);
+ }
+});
+test('ambiguous names retain module icons and explicit engineering categories take precedence over decorative names',()=>{
+ assert.deepEqual(equipmentCardVisual({category:'environment',name:'空调温湿度传感器'}),{id:'generic',icon:'environment',label:'模块通用图示',source:'module'});
+ assert.equal(equipmentCardVisual({category:'fire',name:'未识别装置'}).icon,'fire');
+ assert.equal(equipmentCardVisual({category:'unrecognized',name:'设备123'}).icon,'devices');
+ const known=fixture('fan',{running:true,fault:false});known.device.name='改名为SF6监测';const card=known.project();
+ assert.equal(card.type.id,'fan');assert.equal(card.type.visual,undefined);assert.equal(motionFor(card.type,card.sample),'active');
+ const unknown=projectDeviceCard({category:'environment',name:'空调'},[],[],{preview:true});assert.equal(motionFor(unknown.type,unknown.sample),'unknown');assert.equal(unknown.sample.unknown,true);
+});
+test('legacy adapter and sensor names normalize presentation without mistaking infrared AC control for intrusion',()=>{
+ const examples=[['空调适配器1#主控室','air'],['传统空调+红外适配器','air'],['红外空调适配器','air'],['空 调 控 制 器１＃主控室＃＃温度','air'],['空调红外遥控器','air'],['温／湿度变送器','sensor'],['SF ６监测仪','sf6'],['感烟探测器','smoke'],['手动火灾报警按钮','manual'],['换气扇控制器','fan'],['漏水检测器','water']];
+ for(const [name,id] of examples)assert.equal(equipmentCardVisual({category:'environment',name}).id,id,name);
+ for(const name of ['红外双鉴与空调适配器','空调与风机控制器'])assert.equal(equipmentCardVisual({category:'environment',name}).id,'generic',name);
+ for(const name of ['适配器','控制模块','AC适配器'])assert.equal(equipmentCardVisual({category:'environment',name}).id,'generic',name);
+});
+test('only consistent bound point names supplement a generic equipment label, with no guessed signal semantics',()=>{
+ const device={category:'environment',name:'通用测控装置1'},row={pointId:'stable-point',label:'实际槽',pointName:'空调适配器1#通信状态',unit:'',allowedPointTypes:['single_point'],current:true,value:'false',typedValue:{kind:'singlePoint',value:false}};
+ const input=structuredClone({device,row}),card=projectDeviceCard(device,[row]),html=renderDeviceCard(card.type,card.sample);
+ assert.deepEqual(card.type.visual,{id:'air',label:'空调',source:'pointName'});assert.match(html,/按绑定点位名称/);assert.match(html,/未置位/);assert.match(html,/data-motion="static"/);assert.equal(card.type.id,'generic');assert.deepEqual(card.pointIds,['stable-point']);assert.deepEqual({device,row},input);
+ const second={...row,pointId:'temperature',pointName:'空调控制器1#温度'};
+ assert.equal(equipmentCardVisual(device,[row,second]).id,'air');
+ assert.equal(equipmentCardVisual(device,[{...row,pointName:'',label:'空调适配器1#状态'}]).id,'air');
+ assert.equal(equipmentCardVisual(device,[{...row,pointId:''}]).id,'generic');
+ assert.equal(equipmentCardVisual(device,[row,{...second,pointName:'风机1#状态'}]).id,'generic');
+ assert.equal(equipmentCardVisual(device,[row,{...second,pointName:'空调与风机共用状态'}]).id,'generic');
+ assert.equal(equipmentCardVisual({category:'environment',name:'空调适配器'},[{...row,pointName:'温湿度传感器#温度'}]).id,'air');
+ assert.equal(equipmentCardVisual({category:'environment',name:'空调与风机'},[row]).id,'generic');
 });

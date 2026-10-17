@@ -12,5 +12,8 @@
   },
   "cadConversion": {
     "enabled": false
+  },
+  "pdfImport": {
+    "enabled": false
   }
 }

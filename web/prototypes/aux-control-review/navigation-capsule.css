@@ -29,7 +29,6 @@ html[data-nav-style="capsule"] .bottom-nav-shell{
 }
 html[data-nav-style="capsule"] .bottom-nav-group{
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
   height:100%;
   align-items:center;
   gap:12px;

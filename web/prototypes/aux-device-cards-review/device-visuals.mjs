@@ -20,6 +20,7 @@ export const motionDescriptions={
 };
 export function motionFor(type,sample){
  if(sample.unknown)return 'unknown';
+ if(type.id==='generic'&&type.visual)return 'static';
  const v=sample.values;
  if(v.fault===true||v.tamper===true)return 'fault';
  if(v.alarm===true||v.timeout===true)return 'alert';
@@ -29,11 +30,12 @@ export function motionFor(type,sample){
  return 'active';
 }
 export function renderDeviceVisual(type,sample,asset=name=>new URL('../aux-control-review/assets/'+name,import.meta.url).href){
+ const visual=type.id==='generic'?type.visual:null,visualId=visual?.id||type.id;
  const image=name=>`<img class="motif-icon" src="${asset(name+'.svg')}" alt="">`;
  const led='<i class="status-led motion-part"></i>';
  const streams=css=>`<span class="${css}"><i class="motion-part"></i><i class="motion-part"></i><i class="motion-part"></i></span>`;
  let content='';
- switch(type.id){
+ switch(visualId){
   case'air':content=`<span class="air-unit"><i></i><i></i><i></i></span>${streams('air-streams')}`;break;
   case'fan':content=`<img class="motif-icon fan-rotor motion-part" src="${asset('fan.svg')}" alt="">`;break;
   case'sensor':content=`${image('environment')}<i class="scan-line motion-part"></i>`;break;
@@ -53,7 +55,13 @@ export function renderDeviceVisual(type,sample,asset=name=>new URL('../aux-contr
   case'pd':content=`${image('chart')}<i class="signal-trace motion-part"></i>`;break;
   case'oil':content=`${image('environment')}${streams('heat-streams')}`;break;
   case'ups':content=`${image('power')}${led}<i class="power-pulse motion-part"></i>`;break;
-  default:content=`${image('devices')}<i class="scan-line motion-part"></i>`;
+  case'sounder':content=image('alarm');break;
+  case'heat':content=image('environment');break;
+  case'gas':content='<span class="gas-label">GAS</span>';break;
+  case'firePanel':content='<span class="fire-panel"><i></i><i></i><i></i><i></i></span>';break;
+  case'fence':content='<span class="fence-rails"><i></i><i></i><i></i><i></i></span>';break;
+  case'weather':content='<svg class="weather-symbol" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="32" cy="15" r="6"/><path d="M32 4V1m0 28v-3M21 15h-3m28 0h-3M24 7l-2-2m20 20-2-2M40 7l2-2M11 36h24a7 7 0 0 0-1-14 11 11 0 0 0-20-1 8 8 0 0 0-3 15Z"/></svg>';break;
+  default:content=`${image(visual?.icon||'devices')}${visual?'':'<i class="scan-line motion-part"></i>'}`;
  }
- return `<span class="device-motif motif-${type.id}" data-motion="${motionFor(type,sample)}" data-position="${sample.unknown?'unknown':sample.values.open===true?'open':'closed'}" aria-hidden="true">${content}</span>`;
+ return `<span class="device-motif motif-${visualId}" data-visual="${visualId}" data-motion="${motionFor(type,sample)}" data-position="${sample.unknown||visual?'unknown':sample.values.open===true?'open':'closed'}" aria-hidden="true">${content}</span>`;
 }

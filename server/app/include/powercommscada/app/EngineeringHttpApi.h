@@ -5,6 +5,8 @@
 #include "powercommscada/identity/AuthenticationWorker.h"
 #include "powercommscada/project/IEngineeringSetupRepository.h"
 #include "powercommscada/integration/cad/OdaDwgConverter.h"
+#include "powercommscada/integration/cad/PdfReader.h"
+#include "powercommscada/integration/cad/PdfUploadStore.h"
 #include <QMutex>
 #include <QThreadPool>
 
@@ -13,10 +15,10 @@ using EngineeringBackendFactory=std::function<std::unique_ptr<project::IEngineer
 EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>);
 class EngineeringHttpApi final {
 public:
-    static constexpr qsizetype MaximumInFlight=4;
+    static constexpr qsizetype MaximumInFlight=1;
     static constexpr qsizetype MaximumBodyBytes=project::MaximumEngineeringSetupBytes+8192;
     using NodesForProject=std::function<QStringList(QStringView)>;
-    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={});
+    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={});
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
@@ -27,13 +29,16 @@ public:
     QFuture<transport::HttpResponse> operation(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> file(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> convertCad(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> uploadPdf(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Setup,Published,Initialize,Save,Plan,Generate,Operation,File,ConvertCad};
+    enum class Mode {Setup,Published,Initialize,Save,Plan,Generate,Operation,File,ConvertCad,UploadPdf};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;
     integration::cad::DwgConverter m_dwgConverter;
+    integration::cad::PdfReader m_pdfReader;
+    integration::cad::PdfUploadStore m_pdfUploads;
     QThreadPool m_pool;mutable QMutex m_mutex;qsizetype m_inFlight=0;quint64 m_rejected=0;bool m_stopping=false;
 };
 }

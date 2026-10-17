@@ -34,3 +34,10 @@ test('upload keeps exact UTF8 bytes and rejects unsupported or oversized files',
   const result=await readSetupFile(file);assert.deepEqual(Buffer.from(result.contentBase64,'base64'),raw);assert.equal(result.sha256.length,64);
   await assert.rejects(readSetupFile({...file,name:'data.xls'}),/支持/);await assert.rejects(readSetupFile({...file,size:2*1024*1024+1}),/2 MiB/);
 });
+test('large PDF uses bounded idempotent chunks and returns an ephemeral reference instead of a huge JSON body',async()=>{
+ globalThis.crypto ||= webcrypto;
+ const bytes=Buffer.concat([Buffer.from('%PDF-1.7\n'),Buffer.alloc(1024*1024+20,32),Buffer.from('\n%%EOF\n')]);const requests=[];let interrupted=false;
+ const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async(url,options)=>{const body=JSON.parse(options.body);requests.push(body);if(!interrupted){interrupted=true;throw Error('lost reply');}const length=Buffer.from(body.contentBase64,'base64').length;return reply({schemaVersion:'1',projectId:'p',uploadId:body.uploadId,fileId:body.fileId,sha256:body.sha256,nextOffset:body.offset+length,complete:body.offset+length===body.totalBytes});}});
+ const file={name:'plan.pdf',size:bytes.length,arrayBuffer:async()=>bytes};const result=await readSetupFile(file,true,{fileId:'pdf-1',uploadPdf:client.uploadPdf});
+ assert.equal(result.fileId,'pdf-1');assert.ok(result.uploadId);assert.equal(result.contentBase64,undefined);assert.equal(requests.length,3);assert.deepEqual(requests[0],requests[1]);assert.ok(requests.every(r=>Buffer.from(r.contentBase64,'base64').length<=1024*1024));
+});

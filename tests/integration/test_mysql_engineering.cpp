@@ -98,8 +98,8 @@ private slots:
             if(participant==u"project.engineeringOperations")++receipts;
             return true;
         });
-        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(33));QCOMPARE(captured.value().tableCounts.size(),45);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
-        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(33,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),35);
+        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(34));QCOMPARE(captured.value().tableCounts.size(),45);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
+        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(34,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),35);
 
     }
     void manualScreenCollisionResolutionPersists_data() {
@@ -159,6 +159,33 @@ private slots:
         const auto reimported=screens.value()->find(p.projectId,revisionId,manual.screenId);QVERIFY(reimported&&reimported.value());
         QCOMPARE(QJsonDocument::fromJson(reimported.value()->sceneJson).object()["name"],expected);
     }
+    void defaultNameGroupingPersistsThroughRealRepositoryGeneration() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
+        for(const bool structureOnly:{true,false}){
+            const QString suffix=structureOnly?"name-structure":"name-typed";Project project;project.projectId=suffix;project.name=suffix;QVERIFY(projects.value()->create(project));
+            const auto revision=suffix+"-draft";QVERIFY(repository->initialize(project.projectId,revision,1,project.name,u"auxiliary",context(suffix+"-init")));
+            auto initial=repository->snapshot(project.projectId,revision);QVERIFY(initial);
+            auto input=QJsonDocument::fromJson(inputs(project.projectId)).object();input["drawings"]=QJsonArray{};
+            auto source=input["sources"].toArray()[0].toObject();auto file=source["files"].toArray()[0].toObject();
+            const auto csv=structureOnly?QStringLiteral("RTU,名称\n1,空调适配器1#温度\n2,空调控制器1#湿度\n").toUtf8():QStringLiteral("sourcePointId,name,ioa,typeId,unit\na,空调适配器1#温度,100,36,C\nb,空调控制器1#湿度,101,36,percent\n").toUtf8();
+            file["contentBase64"]=QString::fromLatin1(csv.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());source["files"]=QJsonArray{file};input["sources"]=QJsonArray{source};
+            if(structureOnly)input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed",suffix},{"stationName",suffix},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+            QVERIFY(repository->save(initial.value(),initial.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context(suffix+"-save")));
+            auto saved=repository->snapshot(project.projectId,revision);QVERIFY(saved);
+            const auto plan=structureOnly?planAuxiliaryStructure(saved.value(),{}):planEngineeringSetup(saved.value(),{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));
+            QCOMPARE(plan.projection.directory.equipment.size(),1);QCOMPARE(plan.projection.directory.equipment[0].pointSlots.size(),2);
+            QVERIFY(repository->generate(saved.value(),plan,context(suffix+"-generate")));
+            auto readback=repository->snapshot(project.projectId,revision);QVERIFY(readback);QVERIFY(readback.value().project.activeRevisionId.isEmpty());QCOMPARE(readback.value().points.size(),structureOnly?0:2);
+            equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(readback.value().directory.directoryJson,&directory));QCOMPARE(directory.equipment.size(),1);QCOMPARE(directory.equipment[0].category,QString("environment"));
+            QCOMPARE(directory.equipment[0].equipmentId,plan.projection.directory.equipment[0].equipmentId);QCOMPARE(directory.equipment[0].pointSlots[1].slotId,plan.projection.directory.equipment[0].pointSlots[1].slotId);
+            const auto repeated=structureOnly?planAuxiliaryStructure(readback.value(),{}):planEngineeringSetup(readback.value(),{"node-1"});QVERIFY2(repeated.ready,qPrintable(QString::fromUtf8(QJsonDocument(repeated.report).toJson())));
+            QVERIFY(repository->generate(readback.value(),repeated,context(suffix+"-regenerate")));
+        }
+    }
+
 };
 QTEST_GUILESS_MAIN(MySqlEngineeringTest)
 #include "test_mysql_engineering.moc"

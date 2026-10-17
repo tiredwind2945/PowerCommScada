@@ -1,0 +1,10 @@
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export function environmentGroupOptions(groups,selectedKey){
+ return ['directory','name','unknown'].map(source=>{const items=groups.filter(group=>group.source===source);return items.length?`<optgroup label="${esc(items[0].sourceLabel)}">${items.map(group=>`<option value="${esc(group.key)}" ${group.key===selectedKey?'selected':''}>${esc(group.displayLabel)} · ${group.devices.length} 台</option>`).join('')}</optgroup>`:'';}).join('');
+}
+export function renderEnvironmentOverview(model,icon){
+ if(!model.total)return '<div class="empty">尚未配置环境设备</div>';
+ return `<div class="environment-type-summary"><span>共 <b>${model.total}</b> 台设备</span><span title="${model.abnormalCount===null?'告警状态待同步':'当前异常设备数'}">异常 <b data-summary-abnormal>${model.abnormalCount??'—'}</b> · 未知 <b data-summary-unknown>${model.unknownCount}</b></span></div>
+ <div class="environment-type-grid">${model.types.map(type=>`<button class="environment-type-tile" data-open-environment-type="${esc(type.id)}" data-dom-key="environment-type:${esc(type.id)}" data-has-abnormal="${type.abnormalCount>0}" aria-label="查看全部${type.total}台${esc(type.label)}设备" title="${esc(type.label)}：${type.total}台，${type.validCount}台数据有效，${type.unknownCount}台未知${type.abnormalCount===null?'，告警待同步':`，${type.abnormalCount}台异常`}"><span class="environment-type-symbol">${icon(type.icon)}</span><span class="environment-type-copy"><span class="environment-type-name">${esc(type.label)}</span><span class="environment-type-total"><b>${type.total}</b><small>台</small></span><span class="environment-type-quality">有效 <b>${type.validCount}</b> · 未知 <b>${type.unknownCount}</b></span></span>${icon('chevron','environment-type-chevron')}</button>`).join('')}</div>
+ <div class="environment-type-footer"><span>全站环境设备</span><button class="link-button" data-open-environment-type="all" aria-label="查看全部${model.total}台环境设备">查看全部${model.total}台设备 ${icon('arrow')}</button></div>`;
+}

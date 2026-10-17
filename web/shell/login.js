@@ -1376,6 +1376,7 @@ async function prepareSimplePublication() {
     const target = await client.targets(revisionId);
     if (data !== state.engineering || flow.generation !== generation || data.channelRevisionId !== revisionId) return;
     flow.nodes = target.nodes;
+    if (!target.channels.length) throw Error("尚未生成采集运行配置。请返回工程资料，补齐采集节点、装置连接和地址映射，再检查并生成。");
     if (!target.nodes.length) throw Error("请先为采集设备指定负责节点，并保存配置。");
     if (!target.nodes.includes(flow.nodeId)) flow.nodeId = target.nodes.length === 1 ? target.nodes[0] : "";
     if (!flow.nodeId) {flow.phase = "choose"; flow.message = "请选择一个发布目标节点，再检查配置。"; renderEngineering(); return;}
@@ -1570,6 +1571,7 @@ function renderSimpleEngineering() {
     const summary = document.querySelector("#publication-flow-summary"); summary.replaceChildren();
     const add = text => {const paragraph = document.createElement("p"); paragraph.textContent = text; summary.append(paragraph);};
     add(`工程：${project?.name || data.selectedProjectId} · 目标节点：${flow.review.task.nodeId}`);
+    if (flow.review.channels.length && flow.review.channels.every(channel => /^(127\.|::1$)/.test(channel.iec104Client?.remoteAddress || ''))) add("隔离模拟评审：全部采集装置使用本机回环地址。现场参数仍需按实际装置核对。");
     add(`发布当前编辑版本的完整节点配置：${flow.review.channels.length} 个通道，其中 ${flow.review.channels.filter(channel => channel.enabled).length} 个配置启用。点表与输入绑定一并发布。`);
     for (const channel of flow.review.channels.slice(0, 8)) {
       const settings = channel.iec104Client;

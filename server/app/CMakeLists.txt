@@ -161,6 +161,7 @@ file(GLOB_RECURSE _powercommscada_channel_sources CONFIGURE_DEPENDS
     "${_powercommscada_web_root}/shared/channel-ui/*"
     "${_powercommscada_web_root}/shared/point-ui/*"
     "${_powercommscada_web_root}/shared/binding-ui/*"
+    "${_powercommscada_web_root}/shared/point-recognition/*"
     "${_powercommscada_web_root}/shared/communication-inputs/*")
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"

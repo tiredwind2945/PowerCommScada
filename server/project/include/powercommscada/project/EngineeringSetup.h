@@ -12,9 +12,10 @@
 
 namespace powercommscada::project {
 
-inline constexpr qsizetype MaximumEngineeringSetupBytes = 16 * 1024 * 1024 - 4096;
+inline constexpr qsizetype MaximumEngineeringSetupBytes = 192 * 1024 * 1024 - 4096;
 inline constexpr qsizetype MaximumEngineeringFileBytes = 2 * 1024 * 1024;
 inline constexpr qsizetype MaximumEngineeringRawBytes = 8 * 1024 * 1024;
+inline constexpr qsizetype MaximumEngineeringPdfBytes = 128 * 1024 * 1024;
 inline constexpr qsizetype MaximumEngineeringRows = 2000;
 inline constexpr auto EngineeringTemplateVersion = "auxiliary-monitor.v1";
 
@@ -60,6 +61,13 @@ bool validateEngineeringOperationRecord(const EngineeringOperationRecord &, QStr
 QJsonObject engineeringSetupSummary(const EngineeringSetupRecord &);
 QJsonObject engineeringEditableSetup(const QJsonObject &);
 QByteArray engineeringDigest(const QJsonObject &);
+QByteArray auxiliaryStructureDigest(const QJsonObject &);
+bool completeAuxiliaryRuntime(const EngineeringSnapshot &, const QJsonObject &input,
+    const QJsonArray &records, const QStringList &nodes, EngineeringProjection *, QJsonArray *issues);
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {});
+// PDF evidence is supplied only by the server-owned, isolated reader.
+EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &, const QJsonArray &pdfDocuments,
+    const QStringList &defaultNodeIds = {}, bool regenerateLayout = false);
+bool completeAuxiliaryLayout(const EngineeringSnapshot &,const QJsonObject &,const QJsonArray &,EngineeringProjection *,QJsonArray *);
 
 } // namespace powercommscada::project

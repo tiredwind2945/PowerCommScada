@@ -1,6 +1,7 @@
 import {createDataClient} from '../data/client.mjs';
 import {uniqueSource,referenceKey,readingStatus,valueLabel} from '../data/model.mjs';
 import {cardDefinitionForCategory} from './device-cards/definitions.mjs';
+import {auxiliaryPointBudget} from './point-budget.mjs';
 export const auxiliaryModules=Object.freeze([
   {id:'fire',label:'消防系统',icon:'fire',description:'探测器 · 手报 · 分区状态'},
   {id:'security',label:'安防系统',icon:'security',description:'门磁 · 入侵 · 防区状态'},
@@ -23,7 +24,7 @@ export function visiblePointIds(rows){return [...new Set(rows.map(row=>row.point
 export function slotReading(row,points,readings,preview=false){
   if(preview)return {value:'—',status:row.pointId?'草稿预览':'待绑定',tone:'unknown',state:null};
   if(!row.pointId)return {value:'—',status:'待绑定',tone:'unknown',state:null};
-  const point=points.find(item=>item.pointId===row.pointId);
+  const point=points instanceof Map?points.get(row.pointId):points.find(item=>item.pointId===row.pointId);
   if(!point)return {value:'—',status:'未同步 / 无可读来源',tone:'unknown',state:null};
   if(!point.canReadRealtime)return {value:'—',status:'无点值读取权限',tone:'unknown',state:null};
   const source=uniqueSource(point),reading=source?readings[referenceKey({nodeId:source.nodeId,pointId:row.pointId})]:null;
@@ -31,8 +32,20 @@ export function slotReading(row,points,readings,preview=false){
   return {value:valueLabel(reading?.state?.point?.value),status,tone:status==='当前有效'?'current':'unknown',state:reading?.state || null};
 }
 export async function resolveVisiblePoints(projectId,revisionId,pointIds,signal,fetcher=globalThis.fetch){
-  if(pointIds.length>128 || new Set(pointIds).size!==pointIds.length)throw new Error('辅控总览最多读取 128 个不同测点。');
+  if(pointIds.length>auxiliaryPointBudget || new Set(pointIds).size!==pointIds.length)throw new Error(`当前辅控视图最多读取 ${auxiliaryPointBudget} 个不同测点，请按模块或设备分页查看。`);
   const client=createDataClient({projectId,purpose:'realtime'},fetcher),pending=[...pointIds],results=new Map();let failed=false;
+  if(pointIds.length>32){
+    const wanted=new Set(pointIds);let afterPointId='',exhausted=false;
+    // Each response is already filtered and reauthorized by the catalog API.
+    // A bound also prevents a small view from walking an arbitrarily large project.
+    for(let page=0;page<Math.ceil(auxiliaryPointBudget/100)&&wanted.size;page++){
+      signal?.throwIfAborted();const body=await client.points({projectId,expectedActiveRevisionId:revisionId,limit:100,...(afterPointId?{afterPointId}:{})},signal);
+      for(const point of body.points)if(wanted.delete(point.pointId))results.set(point.pointId,point);
+      if(!body.nextAfterPointId){exhausted=true;break;}afterPointId=body.nextAfterPointId;
+    }
+    if(exhausted||!wanted.size)return pointIds.map(id=>results.get(id)).filter(Boolean);
+    pending.splice(0,pending.length,...pointIds.filter(id=>wanted.has(id)));
+  }
   await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
     while(pending.length && !failed && !signal?.aborted){const pointId=pending.shift();
       let body;try{body=await client.points({projectId,exactPointId:pointId,expectedActiveRevisionId:revisionId,limit:1},signal);}catch(error){failed=true;throw error;}

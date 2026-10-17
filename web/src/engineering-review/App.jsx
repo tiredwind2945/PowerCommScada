@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Badge, Dialog, EmptyState, Field, Icon} from './components.jsx';
 import {DevicesView} from './Devices.jsx';
+import {NewProjectWizard} from './NewProject.jsx';
 import {PointsView, ForwardingView} from './DataViews.jsx';
 import {cloneProject, createReviewProject, validateReviewProject} from './review-model.mjs';
 
@@ -60,7 +61,7 @@ export function EngineeringReview() {
   const [dirty, setDirty] = useState(false);
   const [session, setSession] = useState(null);
   const [access, setAccess] = useState('loading');
-  const [view, setView] = useState('devices');
+  const [view, setView] = useState(() => document.body.getAttribute('data-review-product') !== 'FORWARD' && new URLSearchParams(location.search).get('create') === 'auxiliary' ? 'create' : 'devices');
   const [selectedDevice, setSelectedDevice] = useState(initial.project.devices[0]?.id || '');
   const [deviceFilter, setDeviceFilter] = useState('');
   const [issue, setIssue] = useState(null);
@@ -141,6 +142,7 @@ export function EngineeringReview() {
       : <div className="eg-layout">
         <aside className="eg-sidebar">
           <h2>工程配置</h2>
+          {reviewProduct === 'SCADA' && <button type="button" className={`eg-nav-item ${view === 'create' ? 'is-active' : ''}`} aria-current={view === 'create' ? 'page' : undefined} onClick={() => switchView('create')}><Icon name="plus"/><span>新建辅控工程</span></button>}
           <nav aria-label="工程配置模块">{navigation.map(item => {
             const active = view === item.id || (item.id === 'devices' && view === 'points');
             return <button key={item.id} className={`eg-nav-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} onClick={() => switchView(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>;
@@ -148,20 +150,23 @@ export function EngineeringReview() {
           {reviewProduct === 'SCADA' && <details className="eg-more-settings"><summary><Icon name="gear"/>其他工程设置</summary><div>{['设备与模板', '画面组态', '策略与规则', '用户与权限'].map(name => <button key={name} className="eg-nav-future" disabled title="本轮评审先完成采集、点表和转发页面">{name}</button>)}</div></details>}
           <a className="eg-sidebar-back" href="/workspaces"><Icon name="back"/>返回工作区</a>
         </aside>
-        <main className={`eg-main ${view === 'devices' || view === 'forwarding' ? 'eg-config-main' : ''}`} ref={mainRef}>
+        <main className={`eg-main ${view === 'create' ? 'eg-new-project-main' : view === 'devices' || view === 'forwarding' ? 'eg-config-main' : ''}`} ref={mainRef}>
+          {view !== 'create' && <>
           <div className="eg-projectbar">
             <div className="eg-project-name"><button className="eg-project-selector" onClick={() => {setProjectName(project.name); setProjectDialog(true);}} title="查看工程资料">{project.name}<Icon name="down"/></button><Badge tone="review">页面评审</Badge></div>
             <div className="eg-project-actions"><button className="eg-button eg-button-primary" onClick={saveDraft}>保存草稿</button><button className="eg-button eg-button-secondary" onClick={() => switchView('check')}>检查与发布</button></div>
           </div>
           <div className="eg-version-strip"><span>草稿：<strong>{dirty ? '有未保存修改' : saved ? '已保存评审副本' : '评审草稿'}</strong></span><span>已发布：<strong>—</strong></span><span>节点生效：<strong>未连接</strong></span></div>
           <div className="eg-review-notice"><Icon name="info"/><span>使用示例数据评审页面，修改不会连接现场设备。</span></div>
+          </>}
+          {reviewProduct === 'SCADA' && <NewProjectWizard hidden={view !== 'create'} onBack={() => switchView('devices')}/>}
           {view === 'devices' && <><div className="eg-page-heading"><div><h1>采集配置</h1><p>选设备，填连接参数，再录入点表。</p></div><button className="eg-button eg-button-secondary" onClick={openTotalPoints}><Icon name="points"/>工程总点表</button></div><DevicesView project={project} selectedId={selectedDevice} onSelect={setSelectedDevice} onChange={changeProject} onOpenPoints={openDevice} onOpenForward={openForward} notify={notify} issue={issue} pointIssue={issue?.view === 'points' ? {...issue, deviceId: project.points.find(point => point.id === issue.id)?.deviceId} : null} renderDevicePoints={id => <PointsView key={id} project={project} embedded fixedDeviceId={id} deviceFilter={id} onDeviceFilter={() => {}} onChange={changeProject} notify={notify} issue={issue} selectedPointId={issue?.view === 'points' ? issue.id : undefined}/>}/></>}
           {view === 'points' && <><div className="eg-page-heading"><div><h1>工程总点表</h1><p>跨设备查找点，配置单台设备可返回采集配置。</p></div><button className="eg-button eg-button-secondary" onClick={() => switchView('devices')}><Icon name="back"/>返回采集配置</button></div><PointsView project={project} deviceFilter={deviceFilter} onDeviceFilter={setDeviceFilter} onOpenDevice={openDevice} onChange={changeProject} notify={notify} issue={issue}/></>}
           {view === 'forwarding' && <><div className="eg-page-heading"><div><h1>转发配置</h1><p>选择已有的点，配置转发去向和地址。</p></div></div><ForwardingView project={project} deviceFilter={deviceFilter} onDeviceFilter={setDeviceFilter} onChange={changeProject} notify={notify} issue={issue}/></>}
           {view === 'check' && <CheckView project={project} dirty={dirty} saved={saved} checkResult={checkResult} onCheck={checkDraft} onInspect={inspectIssue} onPreview={() => {setCheckResult(validateReviewProject(project)); setPreview(true);}}/>}
         </main>
       </div>}
-    <footer className="eg-footer"><span>工程配置评审 · 不连接现场</span><button className="eg-text-button" onClick={() => setResetDialog(true)}>恢复示例</button></footer>
+    <footer className="eg-footer"><span>工程配置评审 · 不连接现场</span>{view !== 'create' && <button className="eg-text-button" onClick={() => setResetDialog(true)}>恢复示例</button>}</footer>
     {toast && <div className={`eg-toast eg-toast-${toast.tone}`} role={toast.tone === 'error' ? 'alert' : 'status'}><Icon name={toast.tone === 'success' ? 'check' : 'info'}/><span>{toast.message}</span><button className="eg-icon-button" aria-label="关闭提示" onClick={() => setToast(null)}><Icon name="close"/></button></div>}
     {projectDialog && <Dialog title="工程资料" onClose={() => setProjectDialog(false)} footer={<><button className="eg-button eg-button-secondary" onClick={() => setProjectDialog(false)}>取消</button><button className="eg-button eg-button-primary" disabled={!projectName.trim()} onClick={() => {changeProject(previous => ({...previous, name: projectName.trim()})); setProjectDialog(false);}}>确认修改</button></>}><Field label="工程名称"><input value={projectName} maxLength={80} onChange={event => setProjectName(event.target.value)}/></Field><p className="eg-note">工程资料只修改当前评审草稿。</p></Dialog>}
     {resetDialog && <Dialog title="恢复示例工程" onClose={() => setResetDialog(false)} footer={<><button className="eg-button eg-button-secondary" onClick={() => setResetDialog(false)}>保留当前草稿</button><button className="eg-button eg-button-primary" onClick={() => {const seed = createReviewProject(); setProject(seed); setSelectedDevice(seed.devices[0].id); setDeviceFilter(''); setCheckResult(null); setIssue(null); setView('devices'); setDirty(true); setResetDialog(false); notify('已恢复示例内容；点击保存草稿可覆盖本浏览器的评审副本。');}}>恢复示例</button></>}><p>恢复当前页面的示例内容。已保存的评审副本会保留，直到你再次点击“保存草稿”。</p></Dialog>}

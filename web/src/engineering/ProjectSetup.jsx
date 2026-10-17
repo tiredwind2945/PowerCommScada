@@ -5,6 +5,8 @@ import {SceneSvg} from '../../features/screens/SceneSvg.jsx';
 import {AuxiliaryPreview} from '../../features/auxiliary/AuxiliaryPreview.jsx';
 import {CadEngineeringPanel} from './CadEngineeringPanel.jsx';
 import {convertDwgFile} from '../../features/screens/cad-conversion-client.mjs';
+import {AuxiliaryCreation} from './AuxiliaryCreation.jsx';
+import {AuxiliaryRuntime} from './AuxiliaryRuntime.jsx';
 import './project-setup.css';
 const modes=[['forward','采集转发','采集装置数据，配置上送通道与转发映射。'],['auxiliary','辅控系统','汇集消防、安防、动环等设备，配置设备与点位后使用固定业务页面。'],['central','集控系统','按站点组织多个采集来源，共用设备与画面配置。']];
 const columns={sourcePointId:'源点编码',name:'测点名称',type:'点类型',ioa:'信息体地址',typeId:'ASDU 类型',unit:'单位',equipmentCode:'设备编码',equipmentName:'设备名称',category:'设备类别',propertyCode:'属性编码',stationCode:'站点编码',stationName:'站点名称',remoteAddress:'装置 IP 地址',port:'端口',commonAddress:'公共地址',nodeId:'采集节点'};
@@ -14,12 +16,13 @@ export function ProjectSetup({context}) {
   const [loaded,setLoaded]=useState(null),[input,setInput]=useState(null),[scheme,setScheme]=useState(''),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false),[dirty,setDirty]=useState(false),[uncertain,setUncertain]=useState(false);
   const [plan,setPlan]=useState(null),[details,setDetails]=useState(false),[preview,setPreview]=useState(false),[scenes,setScenes]=useState([]),[scene,setScene]=useState(null);
-  const [cadOpen,setCadOpen]=useState(false),[cadPending,setCadPending]=useState(false);
+  const [cadOpen,setCadOpen]=useState(false),[cadPending,setCadPending]=useState(false),[runtimePending,setRuntimePending]=useState(false);
+  const [placementReference,setPlacementReference]=useState(null);
   const callbacks=useRef(context),current=useRef(true),serial=useRef(0),revision=useRef(''),snapshot=useRef(null),inputRef=useRef(null),busyRef=useRef(false);
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
   useEffect(()=>()=>{current.current=false;serial.current++;},[]);
   const client=useMemo(()=>context.project?createSetupClient({projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch}):null,[context.project?.projectId,context.csrfToken,context.epoch]);
-  useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||uncertain||cadPending);},[busy,dirty,uncertain,cadPending]);
+  useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||uncertain||cadPending||runtimePending);},[busy,dirty,uncertain,cadPending,runtimePending]);
   async function load(id=context.revisionId){
     if(!client||!id||busyRef.current)return;
     busyRef.current=true;setBusy(true);const token=++serial.current;
@@ -72,9 +75,9 @@ export function ProjectSetup({context}) {
     callbacks.current.onCommitted?.({revisionId:id,projectName:result.projectName,revisionRowVersion:saved.revisionRowVersion,generated:false});
     return {revisionId:id,expectedRevisionRowVersion:saved.revisionRowVersion,expectedSetupRowVersion:saved.setupRowVersion};
   }
-  async function generate(fields,result){
+  async function generate(fields,result,stage){
     setMessage('正在生成通道、逻辑点、设备和画面…');
-    await client.generate({...fields,planSha256:result.planSha256,planToken:result.planToken,planCreatedAtUtc:result.planCreatedAtUtc});
+    await client.generate({...fields,...(stage?{stage}:{}),planSha256:result.planSha256,planToken:result.planToken,planCreatedAtUtc:result.planCreatedAtUtc});
     const info=await client.read(fields.revisionId);setLoaded(info);setInput(editable(info.setup));setDirty(false);setPlan(null);setFailure(false);setPreview(true);setCadOpen(info.setup.drawings.length>0);setMessage('工程草稿已生成。发布后开始接收实时数据。');
     callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});
     await loadScenes(info.revisionId);
@@ -90,14 +93,21 @@ export function ProjectSetup({context}) {
     if(result.screens.length){const first=await sc.get(result.screens[0].screenId,false);if(current.current)setScene(first.scene);}
   }
   async function selectScene(id){if(busyRef.current)return;busyRef.current=true;setBusy(true);try{const result=await createScreenClient({projectId:context.project.projectId,revisionId:revision.current}).get(id,false);if(current.current)setScene(result.scene);}catch(error){errorMessage(error);}finally{busyRef.current=false;setBusy(false);}}
+  async function generateLayout(){if(!client||busyRef.current||dirty||uncertain)return;busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在从图纸提取建筑轮廓并生成临时设备位置…');try{
+    const state=await client.read(revision.current),fields={revisionId:state.revisionId,expectedRevisionRowVersion:state.revisionRowVersion,expectedSetupRowVersion:state.setupRowVersion};
+    const result=await client.plan({...fields,stage:'layout'});if(!result.ready)throw Error(result.issues.map(issue=>issue.message).slice(0,3).join('；'));
+    await generate(fields,result,'layout');setPlacementReference(null);setCadOpen(true);setMessage('轮廓平面与临时布点已保存到草稿；待定位设备可直接拖动调整。');
+  }catch(error){errorMessage(error);}finally{busyRef.current=false;if(current.current)setBusy(false);}}
   function resolve(key,value){const data=structuredClone(inputRef.current);data.resolutions[key]=value;edit(data);}
   const project=context.project,ready=!!project&&!context.loading;
   const initial=project?.status==='pending_activation'&&!project?.activeRevisionId&&!loaded?.setup;
   const data=input||emptySetup(project?.projectId||'',scheme);
-  const disabled=busy||context.locked||uncertain||cadPending;
+  const disabled=busy||context.locked||uncertain||cadPending||runtimePending;
+  const pdfStructure=!!loaded?.setup?.auxiliaryDraft&&loaded.setup.drawings.some(f=>f.format==='pdf');
   const needsDraft=project?.activeRevisionId&&!context.revisionId;
   const chooseDraft=!context.revisionId&&context.drafts?.length>0&&(context.drafts.length>1||context.draftMore);
   if(!context.visible)return null;
+  if(ready&&!chooseDraft&&!needsDraft&&!preview&&scheme==='auxiliary'&&(!loaded?.setup||loaded.setup.auxiliaryDraft||(!loaded.setup.sources.length&&!loaded.setup.drawings.length&&!loaded.generationCurrent)))return <AuxiliaryCreation context={context} initialState={loaded} onBack={()=>{setScheme('');setInput(null);}} onPreview={async state=>{await load(state.revisionId);}}/>;
   return <div className="project-setup">
     <header className="ps-heading"><div><div className="ps-eyebrow">工程配置</div><h1>{preview?'工程预览':scheme?'配置工程资料':'开始配置当前工程'}</h1><p>{preview?'以下画面来自已保存的工程草稿，数值在发布并完成同步后显示。':'先提供点表，系统自动检查并生成基础配置。需要补充的信息会在检查后展开。'}</p></div>
       {project&&<span className="ps-tag">{project.activeRevisionId?'已有运行配置':'尚未发布'}</span>}</header>
@@ -107,8 +117,9 @@ export function ProjectSetup({context}) {
       {chooseDraft?<div className="ps-card"><h2>继续已保存的编辑版本</h2><p>选择要继续的草稿后，读取其点表与配置资料。</p>{context.drafts.map(draft=><div className="ps-drawing" key={draft.revisionId}><span>编辑版本 {draft.revisionNumber} · {draft.changeNote||draft.revisionId}</span><button type="button" disabled={disabled} onClick={()=>callbacks.current.onSelectDraft?.(draft)}>继续配置</button></div>)}{context.draftMore&&<button type="button" disabled={disabled} onClick={()=>callbacks.current.onMoreDrafts?.()}>加载更早的编辑版本</button>}</div>:needsDraft?<div className="ps-card"><h2>{project.name}</h2><p>当前工程已有已发布配置，先准备编辑版本，再导入点表。</p><button className="ps-primary" disabled={disabled} onClick={()=>callbacks.current.onStartEditing?.()}>开始编辑当前工程</button></div>:!scheme?<div className="ps-modes" aria-label="选择业务类型">{modes.map(([key,title,description])=><button key={key} type="button" disabled={disabled} onClick={()=>{setScheme(key);setInput(emptySetup(project.projectId,key));setName(project.name==='默认工程'?'':project.name);}}><span className="ps-mode-icon">{key==='forward'?'⇄':key==='auxiliary'?'▦':'▤'}</span><strong>{title}</strong><span>{description}</span><small>选择并开始配置 →</small></button>)}</div>:preview?<>
         <div className="ps-preview-bar"><div><strong>{loaded?.projectName}</strong><span className="ps-tag">草稿预览 · 待发布</span></div><div><button type="button" disabled={disabled} onClick={()=>setPreview(false)}>返回资料配置</button><button disabled={disabled} onClick={()=>callbacks.current.onAdvanced?.('screens')}>{scheme==='auxiliary'?'图元画面（备选）':'编辑监视画面'}</button><button className="ps-primary" disabled={disabled} onClick={()=>callbacks.current.onPublish?.()}>检查并发布</button></div></div>
         <div className="ps-stats">{[['采集通道',loaded?.channelCount],['逻辑点',loaded?.pointCount],[scheme==='auxiliary'?'备选图元画面':'监视画面',loaded?.screenCount]].map(([label,count])=><div key={label}><strong>{count||0}</strong><span>{label}</span></div>)}</div>
-        {!!loaded?.setup?.drawings.length&&<div className="ps-toolbar"><button type="button" disabled={disabled} aria-pressed={!cadOpen} onClick={()=>setCadOpen(false)}>监视画面预览</button><button type="button" disabled={disabled} aria-pressed={cadOpen} onClick={()=>setCadOpen(true)}>CAD 底图与设备定位</button></div>}
-        {cadOpen&&loaded?.setup?.drawings.length?<CadEngineeringPanel context={{projectId:project.projectId,revisionId:revision.current,csrfToken:context.csrfToken,locked:busy||context.locked||uncertain,onSessionExpired:context.onSessionExpired}} drawings={loaded.setup.drawings} onPendingChange={setCadPending} onSaved={async()=>{const info=await client.read(revision.current);if(!current.current)return;setLoaded(info);setInput(editable(info.setup));await loadScenes(info.revisionId);callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});}}/>:scheme==='auxiliary'?<AuxiliaryPreview context={{projectId:project.projectId,revisionId:loaded.revisionId,refreshVersion:loaded.revisionRowVersion,onSessionExpired:context.onSessionExpired}} projectName={loaded.projectName}/>:scenes.length>0?<div className="ps-preview"><nav aria-label="生成的监视画面">{scenes.map(s=><button key={s.screenId} aria-current={scene?.screenId===s.screenId?'page':undefined} disabled={busy} onClick={()=>void selectScene(s.screenId)}>{s.name}</button>)}</nav>{scene&&<div className="ps-canvas"><SceneSvg scene={scene}/></div>}</div>:<div className="ps-card"><h2>采集配置已生成</h2><p>可进入详细配置设置转发映射，检查完成后再发布。</p></div>}
+        {loaded?.setup?.auxiliaryDraft&&<AuxiliaryRuntime key={JSON.stringify([project.projectId,loaded.revisionId,context.epoch])} context={{projectId:project.projectId,revisionId:loaded.revisionId,csrfToken:context.csrfToken,locked:busy||context.locked||uncertain||cadPending,onSessionExpired:context.onSessionExpired}} state={loaded} onPendingChange={setRuntimePending} onSaved={async info=>{setLoaded(info);setInput(editable(info.setup));setPreview(true);callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:info.generationCurrent});}}/>}
+        {pdfStructure&&<div className="ps-toolbar"><button type="button" disabled={disabled||dirty} onClick={()=>void generateLayout()}>从图纸生成轮廓与临时布点</button><small>保留人工位置，生成结果只保存到草稿。</small></div>}{!!loaded?.setup?.drawings.length&&<div className="ps-toolbar"><button type="button" disabled={disabled} aria-pressed={!cadOpen} onClick={()=>setCadOpen(false)}>{pdfStructure?'固定业务页面':'监视画面预览'}</button><button type="button" disabled={disabled} aria-pressed={cadOpen} onClick={()=>setCadOpen(true)}>{pdfStructure?'平面图与点位布置':'CAD 底图与设备定位'}</button></div>}
+        {cadOpen&&pdfStructure?<CadEngineeringPanel key={JSON.stringify([loaded.revisionId,placementReference?.screenId])} context={{projectId:project.projectId,revisionId:loaded.revisionId,csrfToken:context.csrfToken,locked:busy||context.locked||uncertain,placement:true,openReference:placementReference,onSessionExpired:context.onSessionExpired}} onPendingChange={setCadPending} onSaved={async()=>{const info=await client.read(revision.current);if(!current.current)return;setLoaded(info);setInput(editable(info.setup));await loadScenes(info.revisionId);callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});}}/>:cadOpen&&loaded?.setup?.drawings.length?<CadEngineeringPanel context={{projectId:project.projectId,revisionId:revision.current,csrfToken:context.csrfToken,locked:busy||context.locked||uncertain,onSessionExpired:context.onSessionExpired}} drawings={loaded.setup.drawings} onPendingChange={setCadPending} onSaved={async()=>{const info=await client.read(revision.current);if(!current.current)return;setLoaded(info);setInput(editable(info.setup));await loadScenes(info.revisionId);callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});}}/>:scheme==='auxiliary'?<AuxiliaryPreview context={{projectId:project.projectId,revisionId:loaded.revisionId,refreshVersion:loaded.revisionRowVersion,onSessionExpired:context.onSessionExpired}} projectName={loaded.projectName} onOpenPlacement={reference=>{setPlacementReference(reference);setCadOpen(true);}}/>:scenes.length>0?<div className="ps-preview"><nav aria-label="生成的监视画面">{scenes.map(s=><button key={s.screenId} aria-current={scene?.screenId===s.screenId?'page':undefined} disabled={busy} onClick={()=>void selectScene(s.screenId)}>{s.name}</button>)}</nav>{scene&&<div className="ps-canvas"><SceneSvg scene={scene}/></div>}</div>:<div className="ps-card"><h2>采集配置已生成</h2><p>可进入详细配置设置转发映射，检查完成后再发布。</p></div>}
       </>:<form onSubmit={check}>
         <div className="ps-card"><div className="ps-card-title"><h2>工程资料</h2><button type="button" disabled={disabled||!!loaded?.setup||dirty} onClick={()=>setScheme('')}>更换业务类型</button></div>
           <div className="ps-field"><label htmlFor="ps-name">工程名称</label><input id="ps-name" maxLength={128} value={name} required disabled={disabled||!initial} onChange={e=>{setName(e.target.value);setDirty(true);}} placeholder="例如：110kV 城南站辅控系统"/><small>{modes.find(m=>m[0]===scheme)?.[1]} · 一个当前工程，按来源添加采集通道。</small></div>

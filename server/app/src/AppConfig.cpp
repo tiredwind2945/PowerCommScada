@@ -546,6 +546,26 @@ AppConfigLoadResult loadAppConfig(const QString &path)
 #endif
         }
     }
+    const auto pdf = root.value(QStringLiteral("pdfImport"));
+    if(!pdf.isUndefined()) {
+        if(!pdf.isObject())result.errors.append(QStringLiteral("pdfImport 必须是对象"));
+        else {
+            const auto object=pdf.toObject();rejectUnknownFields(object,{"enabled","pythonEnvironmentPath","workerPath","bubblewrapPath"},u"pdfImport",&result.errors);
+            if(!object.value("enabled").isBool())result.errors.append(QStringLiteral("pdfImport.enabled 必须是布尔值"));
+            else result.config.pdfImport.enabled=object.value("enabled").toBool();
+            readOptionalString(object,u"pythonEnvironmentPath",u"pdfImport",&result.config.pdfImport.pythonEnvironmentPath,&result.errors);
+            readOptionalString(object,u"workerPath",u"pdfImport",&result.config.pdfImport.workerPath,&result.errors);
+            readOptionalString(object,u"bubblewrapPath",u"pdfImport",&result.config.pdfImport.bubblewrapPath,&result.errors);
+            if(result.config.pdfImport.enabled) {
+                const QFileInfo environment(result.config.pdfImport.pythonEnvironmentPath),worker(result.config.pdfImport.workerPath),sandbox(result.config.pdfImport.bubblewrapPath);
+                if(!environment.isAbsolute()||!environment.isDir()||!QFileInfo(environment.filePath()+"/bin/python").isExecutable()
+                    ||!worker.isAbsolute()||!worker.isFile()||!sandbox.isAbsolute()||!sandbox.isExecutable())result.errors.append(QStringLiteral("PDF导入须指定Python隔离环境、解析脚本和bubblewrap的有效绝对路径"));
+#ifndef Q_OS_LINUX
+                result.errors.append(QStringLiteral("当前平台尚未装配PDF导入隔离宿主"));
+#endif
+            }
+        }
+    }
     const auto control = root.value(QStringLiteral("control"));
     if (!control.isUndefined()) {
         if (!control.isObject() || control.toObject().size() != 1

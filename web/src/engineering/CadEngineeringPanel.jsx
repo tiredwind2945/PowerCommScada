@@ -4,16 +4,20 @@ import {createEquipmentClient} from '../../features/equipment/client.mjs';
 import {createCadWorkerClient} from '../../features/screens/cad-worker-client.mjs';
 import {SceneSvg} from '../../features/screens/SceneSvg.jsx';
 import NumericField from '../../features/screens/NumericField.jsx';
-import {moveElements,validateScene} from '../../features/screens/model.mjs';
+import {validateScene} from '../../features/screens/model.mjs';
 import {semanticEqual} from '../../features/screens/common-selection-value.mjs';
 import {fitCadTransform,refitCadScene,cadToScene} from '../../features/screens/cad-background.mjs';
-import {fetchEngineeringDrawing,makeCadScene,placeCadEquipment,removeCadEquipment} from './cad-engineering.mjs';
-import {moduleFor} from '../../features/auxiliary/model.mjs';
+import {fetchEngineeringDrawing,makeCadScene,placeCadEquipment,removeCadEquipment,moveCadEquipment} from './cad-engineering.mjs';
+import {auxiliaryModules,moduleFor} from '../../features/auxiliary/model.mjs';
+import {projectAuxiliarySnapshot} from '../../features/auxiliary/projection.mjs';
+import {AuxiliaryMapMarker} from '../../features/auxiliary/AuxiliaryMapMarker.jsx';
+import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame} from '../../features/auxiliary/overview-room-markers.mjs';
+import {locationMarkers,locationDevicePresentation} from '../../prototypes/aux-control-review/location-presentation.mjs';
 import './cad-engineering.css';
 
 export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange}) {
   const placement=context.placement===true,readOnly=context.readOnly===true;
-  const [allDevices,setAllDevices]=useState(false);
+  const [editorRoomKey,setEditorRoomKey]=useState(''),[editorModule,setEditorModule]=useState(auxiliaryModules.some(m=>m.id===context.openReference?.module)?context.openReference.module:''),[showLabels,setShowLabels]=useState(false);
   const [screenId,setScreenId]=useState(context.openReference?.screenId||''),[screenChoices,setScreenChoices]=useState([]);
   const [fileId,setFileId]=useState(drawings[0]?.fileId||''),[scene,setScene]=useState(null),[directory,setDirectory]=useState(null),[points,setPoints]=useState([]);
   const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[blocked,setBlocked]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
@@ -23,6 +27,8 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const worker=useRef(null),serial=useRef(0),controller=useRef(null),versions=useRef({screen:'0',revision:'0'}),drag=useRef(null),mounted=useRef(true),callbacks=useRef({context,onSaved,onPendingChange}),busyRef=useRef(false);
   callbacks.current={context,onSaved,onPendingChange};
   const file=drawings.find(f=>f.fileId===fileId),client=useMemo(()=>createScreenClient(context),[context.projectId,context.revisionId,context.csrfToken]);
+  const schematic=placement&&scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:schematic-v2');
+  const markerModels=useMemo(()=>new Map(directory?projectAuxiliarySnapshot({directory,revisionId:context.revisionId,preview:true}).devices.map(d=>[d.id,d]):[]),[directory,context.revisionId]);
   useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||blocked);},[busy,dirty,blocked]);
   useEffect(()=>()=>{mounted.current=false;++serial.current;controller.current?.abort();worker.current?.close();callbacks.current.onPendingChange?.(false);},[]);
   useEffect(()=>{if(!scene||!canvas.current)return;const update=()=>setFitZoom(Math.max(.1,Math.min(1,(canvas.current.clientWidth-4)/scene.width)));const observer=new ResizeObserver(update);observer.observe(canvas.current);update();return()=>observer.disconnect();},[!!scene,scene?.width]);
@@ -32,7 +38,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   async function load(){
     if((!placement&&!file)||busyRef.current)return;
     begin();const token=++serial.current;controller.current?.abort();worker.current?.close();const abort=new AbortController();controller.current=abort;
-    setScene(null);setDirectory(null);setPoints([]);setMetadata(null);setDirty(false);setBlocked(false);setMessage(placement?'正在读取对应画面与设备目录…':'正在读取工程原图和设备目录…');
+    setScene(null);setDirectory(null);setPoints([]);setMetadata(null);setEditorRoomKey('');setDirty(false);setBlocked(false);setMessage(placement?'正在读取对应画面与设备目录…':'正在读取工程原图和设备目录…');
     try{
       const [original,list,devices]=await Promise.all([placement?null:fetchEngineeringDrawing({...context,file,signal:abort.signal}),client.list(readOnly,abort.signal),readOnly?createEquipmentClient(context).published(abort.signal):createEquipmentClient(context).draft(abort.signal)]);
       if(!readOnly&&list.revisionRowVersion!==devices.revisionRowVersion)throw Error('工程读取期间发生变化，请重新读取。');
@@ -96,14 +102,25 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
     }catch(e){if(e.status===409)setBlocked(true);error(e);}finally{finish();}
   }
   const locked=busy||blocked||context.locked||readOnly;
-  const devices=directory?.equipment.filter(d=>d.stationId===stationId&&(!areaId||d.areaId===areaId)&&(!placement||allDevices||!context.openReference?.module||moduleFor(d)===context.openReference.module))||[];
+  const scopedDevices=directory?.equipment.filter(d=>d.stationId===stationId&&(!areaId||d.areaId===areaId)&&(!placement||!editorModule||moduleFor(d)===editorModule))||[];
   const located=new Set(scene?.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId)||[]),device=directory?.equipment.find(d=>d.equipmentId===deviceId);
+  const editorMarkers=scene?locationMarkers(scene,scopedDevices):[];
+  const editorGroups=scene?overviewRoomMarkers(scene,editorMarkers,markerModels):[];
+  const editorRooms=locationRoomGroups(editorGroups),editorRoom=editorRooms.find(room=>room.key===editorRoomKey);
+  const inRoom=new Set(editorRoom?.equipmentIds||editorMarkers.map(m=>m.equipmentId));
+  const devices=placement?scopedDevices.filter(d=>located.has(d.equipmentId)&&inRoom.has(d.equipmentId)):scopedDevices;
+  const otherDevices=placement?scopedDevices.filter(d=>!located.has(d.equipmentId)):[];
+  const visibleEditorMarkers=editorMarkers.filter(marker=>inRoom.has(marker.equipmentId));
+  const editorFrame=scene?roomLocationFrame(scene,editorRoom?.room,visibleEditorMarkers):null;
+  const displayZoom=scene?(zoom==='fit'?Math.max(.1,Math.min(editorRoom||scene.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:compact-v1')?2:1,fitZoom*scene.width/editorFrame.width,640/editorFrame.height)):Number(zoom)):1;
+  function selectEditorDevice(d){setDevice(d.equipmentId);const element=scene.elements.find(e=>e.equipmentId===d.equipmentId);if(element){setPosition({x:element.x,y:element.y});const room=editorRooms.find(r=>r.equipmentIds.includes(d.equipmentId));if(room)setEditorRoomKey(room.key);}}
+  function directoryButton(d){return <button key={d.equipmentId} type="button" draggable={!locked} disabled={busy||blocked} aria-pressed={deviceId===d.equipmentId} onClick={()=>selectEditorDevice(d)} onDragStart={e=>{setDevice(d.equipmentId);e.dataTransfer.setData('application/x-powercomm-equipment',d.equipmentId);}}>{d.name}<small>{scene.elements.some(e=>e.equipmentId===d.equipmentId&&e.placementStatus==='provisional')?'临时位置 · 待调整':located.has(d.equipmentId)?'人工位置':'待定位'} · {d.pointBindings.length} 个绑定点</small></button>;}
   function place(id,p){if(locked||!scene)return;try{const selected=directory.equipment.find(d=>d.equipmentId===id);if(!selected)throw Error('请从当前工程设备目录选择设备。');setDevice(id);
-    const existing=scene.elements.find(e=>e.equipmentId===id);change(existing?moveElements(scene,scene.elements.filter(e=>e.equipmentId===id).map(e=>e.id),p.x-existing.x,p.y-existing.y,false):placeCadEquipment(scene,selected,points,p));setPosition(p);
+    const existing=scene.elements.find(e=>e.equipmentId===id);change(existing?moveCadEquipment(scene,id,p.x-existing.x,p.y-existing.y):placeCadEquipment(scene,selected,points,p));setPosition(p);
   }catch(e){error(e);}}
   function svgPoint(event){const svg=event.currentTarget.tagName.toLowerCase()==='svg'?event.currentTarget:event.currentTarget.querySelector('svg');const matrix=svg?.getScreenCTM();if(!matrix)throw Error('画布尚未就绪。');const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(matrix.inverse());return {x:Math.max(0,Math.min(scene.width-40,q.x)),y:Math.max(0,Math.min(scene.height-40,q.y))};}
-  function pointer(event,element){if(busy||blocked||!element.equipmentId)return;event.preventDefault();event.stopPropagation();setDevice(element.equipmentId);const anchor=scene.elements.find(e=>e.equipmentId===element.equipmentId);setPosition({x:anchor.x,y:anchor.y});if(event.type!=='pointerdown'||locked)return;const svg=event.currentTarget.ownerSVGElement;const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());drag.current={start:q,scene,id:element.equipmentId};svg.setPointerCapture(event.pointerId);}
-  function dragMove(event){if(!drag.current||locked)return;try{const p=svgPoint(event),d=drag.current,next=moveElements(d.scene,d.scene.elements.filter(e=>e.equipmentId===d.id).map(e=>e.id),p.x-d.start.x,p.y-d.start.y,false);change(next);const anchor=next.elements.find(e=>e.equipmentId===d.id);setPosition({x:Math.round(anchor.x*10)/10,y:Math.round(anchor.y*10)/10});}catch(e){drag.current=null;error(e);}}
+  function pointer(event,element){if(busy||blocked||!element.equipmentId)return;event.preventDefault();event.stopPropagation();setDevice(element.equipmentId);const anchor=scene.elements.find(e=>e.equipmentId===element.equipmentId);setPosition({x:anchor.x,y:anchor.y});if(event.type!=='pointerdown'||locked)return;const svg=event.currentTarget.ownerSVGElement||canvas.current?.querySelector('svg');if(!svg)return;const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());drag.current={start:q,scene,id:element.equipmentId};svg.setPointerCapture(event.pointerId);}
+  function dragMove(event){if(!drag.current||locked)return;try{const p=svgPoint(event),d=drag.current,next=moveCadEquipment(d.scene,d.id,p.x-d.start.x,p.y-d.start.y);change(next);const anchor=next.elements.find(e=>e.equipmentId===d.id);setPosition({x:Math.round(anchor.x*10)/10,y:Math.round(anchor.y*10)/10});}catch(e){drag.current=null;error(e);}}
   const outside=scene?.cadBackground&&[scene.cadBackground.plan.bounds.slice(0,2),scene.cadBackground.plan.bounds.slice(2)].map(p=>cadToScene(p,scene.cadBackground.transform)).some(p=>p.x<0||p.x>scene.width||p.y<0||p.y>scene.height);
   return <section className="cad-engineering" aria-label={placement?'设备位置配置':'CAD 底图与设备定位'}>
     <div className="ps-preview-bar"><h2>{placement?'设备位置配置':'CAD 底图与设备定位'}</h2><div><button type="button" disabled={busy||context.locked} onClick={()=>void load()}>{dirty&&!blocked?'放弃未保存修改并重新读取':'重新读取并核对'}</button><button type="button" className="ps-primary" disabled={locked||!dirty||!scene} onClick={()=>void save()}>{placement?'保存设备位置草稿':'保存底图与定位'}</button></div></div>
@@ -119,9 +136,17 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
       <button type="button" disabled={!confirmed||!layers.length} onClick={()=>void convert()}>{scene?'预览原图更新（保留现有位置）':'转换并预览底图'}</button>
       {scene&&<><div className="ps-grid">{['scale','offsetX','offsetY'].map((key,n)=><label key={key}>{['显示比例','画布原点 X','画布原点 Y'][n]}<NumericField disabled={locked} resetKey={`${scene.screenId}:${key}`} value={scene.cadBackground.transform[key]} min={key==='scale'?Number.MIN_VALUE:-1e15} max={key==='scale'?1e12:1e15} onCommit={value=>change({...scene,cadBackground:{...scene.cadBackground,transform:{...scene.cadBackground.transform,[key]:value}}})}/></label>)}</div><button type="button" onClick={()=>{try{change(refitCadScene(scene,fitCadTransform(scene.cadBackground.plan.bounds,scene.width,scene.height)));}catch(e){error(e);}}}>重新适配画布并保持设备 CAD 坐标</button><p>平移或修改比例只调整底图；重新适配会同步映射图元位置。更新原图默认保持原比例、原点、设备身份和绑定。</p></>}
     </fieldset></details>}
-    {scene&&<><div className="ps-toolbar"><label>底图缩放<select value={zoom} onChange={e=>setZoom(e.target.value)}><option value="fit">适应画布</option>{[.5,.75,1,1.5].map(n=><option key={n} value={String(n)}>{n*100}%</option>)}</select></label></div><div className="cad-workbench"><aside aria-label="待定位设备"><h3>设备目录</h3>{placement&&context.openReference?.module&&<label><input type="checkbox" checked={allDevices} onChange={e=>setAllDevices(e.target.checked)}/>显示全站设备</label>}<p>当前画面已定位 {located.size} 台。选择设备后点击底图，或拖到对应位置。</p>{devices.map(d=><button key={d.equipmentId} type="button" draggable={!locked} disabled={busy||blocked} aria-pressed={deviceId===d.equipmentId} onClick={()=>{setDevice(d.equipmentId);const e=scene.elements.find(e=>e.equipmentId===d.equipmentId);if(e)setPosition({x:e.x,y:e.y});}} onDragStart={e=>{setDevice(d.equipmentId);e.dataTransfer.setData('application/x-powercomm-equipment',d.equipmentId);}}>{d.name}<small>{located.has(d.equipmentId)?'已定位':'待定位'} · {d.pointBindings.length} 个绑定点</small></button>)}{!devices.length&&<p>此站点 / 区域尚无设备。</p>}</aside>
+    {scene&&<><div className="ps-toolbar cad-density-toolbar">
+      {placement&&<><label>设备模块<select aria-label="布点设备模块" value={editorModule} onChange={e=>{setEditorModule(e.target.value);setEditorRoomKey('');}}><option value="">全部模块</option>{auxiliaryModules.filter(m=>directory.equipment.some(d=>moduleFor(d)===m.id)).map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+      <label>房间<select aria-label="布点房间" value={editorRoom?.key||''} onChange={e=>setEditorRoomKey(e.target.value)}><option value="">当前整层</option>{editorRooms.map((room,index)=><option key={room.key} value={room.key}>{room.name}{editorRooms.filter(r=>r.name===room.name).length>1?`（${index+1}）`:''} · {room.equipmentIds.length} 台</option>)}</select></label>
+      <label className="cad-label-toggle"><input type="checkbox" checked={showLabels} onChange={e=>setShowLabels(e.target.checked)}/>显示编号</label></>}
+      <label>底图缩放<select value={zoom} onChange={e=>setZoom(e.target.value)}><option value="fit">适应画布</option>{[.5,.75,1,1.5].map(n=><option key={n} value={String(n)}>{n*100}%</option>)}</select></label></div>
+      <div className="cad-workbench"><aside aria-label="待定位设备"><h3>设备目录</h3><p>当前画面 {located.size} 台设备，{new Set(scene.elements.filter(e=>e.placementStatus==='provisional').map(e=>e.equipmentId)).size} 台为临时位置。拖动调整后保存到工程草稿。</p>{placement&&<p>当前范围 {devices.length} 台 · {editorRoom?.name||'当前整层'}</p>}{devices.map(directoryButton)}{!devices.length&&<p>当前范围尚无设备。</p>}{otherDevices.length>0&&<details className="cad-other-devices"><summary>其他画面及未定位设备（{otherDevices.length}）</summary>{otherDevices.map(directoryButton)}</details>}</aside>
       <div className="cad-canvas" ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
-        <SceneSvg scene={scene} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
+        {schematic?<div className="cad-room-window" style={{width:editorFrame.width*displayZoom,height:editorFrame.height*displayZoom}}><div className="aux-app aux-native cad-prototype-plan" data-theme="light" style={{width:scene.width*displayZoom,height:scene.height*displayZoom,position:'absolute',left:-editorFrame.x*displayZoom,top:-editorFrame.y*displayZoom}}><div className="site-plan aux-location-plan" data-compact-markers={!showLabels?'true':undefined} style={{width:'100%',height:'100%',minHeight:0,maxHeight:'none',maxWidth:'none',aspectRatio:'auto',margin:0}}>
+          <SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!e.equipmentId)}} zoom={displayZoom} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
+          {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
+        </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
       </div></div>
       {outside&&<p role="alert">更新后的部分底图超出当前画布，可重新适配画布，或收窄图层 / 裁剪范围。</p>}
       <div className="ps-grid"><label>定位 X<input type="number" min="0" max="10000" value={position.x} disabled={locked} onChange={e=>setPosition({...position,x:Number(e.target.value)})}/></label><label>定位 Y<input type="number" min="0" max="10000" value={position.y} disabled={locked} onChange={e=>setPosition({...position,y:Number(e.target.value)})}/></label><button type="button" disabled={locked||!device} onClick={()=>place(deviceId,position)}>定位 / 移动所选设备</button><button type="button" disabled={locked||!located.has(deviceId)} onClick={()=>{change(removeCadEquipment(scene,deviceId));}}>移除所选设备图元</button></div>

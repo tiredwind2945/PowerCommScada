@@ -893,7 +893,9 @@ void Application::registerRoutes()
                 if (enabled) for (const auto &registration:registrations)
                     if (registration.projectIds.contains(projectId.toString())) nodes.append(registration.nodeId);
                 nodes.removeDuplicates();nodes.sort();return nodes;
-            },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{});
+            },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{},
+            m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published",[this](const auto &r){return m_engineeringHttpApi->published(r);});

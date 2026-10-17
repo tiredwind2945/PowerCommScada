@@ -71,7 +71,9 @@ int main(int argc, char **argv) {
         if (!EncryptedPackageCaptureVerifier::verify(parser.value(QStringLiteral("input")), key.bytes,
             registry, &manifest, {}, &error)) return failure(error);
         if (manifest.scope == PackageScope::Instance
-            && manifest.sourceSchemaVersion != 30 && manifest.sourceSchemaVersion != 31 && manifest.sourceSchemaVersion != 32)
+            && manifest.sourceSchemaVersion != 30 && manifest.sourceSchemaVersion != 31
+            && manifest.sourceSchemaVersion != 32 && manifest.sourceSchemaVersion != 33
+            && manifest.sourceSchemaVersion != 34)
             return failure(u"CAPTURE_SOURCE_SCHEMA_UNSUPPORTED");
         report(manifest, manifest.sourceSchemaVersion); return 0;
     }

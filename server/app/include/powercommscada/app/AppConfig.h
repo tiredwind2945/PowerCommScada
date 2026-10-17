@@ -88,6 +88,10 @@ struct AppConfig
         QString xvfbRunPath;
         QString bubblewrapPath;
     } cadConversion;
+    struct PdfImportSettings {
+        bool enabled=false;
+        QString pythonEnvironmentPath,workerPath,bubblewrapPath;
+    } pdfImport;
     // Only an explicitly configured managed Forward simulator is supported.
     bool controlEnabled = false;
 

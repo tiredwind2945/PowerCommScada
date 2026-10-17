@@ -20,3 +20,8 @@ test('valid stopped equipment stays green while only an explicit current fault b
   assert.equal(render({...fault,'["n","p2"]':{...fault['["n","p2"]'],confirmed:false}}).devices[0].status,'offline');
   assert.equal(render({...fault,'["n","p2"]':reading({kind:'text',value:'true'})}).devices[0].status,'normal');
 });
+test('authorized point names supplement only the visual identity of a generic imported device',()=>{
+ const equipment={...device,name:'通用监测终端'},before=structuredClone(equipment);
+ const snapshot=project({directory:{...directory,equipment:[equipment]},points:[{...point('p1'),name:'红外空调适配器1#温度'},{...point('p2'),name:'空调控制器1#湿度'}],alarms:[]}),d=snapshot.devices[0];
+ assert.deepEqual(d.card.type.visual,{id:'air',label:'空调',source:'pointName'});assert.equal(d.module,'environment');assert.equal(d.name,'通用监测终端');assert.equal(d.card.type.id,'generic');assert.equal(d.temperature,'18446744073709551615');assert.deepEqual(d.card.pointIds,['p1','p2']);assert.deepEqual(equipment,before);
+});

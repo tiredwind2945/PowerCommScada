@@ -161,8 +161,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await tick();
   assert.equal(element("#publication-source-button").disabled, false);
   assert.equal(element("#publication-create-button").disabled, true);
-  assert.equal(element("#engineering-setup-root").hidden, false);
-  assert.equal(element("#engineering-layout").hidden, true);
+  // An active project opens the existing published overview by default.
+  assert.equal(element("#engineering-setup-root").hidden, true);
+  assert.equal(element("#engineering-layout").hidden, false);
+  element("#engineering-start-edit").trigger("click");
+  await tick();
   element("#engineering-nav-acquisition").trigger("click");
   assert.equal(element("#engineering-acquisition-view").hidden, false);
   element("#engineering-nav-forwarding").trigger("click");

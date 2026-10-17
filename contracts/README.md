@@ -434,3 +434,6 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 实际首范围为 UTF-8 CSV/TSV、XLSX 与 IEC104 三种已有点类型；CAD 为可选 ASCII DXF 原始附件，转换与定位仍使用既有编辑器。生成不连接装置、不改变 activeRevision；启用沿既有授权发布。接口、预算、权限和验证记录见[实施说明](../docs/interfaces/工程初始化与自动组态接口.md)。
 
 2026-10-16 DWG 工程输入增量：原件新增 `dwg` 格式，授权临时转换 `POST /api/v1/engineering/cad-convert` 保留版本、摘要与同条工程导入复合授权，不改变 activeRevision。隔离宿主、预算、错误码与依赖配置见 [DWG 转换](project/engineering/v1/DWG转换.md)。
+
+
+2026-10-17 辅控资料建模：正式三步向导接入工程输入、计划及原子生成，新增可选auxiliaryDraft、PDF原件和同会话有界临时分块上传；schema34扩展输入字段容量，生产参与器仍35项。只生成未发布结构，缺少地址时保留未绑定槽，PDF只按实际证据生成参考平面和唯一文字锚点。见[契约与部署预算](project/engineering/v1/辅控资料建模.md)。

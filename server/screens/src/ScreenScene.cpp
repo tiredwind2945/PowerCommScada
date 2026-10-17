@@ -371,7 +371,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
                 QStringLiteral("binding"), QStringLiteral("statusBindings"), QStringLiteral("points"), QStringLiteral("resourceId"),
                 QStringLiteral("bindingSlot"), QStringLiteral("range"),
                 QStringLiteral("flow"), QStringLiteral("zones"), QStringLiteral("arc"),
-                QStringLiteral("cornerRadius"), QStringLiteral("fillGradient"), QStringLiteral("equipmentId")})
+                QStringLiteral("cornerRadius"), QStringLiteral("fillGradient"), QStringLiteral("equipmentId"), QStringLiteral("placementStatus")})
             || !id(element.value("id")) || elementIds.contains(elementId)
             || !element.value("kind").isString() || !kinds.contains(kind)
             || !number(element.value("x"), -100000, 100000)
@@ -385,6 +385,8 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || !number(element.value("strokeWidth"), 0, 20)
             || !text(element.value("text"), 512)
             || (element.contains("equipmentId") && !id(element.value("equipmentId")))
+            || (element.contains("placementStatus") && (!element.contains("equipmentId")
+                || !QSet<QString>{QStringLiteral("provisional"),QStringLiteral("manual")}.contains(element.value("placementStatus").toString())))
             || (element.contains("groupId") && !id(element.value("groupId")))
             || (element.contains("linkScreenId") && !id(element.value("linkScreenId")))
             || (element.contains("bindingSlot") && (!element.value("bindingSlot").isObject()

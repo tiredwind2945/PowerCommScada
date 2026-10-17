@@ -1,4 +1,7 @@
 import {cardDefinitionForCategory} from './definitions.mjs';
+import {equipmentCardVisual} from './visuals.mjs';
+import {equipmentNamePresentation} from '../../../shared/point-recognition/presentation.mjs';
+import {compactSignalLabel} from '../../../prototypes/aux-control-review/summary-presentation.mjs';
 const numericKinds=new Set(['float32','float64','int64','uint64','decimal']);
 function typedValue(row,type){
  const value=row?.typedValue;
@@ -8,10 +11,15 @@ function typedValue(row,type){
  return typeof value.value==='string'&&/^-?\d+(?:\.\d+)?$/.test(value.value)?value.value:null;
 }
 export function projectDeviceCard(device,rows,related=[],{preview=false,location=''}={}){
+ const naming=equipmentNamePresentation(device,rows);
  const definition=cardDefinitionForCategory(device.category);
  if(!definition){
-  const first=rows[0],current=!!first?.current&&rows.slice(0,4).every(row=>row.current)&&!preview&&!related.some(r=>!r.state.synchronized||r.state.indeterminate);
-  return {type:{id:'generic',name:'通用设备',device:device.name,short:device.name,location,roles:[{id:'primary',name:first?.label||'主测点',unit:first?.unit||'',type:'analog',bound:!!first?.pointId,current,exactText:first?first.value+first.unit:'',sourceTime:first?.sourceTime,receivedTime:first?.receivedTime,quality:first?.quality}]},sample:{values:{primary:current?first.value:null},unknown:!current,tone:current?'normal':'unknown',status:preview?'草稿预览':current?'数据有效':'数据未知',thresholds:{}},pointIds:rows.slice(0,4).map(row=>row.pointId).filter(Boolean)};
+  const measurements=rows.filter(row=>row.allowedPointTypes?.includes('analog'));
+  const selected=measurements.length?measurements.slice(0,2):rows.slice(0,1);
+  const current=rows.length>0&&rows.every(row=>row.current)&&!preview&&!related.some(r=>!r.state.synchronized||r.state.indeterminate);
+  const roles=selected.map((row,i)=>{const bit=row.allowedPointTypes?.length===1&&row.allowedPointTypes[0]==='single_point'||row.typedValue?.kind==='singlePoint';return {id:i?'secondary':'primary',name:compactSignalLabel(device.name,row.label),unit:row.unit||'',type:bit?'singlePoint':row.allowedPointTypes?.includes('analog')?'analog':'text',required:true,bound:!!row.pointId,current:row.current&&!preview,on:'已置位',off:'未置位',exactText:row.value+(row.unit||''),sourceTime:row.sourceTime,receivedTime:row.receivedTime,quality:row.quality};});
+  const values=Object.fromEntries(selected.map((row,i)=>[i?'secondary':'primary',current?(typedValue(row,roles[i].type)??row.value):null]));
+  return {type:{id:'generic',name:'通用设备',device:device.name,short:naming.shortName,naming,location,roles,visual:equipmentCardVisual(device,rows)},sample:{values,unknown:!current,tone:current?'normal':'unknown',status:preview?'草稿预览':current?'数据有效':'数据未知',thresholds:{}},pointIds:rows.map(row=>row.pointId).filter(Boolean)};
  }
  const roles=definition.roles.map(role=>{
   const matches=rows.filter(row=>row.label===role.name),row=matches.length===1?matches[0]:null;
@@ -32,5 +40,5 @@ export function projectDeviceCard(device,rows,related=[],{preview=false,location
  const attributes=device.attributeDefinitions||[],attribute=name=>{const defs=attributes.filter(a=>a.name===name&&a.type==='decimal'&&a.unit==='m');if(defs.length!==1)return null;const raw=device.attributeValues?.find(v=>v.attributeId===defs[0].attributeId)?.value;return typeof raw==='string'&&/^-?\d+(?:\.\d+)?$/.test(raw)&&Number.isFinite(Number(raw))?Number(raw):null;};
  const minimum=attribute('液位量程下限'),maximum=attribute('液位量程上限');
  const range=definition.id==='level'&&minimum!==null&&maximum!==null&&minimum<maximum?[minimum,maximum]:undefined;
- return {type:{...definition,device:device.name,short:device.name,location,roles,range},sample:{values,unknown,tone,status,thresholds},pointIds:roles.filter(role=>role.bound).map(role=>role.pointId)};
+ return {type:{...definition,device:device.name,short:naming.shortName,naming,location,roles,range},sample:{values,unknown,tone,status,thresholds},pointIds:roles.filter(role=>role.bound).map(role=>role.pointId)};
 }

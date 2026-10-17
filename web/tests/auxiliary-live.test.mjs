@@ -30,5 +30,11 @@ test('scope cleanup stops all groups and synchronous denial cannot open later gr
   let count=0,closed=0;
   subscribeAuxiliaryPoints({points:Array(98).fill({})},()=>{},()=>{},(_context,_update,error)=>{count++;error({status:401});return ()=>closed++;});
   assert.equal(count,1);assert.equal(closed,1);
-  let overLimit=false;subscribeAuxiliaryPoints({points:Array(129).fill({})},()=>{},()=>{overLimit=true;},()=>assert.fail('over budget opened a socket'));assert.ok(overLimit);
+  let overLimit=false;subscribeAuxiliaryPoints({points:Array(1025).fill({})},()=>{},()=>{overLimit=true;},()=>assert.fail('over budget opened a socket'));assert.ok(overLimit);
+});
+test('581-point station subscribes every point in bounded groups and later-group revocation stops all groups',()=>{
+ const points=Array.from({length:581},(_,i)=>({pointId:'p'+i})),subscriptions=[],updates=[];
+ subscribeAuxiliaryPoints({projectId:'p',activeRevisionId:'r',points},v=>updates.push(v),()=>{},(context,update,error)=>{const item={context,update,error,closed:false};subscriptions.push(item);return()=>{item.closed=true;};});
+ assert.equal(subscriptions.length,19);assert.ok(subscriptions.every(s=>s.context.points.length<=32));assert.deepEqual(subscriptions.flatMap(s=>s.context.points),points);
+ subscriptions[18].error({status:403});assert.ok(subscriptions.every(s=>s.closed));assert.deepEqual(updates.at(-1),{});
 });

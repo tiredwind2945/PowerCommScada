@@ -39,7 +39,6 @@ html[data-nav-style="circuit"] .bottom-nav-shell{
 html[data-nav-style="circuit"] .bottom-nav-group{
   position:relative;
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
   align-items:center;
   height:48px;
   min-width:0;

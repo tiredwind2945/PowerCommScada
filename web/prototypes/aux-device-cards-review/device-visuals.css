@@ -5,6 +5,14 @@
 .card-footer{grid-column:1/-1;grid-row:3}
 .device-motif{--motif-size:48px;position:relative;display:flex;align-items:center;justify-content:center;grid-column:2;grid-row:2;align-self:center;justify-self:end;width:var(--motif-size);height:var(--motif-size);font-size:var(--motif-size);color:var(--green);pointer-events:none;isolation:isolate}
 .device-motif .motif-icon{display:block;width:68%;height:68%;filter:var(--green-icon-filter)}
+.fire-panel{width:64%;height:74%;border:1.5px solid currentColor;border-radius:3px}
+.fire-panel::before{content:"";position:absolute;left:15%;right:15%;top:14%;height:22%;border:1px solid currentColor}
+.fire-panel>i{width:9%;height:7%;left:22%;top:53%;background:currentColor;border-radius:1px}
+.fire-panel>i:nth-child(2){left:62%}.fire-panel>i:nth-child(3){top:73%}.fire-panel>i:nth-child(4){left:62%;top:73%}
+.fence-rails{width:85%;height:58%;border-top:1px solid currentColor;border-bottom:1px solid currentColor}
+.fence-rails>i{width:1.5px;height:150%;top:-25%;left:8%;background:currentColor}
+.fence-rails>i:nth-child(2){left:35%}.fence-rails>i:nth-child(3){left:62%}.fence-rails>i:nth-child(4){left:89%}
+.weather-symbol{width:85%;height:85%}
 .aux-equipment-card[data-tone=warning] .device-motif{color:var(--amber)}
 .aux-equipment-card[data-tone=warning] .motif-icon{filter:var(--amber-icon-filter)}
 .aux-equipment-card[data-tone=danger] .device-motif{color:var(--red)}

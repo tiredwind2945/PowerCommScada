@@ -7,6 +7,8 @@
 #include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
 #include <QJsonDocument>
+#include <QBuffer>
+#include <QImage>
 #include <QTest>
 using namespace powercommscada;
 using namespace powercommscada::project;
@@ -40,10 +42,196 @@ EngineeringSnapshot generated() {
     s.screens=plan.projection.screens;auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input.insert("generated",plan.projection.generated);s.setup.setupJson=encoded(input);return s;
 }
 bool has(const EngineeringPlan &p,const QString &code){for(const auto &v:p.report.value("issues").toArray())if(v.toObject().value("code")==code)return true;return false;}
+EngineeringSnapshot runtimeDraft(){
+    auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+    input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+    auto source=input["sources"].toArray()[0].toObject();source["remoteAddress"]="127.0.0.1";source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n0,温湿度1#温度\n1,温湿度1#湿度\n").toUtf8())};input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+    const auto structure=planAuxiliaryStructure(s,{});input["generated"]=structure.projection.generated;
+    s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(structure.projection.directory)};
+    QJsonArray mappings;int n=0;
+    for(const auto &v:structure.report["auxiliaryAnalysis"].toObject()["records"].toArray()){const auto r=v.toObject();if(r["disposition"]!="input_slot")continue;++n;
+        mappings.append(QJsonObject{{"equipmentId",r["equipmentId"]},{"slotId",r["slotId"]},{"pointId",QString("p-%1").arg(n)},{"inputBindingId",QString("i-%1").arg(n)},{"equipmentBindingId",QString("b-%1").arg(n)},{"channelId",r["channelId"]},{"fileId",r["fileId"]},{"sourceKey",r["recordId"]},{"sourceSheet",r["sheet"]},{"sourceRow",r["row"]},{"ioa",10000+n},{"typeId",36},{"unit",""}});}
+    auto a=input["auxiliaryDraft"].toObject();a["runtime"]=QJsonObject{{"schemaVersion",1},{"purpose","simulation"},{"confirmed",true},{"mappings",mappings}};input["auxiliaryDraft"]=a;s.setup.setupJson=encoded(input);return s;
+}
 }
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void namesAreAppliedByDefaultToStructureAndOutputRemainsSourceOnly() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        auto source=input["sources"].toArray()[0].toObject();
+        auto output=upload(QStringLiteral("RTU,名称\n1,空调适配器1#开关\n").toUtf8(),"outputs");output["sheetName"]=QStringLiteral("遥控");
+        source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n1,空调适配器1#温度\n2,空调控制器1#湿度\n3,SF6_110kVGIS室#风机状态\n4,SF6_110kVGIS室#SF6监测1_SF6浓度\n5,SF6_110kVGIS室#SF6监测1_O2浓度\n6,空调与风机状态\n7,未知前缀#A\n8,未知前缀#B\n9,预留2\n").toUtf8()),output};
+        input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+        const auto plan=planAuxiliaryStructure(s,{});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.directory.equipment.size(),6);QCOMPARE(plan.projection.points.size(),0);QCOMPARE(plan.projection.channels.size(),0);
+        const auto analysis=plan.report["auxiliaryAnalysis"].toObject();const auto rows=analysis["records"].toArray();
+        QCOMPARE(rows.size(),10);QCOMPARE(analysis["inputSlots"].toInt(),8);QCOMPARE(analysis["outputRows"].toInt(),1);QCOMPARE(analysis["reservedRows"].toInt(),1);
+        QCOMPARE(rows[0].toObject()["equipmentId"],rows[1].toObject()["equipmentId"]);
+        QCOMPARE(rows[3].toObject()["equipmentId"],rows[4].toObject()["equipmentId"]);
+        QVERIFY(rows[2].toObject()["equipmentId"]!=rows[3].toObject()["equipmentId"]);
+        QVERIFY(rows[6].toObject()["equipmentId"]!=rows[7].toObject()["equipmentId"]);
+        QCOMPARE(rows[5].toObject()["structure"].toObject()["application"].toString(),QString("separate"));
+        QCOMPARE(rows[9].toObject()["disposition"].toString(),QString("output_preserved"));QVERIFY(!rows[9].toObject().contains("slotId"));
+        QCOMPARE(rows[0].toObject()["name"].toString(),QStringLiteral("空调适配器1#温度"));
+        for(const auto &device:plan.projection.directory.equipment)for(const auto &slot:device.pointSlots)QVERIFY(slot.unit.isEmpty());
+        // Simulate an older rule set that kept the second AC point in a separate group.
+        auto prior=plan.projection.directory;auto baseline=plan.projection.generated;auto equipment=baseline["equipment"].toObject();
+        const auto owner=rows[0].toObject()["equipmentId"].toString();auto original=equipment[owner].toObject();
+        auto pointSlots=original["slots"].toArray();auto legacy=original;legacy["equipmentId"]="legacy-device";legacy["code"]="legacy-device";legacy["name"]="Legacy manual name";legacy["slots"]=QJsonArray{pointSlots.takeAt(1)};original["slots"]=pointSlots;equipment[owner]=original;equipment["legacy-device"]=legacy;baseline["equipment"]=equipment;
+        auto directory=equipment::equipmentDirectoryToJson(prior);QJsonArray equipmentRows;for(const auto &value:equipment)equipmentRows.append(value);directory["equipment"]=equipmentRows;
+        s.directory={s.project.projectId,s.revision.revisionId,1,encoded(directory)};input["generated"]=baseline;s.setup.setupJson=encoded(input);
+        const auto repeated=planAuxiliaryStructure(s,{});QVERIFY2(repeated.ready,qPrintable(QString::fromUtf8(encoded(repeated.report))));
+        const auto repeatedRows=repeated.report["auxiliaryAnalysis"].toObject()["records"].toArray();
+        QCOMPARE(repeatedRows[1].toObject()["equipmentId"].toString(),QString("legacy-device"));QCOMPARE(repeatedRows[1].toObject()["slotId"],rows[1].toObject()["slotId"]);
+        QCOMPARE(repeatedRows[1].toObject()["structure"].toObject()["application"].toString(),QString("preserved"));
+        QCOMPARE(repeated.projection.directory.equipment.size(),7);
+    }
+    void typedImportAutomaticallyGroupsNamesWhileKeepingSourceIdentityAndExplicitValues() {
+        auto s=snapshot();replaceFiles(s,{upload(QStringLiteral("sourcePointId,name,ioa,typeId,unit\na,空调适配器1#温度,100,36,C\nb,空调控制器1#湿度,101,36,percent\nc,空调与风机状态,102,30,\n").toUtf8())});
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.directory.equipment.size(),2);QCOMPARE(plan.projection.points.size(),3);
+        const auto rows=plan.report["candidates"].toArray();QCOMPARE(rows[0].toObject()["equipmentId"],rows[1].toObject()["equipmentId"]);
+        QCOMPARE(rows[0].toObject()["category"].toString(),QString("environment"));QCOMPARE(rows[0].toObject()["unit"].toString(),QString("C"));
+        QCOMPARE(rows[2].toObject()["category"].toString(),QString("general"));
+        s.channels=plan.projection.channels;s.points=plan.projection.points;s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};s.screens=plan.projection.screens;
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        const auto repeated=planEngineeringSetup(s,{"node-1"});QVERIFY2(repeated.ready,qPrintable(QString::fromUtf8(encoded(repeated.report))));
+        QCOMPARE(repeated.projection.points[0].pointId,plan.projection.points[0].pointId);QCOMPARE(repeated.report["candidates"].toArray()[0].toObject()["equipmentId"],rows[0].toObject()["equipmentId"]);
+        replaceFiles(s,{upload(QStringLiteral("sourcePointId,name,ioa,typeId,unit\na,空调适配器1#温度,,36,C\n").toUtf8())});QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"IOA_INVALID"));
+        auto explicitDraft=snapshot();replaceFiles(explicitDraft,{upload(QStringLiteral("sourcePointId,name,ioa,typeId,equipmentCode,equipmentName,category\na,空调适配器1#温度,100,36,manual,Explicit device,power\n").toUtf8())});
+        const auto explicitPlan=planEngineeringSetup(explicitDraft,{"node-1"});QVERIFY(explicitPlan.ready);QCOMPARE(explicitPlan.projection.directory.equipment[0].name,QString("Explicit device"));QCOMPARE(explicitPlan.projection.directory.equipment[0].category,QString("power"));
+    }
+    void pdfOutlinePlacesRealDevicesProvisionallyAndPreservesManualPositions(){
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        auto source=input["sources"].toArray()[0].toObject();source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n0,温湿度1#温度\n1,温湿度1#湿度\n").toUtf8())};input["sources"]=QJsonArray{source};
+        auto pdf=upload("%PDF-1.7\n outline test\n%%EOF\n","pdf-1");pdf["format"]="pdf";pdf["name"]="floor.pdf";input["drawings"]=QJsonArray{pdf};s.setup.setupJson=encoded(input);
+        QImage image(100,100,QImage::Format_RGB888);image.fill(Qt::white);QByteArray jpeg;QBuffer buffer(&jpeg);QVERIFY(buffer.open(QIODevice::WriteOnly));QVERIFY(image.save(&buffer,"JPEG"));
+        QJsonArray segments;for(const auto &ends:QList<QPair<QJsonArray,QJsonArray>>{{{0,0},{100,0}},{{100,0},{100,80}},{{100,80},{0,80}},{{0,80},{0,0}}})segments.append(QJsonObject{{"a",ends.first},{"b",ends.second},{"layer","pdf:wall"}});
+        QJsonObject outline{{"schemaVersion",1},{"units","relative"},{"layers",QJsonArray{QJsonObject{{"name","pdf:wall"},{"count",4}}}},{"segments",segments},{"polygons",QJsonArray{}},{"texts",QJsonArray{}},{"bounds",QJsonArray{0,0,100,80}},{"warnings",QJsonArray{}}};
+        QJsonObject page{{"number",1},{"title","Floor"},{"width",100},{"height",100},{"widthPt",100},{"heightPt",100},{"rooms",QJsonArray{}},{"words",QJsonArray{}},{"outlinePlan",outline},{"outlineRooms",QJsonArray{}},{"imageBase64",QString::fromLatin1(jpeg.toBase64())},{"imageSha256",QString::fromLatin1(QCryptographicHash::hash(jpeg,QCryptographicHash::Sha256).toHex())}};
+        QJsonObject document{{"fileId","pdf-1"},{"sourceSha256",pdf["sha256"]},{"pageCount",1},{"pages",QJsonArray{page}},{"pageEvidence",QJsonArray{}}};
+        const auto first=planAuxiliaryStructure(s,{document});QVERIFY2(first.ready,qPrintable(QString::fromUtf8(encoded(first.report))));QCOMPARE(first.projection.directory.equipment.size(),1);QCOMPARE(first.projection.points.size(),0);
+        auto scene=QJsonDocument::fromJson(first.projection.screens[0].sceneJson).object();QVERIFY(scene.contains("cadBackground"));QCOMPARE(scene["cadBackground"].toObject()["plan"],outline);
+        auto elements=scene["elements"].toArray();int marker=-1;for(int i=0;i<elements.size();++i)if(elements[i].toObject().contains("equipmentId")){marker=i;break;}QVERIFY(marker>=0);auto moved=elements[marker].toObject();QCOMPARE(moved["placementStatus"].toString(),QString("provisional"));const auto equipmentId=moved["equipmentId"].toString();moved["x"]=500;moved["y"]=300;moved["placementStatus"]="manual";elements[marker]=moved;scene["elements"]=elements;
+        s.screens=first.projection.screens;s.screens[0].sceneJson=encoded(scene);s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        const auto again=planAuxiliaryStructure(s,{document},{},true);QVERIFY2(again.ready,qPrintable(QString::fromUtf8(encoded(again.report))));QCOMPARE(again.projection.screens[0].sceneJson,s.screens[0].sceneJson);QCOMPARE(again.projection.directory.equipment[0].equipmentId,equipmentId);QCOMPARE(again.projection.directory.equipment[0].pointSlots.size(),2);QCOMPARE(again.projection.points.size(),0);
+        auto changed=document;changed["sourceSha256"]=QString(64,'b');QVERIFY(has(planAuxiliaryStructure(s,{changed},{},true),"PDF_OUTLINE_INVALID"));
+        // Upgrade an untouched generated CAD trace into the semantic diagram.
+        // Device identities and an operator's relative position must survive.
+        auto schematic=outline;schematic["bounds"]=QJsonArray{0,-560,960,0};
+        schematic["layers"]=QJsonArray{QJsonObject{{"name","pdf:schematic-v2"},{"count",0}},QJsonObject{{"name","pdf:wall"},{"count",4}}};
+        QJsonArray semanticWalls;for(const auto &ends:QList<QPair<QJsonArray,QJsonArray>>{{{70,-488},{890,-488}},{{890,-488},{890,-64}},{{890,-64},{70,-64}},{{70,-64},{70,-488}}})semanticWalls.append(QJsonObject{{"a",ends.first},{"b",ends.second},{"layer","pdf:wall"}});
+        schematic["segments"]=semanticWalls;page["outlinePlan"]=schematic;document["pages"]=QJsonArray{page};
+        const auto upgraded=planAuxiliaryStructure(s,{document},{},true);QVERIFY2(upgraded.ready,qPrintable(QString::fromUtf8(encoded(upgraded.report))));
+        const auto upgradedScene=QJsonDocument::fromJson(upgraded.projection.screens[0].sceneJson).object();
+        QCOMPARE(upgradedScene["width"].toInt(),960);QCOMPARE(upgradedScene["height"].toInt(),560);
+        QCOMPARE(upgradedScene["cadBackground"].toObject()["plan"],schematic);
+        const auto oldTransform=scene["cadBackground"].toObject()["transform"].toObject();
+        const double expectedX=70+((500+moved["width"].toDouble()/2-oldTransform["offsetX"].toDouble())/oldTransform["scale"].toDouble())/100*820;
+        bool manualFound=false;for(const auto &v:upgradedScene["elements"].toArray()){
+            const auto e=v.toObject();QVERIFY(e.contains("equipmentId"));
+            if(e["id"]==moved["id"]){manualFound=true;QCOMPARE(e["placementStatus"].toString(),QString("manual"));QVERIFY(qAbs(e["x"].toDouble()+e["width"].toDouble()/2-expectedX)<.00001);}}
+        QVERIFY(manualFound);QCOMPARE(upgraded.projection.directory.equipment[0].equipmentId,equipmentId);QCOMPARE(upgraded.projection.directory.equipment[0].pointSlots.size(),2);
+        auto edited=s;auto altered=scene;auto alteredBg=altered["cadBackground"].toObject();auto alteredTransform=oldTransform;alteredTransform["offsetX"]=12;alteredBg["transform"]=alteredTransform;altered["cadBackground"]=alteredBg;edited.screens[0].sceneJson=encoded(altered);
+        QVERIFY(has(planAuxiliaryStructure(edited,{document},{},true),"PDF_OUTLINE_INVALID"));
+        s.screens=upgraded.projection.screens;input["generated"]=upgraded.projection.generated;s.setup.setupJson=encoded(input);
+        const auto repeated=planAuxiliaryStructure(s,{document},{},true);QVERIFY(repeated.ready);QCOMPARE(repeated.projection.screens[0].sceneJson,s.screens[0].sceneJson);
+        // A compact-wall upgrade leaves every persisted equipment element
+        // byte-for-byte equivalent, including manual and provisional XY.
+        auto compact=schematic;auto compactLayers=compact["layers"].toArray();compactLayers.append(QJsonObject{{"name","pdf:compact-v1"},{"count",0}});compact["layers"]=compactLayers;
+        page["outlinePlan"]=compact;document["pages"]=QJsonArray{page};
+        const auto compacted=planAuxiliaryStructure(s,{document},{},true);QVERIFY2(compacted.ready,qPrintable(QString::fromUtf8(encoded(compacted.report))));
+        const auto compactScene=QJsonDocument::fromJson(compacted.projection.screens[0].sceneJson).object();
+        QCOMPARE(compactScene["cadBackground"].toObject()["plan"],compact);
+        QCOMPARE(compactScene["elements"],upgradedScene["elements"]);
+        auto manuallyEdited=s;auto changedScene=upgradedScene;auto changedBg=changedScene["cadBackground"].toObject();auto shifted=changedBg["transform"].toObject();shifted["offsetX"]=8;changedBg["transform"]=shifted;changedScene["cadBackground"]=changedBg;manuallyEdited.screens[0].sceneJson=encoded(changedScene);
+        QVERIFY(has(planAuxiliaryStructure(manuallyEdited,{document},{},true),"PDF_OUTLINE_INVALID"));
+        s.screens=compacted.projection.screens;input["generated"]=compacted.projection.generated;s.setup.setupJson=encoded(input);
+        const auto compactRepeated=planAuxiliaryStructure(s,{document},{},true);QVERIFY(compactRepeated.ready);QCOMPARE(compactRepeated.projection.screens[0].sceneJson,s.screens[0].sceneJson);
+    }
+    void auxiliaryRuntimeBindsExplicitAddressesWithoutChangingStructure(){
+        auto s=runtimeDraft();QString error;QVERIFY2(validateEngineeringSetupRecord(s.setup,&error),qPrintable(error));
+        equipment::EquipmentDirectory before;QVERIFY(equipment::decodeEquipmentDirectory(s.directory.directoryJson,&before));before.equipment[0].name="Manual equipment";s.directory.directoryJson=equipment::encodeEquipmentDirectory(before);
+        const auto plan=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.channels.size(),1);QCOMPARE(plan.projection.points.size(),2);QCOMPARE(plan.projection.directory.equipment[0].equipmentId,before.equipment[0].equipmentId);QCOMPARE(plan.projection.directory.equipment[0].name,QString("Manual equipment"));
+        QCOMPARE(plan.projection.directory.equipment[0].pointSlots.size(),before.equipment[0].pointSlots.size());for(int i=0;i<before.equipment[0].pointSlots.size();++i)QCOMPARE(plan.projection.directory.equipment[0].pointSlots[i].slotId,before.equipment[0].pointSlots[i].slotId);QCOMPARE(plan.projection.directory.equipment[0].pointBindings.size(),2);
+        QCOMPARE(plan.projection.points[0].iec104Inputs[0].ioa,quint32(10001));QCOMPARE(plan.report["generationKind"].toString(),QString("auxiliary_runtime"));QVERIFY(s.project.activeRevisionId.isEmpty());
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);s.channels=plan.projection.channels;s.points=plan.projection.points;s.directory.directoryJson=equipment::encodeEquipmentDirectory(plan.projection.directory);
+        const auto again=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY2(again.ready,qPrintable(QString::fromUtf8(encoded(again.report))));QCOMPARE(again.projection.points[0].pointId,plan.projection.points[0].pointId);QCOMPARE(again.projection.directory.equipment[0].pointBindings.size(),2);
+    }
+    void auxiliaryRuntimeRejectsIncompleteDuplicateUnregisteredAndChangedSources(){
+        const auto base=runtimeDraft();auto mutate=[&](auto edit){auto s=base;auto input=QJsonDocument::fromJson(s.setup.setupJson).object();edit(input);s.setup.setupJson=encoded(input);return planAuxiliaryStructure(s,{}, {"node-1"});};
+        QVERIFY(has(planAuxiliaryStructure(base,{},{}),"RUNTIME_CONNECTION_REQUIRED"));
+        QVERIFY(has(mutate([](auto &input){auto a=input["auxiliaryDraft"].toObject(),runtime=a["runtime"].toObject();runtime["confirmed"]=false;a["runtime"]=runtime;input["auxiliaryDraft"]=a;}),"RUNTIME_MAPPING_CONFIRMATION_REQUIRED"));
+        QVERIFY(has(mutate([](auto &input){auto a=input["auxiliaryDraft"].toObject(),runtime=a["runtime"].toObject();auto mappings=runtime["mappings"].toArray();auto m=mappings[1].toObject();m["ioa"]=10001;mappings[1]=m;runtime["mappings"]=mappings;a["runtime"]=runtime;input["auxiliaryDraft"]=a;}),"RUNTIME_SOURCE_DUPLICATE"));
+        QVERIFY(has(mutate([](auto &input){auto a=input["auxiliaryDraft"].toObject(),runtime=a["runtime"].toObject();auto mappings=runtime["mappings"].toArray();mappings.removeLast();runtime["mappings"]=mappings;a["runtime"]=runtime;input["auxiliaryDraft"]=a;}),"RUNTIME_SLOT_UNBOUND"));
+        QVERIFY(has(mutate([](auto &input){auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["stationName"]="changed";sources[0]=source;input["sources"]=sources;}),"STRUCTURE_SOURCE_CHANGED"));
+        QVERIFY(has(mutate([](auto &input){auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["remoteAddress"]="192.0.2.10";sources[0]=source;input["sources"]=sources;}),"RUNTIME_CONNECTION_REQUIRED"));
+    }
+    void auxiliaryRuntimeArchiveRewritesMappingsAndResetsConfirmation(){
+        auto s=runtimeDraft();const auto plan=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY(plan.ready);
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        const auto payload=EngineeringSetupPackageCodec::encode(s.setup);QVERIFY(!payload.isEmpty());EngineeringSetupRecord restored;QString error;
+        QVERIFY(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::BackupRestore,{},&restored,&error));QCOMPARE(restored.setupJson,s.setup.setupJson);
+        ReferenceRewriteMap rewrites;int n=0;auto add=[&](QString type,QString key){QVERIFY(rewrites.add(type,key,QString("new-%1").arg(++n)));};
+        add("project",s.project.projectId);add("projectRevision",s.revision.revisionId);add("channel",plan.projection.channels[0].channelId);
+        for(const auto &point:plan.projection.points){add("logicalPoint",point.pointId);for(const auto &binding:point.iec104Inputs)add("sourceBinding",binding.bindingId);}
+        for(const auto &station:plan.projection.directory.stations)add("station",station.stationId);
+        for(const auto &device:plan.projection.directory.equipment){add("equipment",device.equipmentId);for(const auto &slot:device.pointSlots)add("equipmentSlot",EquipmentDirectoryPackageCodec::scopedLocalId(device.equipmentId,slot.slotId));for(const auto &binding:device.pointBindings)add("equipmentBinding",binding.bindingId);}
+        QVERIFY2(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::Clone,rewrites,&restored,&error),qPrintable(error));
+        const auto cloned=QJsonDocument::fromJson(restored.setupJson).object(),runtime=cloned["auxiliaryDraft"].toObject()["runtime"].toObject();QVERIFY(!runtime["confirmed"].toBool());
+        const auto before=input["auxiliaryDraft"].toObject()["runtime"].toObject()["mappings"].toArray()[0].toObject(),after=runtime["mappings"].toArray()[0].toObject();
+        QCOMPARE(after["pointId"].toString(),rewrites.rewrite(u"logicalPoint",before["pointId"].toString()));QCOMPARE(after["slotId"].toString(),rewrites.rewrite(u"equipmentSlot",EquipmentDirectoryPackageCodec::scopedLocalId(before["equipmentId"].toString(),before["slotId"].toString())));
+        QCOMPARE(after["sourceKey"],before["sourceKey"]);QCOMPARE(cloned["sources"].toArray()[0].toObject()["files"],input["sources"].toArray()[0].toObject()["files"]);
+        QCOMPARE(cloned["generated"].toObject()["structureInputSha256"].toString().toLatin1(),auxiliaryStructureDigest(cloned));
+    }
+    void onlyUniquePdfEquipmentLabelsProduceProvisionalCoordinates() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        auto source=input["sources"].toArray()[0].toObject();source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n0,温湿度1#温度\n1,温湿度1#湿度\n").toUtf8())};input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+        QImage image(100,100,QImage::Format_RGB888);image.fill(Qt::white);QByteArray jpeg;QBuffer buffer(&jpeg);QVERIFY(buffer.open(QIODevice::WriteOnly));QVERIFY(image.save(&buffer,"JPEG"));
+        QJsonObject label{{"text",QStringLiteral("温湿度1")},{"bbox",QJsonArray{10,10,30,20}}};
+        QJsonObject page{{"number",1},{"title","Plan"},{"width",100},{"height",100},{"widthPt",100},{"heightPt",100},{"rooms",QJsonArray{}},{"words",QJsonArray{label}},{"imageBase64",QString::fromLatin1(jpeg.toBase64())},{"imageSha256",QString::fromLatin1(QCryptographicHash::hash(jpeg,QCryptographicHash::Sha256).toHex())}};
+        QJsonObject document{{"fileId","pdf-1"},{"pageCount",1},{"pages",QJsonArray{page}},{"pageEvidence",QJsonArray{}}};
+        const auto plan=planAuxiliaryStructure(s,{document});QVERIFY(plan.ready);QCOMPARE(plan.report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),1);QCOMPARE(plan.projection.points.size(),0);QVERIFY(!plan.projection.directory.equipment[0].areaId.isEmpty());
+        QString error;QVERIFY2(screens::validateScreenSceneRecord(plan.projection.screens[0],&error),qPrintable(error));
+        auto tableLabel=label;tableLabel["anchorEligible"]=false;page["words"]=QJsonArray{tableLabel};document["pages"]=QJsonArray{page};
+        QCOMPARE(planAuxiliaryStructure(s,{document}).report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),0);
+        page["words"]=QJsonArray{label,label};document["pages"]=QJsonArray{page};const auto ambiguous=planAuxiliaryStructure(s,{document});QVERIFY(ambiguous.ready);QCOMPARE(ambiguous.report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),0);QVERIFY(ambiguous.projection.directory.equipment[0].areaId.isEmpty());
+        replaceFiles(s,{upload(QStringLiteral("RTU,名称\n0,紧急报警按钮\n").toUtf8())});
+        label["text"]=QStringLiteral("紧急报警按钮");page["words"]=QJsonArray{label};document["pages"]=QJsonArray{page};
+        QCOMPARE(planAuxiliaryStructure(s,{document}).report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),0);
+    }
+    void auxiliaryStructurePreservesRowsWithoutInventingRuntimeBindings() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        auto source=input["sources"].toArray()[0].toObject();source["remoteAddress"]="";source["nodeId"]="";source["commonAddress"]=0;
+        source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n0,温湿度1#温度\n1,温湿度1#湿度\n2,备用\n").toUtf8())};input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+        const auto plan=planAuxiliaryStructure(s,{});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.channels.size(),0);QCOMPARE(plan.projection.points.size(),0);QCOMPARE(plan.projection.directory.equipment.size(),1);
+        QCOMPARE(plan.projection.directory.equipment[0].pointSlots.size(),2);QVERIFY(plan.projection.directory.equipment[0].pointBindings.isEmpty());
+        QCOMPARE(plan.report["auxiliaryAnalysis"].toObject()["sourceRows"].toInt(),3);QCOMPARE(plan.report["auxiliaryAnalysis"].toObject()["reservedRows"].toInt(),1);
+        QVERIFY(!plan.report["publicationIssues"].toArray().isEmpty());QVERIFY(s.project.activeRevisionId.isEmpty());
+        input["generated"]=plan.projection.generated;QJsonObject checked;QString error;QVERIFY2(decodeEngineeringSetup(encoded(input),&checked,&error),qPrintable(error));
+        s.setup.setupJson=encoded(input);s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
+        auto changed=plan.projection.directory;changed.equipment[0].name="Manual name";s.directory.directoryJson=equipment::encodeEquipmentDirectory(changed);
+        const auto repeat=planAuxiliaryStructure(s,{});QVERIFY(repeat.ready);QCOMPARE(repeat.projection.directory.equipment[0].equipmentId,changed.equipment[0].equipmentId);QCOMPARE(repeat.projection.directory.equipment[0].name,QString("Manual name"));
+        source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n0,Changed\n").toUtf8())};input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+        QVERIFY(has(planAuxiliaryStructure(s,{}),"STRUCTURE_REIMPORT_REVIEW_REQUIRED"));
+    }
+    void pdfOriginalAndAuxiliaryOptionsSurviveBackupRoundTrip() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        auto f=upload("%PDF-1.7\n untrusted original\n%%EOF\n","pdf-1");f["name"]="plan.pdf";f["format"]="pdf";input["drawings"]=QJsonArray{f};s.setup.setupJson=encoded(input);
+        QString error;QVERIFY2(validateEngineeringSetupRecord(s.setup,&error),qPrintable(error));
+        const auto bytes=EngineeringSetupPackageCodec::encode(s.setup);EngineeringSetupRecord restored;
+        QVERIFY2(EngineeringSetupPackageCodec::decode(bytes,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+        QCOMPARE(restored.setupJson,s.setup.setupJson);
+        f["contentBase64"]=QString::fromLatin1(QByteArray("not pdf").toBase64());f["sha256"]=QString::fromLatin1(QCryptographicHash::hash("not pdf",QCryptographicHash::Sha256).toHex());input["drawings"]=QJsonArray{f};s.setup.setupJson=encoded(input);QVERIFY(!validateEngineeringSetupRecord(s.setup));
+    }
     void onlineMonitoringIsAnExplicitImportCategory() {
         auto source=snapshot();auto csv=goodCsv;csv.replace(",fire\n",",monitoring\n");replaceFiles(source,{upload(csv)});
         const auto plan=planEngineeringSetup(source,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));

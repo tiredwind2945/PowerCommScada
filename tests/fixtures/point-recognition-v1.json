@@ -1,0 +1,404 @@
+{
+  "schemaVersion": 1,
+  "origin": "PowerCommFramework/tests/data/stations; selected source names with manually reviewed expectations",
+  "sources": [
+    {
+      "file": "tests/data/stations/卫通变/卫通站信息量3.27表.xlsx",
+      "sha256": "9b3b4abfc4e98170a9cb7d63ff29accd8d585908d56a23e91dc0e37695b76418"
+    },
+    {
+      "file": "tests/data/stations/怀安变/怀安变.xlsx",
+      "sha256": "a02bd1b1be69b3a7ad86385c904d1e14ed386be98fd1a6f2850dd43964dea03c"
+    },
+    {
+      "file": "tests/data/stations/星中变/星中站信息表0430.xls",
+      "sha256": "141510d9fbc00d1fef13175a2aae8d0a6cde72c993f6c4088239f55922687709"
+    },
+    {
+      "file": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "sha256": "12daf463ed39233fa1b3bd21c91099761af4ab374dd72c1fb85d08cfafa5d9c1"
+    },
+    {
+      "file": "tests/data/stations/泉水塘/35kV泉水塘1101.xlsx",
+      "sha256": "1ece8d29dbf832cbc2230865d4701114ea1f1473f2fb90cc9f55f5a10e627447"
+    },
+    {
+      "file": "tests/data/stations/荡田变/荡田站信息量表0120.xlsx",
+      "sha256": "0f03ca2e1c6f03bfeacb84baeaee80360a49e4ed598b9f1be9281afbb0fe7d14"
+    },
+    {
+      "file": "tests/data/stations/镇边堡站大同/地调500kV镇边堡站大同调度转发表8.27.xlsx",
+      "sha256": "996824daa4a3f16c8942df71dbf85aeea9cf91fbdeccc2545e2090f1bf6095b2"
+    },
+    {
+      "file": "tests/data/stations/镇边堡站大同/省调500千伏变电站点表V1.xlsx",
+      "sha256": "16b5e3e95a76790868d1e6b2701284d15b78063a35188d4a7797794dd3aefa01"
+    }
+  ],
+  "cases": [
+    {
+      "name": "空调控制器1#35kv开关室东1##空调运行状态",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 109,
+      "station": "怀安变",
+      "expected": {
+        "status": "matched",
+        "device": "air",
+        "signal": "running"
+      }
+    },
+    {
+      "name": "SF6_110KVGIS室#110KVGIS室风机开关",
+      "sheet": "遥控",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 5,
+      "station": "怀安变",
+      "expected": {
+        "status": "matched",
+        "device": "fan",
+        "signal": "control"
+      }
+    },
+    {
+      "name": "220KVGIS室SF6#风机状态",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 376,
+      "station": "怀安变",
+      "expected": {
+        "status": "matched",
+        "device": "fan",
+        "signal": "state"
+      }
+    },
+    {
+      "name": "温湿度1#泵房通信状态",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 237,
+      "station": "怀安变",
+      "expected": {
+        "status": "matched",
+        "device": "sensor",
+        "signal": "communication"
+      }
+    },
+    {
+      "name": "海湾消防主机##110kV二楼GIS室对射",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 121,
+      "station": "怀安变",
+      "expected": {
+        "status": "unmatched",
+        "device": null,
+        "signal": null
+      }
+    },
+    {
+      "name": "备用1",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 3,
+      "station": "怀安变",
+      "expected": {
+        "status": "reserved",
+        "device": null,
+        "signal": null
+      }
+    },
+    {
+      "name": "S1_IO220GIS室风机运行状态",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 188,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "fan",
+        "signal": "running"
+      }
+    },
+    {
+      "name": "S1_IO电抗室风机运行状态1",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 224,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "fan",
+        "signal": "running"
+      }
+    },
+    {
+      "name": "S1_IO红外对射状态",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 223,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "infrared",
+        "signal": "state"
+      }
+    },
+    {
+      "name": "#1主变110kV间隔断路器气室:密度（P20）",
+      "sheet": "遥测",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 2,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "gasDensity",
+        "signal": "density"
+      }
+    },
+    {
+      "name": "朝满24D7开关A相气室_SF6气体密度(P20压力）",
+      "sheet": "遥测",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 287,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "gasDensity",
+        "signal": "density"
+      }
+    },
+    {
+      "name": "1号主变油色谱C2H2_ppm",
+      "sheet": "遥测",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 259,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "oilChromatography",
+        "signal": "acetylene"
+      }
+    },
+    {
+      "name": "1号主变油色谱铁芯电流",
+      "sheet": "遥测",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 266,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "coreClamp",
+        "signal": "current"
+      }
+    },
+    {
+      "name": "1号主变油色谱H2_ppm",
+      "sheet": "遥测",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 258,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "oilChromatography",
+        "signal": "hydrogen"
+      }
+    },
+    {
+      "name": "SF6_220风机控制",
+      "sheet": "遥控",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 9,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "fan",
+        "signal": "control"
+      }
+    },
+    {
+      "name": "开关室SF6风机状态",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/朝阳变/朝阳变辅控点表1.xlsx",
+      "row": 314,
+      "station": "朝阳变",
+      "expected": {
+        "status": "matched",
+        "device": "fan",
+        "signal": "state"
+      }
+    },
+    {
+      "name": "2号主变110千伏开关",
+      "sheet": "双点遥控",
+      "contextName": "",
+      "fileId": "tests/data/stations/星中变/星中站信息表0430.xls",
+      "row": 75,
+      "station": "星中变",
+      "expected": {
+        "status": "matched",
+        "device": "breaker",
+        "signal": "control"
+      }
+    },
+    {
+      "name": "2号主变110千伏开关母刀侧接地闸刀",
+      "sheet": "双点遥控",
+      "contextName": "",
+      "fileId": "tests/data/stations/星中变/星中站信息表0430.xls",
+      "row": 76,
+      "station": "星中变",
+      "expected": {
+        "status": "matched",
+        "device": "earthingSwitch",
+        "signal": "control"
+      }
+    },
+    {
+      "name": "35千伏一段进线开关（合）",
+      "sheet": "遥信表",
+      "contextName": "#1主变回路",
+      "fileId": "tests/data/stations/卫通变/卫通站信息量3.27表.xlsx",
+      "row": 5,
+      "station": "卫通变",
+      "expected": {
+        "status": "matched",
+        "device": "breaker",
+        "signal": "position"
+      }
+    },
+    {
+      "name": "35千伏一段进线开关（合）",
+      "sheet": "遥信表",
+      "contextName": "#1主变回路",
+      "fileId": "tests/data/stations/荡田变/荡田站信息量表0120.xlsx",
+      "row": 5,
+      "station": "荡田变",
+      "expected": {
+        "status": "matched",
+        "device": "breaker",
+        "signal": "position"
+      }
+    },
+    {
+      "name": "35千伏一段进线避雷器柜线路接地闸刀合位（合）",
+      "sheet": "遥信表",
+      "contextName": "",
+      "fileId": "tests/data/stations/卫通变/卫通站信息量3.27表.xlsx",
+      "row": 8,
+      "station": "卫通变",
+      "expected": {
+        "status": "matched",
+        "device": "earthingSwitch",
+        "signal": "position"
+      }
+    },
+    {
+      "name": "35千伏一段进线避雷器柜线路接地闸刀合位（合）",
+      "sheet": "遥信表",
+      "contextName": "",
+      "fileId": "tests/data/stations/荡田变/荡田站信息量表0120.xlsx",
+      "row": 8,
+      "station": "荡田变",
+      "expected": {
+        "status": "matched",
+        "device": "earthingSwitch",
+        "signal": "position"
+      }
+    },
+    {
+      "name": "314断路器位置",
+      "sheet": "遥信",
+      "contextName": "泉水塘314",
+      "fileId": "tests/data/stations/泉水塘/35kV泉水塘1101.xlsx",
+      "row": 3,
+      "station": "泉水塘",
+      "expected": {
+        "status": "matched",
+        "device": "breaker",
+        "signal": "position"
+      }
+    },
+    {
+      "name": "3141刀闸位置",
+      "sheet": "遥信",
+      "contextName": "泉水塘314",
+      "fileId": "tests/data/stations/泉水塘/35kV泉水塘1101.xlsx",
+      "row": 4,
+      "station": "泉水塘",
+      "expected": {
+        "status": "matched",
+        "device": "disconnector",
+        "signal": "position"
+      }
+    },
+    {
+      "name": "1号主变5011开关一次设备故障",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/镇边堡站大同/地调500kV镇边堡站大同调度转发表8.27.xlsx",
+      "row": 5,
+      "station": "镇边堡站大同",
+      "expected": {
+        "status": "matched",
+        "device": "breaker",
+        "signal": "fault"
+      }
+    },
+    {
+      "name": "1号主变5011开关一次设备告警",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/镇边堡站大同/地调500kV镇边堡站大同调度转发表8.27.xlsx",
+      "row": 6,
+      "station": "镇边堡站大同",
+      "expected": {
+        "status": "matched",
+        "device": "breaker",
+        "signal": "alarm"
+      }
+    },
+    {
+      "name": "Ia",
+      "sheet": "遥测",
+      "contextName": "35kV纺织厂311线",
+      "fileId": "tests/data/stations/泉水塘/35kV泉水塘1101.xlsx",
+      "row": 2,
+      "station": "泉水塘",
+      "expected": {
+        "status": "partial",
+        "device": null,
+        "signal": "current"
+      }
+    },
+    {
+      "name": "触发标志逻辑节点_授权或紧急开锁触发",
+      "sheet": "遥信",
+      "contextName": "",
+      "fileId": "tests/data/stations/怀安变/怀安变.xlsx",
+      "row": 418,
+      "station": "怀安变",
+      "expected": {
+        "status": "system",
+        "device": null,
+        "signal": null
+      }
+    }
+  ]
+}

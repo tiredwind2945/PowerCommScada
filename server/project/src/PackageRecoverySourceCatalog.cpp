@@ -587,7 +587,7 @@ bool PackageRecoverySourceCatalogBuilder::build(QIODevice &source,QByteArrayView
     auto checked=control;const auto prior=checked.validateAuthenticatedManifest;
     checked.validateAuthenticatedManifest=[&](const PackageManifest&m,QString *why){
         if(m.formatVersion!=2||m.scope!=PackageScope::Instance||m.packageType!=PackageCoverage::FullBackup)return fail(why,"STAGING_INSTANCE_BACKUP_REQUIRED");
-        if(m.sourceSchemaVersion!=30&&m.sourceSchemaVersion!=31&&m.sourceSchemaVersion!=32&&m.sourceSchemaVersion!=33)return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
+        if(m.sourceSchemaVersion!=30&&m.sourceSchemaVersion!=31&&m.sourceSchemaVersion!=32&&m.sourceSchemaVersion!=33&&m.sourceSchemaVersion!=34)return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
         declaredSecrets=QSet<QString>(m.externalSecretRefs.cbegin(),m.externalSecretRefs.cend());
         return !prior||prior(m,why);
     };

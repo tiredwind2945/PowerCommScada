@@ -1,8 +1,9 @@
 import {subscribePage} from '../data/live.mjs';
+import {auxiliaryPointBudget} from './point-budget.mjs';
 // The station overview has a separate bounded budget. Each request/socket
 // retains the existing 32-point contract and independent server authorization.
 export function subscribeAuxiliaryPoints(context,onUpdate,onError,subscribe=subscribePage,timers=globalThis){
-  if(context.points.length>128){onError(new Error('辅控总览最多读取 128 个点位。'));return ()=>{};}
+  if(context.points.length>auxiliaryPointBudget){onError(new Error(`当前辅控视图最多读取 ${auxiliaryPointBudget} 个点位，请按模块或设备分页查看。`));return ()=>{};}
   const groups=[],stops=[];let stopped=false,pending=null;
   const cancel=()=>{if(pending!==null)timers.clearTimeout(pending);pending=null;};
   const emit=()=>{pending=null;if(!stopped)onUpdate(Object.assign({},...groups));};

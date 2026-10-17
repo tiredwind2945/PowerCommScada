@@ -1,11 +1,20 @@
 powercommscada_add_module(powercommscada_project project)
 
+# Embed the same data vocabulary consumed by the Web; no runtime file or JS engine.
+set(_point_name_rules "${PROJECT_SOURCE_DIR}/web/shared/point-recognition/rules.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_point_name_rules}")
+file(READ "${_point_name_rules}" POINT_NAME_VOCABULARY)
+configure_file(src/PointNameVocabulary.h.in "${CMAKE_CURRENT_BINARY_DIR}/PointNameVocabulary.h" @ONLY)
+target_include_directories(powercommscada_project PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_sources(powercommscada_project PRIVATE src/PointNameRecognition.cpp
+    include/powercommscada/project/PointNameRecognition.h)
+
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/EngineeringSetup.h
     include/powercommscada/project/IEngineeringSetupRepository.h
-    src/EngineeringSetup.cpp src/EngineeringPlanner.cpp src/EngineeringGenerated.cpp
+    src/EngineeringSetup.cpp src/EngineeringPlanner.cpp src/EngineeringGenerated.cpp src/AuxiliaryStructurePlanner.cpp src/AuxiliaryRuntimePlanner.cpp src/AuxiliaryLayoutPlanner.cpp src/AuxiliarySchematicPlanner.cpp
     src/EngineeringSetupPackageCodec.cpp)
-target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable)
+target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable Qt6::Network)
 
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IPackageRecoveryTargetRepository.h

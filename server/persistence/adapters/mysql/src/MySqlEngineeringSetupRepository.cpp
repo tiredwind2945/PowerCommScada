@@ -199,9 +199,19 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
             reject(DbErrorCode::InvalidData,QStringLiteral("工程输入或预期版本无效"),QStringLiteral("ENGINEERING_INPUT_INVALID"));
         if(snapshot.setup.rowVersion)decodeEngineeringSetup(snapshot.setup.setupJson,&previous);
         if(input.value("generated").toObject()!=previous.value("generated").toObject())reject(DbErrorCode::InvalidData,QStringLiteral("生成来源不可由客户端改写"),QStringLiteral("ENGINEERING_GENERATED_READ_ONLY"));
+        // Upgrade legacy structural provenance from the authoritative previous
+        // input, before allowing connection/mapping-only completion. Never take
+        // a client-supplied fingerprint as evidence of unchanged originals.
+        auto baseline=previous.value("generated").toObject();
+        if(previous.contains("auxiliaryDraft")&&!baseline.isEmpty()&&!baseline.contains("structureInputSha256")){
+            if(baseline.value("inputSha256").toString().toLatin1()!=engineeringDigest(engineeringEditableSetup(previous)))
+                reject(DbErrorCode::Conflict,QStringLiteral("旧结构来源已变化，请先核对原件"),QStringLiteral("ENGINEERING_STRUCTURE_PROVENANCE_REQUIRED"));
+            baseline["structureInputSha256"]=QString::fromLatin1(auxiliaryStructureDigest(previous));input["generated"]=baseline;
+        }
+        const auto storedData=QJsonDocument(input).toJson(QJsonDocument::Compact);
         Transaction transaction(m_impl->db);m_impl->projectRecord(snapshot.project.projectId,true);
         if(auto replay=m_impl->replay(snapshot.project.projectId,context,u"save")){transaction.commit();return Result::success(*replay);}
-        m_impl->verify(snapshot);m_impl->writeSetup(snapshot.revision.revisionId,expectedSetupVersion+1,data);m_impl->advanceRevision(snapshot.revision.revisionId);
+        m_impl->verify(snapshot);m_impl->writeSetup(snapshot.revision.revisionId,expectedSetupVersion+1,storedData);m_impl->advanceRevision(snapshot.revision.revisionId);
         const auto result=m_impl->receipt(snapshot.project.projectId,snapshot.revision.revisionId,QStringLiteral("save"),expectedSetupVersion+1,snapshot.revision.rowVersion+1,context);
         authorize(context);transaction.commit();return Result::success(result);
     }catch(const Failure &e){return Result::failure(e.error);}

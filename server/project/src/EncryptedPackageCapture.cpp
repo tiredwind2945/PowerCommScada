@@ -32,7 +32,7 @@ bool fail(QString *error, const char *code) {
 }
 bool validLimits(const PackageCaptureLimits &l) {
     // GCM's per-invocation plaintext bound is 2^39-256 bits. Keep captures well below it.
-    return l.maximumRecordBytes > 0 && l.maximumRecordBytes <= 16 * 1024 * 1024
+    return l.maximumRecordBytes > 0 && l.maximumRecordBytes <= 192 * 1024 * 1024
         && l.package.maximumManifestBytes > 0 && l.package.maximumManifestBytes <= 1024 * 1024
         && l.package.maximumTotalBytes <= 10ULL * 1024 * 1024 * 1024
         && l.package.maximumTotalRecords <= 100000000 && l.package.maximumEntries <= 10000;

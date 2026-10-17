@@ -138,7 +138,7 @@ public:
     void rollbackIfOwned(){ if(owner.verifyAccess(u"mysql-package-recovery-isolation")) db.rollback(); }
     void finish(const PackageCaptureControl*c=nullptr){gate(c);if(!db.commit())fail("ISOLATION_COMMIT_RESULT_UNKNOWN",DbErrorCode::CommitResultUnknown);}
     quint64 quota(bool inserting=false){auto q=prepared(db,QStringLiteral("SELECT generation_id,stored_ciphertext_bytes FROM recovery_generations ORDER BY generation_id FOR UPDATE"));quint64 total=0;quint32 count=0;while(q.next()){require(++count<=limits.maximumGenerations,"ISOLATION_GENERATION_QUOTA_EXCEEDED",DbErrorCode::CapacityExceeded);auto n=number(q.value(1));require(n<=limits.maximumStoredCiphertextBytes-total,"ISOLATION_CIPHERTEXT_QUOTA_EXCEEDED",DbErrorCode::CapacityExceeded);total+=n;}if(q.lastError().isValid())throw Failure{sqlError(q.lastError())};if(inserting)require(count<limits.maximumGenerations,"ISOLATION_GENERATION_QUOTA_EXCEEDED",DbErrorCode::CapacityExceeded);return total;}
-    void verify(const PackageRecoveryGeneration&g,const PackageJob&j){require(sameBinding(g.target.binding,binding)&&g.target.schemaVersion==32&&sourceMatches(g,j),"ISOLATION_TARGET_OR_SOURCE_MISMATCH");}
+    void verify(const PackageRecoveryGeneration&g,const PackageJob&j){require(sameBinding(g.target.binding,binding)&&g.target.schemaVersion>=32&&g.target.schemaVersion<=34&&sourceMatches(g,j),"ISOLATION_TARGET_OR_SOURCE_MISMATCH");}
 };
 MySqlPackageRecoveryIsolationRepository::MySqlPackageRecoveryIsolationRepository(std::unique_ptr<Impl>p):m_impl(std::move(p)){}
 MySqlPackageRecoveryIsolationRepository::~MySqlPackageRecoveryIsolationRepository()=default;

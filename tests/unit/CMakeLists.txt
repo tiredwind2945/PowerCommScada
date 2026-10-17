@@ -1,6 +1,10 @@
 # Qt 的运行时库不在系统 PATH 上，测试进程需要把 Qt 的 bin 目录前置。
 get_target_property(_qt_core_location Qt6::Core LOCATION)
 get_filename_component(QT_BIN_DIR "${_qt_core_location}" DIRECTORY)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_unit_pdf_outline COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_pdf_outline.py")
+    set_tests_properties(powercommscada_unit_pdf_outline PROPERTIES TIMEOUT 15)
+endif()
 
 function(powercommscada_add_unit_test test_name)
     add_executable(${test_name} ${ARGN})
@@ -12,8 +16,9 @@ function(powercommscada_add_unit_test test_name)
     )
 endfunction()
 
+find_package(Qt6 6.10 REQUIRED COMPONENTS Gui)
 add_executable(powercommscada_unit_engineering_setup test_engineering_setup.cpp)
-target_link_libraries(powercommscada_unit_engineering_setup PRIVATE powercommscada_project Qt6::Test)
+target_link_libraries(powercommscada_unit_engineering_setup PRIVATE powercommscada_project Qt6::Test Qt6::Gui)
 add_test(NAME powercommscada_unit_engineering_setup COMMAND powercommscada_unit_engineering_setup)
 set_tests_properties(powercommscada_unit_engineering_setup PROPERTIES TIMEOUT 60
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
@@ -347,3 +352,7 @@ target_link_libraries(powercommscada_unit_control_authorization_queue PRIVATE po
 
 powercommscada_add_unit_test(powercommscada_unit_package_recovery_isolation_crypto test_package_recovery_isolation_crypto.cpp)
 target_link_libraries(powercommscada_unit_package_recovery_isolation_crypto PRIVATE powercommscada_project)
+
+# Real C++ / browser vocabulary parity, including the reviewed Framework names.
+add_executable(powercommscada_test_point_names ../tools/point_name_recognition_driver.cpp)
+target_link_libraries(powercommscada_test_point_names PRIVATE powercommscada_project)

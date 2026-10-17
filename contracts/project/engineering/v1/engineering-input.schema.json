@@ -32,12 +32,13 @@
             "tsv",
             "xlsx",
             "dxf",
-            "dwg"
+            "dwg",
+            "pdf"
           ]
         },
         "contentBase64": {
           "type": "string",
-          "maxLength": 2796212,
+          "maxLength": 178956980,
           "minLength": 4
         },
         "sha256": {
@@ -239,9 +240,34 @@
         "size": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 2097152
+          "maximum": 134217728
+        },
+        "uploadId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "pdf"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "contentBase64": {
+                "maxLength": 2796212
+              },
+              "size": {
+                "maximum": 2097152
+              }
+            }
+          }
+        }
+      ]
     },
     "fullFile": {
       "type": "object",
@@ -273,12 +299,13 @@
             "tsv",
             "xlsx",
             "dxf",
-            "dwg"
+            "dwg",
+            "pdf"
           ]
         },
         "contentBase64": {
           "type": "string",
-          "maxLength": 2796212,
+          "maxLength": 178956980,
           "minLength": 4
         },
         "sha256": {
@@ -477,7 +504,28 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "pdf"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "contentBase64": {
+                "maxLength": 2796212
+              },
+              "size": {
+                "maximum": 2097152
+              }
+            }
+          }
+        }
+      ]
     },
     "source": {
       "type": "object",
@@ -576,7 +624,66 @@
           "type": "array",
           "maxItems": 32,
           "items": {
-            "$ref": "#/$defs/file"
+            "allOf": [
+              {
+                "$ref": "#/$defs/file"
+              },
+              {
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "csv",
+                      "tsv",
+                      "xlsx"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "protocolOptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "unitId": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "byteOrder": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "iedName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "protocolName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "importHints": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "matchKey": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "addressingNote": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "encodingNote": {
+              "type": "string",
+              "maxLength": 2048
+            }
           }
         }
       }
@@ -678,7 +785,66 @@
           "type": "array",
           "maxItems": 32,
           "items": {
-            "$ref": "#/$defs/fullFile"
+            "allOf": [
+              {
+                "$ref": "#/$defs/fullFile"
+              },
+              {
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "csv",
+                      "tsv",
+                      "xlsx"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "protocolOptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "unitId": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "byteOrder": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "iedName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "protocolName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "importHints": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "matchKey": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "addressingNote": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "encodingNote": {
+              "type": "string",
+              "maxLength": 2048
+            }
           }
         }
       }
@@ -738,8 +904,27 @@
               "use_source"
             ]
           }
+        },
+        "auxiliaryDraft": {
+          "$ref": "#/$defs/auxiliaryDraft"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "auxiliaryDraft"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scheme": {
+                "const": "auxiliary"
+              }
+            }
+          }
+        }
+      ]
     },
     "persisted": {
       "type": "object",
@@ -808,8 +993,27 @@
               "$ref": "#/$defs/generated"
             }
           ]
+        },
+        "auxiliaryDraft": {
+          "$ref": "#/$defs/auxiliaryDraft"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "auxiliaryDraft"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scheme": {
+                "const": "auxiliary"
+              }
+            }
+          }
+        }
+      ]
     },
     "generatedOrigin": {
       "type": "object",
@@ -850,6 +1054,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 11000
+        },
+        "sourceSheet": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -985,6 +1193,10 @@
         "revisionRowVersion": {
           "type": "string",
           "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "structureInputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [
@@ -1061,6 +1273,250 @@
             null,
             "auxiliary-monitor.v1"
           ]
+        },
+        "auxiliaryDraft": {
+          "$ref": "#/$defs/auxiliaryDraft"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "auxiliaryDraft"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scheme": {
+                "const": "auxiliary"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "auxiliaryForwardingTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetId",
+        "name",
+        "protocolId",
+        "nodeId",
+        "host",
+        "port",
+        "commonAddress",
+        "sendPolicy",
+        "periodSeconds",
+        "addressPolicy"
+      ],
+      "properties": {
+        "targetId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "protocolId": {
+          "enum": [
+            "",
+            "iec104-server",
+            "modbus-tcp-server",
+            "udp-sender"
+          ]
+        },
+        "nodeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 253
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "commonAddress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "sendPolicy": {
+          "enum": [
+            "onChange",
+            "everyUpdate",
+            "periodic"
+          ]
+        },
+        "periodSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "addressPolicy": {
+          "enum": [
+            "after_recognition",
+            "preserve_if_unique"
+          ]
+        }
+      }
+    },
+    "auxiliaryDraft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "identitySeed",
+        "stationName",
+        "acquisitionMode",
+        "forwardingTargets"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "identitySeed": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "stationName": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "acquisitionMode": {
+          "enum": [
+            "collect",
+            "collect_and_forward"
+          ]
+        },
+        "forwardingTargets": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/auxiliaryForwardingTarget"
+          }
+        },
+        "runtime": {
+          "$ref": "#/$defs/auxiliaryRuntime"
+        }
+      }
+    },
+    "auxiliaryRuntimeMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "equipmentId",
+        "slotId",
+        "pointId",
+        "inputBindingId",
+        "equipmentBindingId",
+        "channelId",
+        "fileId",
+        "sourceKey",
+        "sourceSheet",
+        "sourceRow",
+        "ioa",
+        "typeId",
+        "unit"
+      ],
+      "properties": {
+        "equipmentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "slotId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "pointId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "inputBindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "equipmentBindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "channelId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "fileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "sourceKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sourceSheet": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sourceRow": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 11000
+        },
+        "ioa": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "typeId": {
+          "enum": [
+            1,
+            3,
+            13,
+            30,
+            31,
+            36
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "auxiliaryRuntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "purpose",
+        "confirmed",
+        "mappings"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "purpose": {
+          "enum": [
+            "field",
+            "simulation"
+          ]
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "mappings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/auxiliaryRuntimeMapping"
+          }
         }
       }
     }

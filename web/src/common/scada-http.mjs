@@ -1,14 +1,14 @@
 export class ScadaApiError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
-export function createScadaRequester(fetcher = globalThis.fetch) {
+export function createScadaRequester(fetcher = globalThis.fetch, {timeoutMs = 15000} = {}) {
   async function request(url, options = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     const parentSignal = options.signal;
     if (parentSignal?.aborted) abort();
     else parentSignal?.addEventListener('abort', abort, {once: true});
-    const timeout = setTimeout(abort, 15000);
+    const timeout = setTimeout(abort, Math.min(240000, Math.max(1000, timeoutMs)));
     try {
       const response = await fetcher(url, {credentials: 'same-origin', cache: 'no-store', ...options, signal: controller.signal});
       let body;

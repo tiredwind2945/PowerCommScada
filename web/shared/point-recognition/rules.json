@@ -1,0 +1,706 @@
+{
+  "schemaVersion": 1,
+  "ruleVersion": "2026-10-17.2",
+  "deviceRules": [
+    {
+      "id": "air",
+      "label": "空调",
+      "module": "environment",
+      "priority": 100,
+      "ruleId": "device.air",
+      "pattern": "空调|air[\\s-]*conditioner",
+      "flags": "i"
+    },
+    {
+      "id": "fan",
+      "label": "风机",
+      "module": "environment",
+      "priority": 100,
+      "ruleId": "device.fan",
+      "pattern": "风机|风扇|排风|送风|排气扇|换气扇|\\bfan\\b",
+      "flags": "i"
+    },
+    {
+      "id": "sensor",
+      "label": "温湿度传感器",
+      "module": "environment",
+      "priority": 100,
+      "ruleId": "device.sensor",
+      "pattern": "温湿度|(?:温度|湿度)(?:传感器|变送器)",
+      "flags": ""
+    },
+    {
+      "id": "water",
+      "label": "水浸传感器",
+      "module": "environment",
+      "priority": 100,
+      "ruleId": "device.water",
+      "pattern": "水浸|浸水|漏水",
+      "flags": ""
+    },
+    {
+      "id": "sf6",
+      "label": "SF₆监测",
+      "module": "environment",
+      "priority": 100,
+      "ruleId": "device.sf6",
+      "pattern": "sf\\s*6|六氟化硫",
+      "flags": "i"
+    },
+    {
+      "id": "smoke",
+      "label": "烟雾探测器",
+      "module": "fire",
+      "priority": 100,
+      "ruleId": "device.smoke",
+      "pattern": "烟感|感烟|烟雾(?:探测|传感)",
+      "flags": ""
+    },
+    {
+      "id": "manual",
+      "label": "手动报警按钮",
+      "module": "fire",
+      "priority": 100,
+      "ruleId": "device.manual",
+      "pattern": "手报|手动(?:火灾)?报警|(?:消防栓|消火栓).*按钮|紧急报警按钮",
+      "flags": ""
+    },
+    {
+      "id": "sounder",
+      "label": "声光报警器",
+      "module": "fire",
+      "priority": 100,
+      "ruleId": "device.sounder",
+      "pattern": "声光",
+      "flags": ""
+    },
+    {
+      "id": "heat",
+      "label": "感温探测器",
+      "module": "fire",
+      "priority": 100,
+      "ruleId": "device.heat",
+      "pattern": "感温|温感|热感",
+      "flags": ""
+    },
+    {
+      "id": "gas",
+      "label": "气体探测器",
+      "module": "fire",
+      "priority": 100,
+      "ruleId": "device.gas",
+      "pattern": "可燃气体|气体探测",
+      "flags": ""
+    },
+    {
+      "id": "firePanel",
+      "label": "消防主机",
+      "module": "fire",
+      "priority": 10,
+      "ruleId": "device.firePanel",
+      "pattern": "消防主机|火灾报警控制器",
+      "flags": ""
+    },
+    {
+      "id": "infrared",
+      "label": "红外探测器",
+      "module": "security",
+      "priority": 100,
+      "ruleId": "device.infrared",
+      "pattern": "红外|入侵|双鉴",
+      "flags": ""
+    },
+    {
+      "id": "door",
+      "label": "门禁／门磁",
+      "module": "security",
+      "priority": 100,
+      "ruleId": "device.door",
+      "pattern": "门禁|门磁|门控",
+      "flags": ""
+    },
+    {
+      "id": "fence",
+      "label": "电子围栏",
+      "module": "security",
+      "priority": 100,
+      "ruleId": "device.fence",
+      "pattern": "电子围栏",
+      "flags": ""
+    },
+    {
+      "id": "light",
+      "label": "照明回路",
+      "module": "lighting",
+      "priority": 100,
+      "ruleId": "device.light",
+      "pattern": "灯控|照明|灯光控制",
+      "flags": ""
+    },
+    {
+      "id": "pump",
+      "label": "水泵",
+      "module": "water",
+      "priority": 100,
+      "ruleId": "device.pump",
+      "pattern": "水泵|排水泵|潜水泵",
+      "flags": ""
+    },
+    {
+      "id": "level",
+      "label": "水位／液位",
+      "module": "water",
+      "priority": 100,
+      "ruleId": "device.level",
+      "pattern": "水位|液位",
+      "flags": ""
+    },
+    {
+      "id": "oil",
+      "label": "油温监测",
+      "module": "monitoring",
+      "priority": 100,
+      "ruleId": "device.oil",
+      "pattern": "油温|绕组温度",
+      "flags": ""
+    },
+    {
+      "id": "pd",
+      "label": "局放监测",
+      "module": "monitoring",
+      "priority": 100,
+      "ruleId": "device.pd",
+      "pattern": "局放|局部放电",
+      "flags": ""
+    },
+    {
+      "id": "ups",
+      "label": "UPS电源",
+      "module": "power",
+      "priority": 100,
+      "ruleId": "device.ups",
+      "pattern": "\\bups\\b|不间断电源",
+      "flags": "i"
+    },
+    {
+      "id": "weather",
+      "label": "气象监测",
+      "module": "environment",
+      "priority": 100,
+      "ruleId": "device.weather",
+      "pattern": "微气象|气象站|风速风向",
+      "flags": ""
+    },
+    {
+      "id": "gasDensity",
+      "label": "气室密度监测",
+      "module": "monitoring",
+      "priority": 120,
+      "ruleId": "device.gasDensity",
+      "pattern": "气室",
+      "flags": ""
+    },
+    {
+      "id": "oilChromatography",
+      "label": "油色谱监测",
+      "module": "monitoring",
+      "priority": 100,
+      "ruleId": "device.oilChromatography",
+      "pattern": "油色谱",
+      "flags": ""
+    },
+    {
+      "id": "coreClamp",
+      "label": "铁芯／夹件监测",
+      "module": "monitoring",
+      "priority": 120,
+      "ruleId": "device.coreClamp",
+      "pattern": "铁芯|夹件",
+      "flags": ""
+    },
+    {
+      "id": "arrester",
+      "label": "避雷器监测",
+      "module": "monitoring",
+      "priority": 30,
+      "ruleId": "device.arrester",
+      "pattern": "避雷器",
+      "flags": ""
+    },
+    {
+      "id": "earthingSwitch",
+      "label": "接地刀闸",
+      "module": "monitoring",
+      "priority": 60,
+      "ruleId": "device.earthingSwitch",
+      "pattern": "接地(?:刀闸|闸刀|开关)",
+      "flags": ""
+    },
+    {
+      "id": "disconnector",
+      "label": "隔离刀闸",
+      "module": "monitoring",
+      "priority": 50,
+      "ruleId": "device.disconnector",
+      "pattern": "刀闸|闸刀|隔离开关",
+      "flags": ""
+    },
+    {
+      "id": "breaker",
+      "label": "断路器",
+      "module": "monitoring",
+      "priority": 40,
+      "ruleId": "device.breaker",
+      "pattern": "断路器|(?:\\d{3,}|\\d+[A-Z]\\d+|\\d+kV[^#]{0,40}|主变[^#]{0,40}|线路[^#]{0,40})开关(?!室|柜)",
+      "flags": "i"
+    },
+    {
+      "id": "transformer",
+      "label": "变压器",
+      "module": "monitoring",
+      "priority": 20,
+      "ruleId": "device.transformer",
+      "pattern": "主变|变压器",
+      "flags": ""
+    }
+  ],
+  "signalRules": [
+    {
+      "id": "communication",
+      "label": "通信状态",
+      "typeHint": "discrete",
+      "unitHint": "",
+      "priority": 120,
+      "ruleId": "signal.communication",
+      "pattern": "(?:通信状态|通讯状态|通信中断|通讯中断|断链告警|连接状态)$",
+      "flags": ""
+    },
+    {
+      "id": "running",
+      "label": "运行反馈",
+      "typeHint": "discrete",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.running",
+      "pattern": "(?:运行状态|运行反馈|启停状态)\\d*$",
+      "flags": ""
+    },
+    {
+      "id": "fault",
+      "label": "设备故障",
+      "typeHint": "discrete",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.fault",
+      "pattern": "(?:故障|故障信号|故障状态)$",
+      "flags": ""
+    },
+    {
+      "id": "alarm",
+      "label": "报警信号",
+      "typeHint": "discrete",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.alarm",
+      "pattern": "(?:报警|告警|监管状态|报警状态|告警状态|告警信号|注意)$",
+      "flags": ""
+    },
+    {
+      "id": "setpointCooling",
+      "label": "制冷设定温度",
+      "typeHint": "analog",
+      "unitHint": "℃",
+      "priority": 120,
+      "ruleId": "signal.setpointCooling",
+      "pattern": "设定温度\\(制冷\\)$",
+      "flags": ""
+    },
+    {
+      "id": "setpointHeating",
+      "label": "制热设定温度",
+      "typeHint": "analog",
+      "unitHint": "℃",
+      "priority": 120,
+      "ruleId": "signal.setpointHeating",
+      "pattern": "设定温度\\(制热\\)$",
+      "flags": ""
+    },
+    {
+      "id": "setpoint",
+      "label": "设定温度",
+      "typeHint": "analog",
+      "unitHint": "℃",
+      "priority": 120,
+      "ruleId": "signal.setpoint",
+      "pattern": "设定温度$",
+      "flags": ""
+    },
+    {
+      "id": "temperature",
+      "label": "温度",
+      "typeHint": "analog",
+      "unitHint": "℃",
+      "priority": 100,
+      "ruleId": "signal.temperature",
+      "pattern": "(?:温度|室温)(?:\\((?:℃|°C|C)\\)|_?(?:℃|°C))?$",
+      "flags": ""
+    },
+    {
+      "id": "humidity",
+      "label": "湿度",
+      "typeHint": "analog",
+      "unitHint": "%",
+      "priority": 100,
+      "ruleId": "signal.humidity",
+      "pattern": "湿度(?:\\(%\\)|_?%)?$",
+      "flags": ""
+    },
+    {
+      "id": "sf6Concentration",
+      "label": "SF₆浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.sf6Concentration",
+      "pattern": "(?:SF\\s*6|六氟化硫)浓度(?:_?ppm)?$",
+      "flags": "i"
+    },
+    {
+      "id": "oxygen",
+      "label": "氧气浓度",
+      "typeHint": "analog",
+      "unitHint": "%",
+      "priority": 100,
+      "ruleId": "signal.oxygen",
+      "pattern": "(?:O2|氧气|氧)浓度(?:_?%)?$",
+      "flags": "i"
+    },
+    {
+      "id": "density",
+      "label": "密度",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.density",
+      "pattern": "密度(?:\\(P20(?:压力)?\\))?$",
+      "flags": "i"
+    },
+    {
+      "id": "relativePressure",
+      "label": "相对压力",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.relativePressure",
+      "pattern": "相对压力$",
+      "flags": ""
+    },
+    {
+      "id": "pressure",
+      "label": "压力",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.pressure",
+      "pattern": "(?<!相对)压力$",
+      "flags": ""
+    },
+    {
+      "id": "level",
+      "label": "液位",
+      "typeHint": "analog",
+      "unitHint": "m",
+      "priority": 100,
+      "ruleId": "signal.level",
+      "pattern": "(?:水位|液位)$",
+      "flags": ""
+    },
+    {
+      "id": "mode",
+      "label": "模式",
+      "typeHint": "enumeration",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.mode",
+      "pattern": "模式$",
+      "flags": ""
+    },
+    {
+      "id": "current",
+      "label": "电流",
+      "typeHint": "analog",
+      "unitHint": "A",
+      "priority": 100,
+      "ruleId": "signal.current",
+      "pattern": "(?:电流|[Ii][abc])$",
+      "flags": ""
+    },
+    {
+      "id": "voltage",
+      "label": "电压",
+      "typeHint": "analog",
+      "unitHint": "V",
+      "priority": 100,
+      "ruleId": "signal.voltage",
+      "pattern": "(?:电压|[Uu][abc])$",
+      "flags": ""
+    },
+    {
+      "id": "activePower",
+      "label": "有功功率",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.activePower",
+      "pattern": "有功功率$",
+      "flags": ""
+    },
+    {
+      "id": "reactivePower",
+      "label": "无功功率",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.reactivePower",
+      "pattern": "无功功率$",
+      "flags": ""
+    },
+    {
+      "id": "powerFactor",
+      "label": "功率因数",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.powerFactor",
+      "pattern": "功率(?:因数|因素)$",
+      "flags": ""
+    },
+    {
+      "id": "frequency",
+      "label": "频率",
+      "typeHint": "analog",
+      "unitHint": "Hz",
+      "priority": 100,
+      "ruleId": "signal.frequency",
+      "pattern": "频率$",
+      "flags": ""
+    },
+    {
+      "id": "counter",
+      "label": "动作计数",
+      "typeHint": "counter",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.counter",
+      "pattern": "(?:动作次数|动作计数|累计次数|计数)$",
+      "flags": ""
+    },
+    {
+      "id": "hydrogen",
+      "label": "氢气浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.hydrogen",
+      "pattern": "(?:氢气|(?<![A-Za-z0-9])H2)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "methane",
+      "label": "甲烷浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.methane",
+      "pattern": "(?:甲烷|CH4)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "acetylene",
+      "label": "乙炔浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.acetylene",
+      "pattern": "(?:乙炔|C2H2)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "ethylene",
+      "label": "乙烯浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.ethylene",
+      "pattern": "(?:乙烯|C2H4)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "ethane",
+      "label": "乙烷浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.ethane",
+      "pattern": "(?:乙烷|C2H6)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "carbonDioxide",
+      "label": "二氧化碳浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.carbonDioxide",
+      "pattern": "(?:二氧化碳|CO2)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "carbonMonoxide",
+      "label": "一氧化碳浓度",
+      "typeHint": "analog",
+      "unitHint": "ppm",
+      "priority": 100,
+      "ruleId": "signal.carbonMonoxide",
+      "pattern": "(?:一氧化碳|CO)(?:_?ppm|浓度)?$",
+      "flags": "i"
+    },
+    {
+      "id": "position",
+      "label": "位置信号",
+      "typeHint": "discrete",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.position",
+      "pattern": "(?:位置|合位|分位|\\(合\\)|\\(分\\))$",
+      "flags": ""
+    },
+    {
+      "id": "control",
+      "label": "控制指令",
+      "typeHint": "command",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.control",
+      "pattern": "(?:控制|合\\/分)$",
+      "flags": ""
+    },
+    {
+      "id": "switch",
+      "label": "开关信号",
+      "typeHint": "unconfirmed",
+      "unitHint": "",
+      "priority": 100,
+      "ruleId": "signal.switch",
+      "pattern": "开关$",
+      "flags": ""
+    },
+    {
+      "id": "state",
+      "label": "状态信号",
+      "typeHint": "discrete",
+      "unitHint": "",
+      "priority": 10,
+      "ruleId": "signal.state",
+      "pattern": "(?:工作状态|状态)$",
+      "flags": ""
+    }
+  ],
+  "normalization": [
+    {
+      "pattern": "([\\p{Script=Han}])\\s+(?=[\\p{Script=Han}])",
+      "flags": "gu",
+      "replacement": "$1"
+    },
+    {
+      "pattern": "温[\\/、]湿度",
+      "flags": "g",
+      "replacement": "温湿度"
+    },
+    {
+      "pattern": "(\\d+)\\s*(?:kv|vk|千伏)",
+      "flags": "gi",
+      "replacement": "$1kV"
+    },
+    {
+      "pattern": "(?:红外(?:遥控)?)?空调(?:\\+?红外)?(?:适配器|控制器|控制模块|遥控器|控制终端|网关)",
+      "flags": "g",
+      "replacement": "空调"
+    }
+  ],
+  "prefixRules": [
+    {
+      "ruleId": "prefix.firePanel",
+      "pattern": "^.*?(?:消防主机|火灾报警控制器)[^#]*#{2,}",
+      "flags": ""
+    },
+    {
+      "ruleId": "prefix.io",
+      "pattern": "^S\\d+_IO[_#:\\s-]*",
+      "flags": "i"
+    },
+    {
+      "ruleId": "prefix.commonTelemetry",
+      "pattern": "^公用测控[\\s#:_-]+",
+      "flags": ""
+    }
+  ],
+  "structureRules": [
+    {
+      "ruleId": "structure.sf6Sensor",
+      "deviceIds": [
+        "sf6"
+      ],
+      "pattern": "^(.+?#SF6监测\\d+)(?:_|#|$)",
+      "flags": "i"
+    },
+    {
+      "ruleId": "structure.sf6Number",
+      "deviceIds": [
+        "sf6"
+      ],
+      "pattern": "^([^#]*(?:SF\\s*6|六氟化硫)[^#]*#\\d+)(?:_|#|$)",
+      "flags": "i"
+    },
+    {
+      "ruleId": "structure.sf6Host",
+      "deviceIds": [
+        "sf6"
+      ],
+      "pattern": "^(.+?#(?:SF6监测主机|主机))(?:_|#|通信|通讯|工作|$)",
+      "flags": "i"
+    },
+    {
+      "ruleId": "structure.gasChamber",
+      "deviceIds": [
+        "gasDensity"
+      ],
+      "pattern": "^(.+?气室)(?:[:_]|$)",
+      "flags": ""
+    },
+    {
+      "ruleId": "structure.airLocation",
+      "deviceIds": [
+        "air"
+      ],
+      "pattern": "^(.*?空调\\d*#[^#]+)#{1,2}.+$",
+      "flags": ""
+    },
+    {
+      "ruleId": "structure.airProperty",
+      "deviceIds": [
+        "air"
+      ],
+      "pattern": "^(.*?空调\\d*)(?=#(?:制冷|制热|从机地址|设定|温度|湿度|模式|运行|工作|通信|通讯|空调(?:运行|工作|状态)))",
+      "flags": ""
+    },
+    {
+      "ruleId": "structure.oilChromatography",
+      "deviceIds": [
+        "oilChromatography"
+      ],
+      "pattern": "^(.*?油色谱)(?:[A-Za-z_#]|铁芯|夹件|氢|甲烷|乙|二氧|一氧|$)",
+      "flags": ""
+    }
+  ]
+}

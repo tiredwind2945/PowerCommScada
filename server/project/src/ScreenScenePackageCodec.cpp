@@ -94,7 +94,7 @@ QByteArray ScreenScenePackageCodec::encode(const screens::ScreenSceneRecord &rec
     if (!screens::decodeScreenScene(record.sceneJson, &scene)) return {};
     if (coverage == PackageCoverage::SanitizedTemplate) {
         clearNodeAssignments(&scene);scene.remove("cadBackground");auto elements=scene["elements"].toArray();
-        for(qsizetype i=0;i<elements.size();++i){auto element=elements[i].toObject();element.remove("equipmentId");elements[i]=element;}scene["elements"]=elements;
+        for(qsizetype i=0;i<elements.size();++i){auto element=elements[i].toObject();element.remove("equipmentId");element.remove("placementStatus");elements[i]=element;}scene["elements"]=elements;
     }
     return QJsonDocument(QJsonObject{
         {QStringLiteral("recordType"), QStringLiteral("screenScene")},

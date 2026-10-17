@@ -36,9 +36,13 @@ test('status icons and readable values use the existing typed card roles; unknow
  const generic={...device,readings:[{label:'计数',current:true,value:'18446744073709551615',unit:''}],card:{type:{id:'generic',roles:[]},sample:device.card.sample}};
  assert.equal(locationDevicePresentation(generic).summary,'18446744073709551615');
 });
-test('the visible map prioritizes actual device health/measurement bindings without exceeding the point budget',()=>{
+test('the visible map collects every actual device binding for separately budgeted subscriptions',()=>{
  const scene={elements:[{equipmentId:'a',binding:{pointId:'primary'}}]};
  const devices=[{equipmentId:'foreign',pointBindings:[{pointId:'hidden'}]},{equipmentId:'a',pointBindings:[{pointId:'primary'},{pointId:'fault'},{pointId:'humidity'}]}];
  assert.deepEqual(locationPointIds(scene,devices),['primary','fault','humidity']);
- assert.equal(locationPointIds(scene,[{equipmentId:'a',pointBindings:Array.from({length:40},(_,i)=>({pointId:'p'+i}))}]).length,32);
+ assert.equal(locationPointIds(scene,[{equipmentId:'a',pointBindings:Array.from({length:40},(_,i)=>({pointId:'p'+i}))}]).length,41);
+});
+test('imported generic measurements use the same readable values in location summaries; long generated codes remain display-only',()=>{
+ const device={id:'equipment-'+ 'a'.repeat(40),name:'温湿度',code:'equipment-'+ 'a'.repeat(40),room:'站 / 房间',sourceTime:'2026-10-17 00:00:00 UTC',readings:[],card:{type:{id:'generic',roles:[{id:'primary',name:'温度',type:'analog',bound:true,current:true,unit:''}]},sample:{unknown:false,tone:'normal',status:'数据有效',values:{primary:23.123456789}}}};
+ const before=structuredClone(device),shown=locationDevicePresentation(device);assert.equal(shown.code,'ID AAAAAA');assert.equal(shown.summary,'23.12');assert.equal(shown.fields[0].label,'温度');assert.deepEqual(device,before);
 });

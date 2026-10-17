@@ -253,13 +253,13 @@ class IsolationContractTests(unittest.TestCase):
             for field in list(frame[frame["recordType"]]):
                 changed = deepcopy(frame); del changed[changed["recordType"]][field]; self.reject(changed)
     def test_source_and_target_versions_do_not_claim_legacy_sql_support(self):
-        for version in (30, 31, 32, 33):
+        for version in (30, 31, 32, 33, 34):
             value = response_example(); value["generation"]["source"]["schemaVersion"] = version
             self.assertTrue(RESPONSE_VALIDATOR.is_valid(value))
-        for version in (31, 32, 33):
+        for version in (31, 32, 33, 34):
             value = response_example(); value["generation"]["target"]["schemaVersion"] = version
             self.assertTrue(RESPONSE_VALIDATOR.is_valid(value))
-        for version in (0, 34, 100, "32", True):
+        for version in (0, 35, 100, "32", True):
             value = response_example(); value["generation"]["source"]["schemaVersion"] = version; self.reject(value, True)
             value = response_example(); value["generation"]["target"]["schemaVersion"] = version; self.reject(value, True)
     def test_states_and_flags_never_claim_installation_or_activation(self):

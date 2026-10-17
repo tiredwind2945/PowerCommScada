@@ -4,7 +4,7 @@ import {webcrypto} from 'node:crypto';
 import {parseCadDxf} from '../features/screens/cad-layout.mjs';
 import {validateCadBackground,fitCadTransform,refitCadScene,sceneToCad} from '../features/screens/cad-background.mjs';
 import {validateScene,moveElements} from '../features/screens/model.mjs';
-import {makeCadScene,placeCadEquipment,removeCadEquipment,fetchEngineeringDrawing} from '../src/engineering/cad-engineering.mjs';
+import {makeCadScene,placeCadEquipment,removeCadEquipment,fetchEngineeringDrawing,moveCadEquipment} from '../src/engineering/cad-engineering.mjs';
 import {createCadWorkerClient} from '../features/screens/cad-worker-client.mjs';
 import {readSetupFile} from '../src/engineering/setup-client.mjs';
 globalThis.crypto ||= webcrypto;
@@ -39,6 +39,17 @@ test('replacing source geometry retains manual placement and refit preserves wor
   const before=sceneToCad(replaced.elements[0],replaced.cadBackground.transform),refit=refitCadScene(replaced,fitCadTransform(updated.bounds));
   const after=sceneToCad(refit.elements[0],refit.cadBackground.transform);assert.ok(Math.abs(before[0]-after[0])<1e-9);assert.ok(Math.abs(before[1]-after[1])<1e-9);
   assert.deepEqual(refit.elements.map(e=>e.id),scene.elements.map(e=>e.id));
+});
+test('moving a provisional equipment group marks a manual position and preserves its identity and point bindings',()=>{
+  const original=placeCadEquipment(blank(),device,points,{x:250,y:200});
+  for(const e of original.elements)e.placementStatus='provisional';
+  const moved=moveCadEquipment(original,device.equipmentId,40,25);
+  assert.deepEqual(moved.elements.map(e=>e.id),original.elements.map(e=>e.id));
+  assert.deepEqual(moved.elements.filter(e=>e.binding).map(e=>e.binding),original.elements.filter(e=>e.binding).map(e=>e.binding));
+  assert.ok(moved.elements.every(e=>e.placementStatus==='manual'));assert.ok(original.elements.every(e=>e.placementStatus==='provisional'));
+  assert.equal(moved.elements[0].x,290);assert.equal(moved.elements[0].y,225);assert.deepEqual(validateScene(moved),[]);
+  const orphan=structuredClone(moved);delete orphan.elements[0].equipmentId;assert.ok(validateScene(orphan).length);
+  const invalid=structuredClone(moved);invalid.elements[0].placementStatus='surveyed';assert.ok(validateScene(invalid).length);
 });
 test('engineering original reads use scoped download and verify exact bytes before conversion',async()=>{
   const bytes=new TextEncoder().encode(dxf),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');let url;

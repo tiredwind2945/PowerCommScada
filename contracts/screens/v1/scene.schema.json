@@ -515,6 +515,14 @@
           "equipmentId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "placementStatus": {
+            "type": "string",
+            "enum": [
+              "provisional",
+              "manual"
+            ],
+            "description": "Optional only with equipmentId. provisional is an automatically staged, unverified position; manual means a user adjusted the position, not a surveyed installation. It does not affect live quality or controls."
           }
         },
         "allOf": [
@@ -729,6 +737,18 @@
                   }
                 }
               }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "placementStatus"
+              ]
+            },
+            "then": {
+              "required": [
+                "equipmentId"
+              ]
             }
           }
         ]

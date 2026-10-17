@@ -21,5 +21,14 @@ class CadSceneContract(unittest.TestCase):
             invalid['cadBackground'][field] = value
             self.assertTrue(list(self.validator.iter_errors(invalid)))
 
+    def test_provisional_and_manual_positions_require_actual_equipment(self):
+        for status in ['provisional','manual']:
+            value=copy.deepcopy(self.scene);value['elements'][0]['placementStatus']=status
+            self.validator.validate(value)
+            del value['elements'][0]['equipmentId']
+            self.assertFalse(self.validator.is_valid(value))
+        value=copy.deepcopy(self.scene);value['elements'][0]['placementStatus']='surveyed'
+        self.assertFalse(self.validator.is_valid(value))
+
 if __name__ == '__main__':
     unittest.main()

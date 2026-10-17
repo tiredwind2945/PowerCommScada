@@ -13,6 +13,7 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
     auto invalid=[&](){if(error)*error=QStringLiteral("生成基线、来源身份或引用闭包无效");return false;};
     const auto channels=g.value("channels").toObject(),points=g.value("points").toObject(),devices=g.value("equipment").toObject(),scenes=g.value("screens").toObject(),origins=g.value("origins").toObject(),screenKeys=g.value("screenKeys").toObject();
     const auto inputHash=g.value("inputSha256").toString().toLatin1();bool validVersion=false;const auto version=g.value("revisionRowVersion").toString().toULongLong(&validVersion);
+    if(g.contains("structureInputSha256")){const auto hash=g.value("structureInputSha256").toString().toLatin1();if(hash.size()!=64||QByteArray::fromHex(hash).toHex()!=hash)return invalid();}
     if(inputHash.size()!=64||QByteArray::fromHex(inputHash).toHex()!=inputHash||!validVersion||!version||g.value("revisionRowVersion").toString()!=QString::number(version))return invalid();
     if(channels.size()>256||scenes.size()>screens::MaximumRevisionScreens||screenKeys.size()>screens::MaximumRevisionScreens||origins.size()!=points.size())return invalid();
     for(auto i=channels.begin();i!=channels.end();++i){if(!equipment::isEquipmentIdentifier(i.key())||!i.value().isObject())return invalid();const auto o=i.value().toObject();
@@ -43,7 +44,9 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
     for(auto i=screenKeys.begin();i!=screenKeys.end();++i)if(!screenKey.match(i.key()).hasMatch()||!id(i.value())||!scenes.contains(i.value().toString()))return invalid();
     QSet<QString> sourceKeys;QMap<QString,QString> equipmentKeys,stationKeys;
     for(auto i=origins.begin();i!=origins.end();++i){if(!points.contains(i.key())||!i.value().isObject())return invalid();const auto o=i.value().toObject();
-        if(!fields(o,{"channelId","sourcePointKey","fileId","row","equipmentId","equipmentCode","stationId","stationCode"})||!id(o.value("channelId"))||!channels.contains(o.value("channelId").toString())
+        auto originFields=QSet<QString>{"channelId","sourcePointKey","fileId","row","equipmentId","equipmentCode","stationId","stationCode"};
+        if(o.contains("sourceSheet")){originFields.insert("sourceSheet");if(!o.value("sourceSheet").isString()||o.value("sourceSheet").toString().size()>128)return invalid();}
+        if(!fields(o,originFields)||!id(o.value("channelId"))||!channels.contains(o.value("channelId").toString())
             ||!id(o.value("fileId"))||!id(o.value("equipmentId"))||!id(o.value("stationId"))||!o.value("sourcePointKey").isString()||o.value("sourcePointKey").toString().isEmpty()||o.value("sourcePointKey").toString().size()>4096
             ||!o.value("equipmentCode").isString()||o.value("equipmentCode").toString().isEmpty()||o.value("equipmentCode").toString().size()>128
             ||!o.value("stationCode").isString()||o.value("stationCode").toString().isEmpty()||o.value("stationCode").toString().size()>128

@@ -32,8 +32,14 @@ test('visible metadata is resolved only through the granted catalog with bounded
   const result=await resolveVisiblePoints('project','r',ids,new AbortController().signal,fetcher);
   assert.equal(result.length,12);assert.ok(maximum<=4);assert.ok(calls.every(query=>query.get('projectId')==='project'&&query.get('limit')==='1'));
   await assert.rejects(resolveVisiblePoints('project','new',ids.slice(0,1),new AbortController().signal,fetcher),{status:502});
-  await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:129},(_,i)=>'p'+i),null,fetcher),/128/);
+  await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:1025},(_,i)=>'p'+i),null,fetcher),/1024/);
   await assert.rejects(resolveVisiblePoints('project','r',['p0'],null,async()=>new Response(JSON.stringify({code:'DENIED',message:'denied'}),{status:403})),{status:403});
+});
+test('large view resolves 581 authorized points with six bounded catalog pages instead of 581 full snapshots',async()=>{
+  const ids=Array.from({length:581},(_,i)=>'p'+i).sort(),calls=[];
+  const fetcher=async url=>{const q=new URL(url,'http://localhost').searchParams;calls.push(q);const start=q.has('afterPointId')?ids.indexOf(q.get('afterPointId'))+1:0,rows=ids.slice(start,start+100);return new Response(JSON.stringify({schemaVersion:1,purpose:'realtime',projectId:'project',activeRevisionId:'r',points:rows.map(metadata),nextAfterPointId:start+100<ids.length?rows.at(-1):null}));};
+  const result=await resolveVisiblePoints('project','r',ids,new AbortController().signal,fetcher);assert.deepEqual(result.map(p=>p.pointId),ids);assert.equal(calls.length,6);assert.ok(calls.every(q=>q.get('limit')==='100'&&q.get('expectedActiveRevisionId')==='r'&&!q.has('exactPointId')));
+  await assert.rejects(resolveVisiblePoints('project','new',ids,new AbortController().signal,fetcher),{status:502});
 });
 test('alarm summaries use authorized server rule states scoped by actual device bindings',()=>{
   const records=[{rule:{pointId:'p'},state:{active:true}},{rule:{pointId:'foreign'},state:{active:true}},{rule:{pointId:'p'},state:{active:false,occurrenceId:'old',acknowledged:false}},{rule:{pointId:'p'},state:{active:false,occurrenceId:'old',acknowledged:true}}];

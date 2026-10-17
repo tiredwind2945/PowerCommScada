@@ -34,7 +34,22 @@ add_subdirectory(unit)
 add_subdirectory(integration)
 
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
+if(TARGET powercommscada_test_point_names AND POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_point_name_parity COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/tools/verify_point_name_parity.mjs" "$<TARGET_FILE:powercommscada_test_point_names>")
+    set_tests_properties(powercommscada_point_name_parity PROPERTIES TIMEOUT 60)
+endif()
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_web_auxiliary_environment_overview
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-environment-overview.test.mjs")
+    add_test(NAME powercommscada_web_point_recognition
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/point-recognition.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/point-name-presentation.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/point-recognition-import-render.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-device-cards.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-overview-room-markers.test.mjs")
     add_test(NAME powercommscada_web_published_configuration
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/published-configuration.test.mjs"

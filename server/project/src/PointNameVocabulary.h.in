@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char PointNameVocabulary[] = R"pcnames(@POINT_NAME_VOCABULARY@)pcnames";

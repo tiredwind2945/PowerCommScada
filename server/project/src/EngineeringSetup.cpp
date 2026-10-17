@@ -22,23 +22,25 @@ bool number(const QJsonValue &v,int maximum,int minimum=0) {
 bool identifier(const QJsonValue &v) {return v.isString()&&equipment::isEquipmentIdentifier(v.toString());}
 const QSet<QString> columns={"sourcePointId","pointId","name","type","ioa","typeId","unit","equipmentCode",
     "equipmentName","category","propertyCode","stationCode","stationName","remoteAddress","port","commonAddress","nodeId"};
-bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,QString *error) {
+bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,qsizetype &pdfBytes,QString *error) {
     if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"})
         || !identifier(o.value("fileId"))||ids.contains(o.value("fileId").toString())
         ||!text(o.value("name"),256,false)||!text(o.value("sheetName"),128)
         ||!number(o.value("headerRow"),1000,1)||!o.value("mapping").isObject()||!o.value("defaults").isObject()) return fail(QStringLiteral("文件元数据无效或文件 ID 重复"),error);
     ids.insert(o.value("fileId").toString());
     const auto format=o.value("format").toString();
-    if (drawing ? !QSet<QString>{"dxf","dwg"}.contains(format) : !QSet<QString>{"csv","tsv","xlsx"}.contains(format))
+    if (drawing ? !QSet<QString>{"dxf","dwg","pdf"}.contains(format) : !QSet<QString>{"csv","tsv","xlsx"}.contains(format))
         return fail(QStringLiteral("文件格式不受支持；点表支持 CSV/TSV/XLSX，CAD 附件支持 DXF/DWG"),error);
-    if (!o.value("contentBase64").isString()||o.value("contentBase64").toString().size()>MaximumEngineeringFileBytes*4/3+8)
-        return fail(QStringLiteral("文件超过 2 MiB"),error);
+    const auto limit=format=="pdf"?MaximumEngineeringPdfBytes:MaximumEngineeringFileBytes;
+    if (!o.value("contentBase64").isString()||o.value("contentBase64").toString().size()>limit*4/3+8)
+        return fail(QStringLiteral("文件超过格式允许的容量"),error);
     const auto encoded=o.value("contentBase64").toString().toLatin1();
     const auto raw=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
-    if (raw.isEmpty()||raw.size()>MaximumEngineeringFileBytes||raw.toBase64()!=encoded
+    if (raw.isEmpty()||raw.size()>limit||raw.toBase64()!=encoded
         ||!o.value("sha256").isString()||QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex()!=o.value("sha256").toString().toLatin1())
         return fail(QStringLiteral("文件正文或 SHA-256 无法核验"),error);
-    bytes+=raw.size(); if (bytes>MaximumEngineeringRawBytes) return fail(QStringLiteral("原始文件总量超过 8 MiB"),error);
+    if(format=="pdf"){pdfBytes+=raw.size();if(pdfBytes>MaximumEngineeringPdfBytes||!raw.startsWith("%PDF-")||!raw.last(qMin<qsizetype>(4096,raw.size())).contains("%%EOF"))return fail(QStringLiteral("PDF头尾或总容量无效"),error);}
+    else bytes+=raw.size(); if (bytes>MaximumEngineeringRawBytes) return fail(QStringLiteral("原始文件总量超过 8 MiB"),error);
     if (drawing && format=="dxf" && (raw.contains('\0') || !raw.contains("SECTION") || !raw.contains("EOF")))
         return fail(QStringLiteral("CAD 附件不是受支持的 ASCII DXF"),error);
     if (drawing && format=="dwg" && (raw.size()<128||!QSet<QByteArray>{"AC1015","AC1018","AC1021","AC1024","AC1027","AC1032"}.contains(raw.first(6))))
@@ -67,18 +69,54 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>16
         ||!o.value("drawings").isArray()||o.value("drawings").toArray().size()>8
         ||!o.value("resolutions").isObject()||o.value("resolutions").toObject().size()>2000
         ||!o.value("generated").isObject()) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
-    QSet<QString> channelIds,fileIds;qsizetype totalBytes=0;int fileCount=0;
+    if(o.contains("auxiliaryDraft")) {
+        const auto a=o.value("auxiliaryDraft").toObject();
+        if(o.value("scheme")!="auxiliary"||!fields(a,{"schemaVersion","identitySeed","stationName","acquisitionMode","forwardingTargets"},{"runtime"})
+            ||a.value("schemaVersion")!=1||!identifier(a.value("identitySeed"))||!text(a.value("stationName"),128,false)
+            ||!QSet<QString>{"collect","collect_and_forward"}.contains(a.value("acquisitionMode").toString())
+            ||!a.value("forwardingTargets").isArray()||a.value("forwardingTargets").toArray().size()>8)return fail(QStringLiteral("辅控建模选项无效"),error);
+        QSet<QString> targets;
+        for(const auto &v:a.value("forwardingTargets").toArray()) {
+            const auto t=v.toObject();
+            if(!fields(t,{"targetId","name","protocolId","nodeId","host","port","commonAddress","sendPolicy","periodSeconds","addressPolicy"})
+                ||!identifier(t.value("targetId"))||targets.contains(t.value("targetId").toString())||!text(t.value("name"),128,false)
+                ||!QSet<QString>{"","iec104-server","modbus-tcp-server","udp-sender"}.contains(t.value("protocolId").toString())
+                ||!text(t.value("nodeId"),64)||(!t.value("nodeId").toString().isEmpty()&&!identifier(t.value("nodeId")))
+                ||!text(t.value("host"),253)||!number(t.value("port"),65535)||!number(t.value("commonAddress"),65535)
+                ||!QSet<QString>{"onChange","everyUpdate","periodic"}.contains(t.value("sendPolicy").toString())
+                ||!number(t.value("periodSeconds"),86400,1)||!QSet<QString>{"after_recognition","preserve_if_unique"}.contains(t.value("addressPolicy").toString()))return fail(QStringLiteral("辅控上送草稿无效"),error);
+            targets.insert(t.value("targetId").toString());
+        }
+        if(a.contains("runtime")) {
+            const auto runtime=a.value("runtime").toObject();
+            if(!fields(runtime,{"schemaVersion","purpose","confirmed","mappings"})||runtime.value("schemaVersion")!=1
+                ||!QSet<QString>{"field","simulation"}.contains(runtime.value("purpose").toString())||!runtime.value("confirmed").isBool()
+                ||!runtime.value("mappings").isArray()||runtime.value("mappings").toArray().isEmpty()||runtime.value("mappings").toArray().size()>MaximumEngineeringRows)
+                return fail(QStringLiteral("采集映射的版本、用途或数量无效"),error);
+            QSet<QString> mappedSlots,points,inputs,bindings;
+            for(const auto &value:runtime.value("mappings").toArray()) {
+                const auto m=value.toObject();
+                if(!fields(m,{"equipmentId","slotId","pointId","inputBindingId","equipmentBindingId","channelId","fileId","sourceKey","sourceSheet","sourceRow","ioa","typeId","unit"}))return fail(QStringLiteral("采集映射字段无效"),error);
+                for(const auto &key:{"equipmentId","slotId","pointId","inputBindingId","equipmentBindingId","channelId","fileId"})if(!identifier(m.value(key)))return fail(QStringLiteral("采集映射身份无效"),error);
+                if(!text(m.value("sourceKey"),256,false)||!text(m.value("sourceSheet"),128)||!number(m.value("sourceRow"),11000,1)
+                    ||!number(m.value("ioa"),0xffffff)||!number(m.value("typeId"),255,1)||!QSet<int>{1,3,13,30,31,36}.contains(m.value("typeId").toInt())||!text(m.value("unit"),64)
+                    ||mappedSlots.contains(m.value("slotId").toString())||points.contains(m.value("pointId").toString())||inputs.contains(m.value("inputBindingId").toString())||bindings.contains(m.value("equipmentBindingId").toString()))return fail(QStringLiteral("采集映射地址、类型、证据或身份重复"),error);
+                mappedSlots.insert(m.value("slotId").toString());points.insert(m.value("pointId").toString());inputs.insert(m.value("inputBindingId").toString());bindings.insert(m.value("equipmentBindingId").toString());
+            }
+        }
+    }
+    QSet<QString> channelIds,fileIds;qsizetype totalBytes=0,pdfBytes=0;int fileCount=0;
     for (const auto &v:o.value("sources").toArray()) {
         if (!v.isObject()) return fail(QStringLiteral("采集来源无效"),error);const auto s=v.toObject();
         if (!fields(s,{"channelId","name","vendor","protocolId","nodeId","remoteAddress","port","commonAddress",
-                "stationTimeZone","equipmentCode","equipmentName","category","stationCode","stationName","files"})
+                "stationTimeZone","equipmentCode","equipmentName","category","stationCode","stationName","files"},{"protocolOptions","importHints"})
             ||!identifier(s.value("channelId"))||channelIds.contains(s.value("channelId").toString())
             ||!text(s.value("name"),128,false)||!text(s.value("vendor"),128)
             ||!QSet<QString>{"iec104","iec61850","modbus-tcp","other"}.contains(s.value("protocolId").toString())
@@ -90,19 +128,28 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
             ||!text(s.value("stationCode"),128)||!text(s.value("stationName"),128)
             ||!s.value("files").isArray()||s.value("files").toArray().size()>32)
             return fail(QStringLiteral("来源字段、通道 ID 或参数无效"),error);
+        if(s.contains("importHints")){
+            if(!s.value("importHints").isObject())return fail(QStringLiteral("资料补充说明无效"),error);
+            const auto hints=s.value("importHints").toObject();for(auto it=hints.begin();it!=hints.end();++it)if(!QSet<QString>{"matchKey","addressingNote","encodingNote"}.contains(it.key())||!text(it.value(),2048))return fail(QStringLiteral("资料补充字段无效"),error);
+        }
+        if(s.contains("protocolOptions")){
+            if(!s.value("protocolOptions").isObject())return fail(QStringLiteral("协议补充参数无效"),error);
+            const auto options=s.value("protocolOptions").toObject();
+            for(auto it=options.begin();it!=options.end();++it)if(!QSet<QString>{"unitId","byteOrder","iedName","protocolName","description"}.contains(it.key())||!text(it.value(),256))return fail(QStringLiteral("协议补充字段无效"),error);
+        }
         channelIds.insert(s.value("channelId").toString());
         for (const auto &f:s.value("files").toArray()) {
-            if (++fileCount>32||!f.isObject()||!file(f.toObject(),false,fileIds,totalBytes,error)) return false;
+            if (++fileCount>32||!f.isObject()||!file(f.toObject(),false,fileIds,totalBytes,pdfBytes,error)) return false;
         }
     }
-    for (const auto &f:o.value("drawings").toArray()) if (!f.isObject()||!file(f.toObject(),true,fileIds,totalBytes,error)) return false;
+    for (const auto &f:o.value("drawings").toArray()) if (!f.isObject()||!file(f.toObject(),true,fileIds,totalBytes,pdfBytes,error)) return false;
     const auto resolutions=o.value("resolutions").toObject();
     for (auto i=resolutions.begin();i!=resolutions.end();++i) if(i.key().isEmpty()||i.key().size()>256
         ||!QSet<QString>{"retain","keep_manual","use_source"}.contains(i.value().toString()))
         return fail(QStringLiteral("差异处理选择无效"),error);
     const auto generated=o.value("generated").toObject();
     if (!generated.isEmpty()) {
-        if (!fields(generated,{"templateVersion","channels","points","equipment","screens","origins","screenKeys","inputSha256","revisionRowVersion"})
+        if (!fields(generated,{"templateVersion","channels","points","equipment","screens","origins","screenKeys","inputSha256","revisionRowVersion"},{"structureInputSha256"})
             ||generated.value("templateVersion").toString()!=QLatin1String(EngineeringTemplateVersion))
             return fail(QStringLiteral("生成来源或模板版本无效"),error);
         for (const auto &key:{"channels","points","equipment","screens","origins","screenKeys"})

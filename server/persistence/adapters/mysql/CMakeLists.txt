@@ -300,7 +300,7 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_recovery_isola
     PREFIX "/powercommscada/migrations/mysql" FILES ${_recovery_isolation_migrations})
 
 set(_engineering_migrations)
-foreach(_file IN ITEMS 0033_01_engineering_setups.sql 0033_02_engineering_operations.sql)
+foreach(_file IN ITEMS 0033_01_engineering_setups.sql 0033_02_engineering_operations.sql 0034_01_pdf_engineering_capacity.sql)
     set(_path "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_file}")
     set_source_files_properties("${_path}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _engineering_migrations "${_path}")

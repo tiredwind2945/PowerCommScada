@@ -25,6 +25,15 @@ bool transform(EngineeringSetupRecord &record,ProjectPackageImportMode mode,cons
         auto files=s.value("files").toArray();for(qsizetype j=0;j<files.size();++j){auto f=files[j].toObject();auto defaults=f.value("defaults").toObject();for(const auto &key:{"nodeId","remoteAddress","port","commonAddress"})defaults.remove(key);f["defaults"]=defaults;files[j]=f;}s["files"]=files;
         reviews[QStringLiteral("channel.%1.imported").arg(s.value("channelId").toString())]="keep_manual";sources[i]=s;}
     setup["sources"]=sources;setup["resolutions"]=reviews;
+    if(setup.contains("auxiliaryDraft")){auto a=setup.value("auxiliaryDraft").toObject();auto targets=a.value("forwardingTargets").toArray();for(qsizetype i=0;i<targets.size();++i){auto t=targets[i].toObject();t["nodeId"]="";t["host"]="";t["port"]=0;t["commonAddress"]=0;targets[i]=t;}a["forwardingTargets"]=targets;
+        if(a.contains("runtime")){auto runtime=a.value("runtime").toObject();auto mappings=runtime.value("mappings").toArray();
+            for(qsizetype i=0;i<mappings.size();++i){auto m=mappings[i].toObject();const auto owner=m.value("equipmentId").toString();
+                if(clone){const auto slot=r.rewrite(u"equipmentSlot",EquipmentDirectoryPackageCodec::scopedLocalId(owner,m.value("slotId").toString()));if(slot.isEmpty())return false;m["slotId"]=slot;
+                    if(!rewriteValue(m,"equipmentId",u"equipment",r)||!rewriteValue(m,"pointId",u"logicalPoint",r)||!rewriteValue(m,"inputBindingId",u"sourceBinding",r)||!rewriteValue(m,"equipmentBindingId",u"equipmentBinding",r)||!rewriteValue(m,"channelId",u"channel",r))return false;}
+                mappings[i]=m;}
+            runtime["mappings"]=mappings;runtime["confirmed"]=false;a["runtime"]=runtime;}
+        setup["auxiliaryDraft"]=a;}
+
     if(!g.isEmpty()){
         QJsonObject channels,points,devices,scenes,origins,screenKeys;
         const auto oldChannels=g.value("channels").toObject();for(auto i=oldChannels.begin();i!=oldChannels.end();++i){const auto key=clone?r.rewrite(u"channel",i.key()):i.key();if(key.isEmpty())return false;auto o=i.value().toObject();o["nodeId"]="unassigned";o["enabled"]=false;o["iec104Client"]=QJsonValue::Null;channels[key]=o;}
@@ -42,6 +51,7 @@ bool transform(EngineeringSetupRecord &record,ProjectPackageImportMode mode,cons
             if(clone&&(!rewriteValue(o,"channelId",u"channel",r)||!rewriteValue(o,"equipmentId",u"equipment",r)||!rewriteValue(o,"stationId",u"station",r)))return false;origins[key]=o;}
         const auto oldKeys=g.value("screenKeys").toObject();for(auto i=oldKeys.begin();i!=oldKeys.end();++i){const auto key=clone?r.rewrite(u"screen",i.value().toString()):i.value().toString();if(key.isEmpty())return false;screenKeys[i.key()]=key;}
         g["channels"]=channels;g["points"]=points;g["equipment"]=devices;g["screens"]=scenes;g["origins"]=origins;g["screenKeys"]=screenKeys;g["inputSha256"]=QString(64,QChar('0'));setup["generated"]=g;
+        if(g.contains("structureInputSha256")){g["structureInputSha256"]=QString::fromLatin1(auxiliaryStructureDigest(setup));setup["generated"]=g;}
     }
     record.rowVersion=1;record.setupJson=bytes(setup);return validateEngineeringSetupRecord(record);
 }

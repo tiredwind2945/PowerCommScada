@@ -135,15 +135,15 @@ class RecoveryPlanContractTest(unittest.TestCase):
                 report = example(); report[field] = value; self.reject(report)
 
     def test_source_30_31_32_and_historical_target_31_boundary(self):
-        for value in (30, 31, 32, 33):
+        for value in (30, 31, 32, 33, 34):
             report = example(); report["source"]["schemaVersion"] = value
             self.assertTrue(VALIDATOR.is_valid(report))
-        for value in (0, 29, 34, 100, "32", True):
+        for value in (0, 29, 35, 100, "32", True):
             report = example(); report["source"]["schemaVersion"] = value; self.reject(report)
-        for value in (31, 32, 33):
+        for value in (31, 32, 33, 34):
             report = example(); report["target"]["schemaVersion"] = value
             self.assertTrue(VALIDATOR.is_valid(report))
-        for value in (0, 30, 34, 100, "32"):
+        for value in (0, 30, 35, 100, "32"):
             report = example(); report["target"]["schemaVersion"] = value; self.reject(report)
 
     def test_identifiers_are_bounded_ascii_and_paths_are_not_ids(self):

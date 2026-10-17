@@ -380,6 +380,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{33, QStringLiteral("0033-engineering-onboarding"), MigrationPhase::Expand,
         engineeringStatements, QStringLiteral("保留工程输入、原始附件、稳定生成来源与操作凭证；核对迁移记录后重试，禁止通过重建工程或清空点表处理失败"), true});
+    const auto pdfCapacity=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0034_01_pdf_engineering_capacity.sql"));
+    if(!pdfCapacity)return DbResult<QVector<MigrationDefinition>>::failure(pdfCapacity.error());
+    migrations.push_back(MigrationDefinition{34,QStringLiteral("0034-pdf-engineering-capacity"),MigrationPhase::Expand,
+        {pdfCapacity.value()},QStringLiteral("保留全部工程输入；迁移前备份，失败后核对列类型与容量约束，不截断PDF原件"),true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

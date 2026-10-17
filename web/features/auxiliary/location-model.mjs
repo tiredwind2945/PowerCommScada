@@ -3,16 +3,21 @@ import {floorBackgroundKey} from './floor-geometry.mjs';
 
 export function locationEntry(scene, rowVersion) {
   const equipmentIds=[...new Set(scene.elements.map(element=>element.equipmentId).filter(Boolean))];
-  if(!scene.cadBackground&&!equipmentIds.length)return null;
+  const bindings=collectBindings(scene),resources=new Set((scene.resources||[]).filter(resource=>['image/png','image/jpeg'].includes(resource.mediaType)).map(resource=>resource.id));
+  // Published static raster pages belong to the project. Showing the drawing
+  // does not establish a station, floor or device coordinate association.
+  const projectReference=!scene.cadBackground&&!equipmentIds.length&&!bindings.length
+    &&scene.elements.some(element=>element.kind==='image'&&resources.has(element.resourceId));
+  if(!scene.cadBackground&&!equipmentIds.length&&!projectReference)return null;
   return {screenId:scene.screenId,name:scene.name,rowVersion,equipmentIds,
-    stationId:scene.cadBackground?.stationId||'',backgroundKey:floorBackgroundKey(scene),overBudget:collectBindings(scene).length>32};
+    stationId:scene.cadBackground?.stationId||'',projectReference,backgroundKey:floorBackgroundKey(scene),overBudget:bindings.length>32};
 }
 
 // Inspect actual associations with two requests at a time, within the existing
 // published scene budget (100 scenes / 16 MiB). Names never classify locations.
-export async function loadLocationCatalog(client, revisionId, signal, {retainScenes=false}={}) {
+export async function loadLocationCatalog(client, revisionId, signal, {retainScenes=false,published=true}={}) {
   signal?.throwIfAborted();
-  const listing=await client.list(true,signal);
+  const listing=await client.list(published,signal);
   signal?.throwIfAborted();
   if(listing.revisionId!==revisionId)throw new Error('工程已换版，请重新读取。');
   if(listing.screens.length>100)throw new Error('工程位置图目录超过100张。');
@@ -21,7 +26,7 @@ export async function loadLocationCatalog(client, revisionId, signal, {retainSce
     while(!failed&&!signal?.aborted&&cursor<listing.screens.length){
       const item=listing.screens[cursor++];
       try{
-        const body=await client.get(item.screenId,true,signal);
+        const body=await client.get(item.screenId,published,signal);
         if(body.revisionId!==revisionId||body.rowVersion!==item.rowVersion)throw new Error('位置图版本已变化，请重新读取工程。');
         bytes+=new TextEncoder().encode(JSON.stringify(body.scene)).length;
         if(bytes>16*1024*1024)throw new Error('工程位置图读取超过16MiB，请拆分工程画面。');
@@ -36,7 +41,8 @@ export async function loadLocationCatalog(client, revisionId, signal, {retainSce
 export function scopedLocations(entries, context) {
   const ids=new Set(context?.equipmentIds||[]);
   return entries.filter(entry=>entry.equipmentIds.some(id=>ids.has(id))
-    ||!entry.equipmentIds.length&&entry.stationId&&entry.stationId===context?.stationId);
+    ||!entry.equipmentIds.length&&entry.stationId&&entry.stationId===context?.stationId
+    ||entry.projectReference===true);
 }
 
 export function chooseLocation(entries, context, preferred='') {
@@ -46,7 +52,7 @@ export function chooseLocation(entries, context, preferred='') {
   if(focused)return focused.screenId;
   const ids=new Set(context?.equipmentIds||[]);
   return usable.map(entry=>({entry,count:entry.equipmentIds.filter(id=>ids.has(id)).length}))
-    .sort((a,b)=>b.count-a.count||a.entry.screenId.localeCompare(b.entry.screenId))[0]?.entry.screenId||'';
+    .sort((a,b)=>b.count-a.count||Number(a.entry.projectReference)-Number(b.entry.projectReference)||a.entry.name.localeCompare(b.entry.name,'zh-CN',{numeric:true})||a.entry.screenId.localeCompare(b.entry.screenId))[0]?.entry.screenId||'';
 }
 
 export function locationZoom(scene, size, height=scene.height, padding=16) {
@@ -56,5 +62,10 @@ export function locationZoom(scene, size, height=scene.height, padding=16) {
 export function locationPointIds(scene,devices){
   const ids=new Set(scene.elements.map(element=>element.equipmentId));
   return [...new Set([...collectBindings(scene).map(binding=>binding.pointId),
-    ...devices.filter(device=>ids.has(device.equipmentId)).flatMap(device=>device.pointBindings.map(binding=>binding.pointId))])].slice(0,32);
+    ...devices.filter(device=>ids.has(device.equipmentId)).flatMap(device=>device.pointBindings.map(binding=>binding.pointId))])];
+}
+
+export function scopedLocationModels(models,context){
+  const ids=Array.isArray(context?.equipmentIds)?new Set(context.equipmentIds):null;
+  return new Map(models.filter(model=>!ids||ids.has(model.id)).map(model=>[model.id,model]));
 }

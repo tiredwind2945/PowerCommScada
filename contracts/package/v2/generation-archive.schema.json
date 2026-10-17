@@ -142,7 +142,9 @@
           "enum": [
             30,
             31,
-            32, 33
+            32,
+            33,
+            34
           ]
         },
         "encryptedSha256": {
@@ -189,7 +191,9 @@
           "type": "integer",
           "enum": [
             31,
-            32, 33
+            32,
+            33,
+            34
           ]
         },
         "inventorySha256": {
@@ -276,7 +280,14 @@
           "minLength": 4,
           "maxLength": 11184812,
           "allOf": [
-            { "if": { "minLength": 11184812 }, "then": { "pattern": "=(?![\\s\\S])" } }
+            {
+              "if": {
+                "minLength": 11184812
+              },
+              "then": {
+                "pattern": "=(?![\\s\\S])"
+              }
+            }
           ],
           "description": "Canonical base64 of canonical authenticated manifest metadata, decoded bytes <=8MiB."
         },
@@ -444,8 +455,12 @@
           "maxLength": 1398104,
           "allOf": [
             {
-              "if": { "minLength": 1398104 },
-              "then": { "pattern": "==(?![\\s\\S])" }
+              "if": {
+                "minLength": 1398104
+              },
+              "then": {
+                "pattern": "==(?![\\s\\S])"
+              }
             }
           ]
         },

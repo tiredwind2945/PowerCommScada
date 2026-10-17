@@ -14,3 +14,12 @@ html[data-theme] .aux-equipment-card[data-tone=unknown]{background:var(--unknown
 .aux-equipment-card .card-number-compact{display:none}
 .compact .aux-equipment-card .card-number-full{display:none}
 .compact .aux-equipment-card .card-number-compact{display:inline}
+
+/* Names are a display projection: endpoint and location remain readable apart. */
+.aux-equipment-card .device-label{display:flex;flex-direction:column;min-width:0;max-width:100%;gap:1px}
+.aux-equipment-card .device-label .device-name{display:block}
+.aux-equipment-card .device-context{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;line-height:1.2;color:var(--muted);font-weight:400}
+.aux-equipment-card .card-heading[data-name-context=true]{min-height:28px}
+.compact .aux-equipment-card .card-heading[data-name-context=true] .device-name{font-size:11px}
+.compact .aux-equipment-card .device-context{font-size:10px}
+.compact .aux-equipment-card .card-heading[data-name-context=true]{min-height:22px}

@@ -216,7 +216,8 @@ private:
 
 void ScreenSceneTest::cadBackgroundAndEquipmentReferencesRoundTrip() {
     QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/cad-floor.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));
-    const auto raw=file.readAll();QJsonObject scene;QString error;QVERIFY2(screens::decodeScreenScene(raw,&scene,&error),qPrintable(error));
+    auto raw=file.readAll();QJsonObject scene;QString error;QVERIFY2(screens::decodeScreenScene(raw,&scene,&error),qPrintable(error));
+    auto positioned=scene["elements"].toArray();auto anchor=positioned[0].toObject();anchor["placementStatus"]="provisional";positioned[0]=anchor;scene["elements"]=positioned;raw=QJsonDocument(scene).toJson(QJsonDocument::Compact);QVERIFY(screens::decodeScreenScene(raw,&scene,&error));
     equipment::EquipmentDirectory directory;directory.projectId="project-1";directory.stations.append({"station-1","Station",{}, {}});
     equipment::Area area;area.areaId="area-1";area.stationId="station-1";directory.areas.append(area);
     equipment::Equipment device;device.equipmentId="device-1";device.stationId="station-1";device.pointBindings.append({"b","slot-1","point-1"});directory.equipment.append(device);
@@ -233,6 +234,7 @@ void ScreenSceneTest::cadBackgroundAndEquipmentReferencesRoundTrip() {
         const auto suffix=mode==project::ProjectPackageImportMode::Clone?QString("-copy"):QString{};
         QCOMPARE(result["cadBackground"].toObject()["stationId"].toString(),"station-1"+suffix);QCOMPARE(result["cadBackground"].toObject()["areaId"].toString(),"area-1"+suffix);
         QCOMPARE(result["elements"].toArray()[0].toObject()["equipmentId"].toString(),"device-1"+suffix);
+        QCOMPARE(result["elements"].toArray()[0].toObject()["placementStatus"].toString(),QString("provisional"));
         QCOMPARE(result["cadBackground"].toObject()["sourceFileId"].toString(),QString("file-floor1"));
     }
     const auto sanitized=project::ScreenScenePackageCodec::encode(record,project::PackageCoverage::SanitizedTemplate);QVERIFY(!sanitized.isEmpty());

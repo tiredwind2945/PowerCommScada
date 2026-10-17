@@ -67,6 +67,18 @@ try{
   const beforeFloor=visibleChanges;
   page.setLocationPoints(points.map(point=>point.pointId).reverse());host.querySelector('[data-overview-scope="floor1"]').click();
   check('首页恢复三段切换且相同点集不因楼层顺序而重新订阅',host.querySelectorAll('[data-overview-scope]').length===3&&visibleChanges===beforeFloor);
+  const drawingChoices=Array.from({length:6},(_,i)=>({id:'scene:pdf-'+i,label:'B3510S-D0208-0'+i+' 辅控设备布置参考图'}));
+  page.setOverviewLocations(drawingChoices);
+  const drawingPicker=host.querySelector('[data-change="overview-drawing"]');
+  check('多张平面图用下拉选择，旧占位入口自动切换到有效图纸',drawingPicker?.options.length===6&&drawingPicker.value==='scene:pdf-0'&&host.querySelectorAll('[data-overview-scope]').length===2);
+  drawingPicker.value='scene:pdf-4';drawingPicker.dispatchEvent(new Event('change',{bubbles:true}));page.update(snapshot());
+  check('选择图纸后持续点值刷新保留选择器节点与当前图纸',drawingPicker.isConnected&&host.querySelector('[data-change="overview-drawing"]')===drawingPicker&&drawingPicker.value==='scene:pdf-4'&&host.querySelector('[data-overview-scope="scene:pdf-4"]')?.getAttribute('aria-pressed')==='true');
+  page.setOverviewLocations(drawingChoices.slice(0,2));
+  check('当前图纸移出目录后切换到有效图纸',host.querySelector('[data-overview-scope="scene:pdf-0"]')?.getAttribute('aria-pressed')==='true');
+  page.setOverviewLocations([]);
+  page.setOverviewLocations(drawingChoices);
+  check('目录重新读取时保留平面视图与仍有效的图纸选择',host.querySelector('[data-change="overview-drawing"]')?.value==='scene:pdf-0');
+  host.querySelector('[data-overview-scope="station"]').click();page.setOverviewLocations([]);
   const healthSnapshot=snapshot(),health=()=>host.querySelector('.station-health-panel');
   page.update(healthSnapshot);
   check('运行概况区分可用率、设备总数和启用模块',health().querySelector('.health-ring strong').textContent==='100%'&&health().querySelector('.health-inventory strong').textContent==='33'&&health().querySelector('.health-inventory').textContent.includes('6 个启用模块'));
@@ -89,6 +101,29 @@ try{
   page.update({...healthSnapshot,devices:[]});
   check('无设备时可用率显示缺省而非百分百',health().querySelector('.health-ring strong').textContent==='—'&&health().querySelector('.health-footer').textContent.includes('尚未配置设备'));
   page.destroy();
+  const largePoints=[],largeReadings={},categories=[...Array(118).fill('fire'),...Array(18).fill('security'),...Array(94).fill('environment'),...Array(14).fill('lighting'),...Array(2).fill('water'),...Array(7).fill('general')];
+  const largeEquipment=categories.map((category,i)=>{
+    const id='device-'+i,name='设备'+i,slots=[],pointBindings=[];
+    for(let j=0;j<(i<75?3:2);j++){
+      const pointId='p-'+largePoints.length,label=j===0?'通信状态':j===1?'温度':'湿度',analog=j>0;
+      slots.push({slotId:'slot-'+j,name:name+'#'+label,unit:'',allowedPointTypes:[analog?'analog':'single_point']});pointBindings.push({slotId:'slot-'+j,pointId});
+      largePoints.push({pointId,metadataRevisionId:'large-r',sourceStatus:'active',canReadRealtime:true,sources:[{nodeId:'n',channelId:'c',bindingId:pointId,enabled:true}]});
+      largeReadings[JSON.stringify(['n',pointId])]={confirmed:true,state:{availability:'current',configRevision:'large-r',point:{value:analog?{kind:'float64',value:25.123456789}:{kind:'singlePoint',value:false},quality:{validity:'good',freshness:'fresh',test:false,substituted:false},sourceTime:{seconds:'1792100000',nanos:0},receivedTime:{seconds:'1792100000',nanos:0}}}};
+    }
+    return {equipmentId:id,stationId:'s',areaId:'',code:id,name,category,configurationStatus:'ready',slots,pointBindings};
+  });
+  const largeDirectory={projectId:'p',stations:[{stationId:'s',code:'S',name:'大点表回归站'}],areas:[],equipment:largeEquipment};let visible=[];
+  const largeSnapshot=()=>projectAuxiliarySnapshot({directory:largeDirectory,revisionId:'large-r',points:largePoints,readings:largeReadings,alarms:[]});
+  const largePage=mountAuxiliaryPrototype(host,{snapshot:largeSnapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(ids){visible=ids;}});
+  check('253台581点全部纳入总览订阅，不截取前128点',visible.length===581&&visible.includes('p-580'));
+  check('581点当前有效时全站可用率为100且未知为0',host.querySelector('.health-ring strong').textContent==='100%'&&host.querySelectorAll('.health-indicator b')[2].textContent==='0');
+  const largeHeader=host.querySelector('.topbar'),largeCard=host.querySelector('.environment-type-tile');
+  check('环境分类汇总完整保留94台通用设备',largeCard.querySelector('.environment-type-total').textContent==='94台');
+  for(let i=0;i<20;i++){largeReadings['["n","p-580"]'].state.point.sourceTime.nanos=i*1000000;largePage.update(largeSnapshot());}
+  check('大点表持续刷新保留页面和摘要卡片节点',largeHeader.isConnected&&largeCard.isConnected);
+  largeReadings['["n","p-580"]'].confirmed=false;largePage.update(largeSnapshot());
+  check('末尾设备坏同步仍立即降低全站可用率',host.querySelector('.health-ring strong').textContent==='99.6%'&&host.querySelectorAll('.health-indicator b')[2].textContent==='1');
+  largePage.destroy();
   const report={equipment:equipment.length,updates:100,detailUpdates:100,elapsedMs:Number(elapsed.toFixed(1)),removedNodes:mutations.reduce((n,m)=>n+m.removedNodes.length,0),addedNodes:mutations.reduce((n,m)=>n+m.addedNodes.length,0),drawerRemovedNodes:drawerMutations.reduce((n,m)=>n+m.removedNodes.length,0),checks};
   result.textContent=JSON.stringify(report,null,2);result.dataset.outcome=checks.every(check=>check.pass)?'passed':'failed';
 }catch(error){result.textContent=error.stack;result.dataset.outcome='failed';}

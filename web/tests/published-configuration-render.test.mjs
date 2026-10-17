@@ -19,6 +19,7 @@ try {
 const render = section => renderToStaticMarkup(React.createElement(PublishedConfigurationContent, {data: validatePublishedConfiguration(publishedFixture(), 'project-1', 'published-1'), section}));
 test('published overview offers browsing without initialization, upload, saving or control actions', () => {
   const html = render('overview');assert.match(html, /查看采集配置与点表/);assert.match(html, /查看站点与设备/);assert.match(html, /不代表设备在线/);
+  assert.match(html,/点位名称识别/);assert.match(html,/筛选点名识别结果/);assert.match(html,/已发布逻辑点/);assert.match(html,/正式绑定沿原配置流程确认/);
   assert.doesNotMatch(html, /type="file"|type="submit"|保存|确认发布|开始配置当前工程/);
 });
 test('read-only acquisition shows stored connection and input addresses without write affordances', () => {

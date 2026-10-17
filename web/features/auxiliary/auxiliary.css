@@ -3,8 +3,12 @@
 .aux-native{position:relative;height:100dvh;min-width:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;isolation:isolate}
 .aux-native .topbar{position:absolute}
 .aux-native .bottom-navigation{position:absolute}
+.aux-native .aux-plan-reference{display:block;width:100%;height:100%;object-fit:contain;background:white}
+.aux-native .plan-top-note .link-button{white-space:nowrap;font-size:11px}
 .aux-native .overlay-backdrop,.aux-native .drawer,.aux-native .modal,.aux-native .appearance-panel{position:absolute}
-.aux-native[data-preview=true]{height:760px;max-height:90dvh;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.aux-native[data-preview=true]{height:100%;max-height:none;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.aux-app.aux-native[data-preview=true]:not([data-presentation=true])>#app{height:100%}
+.aux-app.aux-native[data-preview=true]:not([data-presentation=true]) .main{height:calc(100% - var(--header-height,68px) - var(--bottom-nav-height,74px));min-height:0}
 .aux-native .drawer-readings{display:block}
 .aux-native .drawer-readings>.facts,.aux-native .drawer-point>.facts{margin-block:12px 18px}
 .aux-native .facts dd{overflow-wrap:anywhere}
@@ -16,6 +20,11 @@
 .aux-native .aux-location{min-width:0;width:100%;background:var(--surface)}
 .aux-native .aux-runtime-compact{min-width:0;display:grid;container:aux-summary-card / inline-size}
 .aux-native .aux-summary-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:88px;gap:8px;padding:10px}
+/* Legacy environment-facts button spans must not shrink or mute illustrations. */
+.aux-app.aux-native[data-theme] .aux-equipment-card .device-motif{font-size:var(--motif-size);color:var(--green)}
+.aux-app.aux-native[data-theme] .aux-equipment-card[data-tone=warning] .device-motif{color:var(--amber)}
+.aux-app.aux-native[data-theme] .aux-equipment-card[data-tone=danger] .device-motif{color:var(--red)}
+.aux-app.aux-native[data-theme] .aux-equipment-card .device-motif:is([data-motion=unknown],[data-motion=idle]){color:var(--muted)}
 /* Single-reading cards give the animation its own space beside the value.
    Multi-reading cards put a larger icon above the full-width readings. */
 .aux-app.aux-native[data-theme] .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout]{display:grid;width:100%;max-width:100%;height:88px;min-height:88px;margin:0;padding:9px 10px;grid-template-columns:minmax(0,1fr) 36px;grid-template-rows:16px minmax(0,1fr);column-gap:8px;row-gap:7px;align-items:stretch;justify-content:normal}
@@ -52,11 +61,17 @@
 .aux-app.aux-native[data-theme] .station-column>.station-health-panel{min-height:0}
 .aux-app.aux-native[data-theme] .station-column>.station-monitoring-panel{flex:0 0 auto;max-height:none}
 .aux-app.aux-native[data-theme] .station-column>.station-environment-panel{flex:0 0 auto;max-height:none}
-/* Let the bottom summary absorb the left column's remaining height instead
-   of overflowing its shared row and cutting off the bottom border. */
-.aux-app.aux-native[data-theme] .station-column>.station-utilities-panel{flex:1 1 var(--station-utilities-height,94px);min-height:76px}
+/* Summary counts and empty alarms follow their content, including tall windows. */
+.aux-app.aux-native[data-theme] .station-column>.station-utilities-panel{flex:0 0 auto;min-height:76px}
+.aux-app.aux-native[data-theme] .station-utilities-panel .utility-grid{height:auto;grid-auto-rows:minmax(82px,auto)}
+.aux-app.aux-native[data-theme] .station-column>.station-alarm-panel:has(.alarm-list>.empty){flex:0 0 auto;min-height:210px}
+.aux-app.aux-native[data-theme] .station-alarm-panel .alarm-list:has(>.empty){flex:0 0 140px;min-height:140px}
 .aux-app.aux-native[data-theme] .station-utilities-panel .utility-summary{padding-block:7px;gap:3px}
 .aux-app.aux-native[data-theme] .station-environment-panel .environment-facts{height:auto;flex:0 0 auto;grid-template-rows:repeat(2,88px);grid-auto-rows:88px;gap:8px;padding:10px}
+.aux-app.aux-native[data-theme] .aux-runtime-compact .aux-equipment-card[data-type=generic] .subreading{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.aux-app.aux-native[data-theme] .aux-runtime-compact .aux-equipment-card[data-type=generic] .dual-readings>div{flex:1;min-width:0}
+.aux-app.aux-native[data-theme] .aux-runtime-compact .aux-equipment-card[data-type=generic] .reading-label{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;max-width:100%}
+.aux-app.aux-native[data-theme] .aux-runtime-compact .aux-equipment-card[data-type=generic][data-layout=wide] .reading{font-size:18px}
 @media (min-width:1200px){
   .aux-app.aux-native[data-theme] .station-dashboard:not(.compact-summaries){grid-template-columns:minmax(340px,.92fr) minmax(420px,2.4fr) minmax(340px,.92fr)}
 }
@@ -103,6 +118,9 @@
 .aux-native .station-view-body :is([data-aux-location-root],[data-aux-overview-root]){width:100%;height:100%;overflow:auto}
 .aux-native [data-aux-overview-root] .aux-location-body{padding-top:0}
 .aux-native .station-canvas-toolbar .station-scopes .tabs{max-width:100%;overflow-x:auto}
+.aux-native .station-scope-picker{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;min-width:0;max-width:100%}
+.aux-native .station-scope-picker .station-drawing-select{width:220px;max-width:100%;min-width:0;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-size:11px;text-overflow:ellipsis}
+.aux-native .station-scopes:has(.station-drawing-select){min-width:0;flex:1}
 .aux-native .aux-monitor-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
 .aux-monitor-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
 .aux-monitor-switch button{border:1px solid #e2e8f0;border-radius:5px;background:#fff;padding:8px 12px;color:#526278;font-size:12px;cursor:pointer}
@@ -119,7 +137,8 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]) #back-to-workspac
 body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:none}
 
 .aux-prototype-host{display:block;height:100dvh;min-width:0;background:#f4f6f9}
-.aux-prototype-host[data-preview=true]{height:760px;max-height:90dvh;overflow:auto}
+.aux-prototype-host[data-preview=true]{height:760px;max-height:90dvh;overflow:hidden}
+.aux-prototype-host[data-preview=true][data-map-preview=true]{height:min(1040px,90dvh)}
 
 /* Keep the extra motion control from pushing filters over the module title. */
 @media (min-width:1001px) and (max-width:1450px){
@@ -138,10 +157,17 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:no
 .aux-native .aux-location-picker{display:flex;gap:8px;align-items:center;min-width:0;font-size:12px}
 .aux-native .aux-location-picker select{max-width:220px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
 .aux-app.aux-native[data-theme] .aux-location-body{display:flex;flex:1 1 0;flex-direction:column;min-height:0;width:100%;padding:10px 14px;gap:6px;overflow:hidden;background:var(--surface-soft)}
-.aux-app.aux-native[data-theme] .aux-location-canvas{flex:1 1 0;width:100%;padding:0;min-height:0;overflow:hidden}
+.aux-app.aux-native[data-theme] .aux-location-canvas{position:relative;flex:1 1 0;width:100%;padding:0;min-height:0;overflow:hidden}
 .aux-app.aux-native[data-theme] .aux-location-plan.site-plan{flex:none;min-height:0;max-height:none;max-width:none;aspect-ratio:auto;margin:auto;box-shadow:none}
 .aux-native .aux-location-plan>.sc-scene{position:absolute;inset:0;border:0;border-radius:0;box-shadow:none;background:transparent}
 .aux-native .aux-location-plan>.plan-marker{cursor:pointer}
+.aux-native .plan-marker>.marker-group-count{position:absolute;right:-6px;top:-14px;min-width:16px;height:16px;padding:0 3px;border:1px solid #c5d4e6;border-radius:8px;background:#fff;color:#43617f;font-size:9px;line-height:14px;font-weight:600}
+.aux-native .aux-room-summary{font-size:10px;line-height:1.4;color:var(--muted);flex:0 0 auto}
+.aux-native .aux-room-devices{position:absolute;right:6px;top:6px;width:min(300px,95%);max-height:90%;overflow:auto;z-index:9;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 24px #253d6120;padding:10px}
+.aux-native .aux-room-devices header{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.aux-native .aux-room-devices header button{padding:3px}.aux-native .aux-room-devices .icon{width:16px;height:16px}
+.aux-native .aux-room-devices>button{display:flex;justify-content:space-between;gap:8px;width:100%;padding:9px 2px;text-align:left;border-bottom:1px solid var(--line);font-size:11px}.aux-native .aux-room-devices>button small{color:var(--muted);white-space:nowrap}
+.aux-native .aux-location-plan[data-compact-markers=true] .plan-marker:not([data-room-group=true]):not(:hover):not(:focus-visible):not(.selected)>.marker-code{display:none}
 .aux-app.aux-native[data-theme] .aux-location-body>.plan-top-note{flex:0 0 auto;margin:0;font-size:10px;line-height:1.4;gap:8px}
 .aux-app.aux-native[data-theme] .aux-location-body>.map-legend{flex:0 0 auto;width:100%;height:25px;margin:0;padding:0;gap:18px;align-items:center;font-size:10px}
 .aux-native .device-side-item>.device-code{flex:0 0 auto;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -153,4 +179,67 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:no
 @media(max-width:1000px){
   .aux-app.aux-native[data-theme] .map-canvas-panel>[data-aux-location-root]{min-height:360px}
   .aux-app.aux-native[data-theme] .aux-location{height:460px}
+}
+
+/* Room overview and detail use the same persisted scene coordinates. */
+.aux-native .aux-location-window{position:relative;flex:none;overflow:hidden;margin:auto;background:var(--surface)}
+.aux-native .aux-room-toolbar{display:flex;align-items:center;gap:10px;flex:0 0 auto;min-height:32px;font-size:11px;flex-wrap:wrap}
+.aux-native .aux-room-toolbar label{display:flex;align-items:center;gap:6px;margin:0}
+.aux-native .aux-room-toolbar select{max-width:240px;padding:5px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink)}
+.aux-native .aux-room-toolbar>span{color:var(--muted)}
+.aux-native .aux-room-toolbar .aux-label-toggle{margin-left:auto;white-space:nowrap}
+.aux-native .aux-room-toolbar .button{padding:5px 8px;font-size:11px}
+.aux-native .plan-marker .marker-alarm-count{position:absolute;top:-18px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10px;padding:1px 4px;background:var(--red,#d53448);color:#fff;border-radius:3px;pointer-events:none}
+.aux-native .aux-location-plan[data-compact-markers=true] .plan-marker.danger>.marker-code{display:block}
+.aux-native .aux-directory-room{border-bottom:1px solid var(--line);padding:4px 0}
+.aux-native .aux-directory-room summary{cursor:pointer;padding:9px 4px;font-size:12px;font-weight:600;color:var(--ink)}
+.aux-native .aux-directory-room summary span{float:right;font-size:11px;font-weight:400;color:var(--muted)}
+.aux-native .aux-directory-room summary:focus-visible,.aux-native .aux-room-toolbar select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+.aux-native .aux-location-window .plan-marker>.marker-name{display:none}
+.aux-native .aux-unmatched-devices{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:8px 10px;border:1px dashed var(--line);border-radius:5px;background:var(--surface);font-size:11px}
+.aux-native .aux-unmatched-devices>div:first-child{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.aux-native .aux-unmatched-devices strong{font-weight:600;color:var(--ink)}
+.aux-native .aux-unmatched-devices span{font-size:10px;color:var(--muted)}
+.aux-native .aux-unmatched-groups{display:flex;gap:6px;flex-wrap:wrap}
+.aux-native .aux-unmatched-groups button{display:flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid var(--line);border-radius:4px;color:var(--ink);background:var(--surface-soft);font-size:11px}
+.aux-native .aux-unmatched-groups button[aria-expanded=true]{border-color:var(--blue);color:var(--blue)}
+.aux-native .aux-unmatched-groups .icon{width:16px;height:16px}
+.aux-native .aux-unmatched-groups button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+/* Selected overview: complete type totals in the existing two-by-three card. */
+.aux-native .station-environment-panel{container-type:inline-size}
+.aux-app.aux-native[data-theme] .environment-facts[data-type-summary=true]{display:block;flex:0 0 auto;height:auto;padding:0;overflow:visible}
+.aux-native .environment-type-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:42px;padding:8px 12px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}
+.aux-native .environment-type-summary>span:first-child b{font-size:22px;line-height:1.2;color:var(--blue);font-weight:650}
+.aux-native .environment-type-summary [data-summary-abnormal]{color:var(--amber)}
+.aux-native .environment-type-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.aux-app.aux-native[data-theme] .environment-facts .environment-type-tile{display:grid;grid-template-columns:42px minmax(0,1fr) 10px;align-items:center;gap:10px;min-width:0;min-height:84px;margin:0;padding:10px 12px;text-align:left;background:var(--surface);border:0;border-radius:0;color:var(--ink)}
+.aux-app.aux-native[data-theme] .environment-facts .environment-type-tile:nth-child(odd){border-right:1px solid var(--line)}
+.aux-app.aux-native[data-theme] .environment-facts .environment-type-tile:nth-child(n+3){border-top:1px solid var(--line)}
+.aux-app.aux-native[data-theme] .environment-facts .environment-type-tile:hover{background:var(--surface-hover)}
+.aux-app.aux-native[data-theme] .environment-facts .environment-type-tile:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.aux-app.aux-native[data-theme] .environment-type-tile>.environment-type-symbol{display:grid;place-items:center;width:42px;height:44px;border-radius:8px;background:var(--blue-soft)}
+.aux-native .environment-type-symbol .icon{width:30px;height:30px;filter:var(--icon-filter,none)}
+.aux-native :is([data-open-environment-type=sensor],[data-open-environment-type=fan]) .environment-type-symbol{background:var(--green-soft)}
+.aux-native :is([data-open-environment-type=sensor],[data-open-environment-type=fan]) .environment-type-symbol .icon{filter:var(--green-icon-filter,none)}
+.aux-app.aux-native[data-theme] .environment-type-tile>.environment-type-copy{display:grid;gap:3px;min-width:0;color:var(--ink)}
+.aux-app.aux-native[data-theme] .environment-type-copy .environment-type-name{font-size:13px;line-height:1.2;font-weight:600;overflow-wrap:anywhere}
+.aux-native .environment-type-total{display:flex;align-items:baseline;gap:5px;line-height:1.2}
+.aux-native .environment-type-total b{font-size:22px;font-weight:650;color:var(--ink)}
+.aux-native .environment-type-total small{font-size:11px;color:var(--muted)}
+.aux-native .environment-type-tile[data-has-abnormal=true] .environment-type-name{color:var(--amber)}
+.aux-native .environment-type-quality{font-size:10px;line-height:1.4;color:var(--muted);white-space:nowrap}
+.aux-native .environment-type-quality b{font-weight:400;font-variant-numeric:tabular-nums}
+.aux-native .environment-type-tile>.environment-type-chevron{width:12px;height:16px;opacity:.65;filter:var(--icon-filter,none)}
+.aux-native .environment-type-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:35px;padding:8px 12px;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}
+.aux-app.aux-native[data-theme] .environment-facts .environment-type-footer button{display:inline-flex;align-items:center;flex-direction:row;gap:4px;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--blue);font-size:11px;white-space:nowrap}
+.aux-native .environment-type-footer .icon{width:12px;height:12px}
+@container (max-width:360px){
+ .aux-app.aux-native[data-theme] .environment-facts .environment-type-tile{grid-template-columns:32px minmax(0,1fr) 8px;gap:7px;padding-inline:9px}
+ .aux-app.aux-native[data-theme] .environment-type-tile>.environment-type-symbol{width:32px;height:38px}
+ .aux-native .environment-type-symbol .icon{width:25px;height:25px}
+}
+@media(max-width:740px){
+ .aux-native .station-column.left>.station-environment-panel{grid-column:1/-1}
 }

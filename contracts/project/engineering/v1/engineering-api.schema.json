@@ -147,6 +147,14 @@
         "expectedSetupRowVersion": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "stage": {
+          "enum": [
+            "structure",
+            "runtime",
+            "layout",
+            "layout"
+          ]
         }
       }
     },
@@ -199,6 +207,12 @@
         "planCreatedAtUtc": {
           "type": "string",
           "format": "date-time"
+        },
+        "stage": {
+          "enum": [
+            "layout"
+          ],
+          "description": "Explicit layout-only regeneration; must match the issued plan and token."
         }
       }
     },
@@ -420,6 +434,12 @@
         },
         "cadConversionEnabled": {
           "type": "boolean"
+        },
+        "auxiliaryStructureEnabled": {
+          "type": "boolean"
+        },
+        "pdfImportEnabled": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -535,7 +555,7 @@
         },
         "files": {
           "type": "array",
-          "maxItems": 32,
+          "maxItems": 1024,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -583,6 +603,11 @@
               },
               "sheetName": {
                 "type": "string"
+              },
+              "rowCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2000
               }
             },
             "required": [
@@ -599,7 +624,15 @@
           "type": "array",
           "maxItems": 2000,
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "recognition": {
+                "$ref": "#/$defs/nameRecognition"
+              },
+              "structure": {
+                "$ref": "#/$defs/nameStructure"
+              }
+            }
           }
         },
         "channels": {
@@ -642,6 +675,161 @@
         "planToken": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "generationKind": {
+          "enum": [
+            "auxiliary_structure",
+            "auxiliary_runtime"
+          ]
+        },
+        "publicationIssues": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 512
+              }
+            }
+          }
+        },
+        "auxiliaryAnalysis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceRows",
+            "inputSlots",
+            "outputRows",
+            "reservedRows",
+            "equipmentCount",
+            "placedEquipment",
+            "enabledModules",
+            "records",
+            "selectedPages",
+            "drawings",
+            "equipmentLocations"
+          ],
+          "properties": {
+            "sourceRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "inputSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "outputRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "reservedRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "equipmentCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "placedEquipment": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "records": {
+              "type": "array",
+              "maxItems": 2000,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "recognition": {
+                    "$ref": "#/$defs/nameRecognition"
+                  },
+                  "structure": {
+                    "$ref": "#/$defs/nameStructure"
+                  }
+                }
+              }
+            },
+            "selectedPages": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object"
+              }
+            },
+            "drawings": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object"
+              }
+            },
+            "enabledModules": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 8,
+              "items": {
+                "enum": [
+                  "general",
+                  "fire",
+                  "security",
+                  "environment",
+                  "monitoring",
+                  "power",
+                  "water",
+                  "lighting"
+                ]
+              }
+            },
+            "equipmentLocations": {
+              "type": "array",
+              "maxItems": 2000,
+              "items": {
+                "type": "object"
+              }
+            },
+            "recognitionRuleVersion": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "automaticallyGroupedRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "reviewRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "preservedRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            }
+          }
+        },
+        "runtimePurpose": {
+          "enum": [
+            "field",
+            "simulation"
+          ]
         }
       },
       "required": [
@@ -733,6 +921,218 @@
         "sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "pdfUpload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "uploadId",
+        "fileId",
+        "sha256",
+        "totalBytes",
+        "offset",
+        "contentBase64"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "uploadId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "fileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "totalBytes": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 134217728
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 134217728
+        },
+        "contentBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1398108
+        }
+      }
+    },
+    "pdfUploaded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "uploadId",
+        "fileId",
+        "sha256",
+        "nextOffset",
+        "complete",
+        "activeRevisionChanged"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "uploadId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "fileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "nextOffset": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 134217728
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "activeRevisionChanged": {
+          "const": false
+        }
+      }
+    },
+    "nameRecognition": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "ruleVersion",
+        "originalName",
+        "normalizedName",
+        "direction",
+        "status",
+        "bindingEligible",
+        "device",
+        "signal",
+        "prefixes"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "ruleVersion": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "originalName": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "normalizedName": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "direction": {
+          "enum": [
+            "input",
+            "output",
+            "unknown"
+          ]
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "partial",
+            "ambiguous",
+            "unmatched",
+            "reserved",
+            "system",
+            "invalid"
+          ]
+        },
+        "bindingEligible": {
+          "const": false
+        },
+        "device": {
+          "type": "object"
+        },
+        "signal": {
+          "type": "object"
+        },
+        "prefixes": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "nameStructure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "automatic",
+        "module",
+        "groupName",
+        "ruleId",
+        "application"
+      ],
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "module": {
+          "enum": [
+            "general",
+            "fire",
+            "security",
+            "environment",
+            "monitoring",
+            "power",
+            "water",
+            "lighting"
+          ]
+        },
+        "groupName": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "ruleId": {
+          "type": "string",
+          "pattern": "^structure\\.[A-Za-z0-9.]+$",
+          "maxLength": 64
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "application": {
+          "enum": [
+            "generated",
+            "preserved",
+            "separate",
+            "output_preserved",
+            "reserved"
+          ]
         }
       }
     }

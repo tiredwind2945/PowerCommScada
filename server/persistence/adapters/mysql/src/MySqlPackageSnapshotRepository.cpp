@@ -41,7 +41,7 @@ DbResult<PackageSnapshotResult> MySqlPackageSnapshotRepository::captureInstance(
     const auto access = m_impl->owner.verifyAccess(QStringLiteral("mysql-package-snapshot"));
     if (!access) return R::failure(access.error());
     try {
-        require(bool(sink) && options.maximumRecordBytes && options.maximumRecordBytes <= 128ULL * 1024 * 1024
+        require(bool(sink) && options.maximumRecordBytes && options.maximumRecordBytes <= 192ULL * 1024 * 1024
             && options.maximumRecords && options.maximumTotalBytes >= options.maximumRecordBytes
             && options.timeoutMilliseconds > 0 && options.timeoutMilliseconds <= 3600000,
             QStringLiteral("PACKAGE_SNAPSHOT_OPTIONS_INVALID"));

@@ -7,9 +7,9 @@ const binarySignals=Object.freeze({
 });
 export function compactSignalLabel(deviceName,label){
   const name=String(deviceName||''),full=String(label||'');
-  if(!name||!full.startsWith(name))return full;
+  if(!name||!full.toLowerCase().startsWith(name.toLowerCase()))return full;
   const suffix=full.slice(name.length);
-  return /^[\s·:：*＊]/.test(suffix)?suffix.replace(/^[\s·:：*＊]+/,'')||full:full;
+  return /^[\s·:：*＊#_\-]/.test(suffix)?suffix.replace(/^[\s·:：*＊#_\-]+/,'')||full:full;
 }
 // Compact only the calendar display; exact source text remains in the tooltip.
 // Truncate to milliseconds without rounding into another second or changing

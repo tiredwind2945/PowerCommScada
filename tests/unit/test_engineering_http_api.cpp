@@ -64,7 +64,7 @@ public:
 struct Harness {
     std::shared_ptr<State> s=initial();identity::BoundedAuthenticationWorker auth{[state=s](QString*){return std::make_unique<AuthBackend>(state);}};
     app::EngineeringHttpApi api;
-    Harness(integration::cad::DwgConverter converter={}):api(auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};},std::move(converter)){if(!auth.start())qFatal("authentication worker failed");}
+    Harness(integration::cad::DwgConverter converter={},integration::cad::PdfReader reader={}):api(auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};},std::move(converter),std::move(reader)){if(!auth.start())qFatal("authentication worker failed");}
     ~Harness(){api.stop();auth.stop();}
     transport::HttpRequest request(QString action="setup",bool post=false) {
         transport::HttpRequest r;r.method=post?"POST":"GET";r.path="/api/v1/engineering/"+action;r.query="projectId=project-1";
@@ -82,6 +82,37 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void runtimeCandidateCheckSkipsPdfAndCannotAuthorizeStructureGeneration(){
+        int pdfCalls=0;Harness h({},[&](QByteArrayView,const std::function<bool()> &){++pdfCalls;return integration::cad::PdfReadResult{};});
+        auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);const auto structure=planAuxiliaryStructure(h.s->snapshot,{});QVERIFY(structure.ready);input["generated"]=structure.projection.generated;
+        h.s->snapshot.directory={"project-1","draft-1",1,equipment::encodeEquipmentDirectory(structure.projection.directory)};h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        auto request=h.planRequest();auto body=h.base();body["stage"]="runtime";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        const auto response=wait(h.api.plan(request));QCOMPARE(response.status,200);const auto plan=json(response);QVERIFY(!plan["ready"].toBool());QCOMPARE(plan["generationKind"].toString(),QString("auxiliary_runtime"));QCOMPARE(pdfCalls,0);QVERIFY(!plan["auxiliaryAnalysis"].toObject()["records"].toArray().isEmpty());
+        QCOMPARE(wait(h.api.generate(h.generateRequest(plan))).status,409);QCOMPARE(h.s->writes.load(),0);
+    }
+    void pdfChunksRequireCurrentSameGrantAndBecomeOriginalOnlyOnSave() {
+        Harness h({},[](QByteArrayView,const std::function<bool()> &){return integration::cad::PdfReadResult{};});
+        const QByteArray raw="%PDF-1.7\nprivate drawing bytes\n%%EOF\n";
+        const auto sha=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+        auto request=h.request("pdf-upload",true);
+        request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"uploadId","upload-1"},{"fileId","pdf-1"},{"sha256",sha},{"totalBytes",raw.size()},{"offset",0},{"contentBase64",QString::fromLatin1(raw.toBase64())}}).toJson(QJsonDocument::Compact);
+        auto bad=request;bad.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.uploadPdf(bad)).status,403);
+        bad=request;bad.headers["origin"]="https://attacker.example";QCOMPARE(wait(h.api.uploadPdf(bad)).status,403);
+        {QMutexLocker lock(&h.s->mutex);auto all=permissions();all.removeAll("project.import");h.s->authorization.bindings={binding(all),binding({"project.import"})};}
+        QCOMPARE(wait(h.api.uploadPdf(request)).status,403);
+        {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding(permissions())};}
+        auto response=wait(h.api.uploadPdf(request));QCOMPARE(response.status,200);QVERIFY(json(response)["complete"].toBool());
+        QCOMPARE(h.s->factories.load(),0);QCOMPARE(h.s->writes.load(),0);
+        auto input=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
+        input["drawings"]=QJsonArray{QJsonObject{{"fileId","pdf-1"},{"name","plan.pdf"},{"format","pdf"},{"sha256",sha},{"uploadId","upload-1"},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}}};
+        auto save=h.request("setup",true);auto body=h.base();body["operationId"]="save-pdf-1";body["setup"]=input;save.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        response=wait(h.api.save(save));QCOMPARE(response.status,200);QCOMPARE(h.s->writes.load(),1);
+        const auto stored=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["drawings"].toArray()[0].toObject();
+        QVERIFY(!stored.contains("uploadId"));QCOMPARE(QByteArray::fromBase64(stored["contentBase64"].toString().toLatin1()),raw);
+        QVERIFY(h.s->snapshot.project.activeRevisionId.isEmpty());
+        Harness absent;auto disabled=absent.request("pdf-upload",true);disabled.body=request.body;QCOMPARE(wait(absent.api.uploadPdf(disabled)).status,503);
+    }
     void publishedConfigurationReadsActualObjectsWithoutWriting() {
         Harness h;
         auto &s=h.s->snapshot;

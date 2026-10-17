@@ -10,7 +10,7 @@ namespace powercommscada::project {
 
 struct PackageCaptureLimits {
     PackageLimits package;
-    quint32 maximumRecordBytes = 16 * 1024 * 1024;
+    quint32 maximumRecordBytes = 192 * 1024 * 1024;
 };
 
 /// Server-owned callbacks. A missing fresh authorization gate fails closed.

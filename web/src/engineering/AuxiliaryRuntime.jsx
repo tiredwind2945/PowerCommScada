@@ -1,0 +1,47 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {createSetupClient} from './setup-client.mjs';
+import {createEquipmentClient} from '../../features/equipment/client.mjs';
+import {runtimeRows,runtimeCsv,importRuntimeCsv} from './auxiliary-runtime.mjs';
+import {PointRecognitionPanel} from './PointRecognitionPanel.jsx';
+
+export function AuxiliaryRuntime({context,state,onSaved,onPendingChange}){
+ const [recognitionRecords,setRecognitionRecords]=useState([]);
+ const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[unknown,setUnknown]=useState(false),[message,setMessage]=useState(''),[rows,setRows]=useState([]),[sources,setSources]=useState([]),[purpose,setPurpose]=useState('field'),[confirmed,setConfirmed]=useState(false),[issues,setIssues]=useState([]);
+ const alive=useRef(true),working=useRef(false);useEffect(()=>()=>{alive.current=false;},[]);
+ useEffect(()=>{onPendingChange?.(busy||dirty||unknown);},[busy,dirty,unknown]);
+ const client=()=>createSetupClient({...context,isCurrent:()=>alive.current});
+ const fields=s=>({revisionId:s.revisionId,expectedRevisionRowVersion:s.revisionRowVersion,expectedSetupRowVersion:s.setupRowVersion});
+ function error(e){if(!alive.current)return;setMessage(e.message);if(e.operationId)setUnknown(true);if(e.status===401)context.onSessionExpired?.();}
+ async function begin(){if(working.current)return;working.current=true;setBusy(true);setMessage('正在读取监测点与节点目录…');
+  try{const s=await client().read(context.revisionId);const [plan,equipment]=await Promise.all([client().plan({...fields(s),stage:'runtime'}),createEquipmentClient(context).draft()]);if(!alive.current)return;
+   setRecognitionRecords(plan.auxiliaryAnalysis.records);setRows(runtimeRows(plan.auxiliaryAnalysis.records,equipment.directory,s.setup.auxiliaryDraft.runtime?.mappings));setSources(s.setup.sources.map(source=>({...source,nodeId:source.nodeId||(s.nodeIds.length===1?s.nodeIds[0]:''),port:source.port||2404,commonAddress:source.commonAddress||1})));setPurpose(s.setup.auxiliaryDraft.runtime?.purpose||'field');setConfirmed(false);setIssues([]);setUnknown(false);setDirty(false);setOpen(true);setMessage('地址与 ASDU 类型须来自装置点表；原表只有序号时，请补充地址映射。');
+  }catch(e){error(e);}finally{working.current=false;if(alive.current)setBusy(false);}
+ }
+ const change=()=>{setDirty(true);setConfirmed(false);setIssues([]);};
+ function sourceEdit(i,key,value){setSources(values=>values.map((s,j)=>i===j?{...s,[key]:value}:s));change();}
+ function download(){const url=URL.createObjectURL(new Blob([runtimeCsv(rows)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='采集地址映射.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ async function upload(file){if(!file)return;try{if(file.size>2*1024*1024)throw Error('CSV 不得超过 2 MiB。');const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());setRows(importRuntimeCsv(text,rows));change();setMessage('地址映射已读取，尚未保存或发布。');}catch(e){error(e);}}
+ async function generate(){if(working.current||unknown)return;working.current=true;setBusy(true);setIssues([]);setMessage('正在校验地址、类型和现有绑定…');
+  try{const sc=client(),latest=await sc.read(context.revisionId);if(latest.revisionRowVersion!==state.revisionRowVersion)throw Error('工程已被修改，请重新读取后再编辑采集配置。');
+   const {generatedTemplateVersion,...input}=structuredClone(latest.setup);input.sources=sources;input.auxiliaryDraft.runtime={schemaVersion:1,purpose,confirmed,mappings:rows.map(r=>r.mapping)};
+   await sc.save({...fields(latest),setup:input});setDirty(false);const saved=await sc.read(context.revisionId),f=fields(saved),plan=await sc.plan(f);
+   if(!alive.current)return;setIssues(plan.issues);if(!plan.ready){await onSaved(saved);setMessage(`采集资料已保存，仍有 ${plan.issueCount} 项需要处理。`);return;}
+   await sc.generate({...f,planSha256:plan.planSha256,planToken:plan.planToken,planCreatedAtUtc:plan.planCreatedAtUtc});const result=await sc.read(context.revisionId);await onSaved(result);if(!alive.current)return;setOpen(false);setMessage(`采集配置已生成：${result.channelCount} 条通道、${result.pointCount} 个逻辑点。可以检查并发布。`);
+  }catch(e){error(e);}finally{working.current=false;if(alive.current)setBusy(false);}
+ }
+ const disabled=busy||context.locked||unknown,complete=rows.length>0&&rows.every(r=>Number.isInteger(r.mapping.ioa)&&Number.isInteger(r.mapping.typeId));
+ const runtime=state.setup.auxiliaryDraft.runtime;
+ return <section className="ps-card" aria-label="采集运行配置"><div className="ps-card-title"><h2>采集运行配置</h2><button disabled={disabled} onClick={()=>void begin()}>{state.channelCount?'编辑采集配置':'补齐采集配置'}</button></div>
+  <p>{state.channelCount?`${state.channelCount} 条采集通道 · ${state.pointCount} 个逻辑点及设备绑定`:'设备结构和图纸已保存；生成采集通道与逻辑点后才可发布。'} {runtime?.purpose==='simulation'&&<strong className="ps-tag">隔离模拟评审 · 非现场参数</strong>}</p>
+  {message&&<p role="status">{message}</p>}
+  {open&&<><fieldset disabled={disabled}><div className="ps-grid"><label>配置用途<select value={purpose} onChange={e=>{setPurpose(e.target.value);change();}}><option value="field">现场配置</option><option value="simulation">隔离模拟评审（仅回环地址）</option></select></label></div>
+   {sources.map((s,i)=><div className="ps-source" key={s.channelId}><strong>{s.name} · IEC 60870-5-104</strong><div className="ps-grid"><label>采集节点<select value={s.nodeId} onChange={e=>sourceEdit(i,'nodeId',e.target.value)}><option value="">请选择登记节点</option>{state.nodeIds.map(n=><option key={n}>{n}</option>)}</select></label><label>装置 IP 地址<input value={s.remoteAddress} onChange={e=>sourceEdit(i,'remoteAddress',e.target.value)}/></label></div><details><summary>协议高级参数</summary><div className="ps-grid"><label>端口<input type="number" min="1" max="65535" value={s.port} onChange={e=>sourceEdit(i,'port',Number(e.target.value))}/></label><label>公共地址<input type="number" min="1" max="65534" value={s.commonAddress} onChange={e=>sourceEdit(i,'commonAddress',Number(e.target.value))}/></label><label>装置时区<input value={s.stationTimeZone} onChange={e=>sourceEdit(i,'stationTimeZone',e.target.value)}/></label></div></details></div>)}
+   <p>{rows.length} 个监测点 · {complete?'地址映射完整':'地址映射待补充'}。遥控、遥调原始行保留为资料，不生成控制动作。</p><button type="button" onClick={download}>下载地址映射模板</button> <label className="ps-file-action">导入填写后的 CSV<input type="file" accept=".csv" onChange={e=>{void upload(e.target.files[0]);e.target.value='';}}/></label>
+   <p>填写 IOA、ASDU 类型和单位。支持单点 1/30、双点 3/31、浮点模拟量 13/36；测点编码用于保持绑定身份。</p>
+   <label><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setDirty(true);}}/> 已核对采集连接及全部地址、类型和单位{purpose==='simulation'?'，确认这是隔离模拟配置':''}</label></fieldset>
+   {issues.length>0&&<ul>{issues.slice(0,12).map((issue,i)=><li key={i}>{issue.message}</li>)}</ul>}
+   <PointRecognitionPanel records={recognitionRecords}/>
+   <p><button className="ps-primary" disabled={disabled||!complete||!confirmed} onClick={()=>void generate()}>检查并生成采集配置</button> <button disabled={busy} onClick={()=>{setOpen(false);setDirty(false);}}>关闭</button></p></>}
+  {unknown&&<button disabled={busy} onClick={()=>void begin()}>重新读取并核验保存结果</button>}
+ </section>;
+}

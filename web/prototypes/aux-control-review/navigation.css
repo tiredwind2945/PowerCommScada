@@ -15,6 +15,7 @@
   height:100%;
   display:grid;
   grid-template-columns:minmax(0,1fr) clamp(180px,18vw,340px) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
   gap:14px;
   padding:0;
   border:0;
@@ -22,9 +23,9 @@
   background:transparent;
   box-shadow:none;
 }
-.bottom-nav-group{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;height:100%;gap:10px;min-width:0}
+.bottom-nav-group{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);align-items:center;height:100%;gap:10px;min-width:0;min-height:0}
 .bottom-nav-group.left,.bottom-nav-group.right{justify-content:stretch;padding:0}
-/* Six modules share equal side tracks; utilities must not reserve navigation space. */
+/* Enabled modules share one row on each side; utilities reserve no tracks. */
 .bottom-settings,.bottom-nav-group .bottom-nav-status{display:none}
 .bottom-module,.bottom-overview{
   position:relative;
@@ -153,3 +154,21 @@
   .bottom-overview small{font-size:8px;letter-spacing:0;margin-top:2px}
 }
 @media(prefers-reduced-motion:reduce){.bottom-module,.bottom-item-icon>.icon,.bottom-overview{transition:none}}
+/* Seven/eight-module projects need compact buttons sooner than six-module
+   projects. Keep these shared geometry rules across every optional skin. */
+@media(max-width:1100px){
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-module{height:44px;min-height:44px;align-self:center;flex-direction:column;gap:2px;padding:3px 2px;font-size:11px;line-height:1.2}
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-item-icon{width:17px;height:17px}
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-item-icon>.icon{width:16px;height:16px}
+}
+@media(max-width:640px){
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-module{height:48px;min-height:48px;gap:1px;padding:1px;font-size:9px;line-height:1.1}
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-item-icon{width:14px;height:14px}
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-item-icon>.icon{width:14px;height:14px}
+  html[data-nav-style] .bottom-nav-shell:has(.bottom-module:nth-child(4)) .bottom-item-label{white-space:normal;max-width:100%;word-break:break-all;text-align:center;letter-spacing:0;line-height:1.1}
+}
+@media(max-width:359px){
+  html[data-nav-style="angled"] .bottom-module{font-size:8px;padding:2px 1px}
+  html[data-nav-style="angled"] .bottom-item-icon{width:17px;height:17px}
+  html[data-nav-style="angled"] .bottom-item-label{white-space:normal;max-width:100%;word-break:break-all;text-align:center;line-height:1.1}
+}
