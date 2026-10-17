@@ -1,0 +1,69 @@
+/* One aligned desktop header shared by card and station overview. */
+@media (min-width:1001px) {
+  html[data-theme] .main:has(.overview-viewbar)>.context-row {
+    --overview-control-height:36px;
+    align-items:center;
+    gap:20px;
+    min-height:var(--overview-control-height);
+  }
+  html[data-theme] .main:has(.overview-viewbar) .page-heading>div {
+    display:flex;
+    align-items:center;
+    gap:16px;
+    height:var(--overview-control-height);
+  }
+  html[data-theme] .main:has(.overview-viewbar) .page-heading h1,
+  html[data-theme] .main:has(.overview-viewbar) .page-heading p {
+    display:flex;
+    align-items:flex-end;
+    height:var(--overview-control-height);
+    margin:0;
+    white-space:nowrap;
+    line-height:1.3;
+  }
+  html[data-theme] .main:has(.overview-viewbar) .page-heading h1 {font-size:24px}
+  html[data-theme] .main:has(.overview-viewbar) .page-heading p {font-size:12px;color:var(--muted)}
+  html[data-theme] .main:has(.overview-viewbar) .heading-actions {
+    height:var(--overview-control-height);
+    flex-wrap:nowrap;
+    align-items:center;
+    gap:10px;
+    margin:0;
+  }
+  html[data-theme] .main:has(.overview-viewbar) .overview-viewbar,
+  html[data-theme] .main:has(.overview-viewbar) .overview-tabs,
+  html[data-theme] .main:has(.overview-viewbar) .heading-actions>.site-select,
+  html[data-theme] .main:has(.overview-viewbar) .heading-actions>.button {
+    height:var(--overview-control-height);
+    min-height:var(--overview-control-height);
+    margin:0;
+  }
+  html[data-theme] .main:has(.overview-viewbar) .overview-tabs {display:flex;align-items:stretch;padding:0;overflow:hidden}
+  html[data-theme] .main:has(.overview-viewbar) .overview-tabs button {display:flex;align-items:center;justify-content:center;height:100%;padding:0 12px;line-height:1.3}
+  html[data-theme] .main:has(.overview-viewbar) .heading-actions>.site-select {padding-top:0;padding-bottom:0}
+  html[data-theme] .main:has(.overview-viewbar) .heading-actions>.button {padding-top:0;padding-bottom:0}
+}
+
+/* Module headers use the same horizontal title and 36px control rhythm. */
+@media (min-width:1001px) {
+  html[data-theme] .main.module-workspace>.context-row {
+    grid-template-columns:minmax(260px,1fr) auto;
+    gap:16px;
+    min-height:36px;
+  }
+  html[data-theme] .main.module-workspace .page-heading,
+  html[data-theme] .main.module-workspace .page-heading>div {min-width:0;width:100%}
+  html[data-theme] .main.module-workspace .page-heading>div {display:flex;align-items:baseline;gap:14px;height:36px}
+  html[data-theme] .main.module-workspace .page-heading h1 {display:block;height:auto;flex:0 0 auto;margin:0;font-size:24px;line-height:1.3;white-space:nowrap}
+  html[data-theme] .main.module-workspace .page-heading p {display:block;height:auto;min-width:0;max-width:none;margin:0;font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  html[data-theme] .main.module-workspace .heading-actions,
+  html[data-theme] .main.module-workspace>.context-row>.heading-actions>.toolbar,
+  html[data-theme] .main.module-workspace .heading-actions .toolbar-right {height:36px;align-items:center;flex-wrap:nowrap;gap:8px}
+  html[data-theme] .main.module-workspace>.context-row>.heading-actions>.toolbar {flex:0 0 auto}
+  html[data-theme] .main.module-workspace .heading-actions :is(.tabs,.button,.site-select,.filter-select,.check-label) {height:36px;min-height:36px;margin:0}
+  html[data-theme] .main.module-workspace .heading-actions :is(.button,.site-select,.filter-select) {padding-top:0;padding-bottom:0}
+  html[data-theme] .main.module-workspace .heading-actions .tabs {display:flex;align-items:stretch;padding:0;overflow:hidden}
+  html[data-theme] .main.module-workspace>.context-row>.heading-actions>.toolbar .tabs button {display:flex;align-items:center;justify-content:center;height:100%;padding:0 9px;line-height:1.3}
+  html[data-theme] .main.module-workspace .heading-actions .check-label {display:flex;align-items:center}
+  html[data-theme] .main.module-workspace .heading-actions .toolbar-right>.small {display:flex;align-items:center;height:36px}
+}

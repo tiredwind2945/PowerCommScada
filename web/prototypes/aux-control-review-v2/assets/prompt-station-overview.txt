@@ -1,0 +1,10 @@
+Use case: stylized-concept
+Asset type: central site-overview raster background for a light industrial auxiliary control web prototype.
+Primary request: Create a completely original conceptual aerial illustration of an electrical substation compound. This is a generic concept illustration, not a photograph or surveyed real site.
+Scene/backdrop: Near-white solid background #f5f8fb, non-transparent. The entire fenced compound is centered with a clear roughly 10 percent empty margin on all sides for later web annotations.
+Subject: At the back/top, three neat parallel rows of simplified outdoor electrical switchyard equipment. In the middle, two main power transformers. At the lower right, a modest white and gray control building with a pale blue roof. At the lower left, a smaller white and gray auxiliary building. Along the front, a simple internal paved lane and front entrance gate. Simple white-gray perimeter walls and only a few softly colored trees outside.
+Style/medium: Restrained, clean 2.5D architectural model bird's-eye view. Clear simplified equipment silhouettes, crisp edges, delicate realistic materials, coherent elevated perspective, pleasant professional engineering visualization.
+Composition/framing: Landscape 1536 by 1024 pixel target, 3:2 ratio. Show all buildings and the entire site, no cropping. Slightly elevated oblique bird's-eye camera, looking toward the back of the site.
+Lighting/mood: Soft daylight, subtle shadows, calm and legible.
+Color palette: Light gray ground, off-white and gray buildings, pale muted blue roofs, small amounts of gentle sage green planting. The overall image should remain bright and compatible with a light UI.
+Constraints: No text, letters, numbers, labels, annotations, markers, callouts, legends, UI frames, dashboard cards, HUD, glow effects, watermarks, people, vehicles, real brands, logos. No surrounding city or landscape clutter. No dramatic sky or nighttime lighting.
