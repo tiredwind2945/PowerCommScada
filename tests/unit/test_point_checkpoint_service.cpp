@@ -29,6 +29,7 @@ class TestPointCheckpointService : public QObject
     Q_OBJECT
 private slots:
     void coalescesLatestWhileWorkerIsBusy();
+    void pacesOnlySameStreamAndDrainsNewestSnapshotOnStop();
     void boundsPendingStreamsIncludingInFlight();
     void retriesFailedWriteWithoutClaimingSuccess();
     void drainsPendingViewsOnStop();
@@ -57,6 +58,39 @@ void TestPointCheckpointService::coalescesLatestWhileWorkerIsBusy()
     release.release(2);
     QTRY_COMPARE_WITH_TIMEOUT(service.savedCount(), quint64{2}, 3000);
     QCOMPARE(written, (QList<quint64>{1, 3}));
+}
+
+void TestPointCheckpointService::pacesOnlySameStreamAndDrainsNewestSnapshotOnStop()
+{
+    QSemaphore entered;
+    QList<QPair<QString, quint64>> written;
+    app::PointCheckpointService service(
+        [&](const realtime::PointCheckpoint &checkpoint) {
+            written.append({checkpoint.nodeId, checkpoint.nextSequence});
+            entered.release();
+            return persistence::DbResult<void>::success();
+        }, nullptr, std::chrono::seconds(10), std::chrono::milliseconds(500));
+    QVERIFY(service.submit(snapshot(QStringLiteral("node-1"), 1)));
+    QVERIFY(entered.tryAcquire(1, 3000));
+    QTRY_COMPARE(service.savedCount(), quint64{1});
+    for (quint64 sequence = 2; sequence <= 100; ++sequence)
+        QVERIFY(service.submit(snapshot(QStringLiteral("node-1"), sequence)));
+    QTest::qWait(100);
+    QCOMPARE(service.savedCount(), quint64{1});
+    QCOMPARE(service.coalescedCount(), quint64{98});
+    // Another stream is ready immediately despite node-1's paced snapshot.
+    QVERIFY(service.submit(snapshot(QStringLiteral("node-2"), 1)));
+    QVERIFY(entered.tryAcquire(1, 200));
+    QTRY_COMPARE(service.savedCount(), quint64{2});
+    QCOMPARE(written.last(), qMakePair(QStringLiteral("node-2"), quint64{1}));
+    QTRY_COMPARE_WITH_TIMEOUT(service.savedCount(), quint64{3}, 2000);
+    QCOMPARE(written.last(), qMakePair(QStringLiteral("node-1"), quint64{100}));
+    QVERIFY(service.submit(snapshot(QStringLiteral("node-1"), 101)));
+    service.stop();
+    QCOMPARE(service.savedCount(), quint64{4});
+    QCOMPARE(written.last(), qMakePair(QStringLiteral("node-1"), quint64{101}));
+    QCOMPARE(service.pendingStreams(), qsizetype{0});
+    QCOMPARE(service.droppedOnStopCount(), quint64{0});
 }
 
 void TestPointCheckpointService::boundsPendingStreamsIncludingInFlight()

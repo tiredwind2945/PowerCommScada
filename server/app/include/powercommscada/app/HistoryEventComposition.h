@@ -4,7 +4,8 @@
 #include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/event/IEventConsumerRepository.h"
 #include <QThreadPool>
-#include <QTimer>
+#include <QMutex>
+#include <QWaitCondition>
 #include <atomic>
 
 namespace powercommscada::app {
@@ -15,7 +16,11 @@ struct EventHistoryRecoveryPoll {
 class EventHistoryRecoveryService final : public QObject {
 public:
     using Poll = std::function<EventHistoryRecoveryPoll(std::optional<event::EventStreamId>)>;
+    // Construct and release repository-owning polls inside one synchronous
+    // worker loop, including idle waits and failure-driven reconnection.
+    using PollFactory = std::function<Poll()>;
     explicit EventHistoryRecoveryService(Poll poll, QObject *parent = nullptr);
+    explicit EventHistoryRecoveryService(PollFactory factory, QObject *parent = nullptr);
     ~EventHistoryRecoveryService() override;
     void start();
     void stop();
@@ -24,12 +29,13 @@ public:
     quint64 failureCount() const { return m_failures.load(); }
     bool healthy() const { return m_healthy.load(); }
 private:
-    void poll();
-    Poll m_poll;
+    void run();
+    PollFactory m_factory;
     QThreadPool m_pool;
-    QTimer m_timer;
+    QMutex m_mutex;
+    QWaitCondition m_wake;
     std::optional<event::EventStreamId> m_after;
-    std::atomic_bool m_busy{false}, m_stopping{true}, m_healthy{true};
+    std::atomic_bool m_stopping{true}, m_healthy{true};
     std::atomic<quint64> m_processed{0}, m_recorded{0}, m_failures{0};
 };
 std::unique_ptr<EventHistoryRecoveryService> createMySqlEventHistoryRecovery(

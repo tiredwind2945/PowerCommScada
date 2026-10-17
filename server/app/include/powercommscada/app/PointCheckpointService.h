@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <QThreadPool>
 #include <QTimer>
+#include <QWaitCondition>
 
 #include <functional>
 #include <chrono>
@@ -27,7 +28,8 @@ public:
 
     explicit PointCheckpointService(
         Persist persist, QObject *parent = nullptr,
-        std::chrono::milliseconds stopDrainBudget = std::chrono::seconds(10));
+        std::chrono::milliseconds stopDrainBudget = std::chrono::seconds(10),
+        std::chrono::milliseconds minimumWriteInterval = std::chrono::milliseconds(0));
     ~PointCheckpointService() override;
     bool submit(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void stop();
@@ -47,11 +49,13 @@ private:
     QHash<QString, std::shared_ptr<const realtime::PointPartitionSnapshot>> m_pending;
     QString m_inFlightKey;
     QThreadPool m_pool;
+    QWaitCondition m_available;
     QTimer m_retry;
     bool m_running = false;
     bool m_waitingRetry = false;
     bool m_stopping = false;
     std::chrono::milliseconds m_stopDrainBudget;
+    std::chrono::milliseconds m_minimumWriteInterval;
     std::chrono::steady_clock::time_point m_stopDeadline;
     quint64 m_saved = 0;
     quint64 m_failures = 0;

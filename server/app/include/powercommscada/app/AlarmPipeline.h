@@ -8,6 +8,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QThreadPool>
+#include <QWaitCondition>
 #include <QSet>
 #include <deque>
 #include <functional>
@@ -19,7 +20,7 @@ struct AlarmBoundaryCapture {
     realtime::UtcInstant capturedTime;
 };
 
-// One ordered non-coalescing worker; SQL handles never leave a job's thread.
+// One ordered non-coalescing worker; repositories live only on its drain thread.
 class AlarmPipeline final : public QObject
 {
 public:
@@ -69,6 +70,7 @@ private:
     alarm::AlarmRuntimeProcessor::State m_state;
     mutable QMutex m_mutex;
     QThreadPool m_pool;
+    QWaitCondition m_workAvailable;
     std::deque<Work> m_pending;
     QHash<QString, QString> m_current;
     QSet<QString> m_faulted;

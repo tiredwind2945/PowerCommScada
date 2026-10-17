@@ -67,6 +67,10 @@ signals:
     void alarmBoundaryAccepted(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void alarmBatchAccepted(const realtime::PointPartitionBatch &batch);
     void pointStateChanged(const QString &nodeId, const QString &projectId);
+    // Display invalidation distinguishes complete partition transitions from
+    // accepted point deltas; event/alarm consumers retain their original FIFO.
+    void pointPartitionChanged(const QString &nodeId, const QString &projectId);
+    void pointValuesChanged(const realtime::PointPartitionBatch &batch);
     // 仅当前节点会话成功应用的原始增量；消费者必须自行异步持久化。
     void pointBatchAccepted(
         const realtime::PointPartitionBatch &batch,

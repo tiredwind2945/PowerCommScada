@@ -16,6 +16,7 @@ struct RealtimePointSetWebSocketApi::Client
     transport::HttpRequest request;
     QString projectId;
     QSet<QString> nodeIds;
+    QHash<QString, QSet<QString>> pointIds;
     QByteArray lastState;
     bool pending = false;
     bool dirty = false;
@@ -39,9 +40,21 @@ RealtimePointSetWebSocketApi::RealtimePointSetWebSocketApi(
     : QObject(parent), m_http(http), m_allowedOrigins(std::move(allowedOrigins)),
       m_recheck(this), m_flush(this)
 {
-    if (ingress)
-        connect(ingress, &ForwardIngress::pointStateChanged,
+    if (ingress) {
+        connect(ingress, &ForwardIngress::pointPartitionChanged,
                 this, &RealtimePointSetWebSocketApi::pointChanged);
+        connect(ingress, &ForwardIngress::pointValuesChanged, this,
+            [this](const realtime::PointPartitionBatch &batch) {
+                const auto clients = m_clients.values();
+                for (const auto &client : clients) {
+                    if (client->dirty || client->projectId != batch.identity.projectId) continue;
+                    const auto points = client->pointIds.constFind(batch.identity.nodeId);
+                    if (points == client->pointIds.cend()) continue;
+                    for (const auto &update : batch.updates)
+                        if (points->contains(update.point.pointId)) { client->dirty = true; break; }
+                }
+            });
+    }
     m_recheck.setObjectName(QStringLiteral("realtimePointSetRecheck"));
     m_recheck.setInterval(10000);
     connect(&m_recheck, &QTimer::timeout, this, [this] {
@@ -81,7 +94,10 @@ void RealtimePointSetWebSocketApi::accept(
     client->peer = peer;
     client->request = request;
     client->projectId = query.projectId;
-    for (const auto &reference : query.points) client->nodeIds.insert(reference.nodeId);
+    for (const auto &reference : query.points) {
+        client->nodeIds.insert(reference.nodeId);
+        client->pointIds[reference.nodeId].insert(reference.pointId);
+    }
     m_clients.insert(peer, client);
     connect(peer, &transport::IWebSocketPeer::disconnected,
             this, [this, peer] { m_clients.remove(peer); });

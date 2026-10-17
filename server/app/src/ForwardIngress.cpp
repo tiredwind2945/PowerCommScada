@@ -334,6 +334,7 @@ bool ForwardIngress::adoptCommittedSingleNode(
                 it->pointPartitions.insert(task.projectId,
                     std::make_shared<realtime::PointPartitionStore>());
             emit pointStateChanged(it->registration.nodeId, task.projectId);
+            emit pointPartitionChanged(it->registration.nodeId, task.projectId);
             if (!m_bindingsLoader
                 || m_pendingBindingLoads >= MaximumPendingBindingLoads) {
                 queued = false;
@@ -421,8 +422,10 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         m_activeNodes.insert(nodeId, session);
         connect(session, &integration::forward_::ForwardTlsSession::pointSnapshotInstalled,
             this, [this, session, nodeId](const QString &projectId) {
-                if (m_activeNodes.value(nodeId) == session)
+                if (m_activeNodes.value(nodeId) == session) {
                     emit alarmBoundaryAccepted(session->pointSnapshot(projectId));
+                    emit pointPartitionChanged(nodeId, projectId);
+                }
             });
         connect(session, &integration::forward_::ForwardTlsSession::eventBatchReceived,
             this, [this, session, nodeId](const QByteArray &payload) {
@@ -488,6 +491,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 this, [this, session, nodeId](
                     const realtime::PointPartitionBatch &batch) {
             if (m_activeNodes.value(nodeId) != session) return;
+            emit pointValuesChanged(batch);
             emit alarmBatchAccepted(batch);
             for (auto peer = m_trustedPeers.cbegin(); peer != m_trustedPeers.cend(); ++peer) {
                 if (peer->registration.nodeId != nodeId) continue;
@@ -509,8 +513,10 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 if (peer->registration.nodeId != nodeId) continue;
                 for (auto partition = peer->pointPartitions.cbegin();
                      partition != peer->pointPartitions.cend(); ++partition)
-                    if (partition.value() && partition.value()->readSnapshot())
+                    if (partition.value() && partition.value()->readSnapshot()) {
                         emit pointStateChanged(nodeId, partition.key());
+                        emit pointPartitionChanged(nodeId, partition.key());
+                    }
             }
         }
     });

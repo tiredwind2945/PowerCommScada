@@ -182,6 +182,7 @@ private slots:
     void responseTimeoutDiscardsLateAuthorization();
     void subscriptionChecksOriginCookieAndUnknownMessages();
     void subscriptionRechecksIdleAuthorizationAndCoalescesChanges();
+    void subscriptionRefreshesOnlyChangedPointSetsAndWholePartitionTransitions();
     void subscriptionBoundsQueueAndReportsResync();
     void subscriptionCapacityAndAuthenticationFailureAreBounded();
     void subscriptionWithoutIngressReturnsUnavailable();
@@ -505,7 +506,7 @@ void TestRealtimePointSetApi::subscriptionRechecksIdleAuthorizationAndCoalescesC
     const int initialReads = identity->reads.load();
     data->nextSequence += 100;
     for (int i = 0; i < 100; ++i)
-        emit ingress.pointStateChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
+        emit ingress.pointPartitionChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
     QTRY_COMPARE_WITH_TIMEOUT(peer.sent.size(), 2, 3000);
     QCOMPARE(identity->reads.load(), initialReads + 1);
     const auto current = QJsonDocument::fromJson(peer.sent.last()).object()
@@ -523,6 +524,48 @@ void TestRealtimePointSetApi::subscriptionRechecksIdleAuthorizationAndCoalescesC
     QTRY_VERIFY_WITH_TIMEOUT(peer.closed, 3000);
     QCOMPARE(peer.sent.size(), 2);
     QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionRefreshesOnlyChangedPointSetsAndWholePartitionTransitions()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant(QStringLiteral("point-1")), grant(QStringLiteral("point-2"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    auto second = data->points.value(QStringLiteral("point-1"));
+    second.pointId = QStringLiteral("point-2");
+    data->points.insert(second.pointId, second);
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [data](QStringView, QStringView) { return data; });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {QStringLiteral("https://scada.example.com")});
+    Peer firstPeer, secondPeer;
+    subscriptions.accept(request(identity), &firstPeer);
+    subscriptions.accept(request(identity, {QJsonObject{{"nodeId", "node-1"}, {"pointId", "point-2"}}}), &secondPeer);
+    QTRY_COMPARE(firstPeer.sent.size(), 1);
+    QTRY_COMPARE(secondPeer.sent.size(), 1);
+    const int initialReads = identity->reads.load();
+    realtime::PointPartitionBatch changed{data->identity, data->sessionEpoch, {{data->nextSequence, second}}};
+    ++data->nextSequence;
+    auto unrelated = changed;
+    unrelated.identity.projectId = QStringLiteral("other-project");
+    emit ingress.pointValuesChanged(unrelated);
+    unrelated = changed;
+    unrelated.identity.nodeId = QStringLiteral("other-node");
+    emit ingress.pointValuesChanged(unrelated);
+    // A burst on point-2 must leave point-1's socket and authorization idle.
+    for (int i = 0; i < 100; ++i) emit ingress.pointValuesChanged(changed);
+    QTRY_COMPARE(secondPeer.sent.size(), 2);
+    QCOMPARE(firstPeer.sent.size(), 1);
+    QCOMPARE(identity->reads.load(), initialReads + 1);
+    data->availability = realtime::PartitionAvailability::Stale;
+    emit ingress.pointPartitionChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
+    QTRY_COMPARE(firstPeer.sent.size(), 2);
+    QTRY_COMPARE(secondPeer.sent.size(), 3);
+    QCOMPARE(identity->reads.load(), initialReads + 3);
+    const auto states = QJsonDocument::fromJson(firstPeer.sent.last()).object().value("states").toObject();
+    QCOMPARE(states.value("points").toArray().first().toObject().value("availability").toString(), QStringLiteral("stale"));
     QVERIFY(worker.stop());
 }
 

@@ -68,6 +68,7 @@ bool AlarmPipeline::submit(Work work)
     m_bytes += work.bytes; m_updates += work.updates; ++m_jobs;
     m_pending.push_back(std::move(work));
     if (!m_running) { m_running = true; m_pool.start([this] { drain(); }); }
+    m_workAvailable.wakeOne();
     return true;
 }
 bool AlarmPipeline::boundary(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot)
@@ -193,11 +194,20 @@ void AlarmPipeline::failed(const QString &projectId, const QString &nodeId)
 }
 void AlarmPipeline::drain()
 {
+    // Keep connections on this one worker, including across idle periods.
+    // Reconnecting three repositories for every incoming point batch can fill
+    // the bounded FIFO even when the published project has no alarm rules.
+    // The repositories are destroyed here, on their owning thread, at stop.
+    std::unique_ptr<persistence::mysql::MySqlAlarmRuntimeRepository> runtime;
+    std::unique_ptr<persistence::mysql::MySqlAlarmRuleRepository> definitions;
+    std::unique_ptr<persistence::mysql::MySqlProjectRepository> projects;
     auto stoppingSince = std::chrono::steady_clock::time_point{};
     while (true) {
         Work work;
         {
             QMutexLocker lock(&m_mutex);
+            while (m_pending.empty() && !m_stopping)
+                m_workAvailable.wait(&m_mutex);
             if (m_stopping && stoppingSince == std::chrono::steady_clock::time_point{})
                 stoppingSince = std::chrono::steady_clock::now();
             if (m_pending.empty()) { m_running = false; return; }
@@ -212,23 +222,32 @@ void AlarmPipeline::drain()
                     && std::chrono::steady_clock::now() - stoppingSince > std::chrono::seconds(10))) {
                 if (work.cancel) work.cancel(); cancelled = true;
             } else {
-                Connection conn;
-                if (connection(m_settings, m_secrets, &conn)) {
-                    auto runtime = persistence::mysql::MySqlAlarmRuntimeRepository::connect(conn.config, conn.password);
-                    auto definitions = persistence::mysql::MySqlAlarmRuleRepository::connect(conn.config, conn.password);
-                    auto projects = persistence::mysql::MySqlProjectRepository::connect(conn.config, conn.password);
+                if (!runtime || !definitions || !projects) {
+                    Connection conn;
+                    if (connection(m_settings, m_secrets, &conn)) {
+                        auto connectedRuntime = persistence::mysql::MySqlAlarmRuntimeRepository::connect(conn.config, conn.password);
+                        auto connectedDefinitions = persistence::mysql::MySqlAlarmRuleRepository::connect(conn.config, conn.password);
+                        auto connectedProjects = persistence::mysql::MySqlProjectRepository::connect(conn.config, conn.password);
+                        if (connectedRuntime && connectedDefinitions && connectedProjects) {
+                            runtime = connectedRuntime.takeValue();
+                            definitions = connectedDefinitions.takeValue();
+                            projects = connectedProjects.takeValue();
+                        }
+                    }
+                }
+                if (runtime && definitions && projects) {
                     QVector<alarm::AlarmRule> rules;
                     bool trusted = work.stale;
                     if (runtime && definitions && projects && !work.stale) {
-                        const auto project = projects.value()->findById(work.projectId);
-                        const auto loaded = definitions.value()->list(work.projectId, work.revisionId);
+                        const auto project = projects->findById(work.projectId);
+                        const auto loaded = definitions->list(work.projectId, work.revisionId);
                         trusted = project && project.value() && project.value()->activeRevisionId == work.revisionId
                             && project.value()->status == project::ProjectStatus::Active && loaded;
                         if (trusted) for (const auto &record : loaded.value())
                             if (record.enabled && record.rule.nodeId == work.nodeId) rules.push_back(record.rule);
                     }
                     if (runtime && trusted) {
-                        alarm::AlarmRuntimeProcessor processor(*runtime.value(), m_state);
+                        alarm::AlarmRuntimeProcessor processor(*runtime, m_state);
                         const auto result = work.execute(processor, rules);
                         success = bool(result);
                         if (success) {
@@ -251,6 +270,8 @@ void AlarmPipeline::drain()
                 } else if (work.cancel) { work.cancel(); cancelled = true; }
             }
         } catch (...) { if (work.cancel) { work.cancel(); cancelled = true; } }
+        // A failed operation must not keep a broken connection for recovery.
+        if (!success) { projects.reset(); definitions.reset(); runtime.reset(); }
         if (!success && !cancelled) failed(work.projectId, work.nodeId);
         QMutexLocker lock(&m_mutex);
         if (success) ++m_committed;
@@ -264,7 +285,7 @@ bool AlarmPipeline::current(const alarm::AlarmRule &rule) const
 }
 void AlarmPipeline::stop()
 {
-    { QMutexLocker lock(&m_mutex); m_stopping = true; m_current.clear(); }
+    { QMutexLocker lock(&m_mutex); m_stopping = true; m_current.clear(); m_workAvailable.wakeAll(); }
     m_pool.waitForDone();
     m_state.machines.clear();
 }

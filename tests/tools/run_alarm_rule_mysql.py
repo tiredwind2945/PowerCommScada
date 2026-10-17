@@ -20,6 +20,16 @@ def run(args):
         if not runtime_binary.is_file():
             raise RuntimeError("Build powercommscada_integration_mysql_alarm_runtime first")
         tests.append((runtime_binary, "powercommscada_alarm_runtime_acceptance"))
+    if args.pipeline_test and not args.only_anchor_test:
+        pipeline_binary = binary.with_name("powercommscada_integration_mysql_alarm_pipeline")
+        if not pipeline_binary.is_file():
+            raise RuntimeError("Build powercommscada_integration_mysql_alarm_pipeline first")
+        tests.append((pipeline_binary, "powercommscada_alarm_pipeline_acceptance"))
+    if args.event_workers_test and not args.only_anchor_test:
+        workers_binary = binary.with_name("powercommscada_integration_mysql_event_recovery_workers")
+        if not workers_binary.is_file():
+            raise RuntimeError("Build powercommscada_integration_mysql_event_recovery_workers first")
+        tests.append((workers_binary, "powercommscada_event_workers_acceptance"))
     if args.recovery_test and not args.only_anchor_test:
         recovery_binary = binary.with_name("powercommscada_integration_mysql_alarm_recovery")
         if not recovery_binary.is_file():
@@ -91,6 +101,8 @@ if __name__ == "__main__":
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
     parser.add_argument("--runtime-test", action="store_true", help="Also run the alarm runtime transaction regression in a separate disposable database")
+    parser.add_argument("--pipeline-test", action="store_true", help="Also verify worker connection reuse, publication checks and failure recovery in a separate disposable database")
+    parser.add_argument("--event-workers-test", action="store_true", help="Also verify event recovery connection reuse and reconnection in a separate disposable database")
     parser.add_argument("--recovery-test", action="store_true", help="Also verify isolated alarm recovery atomicity in a separate disposable database")
     parser.add_argument("--anchor-test", action="store_true", help="Also verify authenticated alarm anchors in a separate disposable database")
     parser.add_argument("--only-anchor-test", action="store_true", help="Run only the alarm anchor transaction regression, without repeating other alarm suites")

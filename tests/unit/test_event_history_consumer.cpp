@@ -5,6 +5,7 @@
 #include "powercommscada/project/LogicalPoint.h"
 #include <QJsonDocument>
 #include <QTest>
+#include <QThread>
 using namespace powercommscada;
 namespace {
 QJsonObject sampleEvent()
@@ -115,6 +116,7 @@ private slots:
     void retainsInputOnTargetFailureAndUnknownRevision();
     void realtimeAndEventPoliciesAreMutuallyExclusive();
     void pollExceptionsDoNotDisableRecoveryOrStopping();
+    void workerFactoryOwnsResourcesAcrossPollsAndReleasesThemOnStop();
 };
 void TestEventHistoryConsumer::retryAfterTargetCommitDoesNotDuplicateAndRestoresSelectionBaseline() {
     Checkpoints cp; Samples samples;
@@ -185,6 +187,31 @@ void TestEventHistoryConsumer::pollExceptionsDoNotDisableRecoveryOrStopping() {
     const int stopped = calls.load();
     QTest::qWait(300);
     QCOMPARE(calls.load(),stopped);
+}
+void TestEventHistoryConsumer::workerFactoryOwnsResourcesAcrossPollsAndReleasesThemOnStop() {
+    struct Resource {
+        Resource(std::atomic_int &released, std::atomic_int &wrongThread)
+            : released(released), wrongThread(wrongThread) {}
+        QThread *owner = QThread::currentThread();
+        std::atomic_int &released, &wrongThread;
+        ~Resource() { if (owner != QThread::currentThread()) ++wrongThread; ++released; }
+    };
+    std::atomic_int factories{0}, polls{0}, released{0}, wrongThread{0};
+    app::EventHistoryRecoveryService recovery(app::EventHistoryRecoveryService::PollFactory{[&] {
+        ++factories;
+        auto resource = std::make_shared<Resource>(released, wrongThread);
+        return [&, resource](std::optional<event::EventStreamId>) {
+            if (resource->owner != QThread::currentThread()) ++wrongThread;
+            const auto call = ++polls;
+            return app::EventHistoryRecoveryPoll{1, 1, call == 1 ? quint64(1) : quint64(0), std::nullopt};
+        };
+    }});
+    recovery.start();
+    QTRY_VERIFY(polls.load() >= 3);
+    QCOMPARE(factories.load(), 2);
+    recovery.stop();
+    QCOMPARE(released.load(), 2);
+    QCOMPARE(wrongThread.load(), 0);
 }
 QTEST_GUILESS_MAIN(TestEventHistoryConsumer)
 #include "test_event_history_consumer.moc"

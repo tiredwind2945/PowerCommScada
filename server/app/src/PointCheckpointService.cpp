@@ -7,9 +7,11 @@
 namespace powercommscada::app {
 
 PointCheckpointService::PointCheckpointService(
-    Persist persist, QObject *parent, std::chrono::milliseconds stopDrainBudget)
+    Persist persist, QObject *parent, std::chrono::milliseconds stopDrainBudget,
+    std::chrono::milliseconds minimumWriteInterval)
     : QObject(parent), m_persist(std::move(persist))
     , m_stopDrainBudget(std::max(stopDrainBudget, std::chrono::milliseconds(1)))
+    , m_minimumWriteInterval(std::max(minimumWriteInterval, std::chrono::milliseconds(0)))
 {
     m_pool.setMaxThreadCount(1);
     m_pool.setExpiryTimeout(-1);
@@ -50,6 +52,7 @@ bool PointCheckpointService::submit(
         m_pending.insert(key, std::move(snapshot));
     }
     if (!m_running && !m_waitingRetry) startWorkerLocked();
+    m_available.wakeOne();
     return true;
 }
 
@@ -61,6 +64,9 @@ void PointCheckpointService::startWorkerLocked()
 
 void PointCheckpointService::drain()
 {
+    // Only coalescible restart-cache snapshots are paced. Event/history/alarm
+    // pipelines never enter this queue, and stopping drains the latest view.
+    QHash<QString, std::chrono::steady_clock::time_point> nextWrites;
     while (true) {
         QString key;
         std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot;
@@ -71,10 +77,29 @@ void PointCheckpointService::drain()
                 m_pending.clear();
             }
             if (m_pending.isEmpty()) {
-                m_running = false;
-                return;
+                if (m_stopping) { m_running = false; return; }
+                m_available.wait(&m_mutex);
+                continue;
             }
             auto it = m_pending.begin();
+            const auto now = std::chrono::steady_clock::now();
+            for (auto recent = nextWrites.begin(); recent != nextWrites.end();)
+                if (recent.value() <= now) recent = nextWrites.erase(recent); else ++recent;
+            if (!m_stopping && m_minimumWriteInterval.count() > 0) {
+                auto ready = m_pending.end();
+                auto earliest = std::chrono::steady_clock::time_point::max();
+                for (auto candidate = m_pending.begin(); candidate != m_pending.end(); ++candidate) {
+                    const auto due = nextWrites.value(candidate.key());
+                    if (due <= now) { ready = candidate; break; }
+                    earliest = std::min(earliest, due);
+                }
+                if (ready == m_pending.end()) {
+                    const auto delay = std::chrono::duration_cast<std::chrono::milliseconds>(earliest - now).count() + 1;
+                    m_available.wait(&m_mutex, static_cast<unsigned long>(delay));
+                    continue;
+                }
+                it = ready;
+            }
             key = it.key();
             snapshot = it.value();
             m_pending.erase(it);
@@ -86,6 +111,17 @@ void PointCheckpointService::drain()
         if (persisted) {
             QMutexLocker lock(&m_mutex);
             ++m_saved;
+            if (m_minimumWriteInterval.count() > 0) {
+                // Bound recent-stream bookkeeping independently of churn in
+                // the already bounded pending/in-flight stream set.
+                if (nextWrites.size() >= MaximumPendingStreams && !nextWrites.contains(key)) {
+                    auto oldest = nextWrites.begin();
+                    for (auto it = nextWrites.begin(); it != nextWrites.end(); ++it)
+                        if (it.value() < oldest.value()) oldest = it;
+                    nextWrites.erase(oldest);
+                }
+                nextWrites.insert(key, std::chrono::steady_clock::now() + m_minimumWriteInterval);
+            }
             m_inFlightKey.clear();
             continue;
         }
@@ -122,6 +158,7 @@ void PointCheckpointService::stop()
         m_stopDeadline = std::chrono::steady_clock::now() + m_stopDrainBudget;
         m_waitingRetry = false;
         if (!m_running && !m_pending.isEmpty()) startWorkerLocked();
+        m_available.wakeAll();
     }
     m_retry.stop();
     m_pool.waitForDone();

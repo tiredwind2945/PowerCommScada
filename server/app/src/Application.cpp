@@ -315,7 +315,7 @@ bool Application::start(QString *error)
                 [settings = m_config.identity, secrets = m_secrets](
                     const realtime::PointCheckpoint &checkpoint) {
                     return persistCheckpoint(settings, secrets, checkpoint);
-                });
+                }, nullptr, std::chrono::seconds(10), std::chrono::milliseconds(250));
         }
         if (!m_historyBatchQueue) {
             auto state = std::make_shared<HistoryWorkerState>();

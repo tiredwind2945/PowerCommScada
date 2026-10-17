@@ -53,58 +53,64 @@ realtime::UtcInstant now()
 std::unique_ptr<EventHistoryRecoveryService> createMySqlAlarmEventRecovery(
     const AppConfig::IdentitySettings &settings, std::shared_ptr<const ISecretProvider> secrets)
 {
-    return std::make_unique<EventHistoryRecoveryService>(
-        [settings, secrets = std::move(secrets)](std::optional<event::EventStreamId> after) {
-            EventHistoryRecoveryPoll result{0, 0, 0, after};
-            QDeadlineTimer budget(10000);
+    return std::make_unique<EventHistoryRecoveryService>(EventHistoryRecoveryService::PollFactory{
+        [settings, secrets = std::move(secrets)]() -> EventHistoryRecoveryService::Poll {
             Connection conn;
-            if (!connection(settings, secrets, &conn)) { ++result.failures; return result; }
-            auto inputs = persistence::mysql::MySqlEventConsumerRepository::connect(conn.config, conn.password);
-            auto output = persistence::mysql::MySqlAlarmRecoveryRepository::connect(conn.config, conn.password);
-            auto revisions = persistence::mysql::MySqlProjectRevisionRepository::connect(conn.config, conn.password);
-            auto rules = persistence::mysql::MySqlAlarmRuleRepository::connect(conn.config, conn.password);
-            if (!inputs || !output || !revisions || !rules) { ++result.failures; return result; }
-            auto streams = inputs.value()->pendingStreams(alarm::AlarmEventRecovery::consumerId(), after, 1);
-            if (!streams) { ++result.failures; return result; }
-            const auto loader = [&revisions, &rules, &budget](QStringView projectId, QStringView revisionId, QStringView nodeId)
-                -> persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>> {
-                using Result = persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>;
-                if (budget.hasExpired()) return Result::failure({persistence::DbErrorCode::Timeout,
-                    QStringLiteral("告警历史规则读取超时"), QStringLiteral("ALARM_RECOVERY_TIMEOUT"), true});
-                const auto original = revisions.value()->findById(revisionId);
-                if (!original) return Result::failure(original.error());
-                if (!original.value() || original.value()->projectId != projectId
-                    || original.value()->status != project::ProjectRevisionStatus::Published)
-                    return Result::success(std::nullopt);
-                const auto definitions = rules.value()->list(projectId, revisionId);
-                if (!definitions) return Result::failure(definitions.error());
-                QVector<alarm::AlarmRule> selected;
-                for (const auto &record : definitions.value())
-                    if (record.enabled && record.rule.nodeId == nodeId) selected.push_back(record.rule);
-                return Result::success(std::move(selected));
-            };
-            for (const auto &stream : streams.value()) {
-                // Every page reloads its durable checkpoint. Unknown commit
-                // results therefore retry from stored evidence, not memory.
-                const auto page = inputs.value()->loadPage(alarm::AlarmEventRecovery::consumerId(), stream, 100);
-                if (!page) { ++result.failures; result.after = stream; continue; }
-                if (!page.value().events.isEmpty()) {
-                    const auto prepared = alarm::AlarmEventRecovery::prepare(page.value(), loader, now());
-                    if (!prepared) ++result.failures;
-                    else {
-                        const auto committed = output.value()->commit(prepared.value());
-                        if (!committed) ++result.failures;
+            if (!connection(settings, secrets, &conn)) return {};
+            auto connectedInputs = persistence::mysql::MySqlEventConsumerRepository::connect(conn.config, conn.password);
+            auto connectedOutput = persistence::mysql::MySqlAlarmRecoveryRepository::connect(conn.config, conn.password);
+            auto connectedRevisions = persistence::mysql::MySqlProjectRevisionRepository::connect(conn.config, conn.password);
+            auto connectedRules = persistence::mysql::MySqlAlarmRuleRepository::connect(conn.config, conn.password);
+            if (!connectedInputs || !connectedOutput || !connectedRevisions || !connectedRules) return {};
+            std::shared_ptr<persistence::mysql::MySqlEventConsumerRepository> inputs = connectedInputs.takeValue();
+            std::shared_ptr<persistence::mysql::MySqlAlarmRecoveryRepository> output = connectedOutput.takeValue();
+            std::shared_ptr<persistence::mysql::MySqlProjectRevisionRepository> revisions = connectedRevisions.takeValue();
+            std::shared_ptr<persistence::mysql::MySqlAlarmRuleRepository> rules = connectedRules.takeValue();
+            return [inputs, output, revisions, rules](std::optional<event::EventStreamId> after) {
+                EventHistoryRecoveryPoll result{0, 0, 0, after};
+                QDeadlineTimer budget(10000);
+                auto streams = inputs->pendingStreams(alarm::AlarmEventRecovery::consumerId(), after, 1);
+                if (!streams) { ++result.failures; return result; }
+                const auto loader = [&revisions, &rules, &budget](QStringView projectId, QStringView revisionId, QStringView nodeId)
+                    -> persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>> {
+                    using Result = persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>;
+                    if (budget.hasExpired()) return Result::failure({persistence::DbErrorCode::Timeout,
+                        QStringLiteral("告警历史规则读取超时"), QStringLiteral("ALARM_RECOVERY_TIMEOUT"), true});
+                    const auto original = revisions->findById(revisionId);
+                    if (!original) return Result::failure(original.error());
+                    if (!original.value() || original.value()->projectId != projectId
+                        || original.value()->status != project::ProjectRevisionStatus::Published)
+                        return Result::success(std::nullopt);
+                    const auto definitions = rules->list(projectId, revisionId);
+                    if (!definitions) return Result::failure(definitions.error());
+                    QVector<alarm::AlarmRule> selected;
+                    for (const auto &record : definitions.value())
+                        if (record.enabled && record.rule.nodeId == nodeId) selected.push_back(record.rule);
+                    return Result::success(std::move(selected));
+                };
+                for (const auto &stream : streams.value()) {
+                    // Every page reloads its durable checkpoint. Unknown commit
+                    // results therefore retry from stored evidence, not memory.
+                    const auto page = inputs->loadPage(alarm::AlarmEventRecovery::consumerId(), stream, 100);
+                    if (!page) { ++result.failures; result.after = stream; continue; }
+                    if (!page.value().events.isEmpty()) {
+                        const auto prepared = alarm::AlarmEventRecovery::prepare(page.value(), loader, now());
+                        if (!prepared) ++result.failures;
                         else {
-                            result.processed += prepared.value().processed;
-                            result.recorded += prepared.value().records.size();
+                            const auto committed = output->commit(prepared.value());
+                            if (!committed) ++result.failures;
+                            else {
+                                result.processed += prepared.value().processed;
+                                result.recorded += prepared.value().records.size();
+                            }
                         }
                     }
+                    result.after = stream;
                 }
-                result.after = stream;
-            }
-            if (streams.value().isEmpty()) result.after.reset();
-            return result;
-        });
+                if (streams.value().isEmpty()) result.after.reset();
+                return result;
+            };
+        }});
 }
 ForwardIngress::AlarmAnchorPersister createMySqlAlarmAnchorPersister(
     const AppConfig::IdentitySettings &settings, std::shared_ptr<const ISecretProvider> secrets,
