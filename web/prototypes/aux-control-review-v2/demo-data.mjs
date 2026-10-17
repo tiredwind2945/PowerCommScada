@@ -64,4 +64,22 @@ const ALARMS=[{id:'a1',device:'f3',title:'烟雾告警',severity:'danger',time:'
 
 ALARMS.push({id:'env-water-alarm',device:'w1',title:'水浸告警',severity:'danger',time:'09:40:12',state:'active',ack:false},{id:'env-humidity-alarm',device:'env-7-th-3',title:'湿度超过上限',severity:'warning',time:'09:37:26',state:'active',ack:false},{id:'env-fan-offline',device:'env-8-fan',title:'风机通信中断',severity:'neutral',time:'09:31:18',state:'active',ack:false});
 
+// Explicit review observations and limits. All history is illustrative fixture data.
+for(const device of DEVICES){
+ device.quality=device.status==='offline'?'stale':'good';
+ device.sourceTime=`2026-10-14T${device.status==='offline'?(device.id==='f8'?'09:20:03':'09:26:16'):'09:42:16'}+08:00`;
+ device.receivedTime=`2026-10-14T${device.status==='offline'?(device.id==='f8'?'09:20:05':'09:26:18'):'09:42:18'}+08:00`;
+ if(device.type==='sensor'){
+  device.limits={temperature:{upper:32},humidity:{upper:75}};
+  const change=device.id==='t2'?1.6:device.id==='env-7-th-3'?0.4:device.id==='t1'?-0.3:0.2;
+  device.history=[{time:'2026-10-14T08:42:16+08:00',quality:device.quality,temperature:Number((device.temperature-change).toFixed(1)),humidity:device.humidity},{time:device.sourceTime,quality:device.quality,temperature:device.temperature,humidity:device.humidity}];
+ }
+ const upper={sf6:1000,pd1:50,oil1:85,level1:1.2}[device.id];
+ if(upper!==undefined){
+  device.limits={value:{upper}};
+  const change={sf6:8,pd1:.6,oil1:1.2,level1:.02}[device.id];
+  device.history=[{time:'2026-10-14T08:42:16+08:00',quality:device.quality,value:Number((Number(device.value)-change).toFixed(2))},{time:device.sourceTime,quality:device.quality,value:Number(device.value)}];
+ }
+}
+
 export {SITES,DEVICES,ALARMS};

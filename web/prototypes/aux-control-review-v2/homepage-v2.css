@@ -79,11 +79,10 @@ html[data-theme] .v2-infrared-item{display:flex;align-items:center;justify-conte
 .v2-env-inventory{font-size:11px;color:var(--muted);white-space:nowrap;font-weight:400}
 html[data-theme] .v2-environment-panel>.panel-head h2{display:flex;align-items:center;gap:5px}
 .v2-environment-panel>.panel-head h2 .icon{width:16px;height:16px;filter:var(--icon-filter,none)}
-.v2-env-totals{display:grid;grid-template-columns:repeat(3,1fr);padding:10px 12px 9px;border-bottom:1px solid var(--line-soft);gap:8px}
-.v2-env-totals>div{display:flex;align-items:baseline;justify-content:center;gap:6px;min-width:0}
-.v2-env-totals>div+div{border-left:1px solid var(--line-soft)}
-.v2-env-totals b{font-size:23px;line-height:1.2;font-weight:650;font-variant-numeric:tabular-nums}
-.v2-env-totals span{font-size:10px;color:var(--muted)}
+.v2-env-totals{display:grid;grid-template-columns:repeat(3,1fr);padding:7px 12px;border-bottom:1px solid var(--line-soft);gap:8px;flex:0 0 auto}
+.v2-env-totals>div{display:flex;align-items:baseline;justify-content:center;gap:5px;min-width:0;font-size:10px;color:var(--muted);white-space:nowrap}
+.v2-env-totals b{font-size:19px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+.v2-env-totals span{font-size:10px;color:inherit}
 .v2-env-totals .is-abnormal b{color:var(--amber)}
 .v2-env-totals .is-unknown b{color:var(--muted)}
 .v2-env-filters{display:flex;align-items:center;gap:4px;padding:9px 10px 7px;flex:0 0 auto}
@@ -175,22 +174,9 @@ html[data-theme] .v2-control-button.is-on{background:var(--blue-soft);border-col
 html[data-theme] .v2-control-button:hover:enabled{background:var(--surface-hover);border-color:var(--blue)}
 html[data-theme] .v2-control-button:disabled{cursor:default;opacity:.42}
 .v2-panel-note{padding:5px 12px 9px;font-size:10px;color:var(--muted)}
-.v2-quick-control{flex:0 0 auto;padding:10px 14px 8px;border-top:1px solid var(--line);background:var(--surface);border-radius:0 0 8px 8px}
-.v2-quick-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px;gap:10px}
-.v2-quick-heading h2{font-size:13px}
-.v2-quick-heading>span{color:var(--muted);font-size:10px}
-.v2-quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.v2-control-group{min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:6px;background:var(--surface-soft)}
-.v2-control-group-title{display:flex;align-items:center;gap:6px}
-.v2-control-group-title .icon{width:18px;height:18px;filter:var(--icon-filter,none)}
-.v2-control-group-title strong{font-size:12px}
-.v2-control-group-title>span{font-size:10px;margin-left:auto;color:var(--muted)}
-.v2-control-summary{font-size:10px;color:var(--muted);margin:4px 0 7px}
 .v2-batch-actions{display:flex;gap:7px}
 .v2-batch-actions .v2-control-button{flex:1;padding-inline:5px}
-.v2-control-feedback{margin-top:6px;min-height:15px;line-height:1.5;font-size:10px;color:var(--muted)}
 .v2-card-controls{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,1.7fr);gap:14px;margin-bottom:14px}
-.v2-card-controls>.v2-quick-control{border:1px solid var(--line);border-radius:8px;align-self:start}
 .v2-card-controls .v2-door-list{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .v2-card-controls .v2-door-icon{display:none}
 @media(min-width:1001px){
@@ -213,10 +199,6 @@ html[data-theme] .v2-control-button:disabled{cursor:default;opacity:.42}
  html[data-theme] .v2-door-actions .v2-control-button{padding:5px 7px;min-height:29px;font-size:10px}
  .v2-door-overview{padding-block:5px}
  .v2-panel-note{padding-bottom:6px}
- .v2-quick-control{padding:8px 11px 6px}
- .v2-quick-heading{margin-bottom:6px}
- .v2-control-group{padding:7px 9px}
- .v2-control-summary{margin:3px 0 5px}
 }
 @media(max-width:1200px){
  .v2-original-link{display:none}
@@ -233,15 +215,19 @@ html[data-theme] .v2-control-button:disabled{cursor:default;opacity:.42}
  html[data-theme] .station-dashboard>.station-column.right>.station-alarm-panel{grid-column:auto}
  html[data-theme] .station-dashboard .station-central{min-height:0}
  .v2-card-controls .v2-door-list{grid-template-columns:1fr}
- .v2-quick-grid{gap:7px}
- .v2-quick-control{padding-inline:10px}
- .v2-control-group{padding:8px}
- .v2-control-group-title{flex-wrap:wrap;gap:4px}
  .v2-batch-actions{flex-direction:column;gap:5px}
  .v2-door-icon{display:grid}
 }
 
-/* Confirmed homepage placement: central view + alarms, security + controls. */
+/* Unified v2 panel chrome and standalone controls. */
+html[data-theme] .station-dashboard .v2-panel-header,
+html[data-theme] .v2-card-controls .v2-panel-header{display:flex;align-items:center;justify-content:space-between;gap:8px;height:38px;min-height:38px;flex:0 0 38px;padding:0 12px;border-bottom:1px solid var(--line-soft);background:var(--surface)}
+html[data-theme] .station-dashboard .v2-panel-header h2,
+html[data-theme] .v2-card-controls .v2-panel-header h2{display:flex;align-items:center;gap:6px;min-width:0;margin:0;font-size:14px;font-weight:650;line-height:1.3;white-space:nowrap}
+html[data-theme] .v2-panel-header h2 .icon{width:17px;height:17px;filter:var(--icon-filter,none)}
+.v2-header-meta{display:flex;align-items:center;gap:10px;font-size:10px;color:var(--muted);white-space:nowrap}
+.v2-panel-header .link-button{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
+.v2-panel-header .link-button .icon{width:12px;height:12px}
 .station-column.center{display:flex;flex-direction:column;min-width:0;gap:var(--station-gap,14px)}
 html[data-theme] .station-column.center>.station-central{display:flex;flex-direction:column;min-height:0;min-width:0}
 html[data-theme] .station-column.center>.station-alarm-panel{display:flex;flex-direction:column;min-width:0;overflow:hidden}
@@ -249,129 +235,204 @@ html[data-theme] .station-column.center>.station-alarm-panel .alarm-list{display
 html[data-theme] .station-column.center>.station-alarm-panel .alarm-item{min-width:0;min-height:45px;padding:8px 0}
 html[data-theme] .station-column.center>.station-alarm-panel .compact-panel-footer{padding:5px 14px 8px;flex:0 0 auto}
 html[data-theme] .station-column.center>.station-alarm-panel .compact-panel-footer>.link-button{font-size:11px}
-html[data-theme] .v2-sidebar-controls{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;min-width:0;min-height:0}
-.v2-sidebar-controls .v2-quick-grid{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr));gap:12px;min-height:0;flex:1 1 auto}
-.v2-quick-control .v2-control-group{display:flex;flex-direction:column;justify-content:flex-start;gap:7px;min-height:0;padding:12px 14px;container:v2-control-card / inline-size}
-.v2-sidebar-controls .v2-control-group-title strong{font-size:14px}
-.v2-control-all{display:flex;align-items:center;gap:3px;margin-left:auto;white-space:nowrap;font-size:10px}
-.v2-control-all .icon{width:12px;height:12px}
-.v2-control-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:3px 0 8px;border-bottom:1px solid var(--line-soft);line-height:1.3}
-.v2-control-stats>span{display:flex;align-items:baseline;gap:5px;white-space:nowrap;font-size:11px;color:var(--ink-soft,var(--ink))}
-.v2-control-stats b{font-size:18px;font-weight:650;line-height:1.2;color:var(--ink)}
+/* Environment: region identity, business exception and valid observations. */
+.v2-env-region-name{display:flex;align-items:center;gap:6px;min-width:0}
+.v2-env-area-icon{display:grid;place-items:center;flex:0 0 24px;width:24px;height:28px;border-radius:5px;background:var(--blue-soft)}
+.v2-env-area-icon .icon{width:16px;height:16px;filter:var(--icon-filter,none)}
+.v2-env-area-copy{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0}
+.v2-env-area-copy strong{font-size:12px;line-height:1.4}
+.v2-env-area-copy small{font-size:9px;line-height:1.4;color:var(--muted)}
+.v2-env-area-copy .v2-env-status{font-size:9px;line-height:1.4;font-style:normal;color:var(--muted)}
+.v2-env-row.warning .v2-env-status{color:var(--amber)}
+.v2-env-row.danger .v2-env-status{color:var(--red)}
+html[data-theme] .v2-env-row{min-height:62px}
+.v2-env-temperature,.v2-env-humidity{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0}
+.v2-env-temperature b{font-size:17px;line-height:1.2;font-weight:650}
+.v2-env-humidity b{font-size:11px;line-height:1.3;font-weight:500}
+.v2-env-temperature small,.v2-env-humidity small{font-size:9px;line-height:1.3;font-weight:400;color:var(--muted);white-space:nowrap}
+.v2-env-water{font-size:10px}
+.v2-env-footer>span{font-size:9px;white-space:nowrap}
+/* Threshold comparisons use explicit demo observations and configured limits. */
+.v2-monitor-context{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:9px;color:var(--muted);line-height:1.4}
+.v2-monitor-context small{font-size:9px;white-space:nowrap}
+html[data-theme] .v2-monitor-item{align-content:start;min-height:58px;padding:6px 8px;gap:3px 5px}
+.v2-monitor-grid{row-gap:5px}
+.v2-threshold-bar{grid-column:1/-1;display:block;width:100%;height:3px;border:0;border-radius:2px;overflow:hidden;appearance:none;background:var(--line-soft);accent-color:var(--blue)}
+.v2-threshold-bar::-webkit-progress-bar{background:var(--line-soft)}
+.v2-threshold-bar::-webkit-progress-value{background:var(--blue)}
+.v2-measurement-footer{flex:0 0 auto;padding:0 12px 6px;font-size:9px;line-height:1.3;color:var(--muted)}
+/* Each light/air section is a direct panel, with no surrounding large card. */
+html[data-theme] .v2-control-panel{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;container:v2-control-card / inline-size}
+.v2-control-content{display:flex;flex:1 1 auto;flex-direction:column;gap:4px;min-height:0;padding:6px 10px}
+.v2-control-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;flex:0 0 auto;padding:0 0 4px;border-bottom:1px solid var(--line-soft);line-height:1.2}
+.v2-control-stats>span{display:flex;align-items:baseline;justify-content:center;gap:4px;font-size:10px;white-space:nowrap;color:var(--muted)}
+.v2-control-stats b{font-size:16px;font-weight:650;line-height:1;color:var(--ink)}
 .v2-control-stats .is-on b{color:var(--blue)}
-.v2-control-stats .is-abnormal b{color:var(--amber,#b7791f)}
+.v2-control-stats .is-abnormal b{color:var(--amber)}
 .v2-control-stats .is-unknown b{color:var(--muted)}
-.v2-control-regions{display:grid;gap:0}
+.v2-control-regions{display:grid;grid-template-columns:1fr;gap:4px;flex:0 0 auto}
+html[data-theme] .v2-control-region{display:flex;align-items:center;gap:6px;min-width:0;min-height:30px;padding:3px 6px;border:1px solid var(--line-soft);border-radius:5px;background:var(--surface-soft);color:var(--ink);text-align:left}
 html[data-theme] .v2-control-region:nth-child(n+3){display:none}
-html[data-theme] .v2-control-region{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:28px;padding:3px 0;text-align:left;background:transparent;border:0;border-radius:3px;color:var(--ink);font-size:12px}
-html[data-theme] .v2-control-region:hover{background:var(--blue-soft)}
-.v2-control-region>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.v2-control-region small{margin-left:8px;font-size:10px;color:var(--muted)}
-.v2-control-region strong{flex-shrink:0;font-size:12px;font-weight:500}
-.v2-control-region.is-abnormal strong{color:var(--amber,#b7791f)}
-.v2-control-region.is-unknown strong{color:var(--muted)}
-.v2-control-scope{display:flex;justify-content:space-between;gap:8px;padding-top:7px;border-top:1px solid var(--line-soft);font-size:11px;line-height:1.5;color:var(--ink-soft,var(--ink))}
-.v2-control-scope b{font-weight:600}
-.v2-control-scope>span:last-child{font-size:11px;color:var(--muted)}
-.v2-quick-control .v2-batch-actions{margin-top:auto;padding-top:2px}
-html[data-theme] .v2-quick-control .v2-control-button{min-height:34px;font-size:12px}
-.v2-control-result{font-size:11px;line-height:1.5;color:var(--muted)}
-.v2-control-result:empty{display:none}
-.v2-control-result .link-button{display:flex;align-items:center;gap:6px;font-size:11px;text-align:left;white-space:nowrap}
+html[data-theme] .v2-control-region:hover{border-color:color-mix(in srgb,var(--blue) 45%,var(--line));background:var(--surface-hover)}
+.v2-region-icon{display:grid;place-items:center;flex:0 0 22px;width:22px;height:22px;border-radius:5px;background:var(--surface)}
+.v2-region-icon .icon{width:15px;height:15px;filter:var(--icon-filter,none)}
+.v2-region-copy{display:flex;flex:1 1 auto;flex-direction:column;gap:2px;min-width:0;overflow:hidden}
+.v2-region-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600;line-height:1.25}
+.v2-region-copy small{display:none;font-size:9px;line-height:1.2;color:var(--muted)}
+.v2-region-state{flex:0 0 auto;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 5px;border-radius:4px;background:var(--surface);color:var(--muted);font-size:10px;font-weight:500;line-height:1.3}
+.is-on>.v2-region-state{background:var(--blue-soft);color:var(--blue)}
+.is-on>.v2-region-icon{background:var(--blue-soft)}
+.v2-control-panel[data-control-group=air] .is-on>.v2-region-state{background:color-mix(in srgb,var(--green) 10%,var(--surface));color:var(--green)}
+.is-abnormal>.v2-region-state{background:color-mix(in srgb,var(--amber) 10%,var(--surface));color:var(--amber)}
+.is-unknown>.v2-region-icon{opacity:.6}
+.v2-control-panel .v2-batch-actions{flex:0 0 auto;display:flex;gap:6px;margin-top:auto;padding-top:2px}
+html[data-theme] .v2-control-panel .v2-control-button{flex:1 1 0;min-height:28px;padding:4px 6px;font-size:11px}
+.v2-control-result{flex:0 0 auto;min-height:13px;font-size:9px;line-height:1.3;color:var(--muted)}
+.v2-control-result .link-button{display:flex;align-items:center;gap:7px;font-size:10px;line-height:1.3;white-space:nowrap}
 .v2-control-result .icon{width:11px;height:11px}
-.v2-quick-control button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.v2-control-panel button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.v2-card-controls{grid-template-columns:1.1fr 1fr 1fr;align-items:start}
+.v2-card-controls>.v2-control-panel{min-height:240px}
 @media(min-width:1001px){
  html[data-theme] .station-dashboard>.station-column.center>.station-central{flex:1 1 0;height:auto;max-height:none;min-height:0}
  html[data-theme] .station-dashboard>.station-column.center>.station-alarm-panel{flex:0 0 clamp(120px,13vh,164px);height:auto;min-height:0}
- html[data-theme] .station-dashboard>.station-column.right>.v2-sidebar-controls{flex:1 1 0;margin:0;min-height:0;overflow:hidden}
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel{display:flex;flex-direction:column;flex:0 0 auto;min-height:0;overflow:hidden}
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel .v2-door-list{display:grid;grid-auto-rows:48px;flex:0 0 auto;min-height:0;max-height:240px;overflow:auto;scrollbar-width:thin}
+ html[data-theme] .station-dashboard>.station-column.right{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) minmax(0,1fr);gap:var(--station-gap,14px);min-height:0}
+ html[data-theme] .station-dashboard>.station-column.right>.panel{height:auto;min-height:0;margin:0}
+ html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel{display:flex;flex-direction:column;overflow:hidden}
+ html[data-theme] .v2-security-panel .v2-door-list{display:grid;grid-auto-rows:44px;flex:0 0 auto;min-height:0;max-height:220px;overflow:auto;scrollbar-width:thin}
  html[data-theme] .v2-security-panel .v2-door-row{min-height:0;padding:4px 0}
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel>.panel-head,
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel>.v2-security-summary,
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel>.v2-door-overview,
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel>.v2-infrared-grid,
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel>.v2-panel-note{flex:0 0 auto}
- html[data-theme] .station-dashboard.compact-summaries>.station-column.center{grid-column:2;grid-row:1/span 2}
+ .v2-security-panel .v2-door-copy strong{font-size:12px;line-height:1.4}
+ .v2-security-panel .v2-door-copy small{font-size:10px;line-height:1.3}
+ .v2-security-panel .v2-security-summary{padding-block:4px}
+ .v2-security-panel .v2-security-summary b{font-size:17px}
+ .v2-security-panel .v2-door-overview{padding-block:4px;line-height:1.3}
+ .v2-security-panel .v2-door-overview b{font-size:15px;line-height:1.2}
+ .v2-security-panel .v2-infrared-grid{padding-top:4px;padding-bottom:2px}
+ html[data-theme] .v2-security-panel .v2-infrared-item{min-height:28px;padding-block:3px}
+ .v2-security-panel .v2-panel-note{padding-top:2px;padding-bottom:5px;line-height:1.3}
+ html[data-theme] .station-dashboard>.station-column.left>.v2-monitoring-panel{flex:0 0 218px;min-height:0}
+ html[data-theme] .station-dashboard>.station-column.left>.v2-environment-panel{min-height:200px}
+ html[data-theme] .station-dashboard>.station-column.right:not(:has(>.v2-security-panel)){grid-template-rows:auto;align-content:start}
+}
+@media(min-width:1001px) and (max-height:1000px){
+ html[data-theme] .station-dashboard>.station-column.right{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto minmax(0,1fr)}
+ html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel{grid-column:1/-1}
+ .v2-control-panel .v2-batch-actions{flex-direction:column;gap:4px}
+ .v2-control-panel .v2-control-result .icon{display:none}
+ .v2-control-result .link-button{font-size:9px;gap:4px}
+ .v2-control-stats>span{font-size:9px;gap:3px}
+ .v2-control-stats b{font-size:14px}
+ .v2-control-panel .v2-panel-header{padding-inline:9px}
+ .v2-control-panel .v2-panel-header h2{font-size:12px;gap:4px}
+ .v2-control-panel .v2-panel-header h2 .icon{width:15px;height:15px}
+ .v2-control-all{font-size:10px!important;gap:2px!important}
 }
 @media(min-width:1001px) and (max-height:820px){
- html[data-theme] .station-dashboard>.station-column.center>.station-alarm-panel{flex-basis:120px}
+ html[data-theme] .station-dashboard .v2-panel-header{height:32px;min-height:32px;flex-basis:32px;padding-inline:10px}
+ html[data-theme] .station-dashboard .v2-panel-header h2{font-size:12px}
+ .v2-header-meta{gap:5px;font-size:9px}
+ .v2-panel-header .link-button{font-size:10px}
+ html[data-theme] .v2-security-panel .v2-door-list{grid-auto-rows:32px;max-height:160px}
+ html[data-theme] .v2-security-panel .v2-door-row{padding-block:1px}
+ .v2-security-panel .v2-door-copy strong{font-size:11px;line-height:1.3}
+ .v2-security-panel .v2-door-copy small{font-size:9px;line-height:1.3}
+ .v2-security-panel .v2-security-summary{padding-block:3px}
+ .v2-security-panel .v2-security-summary b{font-size:15px;line-height:1.1}
+ .v2-security-panel .v2-door-overview{padding-block:3px;line-height:1.2}
+ .v2-security-panel .v2-infrared-grid{padding-block:3px}
+ html[data-theme] .v2-security-panel .v2-infrared-item{min-height:23px;padding-block:2px}
+ .v2-security-panel .v2-panel-note{font-size:9px;line-height:1.2;padding-top:0;padding-bottom:3px}
+ html[data-theme] .station-dashboard>.station-column.left>.v2-monitoring-panel{flex-basis:156px}
+ html[data-theme] .station-dashboard>.station-column.left>.v2-environment-panel{min-height:200px}
+ html[data-theme] .v2-monitor-item{min-height:39px;padding:3px 6px;gap:2px 4px}
+ .v2-monitor-context small,.v2-threshold-bar{display:none}
+ .v2-monitor-context{font-size:8px;line-height:1.2}
+ .v2-measurement-footer{font-size:8px;padding-bottom:3px}
+ .v2-monitor-grid{padding-block:3px;gap:4px}
+ .v2-monitor-summary{font-size:9px;padding-block:3px}
+ html[data-theme] .v2-env-row{min-height:46px;padding-block:4px}
+ .v2-env-area-icon{display:none}
+ .v2-env-area-copy{gap:0}
+ .v2-env-area-copy strong{font-size:11px}
+ .v2-env-area-copy small,.v2-env-area-copy .v2-env-status{font-size:8px}
+ .v2-env-temperature b{font-size:14px}
+ .v2-env-temperature small,.v2-env-humidity small{font-size:8px}
+ .v2-env-humidity b{font-size:10px}
+ .v2-env-footer>span{font-size:8px}
+ html[data-theme] .station-column.center>.station-alarm-panel{flex-basis:120px}
  html[data-theme] .station-column.center>.station-alarm-panel .alarm-item{min-height:40px;padding-block:5px}
  html[data-theme] .station-column.center>.station-alarm-panel .alarm-item-title{font-size:10px}
  html[data-theme] .station-column.center>.station-alarm-panel .alarm-item-sub{font-size:9px}
  html[data-theme] .station-column.center>.station-alarm-panel .alarm-item-time{font-size:8px}
 }
-@media(min-width:1001px) and (max-height:1100px){
- html[data-theme] .station-dashboard>.station-column.right>.v2-sidebar-controls{padding:8px 10px}
- .v2-sidebar-controls .v2-quick-heading{display:none}
- .v2-sidebar-controls .v2-quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:9px}
- .v2-quick-control.v2-sidebar-controls .v2-control-group{padding:9px;gap:6px}
- .v2-sidebar-controls .v2-control-group-title{gap:4px}
- .v2-sidebar-controls .v2-control-group-title strong{font-size:12px}
- .v2-sidebar-controls .v2-control-group-title .icon{width:15px;height:15px}
- .v2-sidebar-controls .v2-control-group-title>span{font-size:9px}
- .v2-sidebar-controls .v2-control-stats{gap:3px;padding:0 0 5px}
- .v2-sidebar-controls .v2-control-stats>span{gap:2px;font-size:10px}
- .v2-sidebar-controls .v2-control-stats b{font-size:15px}
- html[data-theme] .v2-sidebar-controls .v2-control-region{min-height:24px;font-size:11px;gap:4px;padding:2px 0}
- .v2-sidebar-controls .v2-control-region small{display:none}
- .v2-sidebar-controls .v2-control-region strong{font-size:10px}
- .v2-sidebar-controls .v2-control-scope{font-size:10px;padding-top:5px}
- .v2-sidebar-controls .v2-control-scope>span:last-child{font-size:10px}
- .v2-sidebar-controls .v2-control-result,.v2-sidebar-controls .v2-control-result .link-button{font-size:10px}
- .v2-sidebar-controls .v2-control-result-label,.v2-sidebar-controls .v2-control-result .icon{display:none}
- .v2-sidebar-controls .v2-control-all{gap:1px;font-size:10px}
- .v2-sidebar-controls .v2-control-all .icon{width:10px;height:10px}
- .v2-sidebar-controls .v2-batch-actions{flex-direction:column;gap:4px}
- html[data-theme] .v2-sidebar-controls .v2-control-button{flex:0 0 auto;min-height:28px;padding:4px 5px;font-size:11px}
- html[data-theme] .v2-security-panel .panel-head{padding-block:7px}
- .v2-security-panel .v2-security-summary{padding-block:5px}
- .v2-security-panel .v2-door-overview{padding-block:4px}
- html[data-theme] .v2-security-panel .v2-door-row{padding-block:1px}
- .v2-security-panel .v2-door-copy strong{font-size:11px}
- .v2-security-panel .v2-door-copy small{font-size:9px}
- .v2-security-panel .v2-panel-note{padding-top:2px;padding-bottom:4px}
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel .v2-door-list{grid-auto-rows:34px;max-height:170px}
-}
-@media(min-width:1001px) and (min-height:1051px) and (max-height:1100px){
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel .v2-door-list{grid-auto-rows:44px;max-height:220px}
- html[data-theme] .v2-security-panel .v2-door-row{padding-block:4px}
- .v2-security-panel .v2-door-copy strong{font-size:12px;line-height:1.4}
- .v2-security-panel .v2-door-copy small{font-size:10px;line-height:1.35}
- .v2-sidebar-controls .v2-quick-grid{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr))}
- .v2-sidebar-controls .v2-batch-actions{flex-direction:row}
- .v2-sidebar-controls .v2-control-region small{display:inline}
- .v2-sidebar-controls .v2-control-scope{display:none}
-}
-@media(min-width:1001px) and (max-height:820px){
- html[data-theme] .v2-security-panel .panel-head{padding-block:4px}
- .v2-security-panel .v2-security-summary{padding-block:3px}
- .v2-security-panel .v2-security-summary b{font-size:15px;line-height:1.1}
- .v2-security-panel .v2-door-overview{padding-block:3px;line-height:1.2}
- .v2-security-panel .v2-door-overview b{font-size:15px;line-height:1.2}
- .v2-security-panel .v2-door-copy strong,.v2-security-panel .v2-door-copy small{line-height:1.3}
- html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel .v2-door-list{grid-auto-rows:32px;max-height:160px}
- .v2-security-panel .v2-infrared-grid{padding-block:3px}
- html[data-theme] .v2-security-panel .v2-infrared-item{min-height:23px;padding-block:2px}
- .v2-security-panel .v2-panel-note{padding-top:0;padding-bottom:3px;font-size:9px;line-height:1.2}
-}
 @media(max-width:1000px){
  html[data-theme] .station-dashboard>.station-column.center{min-height:0}
  html[data-theme] .station-dashboard .station-column.center>.station-central{min-height:460px}
  html[data-theme] .station-column.center>.station-alarm-panel{min-height:156px}
- html[data-theme] .station-dashboard>.station-column.right>.v2-sidebar-controls{margin:0;min-height:0}
- .v2-sidebar-controls .v2-quick-grid{grid-template-rows:auto auto}
+ .v2-card-controls{grid-template-columns:1fr}
+ .v2-card-controls .v2-control-panel{min-height:230px}
+ .v2-control-panel{min-height:230px}
+ html[data-theme] .station-dashboard>.station-column.right{display:grid;grid-template-columns:1fr 1fr;align-items:stretch}
+ html[data-theme] .station-dashboard>.station-column.right>.v2-security-panel{grid-column:1/-1}
+ html[data-theme] .station-dashboard>.station-column.right>.panel{height:auto}
 }
 @media(max-width:740px){
  .station-column.center{order:0}
  html[data-theme] .station-dashboard .station-column.center>.station-central{min-height:0}
  html[data-theme] .station-column.center>.station-alarm-panel .alarm-list{grid-template-columns:1fr}
- .v2-sidebar-controls .v2-batch-actions{flex-direction:row}
- .v2-control-scope{flex-wrap:wrap;gap:0 6px}
+ html[data-theme] .station-dashboard>.station-column.right{grid-template-columns:1fr}
+ .v2-control-panel .v2-batch-actions{flex-direction:row}
 }
 @container v2-control-card (min-width:340px){
- .v2-control-regions{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px}
- html[data-theme] .v2-control-region{min-height:28px;padding:3px 6px;background:var(--surface);border:1px solid var(--line-soft);border-radius:4px}
+ .v2-control-regions{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}
+ html[data-theme] .v2-control-region{min-height:40px;padding:4px 7px;gap:7px}
  html[data-theme] .v2-control-region:nth-child(n+3){display:flex}
- html[data-theme] .v2-quick-control .v2-batch-actions .v2-control-button{flex:1 1 0}
+ .v2-region-icon{width:26px;height:26px;flex-basis:26px}
+ .v2-region-icon .icon{width:18px;height:18px}
+ .v2-region-name{font-size:12px}
+ .v2-region-copy small{display:block}
+ .v2-region-state{font-size:10px;padding:3px 6px}
 }
+
+/* Full HD: readable type and horizontal door labels within the existing columns. */
+@media(min-width:1001px) and (min-height:1001px){
+ html[data-theme] .station-dashboard .v2-panel-header .link-button,
+ html[data-theme] .v2-card-controls .v2-panel-header .link-button,.v2-header-meta{font-size:12px}
+ .v2-security-panel .v2-security-summary>span{font-size:12px}
+ .v2-security-panel .v2-security-summary b{font-size:18px}
+ .v2-env-totals{padding-block:4px}
+ .v2-env-totals>div,.v2-env-totals span{font-size:12px}
+ .v2-env-totals b{font-size:18px}
+ .v2-security-panel .v2-door-overview{font-size:12px}
+ .v2-security-panel .v2-door-overview b{font-size:17px}
+ .v2-security-panel .v2-door-copy{display:flex;align-items:center;gap:10px}
+ .v2-security-panel .v2-door-copy strong{flex:0 0 auto;font-size:13px;line-height:1.4;white-space:nowrap}
+ .v2-security-panel .v2-door-copy small{flex:1;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:8px;font-size:12px;line-height:1.4;white-space:nowrap}
+ .v2-security-panel .v2-door-status{padding:2px 5px;border-radius:4px;background:var(--surface-soft)}
+ html[data-theme] .v2-door-actions .v2-control-button{min-height:32px;font-size:12px}
+ html[data-theme] .v2-security-panel .v2-infrared-item{min-height:30px}
+ .v2-infrared-item>span,.v2-infrared-item strong{font-size:12px}
+ .v2-control-content{gap:3px;padding-block:5px}
+ .v2-control-stats>span{font-size:12px}
+ .v2-control-stats b{font-size:18px}
+ .v2-control-regions{gap:4px 8px}
+ html[data-theme] .v2-control-region{min-height:42px;padding-block:3px}
+ .v2-region-copy{gap:1px}
+ .v2-region-name{font-size:13px}
+ .v2-region-copy small{font-size:12px}
+ .v2-region-state{font-size:12px;padding:3px 6px}
+ html[data-theme] .v2-control-panel .v2-control-button{min-height:32px;font-size:12px}
+ .v2-control-result{min-height:16px;font-size:12px}
+ .v2-control-result .link-button{font-size:12px;line-height:1.3}
+ .v2-security-panel .v2-header-meta,.v2-security-panel .v2-security-summary>span,
+ .v2-security-panel .v2-door-copy small,.v2-control-stats>span,.v2-region-copy small,.v2-env-totals>div{color:color-mix(in srgb,var(--ink) 20%,var(--muted))}
+}
+@media(min-width:1001px) and (min-height:1001px) and (max-width:1750px){
+ .v2-security-panel .v2-door-copy{display:block}
+ .v2-security-panel .v2-door-copy small{justify-content:flex-start}
+}
+
+/* The overview bar carries the homepage connection state without a second banner. */
+.main:has(>.station-dashboard)>.notice.offline-banner{display:none}
+html[data-theme] .v2-runtime-overview.is-offline{border-color:color-mix(in srgb,var(--amber) 50%,var(--line));background:color-mix(in srgb,var(--amber) 5%,var(--surface))}
+.v2-runtime-overview.is-offline .v2-overview-heading>span{color:var(--amber);font-weight:600}
