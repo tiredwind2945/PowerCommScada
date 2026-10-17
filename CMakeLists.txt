@@ -33,6 +33,7 @@ if(POWERCOMM_PRODUCT_PROFILE STREQUAL "FORWARD")
 endif()
 
 option(POWERCOMMSCADA_BUILD_TESTS "构建所选产品的单元、契约与集成测试" ON)
+option(POWERCOMM_BUILD_SIMULATORS "构建独立开发模拟装置（不安装到产品组件）" OFF)
 option(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
     "链接 PowerCommFramework/app 校验 Forward 运行模型" ${POWERCOMMSCADA_BUILD_SERVER})
 set(POWERCOMMSCADA_QT_SQL_PLUGIN_PATH "" CACHE PATH
@@ -71,4 +72,8 @@ add_subdirectory(server)
 
 if(POWERCOMMSCADA_BUILD_TESTS)
     add_subdirectory(tests)
+endif()
+
+if(POWERCOMM_BUILD_SIMULATORS)
+    add_subdirectory(tests/simulators)
 endif()

@@ -20,6 +20,7 @@ desktop.ini
 # 本地数据与运行时目录
 /data/
 /runtime/
+/output/
 /logs/
 /tmp/
 /.cache/

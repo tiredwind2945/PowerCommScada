@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/simulation/v1/scenario.schema.json",
+  "title": "Atomic local simulator scenario v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "revision", "scenario"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "scenario": {"enum": ["normal", "alarm", "bad-quality", "offline"]},
+    "offlineDevices": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 96}},
+    "badQualityPoints": {"type": "array", "maxItems": 4096, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 96}},
+    "overrides": {"type": "object", "maxProperties": 4096, "additionalProperties": {"type": ["boolean", "number"]}}
+  }
+}

@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "devices": [
+    {
+      "id": "aux104",
+      "protocol": "iec104",
+      "listenAddress": "127.0.0.1",
+      "port": 24040,
+      "maximumConnections": 4,
+      "sendIntervalMs": 100,
+      "points": [
+        {
+          "id": "104.smoke",
+          "name": "烟雾报警",
+          "kind": "singlePoint",
+          "value": false,
+          "alarmValue": true,
+          "intervalMs": 2000,
+          "ioa": 1,
+          "typeId": 30
+        },
+        {
+          "id": "104.door",
+          "name": "门开状态",
+          "kind": "singlePoint",
+          "value": false,
+          "alarmValue": true,
+          "intervalMs": 2000,
+          "ioa": 2,
+          "typeId": 30
+        },
+        {
+          "id": "104.water",
+          "name": "水浸报警",
+          "kind": "singlePoint",
+          "value": false,
+          "alarmValue": true,
+          "intervalMs": 2000,
+          "ioa": 3,
+          "typeId": 30
+        },
+        {
+          "id": "104.temperature",
+          "name": "温度",
+          "kind": "real",
+          "value": 25.0,
+          "alarmValue": 38.0,
+          "intervalMs": 2000,
+          "ioa": 4,
+          "typeId": 36,
+          "waveform": {
+            "type": "sine",
+            "periodMs": 120000,
+            "amplitude": 1.2
+          }
+        },
+        {
+          "id": "104.humidity",
+          "name": "湿度",
+          "kind": "real",
+          "value": 52.0,
+          "alarmValue": 85.0,
+          "intervalMs": 2000,
+          "ioa": 5,
+          "typeId": 36,
+          "waveform": {
+            "type": "sine",
+            "periodMs": 120000,
+            "amplitude": 3.0
+          }
+        },
+        {
+          "id": "104.level",
+          "name": "集水井液位",
+          "kind": "real",
+          "value": 0.4,
+          "alarmValue": 1.5,
+          "intervalMs": 2000,
+          "ioa": 6,
+          "typeId": 36,
+          "waveform": {
+            "type": "sine",
+            "periodMs": 120000,
+            "amplitude": 0.08
+          }
+        },
+        {
+          "id": "104.switch",
+          "name": "双点开关位置",
+          "kind": "doublePoint",
+          "value": 1,
+          "alarmValue": 2,
+          "ioa": 7,
+          "typeId": 31,
+          "intervalMs": 2000
+        },
+        {
+          "id": "104.scaled",
+          "name": "标度测量",
+          "kind": "integer",
+          "value": 1234,
+          "ioa": 8,
+          "typeId": 11,
+          "intervalMs": 5000
+        }
+      ],
+      "commonAddress": 1
+    },
+    {
+      "id": "auxmms",
+      "protocol": "iec61850",
+      "listenAddress": "127.0.0.1",
+      "port": 18102,
+      "maximumConnections": 4,
+      "sendIntervalMs": 100,
+      "points": [
+        {
+          "id": "mms.smoke",
+          "name": "烟雾报警",
+          "kind": "singlePoint",
+          "value": false,
+          "alarmValue": true,
+          "intervalMs": 2000,
+          "reference": "LLN0$ST$Smoke$stVal",
+          "qualityReference": "LLN0$ST$Smoke$q",
+          "timeReference": "LLN0$ST$Smoke$t"
+        },
+        {
+          "id": "mms.door",
+          "name": "门开状态",
+          "kind": "singlePoint",
+          "value": false,
+          "alarmValue": true,
+          "intervalMs": 2000,
+          "reference": "LLN0$ST$Door$stVal",
+          "qualityReference": "LLN0$ST$Door$q",
+          "timeReference": "LLN0$ST$Door$t"
+        },
+        {
+          "id": "mms.water",
+          "name": "水浸报警",
+          "kind": "singlePoint",
+          "value": false,
+          "alarmValue": true,
+          "intervalMs": 2000,
+          "reference": "LLN0$ST$Water$stVal",
+          "qualityReference": "LLN0$ST$Water$q",
+          "timeReference": "LLN0$ST$Water$t"
+        },
+        {
+          "id": "mms.temperature",
+          "name": "温度",
+          "kind": "real",
+          "value": 25.0,
+          "alarmValue": 38.0,
+          "intervalMs": 2000,
+          "reference": "LLN0$MX$Temperature$mag$f",
+          "qualityReference": "LLN0$MX$Temperature$q",
+          "timeReference": "LLN0$MX$Temperature$t",
+          "waveform": {
+            "type": "sine",
+            "periodMs": 120000,
+            "amplitude": 1.2
+          }
+        },
+        {
+          "id": "mms.humidity",
+          "name": "湿度",
+          "kind": "real",
+          "value": 52.0,
+          "alarmValue": 85.0,
+          "intervalMs": 2000,
+          "reference": "LLN0$MX$Humidity$mag$f",
+          "qualityReference": "LLN0$MX$Humidity$q",
+          "timeReference": "LLN0$MX$Humidity$t",
+          "waveform": {
+            "type": "sine",
+            "periodMs": 120000,
+            "amplitude": 3.0
+          }
+        },
+        {
+          "id": "mms.level",
+          "name": "集水井液位",
+          "kind": "real",
+          "value": 0.4,
+          "alarmValue": 1.5,
+          "intervalMs": 2000,
+          "reference": "LLN0$MX$Level$mag$f",
+          "qualityReference": "LLN0$MX$Level$q",
+          "timeReference": "LLN0$MX$Level$t",
+          "waveform": {
+            "type": "sine",
+            "periodMs": 120000,
+            "amplitude": 0.08
+          }
+        }
+      ],
+      "model": "auxiliary.scd",
+      "ied": "AUX_SIM",
+      "accessPoint": "S1",
+      "domain": "AUX_SIMLD0",
+      "report": "LLN0$RP$urcb01"
+    }
+  ]
+}

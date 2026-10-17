@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/simulation/v1/status.schema.json",
+  "title": "Local simulator observation v1; completion is local protocol completion",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "pid", "state", "ready", "scenario", "scenarioRevision", "rejectedScenarios", "lastScenarioError", "configSha256", "startedAt", "updatedAt", "uptimeMs", "lastError", "devices"],
+  "properties": {
+    "schemaVersion": {"const": 1}, "pid": {"type": "string", "pattern": "^[0-9]+$"},
+    "state": {"enum": ["starting", "ready", "degraded", "stopping", "stopped", "failed"]},
+    "ready": {"type": "boolean"}, "scenario": {"enum": ["normal", "alarm", "bad-quality", "offline"]},
+    "scenarioRevision": {"type": "integer", "minimum": 0},
+    "badQualityPoints": {"type": "array", "maxItems": 4096, "uniqueItems": true, "items": {"type": "string"}},
+    "rejectedScenarios": {"$ref": "#/$defs/count"}, "uptimeMs": {"$ref": "#/$defs/count"},
+    "lastScenarioError": {"type": "string"}, "lastError": {"type": "string"},
+    "configSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "startedAt": {"type": "string"}, "updatedAt": {"type": "string"},
+    "devices": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/device"}}
+  },
+  "$defs": {
+    "count": {"type": "string", "pattern": "^[0-9]+$"},
+    "device": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "protocol", "listenAddress", "port", "online", "scenarioOffline", "ready", "connections", "pointCount", "initialized", "inFlight", "submitted", "localCompleted", "failed", "deferredTicks", "lastError", "points"],
+      "properties": {
+        "id": {"type": "string"}, "protocol": {"enum": ["iec104", "iec61850"]},
+        "listenAddress": {"type": "string"}, "port": {"type": "integer"},
+        "online": {"type": "boolean"}, "scenarioOffline": {"type": "boolean"}, "ready": {"type": "boolean"},
+        "connections": {"type": "integer", "minimum": 0}, "pointCount": {"type": "integer", "minimum": 1, "maximum": 1024},
+        "initialized": {"type": "integer", "minimum": 0}, "inFlight": {"type": "boolean"},
+        "submitted": {"$ref": "#/$defs/count"}, "localCompleted": {"$ref": "#/$defs/count"},
+        "failed": {"$ref": "#/$defs/count"}, "deferredTicks": {"$ref": "#/$defs/count"}, "lastError": {"type": "string"},
+        "points": {"type": "array", "maxItems": 1024, "items": {
+          "type": "object", "additionalProperties": false, "required": ["id", "value", "quality", "sourceTime", "localCompletedAt"],
+          "properties": {"id": {"type": "string"}, "value": {"type": ["boolean", "number"]}, "quality": {"enum": ["good", "bad"]}, "sourceTime": {"type": ["string", "null"]}, "localCompletedAt": {"type": "string"}}
+        }}
+      }
+    }
+  }
+}
