@@ -49,6 +49,9 @@ bool detailsValid(const QJsonObject &object,QString *error) {
                     return fail(QStringLiteral("审计集合含未知或重复字段"),error);
                 seen.insert(item.toString());
             }
+        } else if(key=="shelvingReason") {
+            if(!value.isString()||value.toString().trimmed().isEmpty()||value.toString().size()>512)return fail(QStringLiteral("搁置原因无效"),error);
+            for(auto c:value.toString())if(c.unicode()<32&&c!=QChar('\n')&&c!=QChar('\r')&&c!=QChar('\t'))return fail(QStringLiteral("搁置原因包含控制字符"),error);
         } else if(textFields.contains(key)) {
             if(!value.isString()||!safeText(value.toString(),256))return fail(QStringLiteral("审计名称字段无效"),error);
         } else if(idFields.contains(key)) {

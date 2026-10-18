@@ -209,7 +209,8 @@
         "trustMode": {
           "enum": [
             "unverified",
-            "certificate_fingerprint"
+            "certificate_fingerprint",
+            "internal_rules"
           ]
         },
         "enabled": {

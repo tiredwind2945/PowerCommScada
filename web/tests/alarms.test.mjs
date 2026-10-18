@@ -265,3 +265,26 @@ test('checkpoint origin binds a stable non-hash old occurrence while event and v
   for(const corrupt of [value=>{value.transitions[0].occurrenceId='occ-other';},value=>{value.transitions[1].occurrenceId='non-hash-event';},value=>{value.rules[0].startCheckpoint.state.occurrenceId='bad/id';value.transitions[0].occurrenceId='bad/id';},value=>{value.transitions[0].occurrenceOrigin='snapshot';}]){const bad=structuredClone(report);corrupt(bad);await assert.rejects(createAlarmClient({projectId:'project-1'},async()=>response(bad)).checkpointReplay('point-1','1','2'),/未通过校验/);}
   const v1=replayReport();v1.transitions[0].occurrenceId='occ-original';assert.equal(validateAnchorReplayReport(v1,'project-1','point-1','1','2'),false);
 });
+
+test('history validates explicit integer thresholds without accepting them as v1 float rules',()=>{
+  const query=historyQuery(),page=historyPage(query),item=page.events[0];
+  Object.assign(item.rule,{schemaVersion:2,kind:'integerHigh',threshold:9007199254740992,hysteresis:0});
+  item.transition.point.value={kind:'int64',value:'9007199254740993'};
+  assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
+  item.rule.kind='integerLow';assert.equal(validateAlarmHistoryPage(page,'project-1',query),false);
+  item.rule.kind='integerHigh';item.rule.schemaVersion=1;assert.equal(validateAlarmHistoryPage(page,'project-1',query),false);
+});
+test('history export uses separately authorized endpoint and preserves original v3 data without integer loss',async()=>{
+ const query=historyQuery(),page=historyPage(query);page.events[0].rule={...page.events[0].rule,schemaVersion:3,severity:'critical',guidance:'核验\n<img src=x> =SUM(A1)'};let requested;
+ const client=createAlarmClient({projectId:'project-1'},async(url,options)=>{requested={url,options};return response(page);});
+ const exported=await client.historyExport(query);assert.equal(new URL(requested.url,'https://test').pathname,'/api/v1/alarms/history-export');assert.equal(requested.options.cache,'no-store');assert.deepEqual(exported,page);
+ const roundTrip=JSON.parse(JSON.stringify(exported));assert.equal(roundTrip.events[0].transition.point.quality.raw.bits,'18446744073709551615');assert.equal(roundTrip.events[0].rule.guidance,page.events[0].rule.guidance);
+});
+test('history export does not reuse a previously read page after permission denial',async()=>{
+ let calls=0;const client=createAlarmClient({projectId:'project-1'},async url=>{calls++;return url.includes('history-export')?{ok:false,status:403,json:async()=>({error:{message:'导出权限已撤销'}})}:response(historyPage());});
+ await client.history(historyQuery());await assert.rejects(client.historyExport(historyQuery()),error=>error.status===403);assert.equal(calls,2);
+});
+test('history export validates response scope and page boundaries before download',async()=>{
+ const page=historyPage();page.projectId='foreign';await assert.rejects(createAlarmClient({projectId:'project-1'},async()=>response(page)).historyExport(historyQuery()),error=>error.status===502);
+ let calls=0;await assert.rejects(createAlarmClient({projectId:'project-1'},async()=>{calls++;return response(page);}).historyExport({...historyQuery(),limit:101}));assert.equal(calls,0);
+});

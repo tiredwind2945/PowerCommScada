@@ -356,3 +356,6 @@ target_link_libraries(powercommscada_unit_package_recovery_isolation_crypto PRIV
 # Real C++ / browser vocabulary parity, including the reviewed Framework names.
 add_executable(powercommscada_test_point_names ../tools/point_name_recognition_driver.cpp)
 target_link_libraries(powercommscada_test_point_names PRIVATE powercommscada_project)
+
+powercommscada_add_unit_test(powercommscada_unit_automatic_scenes test_automatic_scenes.cpp)
+target_link_libraries(powercommscada_unit_automatic_scenes PRIVATE powercommscada_app powercommscada_rules powercommscada_alarm)

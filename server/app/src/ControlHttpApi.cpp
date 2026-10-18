@@ -15,6 +15,7 @@
 #include <QThread>
 #include <QUrlQuery>
 #include <limits>
+#include <algorithm>
 namespace powercommscada::app {
 using namespace session_http;
 using namespace control;
@@ -59,13 +60,23 @@ public:
     persistence::DbResult<void> recordRejected(const ControlActor &actor,QStringView project,QStringView targetId,QStringView commandId,QStringView action,QStringView reason,QStringView requestId)override {
         identity::audit::AuditEvent event;event.projectId=project.toString();event.actorId=actor.actorId;event.action=action.toString();event.moduleId=QStringLiteral("control");
         event.subjectType=QStringLiteral("project");event.subjectId=project.toString();event.outcome=QStringLiteral("denied");event.occurredAtUtc=QDateTime::currentDateTimeUtc();
-        event.context.requestId=requestId.toString();event.context.sessionId=actor.sessionId;event.context.authzVersion=actor.authzVersion;event.context.sourceId=QStringLiteral("control.http");event.context.reasonCode=reason.toString();
+        event.context.requestId=requestId.toString();event.context.sessionId=actor.sessionId;event.context.authzVersion=actor.authzVersion;event.context.sourceId=actor.system?QStringLiteral("rules.automatic"):QStringLiteral("control.http");event.context.reasonCode=reason.toString();
         if(isControlIdentifier(commandId))event.context.commandId=commandId.toString();
         auto targets=control->findPublishedTargets(project);if(targets&&targets.value())for(const auto&t:targets.value()->targets)if(t.targetId==targetId){event.subjectType=QStringLiteral("point");event.subjectId=t.pointId;event.context.configRevision=t.configRevision;break;}
         auto written=audit->append(event);if(!written)return persistence::DbResult<void>::failure(written.error());return persistence::DbResult<void>::success();
     }
 
+    std::optional<ControlActor> systemActor(QStringView id,QStringView project)override {
+        auto snapshot=roles->loadForInternalSystem(id,project);if(!snapshot||!snapshot.value().authzVersion)return {};
+        return ControlActor{id.toString(),{},snapshot.value().authzVersion,true};
+    }
     bool authorize(const ControlActor &actor,QStringView permission,const ControlTarget &target,QStringView project,const QDateTime &now)override {
+        if(actor.system){
+            auto snapshot=roles->loadForInternalSystem(actor.actorId,project);
+            if(!actor.sessionId.isEmpty()||!snapshot||snapshot.value().authzVersion!=actor.authzVersion)return false;
+            identity::ResourceContext resource;resource.projectId=project.toString();resource.scopeIds.insert(identity::ScopeType::Point,target.pointId);
+            return identity::AuthorizationEvaluator{}.allows(actor.actorId,snapshot.value().bindings,permission,resource,now);
+        }
         auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
         if(!user||!user.value()||!session||!session.value()||!authorization
             ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
@@ -107,7 +118,7 @@ qsizetype ControlHttpApi::inFlight()const{QMutexLocker l(&m_mutex);return m_inFl
 quint64 ControlHttpApi::rejectedCount()const{QMutexLocker l(&m_mutex);return m_rejected;}
 #define CONTROL_ROUTE(method,mode) QFuture<transport::HttpResponse> ControlHttpApi::method(const transport::HttpRequest&r){return handle(r,Mode::mode);}
 CONTROL_ROUTE(targets,Targets) CONTROL_ROUTE(saveTargets,Save) CONTROL_ROUTE(targetOperation,Operation) CONTROL_ROUTE(published,Published)
-CONTROL_ROUTE(commands,Commands) CONTROL_ROUTE(request,Request) CONTROL_ROUTE(approve,Approve) CONTROL_ROUTE(cancel,Cancel)
+CONTROL_ROUTE(commands,Commands) CONTROL_ROUTE(request,Request) CONTROL_ROUTE(sceneStep,SceneStep) CONTROL_ROUTE(approve,Approve) CONTROL_ROUTE(cancel,Cancel)
 #undef CONTROL_ROUTE
 bool ControlHttpApi::reconcile(QString *error){
     // Repositories must be owned by a worker, including startup reconciliation.
@@ -116,7 +127,7 @@ bool ControlHttpApi::reconcile(QString *error){
     future.waitForFinished();if(!future.result()&&error)*error=QStringLiteral("控制命令恢复核对失败");return future.result();
 }
 QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpRequest &r,Mode mode) {
-    const auto context=responseContext(r);const bool write=mode==Mode::Save||mode==Mode::Request||mode==Mode::Approve||mode==Mode::Cancel;
+    const auto context=responseContext(r);const bool write=mode==Mode::Save||mode==Mode::Request||mode==Mode::SceneStep||mode==Mode::Approve||mode==Mode::Cancel;
     if(write&&!originAllowed(r,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto cookieValue=cookie(r,kSessionCookieName);
     if(cookieValue.state!=CookieState::Found||!canonicalToken(cookieValue.value)){wipe(cookieValue.value);return ready(publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效")));}
@@ -171,6 +182,11 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                         QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel")})if(authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
                         states.append(QJsonObject{{"targetId",t.targetId},{"availableActions",actions},{"current",current&&current->current&&current->goodQuality&&current->nodeOnline&&current->supportsSimulation&&current->configRevision==t.configRevision&&current->sourceGeneration==t.sourceGeneration},{"configRevision",current?current->configRevision:QString{}},{"sourceGeneration",current?current->sourceGeneration:QString{}},{"executionGeneration",current?QString::number(current->sessionEpoch):QStringLiteral("0")},{"reasonCode",!current?QStringLiteral("CONTROL_STATE_UNAVAILABLE"):!current->supportsSimulation?QStringLiteral("CONTROL_SIMULATION_UNSUPPORTED"):current->configRevision!=t.configRevision?QStringLiteral("CONTROL_REVISION_CHANGED"):current->sourceGeneration!=t.sourceGeneration?QStringLiteral("CONTROL_SOURCE_CHANGED"):current->current&&current->goodQuality&&current->nodeOnline?QString{}:QStringLiteral("CONTROL_STATE_UNAVAILABLE")}});}
                     set.targets=allowed;
+                    set.scenes.erase(std::remove_if(set.scenes.begin(),set.scenes.end(),[&](const auto &scene){
+                        for(const auto &step:scene.steps)if(std::none_of(allowed.cbegin(),allowed.cend(),[&](const auto &t){return t.targetId==step.targetId;}))return true;
+                        if(scene.trigger){ControlTarget source;source.pointId=scene.trigger->pointId;source.nodeId=scene.trigger->nodeId;if(!authorize(actor,u"point.read",source,project,QDateTime::currentDateTimeUtc()))return true;}
+                        return false;
+                    }),set.scenes.end());
                     if(!authorize(actor,QStringLiteral("control.read"),empty,project,QDateTime::currentDateTimeUtc())&&allowed.isEmpty())return denied();
                 }else if(!authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
                 return transport::HttpResponse::json({{"schemaVersion",1},{"enabled",m_enabled},{"simulationOnly",true},{"targetSet",controlTargetSetToJson(set)},{"runtime",states}});
@@ -192,7 +208,13 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                 return transport::HttpResponse::json({{"schemaVersion",1},{"commands",commands}});
             }
             ControlResult result;
-            if(mode==Mode::Request){
+            if(mode==Mode::SceneStep){
+                const QSet<QString> keys{"schemaVersion","projectId","sceneId","runId","stepIndex","configRevision","deadline"};
+                const auto step=body["stepIndex"];
+                if(!exact(body,keys)||body["schemaVersion"]!=QJsonValue(1)||!step.isDouble()||step.toDouble()!=step.toInt(-1)||step.toInt(-1)<0||step.toInt()>7)
+                    return publicError(context,400,"CONTROL_SCENE_INVALID",QStringLiteral("场景步骤请求无效"));
+                result=service.requestSceneStep(project,body["configRevision"].toString(),body["sceneId"].toString(),body["runId"].toString(),step.toInt(),QDateTime::fromString(body["deadline"].toString(),Qt::ISODateWithMs),actor,QDateTime::currentDateTimeUtc());
+            }else if(mode==Mode::Request){
                 const QSet<QString>keys{"schemaVersion","projectId","commandId","idempotencyKey","targetId","parameter","configRevision","sourceGeneration","deadline"};ControlRequest q;
                 auto p=body.value("parameter").toObject();q.projectId=project;q.commandId=body.value("commandId").toString();q.idempotencyKey=body.value("idempotencyKey").toString();q.targetId=body.value("targetId").toString();q.configRevision=body.value("configRevision").toString();q.sourceGeneration=body.value("sourceGeneration").toString();q.deadlineUtc=QDateTime::fromString(body.value("deadline").toString(),Qt::ISODateWithMs);
                 if(!exact(body,keys)||body.value("schemaVersion")!=QJsonValue(1)||!exact(p,{"type","value"})||!p.value("value").isString()||!parseControlParameterType(p.value("type").toString(),&q.parameter.type))return publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制命令字段无效"));q.parameter.value=p.value("value").toString();result=service.request(q,actor,QDateTime::currentDateTimeUtc());
@@ -209,7 +231,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
             }
             if(!result.succeeded()&&!result.command){
                 auto audited=backend->recordRejected(actor,project,body.value("targetId").toString(),body.value("commandId").toString(),
-                    mode==Mode::Request?QStringLiteral("control.request"):mode==Mode::Approve?QStringLiteral("control.approve"):QStringLiteral("control.cancel"),result.reasonCode,context.requestId);
+                    (mode==Mode::Request||mode==Mode::SceneStep)?QStringLiteral("control.request"):mode==Mode::Approve?QStringLiteral("control.approve"):QStringLiteral("control.cancel"),result.reasonCode,context.requestId);
                 if(!audited)return storage(context,audited.error());
             }
             QJsonArray actions;if(result.command)for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel")})if(authorize(actor,permission,result.command->target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);return domain(context,result,actions);

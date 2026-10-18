@@ -27,6 +27,9 @@
         },
         "authzVersion": {
           "$ref": "target-set.schema.json#/$defs/version"
+        },
+        "subjectType": {
+          "const": "system"
         }
       }
     },

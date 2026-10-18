@@ -52,8 +52,8 @@ bool connection(const AppConfig::IdentitySettings &settings,
 }
 }
 AlarmPipeline::AlarmPipeline(AppConfig::IdentitySettings settings,
-    std::shared_ptr<const ISecretProvider> secrets, FailureHandler failure, QObject *parent)
-    : QObject(parent), m_settings(std::move(settings)), m_secrets(std::move(secrets)), m_failure(std::move(failure))
+    std::shared_ptr<const ISecretProvider> secrets, FailureHandler failure, QObject *parent, alarm::AlarmRuntimeProcessor::LiveObserver observer)
+    : QObject(parent), m_settings(std::move(settings)), m_secrets(std::move(secrets)), m_failure(std::move(failure)), m_observer(std::move(observer))
 {
     m_pool.setMaxThreadCount(1); m_pool.setExpiryTimeout(-1);
 }
@@ -247,7 +247,7 @@ void AlarmPipeline::drain()
                             if (record.enabled && record.rule.nodeId == work.nodeId) rules.push_back(record.rule);
                     }
                     if (runtime && trusted) {
-                        alarm::AlarmRuntimeProcessor processor(*runtime, m_state);
+                        alarm::AlarmRuntimeProcessor processor(*runtime, m_state, m_observer);
                         const auto result = work.execute(processor, rules);
                         success = bool(result);
                         if (success) {

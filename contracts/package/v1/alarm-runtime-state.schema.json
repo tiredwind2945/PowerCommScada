@@ -27,9 +27,7 @@
         "schemaVersion": {
           "const": 1
         },
-        "rule": {
-          "$ref": "../../alarm/v1/rule.schema.json"
-        },
+        "rule": {"oneOf": [{"$ref": "../../alarm/v1/rule.schema.json"}, {"$ref": "../../alarm/v2/rule.schema.json"}, {"$ref": "../../alarm/v3/rule.schema.json"}]},
         "checkpointBase64": {
           "type": "string",
           "minLength": 1,

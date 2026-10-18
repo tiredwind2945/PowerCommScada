@@ -7,6 +7,8 @@
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/project/ControlPackageCodec.h"
+#include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
+#include "powercommscada/identity/Authorization.h"
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -24,6 +26,7 @@ private slots:
     void targetCasReplayReferenceAuthorizationAndAuditRollback();
     void commandsBindApprovalAuditAndRestartUnknown();
     void inheritedTargetsAndArchivedHistoryCannotDispatch();
+    void internalSystemAuthorization();
     void cleanupTestCase();
 private:
     ControlCommand command(QString id,QString key,QString actor="operator-1");
@@ -39,7 +42,7 @@ void MySqlControlTest::initTestCase() {
         QSKIP("A new disposable real MySQL control database is required");
     m_config.databaseName=database;m_config.username="root";
     m_config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
-    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);QCOMPARE(migrations.value().last().logicalVersion,quint64(32));
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);QCOMPARE(migrations.value().last().logicalVersion,quint64(34));
     MySqlMigrationOptions options;options.connection=m_config;options.actor="control-test";options.backupConfirmed=true;
     auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());
     QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));
@@ -67,7 +70,7 @@ void MySqlControlTest::initTestCase() {
     ControlTarget target;target.targetId="open-1";target.nodeId=channel.nodeId;target.pointId=point.pointId;
     target.targetBindingId="binding-1";target.configRevision=draft.revisionId;target.sourceGeneration="1";target.enabled=true;
     auto close=target;close.targetId="close-1";close.action=ControlAction::Close;
-    m_targets.targets={target,close};m_available=true;
+    m_targets.targets={target,close};m_targets.scenes={{"scene-1","设备控制场景",false,{{"open-1",{}}}}};m_available=true;
 }
 void MySqlControlTest::targetCasReplayReferenceAuthorizationAndAuditRollback() {
     if(!m_available)QSKIP("Disposable fixture unavailable");
@@ -105,7 +108,7 @@ void MySqlControlTest::targetCasReplayReferenceAuthorizationAndAuditRollback() {
     // network endpoint or physical device is started by this persistence test.
     QVERIFY(fixture.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='control-revision'"));
     QVERIFY(fixture.exec("UPDATE projects SET project_status='active',active_revision_id='control-revision',row_version=row_version+1 WHERE project_id='control-project'"));
-    auto published=m_repository->findPublishedTargets(input.projectId);QVERIFY(published&&published.value());m_targets=*published.value();
+    auto published=m_repository->findPublishedTargets(input.projectId);QVERIFY(published&&published.value());m_targets=*published.value();QCOMPARE(m_targets.scenes.size(),1);QCOMPARE(m_targets.scenes.first().name,QStringLiteral("设备控制场景"));
 }
 ControlCommand MySqlControlTest::command(QString id,QString key,QString actor) {
     ControlCommand result;result.projectId=m_targets.projectId;result.commandId=std::move(id);result.idempotencyKey=std::move(key);
@@ -180,6 +183,22 @@ void MySqlControlTest::inheritedTargetsAndArchivedHistoryCannotDispatch() {
     archive->rowVersion=live.value()->rowVersion+1;
     auto rejected=m_repository->transitionCommand(*archive,live.value()->rowVersion);QVERIFY(!rejected);
     rejected=m_repository->createCommand(*archive,16);QVERIFY(!rejected);
+}
+void MySqlControlTest::internalSystemAuthorization(){
+ if(!m_available)QSKIP("Disposable fixture unavailable");
+ QSqlQuery q(m_fixture);
+ QVERIFY(q.exec("INSERT INTO iam_system_subjects VALUES ('rules','control-project','自动联动',1,1,1,'','','scada.rules','internal_rules',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+ QVERIFY(q.exec("INSERT INTO iam_roles VALUES ('auto-role','自动控制',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+ QVERIFY(q.exec("INSERT INTO iam_role_permissions VALUES ('auto-role','control.request',UTC_TIMESTAMP(6)),('auto-role','point.read',UTC_TIMESTAMP(6))"));
+ QVERIFY(q.exec("INSERT INTO iam_subject_role_scope_bindings VALUES ('auto-grant','system','rules','auto-role','control-project','point','point-1',NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+ auto roles=MySqlAuthorizationRepository::connect(m_config,{});QVERIFY(roles);
+ auto loaded=roles.value()->loadForInternalSystem(u"rules",u"control-project");QVERIFY2(loaded,loaded?"":qPrintable(loaded.error().diagnosticCode));QCOMPARE(loaded.value().bindings.size(),1);
+ identity::ResourceContext resource;resource.projectId="control-project";resource.scopeIds.insert(identity::ScopeType::Point,"point-1");
+ QVERIFY(identity::AuthorizationEvaluator{}.allows(u"rules",loaded.value().bindings,u"control.request",resource,QDateTime::currentDateTimeUtc()));
+ resource.scopeIds[identity::ScopeType::Point]="point-2";QVERIFY(!identity::AuthorizationEvaluator{}.allows(u"rules",loaded.value().bindings,u"control.request",resource,QDateTime::currentDateTimeUtc()));
+ QVERIFY(!roles.value()->loadForInternalSystem(u"rules",u"other-project"));
+ QVERIFY(q.exec("UPDATE iam_system_subjects SET enabled=0,authz_version=2 WHERE system_id='rules'"));QVERIFY(!roles.value()->loadForInternalSystem(u"rules",u"control-project"));
+ QVERIFY(q.exec("UPDATE iam_system_subjects SET enabled=1,trust_mode='certificate_fingerprint',peer_identity=REPEAT('a',64) WHERE system_id='rules'"));QVERIFY(!roles.value()->loadForInternalSystem(u"rules",u"control-project"));
 }
 void MySqlControlTest::cleanupTestCase() {
     m_repository.reset();m_fixture.close();m_fixture=QSqlDatabase();QSqlDatabase::removeDatabase("control-test-fixture");

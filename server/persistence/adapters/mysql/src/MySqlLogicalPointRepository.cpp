@@ -675,6 +675,8 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
         bool validBinding = false;
         for (const auto &binding : point.iec104Inputs) {
             if (binding.bindingId != rule.bindingId || binding.channelId != rule.channelId || (enabled && !binding.enabled)) continue;
+            if ((rule.kind == alarm::AlarmConditionKind::IntegerHigh || rule.kind == alarm::AlarmConditionKind::IntegerLow)
+                && binding.typeId != 11 && binding.typeId != 12 && binding.typeId != 35) continue;
             QSqlQuery channel(m_impl->database);
             channel.prepare(QStringLiteral("SELECT node_id,enabled FROM project_channels WHERE revision_id=? AND channel_id=? LIMIT 1"));
             channel.addBindValue(point.revisionId); channel.addBindValue(rule.channelId);
@@ -690,7 +692,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
         const bool validType = rule.kind == Kind::QualityAbnormal
             || (rule.kind == Kind::BooleanEquals && point.type == project::LogicalPointType::SinglePoint)
             || (rule.kind == Kind::DoublePointEquals && point.type == project::LogicalPointType::DoublePoint)
-            || ((rule.kind == Kind::AnalogHigh || rule.kind == Kind::AnalogLow) && point.type == project::LogicalPointType::Analog);
+            || ((rule.kind == Kind::AnalogHigh || rule.kind == Kind::AnalogLow || rule.kind == Kind::IntegerHigh || rule.kind == Kind::IntegerLow) && point.type == project::LogicalPointType::Analog);
         if (!validBinding || !validType) {
             m_impl->database.rollback();
             return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,

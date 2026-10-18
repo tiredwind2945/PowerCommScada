@@ -19,6 +19,7 @@ std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStr
     control::ControlRuntimeState state;state.configRevision=snapshot->identity.configRevision;state.sourceGeneration=QString::number(it->sourceGeneration);
     state.sessionEpoch=session->welcome()->sessionEpoch;state.nodeOnline=true;
     state.supportsSimulation=session->welcome()->negotiatedCapabilities.contains("controlSimulationV1");
+    state.supportsAutomaticSimulation=session->welcome()->negotiatedCapabilities.contains("controlAutomaticSimulationV1");
     const auto now=QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
     const auto seconds=now/1000;
     const auto age=it->receivedTime.seconds>=seconds-30&&it->receivedTime.seconds<=seconds
@@ -26,6 +27,7 @@ std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStr
     state.current=age>=0&&age<=30000&&snapshot->availability==realtime::PartitionAvailability::Current&&snapshot->sessionEpoch==state.sessionEpoch
         &&session->reportedActualRevision()==state.configRevision;
     state.goodQuality=it->quality.validity==realtime::Validity::Good&&it->quality.freshness==realtime::Freshness::Fresh&&!it->quality.substituted&&!it->quality.test;
+    state.observation=*it;state.streamId=snapshot->identity.streamId;
     return state;
 }
 }

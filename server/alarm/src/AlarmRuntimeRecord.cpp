@@ -117,13 +117,15 @@ QJsonObject stateJson(const AlarmState &state, bool publicPoint)
     QJsonValue point = QJsonValue::Null;
     if (state.lastPoint) point = publicPoint ? QJsonValue(pointJson(*state.lastPoint))
         : QJsonValue(QString::fromLatin1(pointBytes(state.identity, *state.lastPoint, state.lastSequence).toBase64()));
-    return {{"rowVersion", QString::number(state.rowVersion)}, {"synchronized", state.synchronized}, {"active", state.active},
+    QJsonObject object{{"rowVersion", QString::number(state.rowVersion)}, {"synchronized", state.synchronized}, {"active", state.active},
         {"acknowledged", state.acknowledged}, {"indeterminate", state.indeterminate}, {"occurrenceId", state.occurrenceId},
         {"acknowledgedBy", state.acknowledgedBy}, {"acknowledgementId", state.acknowledgementId},
         {"acknowledgedTime", state.acknowledgedTime ? QJsonValue(instant(*state.acknowledgedTime)) : QJsonValue::Null},
         {"identity", identity(state.identity)}, {"lastSequence", QString::number(state.lastSequence)}, {"lastPoint", point},
         {"pendingActive", state.pendingActive ? QJsonValue(*state.pendingActive) : QJsonValue::Null},
         {"pendingSince", state.pendingSince ? QJsonValue(instant(*state.pendingSince)) : QJsonValue::Null}};
+    if(state.shelving)object["shelving"]=encodeAlarmShelving(*state.shelving);
+    return object;
 }
 QString kind(AlarmTransitionKind value)
 {

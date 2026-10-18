@@ -28,6 +28,13 @@ private slots:
             {"requestSha256",QString(64,'a')},{"createdAt",now.toString(Qt::ISODateWithMs)},{"updatedAt",now.toString(Qt::ISODateWithMs)},
             {"approvedAt",""},{"executionGeneration","1"},{"rowVersion","1"},{"status","dispatching"},{"reasonCode",""},{"archived",false}};
         QVERIFY(PowerCommForwarder::Scada::validSimulationControlCommand(c));
+        auto automatic=c;automatic["commandId"]="s.vent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.0";
+        automatic["actor"]=QJsonObject{{"actorId","rules"},{"sessionId",""},{"authzVersion","1"},{"subjectType","system"}};
+        QVERIFY(PowerCommForwarder::Scada::validSimulationControlCommand(automatic));
+        auto impersonated=automatic;auto a=impersonated["actor"].toObject();a.remove("subjectType");impersonated["actor"]=a;
+        QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(impersonated));
+        auto gated=target;gated["approvalRequired"]=true;automatic["target"]=gated;QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(automatic));
+
         c["parameter"]=QJsonObject{{"type","decimal"},{"value","9007199254740993"}};QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(c));
         c["parameter"]=QJsonObject{{"type","decimal"},{"value","9007199254740992\n"}};QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(c));
         c["parameter"]=QJsonObject{{"type","decimal"},{"value","9007199254740992"}};target["approvalRequired"]=true;c["target"]=target;

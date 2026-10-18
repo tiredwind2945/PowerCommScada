@@ -31,6 +31,9 @@ public:
         RuntimeProvider runtime, Dispatcher dispatch, bool enabled = false, Clock clock = {});
     ControlResult request(const ControlRequest &request, const ControlActor &actor,
                           const QDateTime &nowUtc);
+    ControlResult requestSceneStep(QStringView projectId, QStringView revisionId,
+        QStringView sceneId, QStringView runId, int stepIndex, const QDateTime &deadline,
+        const ControlActor &actor, const QDateTime &nowUtc);
     ControlResult approve(QStringView projectId, QStringView commandId,
         quint64 expectedRowVersion, const ControlActor &actor, const QDateTime &nowUtc);
     ControlResult cancel(QStringView projectId, QStringView commandId,

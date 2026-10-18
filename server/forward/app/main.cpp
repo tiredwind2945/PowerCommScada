@@ -415,7 +415,7 @@ int main(int argc, char *argv[])
                 hello.sourceProtocols = {QStringLiteral("iec104"), QStringLiteral("iec61850")};
                 hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             }
-            if (parser.isSet("control-simulation-journal")) hello.capabilities.insert(QStringLiteral("controlSimulationV1"));
+            if (parser.isSet("control-simulation-journal")) { hello.capabilities.insert(QStringLiteral("controlSimulationV1")); hello.capabilities.insert(QStringLiteral("controlAutomaticSimulationV1")); }
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
             scadaClient->setControlSimulationJournal(parser.value("control-simulation-journal"));
             QObject::connect(scadaClient.get(),

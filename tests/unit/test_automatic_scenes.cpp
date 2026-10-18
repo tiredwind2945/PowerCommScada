@@ -1,0 +1,149 @@
+#include "powercommscada/app/AutomaticScenePipeline.h"
+#include <QTest>
+#include <QMap>
+#include <QSemaphore>
+#include <atomic>
+using namespace powercommscada;
+using namespace control;
+using persistence::DbResult;
+using persistence::DbErrorCode;
+namespace {
+ControlTargetSet targetSet(){
+ ControlTarget target;target.targetId="fan";target.equipmentId="fan-1";target.nodeId="node";target.pointId="point";target.targetBindingId="binding";
+ target.configRevision="revision";target.sourceGeneration="7";target.enabled=true;target.approvalRequired=false;
+ ControlTarget second=target;second.targetId="fan2";second.equipmentId="fan-2";second.pointId="point2";second.targetBindingId="binding2";
+ ControlTargetSet set;set.projectId="project";set.revisionId="revision";set.targets={target,second};
+ set.scenes={{"vent","通风",true,{{"fan",{}},{"fan2",{}}},ControlSceneTrigger{"pointBoolean","rules","node","point","binding","","true"}}};return set;
+}
+class FakeRepository final:public IControlRepository {
+public:
+    ControlTargetSet published=targetSet();
+    QMap<QString,ControlCommand> commands;
+    int writes=0,audits=0;
+    bool unavailable=false,auditFailure=false,unknownCreate=false,unknownTransition=false;
+    std::function<void()> afterIntent;
+    template<typename T> DbResult<T> failed(DbErrorCode code=DbErrorCode::Unavailable){return DbResult<T>::failure({code,{},"TEST_STORAGE_FAILURE",false});}
+    DbResult<std::optional<ControlTargetSet>> findTargets(QStringView p,QStringView r)override{
+        if(unavailable)return failed<std::optional<ControlTargetSet>>();
+        return DbResult<std::optional<ControlTargetSet>>::success(p==published.projectId&&r==published.revisionId?std::optional<ControlTargetSet>{published}:std::nullopt);
+    }
+    DbResult<std::optional<ControlTargetSet>> findPublishedTargets(QStringView p)override{return findTargets(p,published.revisionId);}
+    DbResult<ControlTargetSet> saveDraft(const ControlTargetSet&s,quint64,quint64,QStringView,QStringView,std::function<bool()>)override{
+        return DbResult<ControlTargetSet>::success(s);
+    }
+    DbResult<std::optional<ControlCommand>> findCommand(QStringView p,QStringView id)override{
+        if(unavailable)return failed<std::optional<ControlCommand>>();
+        auto found=commands.constFind(id.toString());
+        return DbResult<std::optional<ControlCommand>>::success(found!=commands.cend()&&found->projectId==p?std::optional<ControlCommand>{*found}:std::nullopt);
+    }
+    DbResult<std::optional<ControlCommand>> findByIdempotency(QStringView p,QStringView actor,QStringView key)override{
+        if(unavailable)return failed<std::optional<ControlCommand>>();
+        for(const auto &command:commands)if(command.projectId==p&&command.actor.actorId==actor&&command.idempotencyKey==key)
+            return DbResult<std::optional<ControlCommand>>::success(command);
+        return DbResult<std::optional<ControlCommand>>::success(std::nullopt);
+    }
+    DbResult<QVector<ControlCommand>> listCommands(QStringView p,int limit)override{
+        QVector<ControlCommand> results;for(const auto &command:commands)if(command.projectId==p&&results.size()<limit)results.append(command);
+        return DbResult<QVector<ControlCommand>>::success(results);
+    }
+    DbResult<ControlCommand> createCommand(const ControlCommand &command,int maximumPending,std::function<bool()> authorize)override{
+        if(unknownCreate)return failed<ControlCommand>(DbErrorCode::CommitResultUnknown);
+        if(unavailable||auditFailure)return failed<ControlCommand>();
+        if(!validateControlCommand(command)||command.archived)return failed<ControlCommand>(DbErrorCode::InvalidData);
+        auto prior=findByIdempotency(command.projectId,command.actor.actorId,command.idempotencyKey);
+        if(prior.value())return sameControlCommandIdentity(*prior.value(),command)?DbResult<ControlCommand>::success(*prior.value()):failed<ControlCommand>(DbErrorCode::Conflict);
+        if(commands.contains(command.commandId))return failed<ControlCommand>(DbErrorCode::Conflict);
+        int pending=0;for(const auto &c:commands)if(!c.archived&&!controlStatusTerminal(c.status))++pending;
+        if(pending>=maximumPending)return failed<ControlCommand>(DbErrorCode::CapacityExceeded);
+        if(authorize&&!authorize())return failed<ControlCommand>(DbErrorCode::PermissionDenied);
+        ++writes;++audits;commands[command.commandId]=command;return DbResult<ControlCommand>::success(command);
+    }
+    DbResult<ControlCommand> transitionCommand(const ControlCommand&next,quint64 expected,std::function<bool()> authorize)override{
+        if(unknownTransition)return failed<ControlCommand>(DbErrorCode::CommitResultUnknown);
+        if(unavailable||auditFailure)return failed<ControlCommand>();
+        const auto found=commands.constFind(next.commandId);
+        if(found==commands.cend()||found->rowVersion!=expected)return failed<ControlCommand>(DbErrorCode::Conflict);
+        if(!validateControlCommand(next)||next.archived||found->archived||next.rowVersion!=expected+1
+            ||!sameControlCommandIdentity(*found,next)||!controlTransitionAllowed(found->status,next.status))return failed<ControlCommand>(DbErrorCode::InvalidData);
+        if(authorize&&!authorize())return failed<ControlCommand>(DbErrorCode::PermissionDenied);
+        ++writes;++audits;commands[next.commandId]=next;
+        if(next.status==ControlStatus::Dispatching&&afterIntent){auto callback=std::move(afterIntent);afterIntent={};callback();}
+        return DbResult<ControlCommand>::success(next);
+    }
+    DbResult<quint64> reconcileInterrupted(const QDateTime&time)override{
+        quint64 changed=0;
+        for(auto &c:commands){
+            if(c.archived||controlStatusTerminal(c.status))continue;
+            if(c.status==ControlStatus::Dispatching||c.status==ControlStatus::Sent){c.status=ControlStatus::ResultUnknown;c.reasonCode="COMMAND_RESULT_UNKNOWN";}
+            else if(time>=c.deadlineUtc){c.status=ControlStatus::Expired;c.reasonCode="CONTROL_EXPIRED";}
+            else continue;
+            c.updatedAtUtc=time;++c.rowVersion;++changed;++audits;
+        }
+        return DbResult<quint64>::success(changed);
+    }
+};
+
+struct Shared { FakeRepository repository;std::atomic<int> sends{0},rejects{0};bool unknown=false,revoke=false,allow=true; };
+class Backend final:public app::IControlHttpBackend {
+ Shared &s;
+public:
+ explicit Backend(Shared &state):s(state){}
+ IControlRepository &repository()override{return s.repository;}
+ std::optional<ControlActor> systemActor(QStringView,QStringView)override{return ControlActor{"rules",{},1,true};}
+ bool authorize(const ControlActor&a,QStringView,const ControlTarget&,QStringView,const QDateTime&)override{return s.allow&&a.system;}
+ DbResult<void> recordRejected(const ControlActor&,QStringView,QStringView,QStringView,QStringView,QStringView,QStringView)override{++s.rejects;return DbResult<void>::success();}
+};
+realtime::PointPartitionBatch batch(bool value,quint64 seq){
+ realtime::PointPartitionBatch b;b.identity.projectId="project";b.identity.nodeId="node";b.identity.configRevision="revision";b.identity.instanceId="instance";b.identity.streamId="stream";b.sessionEpoch=5;
+ realtime::PointState p;p.pointId="point";p.bindingId="binding";p.sourceGeneration=7;p.value=value;p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;
+ p.receivedTime={QDateTime::currentSecsSinceEpoch(),0};b.updates={{seq,p}};return b;
+}
+std::unique_ptr<app::AutomaticScenePipeline> pipeline(Shared &s){
+ return std::make_unique<app::AutomaticScenePipeline>([&]{return std::make_unique<Backend>(s);},
+ [](QStringView,const ControlTarget &target){ControlRuntimeState state{"revision","7",5,true,true,true,true,true};state.streamId="stream";state.observation=batch(true,1).updates[0].point;return std::optional<ControlRuntimeState>{state};},
+ [&](const ControlCommand&,std::function<bool()> authorize){if(!authorize())return QJsonObject{{"notSent",true}};++s.sends;if(s.revoke)s.allow=false;return QJsonObject{{"state",s.unknown?"result_unknown":"protocol_completed"},{"reasonCode","SIMULATED"}};},true);
+}
+}
+class AutomaticScenesTest:public QObject{Q_OBJECT
+private slots:
+ void edgesAndQuality();
+ void pipelineSequence();
+ void unknownAndRevocation();
+ void committedAlarmOnly();
+ void boundedQueueFailsClosed();
+};
+void AutomaticScenesTest::boundedQueueFailsClosed(){
+ Shared s;QSemaphore entered,release;
+ app::AutomaticScenePipeline worker([&]{entered.release();release.acquire();return std::make_unique<Backend>(s);},{},{},true);
+ QVERIFY(worker.live(batch(false,1)));QVERIFY(entered.tryAcquire(1,2000));
+ for(int i=0;i<app::AutomaticScenePipeline::MaximumJobs;++i)QVERIFY(worker.live(batch(true,i+2)));
+ QVERIFY(!worker.live(batch(true,100)));QCOMPARE(worker.rejectedCount(),quint64(1));release.release(100);worker.stop();QCOMPARE(s.sends.load(),0);QVERIFY(s.repository.commands.isEmpty());
+}
+void AutomaticScenesTest::edgesAndQuality(){
+ rules::AutomaticScenes engine;auto set=targetSet();auto scene=set.scenes[0];
+ auto b=batch(true,1);QVERIFY(!engine.edge(set,scene,b,b.updates[0]));
+ b=batch(false,2);QVERIFY(!engine.edge(set,scene,b,b.updates[0]));b=batch(true,3);QVERIFY(engine.edge(set,scene,b,b.updates[0]));QVERIFY(!engine.edge(set,scene,b,b.updates[0]));
+ b=batch(false,4);b.updates[0].point.quality.test=true;QVERIFY(!engine.edge(set,scene,b,b.updates[0]));b=batch(true,5);QVERIFY(!engine.edge(set,scene,b,b.updates[0]));
+ b=batch(false,6);QVERIFY(!engine.edge(set,scene,b,b.updates[0]));b=batch(true,7);b.sessionEpoch++;QVERIFY(!engine.edge(set,scene,b,b.updates[0]));
+ scene.trigger->kind="pointHigh";scene.trigger->value="9007199254740992";auto point=b.updates[0].point;point.value=quint64(9007199254740993ULL);
+ QCOMPARE(rules::AutomaticScenes::condition(*scene.trigger,point),std::optional<bool>(true));point.value=QString("9007199254740993");QVERIFY(!rules::AutomaticScenes::condition(*scene.trigger,point));
+}
+void AutomaticScenesTest::pipelineSequence(){
+ Shared s;auto worker=pipeline(s);QVERIFY(worker->live(batch(false,1)));QTest::qWait(50);QVERIFY(worker->live(batch(true,2)));
+ QTRY_COMPARE(worker->completedCount(),quint64(1));QCOMPARE(s.sends.load(),2);
+ QVERIFY(worker->live(batch(true,2)));worker->stop();QCOMPARE(s.repository.commands.size(),2);
+ auto restarted=pipeline(s);restarted->live(batch(false,1));restarted->live(batch(true,2));
+ QTest::qWait(100);restarted->stop();QCOMPARE(s.sends.load(),2);
+}
+void AutomaticScenesTest::unknownAndRevocation(){
+ for(bool revoke:{false,true}){Shared s;s.unknown=!revoke;s.revoke=revoke;auto worker=pipeline(s);worker->live(batch(false,1));worker->live(batch(true,2));
+ QTRY_VERIFY(s.rejects.load()>0);worker->stop();QCOMPARE(s.sends.load(),1);QCOMPARE(s.repository.commands.size(),1);QCOMPARE(worker->completedCount(),quint64(0));}
+}
+void AutomaticScenesTest::committedAlarmOnly(){
+ Shared s;s.repository.published.scenes[0].trigger->kind="alarmActivated";s.repository.published.scenes[0].trigger->value.clear();s.repository.published.scenes[0].trigger->ruleId="alarm";
+ auto worker=pipeline(s);auto b=batch(true,1);alarm::AlarmTransition t;t.identity=b.identity;t.point=b.updates[0].point;t.ruleId="alarm";t.transitionId="activation";t.sequence=1;
+ t.kind=alarm::AlarmTransitionKind::Recovered;QVERIFY(worker->alarm(t,5));QCOMPARE(s.sends.load(),0);
+ t.kind=alarm::AlarmTransitionKind::Activated;QVERIFY(worker->alarm(t,5));QTRY_COMPARE(worker->completedCount(),quint64(1));worker->stop();QCOMPARE(s.sends.load(),2);
+}
+QTEST_GUILESS_MAIN(AutomaticScenesTest)
+#include "test_automatic_scenes.moc"

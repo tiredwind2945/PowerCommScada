@@ -228,7 +228,7 @@ bool ManagedConfigService::prepare(
         const bool optional = capability == QStringLiteral("iec61850ResourcesV1")
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
-            || capability == QStringLiteral("controlSimulationV1");
+            || capability == QStringLiteral("controlSimulationV1") || capability == QStringLiteral("controlAutomaticSimulationV1");
         if (!trustedCapabilities.contains(capability)
             || (optional && !trustedWelcome.negotiatedCapabilities.contains(capability)))
             return writeResult(context, ConfigPhase::Rejected,

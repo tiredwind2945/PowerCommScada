@@ -130,6 +130,35 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritance
     QCOMPARE(rejected.error().code, DbErrorCode::CapacityExceeded);
     const auto full = repository->list(p.projectId, next.revisionId); QVERIFY(full);
     QCOMPARE(full.value().size(), alarm::MaximumRevisionAlarmRules);
+    // Independent integer project: no changes to the legacy rule fixtures.
+    auto integerProject = p; integerProject.projectId = "integer-project";
+    QVERIFY(projects.value()->create(integerProject));
+    project::ProjectRevision integerDraft; integerDraft.projectId = integerProject.projectId; integerDraft.revisionId = "integer-draft";
+    QVERIFY(revisions.value()->createDraft(integerDraft, 1, 0));
+    auto integerChannel = c; integerChannel.projectId = integerProject.projectId; integerChannel.revisionId = integerDraft.revisionId;
+    QVERIFY(channels.value()->createInDraft(integerChannel, 1));
+    auto integerPoint = point; integerPoint.projectId = integerProject.projectId; integerPoint.revisionId = integerDraft.revisionId;
+    integerPoint.type = project::LogicalPointType::Analog; integerPoint.iec104Inputs[0].typeId = 11;
+    QVERIFY(points.value()->createInDraft(integerPoint, 2));
+    auto integerRecord = record; integerRecord.rule.projectId = integerProject.projectId; integerRecord.rule.configRevision = integerDraft.revisionId;
+    integerRecord.rule.nodeId = c.nodeId; integerRecord.rule.kind = alarm::AlarmConditionKind::IntegerHigh;
+    integerRecord.rule.severity = "critical"; integerRecord.rule.guidance = QStringLiteral("核对现场状态\n<img src=x onerror=alert(1)>");
+    integerRecord.rule.threshold = 40; integerRecord.rule.hysteresis = 2;
+    auto integerSaved = repository->saveDraft(integerRecord, 0, 3); QVERIFY(integerSaved);
+    repository.reset(); connected = MySqlAlarmRuleRepository::connect(config, {}); QVERIFY(connected); repository = connected.takeValue();
+    const auto integerRead = repository->find(integerProject.projectId, integerDraft.revisionId, integerRecord.rule.ruleId);
+    QVERIFY(integerRead && integerRead.value());
+    QCOMPARE(alarm::alarmRuleFingerprint(integerRead.value()->rule), alarm::alarmRuleFingerprint(integerRecord.rule));
+    // A float source cannot silently replace a referenced integer input.
+    integerPoint.iec104Inputs[0].typeId = 13;
+    const auto wrongSource = points.value()->updateInDraft(integerPoint, 4, 1);
+    QVERIFY(!wrongSource); QCOMPARE(wrongSource.error().diagnosticCode, QStringLiteral("DRAFT_POINT_ALARM_REFERENCED"));
+    auto floatPoint = integerPoint; floatPoint.pointId = "float-point"; floatPoint.iec104Inputs[0].bindingId = "float-binding"; floatPoint.iec104Inputs[0].ioa = 101;
+    QVERIFY(points.value()->createInDraft(floatPoint, 4));
+    integerRecord.rule.ruleId = "wrong-integer"; integerRecord.rule.pointId = floatPoint.pointId; integerRecord.rule.bindingId = "float-binding";
+    const auto wrongRule = repository->saveDraft(integerRecord, 0, 5);
+    QVERIFY(!wrongRule); QCOMPARE(wrongRule.error().diagnosticCode, QStringLiteral("ALARM_RULE_SOURCE_INVALID"));
+
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRuleTest)
 #include "test_mysql_alarm_rule.moc"

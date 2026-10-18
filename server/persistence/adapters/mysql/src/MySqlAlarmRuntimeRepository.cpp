@@ -378,6 +378,24 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
     }
     if (version != expectedRowVersion || (!exists && expectedRowVersion != 0))
         return fail(error(DbErrorCode::Conflict, QStringLiteral("告警状态并发版本冲突"), QStringLiteral("ALARM_STATE_VERSION_CONFLICT")));
+    bool shelvingChanged=false;
+    if(exists){
+        alarm::AlarmRuntimeRecord previous;
+        if(!alarm::decodeAlarmRuntimeRecord(current.value(2).toByteArray(),&previous))
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("告警前态无效"),QStringLiteral("ALARM_PRIOR_STATE_INVALID")));
+        auto before=alarm::encodeAlarmStateJson(previous)["state"].toObject();
+        auto after=alarm::encodeAlarmStateJson(candidate)["state"].toObject();
+        shelvingChanged=before["shelving"]!=after["shelving"];
+        if(shelvingChanged){
+            if(!candidate.state.synchronized && candidate.state.indeterminate){before["synchronized"]=false;before["indeterminate"]=true;before["pendingActive"]=QJsonValue::Null;before["pendingSince"]=QJsonValue::Null;}
+            before.remove("shelving");after.remove("shelving");before.remove("rowVersion");after.remove("rowVersion");
+            if(transition||!candidate.state.shelving||before!=after
+                ||candidate.state.shelving->occurrenceId!=previous.state.occurrenceId
+                ||(candidate.state.shelving->until.seconds>candidate.state.shelving->time.seconds
+                   &&(!previous.state.active||!previous.state.synchronized||previous.state.indeterminate)))
+                return fail(error(DbErrorCode::InvalidData,QStringLiteral("搁置不得改变告警判定或确认"),QStringLiteral("ALARM_SHELVING_STATE_MISMATCH")));
+        }
+    }else if(candidate.state.shelving)return fail(error(DbErrorCode::InvalidData,QStringLiteral("搁置缺少告警前态"),QStringLiteral("ALARM_SHELVING_PRIOR_MISSING")));
     if (transition) {
         alarm::AlarmRuntimeRecord previous;
         if (!exists || !alarm::decodeAlarmRuntimeRecord(current.value(2).toByteArray(), &previous)
@@ -440,6 +458,21 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
             {"pointId",transition->pointId},{"rowVersion",QString::number(candidate.state.rowVersion)}};
         const auto savedAudit=appendAuditWithinTransaction(m_impl->database,sharedAudit);
         if(!savedAudit)return fail(savedAudit.error());
+    }
+    if(shelvingChanged){
+        const auto &operation=*candidate.state.shelving;
+        identity::audit::AuditEvent audit;audit.projectId=rule.projectId;audit.moduleId="alarm";
+        audit.actorId=operation.operatorId;audit.action="alarm.shelve";audit.subjectType="alarm";audit.subjectId=rule.ruleId;
+        audit.outcome="success";audit.occurredAtUtc=QDateTime::currentDateTimeUtc();audit.context=operation.auditContext;
+        if(audit.context.sourceId.isEmpty())audit.context.sourceId="alarm.pipeline";
+        audit.context.taskId=operation.operationId;audit.context.configRevision=rule.configRevision;
+        audit.context.reasonCode="ALARM_SHELVING_COMMITTED";
+        audit.details={{"ruleId",rule.ruleId},{"pointId",rule.pointId},{"rowVersion",QString::number(candidate.state.rowVersion)},
+            {"operationId",operation.operationId},{"shelvingReason",operation.reason},
+            {"validFrom",QDateTime::fromSecsSinceEpoch(operation.time.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
+            {"validUntil",QDateTime::fromSecsSinceEpoch(operation.until.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
+            {"afterDigest",QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(alarm::encodeAlarmShelving(operation)).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())}};
+        const auto saved=appendAuditWithinTransaction(m_impl->database,audit);if(!saved)return fail(saved.error());
     }
     if (!m_impl->database.commit()) {
         m_impl->database.rollback();

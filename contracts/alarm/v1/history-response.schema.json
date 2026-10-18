@@ -114,7 +114,17 @@
             "pattern": "^[1-9][0-9]{0,19}$"
           },
           "rule": {
-            "$ref": "rule.schema.json"
+            "oneOf": [
+              {
+                "$ref": "rule.schema.json"
+              },
+              {
+                "$ref": "../v2/rule.schema.json"
+              },
+              {
+                "$ref": "../v3/rule.schema.json"
+              }
+            ]
           },
           "transition": {
             "$ref": "transition.schema.json"

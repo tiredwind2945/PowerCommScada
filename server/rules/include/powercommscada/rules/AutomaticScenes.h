@@ -1,0 +1,18 @@
+#pragma once
+#include "powercommscada/control/Control.h"
+#include "powercommscada/realtime/PointPartitionStore.h"
+#include <QHash>
+namespace powercommscada::rules {
+// Pure live-edge detector. A first sample establishes a baseline and never fires.
+class AutomaticScenes final {
+public:
+    static constexpr qsizetype MaximumBaselines = 1024;
+    static std::optional<bool> condition(const control::ControlSceneTrigger &, const realtime::PointState &);
+    bool edge(const control::ControlTargetSet &, const control::ControlScene &,
+              const realtime::PointPartitionBatch &, const realtime::PointPartitionUpdate &);
+    void reset() { m_baselines.clear(); }
+private:
+    struct Baseline { QString revision, stream; quint64 epoch=0, generation=0, sequence=0; std::optional<bool> value; };
+    QHash<QString, Baseline> m_baselines;
+};
+}

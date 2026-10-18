@@ -1,7 +1,7 @@
 import {equipmentLocation} from '../equipment/model.mjs';
 import {uniqueSource,formatPointTime,qualityLabel} from '../data/model.mjs';
 import {auxiliaryModules,moduleFor,slotRows,slotReading,scopedAlarms,enabledModulesFor} from './model.mjs';
-import {conditionNames} from '../alarms/model.mjs';
+import {conditionNames,severityLabel} from '../alarms/model.mjs';
 import {compactSignalLabel,binarySignalPresentation} from '../../prototypes/aux-control-review/summary-presentation.mjs';
 import {projectDeviceCard} from './device-cards/projection.mjs';
 import {createLocationContext} from './environment-overview.mjs';
@@ -25,6 +25,6 @@ export function projectAuxiliarySnapshot({directory,revisionId,projectName='',po
   const enabled=enabledModulesFor(directory);
   const sites=Object.fromEntries(directory.stations.map(station=>[station.stationId,{name:station.name,code:station.code,modules:auxiliaryModules.filter(module=>enabled.includes(module.id)&&(directory.auxiliaryPresentation||devices.some(device=>device.stationId===station.stationId&&device.module===module.id))).map(module=>module.id)}]));
   if(!Object.keys(sites).length)sites.empty={name:projectName||'工程',code:'',modules:[]};
-  const visible=scopedAlarms(alarms||[],directory.equipment).map(record=>({id:record.rule.ruleId,device:devices.find(device=>device.readings.some(row=>row.pointId===record.rule.pointId))?.id,title:conditionNames[record.rule.kind]||record.rule.ruleId,severity:record.state.synchronized&&!record.state.indeterminate?'warning':'neutral',time:'时间见记录',state:record.state.active?'active':'recovered',ack:record.state.acknowledged,record})).filter(record=>record.device);
+  const visible=scopedAlarms(alarms||[],directory.equipment).map(record=>({id:record.rule.ruleId,device:devices.find(device=>device.readings.some(row=>row.pointId===record.rule.pointId))?.id,title:conditionNames[record.rule.kind]||record.rule.ruleId,severity:record.state.synchronized&&!record.state.indeterminate?(['major','critical'].includes(record.rule.severity)?'danger':'warning'):'neutral',shelvingActive:record.state.shelvingActive===true,level:severityLabel(record.rule),guidance:record.rule.guidance||'',time:'时间见记录',state:record.state.active?'active':'recovered',ack:record.state.acknowledged,record})).filter(record=>record.device);
   return {projectId:directory.projectId,projectName,revisionId,preview,sites,devices,alarms:visible,alarmReady:!preview&&alarms!==null,alarmUncertain:(alarms||[]).some(record=>!record.state.synchronized||record.state.indeterminate),alarmMessage:preview?'草稿预览不读取运行告警':alarmMessage,message};
 }

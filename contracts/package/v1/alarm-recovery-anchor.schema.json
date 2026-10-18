@@ -45,9 +45,7 @@
         "rules": {
           "type": "array",
           "maxItems": 256,
-          "items": {
-            "$ref": "../../alarm/v1/rule.schema.json"
-          }
+          "items": {"oneOf": [{"$ref": "../../alarm/v1/rule.schema.json"}, {"$ref": "../../alarm/v2/rule.schema.json"}, {"$ref": "../../alarm/v3/rule.schema.json"}]}
         }
       }
     }

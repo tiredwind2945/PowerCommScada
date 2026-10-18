@@ -91,6 +91,7 @@ QJsonObject stateJson(const AlarmState &state)
             : QJsonValue::Null},
         {"pendingActive", state.pendingActive ? QJsonValue(*state.pendingActive) : QJsonValue::Null},
         {"pendingSince", state.pendingSince ? QJsonValue(instant(*state.pendingSince)) : QJsonValue::Null}};
+    if(state.shelving)object["shelving"]=encodeAlarmShelving(*state.shelving);
     return object;
 }
 QJsonObject transitionJson(const AlarmTransition &transition)
@@ -189,9 +190,12 @@ bool readIdentity(const QJsonValue &value, realtime::PointPartitionIdentity *out
 bool readState(const QJsonValue &value, const AlarmRule &rule, AlarmState *out)
 {
     const auto object = value.toObject();
-    if (!value.isObject() || !exactKeys(object, {"rowVersion", "synchronized", "active", "acknowledged",
+    QSet<QString> fields{"rowVersion", "synchronized", "active", "acknowledged",
         "indeterminate", "occurrenceId", "acknowledgedBy", "acknowledgementId", "acknowledgedTime",
-        "identity", "lastSequence", "lastPoint", "pendingActive", "pendingSince"})) return false;
+        "identity", "lastSequence", "lastPoint", "pendingActive", "pendingSince"};
+    if(object.contains("shelving"))fields.insert("shelving");
+    if (!value.isObject() || !exactKeys(object, fields)) return false;
+    if(object.contains("shelving")){AlarmShelving item;if(!decodeAlarmShelving(object["shelving"],&item))return false;out->shelving=item;}
     for (const QString &key : {QStringLiteral("synchronized"), QStringLiteral("active"),
                               QStringLiteral("acknowledged"), QStringLiteral("indeterminate")})
         if (!object[key].isBool()) return false;
@@ -400,6 +404,51 @@ PreparedAlarmChange AlarmStateMachine::prepareAcknowledgement(const AlarmAcknowl
         QJsonDocument(ackIdentity).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
     return finish(std::move(result));
 }
+bool validateAlarmShelving(const AlarmShelving &value)
+{
+    if(!id(value.occurrenceId)||!id(value.operationId)||!id(value.operatorId)||value.reason.trimmed().isEmpty()
+        ||value.reason.size()>512||!validTime(value.time)||!validTime(value.until)||before(value.until,value.time)
+        ||value.until.nanos!=value.time.nanos||quint64(value.until.seconds)-quint64(value.time.seconds)>86400)return false;
+    for(auto c:value.reason)if(c.unicode()<32 && c!=QChar('\n')&&c!=QChar('\r')&&c!=QChar('\t'))return false;
+    return true;
+}
+QJsonObject encodeAlarmShelving(const AlarmShelving &value)
+{
+    if(!validateAlarmShelving(value))return {};
+    return {{"occurrenceId",value.occurrenceId},{"operationId",value.operationId},{"operatorId",value.operatorId},
+        {"reason",value.reason},{"time",instant(value.time)},{"until",instant(value.until)}};
+}
+bool decodeAlarmShelving(const QJsonValue &value,AlarmShelving *out)
+{
+    if(!out||!value.isObject())return false;const auto object=value.toObject();
+    if(!exactKeys(object,{"occurrenceId","operationId","operatorId","reason","time","until"}))return false;
+    for(auto key:{"occurrenceId","operationId","operatorId","reason"})if(!object[key].isString())return false;
+    AlarmShelving result;result.occurrenceId=object["occurrenceId"].toString();result.operationId=object["operationId"].toString();
+    result.operatorId=object["operatorId"].toString();result.reason=object["reason"].toString();
+    if(!readTime(object["time"],&result.time)||!readTime(object["until"],&result.until)||!validateAlarmShelving(result))return false;
+    *out=result;return true;
+}
+bool alarmShelvingActive(const AlarmShelving &value,QStringView occurrence,realtime::UtcInstant now)
+{return validateAlarmShelving(value)&&value.occurrenceId==occurrence&&!before(now,value.time)&&before(now,value.until);}
+
+PreparedAlarmChange AlarmStateMachine::prepareShelving(const AlarmShelving &operation) const
+{
+    auto result=candidate();if(result.decision!=AlarmDecision::Prepared)return result;
+    if(!validateAlarmShelving(operation) || !m_state.lastPoint){result.decision=AlarmDecision::Invalid;return result;}
+    if(operation.occurrenceId!=m_state.occurrenceId){result.decision=AlarmDecision::Conflict;return result;}
+    if(m_state.shelving && operation.operationId==m_state.shelving->operationId){
+        const auto &old=*m_state.shelving;
+        // A retry uses a fresh server clock but cannot change operator, reason or duration.
+        const bool same=operation.operatorId==old.operatorId && operation.reason==old.reason
+            && operation.until.seconds-operation.time.seconds==old.until.seconds-old.time.seconds;
+        result.decision=same?AlarmDecision::DuplicateOrOld:AlarmDecision::Conflict;return result;
+    }
+    if(before(operation.time,operation.until) && (!m_state.active || !m_state.synchronized || m_state.indeterminate)){
+        result.decision=AlarmDecision::NotSynchronized;return result;
+    }
+    result.state.shelving=operation;return finish(std::move(result));
+}
+
 PreparedAlarmChange AlarmStateMachine::prepareStale() const
 {
     auto result = candidate();
@@ -421,7 +470,7 @@ QByteArray AlarmStateMachine::checkpoint() const
 {
     if (!validateAlarmRule(m_rule) || !m_state.lastPoint
         || pointBytes(m_state.identity, *m_state.lastPoint, m_state.lastSequence).isEmpty()) return {};
-    const QJsonObject object{{"schemaVersion", 1},
+    const QJsonObject object{{"schemaVersion", m_state.shelving ? 2 : 1},
         {"ruleFingerprint", QString::fromLatin1(alarmRuleFingerprint(m_rule))}, {"state", stateJson(m_state)}};
     const auto body = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (body.size() > MaximumCheckpointBytes - 40) return {};
@@ -433,7 +482,7 @@ QByteArray AlarmStateMachine::checkpoint(const PreparedAlarmChange &prepared) co
         || prepared.m_owner != this || prepared.expectedRowVersion != m_state.rowVersion
         || prepared.state.rowVersion != m_state.rowVersion + 1
         || prepared.m_seal != seal(prepared, m_rule) || !prepared.state.lastPoint) return {};
-    const QJsonObject object{{"schemaVersion", 1},
+    const QJsonObject object{{"schemaVersion", prepared.state.shelving ? 2 : 1},
         {"ruleFingerprint", QString::fromLatin1(alarmRuleFingerprint(m_rule))}, {"state", stateJson(prepared.state)}};
     const auto body = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (body.size() > MaximumCheckpointBytes - 40) return {};
@@ -449,7 +498,7 @@ bool AlarmStateMachine::decodeCheckpoint(const AlarmRule &rule, const QByteArray
     const auto object = document.object();
     if (!document.isObject() || QJsonDocument(object).toJson(QJsonDocument::Compact) != body
         || !exactKeys(object, {"schemaVersion", "ruleFingerprint", "state"})
-        || object["schemaVersion"] != QJsonValue(1)
+        || object["schemaVersion"] != QJsonValue(object["state"].toObject().contains("shelving") ? 2 : 1)
         || object["ruleFingerprint"] != QJsonValue(QString::fromLatin1(alarmRuleFingerprint(rule)))) return false;
     AlarmState state;
     if (!readState(object["state"], rule, &state)) return false;

@@ -122,6 +122,11 @@ async function main() {
       if (await details.getAttribute("open") === null)
         await details.locator("summary").first().click();
     };
+    const showDetailedEngineering = async () => {
+      const detailed=page.getByRole('button',{name:'详细配置',exact:true});
+      await detailed.click();
+      await page.locator('#project-select').waitFor({state:'visible'});
+    };
     const showPublication = async () => {
       await page.locator("#engineering-nav-publication").click();
       await openDetails("#publication-advanced");
@@ -173,8 +178,10 @@ async function main() {
       await context.addCookies([{...cookie, path: "/api/v1"}]);
     }
     await page.locator('a[href="/engineering"]').click();
+    await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
     await page.reload();
+    await showDetailedEngineering();
     if (alarmsEnabled) {
       await until(async () => (await context.cookies()).filter(cookie => cookie.name === "__Secure-PowerCommSCADA-Session"),
         cookies => cookies.length === 1 && cookies[0].path === "/api", "authenticated me migrates the legacy cookie path without duplicates");
@@ -473,13 +480,15 @@ async function main() {
     }, value => value === "completed", "durable publication completion");
     await clickApi("#publication-task-button", "/api/v1/publication-tasks", "GET");
     await until(status, value => value.clients === 1, "exactly one collector");
-    await control("update", {value: true});
+    const initialValue=process.env.POWERCOMMSCADA_AUTOMATIC_TRIGGER==='alarm'?false:true;
+    await control("update", {value: initialValue});
     await until(readPoint, value => value.availability === "current"
-      && value.point?.value.value === true, "first live snapshot");
+      && value.point?.value.value === initialValue, "first live snapshot");
     await page.goto(`${origin}/ops`);
     if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
       await require("./point_diagnostics_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
     if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
+    if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")return;
     if(forwardingEnabled){await require("./forwarding_scenario.cjs").verifyPublished({page,context,origin});await forwarded(true);}
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
@@ -660,6 +669,7 @@ async function main() {
 
     // A real second revision inherits the first point and adds another binding.
     await page.goto(`${origin}/engineering`);
+    await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
     await openDetails("#engineering-draft-selector");
     await page.locator("#draft-create-id").fill("loop-revision-2");

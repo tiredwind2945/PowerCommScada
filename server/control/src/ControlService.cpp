@@ -21,7 +21,7 @@ bool sameRequest(const ControlRequest &request,const ControlActor &actor,const C
         &&request.idempotencyKey==command.idempotencyKey&&request.targetId==command.target.targetId
         &&request.parameter==command.parameter&&request.configRevision==command.target.configRevision
         &&request.sourceGeneration==command.target.sourceGeneration&&request.deadlineUtc==command.deadlineUtc
-        &&actor.actorId==command.actor.actorId;
+        &&actor.actorId==command.actor.actorId&&actor.system==command.actor.system;
 }
 ControlOutcome eligibilityOutcome(const QString &reason) {
     if(reason=="CONTROL_EXPIRED")return ControlOutcome::Expired;
@@ -46,7 +46,7 @@ QDateTime ControlService::effectiveNow(const QDateTime &supplied) const {
 
 bool ControlService::allowed(const ControlActor &actor,QStringView permission,
     const ControlCommand &command,const QDateTime &nowUtc) {
-    if(!m_authorize||actor.actorId.isEmpty()||actor.sessionId.isEmpty()||!actor.authzVersion)return false;
+    if(!m_authorize||actor.actorId.isEmpty()||(!actor.system&&actor.sessionId.isEmpty())||!actor.authzVersion)return false;
     const auto checked=effectiveNow(nowUtc);if(!checked.isValid())return false;
     try { return m_authorize(actor,permission,command.target,command.projectId,checked); }
     catch(...) { return false; }
@@ -86,11 +86,27 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
     for(const auto &target:latest.value()->targets)
         if(target.targetId==command.target.targetId&&controlTargetToJson(target)==controlTargetToJson(command.target)) { matching=true;break; }
     if(!matching)return "CONTROL_TARGET_CHANGED";
+    if(command.actor.system&&!command.idempotencyKey.startsWith("s."))return "CONTROL_SYSTEM_SCENE_REQUIRED";
+    if(command.idempotencyKey.startsWith("s.")){
+        const auto parts=command.idempotencyKey.split('.');
+        if(parts.size()!=4||controlSceneCommandId(parts[1],parts[2],parts[3].toInt())!=command.idempotencyKey)return "CONTROL_SCENE_INVALID";
+        const auto &set=*latest.value();const ControlScene *scene=nullptr;
+        for(const auto &entry:set.scenes)if(entry.sceneId==parts[1])scene=&entry;
+        const auto index=parts[3].toInt();
+        if(!scene||!scene->enabled||index>=scene->steps.size()||scene->steps[index].targetId!=command.target.targetId||!(scene->steps[index].parameter==command.parameter))return "CONTROL_SCENE_CHANGED";
+        if(scene->trigger?(!command.actor.system||scene->trigger->systemId!=command.actor.actorId):command.actor.system)return "CONTROL_SCENE_ACTOR_MISMATCH";
+        if(scene->trigger){auto source=command;source.target.pointId=scene->trigger->pointId;source.target.nodeId=scene->trigger->nodeId;source.target.equipmentId.clear();if(!allowed(command.actor,u"point.read",source,checked))return "CONTROL_FORBIDDEN";}
+        for(const auto &step:scene->steps)for(const auto &target:set.targets)if(target.targetId==step.targetId){
+            auto scoped=command;scoped.target=target;
+            if(!allowed(command.actor,u"control.request",scoped,checked))return "CONTROL_FORBIDDEN";
+        }
+    }
     if(!m_runtime)return "CONTROL_RUNTIME_UNAVAILABLE";
     std::optional<ControlRuntimeState> state;
     try { state=m_runtime(command.projectId,command.target); } catch(...) { return "CONTROL_RUNTIME_UNAVAILABLE"; }
     if(!state||!state->nodeOnline||!state->sessionEpoch)return "CONTROL_NODE_OFFLINE";
     if(!state->supportsSimulation)return "CONTROL_SIMULATION_UNSUPPORTED";
+    if(command.actor.system&&!state->supportsAutomaticSimulation)return "CONTROL_AUTOMATIC_UNSUPPORTED";
     if(state->configRevision!=command.target.configRevision)return "CONTROL_REVISION_CHANGED";
     if(state->sourceGeneration!=command.target.sourceGeneration)return "CONTROL_SOURCE_CHANGED";
     if(!state->current||!state->goodQuality)return "CONTROL_INPUT_UNSAFE";
@@ -117,6 +133,7 @@ ControlResult ControlService::transition(ControlCommand command,ControlStatus st
 
 ControlResult ControlService::request(const ControlRequest &request,const ControlActor &actor,const QDateTime &nowUtc) {
     if(!m_enabled)return failure(ControlOutcome::Disabled,"CONTROL_DISABLED");
+    if((request.idempotencyKey.startsWith("s.")||request.commandId.startsWith("s."))&&!request.sceneValidated)return failure(ControlOutcome::InvalidRequest,"CONTROL_SCENE_REQUEST_REQUIRED");
     if(!isControlIdentifier(request.projectId)||!isControlIdentifier(request.commandId)||!isControlIdentifier(request.idempotencyKey)
         ||!isControlIdentifier(request.targetId)||!isControlIdentifier(request.configRevision)||!nowUtc.isValid()||nowUtc.timeSpec()!=Qt::UTC
         ||!request.deadlineUtc.isValid()||request.deadlineUtc.timeSpec()!=Qt::UTC)
@@ -154,6 +171,40 @@ ControlResult ControlService::request(const ControlRequest &request,const Contro
     if(!validateControlCommand(created.value())||!sameControlCommandIdentity(command,created.value()))
         return failure(ControlOutcome::Unavailable,"CONTROL_STORAGE_INVALID");
     return {ControlOutcome::Success,{},created.value()};
+}
+
+ControlResult ControlService::requestSceneStep(QStringView projectId,QStringView revisionId,QStringView sceneId,
+    QStringView runId,int stepIndex,const QDateTime &deadline,const ControlActor &actor,const QDateTime &nowUtc){
+    if(!m_enabled)return failure(ControlOutcome::Disabled,"CONTROL_DISABLED");
+    const auto id=controlSceneCommandId(sceneId,runId,stepIndex);
+    if(id.isEmpty()||!isControlIdentifier(projectId)||!isControlIdentifier(revisionId))return failure(ControlOutcome::InvalidRequest,"CONTROL_SCENE_INVALID");
+    auto result=m_repository.findPublishedTargets(projectId);if(!result)return databaseFailure(result.error());
+    if(!result.value()||!validateControlTargetSet(*result.value())||result.value()->projectId!=projectId||result.value()->revisionId!=revisionId)return failure(ControlOutcome::Conflict,"CONTROL_REVISION_CHANGED");
+    const auto &set=*result.value();const ControlScene *scene=nullptr;
+    for(const auto &entry:set.scenes)if(entry.sceneId==sceneId)scene=&entry;
+    if(!scene||!scene->enabled||stepIndex>=scene->steps.size())return failure(ControlOutcome::UnsafeState,"CONTROL_SCENE_DISABLED");
+    if(scene->trigger?(!actor.system||scene->trigger->systemId!=actor.actorId):actor.system)return failure(ControlOutcome::Forbidden,"CONTROL_SCENE_ACTOR_MISMATCH");
+    QVector<ControlTarget> targets;
+    for(const auto &step:scene->steps)for(const auto &target:set.targets)if(target.targetId==step.targetId){
+        ControlCommand candidate;candidate.projectId=projectId.toString();candidate.target=target;
+        if(!allowed(actor,u"control.request",candidate,nowUtc))return failure(ControlOutcome::Forbidden,"CONTROL_FORBIDDEN");
+        targets.append(target);
+    }
+    if(stepIndex){
+        auto previous=m_repository.findCommand(projectId,controlSceneCommandId(sceneId,runId,stepIndex-1));
+        if(!previous)return databaseFailure(previous.error());
+        if(!previous.value()||!validateControlCommand(*previous.value())||previous.value()->archived
+            ||previous.value()->projectId!=projectId||previous.value()->commandId!=controlSceneCommandId(sceneId,runId,stepIndex-1)
+            ||previous.value()->idempotencyKey!=previous.value()->commandId
+            ||previous.value()->actor.actorId!=actor.actorId||previous.value()->deadlineUtc!=deadline
+            ||previous.value()->status!=ControlStatus::ProtocolCompleted
+            ||controlTargetToJson(previous.value()->target)!=controlTargetToJson(targets[stepIndex-1])
+            ||!(previous.value()->parameter==scene->steps[stepIndex-1].parameter))return failure(ControlOutcome::UnsafeState,"CONTROL_SCENE_PREVIOUS_INCOMPLETE");
+    }
+    const auto &target=targets[stepIndex];
+    ControlRequest q{projectId.toString(),id,id,target.targetId,scene->steps[stepIndex].parameter,
+        revisionId.toString(),target.sourceGeneration,deadline};q.sceneValidated=true;
+    return request(q,actor,nowUtc);
 }
 
 ControlResult ControlService::approve(QStringView projectId,QStringView commandId,quint64 expectedRowVersion,

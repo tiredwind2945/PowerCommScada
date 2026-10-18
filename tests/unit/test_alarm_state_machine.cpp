@@ -123,6 +123,9 @@ class TestAlarmStateMachine : public QObject
     Q_OBJECT
 private slots:
     void boundaryEstablishesStateWithoutInventingEvents();
+    void integerRuleTransitionsAndCheckpoint();
+    void shelvingPreservesAlarmAndExpiresWithoutReplay();
+    void presentationCheckpointRejectsChangedGuidance();
     void transitionsPreserveSourceEvidence();
     void transitionsRetainDoublePointAndIntegerSemantics();
     void preparationWaitsForSuccessfulCommit();
@@ -146,6 +149,67 @@ private slots:
     void invalidIdsAndTimesDoNotMutate();
     void transitionIdsAreDeterministicAndSeparateContexts();
 };
+
+void TestAlarmStateMachine::presentationCheckpointRejectsChangedGuidance()
+{
+    auto config = rule(); config.severity = "major"; config.guidance = QStringLiteral("核验现场");
+    alarm::AlarmStateMachine machine(config);
+    QVERIFY(baseline(machine, input(0, false)));
+    QVERIFY(machine.commit(machine.prepareLive(input(1, true, {101, 0}), {500, 0})));
+    const auto saved = machine.checkpoint();
+    alarm::AlarmStateMachine restored(config); QVERIFY(restored.restoreStale(saved));
+    QVERIFY(restored.state().active); QVERIFY(!restored.state().synchronized);
+    auto changed = config; changed.guidance += "!";
+    alarm::AlarmStateMachine incompatible(changed); QVERIFY(!incompatible.restoreStale(saved));
+    changed = config; changed.severity = "critical";
+    alarm::AlarmStateMachine reclassified(changed); QVERIFY(!reclassified.restoreStale(saved));
+}
+
+void TestAlarmStateMachine::shelvingPreservesAlarmAndExpiresWithoutReplay()
+{
+    alarm::AlarmStateMachine machine(rule());QVERIFY(baseline(machine,input(0,false)));
+    QVERIFY(machine.commit(machine.prepareLive(input(1,true,{101,0}),{200,0})));
+    alarm::AlarmShelving shelf{machine.state().occurrenceId,"shelf-1","operator-1",QStringLiteral("现场检修"),{300,0},{1200,0}};
+    const auto version=machine.state().rowVersion;auto change=machine.prepareShelving(shelf);
+    QVERIFY(!change.transition);QVERIFY(machine.commit(change));QCOMPARE(machine.state().rowVersion,version+1);
+    QVERIFY(machine.state().active);QVERIFY(!machine.state().acknowledged);QCOMPARE(machine.state().lastSequence,quint64(1));
+    QVERIFY(alarm::alarmShelvingActive(shelf,machine.state().occurrenceId,{1199,999999999}));
+    QVERIFY(!alarm::alarmShelvingActive(shelf,machine.state().occurrenceId,{1200,0}));
+    QVERIFY(!alarm::alarmShelvingActive(shelf,machine.state().occurrenceId,{299,0}));
+    auto retry=shelf;retry.time.seconds++;retry.until.seconds++;QCOMPARE(machine.prepareShelving(retry).decision,alarm::AlarmDecision::DuplicateOrOld);
+    retry.reason="other";QCOMPARE(machine.prepareShelving(retry).decision,alarm::AlarmDecision::Conflict);
+    alarm::AlarmStateMachine restored(rule());QVERIFY(restored.restoreStale(machine.checkpoint()));
+    QCOMPARE(restored.state().shelving->reason,shelf.reason);QVERIFY(!restored.state().synchronized);
+    auto release=shelf;release.operationId="release-1";release.time={400,0};release.until=release.time;
+    QVERIFY(restored.commit(restored.prepareShelving(release)));QVERIFY(restored.state().active);
+    QVERIFY(!alarm::alarmShelvingActive(*restored.state().shelving,restored.state().occurrenceId,{401,0}));
+    QVERIFY(machine.commit(machine.prepareLive(input(2,false,{102,0}),{400,0})));
+    QVERIFY(machine.commit(machine.prepareLive(input(3,true,{103,0}),{401,0})));
+    QVERIFY(machine.state().occurrenceId!=shelf.occurrenceId);
+    QVERIFY(!alarm::alarmShelvingActive(*machine.state().shelving,machine.state().occurrenceId,{401,0}));
+    shelf.until={86701,0};QVERIFY(!alarm::validateAlarmShelving(shelf));
+}
+
+void TestAlarmStateMachine::integerRuleTransitionsAndCheckpoint()
+{
+    auto config = rule(); config.kind = alarm::AlarmConditionKind::IntegerHigh;
+    config.threshold = 9007199254740992.0;
+    alarm::AlarmStateMachine machine(config);
+    auto initial = input(0, false); initial.point.value = qint64{9007199254740991LL};
+    QVERIFY(baseline(machine, initial));
+    auto next = input(1, false, {101, 0}); next.point.value = qint64{9007199254740993LL};
+    const auto activated = machine.prepareLive(next, {500, 0});
+    QVERIFY(activated.transition); QCOMPARE(activated.transition->kind, alarm::AlarmTransitionKind::Activated);
+    QVERIFY(machine.commit(activated));
+    alarm::AlarmStateMachine restored(config); QVERIFY(restored.restoreStale(machine.checkpoint()));
+    QCOMPARE(std::get<qint64>(restored.state().lastPoint->value), qint64{9007199254740993LL});
+    auto legacy = config; legacy.kind = alarm::AlarmConditionKind::AnalogHigh;
+    alarm::AlarmStateMachine incompatible(legacy); QVERIFY(!incompatible.restoreStale(machine.checkpoint()));
+    next = input(2, false, {102, 0}); next.point.value = qint64{9007199254740991LL};
+    const auto recovered = machine.prepareLive(next, {501, 0});
+    QVERIFY(recovered.transition); QCOMPARE(recovered.transition->kind, alarm::AlarmTransitionKind::Recovered);
+    QVERIFY(machine.commit(recovered));
+}
 
 void TestAlarmStateMachine::boundaryEstablishesStateWithoutInventingEvents()
 {

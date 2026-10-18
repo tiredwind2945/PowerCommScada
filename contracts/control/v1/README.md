@@ -46,3 +46,7 @@ dispatching、sent 或 result_unknown 时拒绝新的派发，返回 CONTROL_TAR
 Forward 任务在执行前与提交前各通过 [ControlAuthorizationCheck/Result](forward-control.schema.json) 向中心重新核验双方当前授权。挑战绑定原命令摘要及当前 TLS 代次，超时或拒绝回滚未提交模拟动作；原两秒 grant 不续期。SQL仍只在拥有连接的控制工作线程运行，网络回调只传递有界请求。
 
 首片目标引用限定为既有 IEC104 输入点的唯一采集来源绑定。`targetBindingId` 在本切片用于版本、来源代次与质量资格核验，不作为设备命令地址；现场控制需要另行冻结类型化命令绑定并接入外部 Framework 的版本化设备命令门面。
+
+2026-10-18：目标集增加可选 scenes，见[指定设备与手动场景](scenes.md)。新增 `/api/v1/control/scene-step` 复用 control.request 逐设备授权，不扩大系统主体或现场执行范围；无场景旧配置保持原编码。
+
+自动场景的 trigger、内部 system actor 及新 Forward 能力见[自动场景接口](../../../docs/interfaces/指定设备自动场景联动.md)，既有手动载荷保持兼容。

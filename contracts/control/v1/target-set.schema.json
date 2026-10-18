@@ -33,6 +33,13 @@
       "items": {
         "$ref": "#/$defs/target"
       }
+    },
+    "scenes": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/scene"
+      }
     }
   },
   "$defs": {
@@ -210,6 +217,123 @@
           }
         }
       ]
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sceneId",
+        "name",
+        "enabled",
+        "steps"
+      ],
+      "properties": {
+        "sceneId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "targetId",
+              "parameter"
+            ],
+            "properties": {
+              "targetId": {
+                "$ref": "#/$defs/id"
+              },
+              "parameter": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "none",
+                      "boolean",
+                      "int64",
+                      "decimal"
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "trigger": {
+          "$ref": "#/$defs/trigger"
+        }
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "systemId",
+        "nodeId",
+        "pointId",
+        "bindingId",
+        "ruleId",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "pointBoolean",
+            "pointHigh",
+            "pointLow",
+            "alarmActivated"
+          ]
+        },
+        "systemId": {
+          "$ref": "#/$defs/id"
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
     }
   }
 }

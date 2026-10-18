@@ -74,7 +74,7 @@ bool matchesType(alarm::AlarmConditionKind kind, QStringView type)
     return kind == Kind::QualityAbnormal
         || (kind == Kind::BooleanEquals && type == u"single_point")
         || (kind == Kind::DoublePointEquals && type == u"double_point")
-        || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow) && type == u"analog");
+        || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow || kind == Kind::IntegerHigh || kind == Kind::IntegerLow) && type == u"analog");
 }
 }
 
@@ -192,7 +192,9 @@ DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
     if (candidate.enabled && !project::decodeIec104ClientSettings(source.value(6).toString().toUtf8(), &settings))
         return fail(error(DbErrorCode::InvalidData, QStringLiteral("启用的告警规则缺少有效通道配置"), QStringLiteral("ALARM_RULE_SOURCE_INVALID")));
     bool bound = false;
-    for (const auto &binding : inputs) if (binding.bindingId == rule.bindingId && binding.channelId == rule.channelId && (!candidate.enabled || binding.enabled)) bound = true;
+    for (const auto &binding : inputs) if (binding.bindingId == rule.bindingId && binding.channelId == rule.channelId && (!candidate.enabled || binding.enabled)
+        && ((rule.kind != alarm::AlarmConditionKind::IntegerHigh && rule.kind != alarm::AlarmConditionKind::IntegerLow)
+            || binding.typeId == 11 || binding.typeId == 12 || binding.typeId == 35)) bound = true;
     if (!bound) return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则输入绑定不存在或未启用"), QStringLiteral("ALARM_RULE_SOURCE_INVALID")));
     source.finish();
     if (!expectedRuleRowVersion) {

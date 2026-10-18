@@ -119,7 +119,8 @@
         "trustMode": {
           "enum": [
             "unverified",
-            "certificate_fingerprint"
+            "certificate_fingerprint",
+            "internal_rules"
           ]
         },
         "export": {
@@ -664,6 +665,12 @@
               "acknowledgement"
             ]
           }
+        },
+        "shelvingReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$"
         }
       }
     },

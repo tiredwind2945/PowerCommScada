@@ -43,9 +43,11 @@ bool integer(QString text,qint64*out){static const QRegularExpression p(QStringL
 bool validSimulationControlCommand(const QJsonObject &c){
     if(!exact(c,{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline","approver","requestSha256","createdAt","updatedAt","approvedAt","executionGeneration","rowVersion","status","reasonCode","archived"})||c.value("schemaVersion")!=QJsonValue(1))return false;
     auto t=c.value("target").toObject(),p=c.value("parameter").toObject(),a=c.value("actor").toObject(),b=c.value("approver").toObject();
+    const bool system=a.value("subjectType")==QJsonValue("system");
+    if(system && (t.value("approvalRequired")!=QJsonValue(false) || !c.value("commandId").toString().startsWith("s.")))return false;
     if(!exact(t,{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType","minimum","maximum","approvalRequired","configRevision","sourceGeneration","enabled","executionMode"})
-        ||!exact(p,{"type","value"})||!exact(a,{"actorId","sessionId","authzVersion"})||!exact(b,{"actorId","sessionId","authzVersion"})
-        ||!uuid(a.value("sessionId").toString())||!p.value("value").isString()||!t.value("approvalRequired").isBool())return false;
+        ||!exact(p,{"type","value"})||!(system?exact(a,{"actorId","sessionId","authzVersion","subjectType"}):exact(a,{"actorId","sessionId","authzVersion"}))||!exact(b,{"actorId","sessionId","authzVersion"})
+        ||!(system?a.value("sessionId")==QJsonValue(""):uuid(a.value("sessionId").toString()))||!p.value("value").isString()||!t.value("approvalRequired").isBool())return false;
     const auto action=t.value("action").toString(),type=p.value("type").toString(),value=p.value("value").toString();
     if(!QStringList{"open","close","start","stop","setpoint"}.contains(action)||type!=t.value("parameterType").toString()||value.size()>64)return false;
     if(action!="setpoint"){if(type!="none"||!value.isEmpty())return false;}

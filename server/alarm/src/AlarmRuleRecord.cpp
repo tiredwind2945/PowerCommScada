@@ -20,6 +20,8 @@ QString kindName(AlarmConditionKind kind)
     case AlarmConditionKind::DoublePointEquals: return QStringLiteral("doublePointEquals");
     case AlarmConditionKind::AnalogHigh: return QStringLiteral("analogHigh");
     case AlarmConditionKind::AnalogLow: return QStringLiteral("analogLow");
+    case AlarmConditionKind::IntegerHigh: return QStringLiteral("integerHigh");
+    case AlarmConditionKind::IntegerLow: return QStringLiteral("integerLow");
     case AlarmConditionKind::QualityAbnormal: return QStringLiteral("qualityAbnormal");
     }
     return {};
@@ -27,7 +29,7 @@ QString kindName(AlarmConditionKind kind)
 bool parseKind(QStringView text, AlarmConditionKind *kind)
 {
     for (auto candidate : {AlarmConditionKind::BooleanEquals, AlarmConditionKind::DoublePointEquals,
-            AlarmConditionKind::AnalogHigh, AlarmConditionKind::AnalogLow, AlarmConditionKind::QualityAbnormal}) {
+            AlarmConditionKind::AnalogHigh, AlarmConditionKind::AnalogLow, AlarmConditionKind::QualityAbnormal, AlarmConditionKind::IntegerHigh, AlarmConditionKind::IntegerLow}) {
         if (text == kindName(candidate)) { *kind = candidate; return true; }
     }
     return false;
@@ -55,7 +57,7 @@ QByteArray encodeAlarmRule(const AlarmRule &rule)
     if (!validateAlarmRule(rule)
         || (rule.doublePointValue != realtime::DoublePointState::Off
             && rule.doublePointValue != realtime::DoublePointState::On)) return {};
-    return QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"projectId", rule.projectId},
+    QJsonObject object{{"schemaVersion", !rule.severity.isEmpty() ? 3 : (rule.kind == AlarmConditionKind::IntegerHigh || rule.kind == AlarmConditionKind::IntegerLow) ? 2 : 1}, {"projectId", rule.projectId},
         {"nodeId", rule.nodeId}, {"ruleId", rule.ruleId}, {"ruleVersion", rule.ruleVersion},
         {"configRevision", rule.configRevision}, {"pointId", rule.pointId}, {"bindingId", rule.bindingId},
         {"channelId", rule.channelId}, {"kind", kindName(rule.kind)}, {"booleanValue", rule.booleanValue},
@@ -63,7 +65,9 @@ QByteArray encodeAlarmRule(const AlarmRule &rule)
         {"threshold", rule.threshold == 0.0 ? 0.0 : rule.threshold},
         {"hysteresis", rule.hysteresis == 0.0 ? 0.0 : rule.hysteresis},
         {"activationDelayMillis", double(rule.activationDelayMillis)},
-        {"recoveryDelayMillis", double(rule.recoveryDelayMillis)}}).toJson(QJsonDocument::Compact);
+        {"recoveryDelayMillis", double(rule.recoveryDelayMillis)}};
+    if (!rule.severity.isEmpty()) { object["severity"] = rule.severity; object["guidance"] = rule.guidance; }
+    return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
 bool decodeAlarmRule(QByteArrayView payload, AlarmRule *rule, QString *error)
@@ -75,20 +79,30 @@ bool decodeAlarmRule(QByteArrayView payload, AlarmRule *rule, QString *error)
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return fail(u"告警规则不是有效 JSON 对象", error);
     const auto object = document.object();
-    const QSet<QString> keys{"schemaVersion", "projectId", "nodeId", "ruleId", "ruleVersion",
+    QSet<QString> keys{"schemaVersion", "projectId", "nodeId", "ruleId", "ruleVersion",
         "configRevision", "pointId", "bindingId", "channelId", "kind", "booleanValue",
         "doublePointValue", "threshold", "hysteresis", "activationDelayMillis", "recoveryDelayMillis"};
+    const bool presentation = object.value("schemaVersion").toDouble() == 3;
+    if (presentation) { keys.insert("severity"); keys.insert("guidance"); }
     if (object.size() != keys.size()) return fail(u"告警规则字段不完整", error);
     for (auto it = object.begin(); it != object.end(); ++it)
         if (!keys.contains(it.key())) return fail(u"告警规则包含未知字段", error);
     AlarmRule result;
-    if (!object.value("schemaVersion").isDouble() || object.value("schemaVersion").toDouble() != 1
+    if (!object.value("schemaVersion").isDouble() || (object.value("schemaVersion").toDouble() != 1 && object.value("schemaVersion").toDouble() != 2 && !presentation)
         || !object.value("booleanValue").isBool() || !object.value("threshold").isDouble()
         || !object.value("hysteresis").isDouble()
         || !parseKind(object.value("kind").toString(), &result.kind)
         || !readDelay(object.value("activationDelayMillis"), &result.activationDelayMillis)
         || !readDelay(object.value("recoveryDelayMillis"), &result.recoveryDelayMillis))
         return fail(u"告警规则版本、条件或参数无效", error);
+    const bool integerRule = result.kind == AlarmConditionKind::IntegerHigh || result.kind == AlarmConditionKind::IntegerLow;
+    if (!presentation && object.value("schemaVersion").toDouble() != (integerRule ? 2 : 1))
+        return fail(u"告警规则版本与数值类型不匹配", error);
+    if (presentation) {
+        if (!object.value("severity").isString() || object.value("severity").toString().isEmpty()
+            || !object.value("guidance").isString()) return fail(u"告警等级或处置提示无效", error);
+        result.severity = object.value("severity").toString(); result.guidance = object.value("guidance").toString();
+    }
     result.projectId = object.value("projectId").toString();
     result.nodeId = object.value("nodeId").toString();
     result.ruleId = object.value("ruleId").toString();

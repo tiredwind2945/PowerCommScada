@@ -46,6 +46,7 @@ class TestAlarmRule : public QObject
     Q_OBJECT
 private slots:
     void comparesBooleanAndDoublePointWithoutCoercion();
+    void integerThresholdsPreservePrecisionAndBoundaries();
     void preservesTypedValuesAndIntegerPrecision();
     void appliesInclusiveThresholdsAndRecoveryHysteresis();
     void equalityCannotAlternateWithZeroHysteresis();
@@ -55,6 +56,50 @@ private slots:
     void rejectsMalformedPointsEvenForQualityRules();
     void fingerprintsExplicitRuleFieldsDeterministically();
 };
+
+void TestAlarmRule::integerThresholdsPreservePrecisionAndBoundaries()
+{
+    auto config = rule(); auto sample = point();
+    config.kind = alarm::AlarmConditionKind::IntegerHigh;
+    config.threshold = 9007199254740992.0;
+    sample.value = qint64{9007199254740993LL};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, true), alarm::AlarmCondition::Abnormal);
+    config.kind = alarm::AlarmConditionKind::IntegerLow;
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Normal);
+    config.threshold = 0x1p63; sample.value = std::numeric_limits<qint64>::max();
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Abnormal);
+    config.kind = alarm::AlarmConditionKind::IntegerHigh;
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Normal);
+    config.threshold = -0x1p63; sample.value = std::numeric_limits<qint64>::min();
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Abnormal);
+    config.threshold = -2.5; sample.value = qint64{-2};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Abnormal);
+    sample.value = qint64{-3};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Normal);
+    config.threshold = 40; config.hysteresis = 2; sample.value = qint64{38};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, true), alarm::AlarmCondition::Normal);
+    sample.value = qint64{39};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, true), alarm::AlarmCondition::Abnormal);
+    config.hysteresis = 0; sample.value = qint64{40};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, true), alarm::AlarmCondition::Abnormal);
+    config.kind = alarm::AlarmConditionKind::IntegerLow; config.hysteresis = 2;
+    sample.value = qint64{42};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, true), alarm::AlarmCondition::Normal);
+    sample.value = qint64{41};
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, true), alarm::AlarmCondition::Abnormal);
+    config.threshold = 1e300; config.hysteresis = 0;
+    sample.value = std::numeric_limits<qint64>::max();
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Abnormal);
+    config.threshold = -1e300; sample.value = std::numeric_limits<qint64>::min();
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Normal);
+    sample.quality.validity = realtime::Validity::Bad;
+    QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Indeterminate);
+    sample.quality.validity = realtime::Validity::Good;
+    for (const realtime::TypedValue value : {realtime::TypedValue{40.0}, realtime::TypedValue{quint64{40}}, realtime::TypedValue{true}}) {
+        sample.value = value;
+        QCOMPARE(alarm::evaluateAlarmCondition(config, sample, false), alarm::AlarmCondition::Invalid);
+    }
+}
 
 void TestAlarmRule::comparesBooleanAndDoublePointWithoutCoercion()
 {

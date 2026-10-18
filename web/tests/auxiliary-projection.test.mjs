@@ -25,3 +25,9 @@ test('authorized point names supplement only the visual identity of a generic im
  const snapshot=project({directory:{...directory,equipment:[equipment]},points:[{...point('p1'),name:'红外空调适配器1#温度'},{...point('p2'),name:'空调控制器1#湿度'}],alarms:[]}),d=snapshot.devices[0];
  assert.deepEqual(d.card.type.visual,{id:'air',label:'空调',source:'pointName'});assert.equal(d.module,'environment');assert.equal(d.name,'通用监测终端');assert.equal(d.card.type.id,'generic');assert.equal(d.temperature,'18446744073709551615');assert.deepEqual(d.card.pointIds,['p1','p2']);assert.deepEqual(equipment,before);
 });
+test('configured severity and plain guidance survive projection while stale status takes precedence',()=>{
+ const record={rule:{ruleId:'a',pointId:'p1',kind:'analogHigh',severity:'critical',guidance:'核验\n<img src=x>'},state:{active:true,synchronized:true,indeterminate:false,acknowledged:false,occurrenceId:'o'}};
+ const projected=project({alarms:[record]}).alarms[0];assert.equal(projected.severity,'danger');assert.equal(projected.level,'紧急');assert.equal(projected.guidance,record.rule.guidance);
+ const stale=project({alarms:[{...record,state:{...record.state,synchronized:false}}]}).alarms[0];assert.equal(stale.severity,'neutral');assert.equal(stale.level,'紧急');
+ const info=project({alarms:[{...record,rule:{...record.rule,severity:'information'}}]}).alarms[0];assert.equal(info.level,'提示');assert.notEqual(info.severity,'neutral');
+});

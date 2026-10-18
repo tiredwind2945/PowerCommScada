@@ -24,6 +24,7 @@ public:
         const identity::SubjectRoleScopeBinding &binding) override;
     DbResult<identity::AuthorizationSnapshot> loadForHumanUser(
         QStringView userId) override;
+    DbResult<identity::AuthorizationSnapshot> loadForInternalSystem(QStringView systemId, QStringView projectId) override;
     DbResult<QVector<identity::UserAccount>> listUsersForProject(
         QStringView projectId, QStringView afterUserId, int maximumRows,
         const QDateTime &nowUtc) override;

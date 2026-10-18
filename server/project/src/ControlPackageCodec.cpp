@@ -43,7 +43,7 @@ bool validOperation(const ControlTargetOperationRecord &record) {
 } // namespace
 PackageParticipantDescriptor ControlTargetPackageCodec::descriptor() {
     return {QStringLiteral("control.targets"),QStringLiteral("control"),SchemaVersion,
-        {QStringLiteral("project.revisions"),QStringLiteral("project.logicalPoints"),QStringLiteral("project.channels"),QStringLiteral("equipment.directory")},
+        {QStringLiteral("project.revisions"),QStringLiteral("project.logicalPoints"),QStringLiteral("project.channels"),QStringLiteral("equipment.directory"),QStringLiteral("identity.systemSubjects"),QStringLiteral("alarm.rules")},
         {PackageCoverage::FullProject,PackageCoverage::FullBackup}};
 }
 QByteArray ControlTargetPackageCodec::encode(const control::ControlTargetSet &set,PackageCoverage coverage) {
@@ -64,10 +64,17 @@ bool ControlTargetPackageCodec::decode(QByteArrayView payload,ProjectPackageImpo
                 || (!target.equipmentId.isEmpty() && !rewrite(rewrites,u"equipment",&target.equipmentId))) return fail(error);
             target.configRevision = result.revisionId;
         }
+        for(auto &scene:result.scenes){
+            for(auto &step:scene.steps)if(!rewrite(rewrites,u"controlTarget",&step.targetId))return fail(error);
+            if(scene.trigger){auto &t=*scene.trigger;
+                if(!rewrite(rewrites,u"systemSubject",&t.systemId)||!rewrite(rewrites,u"logicalPoint",&t.pointId)||!rewrite(rewrites,u"sourceBinding",&t.bindingId)
+                   ||(!t.ruleId.isEmpty()&&!rewrite(rewrites,u"alarmRule",&t.ruleId)))return fail(error);}
+        }
     }
     if (mode != ProjectPackageImportMode::BackupRestore) {
         result.rowVersion = result.revisionRowVersion = 1;
         for (auto &target : result.targets) { target.enabled = false; target.nodeId.clear(); }
+        for (auto &scene : result.scenes) {scene.enabled = false;if(scene.trigger)scene.trigger->nodeId.clear();}
     }
     if (!control::validateControlTargetSet(result)) return fail(error);
     *set = std::move(result); if (error) error->clear(); return true;

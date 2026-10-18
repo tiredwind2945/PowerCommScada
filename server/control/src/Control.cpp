@@ -64,17 +64,19 @@ int compare(const ExactDecimal &left,const ExactDecimal &right) {
     return left.negative?-result:result;
 }
 bool actorValid(const ControlActor &actor, bool optional = false) {
+    if(actor.system)return !optional&&isControlIdentifier(actor.actorId)&&actor.sessionId.isEmpty()&&actor.authzVersion;
     if (optional && actor.actorId.isEmpty() && actor.sessionId.isEmpty() && !actor.authzVersion) return true;
     static const QRegularExpression uuid(QStringLiteral("\\A[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\z"));
     return isControlIdentifier(actor.actorId) && uuid.match(actor.sessionId).hasMatch() && actor.authzVersion;
 }
 QJsonObject actorJson(const ControlActor &actor) {
-    return {{"actorId",actor.actorId},{"sessionId",actor.sessionId},{"authzVersion",QString::number(actor.authzVersion)}};
+    QJsonObject result{{"actorId",actor.actorId},{"sessionId",actor.sessionId},{"authzVersion",QString::number(actor.authzVersion)}};if(actor.system)result["subjectType"]="system";return result;
 }
 bool readActor(const QJsonValue &value, ControlActor *actor) {
     if (!value.isObject()) return false;
     const auto object = value.toObject();
-    if (!fields(object,{"actorId","sessionId","authzVersion"}) || !strings(object,{"actorId","sessionId"})
+    auto keys=QSet<QString>{"actorId","sessionId","authzVersion"};if(object.contains("subjectType")){keys.insert("subjectType");if(object["subjectType"]!=QJsonValue("system"))return false;actor->system=true;}
+    if (!fields(object,keys) || !strings(object,{"actorId","sessionId"})
         || !version(object["authzVersion"],&actor->authzVersion)) return false;
     actor->actorId = object["actorId"].toString(); actor->sessionId = object["sessionId"].toString(); return true;
 }
@@ -217,7 +219,35 @@ bool validateControlTargetSet(const ControlTargetSet &set,QString *error) {
             return fail("控制目标重复或修订不匹配",error);
         ids.insert(target.targetId);
     }
+    if(set.scenes.size()>16)return fail("场景数超过16",error);
+    QSet<QString> sceneIds;
+    for(const auto &scene:set.scenes){
+        if(controlSceneCommandId(scene.sceneId,QString(32,'a'),0).isEmpty()||sceneIds.contains(scene.sceneId)
+            ||scene.name.trimmed()!=scene.name||scene.name.isEmpty()||scene.name.size()>80
+            ||scene.steps.isEmpty()||scene.steps.size()>8)return fail("场景身份、名称或步骤数无效",error);
+        for(const auto c:scene.name)if(c.unicode()<32)return fail("场景名称包含控制字符",error);
+        if(scene.trigger){const auto &t=*scene.trigger;
+            if(!QStringList{"pointBoolean","pointHigh","pointLow","alarmActivated"}.contains(t.kind)||!isControlIdentifier(t.systemId)||(scene.enabled||!t.nodeId.isEmpty())&&!isControlIdentifier(t.nodeId)||!isControlIdentifier(t.pointId)||!isControlIdentifier(t.bindingId))return fail("自动场景触发身份无效",error);
+            int compared=0;
+            if(t.kind=="alarmActivated"?(!isControlIdentifier(t.ruleId)||!t.value.isEmpty()):(!t.ruleId.isEmpty()||(t.kind=="pointBoolean"?(t.value!="true"&&t.value!="false"):!compareControlDecimals(t.value,t.value,&compared))))return fail("自动场景触发条件无效",error);
+        }
+        sceneIds.insert(scene.sceneId);QSet<QString> bindings;
+        for(const auto &step:scene.steps){
+            const auto target=std::find_if(set.targets.cbegin(),set.targets.cend(),[&](const auto &t){return t.targetId==step.targetId;});
+            if(target==set.targets.cend()||!validateControlParameter(step.parameter,*target)
+                ||(scene.enabled&&(!target->enabled||target->equipmentId.isEmpty()||(scene.trigger&&target->approvalRequired))))return fail("场景必须引用允许的设备目标及参数",error);
+            const auto key=target->nodeId+"/"+target->targetBindingId;
+            if(bindings.contains(key))return fail("同场景不能重复操作同一来源绑定",error);
+            bindings.insert(key);
+        }
+    }
     return true;
+}
+QString controlSceneCommandId(QStringView sceneId,QStringView runId,int stepIndex){
+    static const QRegularExpression scenePattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_-]{0,23}\\z"));
+    static const QRegularExpression runPattern(QStringLiteral("\\A[a-f0-9]{32}\\z"));
+    if(!scenePattern.match(sceneId.toString()).hasMatch()||!runPattern.match(runId.toString()).hasMatch()||stepIndex<0||stepIndex>=8)return {};
+    return QStringLiteral("s.%1.%2.%3").arg(sceneId.toString(),runId.toString()).arg(stepIndex);
 }
 QJsonObject controlTargetToJson(const ControlTarget &target) {
     return {{"targetId",target.targetId},{"equipmentId",target.equipmentId},{"nodeId",target.nodeId},
@@ -228,8 +258,13 @@ QJsonObject controlTargetToJson(const ControlTarget &target) {
 }
 QJsonObject controlTargetSetToJson(const ControlTargetSet &set) {
     QJsonArray targets; for(const auto &target:set.targets) targets.append(controlTargetToJson(target));
-    return {{"schemaVersion",1},{"projectId",set.projectId},{"revisionId",set.revisionId},
+    QJsonObject result{{"schemaVersion",1},{"projectId",set.projectId},{"revisionId",set.revisionId},
         {"rowVersion",QString::number(set.rowVersion)},{"revisionRowVersion",QString::number(set.revisionRowVersion)}, {"targets",targets}};
+    if(!set.scenes.isEmpty()){QJsonArray scenes;for(const auto &scene:set.scenes){QJsonArray steps;
+        for(const auto &step:scene.steps)steps.append(QJsonObject{{"targetId",step.targetId},{"parameter",parameterJson(step.parameter)}});
+        QJsonObject entry{{"sceneId",scene.sceneId},{"name",scene.name},{"enabled",scene.enabled},{"steps",steps}};
+        if(scene.trigger){const auto&t=*scene.trigger;entry["trigger"]=QJsonObject{{"kind",t.kind},{"systemId",t.systemId},{"nodeId",t.nodeId},{"pointId",t.pointId},{"bindingId",t.bindingId},{"ruleId",t.ruleId},{"value",t.value}};}scenes.append(entry);
+    }result["scenes"]=scenes;}return result;
 }
 QByteArray encodeControlTargetSet(const ControlTargetSet &set) {
     if(!validateControlTargetSet(set))return {};
@@ -241,13 +276,33 @@ bool decodeControlTargetSet(QByteArrayView payload,ControlTargetSet *out,QString
     QJsonParseError parse;const auto document=QJsonDocument::fromJson(payload.toByteArray(),&parse);
     if(parse.error!=QJsonParseError::NoError||!document.isObject())return fail("控制目标JSON无效",error);
     const auto object=document.object(); ControlTargetSet set;
-    if(!fields(object,{"schemaVersion","projectId","revisionId","rowVersion","revisionRowVersion","targets"})
+    auto required=QSet<QString>{"schemaVersion","projectId","revisionId","rowVersion","revisionRowVersion","targets"};
+    if(object.contains("scenes"))required.insert("scenes");
+    if(!fields(object,required)
         ||object["schemaVersion"]!=QJsonValue(1)||!strings(object,{"projectId","revisionId"})
         ||!version(object["rowVersion"],&set.rowVersion)||!version(object["revisionRowVersion"],&set.revisionRowVersion)
         ||!object["targets"].isArray()||object["targets"].toArray().size()>MaximumControlTargets)
         return fail("控制目标字段集合无效",error);
     set.projectId=object["projectId"].toString();set.revisionId=object["revisionId"].toString();
     for(const auto &value:object["targets"].toArray()) { ControlTarget target;if(!readTarget(value,&target))return fail("控制目标无效",error);set.targets.append(target); }
+    if(object.contains("scenes")){
+        if(!object["scenes"].isArray()||object["scenes"].toArray().size()>16)return fail("场景集合无效",error);
+        for(const auto &value:object["scenes"].toArray()){
+            const auto o=value.toObject();ControlScene scene;
+            QSet<QString> sceneKeys{"sceneId","name","enabled","steps"};if(o.contains("trigger")){
+                sceneKeys.insert("trigger");const auto t=o["trigger"].toObject();
+                if(!o["trigger"].isObject()||!fields(t,{"kind","systemId","nodeId","pointId","bindingId","ruleId","value"})||!strings(t,{"kind","systemId","nodeId","pointId","bindingId","ruleId","value"}))return fail("自动条件格式无效",error);
+                scene.trigger=ControlSceneTrigger{t["kind"].toString(),t["systemId"].toString(),t["nodeId"].toString(),t["pointId"].toString(),t["bindingId"].toString(),t["ruleId"].toString(),t["value"].toString()};
+            }
+            if(!value.isObject()||!fields(o,sceneKeys)||!strings(o,{"sceneId","name"})||!o["enabled"].isBool()||!o["steps"].isArray())return fail("场景字段无效",error);
+            scene.sceneId=o["sceneId"].toString();scene.name=o["name"].toString();scene.enabled=o["enabled"].toBool();
+            for(const auto &entry:o["steps"].toArray()){
+                const auto step=entry.toObject(),parameter=step["parameter"].toObject();ControlSceneStep parsed;
+                if(!entry.isObject()||!fields(step,{"targetId","parameter"})||!strings(step,{"targetId"})||!fields(parameter,{"type","value"})||!strings(parameter,{"type","value"})||!parseControlParameterType(parameter["type"].toString(),&parsed.parameter.type))return fail("场景步骤无效",error);
+                parsed.targetId=step["targetId"].toString();parsed.parameter.value=parameter["value"].toString();scene.steps.append(parsed);
+            }set.scenes.append(scene);
+        }
+    }
     if(!validateControlTargetSet(set,error))return false;*out=std::move(set);return true;
 }
 QByteArray controlCommandDigest(const ControlCommand &command) {

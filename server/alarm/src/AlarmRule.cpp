@@ -11,6 +11,19 @@
 namespace powercommscada::alarm {
 namespace {
 
+// Compare int64 to a finite float64 boundary without rounding the sample.
+// Check the half-open int64 range before casting (double(max) is 2^63).
+int compareInteger(qint64 value, double boundary)
+{
+    if (boundary >= 0x1p63) return -1;
+    if (boundary < -0x1p63) return 1;
+    const qint64 whole = static_cast<qint64>(boundary);
+    if (value < whole) return -1;
+    if (value > whole) return 1;
+    const double fraction = boundary - std::trunc(boundary);
+    return fraction > 0 ? -1 : fraction < 0 ? 1 : 0;
+}
+
 constexpr quint64 MaximumDelayMillis = 24ULL * 60 * 60 * 1000;
 
 bool stableId(QStringView value)
@@ -95,6 +108,14 @@ bool abnormalQuality(const realtime::Quality &quality)
 
 bool validateAlarmRule(const AlarmRule &rule)
 {
+    if (rule.severity.isEmpty() ? !rule.guidance.isEmpty()
+        : (rule.severity != u"information" && rule.severity != u"warning"
+           && rule.severity != u"major" && rule.severity != u"critical")) return false;
+    if (rule.guidance.size() > 1024) return false;
+    for (const auto character : rule.guidance)
+        if (character.unicode() < 32 && character != QChar('\n')
+            && character != QChar('\r') && character != QChar('\t')) return false;
+
     if (!stableId(rule.projectId) || !stableId(rule.nodeId) || !stableId(rule.ruleId)
         || !stableId(rule.ruleVersion) || !stableId(rule.configRevision)
         || !stableId(rule.pointId) || !stableId(rule.bindingId)
@@ -115,13 +136,15 @@ bool validateAlarmRule(const AlarmRule &rule)
                 || rule.doublePointValue == realtime::DoublePointState::On);
     case AlarmConditionKind::AnalogHigh:
     case AlarmConditionKind::AnalogLow:
+    case AlarmConditionKind::IntegerHigh:
+    case AlarmConditionKind::IntegerLow:
         if (!std::isfinite(rule.threshold - rule.hysteresis)
             || !std::isfinite(rule.threshold + rule.hysteresis)) return false;
         // Nonzero hysteresis must change the float64 recovery boundary. If it
         // rounds back to the activation threshold, unchanged input could
         // alternate activation/recovery while contradicting the rule setting.
         return rule.hysteresis == 0.0
-            || (rule.kind == AlarmConditionKind::AnalogHigh
+            || ((rule.kind == AlarmConditionKind::AnalogHigh || rule.kind == AlarmConditionKind::IntegerHigh)
                 ? rule.threshold - rule.hysteresis != rule.threshold
                 : rule.threshold + rule.hysteresis != rule.threshold);
     }
@@ -146,7 +169,9 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
             && !std::holds_alternative<realtime::DoublePointState>(point.value))
         || ((rule.kind == AlarmConditionKind::AnalogHigh
              || rule.kind == AlarmConditionKind::AnalogLow)
-            && !std::holds_alternative<double>(point.value)))
+            && !std::holds_alternative<double>(point.value))
+        || ((rule.kind == AlarmConditionKind::IntegerHigh || rule.kind == AlarmConditionKind::IntegerLow)
+            && !std::holds_alternative<qint64>(point.value)))
         return AlarmCondition::Invalid;
     if (abnormalQuality(point.quality)) return AlarmCondition::Indeterminate;
 
@@ -179,6 +204,17 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
             : value < rule.threshold + rule.hysteresis;
         break;
     }
+    case AlarmConditionKind::IntegerHigh:
+    case AlarmConditionKind::IntegerLow: {
+        const bool high = rule.kind == AlarmConditionKind::IntegerHigh;
+        const bool recovery = currentlyActive && rule.hysteresis != 0.0;
+        const double boundary = recovery ? (high ? rule.threshold - rule.hysteresis
+                                                : rule.threshold + rule.hysteresis) : rule.threshold;
+        const int comparison = compareInteger(std::get<qint64>(point.value), boundary);
+        abnormal = high ? (recovery ? comparison > 0 : comparison >= 0)
+                        : (recovery ? comparison < 0 : comparison <= 0);
+        break;
+    }
     case AlarmConditionKind::QualityAbnormal: break;
     }
     return abnormal ? AlarmCondition::Abnormal : AlarmCondition::Normal;
@@ -200,6 +236,8 @@ QByteArray alarmRuleFingerprint(const AlarmRule &rule)
            << (rule.threshold == 0.0 ? 0.0 : rule.threshold)
            << (rule.hysteresis == 0.0 ? 0.0 : rule.hysteresis)
            << rule.activationDelayMillis << rule.recoveryDelayMillis;
+    if (!rule.severity.isEmpty())
+        stream << QByteArrayLiteral("PowerCommSCADA.AlarmPresentation.v3") << rule.severity << rule.guidance;
     if (stream.status() != QDataStream::Ok) return {};
     return QCryptographicHash::hash(canonical, QCryptographicHash::Sha256).toHex();
 }

@@ -94,15 +94,16 @@ void TestAlarmRuntimeProcessor::capturesOnlyExactOwnerBoundaryWithoutRestoringOr
 }
 void TestAlarmRuntimeProcessor::persistBeforeInstallAndFailedWriteDoesNotAdvance()
 {
-    Repository repo; alarm::AlarmRuntimeProcessor::State state; alarm::AlarmRuntimeProcessor processor(repo,state);
-    QVERIFY(processor.processBoundary(snapshot(),{rule()}));
+    Repository repo; alarm::AlarmRuntimeProcessor::State state;int callbacks=0;
+    alarm::AlarmRuntimeProcessor processor(repo,state,[&](const alarm::AlarmTransition &transition,quint64 epoch){++callbacks;QCOMPARE(epoch,quint64(1));QCOMPARE(transition.kind,alarm::AlarmTransitionKind::Activated);QCOMPARE(repo.transitions.size(),1);});
+    QVERIFY(processor.processBoundary(snapshot(),{rule()}));QCOMPARE(callbacks,0);
     repo.beforeWrite=[&]{QCOMPARE(state.machines.begin()->second->state().rowVersion,quint64(1));};
-    repo.fail=true; QVERIFY(!processor.processBatch(batch(1,true),{rule()},{200,0}));
+    repo.fail=true; QVERIFY(!processor.processBatch(batch(1,true),{rule()},{200,0}));QCOMPARE(callbacks,0);
     QCOMPARE(state.machines.begin()->second->state().rowVersion,quint64(1));
     QCOMPARE(repo.stored->state.lastSequence,quint64(0)); QVERIFY(repo.transitions.isEmpty());
     repo.fail=false; QVERIFY(processor.processBatch(batch(1,true),{rule()},{200,0}));
     QCOMPARE(state.machines.begin()->second->state().rowVersion,quint64(2)); QCOMPARE(repo.transitions.size(),1);
-    QVERIFY(processor.processBatch(batch(1,true),{rule()},{200,0})); QCOMPARE(repo.transitions.size(),1);
+    QVERIFY(processor.processBatch(batch(1,true),{rule()},{200,0})); QCOMPARE(repo.transitions.size(),1);QCOMPARE(callbacks,1);
 }
 void TestAlarmRuntimeProcessor::restoreStaleNeedsBoundaryAndRetainsAcknowledgement()
 {
@@ -165,10 +166,16 @@ void TestAlarmRuntimeProcessor::sourceSemanticsAndBackupRoundTrip()
     QCOMPARE(decoded.transition.point.sourceTime->instant.nanos,quint32(123456789));
     QCOMPARE(decoded.transition.point.quality.raw->bits,quint64(0x1234));
     auto bad=event; bad.transition.identity.nodeId="other-node"; QVERIFY(alarm::encodeAlarmTransitionRecord(bad).isEmpty());
+    alarm::AlarmAcknowledgement operation{repo.stored->state.occurrenceId,"operator-1","shelve-1",{300,0}};
+    operation.shelving=alarm::AlarmShelving{operation.occurrenceId,"shelve-1","operator-1",QStringLiteral("检修"),{300,0},{1200,0}};
+    QVERIFY(!p.acknowledge(qualityRule,operation,repo.stored->state.rowVersion,[]{return false;}));
+    QVERIFY(p.acknowledge(qualityRule,operation,repo.stored->state.rowVersion,[]{return true;}));
+    QCOMPARE(repo.transitions.size(),1);QVERIFY(repo.stored->state.shelving);
     auto stateBytes=project::AlarmRuntimePackageCodec::encodeState(*repo.stored);
     std::optional<alarm::AlarmRuntimeRecord> restored;
     QVERIFY(project::AlarmRuntimePackageCodec::decodeState(stateBytes,project::ProjectPackageImportMode::BackupRestore,&restored)); QVERIFY(restored);
     QCOMPARE(restored->checkpointBytes,repo.stored->checkpointBytes);
+    QCOMPARE(restored->state.shelving->reason,QStringLiteral("检修"));
     QVERIFY(project::AlarmRuntimePackageCodec::decodeState(stateBytes,project::ProjectPackageImportMode::Clone,&restored)); QVERIFY(!restored);
     auto transitionBytes=project::AlarmRuntimePackageCodec::encodeTransition(event); std::optional<alarm::AlarmTransitionRecord> transition;
     QVERIFY(project::AlarmRuntimePackageCodec::decodeTransition(transitionBytes,project::ProjectPackageImportMode::BackupRestore,&transition)); QVERIFY(transition);

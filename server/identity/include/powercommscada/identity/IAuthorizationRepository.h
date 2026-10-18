@@ -18,6 +18,8 @@ public:
         const SubjectRoleScopeBinding &binding) = 0;
     virtual persistence::DbResult<AuthorizationSnapshot> loadForHumanUser(
         QStringView userId) = 0;
+    virtual persistence::DbResult<AuthorizationSnapshot> loadForInternalSystem(QStringView, QStringView)
+    { return persistence::DbResult<AuthorizationSnapshot>::failure({persistence::DbErrorCode::Unavailable, {}, "SYSTEM_AUTHORIZATION_UNAVAILABLE", false}); }
     /// 按稳定 userId 键集分页，只返回在工程内有当前有效角色绑定的公开账号元数据。
     virtual persistence::DbResult<QVector<UserAccount>> listUsersForProject(
         QStringView projectId, QStringView afterUserId, int maximumRows,

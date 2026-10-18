@@ -29,11 +29,76 @@ class AlarmRuleRecordTest final : public QObject
     Q_OBJECT
 private slots:
     void codecPreservesExactRuleFingerprint();
+    void integerVersionAndPackageRoundTrip();
+    void presentationVersionAndValidation();
     void rejectsUnknownMalformedAndAmbiguousFields();
     void packageBackupPreservesDefinitionAndCloneRewritesAllReferences();
     void importsRequireEngineeringReassignmentAndTemplatesAreRejected();
     void participantCoversAllEngineeringPackageModes();
 };
+void AlarmRuleRecordTest::integerVersionAndPackageRoundTrip()
+{
+    auto source = record(); source.rule.kind = alarm::AlarmConditionKind::IntegerHigh;
+    auto object = QJsonDocument::fromJson(alarm::encodeAlarmRule(source.rule)).object();
+    QCOMPARE(object["schemaVersion"].toInt(), 2);
+    alarm::AlarmRule decoded;
+    QVERIFY(alarm::decodeAlarmRule(bytes(object), &decoded));
+    QCOMPARE(alarm::alarmRuleFingerprint(decoded), alarm::alarmRuleFingerprint(source.rule));
+    QVERIFY(alarm::alarmRuleFingerprint(decoded) != alarm::alarmRuleFingerprint(record().rule));
+    object["schemaVersion"] = 1; QVERIFY(!alarm::decodeAlarmRule(bytes(object), &decoded));
+    alarm::AlarmRuleRecord restored;
+    const auto encoded = project::AlarmRulePackageCodec::encode(source, project::PackageCoverage::FullBackup);
+    QVERIFY(project::AlarmRulePackageCodec::decode(encoded, project::ProjectPackageImportMode::BackupRestore, {}, &restored));
+    QCOMPARE(alarm::alarmRuleFingerprint(restored.rule), alarm::alarmRuleFingerprint(source.rule));
+    QVERIFY(project::AlarmRulePackageCodec::decode(encoded, project::ProjectPackageImportMode::ProjectImport, {}, &restored));
+    QVERIFY(!restored.enabled); QCOMPARE(restored.rule.nodeId, QStringLiteral("unassigned"));
+    project::ReferenceRewriteMap rewrites;
+    for (const auto &entry : {std::pair{u"project", u"project-1"}, std::pair{u"projectRevision", u"published-1"},
+            std::pair{u"logicalPoint", u"point-1"}, std::pair{u"sourceBinding", u"binding-1"},
+            std::pair{u"channel", u"channel-1"}, std::pair{u"alarmRule", u"high-1"}})
+        QVERIFY(rewrites.add(entry.first, entry.second, QString::fromUtf16(entry.second) + "-copy"));
+    QVERIFY(project::AlarmRulePackageCodec::decode(encoded, project::ProjectPackageImportMode::Clone, rewrites, &restored));
+    QCOMPARE(restored.rule.kind, alarm::AlarmConditionKind::IntegerHigh);
+    QCOMPARE(restored.rule.pointId, QStringLiteral("point-1-copy")); QVERIFY(!restored.enabled);
+
+}
+
+void AlarmRuleRecordTest::presentationVersionAndValidation()
+{
+    const auto legacy = record();
+    const auto legacyBytes = alarm::encodeAlarmRule(legacy.rule);
+    auto source = legacy;
+    source.rule.severity = "critical";
+    source.rule.guidance = QStringLiteral("核对现场\n<img src=x>\t联系值班人员");
+    auto object = QJsonDocument::fromJson(alarm::encodeAlarmRule(source.rule)).object();
+    QCOMPARE(object["schemaVersion"].toInt(), 3);
+    alarm::AlarmRule decoded;
+    QVERIFY(alarm::decodeAlarmRule(bytes(object), &decoded));
+    QCOMPARE(decoded.guidance, source.rule.guidance);
+    QCOMPARE(decoded.severity, source.rule.severity);
+    QVERIFY(alarm::alarmRuleFingerprint(decoded) != alarm::alarmRuleFingerprint(legacy.rule));
+    auto changed = source.rule; changed.guidance += "!";
+    QVERIFY(alarm::alarmRuleFingerprint(changed) != alarm::alarmRuleFingerprint(source.rule));
+    for (const auto &entry : {std::pair{"severity", QJsonValue("unknown")}, std::pair{"severity", QJsonValue("")},
+            std::pair{"guidance", QJsonValue(QString(1025, 'x'))}, std::pair{"guidance", QJsonValue(QString(QChar(1)))},
+            std::pair{"schemaVersion", QJsonValue(1)}}) {
+        auto invalid = object; invalid[entry.first] = entry.second;
+        QVERIFY(!alarm::decodeAlarmRule(bytes(invalid), &decoded));
+    }
+    auto invalid = object; invalid.remove("guidance");
+    QVERIFY(!alarm::decodeAlarmRule(bytes(invalid), &decoded));
+    source.rule.kind = alarm::AlarmConditionKind::IntegerHigh;
+    QVERIFY(alarm::decodeAlarmRule(alarm::encodeAlarmRule(source.rule), &decoded));
+    QCOMPARE(decoded.kind, alarm::AlarmConditionKind::IntegerHigh);
+    alarm::AlarmRuleRecord restored;
+    QVERIFY(project::AlarmRulePackageCodec::decode(project::AlarmRulePackageCodec::encode(source, project::PackageCoverage::FullBackup),
+        project::ProjectPackageImportMode::BackupRestore, {}, &restored));
+    QCOMPARE(alarm::alarmRuleFingerprint(restored.rule), alarm::alarmRuleFingerprint(source.rule));
+    QVERIFY(alarm::decodeAlarmRule(legacyBytes, &decoded));
+    QVERIFY(decoded.severity.isEmpty()); QVERIFY(decoded.guidance.isEmpty());
+    QCOMPARE(alarm::encodeAlarmRule(decoded), legacyBytes);
+}
+
 void AlarmRuleRecordTest::codecPreservesExactRuleFingerprint()
 {
     const auto source = record(); QVERIFY(alarm::validateAlarmRuleRecord(source));
@@ -71,7 +136,7 @@ void AlarmRuleRecordTest::rejectsUnknownMalformedAndAmbiguousFields()
 }
 void AlarmRuleRecordTest::packageBackupPreservesDefinitionAndCloneRewritesAllReferences()
 {
-    const auto source = record();
+    auto source = record(); source.rule.severity = "major"; source.rule.guidance = QStringLiteral("核验后处置");
     const auto encoded = project::AlarmRulePackageCodec::encode(source, project::PackageCoverage::FullBackup);
     alarm::AlarmRuleRecord restored;
     QVERIFY(project::AlarmRulePackageCodec::decode(encoded, project::ProjectPackageImportMode::BackupRestore, {}, &restored));
@@ -88,6 +153,7 @@ void AlarmRuleRecordTest::packageBackupPreservesDefinitionAndCloneRewritesAllRef
     QCOMPARE(restored.rule.pointId, QStringLiteral("point-1-copy")); QCOMPARE(restored.rule.bindingId, QStringLiteral("binding-1-copy"));
     QCOMPARE(restored.rule.channelId, QStringLiteral("channel-1-copy")); QCOMPARE(restored.rule.ruleId, QStringLiteral("high-1-copy"));
     QCOMPARE(restored.rule.nodeId, QStringLiteral("unassigned")); QVERIFY(!restored.enabled);
+    QCOMPARE(restored.rule.severity, source.rule.severity); QCOMPARE(restored.rule.guidance, source.rule.guidance);
     QCOMPARE(restored.rowVersion, quint64(1)); QCOMPARE(restored.rule.threshold, source.rule.threshold);
     auto bad = QJsonDocument::fromJson(encoded).object(); bad["rowVersion"] = "07";
     QVERIFY(!project::AlarmRulePackageCodec::decode(bytes(bad), project::ProjectPackageImportMode::BackupRestore, {}, &restored));

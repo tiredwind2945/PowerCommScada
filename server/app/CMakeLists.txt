@@ -39,6 +39,7 @@ add_library(powercommscada_app STATIC
     src/DraftArtifactComposition.cpp
     src/ProjectHttpApi.cpp
     src/ScreenHttpApi.cpp
+    src/AutomaticScenePipeline.cpp
     src/ControlHttpApi.cpp
     src/ControlForwardBridge.cpp
     include/powercommscada/app/ControlHttpApi.h

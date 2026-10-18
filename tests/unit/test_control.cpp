@@ -91,6 +91,7 @@ public:
 struct Harness {
     FakeRepository repository;
     ControlRuntimeState runtime{"revision-1","7",9,true,true,true,true};
+    QString deniedPoint;
     bool requesterAllowed=true,reviewerAllowed=true,readAllowed=true,cancelAllowed=true;
     int dispatches=0;
     ControlDispatchOutcome sendOutcome=ControlDispatchOutcome::Sent;
@@ -98,10 +99,10 @@ struct Harness {
     std::unique_ptr<ControlService> service;
     explicit Harness(bool enabled=true){
         service=std::make_unique<ControlService>(repository,
-            [this](const ControlActor&actor,QStringView permission,const ControlTarget&,QStringView,const QDateTime&){
+            [this](const ControlActor&actor,QStringView permission,const ControlTarget&target,QStringView,const QDateTime&){
                 if(permission==u"control.read")return readAllowed;
                 if(permission==u"control.cancel")return cancelAllowed;
-                if(permission==u"control.request")return requesterAllowed&&actor.actorId==requester().actorId&&actor.authzVersion==3;
+                if(permission==u"control.request")return target.pointId!=deniedPoint&&requesterAllowed&&actor.actorId==requester().actorId&&actor.authzVersion==3;
                 if(permission==u"control.approve")return reviewerAllowed&&actor.actorId==reviewer().actorId&&actor.authzVersion==4;
                 return false;
             },[this](QStringView,const ControlTarget&){return std::optional<ControlRuntimeState>{runtime};},
@@ -116,6 +117,8 @@ struct Harness {
 class TestControl final:public QObject {
     Q_OBJECT
 private slots:
+    void automaticIdentityAndCapability();
+    void sceneSequenceGatesAndRoundTrip();
     void strictTargetRoundTripAndLimits();
     void losslessInt64ParameterAndFiniteRange();
     void immutableCommandDigestAndArchive();
@@ -136,6 +139,47 @@ private slots:
     void interruptedAndArchivedRecordsDoNotResume();
     void protocolTargetExplicitlyUnsupported();
 };
+void TestControl::automaticIdentityAndCapability(){
+    FakeRepository repo;repo.published.targets[0].approvalRequired=false;
+    repo.published.scenes={{"auto","自动",true,{{"breaker-open",{}}},ControlSceneTrigger{"pointBoolean","system-1","node-1","point-1","binding-1","","true"}}};
+    ControlTargetSet copy;QVERIFY(decodeControlTargetSet(encodeControlTargetSet(repo.published),&copy));QVERIFY(copy.scenes[0].trigger);
+    ControlRuntimeState runtime{"revision-1","7",9,true,true,true,true,true};
+    bool authorized=true;int sends=0;
+    ControlService service(repo,[&](const ControlActor&a,QStringView,const auto&,QStringView,const auto&){return authorized&&a.system&&a.actorId=="system-1";},
+        [&](QStringView,const auto&){return std::optional<ControlRuntimeState>{runtime};},[&](const auto&){++sends;return ControlDispatchOutcome::Sent;},true,[]{return now;});
+    ControlActor system{"system-1",{},1,true};const QString run(32,'b');
+    const auto submit=[&](const ControlActor &actor){return service.requestSceneStep(u"project-1",u"revision-1",u"auto",run,0,now.addSecs(120),actor,now);};
+    QVERIFY(!submit(requester()).succeeded());
+    runtime.supportsAutomaticSimulation=false;QVERIFY(!submit(system).succeeded());QVERIFY(repo.commands.isEmpty());
+    runtime.supportsAutomaticSimulation=true;auto accepted=submit(system);QVERIFY2(accepted.succeeded(),qPrintable(accepted.reasonCode));
+    ControlCommand decoded;QVERIFY(decodeControlCommand(encodeControlCommand(*accepted.command),&decoded));QVERIFY(decoded.actor.system);QVERIFY(decoded.actor.sessionId.isEmpty());
+    authorized=false;auto denied=service.dispatch(u"project-1",accepted.command->commandId,accepted.command->rowVersion,now);QVERIFY(denied.command);QCOMPARE(denied.command->status,ControlStatus::Rejected);QCOMPARE(sends,0);
+    auto invalid=repo.published;invalid.targets[0].approvalRequired=true;QVERIFY(!validateControlTargetSet(invalid));
+}
+void TestControl::sceneSequenceGatesAndRoundTrip(){
+    Harness h;auto &set=h.repository.published;
+    auto second=target();second.targetId="fan-start";second.equipmentId="fan-1";second.pointId="point-2";second.targetBindingId="binding-2";
+    set.targets.append(second);set.scenes={{"ventilation","通风",true,{{"breaker-open",{}},{"fan-start",{}}}}};
+    ControlTargetSet restored;QVERIFY(decodeControlTargetSet(encodeControlTargetSet(set),&restored));QCOMPARE(restored.scenes[0].name,QStringLiteral("通风"));
+    auto invalid=set;invalid.targets[1].enabled=false;QVERIFY(!validateControlTargetSet(invalid));
+    invalid=set;invalid.scenes[0].steps[1].targetId="breaker-open";QVERIFY(!validateControlTargetSet(invalid));
+    invalid=set;invalid.targets[1].equipmentId.clear();QVERIFY(!validateControlTargetSet(invalid));
+    const QString run(32,'a');auto submit=[&](int index){return h.service->requestSceneStep(u"project-1",u"revision-1",u"ventilation",run,index,now.addSecs(120),requester(),now);};
+    QVERIFY(!submit(1).succeeded());QCOMPARE(h.repository.writes,0);
+    h.deniedPoint="point-2";QCOMPARE(submit(0).outcome,ControlOutcome::Forbidden);QCOMPARE(h.repository.writes,0);h.deniedPoint.clear();
+    auto first=submit(0);QVERIFY(first.succeeded());QCOMPARE(first.command->status,ControlStatus::AwaitingApproval);
+    QVERIFY(!submit(1).succeeded());auto approved=h.service->approve(u"project-1",first.command->commandId,first.command->rowVersion,reviewer(),now.addSecs(1));QVERIFY(approved.succeeded());
+    h.deniedPoint="point-2";auto denied=h.service->dispatch(u"project-1",first.command->commandId,approved.command->rowVersion,now.addSecs(2));QVERIFY(denied.succeeded());QCOMPARE(denied.command->status,ControlStatus::Rejected);QCOMPARE(h.dispatches,0);
+    // A distinct, explicitly confirmed run can execute sequentially.
+    h.deniedPoint.clear();const QString other(32,'b');
+    auto create=[&](int i){return h.service->requestSceneStep(u"project-1",u"revision-1",u"ventilation",other,i,now.addSecs(120),requester(),now);};
+    auto command=create(0);QVERIFY(command.succeeded());approved=h.service->approve(u"project-1",command.command->commandId,1,reviewer(),now.addSecs(1));QVERIFY(approved.succeeded());
+    auto sent=h.service->dispatch(u"project-1",command.command->commandId,approved.command->rowVersion,now.addSecs(2));QVERIFY(sent.succeeded());
+    QVERIFY(!create(1).succeeded());QVERIFY(h.service->receipt(u"project-1",command.command->commandId,9,ControlStatus::ProtocolCompleted,"CONTROL_SIMULATION_COMPLETED",now.addSecs(3)).succeeded());
+    QVERIFY(create(1).succeeded());const auto writes=h.repository.writes;QVERIFY(create(1).succeeded());QCOMPARE(h.repository.writes,writes);
+    auto spoof=request();spoof.idempotencyKey=controlSceneCommandId(u"ventilation",other,0);QVERIFY(!h.service->request(spoof,requester(),now).succeeded());
+    set.scenes[0].enabled=false;QVERIFY(!create(1).succeeded());
+}
 void TestControl::strictTargetRoundTripAndLimits(){
     auto set=targetSet();const auto bytes=encodeControlTargetSet(set);QVERIFY(!bytes.isEmpty());
     ControlTargetSet decoded;QVERIFY(decodeControlTargetSet(bytes,&decoded));QCOMPARE(decoded.targets[0].sourceGeneration,QString("7"));

@@ -17,8 +17,9 @@ public:
         std::map<QString, std::unique_ptr<AlarmStateMachine>> machines;
     };
     using Authorize = std::function<bool()>;
-    AlarmRuntimeProcessor(IAlarmRuntimeRepository &repository, State &state)
-        : m_repository(repository), m_state(state) {}
+    using LiveObserver = std::function<void(const AlarmTransition &, quint64)>;
+    AlarmRuntimeProcessor(IAlarmRuntimeRepository &repository, State &state, LiveObserver observer = {})
+        : m_repository(repository), m_state(state), m_observer(std::move(observer)) {}
     persistence::DbResult<qsizetype> processBoundary(
         const realtime::PointPartitionSnapshot &snapshot,
         const QVector<AlarmRule> &trustedRules);
@@ -42,6 +43,7 @@ private:
                                       const Authorize &authorize = {});
     IAlarmRuntimeRepository &m_repository;
     State &m_state;
+    LiveObserver m_observer;
 };
 
 } // namespace powercommscada::alarm

@@ -4,7 +4,7 @@
 没有新增线字段或提升确认等级。Hello 是节点声明，不能证明 SCADA 已装配对应宿主。
 
 现有协商扩展为 `iec61850ResourcesV1`、`iec61850DataV1`、
-`alarmRecoveryAnchorV1`、`controlSimulationV1`。Welcome 只返回节点声明与中心
+`alarmRecoveryAnchorV1`、`controlSimulationV1`、`controlAutomaticSimulationV1`。Welcome 只返回节点声明与中心
 实际支持集合的交集。中心扩展支持默认空；已实现的 v1 协商编解码在节点声明
 `capabilityNegotiationV1` 时返回该标记，未声明标记的旧节点仍使用原欢迎形状。
 非空扩展集合必须含协商标记且为 Hello 的子集。未知中心扩展配置拒绝，不假装支持；
@@ -20,3 +20,5 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 未协商而主动发送扩展消息仍拒绝；已协商后持久器失败仍撤销会话，不用假 ACK
 跳过失败或清理数据。SOE 仍仅 `locallyPersisted`，点值仍仅 `received`；不存在
 新增 `targetCommitted`、完整恢复或现场控制声明。
+
+`controlAutomaticSimulationV1` 表示支持显式 `subjectType=system` 的内部规则主体模拟命令，仍要求 `controlSimulationV1`、当前中心授权及模拟日志开关。不会授权现场协议动作。

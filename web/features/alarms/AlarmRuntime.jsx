@@ -1,6 +1,7 @@
+import {createCurrentReminder} from './reminder.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createAlarmClient} from './client.mjs';
-import {stateLabel,recoveryLabel,anchorInputNames,replayConditionNames,replayComparisonNames,checkpointReplayGapNames,compatibleReplayAnchors,validId,conditionNames,filterCurrentAlarmStates,normalizeAlarmHistoryQuery} from './model.mjs';
+import {severityNames,severityLabel,stateLabel,recoveryLabel,anchorInputNames,replayConditionNames,replayComparisonNames,checkpointReplayGapNames,compatibleReplayAnchors,validId,conditionNames,filterCurrentAlarmStates,normalizeAlarmHistoryQuery} from './model.mjs';
 import './alarms.css';
 
 const time=value=>{
@@ -11,7 +12,7 @@ const time=value=>{
 };
 const pointValue=value=>!value?'—':value.kind==='decimal'?`${value.coefficient} × 10^-${value.scale}`:value.kind==='enumeration'?value.code:String(value.value);
 const quality=value=>!value?'—':`${value.validity} / ${value.freshness}${value.test?' / 测试':''}${value.substituted?' / 替代':''}${value.raw?` / ${value.raw.protocol}:${value.raw.bits}`:''}`;
-const ruleCondition=rule=>`${conditionNames[rule.kind]}${rule.kind==='booleanEquals'?` = ${rule.booleanValue}`:rule.kind==='doublePointEquals'?` = ${rule.doublePointValue}`:rule.kind==='analogHigh'?` ≥ ${rule.threshold}`:rule.kind==='analogLow'?` ≤ ${rule.threshold}`:''} · 回差 ${rule.hysteresis} · 激活延时 ${rule.activationDelayMillis} ms · 恢复延时 ${rule.recoveryDelayMillis} ms`;
+const ruleCondition=rule=>`${conditionNames[rule.kind]}${rule.kind==='booleanEquals'?` = ${rule.booleanValue}`:rule.kind==='doublePointEquals'?` = ${rule.doublePointValue}`:['analogHigh','integerHigh'].includes(rule.kind)?` ≥ ${rule.threshold}`:['analogLow','integerLow'].includes(rule.kind)?` ≤ ${rule.threshold}`:''} · 回差 ${rule.hysteresis} · 激活延时 ${rule.activationDelayMillis} ms · 恢复延时 ${rule.recoveryDelayMillis} ms`;
 const summaryLabel=state=>state?`${state.active?'活动':state.occurrenceId?'已恢复':'正常'} · ${state.occurrenceId?state.acknowledged?'已确认':'未确认':'无待确认记录'}${state.indeterminate?' · 判定不确定':''}`:'无法建立隔离候选';
 const pendingLabel=state=>state?.pendingActive===null || !state?'无待定计时':`${state.pendingActive?'待激活':'待恢复'} · 起始时间 ${time(state.pendingSince)}`;
 const utcInput=value=>new Date(value).toISOString().slice(0,23);
@@ -29,6 +30,9 @@ function CheckpointEvidence({checkpoint}) {
 export function AlarmRuntime({context}) {
   const [input,setInput]=useState(''),[projectId,setProjectId]=useState('');
   useEffect(()=>{if(context.projectId){setInput(context.projectId);setProjectId(context.projectId);}},[context.projectId]);
+  const [monitoring,setMonitoring]=useState(false),[reminderCount,setReminderCount]=useState(0);
+  const reminder=useRef(createCurrentReminder()),audio=useRef(null);
+  const [shelving,setShelving]=useState(null);
   const [page,setPage]=useState(null),[selected,setSelected]=useState(''),[events,setEvents]=useState(null);
   const [currentFilters,setCurrentFilters]=useState({activity:'all',confirmation:'all',certainty:'all'});
   const [historyPoint,setHistoryPoint]=useState(''),[historyFrom,setHistoryFrom]=useState(()=>utcInput(Date.now()-3600000)),[historyThrough,setHistoryThrough]=useState(()=>utcInput(Date.now()+1000));
@@ -46,19 +50,39 @@ export function AlarmRuntime({context}) {
     return [...rows.values()].sort((a,b)=>BigInt(a.ordinal)<BigInt(b.ordinal)?-1:1);
   },[anchors,anchorStart,anchorEnd]);
   useEffect(()=>()=>{serial.current++;controller.current?.abort();},[]);
+  useEffect(()=>{reminder.current.reset();setReminderCount(0);setMonitoring(false);setShelving(null);},[client]);
   useEffect(()=>{if(!context.visible){serial.current++;controller.current?.abort();setBusy(false);}},[context.visible]);
   useEffect(()=>{if(context.visible && projectId)void refresh();},[client,context.visible]);
+  useEffect(()=>{if(!monitoring||!context.visible||busy||shelving)return;const timer=setTimeout(()=>void refresh(true),5000);return ()=>clearTimeout(timer);},[monitoring,context.visible,busy,shelving,page]);
+  useEffect(()=>{if(!context.visible){reminder.current.reset();setReminderCount(0);setMonitoring(false);}},[context.visible]);
+  useEffect(()=>()=>{void audio.current?.close();},[]);
+  async function toggleReminder(){
+    if(monitoring){setMonitoring(false);reminder.current.reset();setReminderCount(0);return;}
+    try{const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Audio)throw new Error('浏览器不支持声音');audio.current??=new Audio();await audio.current.resume();setMessage('站内提示已开启：每 5 秒刷新，连续两次有效观察后，每 30 秒最多提示一次当前未确认活动告警。');}
+    catch{setMessage('声音不可用，已开启站内文字提示。');}
+    if(!callbacks.current.visible)return;reminder.current.reset();setMonitoring(true);void refresh(true);
+  }
+  function remind(records){
+    const result=reminder.current.observe(records,performance.now());setReminderCount(result.count);
+    if(result.sound&&audio.current?.state==='running'){
+      const oscillator=audio.current.createOscillator(),gain=audio.current.createGain(),now=audio.current.currentTime;
+      oscillator.frequency.value=660;gain.gain.setValueAtTime(0.06,now);gain.gain.exponentialRampToValueAtTime(0.001,now+0.25);
+      oscillator.connect(gain);gain.connect(audio.current.destination);oscillator.start(now);oscillator.stop(now+0.25);
+      oscillator.onended=()=>{oscillator.disconnect();gain.disconnect();};
+    }
+  }
   function failure(error){
+    reminder.current.reset();setReminderCount(0);
     if(error.status===401)callbacks.current.onSessionExpired?.();
-    if(error.status===401 || error.status===403){setPage(null);setEvents(null);setSelected('');setHistoryPage(null);setHistoryQuery(null);setRecovery(null);setRecoveryPointId('');setAnchors(null);setAnchorPointId('');clearReplay();}
+    if(error.status===401 || error.status===403){setMonitoring(false);setShelving(null);setPage(null);setEvents(null);setSelected('');setHistoryPage(null);setHistoryQuery(null);setRecovery(null);setRecoveryPointId('');setAnchors(null);setAnchorPointId('');clearReplay();}
     else setPage(previous=>previous?{...previous,states:previous.states.map(record=>({...record,state:{...record.state,synchronized:false,indeterminate:true}}))}:previous);
     setMessage(error.message || '查询失败，请重试。');
   }
   function begin(){controller.current?.abort();controller.current=new AbortController();setBusy(true);return ++serial.current;}
   function clearReplay(){setAnchorStart(null);setAnchorEnd(null);setReplay(null);}
-  async function refresh(){
+  async function refresh(monitor=false){
     const n=begin();
-    try{const body=await client.states(controller.current.signal);if(n!==serial.current)return;setPage(body);setEvents(null);setSelected('');setMessage('当前状态已读取。陈旧记录需等待节点与告警消费者重新同步。');}
+    try{const body=await client.states(controller.current.signal);if(n!==serial.current)return;setPage(body);if(monitor){remind(body.states);}else{setEvents(null);setSelected('');setMessage('当前状态已读取。陈旧记录需等待节点与告警消费者重新同步。');}}
     catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}
   }
   async function history(ruleId,next=false){
@@ -76,6 +100,17 @@ export function AlarmRuntime({context}) {
     const n=begin();
     try{const body=await client.history(query,controller.current.signal);if(n!==serial.current)return;setHistoryPage(body);setHistoryQuery(query);setMessage(body.events.length?'保留转换已读取，原规则、确认操作者和三种时标分别呈现。':body.nextAfterOrdinal?'当前扫描页无匹配转换，可继续下一扫描页。':'当前扫描页无匹配转换；这表示已保留数据的本次查询结果。');}
     catch(error){if(n===serial.current){setHistoryPage(null);setHistoryQuery(null);failure(error);}}finally{if(n===serial.current)setBusy(false);}
+  }
+  async function exportHistory(){
+    if(!historyQuery || !historyPage)return;
+    const n=begin();
+    try{
+      const body=await client.historyExport(historyQuery,controller.current.signal);if(n!==serial.current)return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(body,null,2)+'\n'],{type:'application/json;charset=utf-8'}));
+      const link=document.createElement('a');link.href=url;link.download='alarm-history-page.json';
+      try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+      setHistoryPage(body);setMessage(`已导出重新查询的单扫描页（${body.events.length} 条匹配记录）。不是全量历史；后续游标保留在文件中。`);
+    }catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}
   }
   async function recovered(next=false){
     const pointId=next?recoveryPointId:pointInput;
@@ -115,9 +150,15 @@ export function AlarmRuntime({context}) {
     try{const body=await client.acknowledge(record.rule.ruleId,record.state.occurrenceId,id,record.state.rowVersion,controller.current.signal);if(n!==serial.current)return;setPage(previous=>({...previous,states:previous.states.map(item=>item.rule.ruleId===record.rule.ruleId?body.record:item)}));setEvents(null);setMessage('告警已确认；设备是否恢复以活动状态为准。');}
     catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}
   }
+  async function saveShelving(event){
+    event.preventDefault();if(!shelving||busy)return;const n=begin(),{record,id,reason,duration}=shelving;
+    try{const body=await client.shelve(record.rule.ruleId,record.state.occurrenceId,id,record.state.rowVersion,Number(duration),reason,controller.current.signal);if(n!==serial.current)return;
+      setPage(previous=>({...previous,states:previous.states.map(item=>item.rule.ruleId===record.rule.ruleId?body.record:item)}));setShelving(null);setMessage(Number(duration)?'本次发生已搁置；告警判定、恢复和确认继续运行，新发生不继承。':'本次发生的搁置已解除。');
+    }catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}
+  }
   function chooseProject(event){
-    event.preventDefault();if(!validId(input)){setMessage('请输入有效工程 ID。');return;}
-    setPage(null);setEvents(null);setSelected('');setHistoryPage(null);setHistoryQuery(null);setRecovery(null);setRecoveryPointId('');setAnchors(null);setAnchorPointId('');clearReplay();
+    event.preventDefault();setMonitoring(false);reminder.current.reset();setReminderCount(0);if(!validId(input)){setMessage('请输入有效工程 ID。');return;}
+    setShelving(null);setPage(null);setEvents(null);setSelected('');setHistoryPage(null);setHistoryQuery(null);setRecovery(null);setRecoveryPointId('');setAnchors(null);setAnchorPointId('');clearReplay();
     if(input===projectId)void refresh();else{setPointInput('');setAnchorInput('');acknowledgements.current.clear();setProjectId(input);}
   }
   return <section className="pc-alarm-panel" aria-label="告警监视">
@@ -126,9 +167,9 @@ export function AlarmRuntime({context}) {
       <label><span>工程 ID</span><input value={input} maxLength="64" required disabled={busy} onChange={event=>setInput(event.target.value.trim())}/></label>
       <button type="submit" disabled={busy}>查询告警</button><button type="button" disabled={busy || !projectId} onClick={()=>void refresh()}>刷新状态</button>
     </form>
-    <p role="status">{message}</p>
+    <p role="status">{message}</p><div className="pc-alarm-actions"><button type="button" disabled={!projectId||busy} onClick={()=>void toggleReminder()}>{monitoring?'关闭站内提示':'开启站内提示'}</button>{monitoring&&<span role="status">当前未确认活动告警提醒：{reminderCount} 条；搁置、陈旧和不确定状态不响铃。历史查询不触发提示。</span>}</div>
     {page && <><p className="pc-alarm-muted">已发布修订 {page.configRevision} · {visibleStates.length} / {page.states.length} 条获授权状态</p>
-      <div id="alarm-current-filters" className="pc-alarm-query" aria-label="当前告警显示筛选">
+      <div id="alarm-current-filters" className="pc-alarm-query" aria-label="当前告警显示筛选"><label>告警等级<select value={currentFilters.severity||'all'} onChange={event=>setCurrentFilters(value=>({...value,severity:event.target.value}))}><option value="all">全部</option><option value="unclassified">未分级</option>{Object.entries(severityNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
         <label><span>活动状态</span><select aria-label="活动状态筛选" value={currentFilters.activity} onChange={event=>setCurrentFilters(previous=>({...previous,activity:event.target.value}))}><option value="all">全部</option><option value="true">活动</option><option value="false">非活动</option></select></label>
         <label><span>确认状态</span><select aria-label="确认状态筛选" value={currentFilters.confirmation} onChange={event=>setCurrentFilters(previous=>({...previous,confirmation:event.target.value}))}><option value="all">全部</option><option value="true">已确认</option><option value="false">未确认（含正常无发生）</option></select></label>
         <label><span>判定状态</span><select aria-label="判定状态筛选" value={currentFilters.certainty} onChange={event=>setCurrentFilters(previous=>({...previous,certainty:event.target.value}))}><option value="all">全部</option><option value="true">确定</option><option value="false">不确定 / 待同步</option></select></label>
@@ -136,10 +177,11 @@ export function AlarmRuntime({context}) {
     <div className="pc-alarm-table"><table>
       <thead><tr>{['规则 / 点位','条件','状态','发生实例','确认记录','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody id="alarm-current-state-rows">{visibleStates.map(record=><tr key={record.rule.ruleId} data-rule-id={record.rule.ruleId}>
-        <td>{record.rule.ruleId}<small>{record.rule.pointId} / {record.rule.nodeId}</small></td><td>{conditionNames[record.rule.kind]}</td><td>{stateLabel(record.state)}</td><td>{record.state.occurrenceId || '—'}</td><td>{record.state.acknowledgedBy || '—'}<small>{time(record.state.acknowledgedTime)}</small></td>
-        <td><button type="button" disabled={busy} onClick={()=>void history(record.rule.ruleId)}>记录</button><button type="button" disabled={busy || !record.state.occurrenceId || record.state.acknowledged} onClick={()=>void acknowledge(record)}>确认</button></td>
+        <td>{record.rule.ruleId}<small>{record.rule.pointId} / {record.rule.nodeId}</small></td><td><b>{severityLabel(record.rule)}</b> · {conditionNames[record.rule.kind]}<small className="pc-alarm-guidance">{record.rule.guidance||'无处置提示'}</small></td><td>{stateLabel(record.state)}{record.state.shelving&&<small className="pc-alarm-guidance">最近搁置操作：{record.state.shelving.operatorId} · {record.state.shelving.reason}<br/>期限 {time(record.state.shelving.until)}（以刷新结果为准）</small>}</td><td>{record.state.occurrenceId || '—'}</td><td>{record.state.acknowledgedBy || '—'}<small>{time(record.state.acknowledgedTime)}</small></td>
+        <td><button type="button" disabled={busy} onClick={()=>void history(record.rule.ruleId)}>记录</button><button type="button" disabled={busy || !record.state.occurrenceId || record.state.acknowledged} onClick={()=>void acknowledge(record)}>确认</button><button type="button" disabled={busy||!record.state.occurrenceId} onClick={()=>setShelving({record,id:crypto.randomUUID(),reason:'',duration:record.state.shelvingActive?'0':'900'})}>搁置 / 解除</button></td>
       </tr>)}</tbody>
     </table></div>
+    {shelving&&<form className="pc-alarm-editor" onSubmit={saveShelving}><h3>搁置本次发生 · {shelving.record.rule.ruleId}</h3><p>不停止告警判定和记录，不自动确认。新搁置要求活动且同步；到期不再抑制提示。</p><label>期限<select value={shelving.duration} disabled={busy} onChange={event=>setShelving(value=>({...value,id:crypto.randomUUID(),duration:event.target.value}))}><option value="0">提前解除</option><option value="900">15 分钟</option><option value="3600">1 小时</option><option value="28800">8 小时</option><option value="86400">24 小时</option></select></label><label>操作原因<textarea required maxLength={512} value={shelving.reason} disabled={busy} onChange={event=>setShelving(value=>({...value,id:crypto.randomUUID(),reason:event.target.value}))}/></label><button disabled={busy||!shelving.reason.trim()}>提交搁置操作</button><button type="button" disabled={busy} onClick={()=>setShelving(null)}>取消</button></form>}
     {events && <div className="pc-alarm-events"><h3>{selected} 当前规则转换记录</h3><div className="pc-alarm-table"><table>
       <thead><tr>{['序号','转换','发生实例','操作者','值 / 类型','质量','源时间','接收时间','处理时间','输入标识'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{events.events.map(event=><tr key={event.ordinal}><td>{event.ordinal}</td><td>{({activated:'激活',recovered:'恢复',acknowledged:'确认'})[event.transition.kind] || event.transition.kind}</td><td>{event.transition.occurrenceId}</td><td>{event.transition.operatorId || '—'}</td><td>{pointValue(event.transition.point?.value)}<small>{event.transition.point?.value?.kind}</small></td><td>{quality(event.transition.point?.quality)}</td><td>{time(event.transition.point?.sourceTime)}</td><td>{time(event.transition.point?.receivedTime)}</td><td>{time(event.transition.processedTime)}</td><td>{event.transition.inputId || '—'}</td></tr>)}</tbody>
@@ -157,10 +199,10 @@ export function AlarmRuntime({context}) {
         <button type="submit" disabled={busy || !projectId}>查询历史告警</button>
       </form>
       {historyBasis==='received' && <p className="pc-alarm-muted">确认转换沿用被确认发生的输入接收时间；人工确认的实际时间见处理时间列。</p>}
-      {historyPage && <><p className="pc-alarm-muted">工程 {historyPage.projectId} · 点 {historyPage.pointId} · 匹配 {historyPage.events.length} 条 / 本页扫描 {historyPage.scannedCount} 条 · 扫描至 {historyPage.scannedThroughOrdinal} · 按序号升序</p>
+      {historyPage && <><button type="button" disabled={busy || !historyQuery} onClick={()=>void exportHistory()}>导出本查询页（JSON）</button><p className="pc-alarm-muted">导出将重新查询并核验当前读取与导出权限；新增记录可能改变本页内容。文件仅包含单扫描页，最多 100 条匹配记录。</p><p className="pc-alarm-muted">工程 {historyPage.projectId} · 点 {historyPage.pointId} · 匹配 {historyPage.events.length} 条 / 本页扫描 {historyPage.scannedCount} 条 · 扫描至 {historyPage.scannedThroughOrdinal} · 按序号升序</p>
         <div className="pc-alarm-table"><table><thead><tr>{['序号 / 转换','原修订 / 规则','原条件','发生实例 / 操作者','值 / 类型','质量','源时间','接收时间','处理时间','输入标识 / 来源'].map(label=><th key={label}>{label}</th>)}</tr></thead>
           <tbody id="alarm-history-rows">{historyPage.events.map(item=><tr key={item.transition.transitionId} data-transition-id={item.transition.transitionId}>
-            <td>{item.ordinal}<small>{({activated:'激活',recovered:'恢复',acknowledged:'确认'})[item.transition.kind]}</small></td><td>{item.rule.configRevision}<small>{item.rule.ruleId} / {item.rule.ruleVersion}</small></td><td>{ruleCondition(item.rule)}</td><td>{item.transition.occurrenceId}<small>{item.transition.operatorId || '—'}</small></td><td>{pointValue(item.transition.point.value)}<small>{item.transition.point.value.kind}</small></td><td>{quality(item.transition.point.quality)}</td><td>{time(item.transition.point.sourceTime)}</td><td>{time(item.transition.point.receivedTime)}</td><td>{time(item.transition.processedTime)}</td><td>{item.transition.inputId}<small>{item.transition.identity.nodeId} / {item.transition.identity.instanceId} / {item.transition.identity.streamId} / {item.transition.sequence}</small></td>
+            <td>{item.ordinal}<small>{({activated:'激活',recovered:'恢复',acknowledged:'确认'})[item.transition.kind]}</small></td><td>{item.rule.configRevision}<small>{item.rule.ruleId} / {item.rule.ruleVersion}</small></td><td>{severityLabel(item.rule)} · {ruleCondition(item.rule)}<small className="pc-alarm-guidance">{item.rule.guidance}</small></td><td>{item.transition.occurrenceId}<small>{item.transition.operatorId || '—'}</small></td><td>{pointValue(item.transition.point.value)}<small>{item.transition.point.value.kind}</small></td><td>{quality(item.transition.point.quality)}</td><td>{time(item.transition.point.sourceTime)}</td><td>{time(item.transition.point.receivedTime)}</td><td>{time(item.transition.processedTime)}</td><td>{item.transition.inputId}<small>{item.transition.identity.nodeId} / {item.transition.identity.instanceId} / {item.transition.identity.streamId} / {item.transition.sequence}</small></td>
           </tr>)}</tbody></table></div>
         <button type="button" disabled={busy || !historyPage.nextAfterOrdinal} onClick={()=>void retainedHistory(true)}>下一扫描页</button>
       </>}
@@ -208,7 +250,7 @@ export function AlarmRuntime({context}) {
         </table></div>
         <div className="pc-alarm-table"><table>
           <thead><tr>{['原规则 / 版本','原条件','基线条件','候选条件','终点条件','核对'].map(label=><th key={label}>{label}</th>)}</tr></thead>
-          <tbody>{replay.rules.map(item=><tr key={item.ruleId}><td>{item.ruleId} / {item.ruleVersion}<small>{item.sha256}</small></td><td>{ruleCondition(item.rule)}</td><td>{replayConditionNames[item.baselineCondition]}</td><td>{replayConditionNames[item.candidateCondition]}</td><td>{replayConditionNames[item.endCondition]}</td><td>{replayComparisonNames[item.comparison]}</td></tr>)}</tbody>
+          <tbody>{replay.rules.map(item=><tr key={item.ruleId}><td>{item.ruleId} / {item.ruleVersion}<small>{item.sha256}</small></td><td>{severityLabel(item.rule)} · {ruleCondition(item.rule)}<small className="pc-alarm-guidance">{item.rule.guidance}</small></td><td>{replayConditionNames[item.baselineCondition]}</td><td>{replayConditionNames[item.candidateCondition]}</td><td>{replayConditionNames[item.endCondition]}</td><td>{replayComparisonNames[item.comparison]}</td></tr>)}</tbody>
         </table></div>
         <h4>归档规则状态</h4><p className="pc-alarm-muted">起止检查点是同步后的精确基线，冻结时同步位不授予当前资格。计时在同步时清除并可由快照点时标重新建立，不能解释为断线前计时被保留。延时规则仍缺少持续输入覆盖。</p>
         <div className="pc-alarm-table"><table><thead><tr>{['原规则 / 版本','起始冻结状态','隔离候选摘要','终点冻结状态'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{replay.rules.map(item=><tr key={item.ruleId} data-checkpoint-rule-id={item.ruleId}><td>{item.ruleId} / {item.ruleVersion}</td><td><CheckpointEvidence checkpoint={item.startCheckpoint}/></td><td><p>{summaryLabel(item.candidateState)}</p>{item.candidateState && <><small>发生 {item.candidateState.occurrenceId || '—'}</small><small>确认 {item.candidateState.acknowledgedBy || '—'} / {item.candidateState.acknowledgementId || '—'} · {time(item.candidateState.acknowledgedTime)}</small><small>{pendingLabel(item.candidateState)}</small></>}</td><td><CheckpointEvidence checkpoint={item.endCheckpoint}/></td></tr>)}</tbody></table></div>

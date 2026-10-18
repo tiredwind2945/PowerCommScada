@@ -354,6 +354,15 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
                 ||!pointRefs(sub,cp,cr,text(target,"pointId"),text(target,"targetBindingId"),{},text(target,"nodeId"),error,enabled))return false;
             if(!text(target,"equipmentId").isEmpty()&&!required(sub,scoped(QStringLiteral("equipment"),cp,cr,text(target,"equipmentId")),enabled,error))return false;
         }
+        for(const auto &value:record["scenes"].toArray()){
+            const auto scene=value.toObject();const bool enabled=scene["enabled"].toBool();
+            for(const auto &step:scene["steps"].toArray())if(!required(k,scoped(QStringLiteral("control_target"),cp,cr,text(step.toObject(),"targetId")),enabled,error))return false;
+            if(scene.contains("trigger")){const auto t=scene["trigger"].toObject();
+                if(!pointRefs(k,cp,cr,text(t,"pointId"),text(t,"bindingId"),{},text(t,"nodeId"),error,enabled)
+                    ||!required(k,global(QStringLiteral("system_subject"),text(t,"systemId")),enabled,error))return false;
+                if(!text(t,"ruleId").isEmpty()&&!required(k,scoped(QStringLiteral("alarm_rule"),cp,cr,text(t,"ruleId")),enabled,error))return false;
+            }
+        }
         return true;
     }
     if(participant==u"alarm.rules"){

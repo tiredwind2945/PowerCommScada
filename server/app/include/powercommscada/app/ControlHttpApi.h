@@ -11,6 +11,7 @@ class IControlHttpBackend {
 public:
     virtual ~IControlHttpBackend() = default;
     virtual control::IControlRepository &repository() = 0;
+    virtual std::optional<control::ControlActor> systemActor(QStringView,QStringView){return {};}
     virtual persistence::DbResult<void> recordRejected(const control::ControlActor &,QStringView project,QStringView targetId,QStringView commandId,QStringView action,QStringView reason,QStringView requestId) = 0;
     virtual bool authorize(const control::ControlActor &, QStringView permission,
         const control::ControlTarget &, QStringView project, const QDateTime &now) = 0;
@@ -32,13 +33,14 @@ public:
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> commands(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> request(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> sceneStep(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> approve(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> cancel(const transport::HttpRequest &);
     bool reconcile(QString *error);
     void resume(); void stop();
     qsizetype inFlight()const; quint64 rejectedCount()const;
 private:
-    enum class Mode{Targets,Save,Operation,Published,Commands,Request,Approve,Cancel};
+    enum class Mode{Targets,Save,Operation,Published,Commands,Request,SceneStep,Approve,Cancel};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;

@@ -12,6 +12,7 @@ function saveEvidence(){const filename=process.env.POWERCOMMSCADA_CONTROL_ARTIFA
 function assertSafeView(command){assert.equal(Object.hasOwn(command.actor,"sessionId"),false);assert.equal(Object.hasOwn(command.approver,"sessionId"),false);assert.equal(command.target.executionMode,"simulation");assert.ok(Array.isArray(command.availableActions));}
 
 async function createDraft({page,context,origin,clickApi,until}){
+  if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")await require("./equipment_scenario.cjs").createDraft({page,context,origin,clickApi,until});
   await page.locator("#engineering-nav-control").click();const panel=page.locator("#control-management-root");
   await until(()=>panel.getByRole("button",{name:"新增目标",exact:true}).isEnabled(),value=>value,"control target draft loads with current authorization");
   const before=await context.request.get(`${origin}/api/v1/control/targets?projectId=${projectId}&revisionId=${revisionId}`);assert.equal(before.status(),200);evidence.draftBefore=await before.json();assert.equal(evidence.draftBefore.targetSet.targets.length,0);
@@ -29,9 +30,11 @@ async function createDraft({page,context,origin,clickApi,until}){
   const unpublished=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(unpublished.status(),404,"target draft save must not activate runtime controls");
   const commands=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}`);assert.equal(commands.status(),200);assert.equal((await commands.json()).commands.length,0,"draft editing must not create a command");
   await until(()=>panel.getByRole("button",{name:"保存目标草稿",exact:true}).isEnabled(),value=>!value,"committed target draft has no unsubmitted changes");fs.mkdirSync(artifactDir(),{recursive:true});await panel.getByRole("heading",{name:"控制目标",exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(artifactDir(),"editor.png"),fullPage:false});saveEvidence();
+  if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")await require("./automatic_scene_scenario.cjs").configure({context,origin},evidence.directTargetId);
 }
 
 async function verifyPublished({page,context,origin,clickApi,until,control}){
+  if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")return require("./automatic_scene_scenario.cjs").verify({page,context,origin,until,control});
   const readPublished=async()=>{const response=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(response.status(),200);return response.json();};
   const published=await until(readPublished,body=>body.runtime.some(item=>item.targetId===evidence.directTargetId && item.current),"published target gets trusted live simulation observation",20000);
   evidence.published=published;assert.equal(published.enabled,true);assert.equal(published.simulationOnly,true);assert.equal(published.targetSet.revisionId,revisionId);

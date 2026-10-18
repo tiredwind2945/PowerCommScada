@@ -155,6 +155,7 @@ QJsonObject json(const transport::HttpResponse&r){return QJsonDocument::fromJson
 class TestControlHttpApi final:public QObject{
     Q_OBJECT
 private slots:
+    void sceneStepRequiresPublishedAllowlistAndCsrf();
     void sessionRequiredBeforeBackend();
     void originAndCsrfBeforeAnyMutation();
     void rejectsClientApprovalAndIdentity();
@@ -172,6 +173,19 @@ private slots:
     void initialRejectionNeedsPersistentAudit();
     void freshAuthorizationBeforeForwardExecutionAndCommit();
 };
+void TestControlHttpApi::sceneStepRequiresPublishedAllowlistAndCsrf(){
+    Harness h;h.state->set.targets[0].equipmentId="fan-1";h.state->set.targets[0].approvalRequired=false;
+    h.state->set.scenes={{"ventilation","通风",true,{{"breaker-open",{}}}}};
+    QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"sceneId","ventilation"},{"runId",QString(32,'a')},{"stepIndex",0},{"configRevision","revision-live"},{"deadline",QDateTime::currentDateTimeUtc().addSecs(120).toString(Qt::ISODateWithMs)}};
+    auto request=h.post(body);request.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.sceneStep(request)).status,403);
+    body["targetId"]="unlisted";QCOMPARE(wait(h.api.sceneStep(h.post(body))).status,400);body.remove("targetId");
+    h.state->set.scenes[0].enabled=false;QCOMPARE(wait(h.api.sceneStep(h.post(body))).status,409);QCOMPARE(h.state->dispatches.load(),0);
+    h.state->set.scenes[0].enabled=true;const auto response=wait(h.api.sceneStep(h.post(body)));QCOMPARE(response.status,200);QCOMPARE(h.state->dispatches.load(),1);
+    QCOMPARE(json(response)["command"].toObject()["status"].toString(),QStringLiteral("protocol_completed"));
+    QCOMPARE(wait(h.api.sceneStep(h.post(body))).status,200);QCOMPARE(h.state->dispatches.load(),1);
+    body["runId"]=QString(32,'b');h.state->authorization.bindings={binding("user-1",{"workspace.ops.enter","control.request"},identity::ScopeType::Point,"point-other")};
+    QCOMPARE(wait(h.api.sceneStep(h.post(body))).status,403);QCOMPARE(h.state->dispatches.load(),1);
+}
 void TestControlHttpApi::sessionRequiredBeforeBackend(){Harness h;auto r=h.get();r.headers.remove("cookie");QCOMPARE(wait(h.api.commands(r)).status,401);QCOMPARE(h.state->factories.load(),0);h.state->revoked=true;QCOMPARE(wait(h.api.commands(h.get())).status,401);QCOMPARE(h.state->factories.load(),0);}
 void TestControlHttpApi::originAndCsrfBeforeAnyMutation(){Harness h;auto r=h.commandRequest();r.headers["origin"]="https://attacker.example";QCOMPARE(wait(h.api.request(r)).status,403);r=h.commandRequest();r.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.request(r)).status,403);QCOMPARE(h.state->saves.load(),0);QCOMPARE(h.state->factories.load(),0);}
 void TestControlHttpApi::rejectsClientApprovalAndIdentity(){Harness h;for(const auto&field:{QStringLiteral("approved"),QStringLiteral("actor"),QStringLiteral("authorization"),QStringLiteral("approver")}){auto r=h.commandRequest();auto b=QJsonDocument::fromJson(r.body).object();b[field]=true;r.body=QJsonDocument(b).toJson();QCOMPARE(wait(h.api.request(r)).status,400);}QCOMPARE(h.state->saves.load(),0);QCOMPARE(h.state->dispatches.load(),0);}

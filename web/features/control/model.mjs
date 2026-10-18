@@ -61,11 +61,11 @@ export function commandActions(command,actorUserId,enabled,preview=false){
 export const uncertainError=error=>error?.status===0 || error?.status===502 || error?.status>=500;
 
 export function validateTargetSet(value,projectId,revisionId){
-  if(!exactKeys(value,['schemaVersion','projectId','revisionId','rowVersion','revisionRowVersion','targets']) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.revisionId) || revisionId && value.revisionId!==revisionId || !validVersion(value.rowVersion) || !validVersion(value.revisionRowVersion) || !Array.isArray(value.targets) || value.targets.length>64)return false;
-  return new Set(value.targets.map(target=>target.targetId)).size===value.targets.length && value.targets.every(target=>!validateTarget(target).length && target.configRevision===value.revisionId);
+  if(!exactKeys(value,['schemaVersion','projectId','revisionId','rowVersion','revisionRowVersion','targets'],['scenes']) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.revisionId) || revisionId && value.revisionId!==revisionId || !validVersion(value.rowVersion) || !validVersion(value.revisionRowVersion) || !Array.isArray(value.targets) || value.targets.length>64)return false;
+  return new Set(value.targets.map(target=>target.targetId)).size===value.targets.length && value.targets.every(target=>!validateTarget(target).length && target.configRevision===value.revisionId) && validateScenes(Object.hasOwn(value,'scenes')?value.scenes:[],value.targets);
 }
 const instant=value=>typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$(?![\s\S])/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
-const actor=(value,empty=false)=>exactKeys(value,['actorId','authzVersion']) && validVersion(value.authzVersion) && (empty && value.actorId===''?value.authzVersion==='0':validId(value.actorId) && value.authzVersion!=='0');
+const actor=(value,empty=false)=>exactKeys(value,['actorId','authzVersion'],empty?[]:['subjectType']) && (!Object.hasOwn(value,'subjectType')||value.subjectType==='system') && validVersion(value.authzVersion) && (empty && value.actorId===''?value.authzVersion==='0':validId(value.actorId) && value.authzVersion!=='0');
 export function validateCommand(value,projectId,commandId){
   const fields=['schemaVersion','projectId','commandId','idempotencyKey','target','parameter','actor','approver','requestSha256','deadline','createdAt','updatedAt','approvedAt','executionGeneration','rowVersion','status','reasonCode','archived','availableActions'];
   if(!exactKeys(value,fields) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.commandId) || commandId && value.commandId!==commandId || !validId(value.idempotencyKey) || validateTarget(value.target).length || validateParameterForTarget(value.parameter,value.target)!=='' || !actor(value.actor) || !actor(value.approver,true))return false;
@@ -77,4 +77,24 @@ export function validateCommand(value,projectId,commandId){
   if(value.target.approvalRequired && ['ready','dispatching','sent','protocol_completed','feedback_verified'].includes(value.status) && !approved)return false;
   if(['dispatching','sent','protocol_completed','feedback_verified','result_unknown'].includes(value.status) && value.executionGeneration==='0')return false;
   return !(value.target.executionMode==='simulation' && value.status==='feedback_verified');
+}
+
+export function sceneCommandId(sceneId,runId,index){
+ if(typeof sceneId!=='string'||!(/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$(?![\s\S])/).test(sceneId)||typeof runId!=='string'||!(/^[a-f0-9]{32}$(?![\s\S])/).test(runId)||!Number.isInteger(index)||index<0||index>=8)return '';
+ return `s.${sceneId}.${runId}.${index}`;
+}
+export function validateScenes(scenes,targets){
+ if(!Array.isArray(scenes)||scenes.length>16||new Set(scenes.map(s=>s.sceneId)).size!==scenes.length)return false;
+ return scenes.every(scene=>{
+  if(!exactKeys(scene,['sceneId','name','enabled','steps'],['trigger'])||!sceneCommandId(scene.sceneId,'a'.repeat(32),0)||typeof scene.name!=='string'||!scene.name.length||scene.name.length>80||scene.name.trim()!==scene.name||/[\x00-\x1f]/.test(scene.name)||typeof scene.enabled!=='boolean'||!Array.isArray(scene.steps)||!scene.steps.length||scene.steps.length>8)return false;
+  if(Object.hasOwn(scene,'trigger')){const t=scene.trigger;
+   if(!exactKeys(t,['kind','systemId','nodeId','pointId','bindingId','ruleId','value'])||!['pointBoolean','pointHigh','pointLow','alarmActivated'].includes(t.kind)||![t.systemId,t.pointId,t.bindingId].every(validId)||(scene.enabled||t.nodeId!=='')&&!validId(t.nodeId)||typeof t.value!=='string')return false;
+   if(t.kind==='alarmActivated'?!validId(t.ruleId)||t.value!=='':t.ruleId!==''||(t.kind==='pointBoolean'?!['true','false'].includes(t.value):!decimal(t.value)))return false;
+  }
+  const bindings=new Set();return scene.steps.every(step=>{
+   if(!exactKeys(step,['targetId','parameter']))return false;
+   const target=targets.find(t=>t.targetId===step.targetId);if(!target||validateParameterForTarget(step.parameter,target)||scene.enabled&&(!target.enabled||!target.equipmentId||scene.trigger&&target.approvalRequired))return false;
+   const key=JSON.stringify([target.nodeId,target.targetBindingId]);if(bindings.has(key))return false;bindings.add(key);return true;
+  });
+ });
 }

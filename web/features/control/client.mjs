@@ -1,5 +1,5 @@
 import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
-import {validId,validVersion,exactKeys,validateTargetSet,validateCommand,validParameter,validActions} from './model.mjs';
+import {validId,validVersion,exactKeys,validateTargetSet,validateCommand,validParameter,validActions,sceneCommandId} from './model.mjs';
 import {validPoint} from '../data/model.mjs';
 const fail=message=>{throw new ScadaApiError(502,message);};
 export function createControlClient(context,fetcher=globalThis.fetch){
@@ -42,6 +42,11 @@ export function createControlClient(context,fetcher=globalThis.fetch){
       const fields=['schemaVersion','projectId','commandId','idempotencyKey','targetId','parameter','configRevision','sourceGeneration','deadline'];
       if(!exactKeys(input,fields) || input.schemaVersion!==1 || input.projectId!==context.projectId || ['commandId','idempotencyKey','targetId','configRevision'].some(key=>!validId(input[key])) || !validVersion(input.sourceGeneration) || input.sourceGeneration==='0' || !validParameter(input.parameter) || typeof input.deadline!=='string')throw new ScadaApiError(400,'命令范围、来源代次或参数无效。');
       return command(await request('/api/v1/control/commands',write(input,signal)),input.commandId);
+    },
+    async sceneStep(input,signal){
+      const id=sceneCommandId(input.sceneId,input.runId,input.stepIndex);
+      if(!id||input.projectId!==context.projectId||input.schemaVersion!==1||!validId(input.configRevision))throw new ScadaApiError(400,'场景范围或步骤无效。');
+      return command(await request('/api/v1/control/scene-step',write(input,signal)),id);
     },
     async action(action,commandId,expectedRowVersion,signal){
       if(!['approve','cancel'].includes(action) || !validId(commandId) || !validVersion(expectedRowVersion) || expectedRowVersion==='0')throw new ScadaApiError(400,'命令动作或并发版本无效。');

@@ -104,8 +104,10 @@ bool validateSystemSubject(const SystemSubject &subject, QString *error)
         if (character.category() == QChar::Other_Control || character.category() == QChar::Other_Format || character.category() == QChar::Other_Surrogate)
             return fail(QStringLiteral("系统主体名称不能包含控制字符"),error);
     if (subject.trustMode != QStringLiteral("unverified")
-        && subject.trustMode != QStringLiteral("certificate_fingerprint"))
+        && subject.trustMode != QStringLiteral("certificate_fingerprint")
+        && subject.trustMode != QStringLiteral("internal_rules"))
         return fail(QStringLiteral("系统主体信任模式无效"), error);
+    if(subject.trustMode==u"internal_rules"&&(!subject.nodeId.isEmpty()||!subject.channelId.isEmpty()||subject.peerIdentity!=u"scada.rules"))return fail(QStringLiteral("内部规则主体必须绑定 scada.rules 且不关联外部节点或通道"),error);
     if (subject.trustMode == QStringLiteral("certificate_fingerprint")) {
         static const QRegularExpression fingerprint(QStringLiteral("^[A-Fa-f0-9]{64}$"));
         if (!fingerprint.match(subject.peerIdentity).hasMatch())

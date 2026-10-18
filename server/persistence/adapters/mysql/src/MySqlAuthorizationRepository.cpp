@@ -468,6 +468,127 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
     return DbResult<identity::AuthorizationSnapshot>::success(std::move(snapshot));
 }
 
+DbResult<identity::AuthorizationSnapshot>
+MySqlAuthorizationRepository::loadForInternalSystem(QStringView userId, QStringView projectId)
+{
+    const auto thread = m_impl->verifyThread();
+    if (!thread)
+        return DbResult<identity::AuthorizationSnapshot>::failure(thread.error());
+    if (!stableId(userId) || !stableId(projectId)) {
+        return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+            DbErrorCode::InvalidData, QStringLiteral("userId 无效"),
+            QStringLiteral("AUTHORIZATION_USER_ID_INVALID")));
+    }
+
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT u.authz_version, b.binding_id, b.subject_id, b.role_id, b.project_id, b.scope_type, "
+        "b.scope_id, b.valid_from, b.valid_until, b.enabled, b.row_version, "
+        "b.created_at, b.updated_at, r.enabled, p.permission_key, p.is_delegable "
+        "FROM iam_system_subjects u "
+        "LEFT JOIN iam_subject_role_scope_bindings b "
+        "ON b.subject_type='system' AND b.subject_id=u.system_id AND b.project_id=u.project_id "
+        "LEFT JOIN iam_roles r ON r.role_id=b.role_id "
+        "LEFT JOIN (SELECT role_id,permission_key,0 AS is_delegable FROM iam_role_permissions "
+        "UNION ALL SELECT role_id,permission_key,1 AS is_delegable FROM iam_role_delegable_permissions) p ON p.role_id=r.role_id "
+        "WHERE u.system_id=? AND u.project_id=? AND u.enabled=1 AND u.trust_mode='internal_rules' AND u.peer_identity='scada.rules' AND u.node_id='' AND u.channel_id='' "
+        "ORDER BY b.binding_id, p.permission_key"));
+    query.addBindValue(userId.toString());
+    query.addBindValue(projectId.toString());
+    if (!query.exec()) {
+        return DbResult<identity::AuthorizationSnapshot>::failure(sqlError(
+            QStringLiteral("无法读取用户授权绑定"), query.lastError(),
+            QStringLiteral("MYSQL_AUTHORIZATION_READ_FAILED")));
+    }
+    if (!query.next()) {
+        return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+            DbErrorCode::NotFound, QStringLiteral("授权用户不存在"),
+            QStringLiteral("AUTHORIZATION_USER_NOT_FOUND")));
+    }
+
+    identity::AuthorizationSnapshot snapshot;
+    QString currentBindingId;
+    do {
+        const quint64 rowAuthzVersion = query.value(0).toULongLong();
+        if (rowAuthzVersion == 0) {
+            return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+                DbErrorCode::InvalidData, QStringLiteral("用户授权版本无效"),
+                QStringLiteral("AUTHORIZATION_VERSION_INVALID")));
+        }
+        if (snapshot.authzVersion == 0)
+            snapshot.authzVersion = rowAuthzVersion;
+        else if (snapshot.authzVersion != rowAuthzVersion) {
+            return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+                DbErrorCode::InvalidData, QStringLiteral("用户授权快照版本不一致"),
+                QStringLiteral("AUTHORIZATION_SNAPSHOT_INCONSISTENT")));
+        }
+
+        if (query.value(1).isNull())
+            continue;
+        const QString bindingId = query.value(1).toString();
+        if (bindingId != currentBindingId) {
+            identity::SubjectRoleScopeBinding persistent;
+            persistent.bindingId = bindingId;
+            persistent.subjectType = identity::SubjectType::System;
+            persistent.subjectId = query.value(2).toString();
+            persistent.roleId = query.value(3).toString();
+            persistent.projectId = query.value(4).toString();
+            if (!identity::parseScopeType(query.value(5).toString(),
+                                          &persistent.scopeType)) {
+                return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+                    DbErrorCode::InvalidData, QStringLiteral("数据库包含未知授权范围类型"),
+                    QStringLiteral("MYSQL_AUTHORIZATION_SCOPE_UNKNOWN")));
+            }
+            persistent.scopeId = query.value(6).toString();
+            persistent.validFromUtc = optionalUtcDateTime(query.value(7));
+            persistent.validUntilUtc = optionalUtcDateTime(query.value(8));
+            persistent.enabled = query.value(9).toInt() == 1;
+            persistent.rowVersion = query.value(10).toULongLong();
+            persistent.createdAtUtc = optionalUtcDateTime(query.value(11));
+            persistent.updatedAtUtc = optionalUtcDateTime(query.value(12));
+            QString validation;
+            if (!identity::validateSubjectRoleScopeBinding(persistent, &validation)) {
+                return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+                    DbErrorCode::InvalidData,
+                    QStringLiteral("数据库授权绑定校验失败：%1").arg(validation),
+                    QStringLiteral("MYSQL_AUTHORIZATION_BINDING_INVALID")));
+            }
+
+            identity::RoleBinding projected;
+            projected.subjectId = persistent.subjectId;
+            projected.roleId = persistent.roleId;
+            projected.projectId = persistent.projectId;
+            projected.scopeType = persistent.scopeType;
+            projected.scopeId = persistent.scopeId;
+            projected.validFrom = persistent.validFromUtc;
+            projected.validUntil = persistent.validUntilUtc;
+            projected.enabled = persistent.enabled && query.value(13).toInt() == 1;
+            snapshot.bindings.push_back(std::move(projected));
+            currentBindingId = bindingId;
+        }
+
+        if (query.value(14).isNull()) {
+            return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+                DbErrorCode::InvalidData, QStringLiteral("数据库角色没有权限记录"),
+                QStringLiteral("MYSQL_AUTHORIZATION_ROLE_EMPTY")));
+        }
+        const QString permission = query.value(14).toString();
+        if (!identity::PermissionCatalog::contains(permission)) {
+            return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+                DbErrorCode::InvalidData, QStringLiteral("数据库角色包含未知权限"),
+                QStringLiteral("MYSQL_AUTHORIZATION_PERMISSION_UNKNOWN")));
+        }
+        if (query.value(15).toBool()) snapshot.bindings.back().delegablePermissions.insert(permission);
+        else snapshot.bindings.back().permissions.insert(permission);
+    } while (query.next());
+
+    for (const auto &binding : snapshot.bindings)
+        if (binding.permissions.isEmpty()) return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
+            DbErrorCode::InvalidData,QStringLiteral("角色没有执行权限"),QStringLiteral("MYSQL_AUTHORIZATION_ROLE_EMPTY")));
+
+    return DbResult<identity::AuthorizationSnapshot>::success(std::move(snapshot));
+}
+
 DbResult<QVector<identity::UserAccount>>
 MySqlAuthorizationRepository::listUsersForProject(
     QStringView projectId, QStringView afterUserId, int maximumRows,

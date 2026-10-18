@@ -2,6 +2,7 @@
 #include "powercommscada/identity/audit/AuditContext.h"
 
 #include "powercommscada/alarm/AlarmRule.h"
+#include <QJsonObject>
 
 namespace powercommscada::alarm {
 
@@ -38,6 +39,17 @@ struct AlarmTransition
     identity::audit::AuditContext auditContext;
 };
 
+struct AlarmShelving
+{
+    QString occurrenceId, operationId, operatorId, reason;
+    realtime::UtcInstant time, until;
+    identity::audit::AuditContext auditContext;
+};
+bool validateAlarmShelving(const AlarmShelving &);
+QJsonObject encodeAlarmShelving(const AlarmShelving &);
+bool decodeAlarmShelving(const QJsonValue &, AlarmShelving *);
+bool alarmShelvingActive(const AlarmShelving &, QStringView occurrenceId, realtime::UtcInstant now);
+
 struct AlarmState
 {
     quint64 rowVersion = 0;
@@ -52,6 +64,7 @@ struct AlarmState
     std::optional<realtime::PointState> lastPoint;
     std::optional<bool> pendingActive;
     std::optional<realtime::UtcInstant> pendingSince;
+    std::optional<AlarmShelving> shelving;
 };
 
 struct PreparedAlarmChange
@@ -71,6 +84,7 @@ struct AlarmAcknowledgement
     QString occurrenceId, operatorId, acknowledgementId;
     realtime::UtcInstant time;
     identity::audit::AuditContext auditContext;
+    std::optional<AlarmShelving> shelving; // Operator request; does not acknowledge when set.
 };
 
 // One machine per rule, owned by a single bounded worker. Preparation has no
@@ -96,6 +110,7 @@ public:
     // Caller must already hold latest alarm.ack authorization for this rule's
     // resource and record the operator; no client approval flag is accepted.
     PreparedAlarmChange prepareAcknowledgement(const AlarmAcknowledgement &) const;
+    PreparedAlarmChange prepareShelving(const AlarmShelving &) const;
     PreparedAlarmChange prepareStale() const;
     bool commit(const PreparedAlarmChange &prepared);
 

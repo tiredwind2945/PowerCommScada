@@ -8,6 +8,8 @@
 #include <QString>
 #include <QStringView>
 #include <QVector>
+#include <optional>
+#include "powercommscada/realtime/PointPartitionStore.h"
 
 namespace powercommscada::control {
 
@@ -48,6 +50,17 @@ struct ControlTarget {
     QString executionMode = QStringLiteral("simulation");
 };
 
+struct ControlSceneStep { QString targetId; ControlParameter parameter; };
+struct ControlSceneTrigger {
+    QString kind, systemId, nodeId, pointId, bindingId, ruleId, value;
+};
+struct ControlScene {
+    QString sceneId;
+    QString name;
+    bool enabled = false;
+    QVector<ControlSceneStep> steps;
+    std::optional<ControlSceneTrigger> trigger;
+};
 struct ControlTargetSet {
     QString projectId;
     QString revisionId;
@@ -56,12 +69,14 @@ struct ControlTargetSet {
     QVector<ControlTarget> targets;
     // Transient server-derived context; never part of the configuration JSON.
     identity::audit::AuditContext auditContext;
+    QVector<ControlScene> scenes;
 };
 
 struct ControlActor {
     QString actorId;
     QString sessionId;
     quint64 authzVersion = 0;
+    bool system = false;
 };
 
 struct ControlCommand {
@@ -96,6 +111,7 @@ struct ControlRequest {
     QString configRevision;
     QString sourceGeneration;
     QDateTime deadlineUtc;
+    bool sceneValidated = false; // Internal only; never accepted from HTTP.
 };
 
 struct ControlRuntimeState {
@@ -106,6 +122,9 @@ struct ControlRuntimeState {
     bool goodQuality = false;
     bool nodeOnline = false;
     bool supportsSimulation = false;
+    bool supportsAutomaticSimulation = false;
+    std::optional<realtime::PointState> observation;
+    QString streamId;
 };
 
 QString controlActionName(ControlAction value);
@@ -123,6 +142,7 @@ bool validateControlParameter(const ControlParameter &parameter, const ControlTa
 // Exact finite decimal comparison; input <=64 characters, exponent in [-308,308].
 bool compareControlDecimals(QStringView left, QStringView right, int *comparison);
 bool validateControlTargetSet(const ControlTargetSet &set, QString *error = nullptr);
+QString controlSceneCommandId(QStringView sceneId, QStringView runId, int stepIndex);
 bool validateControlCommand(const ControlCommand &command, QString *error = nullptr);
 QJsonObject controlTargetToJson(const ControlTarget &target);
 QJsonObject controlTargetSetToJson(const ControlTargetSet &set);

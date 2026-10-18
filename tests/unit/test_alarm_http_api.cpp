@@ -27,7 +27,7 @@ struct State {
     std::optional<alarm::AlarmCheckpointReplayReport> checkpointReport;
     std::optional<alarm::AlarmTransitionPage> historyPage;
     std::optional<persistence::DbError> replayError;
-    bool revoked=false,revokeDuringRead=false,revokeDuringBaseline=false,revokeOnRevision=false,disableDuringRecovery=false,anchorsUnavailable=false,unknown=false;int projectReads=0;std::atomic<int>factories{0},saves{0},acks{0},recoveryReads{0},anchorReads{0},replayReads{0},checkpointReads{0},historyReads{0};std::atomic<bool>wrongThread{false};
+    bool revoked=false,revokeExportDuringRead=false,revokeDuringRead=false,revokeDuringBaseline=false,revokeOnRevision=false,disableDuringRecovery=false,anchorsUnavailable=false,unknown=false;int projectReads=0;std::atomic<int>factories{0},saves{0},acks{0},recoveryReads{0},anchorReads{0},replayReads{0},checkpointReads{0},historyReads{0};std::atomic<bool>wrongThread{false};
     QThread*mainThread=QThread::currentThread();QSemaphore*gate=nullptr;
 };
 class IdentityBackend final:public identity::IIdentityBackend {
@@ -56,6 +56,7 @@ persistence::DbResult<alarm::AlarmTransitionPage> history(const alarm::AlarmTran
         if(page.records.size()>=query.limit || page.scannedCount>=alarm::MaximumAlarmHistoryScanRows){page.nextAfterOrdinal=page.scannedThroughOrdinal;break;}
         ++page.scannedCount;page.scannedThroughOrdinal=event.ordinal;if(alarm::matchesAlarmTransitionQuery(query,event))page.records.append(event);
     }
+    if(m_state->revokeExportDuringRead)for(auto &grant:m_state->authorization.bindings)grant.permissions.remove(QStringLiteral("alarm.export"));
     if(m_state->revokeDuringRead)m_state->authorization.bindings.clear();if(m_state->disableDuringRecovery)m_state->project.status=project::ProjectStatus::Disabled;
     return okay(m_state->historyPage.value_or(page));
 }
@@ -69,7 +70,7 @@ std::shared_ptr<State> initial(){auto state=std::make_shared<State>();const auto
 struct Harness {
 std::shared_ptr<State>state=initial();identity::BoundedAuthenticationWorker auth{[state=state](QString*){return std::make_unique<IdentityBackend>(state);}};
 app::AuthenticationHttpPolicy policy{{QStringLiteral("https://scada.example.com")}};
-app::AlarmHttpApi api{auth,policy,[state=state]{return std::make_unique<Backend>(state);},[state=state](alarm::AlarmRule selected,alarm::AlarmAcknowledgement ack,quint64 expected,std::function<bool()>authorize){if(!authorize())return app::session_http::ready(persistence::DbResult<alarm::AlarmRuntimeRecord>::failure({persistence::DbErrorCode::PermissionDenied,{},{},false}));for(auto&record:state->states){if(alarm::alarmRuleFingerprint(record.rule)!=alarm::alarmRuleFingerprint(selected))continue;alarm::AlarmStateMachine machine(selected);if(!machine.restoreStale(record.checkpointBytes))return app::session_http::ready(conflict<alarm::AlarmRuntimeRecord>());auto prepared=machine.prepareAcknowledgement(ack);if(expected!=record.state.rowVersion||prepared.decision!=alarm::AlarmDecision::Prepared||!machine.commit(prepared))return app::session_http::ready(conflict<alarm::AlarmRuntimeRecord>());record.state=machine.state();record.checkpointBytes=machine.checkpoint();++state->acks;return app::session_http::ready(okay(record));}return app::session_http::ready(conflict<alarm::AlarmRuntimeRecord>());}};
+app::AlarmHttpApi api{auth,policy,[state=state]{return std::make_unique<Backend>(state);},[state=state](alarm::AlarmRule selected,alarm::AlarmAcknowledgement ack,quint64 expected,std::function<bool()>authorize){if(!authorize())return app::session_http::ready(persistence::DbResult<alarm::AlarmRuntimeRecord>::failure({persistence::DbErrorCode::PermissionDenied,{},{},false}));for(auto&record:state->states){if(alarm::alarmRuleFingerprint(record.rule)!=alarm::alarmRuleFingerprint(selected))continue;alarm::AlarmStateMachine machine(selected);if(!machine.restoreStale(record.checkpointBytes))return app::session_http::ready(conflict<alarm::AlarmRuntimeRecord>());auto prepared=ack.shelving?machine.prepareShelving(*ack.shelving):machine.prepareAcknowledgement(ack);if(expected!=record.state.rowVersion||prepared.decision!=alarm::AlarmDecision::Prepared||!machine.commit(prepared))return app::session_http::ready(conflict<alarm::AlarmRuntimeRecord>());record.state=machine.state();record.checkpointBytes=machine.checkpoint();++state->acks;return app::session_http::ready(okay(record));}return app::session_http::ready(conflict<alarm::AlarmRuntimeRecord>());}};
 Harness(){if(!auth.start())qFatal("authentication failed");}~Harness(){api.stop();auth.stop();}
 transport::HttpRequest request(QString endpoint=QStringLiteral("draft")){transport::HttpRequest r;r.method=QStringLiteral("GET");r.path=QStringLiteral("/api/v1/alarms/")+endpoint;r.query=QStringLiteral("projectId=project-1");if(endpoint==QStringLiteral("draft"))r.query+=QStringLiteral("&revisionId=revision-draft");r.headers.insert(QStringLiteral("cookie"),QString::fromLatin1(app::session_http::kSessionCookieName)+u'='+state->session.rawToken);r.headers.insert(QStringLiteral("origin"),QStringLiteral("https://scada.example.com"));r.headers.insert(QStringLiteral("x-csrf-token"),QString::fromLatin1(app::session_http::csrfToken(state->session.rawToken.toLatin1())));r.headers.insert(QStringLiteral("content-type"),QStringLiteral("application/json"));return r;}
 transport::HttpRequest saveRequest(alarm::AlarmRule r=rule()){auto request=this->request();request.method=QStringLiteral("PUT");request.query.clear();request.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"expectedRuleRowVersion","0"},{"expectedRevisionRowVersion","4"},{"enabled",true},{"rule",QJsonDocument::fromJson(alarm::encodeAlarmRule(r)).object()}}).toJson(QJsonDocument::Compact);return request;}
@@ -157,6 +158,23 @@ void reauthorizesAfterBaselineRecheck(){Harness h;h.state->rules={{rule(),true,1
 void runtimeSqlStateNeverClaimsCurrentWithoutAvailability(){Harness h;h.activate();const auto r=wait(h.api.states(h.request(QStringLiteral("states"))));QCOMPARE(r.status,200);const auto state=json(r).value("states").toArray().first().toObject().value("state").toObject();QVERIFY(state.value("active").toBool());QVERIFY(!state.value("acknowledged").toBool());QVERIFY(!state.value("synchronized").toBool());QVERIFY(state.value("indeterminate").toBool());QVERIFY(!r.body.contains("checkpoint"));}
 void eventPagingPreservesOccurrenceAndStableOrdinal(){Harness h;h.activate();auto r=h.request(QStringLiteral("events"));r.query+="&ruleId=rule-1&afterOrdinal=0&limit=1";const auto first=wait(h.api.events(r));QCOMPARE(first.status,200);const auto body=json(first);QCOMPARE(body.value("events").toArray().size(),1);QCOMPARE(body.value("nextAfterOrdinal").toString(),QStringLiteral("1"));QVERIFY(first.body.contains(h.state->states.first().state.occurrenceId.toUtf8()));r.query="projectId=project-1&ruleId=rule-1&afterOrdinal=1&limit=1";QVERIFY(json(wait(h.api.events(r))).value("events").toArray().isEmpty());}
 void acknowledgementUsesServerActorWithoutChangingActive(){Harness h;h.activate();const auto r=wait(h.api.acknowledge(h.ackRequest()));QCOMPARE(r.status,200);QCOMPARE(h.state->acks.load(),1);const auto state=json(r).value("record").toObject().value("state").toObject();QVERIFY(state.value("active").toBool());QVERIFY(state.value("acknowledged").toBool());QCOMPARE(state.value("acknowledgedBy").toString(),QStringLiteral("user-1"));auto request=h.ackRequest();auto body=QJsonDocument::fromJson(request.body).object();body.insert("operatorId","attacker");request.body=QJsonDocument(body).toJson();QCOMPARE(wait(h.api.acknowledge(request)).status,400);}
+void shelvingRequiresOwnPermissionAndValidBoundedReason(){
+    Harness h;h.activate();auto request=h.ackRequest();request.path="/api/v1/alarms/shelve";
+    auto body=QJsonDocument::fromJson(request.body).object();body["durationSeconds"]=0;body["reason"]=QStringLiteral("提前解除");request.body=QJsonDocument(body).toJson();
+    QCOMPARE(wait(h.api.shelve(request)).status,403);
+    h.state->authorization.bindings={binding(QStringLiteral("alarm.shelve"),identity::ScopeType::Point,QStringLiteral("point-2")),binding(QStringLiteral("alarm.read"))};
+    QCOMPARE(wait(h.api.shelve(request)).status,403);
+    h.state->authorization.bindings={binding(QStringLiteral("alarm.shelve"))};
+    body["durationSeconds"]=900;request.body=QJsonDocument(body).toJson();
+    QCOMPARE(wait(h.api.shelve(request)).status,409); // No trusted live availability.
+    body["durationSeconds"]=0;request.body=QJsonDocument(body).toJson();
+    const auto response=wait(h.api.shelve(request));QCOMPARE(response.status,200);
+    const auto state=json(response)["record"].toObject()["state"].toObject();QVERIFY(!state["acknowledged"].toBool());QVERIFY(!state["shelvingActive"].toBool());
+    QCOMPARE(state["shelving"].toObject()["operatorId"].toString(),QStringLiteral("user-1"));
+    body["durationSeconds"]=86401;request.body=QJsonDocument(body).toJson();QCOMPARE(wait(h.api.shelve(request)).status,400);
+    body["durationSeconds"]=0;body["reason"]="";request.body=QJsonDocument(body).toJson();QCOMPARE(wait(h.api.shelve(request)).status,400);
+    request=h.ackRequest();request.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.shelve(request)).status,403);
+}
 void acknowledgementRequiresSamePointPermission(){Harness h;h.activate();h.state->authorization.bindings={binding(QStringLiteral("alarm.ack"),identity::ScopeType::Point,QStringLiteral("point-2")),binding(QStringLiteral("alarm.read"),identity::ScopeType::Point,QStringLiteral("point-1"))};QCOMPARE(wait(h.api.acknowledge(h.ackRequest())).status,403);QCOMPARE(h.state->acks.load(),0);}
 void unknownWriteDoesNotLeakStorageDiagnostics(){Harness h;h.state->unknown=true;const auto r=wait(h.api.saveDraft(h.saveRequest()));QCOMPARE(r.status,503);QVERIFY(r.body.contains("ALARM_WRITE_RESULT_UNKNOWN"));QVERIFY(!r.body.contains("secret SQL path"));}
 void recoveryRejectsMissingPointUnknownDuplicateAndMalformedCursor(){Harness h;
@@ -209,6 +227,42 @@ void historyKeepsOriginalRuleConfirmationAndThreeTimesAcrossRevision(){Harness h
 void historyTimeBasisUsesProcessingOrRetainedInputAndSameMillisecond(){Harness h;h.retained();auto r=h.historyRequest(QStringLiteral("&transitionKind=acknowledged"));r.query.replace("fromSeconds=100","fromSeconds=200");const auto processed=json(wait(h.api.history(r)));QCOMPARE(processed.value("events").toArray().size(),1);r.query+="&timeBasis=received";QVERIFY(json(wait(h.api.history(r))).value("events").toArray().isEmpty());r=h.historyRequest(QStringLiteral("&timeBasis=received&configRevision=revision-original"));r.query.replace("fromSeconds=100","fromSeconds=101");r.query.replace("throughSeconds=300","throughSeconds=102");const auto received=json(wait(h.api.history(r)));QCOMPARE(received.value("events").toArray().size(),2);QCOMPARE(received.value("events").toArray()[0].toObject().value("ordinal").toString(),QStringLiteral("2"));QCOMPARE(received.value("events").toArray()[1].toObject().value("ordinal").toString(),QStringLiteral("3"));}
 void historyEmptyMatchPageCanContinueScannedCursor(){Harness h;h.state->historyPage=alarm::AlarmTransitionPage{{},256,256,256};const auto response=wait(h.api.history(h.historyRequest()));QCOMPARE(response.status,200);const auto body=json(response);QVERIFY(body.value("events").toArray().isEmpty());QCOMPARE(body.value("scannedCount").toInt(),256);QCOMPARE(body.value("nextAfterOrdinal").toString(),QStringLiteral("256"));h.state->historyPage=alarm::AlarmTransitionPage{{},0,256,std::nullopt};const auto next=json(wait(h.api.history(h.historyRequest(QStringLiteral("&afterOrdinal=256")))));QCOMPARE(next.value("scannedThroughOrdinal").toString(),QStringLiteral("256"));QVERIFY(next.value("nextAfterOrdinal").isNull());}
 void historyRechecksAuthorizationAndEnabledProjectBeforeResponse(){for(bool baseline:{false,true}){Harness h;h.retained();h.state->revokeDuringRead=!baseline;h.state->revokeDuringBaseline=baseline;const auto r=wait(h.api.history(h.historyRequest()));QCOMPARE(r.status,403);QCOMPARE(h.state->historyReads.load(),1);QVERIFY(!r.body.contains("retained-confirmation"));}Harness h;h.retained();h.state->disableDuringRecovery=true;QCOMPARE(wait(h.api.history(h.historyRequest())).status,404);}
+void historyExportRequiresBothActionsOnOneBinding(){
+    Harness h;h.retained();
+    QCOMPARE(wait(h.api.historyExport(h.historyRequest())).status,403);
+    auto read=binding(QStringLiteral("alarm.read"),identity::ScopeType::Point,QStringLiteral("point-1"));
+    auto download=binding(QStringLiteral("alarm.export"),identity::ScopeType::Point,QStringLiteral("point-1"));
+    h.state->authorization.bindings={read,download};
+    QCOMPARE(wait(h.api.historyExport(h.historyRequest())).status,403);
+    download.permissions.insert(QStringLiteral("alarm.read"));download.scopeId="point-2";
+    h.state->authorization.bindings={read,download};
+    QCOMPARE(wait(h.api.historyExport(h.historyRequest())).status,403);
+    QCOMPARE(h.state->historyReads.load(),0);QCOMPARE(h.state->factories.load(),0);
+    download.scopeId="point-1";h.state->authorization.bindings={download};
+    const auto response=wait(h.api.historyExport(h.historyRequest()));QCOMPARE(response.status,200);
+    QVERIFY(response.headers.contains({QByteArrayLiteral("Content-Disposition"),QByteArrayLiteral("attachment; filename=\"alarm-history-page.json\"")}));
+    QCOMPARE(json(response),json(wait(h.api.history(h.historyRequest()))));
+    QCOMPARE(h.state->saves.load(),0);QCOMPARE(h.state->acks.load(),0);
+}
+void historyExportRechecksExportPermissionEvenWhenReadRemains(){
+    Harness h;h.retained();auto grant=binding(QStringLiteral("alarm.read"));grant.permissions.insert(QStringLiteral("alarm.export"));h.state->authorization.bindings={grant};
+    h.state->revokeExportDuringRead=true;
+    const auto response=wait(h.api.historyExport(h.historyRequest()));QCOMPARE(response.status,403);
+    QCOMPARE(h.state->historyReads.load(),1);QVERIFY(!response.body.contains("retained-confirmation"));
+    QCOMPARE(wait(h.api.history(h.historyRequest())).status,200);
+}
+void historyExportRechecksRevocationAndRejectsInvalidRequests(){
+    for(bool baseline:{false,true}){
+        Harness h;h.retained();auto grant=binding(QStringLiteral("alarm.read"));grant.permissions.insert(QStringLiteral("alarm.export"));h.state->authorization.bindings={grant};
+        h.state->revokeDuringRead=!baseline;h.state->revokeDuringBaseline=baseline;
+        const auto response=wait(h.api.historyExport(h.historyRequest()));QCOMPARE(response.status,403);
+        QVERIFY(!response.body.contains("retained-confirmation"));
+        for(const auto &header:response.headers)QVERIFY(header.first.toLower()!="content-disposition");
+    }
+    Harness h;auto r=h.historyRequest();r.headers.remove("cookie");QCOMPARE(wait(h.api.historyExport(r)).status,401);
+    r=h.historyRequest();r.query+="&limit=101";QCOMPARE(wait(h.api.historyExport(r)).status,400);
+    r=h.historyRequest();r.method="POST";QCOMPARE(wait(h.api.historyExport(r)).status,400);
+}
 void historyRejectsBadScopeOrderCountersAndPrivateStorageDiagnostics(){Harness h;h.retained();alarm::AlarmTransitionPage page{h.state->events,3,3,std::nullopt};h.state->historyPage=page;h.state->historyPage->records[0].ordinal=0;QCOMPARE(wait(h.api.history(h.historyRequest())).status,503);h.state->historyPage=page;h.state->historyPage->records[0].rule.pointId="point-2";QCOMPARE(wait(h.api.history(h.historyRequest())).status,503);h.state->historyPage=page;h.state->historyPage->scannedCount=0;QCOMPARE(wait(h.api.history(h.historyRequest())).status,503);h.state->historyPage=page;h.state->historyPage->nextAfterOrdinal=2;QCOMPARE(wait(h.api.history(h.historyRequest())).status,503);h.state->historyPage=page;h.state->historyPage->records[2].transition.operatorId.clear();QCOMPARE(wait(h.api.history(h.historyRequest())).status,503);h.state->replayError=persistence::DbError{persistence::DbErrorCode::Unavailable,QStringLiteral("private SQL diagnostic"),{},false};const auto response=wait(h.api.history(h.historyRequest()));QCOMPARE(response.status,503);QVERIFY(!response.body.contains("private SQL diagnostic"));}
 void capsPendingRequestsAndDrainsWorkerOwnership(){QSemaphore gate;Harness h;h.state->gate=&gate;QList<QFuture<transport::HttpResponse>> requests;for(int i=0;i<app::AlarmHttpApi::MaximumInFlight;++i)requests.append(h.api.draft(h.request()));QCOMPARE(h.api.inFlight(),app::AlarmHttpApi::MaximumInFlight);QCOMPARE(wait(h.api.draft(h.request())).status,503);QCOMPARE(h.api.rejectedCount(),quint64(1));gate.release(int(app::AlarmHttpApi::MaximumInFlight));for(auto request:requests)QCOMPARE(wait(request).status,200);QTRY_COMPARE(h.api.inFlight(),qsizetype(0));QVERIFY(!h.state->wrongThread.load());}
 };

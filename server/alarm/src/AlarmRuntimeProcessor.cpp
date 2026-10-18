@@ -187,6 +187,7 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
             if (!saved) return Result::failure(saved.error());
             if (prepared.decision == AlarmDecision::ResyncRequired) return Result::failure(failure(persistence::DbErrorCode::Conflict,
                 QStringLiteral("告警输入来源变化，需要重新同步"), QStringLiteral("ALARM_RESYNC_REQUIRED")));
+            if (prepared.transition && m_observer) m_observer(*prepared.transition,batch.sessionEpoch);
             ++changed;
         }
     }
@@ -210,7 +211,7 @@ persistence::DbResult<AlarmRuntimeRecord> AlarmRuntimeProcessor::acknowledge(
     if (!authorize || !authorize()) return Result::failure(failure(persistence::DbErrorCode::PermissionDenied,
         QStringLiteral("告警确认权限已失效"), QStringLiteral("ALARM_ACK_DENIED")));
     auto selected = machine(rule); if (!selected) return Result::failure(selected.error());
-    const auto prepared = selected.value()->prepareAcknowledgement(ack);
+    const auto prepared = ack.shelving ? selected.value()->prepareShelving(*ack.shelving) : selected.value()->prepareAcknowledgement(ack);
     if (prepared.decision == AlarmDecision::DuplicateOrOld) return Result::success(record(*selected.value()));
     if (selected.value()->state().rowVersion != expectedRowVersion)
         return Result::failure(failure(persistence::DbErrorCode::Conflict,

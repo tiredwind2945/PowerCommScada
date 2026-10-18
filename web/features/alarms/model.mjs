@@ -1,4 +1,11 @@
-export const conditionNames = Object.freeze({booleanEquals:'遥信状态',doublePointEquals:'双点状态',analogHigh:'遥测上限',analogLow:'遥测下限',qualityAbnormal:'质量异常'});
+export const conditionNames = Object.freeze({booleanEquals:'遥信状态',doublePointEquals:'双点状态',analogHigh:'遥测上限',analogLow:'遥测下限',qualityAbnormal:'质量异常',integerHigh:'整数遥测上限',integerLow:'整数遥测下限'});
+export const severityNames = Object.freeze({information:'提示',warning:'一般',major:'重要',critical:'紧急'});
+export const severityLabel = rule => severityNames[rule?.severity] || '未分级';
+export const ruleSchemaVersion = rule => Object.hasOwn(rule,'severity') ? 3 : integerKind(rule.kind)?2:1;
+export function withSeverity(rule,severity){const next={...rule};if(severity){next.schemaVersion=3;next.severity=severity;next.guidance=next.guidance||'';}else{delete next.severity;delete next.guidance;next.schemaVersion=integerKind(next.kind)?2:1;}return next;}
+export const integerKind = kind => ['integerHigh','integerLow'].includes(kind);
+export const numericKind = kind => ['analogHigh','analogLow','integerHigh','integerLow'].includes(kind);
+export function compareIntegerBoundary(value,boundary){const number=BigInt(value),whole=BigInt(Math.trunc(boundary));return number<whole?-1:number>whole?1:boundary>Math.trunc(boundary)?-1:boundary<Math.trunc(boundary)?1:0;}
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 export const validVersion = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
 const keys = ['schemaVersion','projectId','nodeId','ruleId','ruleVersion','configRevision','pointId','bindingId','channelId','kind','booleanValue','doublePointValue','threshold','hysteresis','activationDelayMillis','recoveryDelayMillis'];
@@ -6,26 +13,35 @@ export function createRule(projectId, revisionId) {
   return {schemaVersion:1, projectId,nodeId:'',ruleId:'',ruleVersion:'v1',configRevision:revisionId,pointId:'',bindingId:'',channelId:'',kind:'booleanEquals',booleanValue:true,doublePointValue:'on',threshold:0,hysteresis:0,activationDelayMillis:0,recoveryDelayMillis:0};
 }
 export function validateRule(rule) {
-  if (!rule || typeof rule !== 'object' || Array.isArray(rule) || Object.keys(rule).length !== keys.length || Object.keys(rule).some(key=>!keys.includes(key)) || rule.schemaVersion !== 1) return ['告警规则格式不符合当前版本。'];
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return ['告警规则格式不符合当前版本。'];
+  const expected=rule.schemaVersion===3?[...keys,'severity','guidance']:keys;
+  if(Object.keys(rule).length!==expected.length || Object.keys(rule).some(key=>!expected.includes(key)) || rule.schemaVersion!==ruleSchemaVersion(rule))return ['告警规则格式不符合当前版本。'];
+  if(rule.schemaVersion===3 && (!Object.hasOwn(severityNames,rule.severity)||typeof rule.guidance!=='string'||rule.guidance.length>1024||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(rule.guidance)))return ['告警等级无效或处置提示超过 1024 字符/包含控制字符。'];
   if (keys.slice(1,9).some(key=>!validId(rule[key]))) return ['工程、节点、规则、版本与绑定 ID 须为有效稳定 ID。'];
   if (!Object.hasOwn(conditionNames,rule.kind) || typeof rule.booleanValue !== 'boolean' || !['on','off'].includes(rule.doublePointValue)) return ['告警条件类型无效。'];
   if (!Number.isFinite(rule.threshold) || !Number.isFinite(rule.hysteresis) || rule.hysteresis < 0 || !Number.isFinite(rule.threshold-rule.hysteresis) || !Number.isFinite(rule.threshold+rule.hysteresis)) return ['阈值和回差须为有效数值，回差不能为负。'];
-  if (!['analogHigh','analogLow'].includes(rule.kind) && (rule.threshold !== 0 || rule.hysteresis !== 0)) return ['状态与质量规则不使用模拟量阈值。'];
-  if (rule.hysteresis > 0 && (rule.kind === 'analogHigh' && rule.threshold-rule.hysteresis === rule.threshold || rule.kind === 'analogLow' && rule.threshold+rule.hysteresis === rule.threshold)) return ['回差太小，不能形成不同的恢复边界。'];
+  if (!numericKind(rule.kind) && (rule.threshold !== 0 || rule.hysteresis !== 0)) return ['状态与质量规则不使用模拟量阈值。'];
+  if (rule.hysteresis > 0 && (['analogHigh','integerHigh'].includes(rule.kind) && rule.threshold-rule.hysteresis === rule.threshold || ['analogLow','integerLow'].includes(rule.kind) && rule.threshold+rule.hysteresis === rule.threshold)) return ['回差太小，不能形成不同的恢复边界。'];
   if (['activationDelayMillis','recoveryDelayMillis'].some(key=>!Number.isInteger(rule[key]) || rule[key]<0 || rule[key]>86400000)) return ['激活和恢复延时须为 0～86400000 毫秒整数。'];
   return [];
 }
 export function stateLabel(state) {
   const status = state.active ? '活动' : state.occurrenceId ? '已恢复' : '正常';
   const confirmation = state.occurrenceId ? (state.acknowledged ? '已确认' : '未确认') : '无待确认记录';
-  return `${status} · ${confirmation}${!state.synchronized ? ' · 陈旧 / 待同步' : state.indeterminate ? ' · 判定不确定' : ''}`;
+  return `${status} · ${confirmation}${state.shelvingActive?' · 已搁置':''}${!state.synchronized ? ' · 陈旧 / 待同步' : state.indeterminate ? ' · 判定不确定' : ''}`;
+}
+export function validateShelving(value){
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='occurrenceId,operationId,operatorId,reason,time,until')return false;
+  if(!['occurrenceId','operationId','operatorId'].every(key=>validId(value[key]))||typeof value.reason!=='string'||!value.reason.trim()||value.reason.length>512||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value.reason)||!validTime(value.time)||!validTime(value.until))return false;
+  const seconds=BigInt(value.until.seconds)-BigInt(value.time.seconds);
+  return value.until.nanos===value.time.nanos&&seconds>=0n&&seconds<=86400n;
 }
 export function validateState(state) {
-  return !!state && typeof state === 'object' && validVersion(state.rowVersion) && ['active','acknowledged','synchronized','indeterminate'].every(key=>typeof state[key] === 'boolean') && typeof state.occurrenceId === 'string';
+  return !!state && typeof state === 'object' && validVersion(state.rowVersion) && ['active','acknowledged','synchronized','indeterminate'].every(key=>typeof state[key] === 'boolean') && typeof state.occurrenceId === 'string' && (!Object.hasOwn(state,'shelving')||validateShelving(state.shelving)) && (!Object.hasOwn(state,'shelvingActive')||!!state.shelving&&typeof state.shelvingActive==='boolean');
 }
-export function filterCurrentAlarmStates(records,{activity='all',confirmation='all',certainty='all'}={}) {
-  if(!Array.isArray(records) || [activity,confirmation,certainty].some(value=>!['all','true','false'].includes(value)))return [];
-  return records.filter(({state})=>(activity==='all' || state.active===(activity==='true'))
+export function filterCurrentAlarmStates(records,{activity='all',confirmation='all',certainty='all',severity='all'}={}) {
+  if(!Array.isArray(records) || !['all','unclassified',...Object.keys(severityNames)].includes(severity) || [activity,confirmation,certainty].some(value=>!['all','true','false'].includes(value)))return [];
+  return records.filter(({state,rule})=>(severity==='all'||(rule?.severity||'unclassified')===severity) && (activity==='all' || state.active===(activity==='true'))
     && (confirmation==='all' || state.acknowledged===(confirmation==='true'))
     && (certainty==='all' || (state.synchronized && !state.indeterminate)===(certainty==='true')));
 }
@@ -110,6 +126,13 @@ function validHistoryTransition(item,query,projectId) {
       if(abnormalQuality)return false;
       if(rule.kind==='booleanEquals'){if(value.kind!=='singlePoint')return false;abnormal=value.value===rule.booleanValue;}
       else if(rule.kind==='doublePointEquals'){if(value.kind!=='doublePoint' || !['on','off'].includes(value.value))return false;abnormal=value.value===rule.doublePointValue;}
+      else if(integerKind(rule.kind)){
+        if(value.kind!=='int64')return false;
+        const high=rule.kind==='integerHigh',recovery=transition.kind==='recovered'&&rule.hysteresis>0;
+        const boundary=recovery?(high?rule.threshold-rule.hysteresis:rule.threshold+rule.hysteresis):rule.threshold;
+        const compare=compareIntegerBoundary(value.value,boundary);
+        abnormal=high?(recovery?compare>0:compare>=0):(recovery?compare<0:compare<=0);
+      }
       else {
         if(value.kind!=='float64')return false;
         const active=transition.kind==='recovered';

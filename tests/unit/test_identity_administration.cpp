@@ -297,6 +297,8 @@ void TestIdentityAdministration::rejectsUnsafeAuditAndInvalidSystems()
     system.displayName = QStringLiteral("上级主体"); system.trustMode = QStringLiteral("unverified");
     QVERIFY(validateSystemSubject(system)); system.trustMode = QStringLiteral("certificate_fingerprint");
     QVERIFY(!validateSystemSubject(system)); system.peerIdentity = QString(64,QLatin1Char('a')); QVERIFY(validateSystemSubject(system));
+    system.trustMode="internal_rules";system.peerIdentity="scada.rules";QVERIFY(validateSystemSubject(system));
+    system.nodeId="node";QVERIFY(!validateSystemSubject(system));system.nodeId.clear();system.peerIdentity="external";QVERIFY(!validateSystemSubject(system));
     IdentityAuditRecord audit{QStringLiteral("1"),QStringLiteral("project"),QStringLiteral("admin"),QStringLiteral("iam.role.update"),QStringLiteral("role"),QStringLiteral("role-a"),QStringLiteral("success"),now,{}};
     audit.details.insert(QStringLiteral("permissions"),QJsonArray{QStringLiteral("point.read")}); QVERIFY(validateIdentityAuditRecord(audit));
     audit.details.insert(QStringLiteral("password"),QStringLiteral("secret")); QVERIFY(!validateIdentityAuditRecord(audit));

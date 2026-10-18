@@ -30,7 +30,8 @@ public:
     using FailureHandler = std::function<void(const QString &, const QString &)>;
     AlarmPipeline(AppConfig::IdentitySettings settings,
                   std::shared_ptr<const ISecretProvider> secrets,
-                  FailureHandler failure, QObject *parent = nullptr);
+                  FailureHandler failure, QObject *parent = nullptr,
+                  alarm::AlarmRuntimeProcessor::LiveObserver observer = {});
     ~AlarmPipeline() override;
     bool boundary(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     // FIFO fence after the exact boundary commit, before anchor ACK permits
@@ -67,6 +68,7 @@ private:
     AppConfig::IdentitySettings m_settings;
     std::shared_ptr<const ISecretProvider> m_secrets;
     FailureHandler m_failure;
+    alarm::AlarmRuntimeProcessor::LiveObserver m_observer;
     alarm::AlarmRuntimeProcessor::State m_state;
     mutable QMutex m_mutex;
     QThreadPool m_pool;

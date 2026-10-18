@@ -210,7 +210,17 @@
       ],
       "properties": {
         "rule": {
-          "$ref": "rule.schema.json"
+          "oneOf": [
+            {
+              "$ref": "rule.schema.json"
+            },
+            {
+              "$ref": "../v2/rule.schema.json"
+            },
+            {
+              "$ref": "../v3/rule.schema.json"
+            }
+          ]
         },
         "ruleId": {
           "$ref": "#/$defs/id"

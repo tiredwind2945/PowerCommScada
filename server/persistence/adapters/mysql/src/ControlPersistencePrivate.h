@@ -64,6 +64,31 @@ inline DbResult<void> validateControlReferences(QSqlDatabase &database,
             || channelQuery.value(3).toString() != u"iec104")
             return invalid(QStringLiteral("CONTROL_TARGET_NODE_MISMATCH"));
     }
+    for(const auto &scene:set.scenes){
+        if(!scene.enabled||!scene.trigger)continue;
+        const auto &t=*scene.trigger;
+        control::ControlTargetSet sourceSet;sourceSet.projectId=set.projectId;sourceSet.revisionId=set.revisionId;
+        control::ControlTarget source;source.targetId="trigger";source.pointId=t.pointId;source.targetBindingId=t.bindingId;
+        source.nodeId=t.nodeId;source.configRevision=set.revisionId;source.sourceGeneration="1";source.enabled=true;
+        sourceSet.targets.push_back(source);
+        const auto sourceValid=validateControlReferences(database,sourceSet);if(!sourceValid)return sourceValid;
+        if(t.kind!="alarmActivated"){
+            QSqlQuery type(database);type.prepare(QStringLiteral("SELECT point_type FROM logical_points WHERE revision_id=? AND point_id=?"));
+            type.addBindValue(set.revisionId);type.addBindValue(t.pointId);
+            if(!type.exec()||!type.next()||(t.kind=="pointBoolean"?type.value(0).toString()!=u"single_point":type.value(0).toString()!=u"analog"&&type.value(0).toString()!=u"counter"))
+                return invalid(QStringLiteral("CONTROL_SCENE_POINT_TYPE_INVALID"));
+        }
+        QSqlQuery subject(database);subject.prepare(QStringLiteral("SELECT system_id FROM iam_system_subjects WHERE system_id=? AND project_id=? AND enabled=1 AND trust_mode='internal_rules' AND peer_identity='scada.rules' AND node_id='' AND channel_id=''"));
+        subject.addBindValue(t.systemId);subject.addBindValue(set.projectId);
+        if(!subject.exec()||!subject.next())return invalid(QStringLiteral("CONTROL_SCENE_SYSTEM_INVALID"));
+        if(t.kind=="alarmActivated"){
+            QSqlQuery rule(database);rule.prepare(QStringLiteral("SELECT node_id,point_id,binding_id FROM project_alarm_rules WHERE revision_id=? AND rule_id=? AND enabled=1"));
+            rule.addBindValue(set.revisionId);rule.addBindValue(t.ruleId);
+            if(!rule.exec()||!rule.next())return invalid(QStringLiteral("CONTROL_SCENE_ALARM_MISSING"));
+            if(rule.value(0).toString()!=t.nodeId||rule.value(1).toString()!=t.pointId||rule.value(2).toString()!=t.bindingId)
+                return invalid(QStringLiteral("CONTROL_SCENE_ALARM_MISMATCH"));
+        }
+    }
     return DbResult<void>::success();
 }
 

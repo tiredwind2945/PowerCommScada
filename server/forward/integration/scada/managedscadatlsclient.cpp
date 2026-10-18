@@ -291,7 +291,7 @@ bool ManagedScadaTlsClient::controlAllowed(const QJsonObject &r) const
     QJsonObject immutable;for(const auto&key:{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline"})immutable.insert(key,c.value(key));
     if(QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(immutable).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())!=c.value("requestSha256").toString())return false;
     const auto actor=c.value("actor").toObject(),approver=c.value("approver").toObject();
-    if(actor.value("actorId").toString().isEmpty() || actor.value("sessionId").toString().isEmpty() || actor.value("authzVersion").toString().toULongLong()==0
+    if(actor.value("actorId").toString().isEmpty() || (actor.value("subjectType")==QJsonValue("system") ? !m_welcome->negotiatedCapabilities.contains("controlAutomaticSimulationV1") : actor.value("sessionId").toString().isEmpty()) || actor.value("authzVersion").toString().toULongLong()==0
         || (t.value("approvalRequired").toBool() && (approver.value("actorId").toString().isEmpty()
             || approver.value("actorId")==actor.value("actorId") || approver.value("authzVersion").toString().toULongLong()==0)))return false;
     const auto point=t.value("pointId").toString();const auto binding=m_pointSource->bindings().constFind(point);

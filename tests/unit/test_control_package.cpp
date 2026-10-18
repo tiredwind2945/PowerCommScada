@@ -10,7 +10,7 @@ control::ControlTargetSet sourceSet() {
     target.pointId="point-1"; target.targetBindingId="binding-1"; target.configRevision="revision-1";
     target.sourceGeneration="9007199254740993"; target.enabled=true;
     control::ControlTargetSet set;set.projectId="project-1";set.revisionId="revision-1";
-    set.rowVersion=9007199254740993ULL;set.revisionRowVersion=9007199254740995ULL;set.targets={target};return set;
+    set.rowVersion=9007199254740993ULL;set.revisionRowVersion=9007199254740995ULL;set.targets={target};set.scenes={{"scene-1","设备场景",true,{{"open-1",{}}}}};return set;
 }
 control::ControlCommand approved() {
     control::ControlCommand command;command.projectId="project-1";command.commandId="command-1";command.idempotencyKey="key-1";
@@ -24,17 +24,28 @@ control::ControlCommand approved() {
 class ControlPackageTest final : public QObject {
     Q_OBJECT
 private slots:
+    void automaticReferenceRewrites();
     void targetBackupAndSafeImport();
     void cloneAndCorruptionAreAtomic();
     void commandBackupPreservesApprovalButCannotExecute();
     void targetOperationEvidenceCoverageAndDiscard();
 };
+void ControlPackageTest::automaticReferenceRewrites(){
+ auto set=sourceSet();set.targets[0].approvalRequired=false;set.scenes[0].trigger=control::ControlSceneTrigger{"alarmActivated","rules","node-1","point-1","binding-1","alarm",""};
+ auto payload=project::ControlTargetPackageCodec::encode(set);QVERIFY(!payload.isEmpty());control::ControlTargetSet restored;
+ QVERIFY(project::ControlTargetPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(control::encodeControlTargetSet(restored),control::encodeControlTargetSet(set));
+ project::ReferenceRewriteMap map;map.add(u"project",u"project-1",u"copy");map.add(u"projectRevision",u"revision-1",u"copy-r");map.add(u"controlTarget",u"open-1",u"copy-t");map.add(u"equipment",u"breaker-1",u"copy-e");map.add(u"logicalPoint",u"point-1",u"copy-p");map.add(u"sourceBinding",u"binding-1",u"copy-b");
+ QVERIFY(!project::ControlTargetPackageCodec::decode(payload,project::ProjectPackageImportMode::Clone,map,&restored));map.add(u"systemSubject",u"rules",u"copy-s");map.add(u"alarmRule",u"alarm",u"copy-a");
+ QVERIFY(project::ControlTargetPackageCodec::decode(payload,project::ProjectPackageImportMode::Clone,map,&restored));
+ QVERIFY(!restored.scenes[0].enabled);QCOMPARE(restored.scenes[0].trigger->systemId,QStringLiteral("copy-s"));QCOMPARE(restored.scenes[0].trigger->ruleId,QStringLiteral("copy-a"));QVERIFY(restored.scenes[0].trigger->nodeId.isEmpty());
+}
 void ControlPackageTest::targetBackupAndSafeImport() {
     const auto set=sourceSet();const auto payload=project::ControlTargetPackageCodec::encode(set);QVERIFY(!payload.isEmpty());
     control::ControlTargetSet restored;QString error;
     QVERIFY2(project::ControlTargetPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
     QCOMPARE(control::encodeControlTargetSet(restored),control::encodeControlTargetSet(set));
     QVERIFY(project::ControlTargetPackageCodec::decode(payload,project::ProjectPackageImportMode::ProjectImport,{},&restored));
+    QVERIFY(!restored.scenes.first().enabled);QCOMPARE(restored.scenes.first().steps.first().targetId,QStringLiteral("open-1"));
     QCOMPARE(restored.rowVersion,quint64(1));QVERIFY(!restored.targets.first().enabled);QVERIFY(restored.targets.first().nodeId.isEmpty());
     QCOMPARE(restored.targets.first().sourceGeneration,QStringLiteral("9007199254740993"));
     QVERIFY(project::ControlTargetPackageCodec::encode(set,project::PackageCoverage::SanitizedTemplate).isEmpty());
@@ -50,6 +61,7 @@ void ControlPackageTest::cloneAndCorruptionAreAtomic() {
     QCOMPARE(control::encodeControlTargetSet(result),original);
     rewrites.add(u"sourceBinding",u"binding-1",u"binding-copy");
     QVERIFY(project::ControlTargetPackageCodec::decode(payload,project::ProjectPackageImportMode::Clone,rewrites,&result));
+    QVERIFY(!result.scenes.first().enabled);QCOMPARE(result.scenes.first().steps.first().targetId,QStringLiteral("open-copy"));
     QCOMPARE(result.projectId,QStringLiteral("project-copy"));QCOMPARE(result.revisionId,QStringLiteral("revision-copy"));
     QCOMPARE(result.targets.first().configRevision,result.revisionId);QCOMPARE(result.targets.first().targetBindingId,QStringLiteral("binding-copy"));
     QVERIFY(result.targets.first().nodeId.isEmpty());QVERIFY(!result.targets.first().enabled);

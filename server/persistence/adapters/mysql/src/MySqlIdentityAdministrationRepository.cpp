@@ -223,7 +223,7 @@ public:
         case AdministrationOperation::CreateSystem: case AdministrationOperation::UpdateSystem:
             subjectId = request.system.systemId; subjectType = QStringLiteral("system");
             details.insert(QStringLiteral("enabled"),request.operation == AdministrationOperation::CreateSystem ? false : request.system.enabled);
-            if (request.system.trustMode == u"unverified" || request.system.trustMode == u"certificate_fingerprint")
+            if (request.system.trustMode == u"unverified" || request.system.trustMode == u"certificate_fingerprint" || request.system.trustMode == u"internal_rules")
                 details.insert(QStringLiteral("trustMode"), request.system.trustMode);
             if (validateSystemSubject(request.system)) {
                 auto effective = request.system;

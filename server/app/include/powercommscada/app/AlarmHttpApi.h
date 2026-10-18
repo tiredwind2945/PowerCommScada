@@ -66,18 +66,20 @@ public:
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> states(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> events(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> historyExport(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> history(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> recovery(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> anchors(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> anchorReplay(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> checkpointReplay(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> shelve(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> acknowledge(const transport::HttpRequest &);
     void resume();
     void stop();
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
-    enum class Operation { Draft, Save, States, Events, History, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge };
+    enum class Operation { Draft, Save, States, Events, History, HistoryExport, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge, Shelve };
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Operation);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
