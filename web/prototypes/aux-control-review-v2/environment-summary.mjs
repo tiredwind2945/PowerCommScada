@@ -44,14 +44,15 @@ export const temperatureText = region => region.maxTemperature === null ? '—' 
 export const humidityText = region => !region.humidityRange ? '—' : region.humidityRange[0] === region.humidityRange[1] ? `${decimal(region.humidityRange[0])}%` : `${Math.round(region.humidityRange[0])}–${Math.round(region.humidityRange[1])}%`;
 
 export function renderEnvironmentSummary(model, filter, {esc, icon}) {
-  const visible = model.regions.filter(region => filter === 'all' || (filter === 'abnormal' ? region.abnormal.length : region.unknown.length));
-  const abnormalRegions = model.regions.filter(region => region.abnormal.length).length;
-  const unknownRegions = model.regions.filter(region => region.unknown.length).length;
+  const matches = (region, value) => value === 'normal' ? !region.abnormal.length && !region.unknown.length : value === 'abnormal' ? region.abnormal.length > 0 : region.unknown.length > 0;
+  const visible = model.regions.filter(region => filter === 'all' || matches(region, filter));
   return `<section class="panel compact-panel station-environment-panel v2-environment-panel" aria-labelledby="v2-environment-title">
     <div class="panel-head v2-panel-header"><h2 id="v2-environment-title">${icon('environment')} 环境监测</h2><div class="v2-header-meta"><span>${model.regions.length} 区域 · ${model.total} 台</span><button class="link-button" data-env-open="all">详情 ${icon('arrow')}</button></div></div>
-    <div class="v2-env-totals" aria-label="环境设备状态汇总"><div><b>${model.normal}</b><span>正常</span></div><div class="is-abnormal"><b>${model.abnormal}</b><span>异常</span></div><div class="is-unknown"><b>${model.unknown}</b><span>数据未知</span></div></div>
-    <div class="v2-env-filters" aria-label="筛选环境区域">${[['all', '全部区域', model.regions.length], ['abnormal', '异常', abnormalRegions], ['unknown', '含未知', unknownRegions]].map(([value, label, count]) => `<button data-env-filter="${value}" aria-pressed="${filter === value}">${label}<span>${count}</span></button>`).join('')}<span class="v2-env-sort">异常优先</span></div>
-    <div class="v2-env-columns" aria-hidden="true"><span>区域 / 状态</span><span>最高温 ℃</span><span>湿度范围</span><span>水浸</span></div>
+    <div class="v2-env-totals" role="group" aria-label="环境设备状态汇总与区域筛选">${[['normal', '正常', model.normal], ['abnormal', '异常', model.abnormal], ['unknown', '数据未知', model.unknown]].map(([value, label, count]) => {
+      const regions = model.regions.filter(region => matches(region, value)).length;
+      const scope = value === 'normal' ? '全部正常的' : value === 'abnormal' ? '有异常的' : '含未知数据的';
+      return `<button type="button" class="is-${value}" data-env-filter="${value}" aria-pressed="${filter === value}" aria-label="${label} ${count} 台，筛选${regions}个${scope}区域" title="查看${regions}个${scope}区域；再次点击恢复全部${model.regions.length}个区域"><b>${count}</b><span>${label}</span></button>`;
+    }).join('')}</div>
     <ul class="v2-env-regions" aria-label="区域环境状态，可滚动查看" tabindex="0">${visible.map(region => {
       const temperatureAlarm = region.abnormal.some(device => device.type === 'sensor' && device.issue?.includes('温度'));
       const humidityAlarm = region.abnormal.some(device => device.type === 'sensor' && device.issue?.includes('湿度'));
@@ -60,7 +61,7 @@ export function renderEnvironmentSummary(model, filter, {esc, icon}) {
       const judgement=temperatureAlarm&&insight?.excess>0?`超温 ${insight.excess}℃`:humidityAlarm&&region.humidityInsight?.excess>0?`超湿 ${region.humidityInsight.excess}%`:status;
       return `<li><button class="v2-env-row ${region.status}" data-env-region="${esc(region.key)}" aria-label="查看${region.floor}层${esc(region.room)}，${region.devices.length}台设备，${status}，有效温湿度${region.validSensors}/${region.totalSensors}台，最高温度${region.maxTemperature === null ? '未知' : decimal(region.maxTemperature) + '摄氏度'}，${esc(insight?.label||'数据待同步')}，湿度${humidityText(region)}，水浸${region.waterLabel}">
         <span class="v2-env-region-name"><span class="v2-env-area-icon">${icon('environment')}</span><span class="v2-env-area-copy"><strong>${esc(region.room)}</strong><small>${region.floor}F · ${region.devices.length}台</small><em class="v2-env-status">${esc(judgement)}</em></span></span>
-        <span class="v2-env-temperature ${temperatureAlarm ? 'text-amber' : ''}" title="${region.validSensors}/${region.totalSensors}台温湿度设备数据有效；${esc(insight?.label||'无有效量测')}"><b>${temperatureText(region)}</b><small>${esc(insight?.trend||'待同步')}</small></span>
+        <span class="v2-env-temperature ${temperatureAlarm ? 'text-amber' : ''}" title="${region.validSensors}/${region.totalSensors}台温湿度设备数据有效；${esc(insight?.label||'无有效量测')}"><b>${temperatureText(region)}${region.maxTemperature===null?'':'<small>℃</small>'}</b><small>${esc(insight?.trend||'待同步')}</small></span>
         <span class="v2-env-humidity ${humidityAlarm ? 'text-amber' : ''}"><b>${humidityText(region)}</b><small>${region.humidityInsight?.upper!==null&&region.humidityInsight?`上限 ${region.humidityInsight.upper}%`:'待同步'}</small></span><span class="v2-env-water ${region.wet ? 'text-red' : ''}">${region.waterLabel}</span>
       </button></li>`;
     }).join('') || '<li class="v2-env-empty">当前筛选下没有区域</li>'}</ul>
