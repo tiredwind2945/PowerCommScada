@@ -4,6 +4,10 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
+    add_test(NAME powercommscada_contract_control_capabilities
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_control_capabilities.py")
+    add_test(NAME powercommscada_contract_monitoring_import
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_monitoring_import.py")
     add_test(NAME powercommscada_contract_engineering_setup
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_engineering_setup.py")
     add_test(NAME powercommscada_contract_cad_scenes
@@ -40,6 +44,11 @@ if(TARGET powercommscada_test_point_names AND POWERCOMMSCADA_NODE_EXECUTABLE)
     set_tests_properties(powercommscada_point_name_parity PROPERTIES TIMEOUT 60)
 endif()
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercommscada_web_monitoring_import
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/monitoring-import.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/monitoring-checks.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/equipment-render.test.mjs")
     add_test(NAME powercommscada_web_auxiliary_environment_overview
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-environment-overview.test.mjs")

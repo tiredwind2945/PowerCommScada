@@ -482,6 +482,8 @@ async function main() {
     await until(status, value => value.clients === 1, "exactly one collector");
     const initialValue=process.env.POWERCOMMSCADA_AUTOMATIC_TRIGGER==='alarm'?false:true;
     await control("update", {value: initialValue});
+    if (process.env.POWERCOMMSCADA_CONTROL_FEEDBACK === "1")
+      await control("update", {ioa: 1002, value: false});
     await until(readPoint, value => value.availability === "current"
       && value.point?.value.value === initialValue, "first live snapshot");
     await page.goto(`${origin}/ops`);
@@ -489,6 +491,16 @@ async function main() {
       await require("./point_diagnostics_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
     if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
     if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")return;
+    if(process.env.POWERCOMMSCADA_CONTROL_PROTOCOL==="1"){
+      await control("forward-stop");await control("scada-stop");await control("scada-start");
+      const restored=await until(readPoint,value=>value.status===200,"protocol test SCADA restart");
+      assert.equal(restored.availability,"stale");
+      await control("forward-start");await until(status,value=>value.clients===1,"protocol test Forward restart");
+      await control("update",{value:true});await until(readPoint,value=>value.availability==="current","protocol test resynchronization");
+      await require("./control_scenario.cjs").verifyRetained({context,origin,control});
+      assert.deepEqual(pageErrors,[]);
+      return;
+    }
     if(forwardingEnabled){await require("./forwarding_scenario.cjs").verifyPublished({page,context,origin});await forwarded(true);}
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});

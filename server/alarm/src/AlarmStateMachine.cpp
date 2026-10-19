@@ -247,6 +247,17 @@ bool readState(const QJsonValue &value, const AlarmRule &rule, AlarmState *out)
     } else if (!object["pendingSince"].isNull()) return false;
     const auto condition = evaluateAlarmCondition(rule, *out->lastPoint, out->active);
     if (condition == AlarmCondition::Invalid) return false;
+    if (rule.kind == AlarmConditionKind::HeartbeatTimeout) {
+        // A snapshot cannot establish liveness; persisted pending evidence is
+        // tied to the last actual input, never to a reconstructed timer.
+        if (!out->synchronized) return out->indeterminate && !out->pendingActive;
+        if (out->indeterminate) return !out->pendingActive;
+        if (condition != AlarmCondition::Normal) return false;
+        if (out->pendingActive) return *out->pendingActive && !out->active
+            && out->pendingSince->seconds == out->lastPoint->receivedTime.seconds
+            && out->pendingSince->nanos == out->lastPoint->receivedTime.nanos;
+        return out->active;
+    }
     if (out->synchronized) {
         if (out->indeterminate != (condition == AlarmCondition::Indeterminate)) return false;
         if (!out->indeterminate) {
@@ -318,6 +329,10 @@ PreparedAlarmChange AlarmStateMachine::prepareBoundary(const AlarmInput &input) 
     // point quality cannot decide a value alarm. Later good observations must
     // be able to resume evaluation without a needless reconnect loop.
     state.synchronized = true;
+    if (m_rule.kind == AlarmConditionKind::HeartbeatTimeout) {
+        state.indeterminate = true;
+        return finish(std::move(result));
+    }
     if (!state.indeterminate) {
         const bool abnormal = condition == AlarmCondition::Abnormal;
         if (!abnormal && state.active) {
@@ -361,6 +376,15 @@ PreparedAlarmChange AlarmStateMachine::prepareLive(const AlarmInput &input,
     const auto condition = evaluateAlarmCondition(m_rule, input.point, state.active);
     state.indeterminate = condition == AlarmCondition::Indeterminate;
     if (state.indeterminate) { clearPending(&state); return finish(std::move(result)); }
+    if (m_rule.kind == AlarmConditionKind::HeartbeatTimeout) {
+        if (state.active) {
+            state.active = false;
+            result.transition = transitionOf(m_rule, input, state.occurrenceId,
+                AlarmTransitionKind::Recovered, processedTime);
+        }
+        state.pendingActive = true; state.pendingSince = input.point.receivedTime;
+        return finish(std::move(result));
+    }
     const bool desired = condition == AlarmCondition::Abnormal;
     if (desired == state.active) { clearPending(&state); return finish(std::move(result)); }
     if (!state.pendingActive || *state.pendingActive != desired) {
@@ -373,6 +397,40 @@ PreparedAlarmChange AlarmStateMachine::prepareLive(const AlarmInput &input,
         result.transition = transitionOf(m_rule, input, state.occurrenceId,
             desired ? AlarmTransitionKind::Activated : AlarmTransitionKind::Recovered, processedTime);
     }
+    return finish(std::move(result));
+}
+PreparedAlarmChange AlarmStateMachine::prepareElapsed(quint64 expectedRowVersion,
+    quint64 elapsedMillis, realtime::UtcInstant processedTime) const
+{
+    auto result = candidate();
+    if (result.decision != AlarmDecision::Prepared) return result;
+    if (!validTime(processedTime)) { result.decision = AlarmDecision::Invalid; return result; }
+    if (expectedRowVersion != m_state.rowVersion) { result.decision = AlarmDecision::Conflict; return result; }
+    if (!m_state.synchronized || m_state.indeterminate || !m_state.lastPoint) {
+        result.decision = AlarmDecision::NotSynchronized; return result;
+    }
+    if (!m_state.pendingActive || !m_state.pendingSince) {
+        result.decision = AlarmDecision::DuplicateOrOld; return result;
+    }
+    const bool desired = *m_state.pendingActive;
+    const auto condition = evaluateAlarmCondition(m_rule, *m_state.lastPoint, m_state.active);
+    if (condition != (m_rule.kind == AlarmConditionKind::HeartbeatTimeout ? AlarmCondition::Normal : desired ? AlarmCondition::Abnormal : AlarmCondition::Normal)
+        || desired == m_state.active || before(processedTime, m_state.lastPoint->receivedTime)) {
+        result.decision = AlarmDecision::Invalid; return result;
+    }
+    const quint64 delay = desired ? m_rule.activationDelayMillis : m_rule.recoveryDelayMillis;
+    // Both clocks must agree: wall-clock jumps alone never complete a delay.
+    if (elapsedMillis < delay || !elapsed(*m_state.pendingSince, processedTime, delay)) {
+        result.decision = AlarmDecision::DuplicateOrOld; return result;
+    }
+    auto &state = result.state;
+    const AlarmInput input{state.identity, state.lastSequence, m_rule.kind == AlarmConditionKind::HeartbeatTimeout
+        ? QStringLiteral("alarm-heartbeat-timeout") : QStringLiteral("alarm-delay"),
+                          AlarmInputOrigin::Live, *state.lastPoint};
+    state.active = desired; clearPending(&state);
+    if (desired) beginOccurrence(&state, m_rule, input, u"elapsed-occurrence");
+    result.transition = transitionOf(m_rule, input, state.occurrenceId,
+        desired ? AlarmTransitionKind::Activated : AlarmTransitionKind::Recovered, processedTime);
     return finish(std::move(result));
 }
 PreparedAlarmChange AlarmStateMachine::prepareAcknowledgement(const AlarmAcknowledgement &ack) const
@@ -415,35 +473,38 @@ bool validateAlarmShelving(const AlarmShelving &value)
 QJsonObject encodeAlarmShelving(const AlarmShelving &value)
 {
     if(!validateAlarmShelving(value))return {};
-    return {{"occurrenceId",value.occurrenceId},{"operationId",value.operationId},{"operatorId",value.operatorId},
+    QJsonObject object{{"occurrenceId",value.occurrenceId},{"operationId",value.operationId},{"operatorId",value.operatorId},
         {"reason",value.reason},{"time",instant(value.time)},{"until",instant(value.until)}};
+    if(value.ruleScope)object["scope"]="rule";
+    return object;
 }
 bool decodeAlarmShelving(const QJsonValue &value,AlarmShelving *out)
 {
     if(!out||!value.isObject())return false;const auto object=value.toObject();
-    if(!exactKeys(object,{"occurrenceId","operationId","operatorId","reason","time","until"}))return false;
+    auto legacy=object;legacy.remove("scope");
+    if(!exactKeys(legacy,{"occurrenceId","operationId","operatorId","reason","time","until"}) || (object.contains("scope")&&object["scope"]!="rule"))return false;
     for(auto key:{"occurrenceId","operationId","operatorId","reason"})if(!object[key].isString())return false;
-    AlarmShelving result;result.occurrenceId=object["occurrenceId"].toString();result.operationId=object["operationId"].toString();
+    AlarmShelving result;result.ruleScope=object.contains("scope");result.occurrenceId=object["occurrenceId"].toString();result.operationId=object["operationId"].toString();
     result.operatorId=object["operatorId"].toString();result.reason=object["reason"].toString();
     if(!readTime(object["time"],&result.time)||!readTime(object["until"],&result.until)||!validateAlarmShelving(result))return false;
     *out=result;return true;
 }
 bool alarmShelvingActive(const AlarmShelving &value,QStringView occurrence,realtime::UtcInstant now)
-{return validateAlarmShelving(value)&&value.occurrenceId==occurrence&&!before(now,value.time)&&before(now,value.until);}
+{return validateAlarmShelving(value)&&(value.ruleScope||value.occurrenceId==occurrence)&&(value.ruleScope||!before(now,value.time))&&before(now,value.until);}
 
 PreparedAlarmChange AlarmStateMachine::prepareShelving(const AlarmShelving &operation) const
 {
     auto result=candidate();if(result.decision!=AlarmDecision::Prepared)return result;
     if(!validateAlarmShelving(operation) || !m_state.lastPoint){result.decision=AlarmDecision::Invalid;return result;}
-    if(operation.occurrenceId!=m_state.occurrenceId){result.decision=AlarmDecision::Conflict;return result;}
+    if(operation.occurrenceId!=(operation.ruleScope?m_rule.ruleId:m_state.occurrenceId)){result.decision=AlarmDecision::Conflict;return result;}
     if(m_state.shelving && operation.operationId==m_state.shelving->operationId){
         const auto &old=*m_state.shelving;
         // A retry uses a fresh server clock but cannot change operator, reason or duration.
-        const bool same=operation.operatorId==old.operatorId && operation.reason==old.reason
+        const bool same=operation.ruleScope==old.ruleScope && operation.occurrenceId==old.occurrenceId && operation.operatorId==old.operatorId && operation.reason==old.reason
             && operation.until.seconds-operation.time.seconds==old.until.seconds-old.time.seconds;
         result.decision=same?AlarmDecision::DuplicateOrOld:AlarmDecision::Conflict;return result;
     }
-    if(before(operation.time,operation.until) && (!m_state.active || !m_state.synchronized || m_state.indeterminate)){
+    if(before(operation.time,operation.until) && ((!operation.ruleScope && !m_state.active) || !m_state.synchronized || m_state.indeterminate)){
         result.decision=AlarmDecision::NotSynchronized;return result;
     }
     result.state.shelving=operation;return finish(std::move(result));
@@ -470,7 +531,7 @@ QByteArray AlarmStateMachine::checkpoint() const
 {
     if (!validateAlarmRule(m_rule) || !m_state.lastPoint
         || pointBytes(m_state.identity, *m_state.lastPoint, m_state.lastSequence).isEmpty()) return {};
-    const QJsonObject object{{"schemaVersion", m_state.shelving ? 2 : 1},
+    const QJsonObject object{{"schemaVersion", m_state.shelving ? (m_state.shelving->ruleScope ? 3 : 2) : 1},
         {"ruleFingerprint", QString::fromLatin1(alarmRuleFingerprint(m_rule))}, {"state", stateJson(m_state)}};
     const auto body = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (body.size() > MaximumCheckpointBytes - 40) return {};
@@ -482,7 +543,7 @@ QByteArray AlarmStateMachine::checkpoint(const PreparedAlarmChange &prepared) co
         || prepared.m_owner != this || prepared.expectedRowVersion != m_state.rowVersion
         || prepared.state.rowVersion != m_state.rowVersion + 1
         || prepared.m_seal != seal(prepared, m_rule) || !prepared.state.lastPoint) return {};
-    const QJsonObject object{{"schemaVersion", prepared.state.shelving ? 2 : 1},
+    const QJsonObject object{{"schemaVersion", prepared.state.shelving ? (prepared.state.shelving->ruleScope ? 3 : 2) : 1},
         {"ruleFingerprint", QString::fromLatin1(alarmRuleFingerprint(m_rule))}, {"state", stateJson(prepared.state)}};
     const auto body = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (body.size() > MaximumCheckpointBytes - 40) return {};
@@ -498,10 +559,10 @@ bool AlarmStateMachine::decodeCheckpoint(const AlarmRule &rule, const QByteArray
     const auto object = document.object();
     if (!document.isObject() || QJsonDocument(object).toJson(QJsonDocument::Compact) != body
         || !exactKeys(object, {"schemaVersion", "ruleFingerprint", "state"})
-        || object["schemaVersion"] != QJsonValue(object["state"].toObject().contains("shelving") ? 2 : 1)
+        || object["schemaVersion"] != QJsonValue(object["state"].toObject().contains("shelving") ? (object["state"].toObject()["shelving"].toObject().contains("scope") ? 3 : 2) : 1)
         || object["ruleFingerprint"] != QJsonValue(QString::fromLatin1(alarmRuleFingerprint(rule)))) return false;
     AlarmState state;
-    if (!readState(object["state"], rule, &state)) return false;
+    if (!readState(object["state"], rule, &state) || (state.shelving && state.shelving->ruleScope && state.shelving->occurrenceId!=rule.ruleId)) return false;
     *out = std::move(state); return true;
 }
 bool AlarmStateMachine::restoreStale(const QByteArray &bytes)

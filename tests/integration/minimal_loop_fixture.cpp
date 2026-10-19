@@ -131,6 +131,7 @@ int main(int argc, char **argv)
     config.identity.passwordPepperSecretRefs.insert(
         "identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER");
     config.controlEnabled=qEnvironmentVariable("POWERCOMMSCADA_CONTROL_SIMULATION")==QStringLiteral("1");
+    config.protocolControlEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_PROTOCOL")==1;
     config.forwardIngress.enabled = true;
     config.forwardIngress.port = unusedPort();
     config.forwardIngress.serverCertificatePath = files.filePath("localhost.crt");
@@ -157,7 +158,7 @@ int main(int argc, char **argv)
             {"allowedOrigins", QJsonArray::fromStringList(config.identity.allowedOrigins)},
             {"mysql", mysql}, {"passwordPepperSecretRefs", QJsonObject{
                 {"identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER"}}}}},
-        {"control",QJsonObject{{"enabled",config.controlEnabled}}},
+        {"control",QJsonObject{{"enabled",config.controlEnabled},{"protocolEnabled",config.protocolControlEnabled}}},
         {"forwardIngress", QJsonObject{{"enabled", true}, {"listenAddress", "127.0.0.1"},
             {"port", config.forwardIngress.port},
             {"serverCertificatePath", config.forwardIngress.serverCertificatePath},
@@ -190,6 +191,15 @@ int main(int argc, char **argv)
     };
     if (!startScada()) return 1;
     PowerComm::Iec104::Iec104Server device;
+    QJsonArray commandFrames;
+    if(config.protocolControlEnabled){
+        device.setTypedCommandMapping(500,45,1001,1,true);
+        QObject::connect(&device,&PowerComm::Iec104::Iec104Server::commandReceived,
+            &eventLoop,[&](quint8 type,quint32 ioa,const QString &,const QByteArray &frame){
+                if(commandFrames.size()<32) commandFrames.append(QJsonObject{
+                    {"type",int(type)},{"ioa",int(ioa)},{"frame",QString::fromLatin1(frame.toHex())}});
+            });
+    }
     const quint16 devicePort = unusedPort();
     if (!devicePort) return 1;
     device.start("127.0.0.1", devicePort, 1);
@@ -212,6 +222,7 @@ int main(int argc, char **argv)
         "--scada-client-key", files.filePath("client.key"),
         "--scada-ca", files.filePath("localhost.crt"), "--allow-first-activation"};
     if(config.controlEnabled) forwardArguments.append({"--control-simulation-journal",files.filePath("forward-data/control-simulation.sqlite")});
+    if(config.protocolControlEnabled) forwardArguments.append({"--control-protocol-journal",files.filePath("forward-data/control-protocol.sqlite")});
     auto stopForward = [&] {
         if (forward.state() == QProcess::NotRunning) return;
         forward.terminate();
@@ -352,7 +363,7 @@ int main(int argc, char **argv)
         } else if (action == "quit") QTimer::singleShot(0, &eventLoop, &QCoreApplication::quit);
         else if (action != "status")
             return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
-        return QJsonObject{{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
+        return QJsonObject{{"commandFrames",commandFrames},{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
                            {"forwardRunning", forward.state() == QProcess::Running},
                            {"forwardingReceived",forwardingReceived},{"forwardingInvalid",forwardingInvalid},{"forwardingSamples",forwardingSamples}};
     });

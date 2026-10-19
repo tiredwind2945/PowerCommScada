@@ -279,6 +279,34 @@ class EquipmentHttpApiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void specializedMonitoringUsesExistingSaveAndReadAuthorization()
+    {
+        Harness h;
+        auto model = directory();
+        equipment::Equipment e; e.equipmentId = "controller"; e.stationId = "station-1";
+        e.name = "消防主机"; e.category = "fire";
+        e.pointSlots.append({"fire", "arbitrary name", {equipment::PointSemantic::SinglePoint}, "", false});
+        equipment::AuxiliaryMonitoring m; m.profileId = "fireController";
+        m.signalBindings.append({"fire", "fire", false}); e.auxiliaryMonitoring = m;
+        model.equipment.append(e);
+        const auto response = wait(h.api.saveDraft(h.saveRequest(model)));
+        QCOMPARE(response.status, 200);
+        const auto read = wait(h.api.draft(h.request()));
+        QCOMPARE(read.status, 200);
+        const auto stored = json(read)["directory"].toObject()["equipment"].toArray()[0].toObject()["auxiliaryMonitoring"].toObject();
+        QCOMPARE(stored["profileId"].toString(), QString("fireController"));
+        QCOMPARE(stored["signals"].toArray()[0].toObject()["activeValue"], QJsonValue(false));
+        h.state->authorization.bindings = {binding({"equipment.read"}), binding({"point.read", "project.edit", "point.edit"})};
+        QCOMPARE(wait(h.api.draft(h.request())).status, 403);
+        h.state->authorization.bindings = {binding(allPermissions())};
+        h.state->revokeOnRead = true;
+        const auto deniedRead = wait(h.api.draft(h.request()));
+        QCOMPARE(deniedRead.status, 403); QVERIFY(!deniedRead.body.contains("auxiliaryMonitoring"));
+        Harness invalid;
+        model.equipment[0].auxiliaryMonitoring->signalBindings[0].activeValue.reset();
+        QCOMPARE(wait(invalid.api.saveDraft(invalid.saveRequest(model))).status, 400);
+        QCOMPARE(invalid.state->saves.load(), 0);
+    }
     void requiresSessionOriginAndCsrfBeforeStorage()
     {
         Harness h;

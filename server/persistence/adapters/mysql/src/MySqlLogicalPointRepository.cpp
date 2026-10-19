@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "AlarmMmsSourcePrivate.h"
 #include "ForwardingPersistencePrivate.h"
 #include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
@@ -675,8 +676,11 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
         bool validBinding = false;
         for (const auto &binding : point.iec104Inputs) {
             if (binding.bindingId != rule.bindingId || binding.channelId != rule.channelId || (enabled && !binding.enabled)) continue;
-            if ((rule.kind == alarm::AlarmConditionKind::IntegerHigh || rule.kind == alarm::AlarmConditionKind::IntegerLow)
+            if ((alarm::alarmRuleSourceKind(rule) == alarm::AlarmConditionKind::IntegerHigh || alarm::alarmRuleSourceKind(rule) == alarm::AlarmConditionKind::IntegerLow)
                 && binding.typeId != 11 && binding.typeId != 12 && binding.typeId != 35) continue;
+            if (rule.kind == alarm::AlarmConditionKind::Compound
+                && (alarm::alarmRuleSourceKind(rule) == alarm::AlarmConditionKind::AnalogHigh || alarm::alarmRuleSourceKind(rule) == alarm::AlarmConditionKind::AnalogLow)
+                && (binding.typeId == 11 || binding.typeId == 12 || binding.typeId == 35)) continue;
             QSqlQuery channel(m_impl->database);
             channel.prepare(QStringLiteral("SELECT node_id,enabled FROM project_channels WHERE revision_id=? AND channel_id=? LIMIT 1"));
             channel.addBindValue(point.revisionId); channel.addBindValue(rule.channelId);
@@ -688,11 +692,26 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
                 && (channel.value(0).toString() == rule.nodeId || (!enabled && rule.nodeId == u"unassigned"))
                 && (!enabled || channel.value(1).toInt() == 1);
         }
+        if (point.iec104Inputs.isEmpty()) {
+            QSqlQuery channel(m_impl->database);
+            channel.prepare(QStringLiteral("SELECT node_id,enabled,protocol_id FROM project_channels WHERE revision_id=? AND channel_id=?"));
+            channel.addBindValue(point.revisionId); channel.addBindValue(rule.channelId);
+            validBinding = channel.exec() && channel.next() && channel.value(2).toString() == u"iec61850"
+                && channel.value(0).toString() == rule.nodeId && (!enabled || channel.value(1).toInt() == 1)
+                && alarm_mms_private::currentSource(m_impl->database,rule,expectedRevisionRowVersion);
+            // Quality rules also retain the original MMS model's logical type.
+            if (validBinding && rule.kind == alarm::AlarmConditionKind::QualityAbnormal) {
+                auto typed = rule;
+                typed.kind = point.type == project::LogicalPointType::SinglePoint ? alarm::AlarmConditionKind::BooleanEquals : alarm::AlarmConditionKind::AnalogHigh;
+                validBinding = (point.type == project::LogicalPointType::SinglePoint || point.type == project::LogicalPointType::Analog)
+                    && alarm_mms_private::currentSource(m_impl->database,typed,expectedRevisionRowVersion);
+            }
+        }
         using Kind = alarm::AlarmConditionKind;
-        const bool validType = rule.kind == Kind::QualityAbnormal
-            || (rule.kind == Kind::BooleanEquals && point.type == project::LogicalPointType::SinglePoint)
-            || (rule.kind == Kind::DoublePointEquals && point.type == project::LogicalPointType::DoublePoint)
-            || ((rule.kind == Kind::AnalogHigh || rule.kind == Kind::AnalogLow || rule.kind == Kind::IntegerHigh || rule.kind == Kind::IntegerLow) && point.type == project::LogicalPointType::Analog);
+        const bool validType = alarm::alarmRuleSourceKind(rule) == Kind::QualityAbnormal
+            || ((alarm::alarmRuleSourceKind(rule) == Kind::BooleanEquals || alarm::alarmRuleSourceKind(rule) == Kind::HeartbeatTimeout) && point.type == project::LogicalPointType::SinglePoint)
+            || (alarm::alarmRuleSourceKind(rule) == Kind::DoublePointEquals && point.type == project::LogicalPointType::DoublePoint)
+            || ((alarm::alarmRuleSourceKind(rule) == Kind::AnalogHigh || alarm::alarmRuleSourceKind(rule) == Kind::AnalogLow || alarm::alarmRuleSourceKind(rule) == Kind::IntegerHigh || alarm::alarmRuleSourceKind(rule) == Kind::IntegerLow) && point.type == project::LogicalPointType::Analog);
         if (!validBinding || !validType) {
             m_impl->database.rollback();
             return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,

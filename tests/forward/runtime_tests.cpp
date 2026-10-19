@@ -8,6 +8,8 @@
 #include "soeeventcollector.h"
 #include "managedconfigservice.h"
 #include "managedscadatlsclient.h"
+#include <powercomm/controlwire/ProtocolContext.h>
+#include <powercomm/iec104/iec104server.h>
 #include "managedpointsource.h"
 #include "application/runtimemetrics.h"
 
@@ -369,6 +371,9 @@ private slots:
     void managedPointSourceKeepsPreSessionProvenance();
     void managedPointSourceStreamsInputsWhileDerivedEventsAdvanceStoreCursor();
     void managedPointSourceDoesNotSilentlySkipUnsupportedEnabledInputs();
+    void protocolControlCliGuards();
+    void managedProtocolControl_data();
+    void managedProtocolControl();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
     void managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput();
@@ -548,6 +553,88 @@ void RuntimeTests::metricsResetAndDetectAggregateOverflow()
     QCOMPARE(epochs.epoch(),QString("123"));
 }
 
+void RuntimeTests::protocolControlCliGuards(){
+    QTemporaryDir dir;QVERIFY(dir.isValid());const auto file=dir.filePath("control.sqlite");
+    const QList<QStringList> cases{
+        {"--control-protocol-journal",file},
+        {"--scada-host","localhost","--control-protocol-journal","relative.sqlite"},
+        {"--scada-host","localhost","--control-protocol-journal",dir.path()},
+        {"--scada-host","localhost","--control-protocol-journal",file,"--control-simulation-journal",file},
+        {"--management-port","0","--scada-host","localhost","--control-protocol-journal",file}};
+    for(const auto &args:cases){QProcess process;process.start(QStringLiteral(FORWARDER_EXECUTABLE),args);QVERIFY(process.waitForFinished(5000));
+        QCOMPARE(process.exitCode(),2);QVERIFY(process.readAllStandardError().contains("Protocol control requires"));QVERIFY(!QFile::exists(file));}
+}
+
+void RuntimeTests::managedProtocolControl_data(){
+    QTest::addColumn<int>("mode");QTest::newRow("success-and-duplicate")<<0;QTest::newRow("execute-revoked")<<1;
+    QTest::newRow("disconnect-at-execute")<<2;QTest::newRow("wrong-execution-grant")<<3;QTest::newRow("select-timeout")<<4;
+    QTest::newRow("configuration-interleaving")<<5;QTest::newRow("feedback-not-enabled")<<6;QTest::newRow("default-disabled")<<7;
+}
+void RuntimeTests::managedProtocolControl(){
+    QFETCH(int,mode);
+    if(!QSslSocket::supportsSsl()||QStandardPaths::findExecutable("openssl").isEmpty())QSKIP("TLS/OpenSSL unavailable");
+    QTemporaryDir directory;QVERIFY(directory.isValid());QVERIFY(makeTestCertificate(directory.path(),"localhost"));QVERIFY(makeTestCertificate(directory.path(),"client"));
+    QTcpServer probe;QVERIFY(probe.listen(QHostAddress::LocalHost,0));const auto port=probe.serverPort();probe.close();
+    PowerComm::Iec104::Iec104Server device;device.setPointValue(200,1,false,0);device.setTypedCommandMapping(100,45,200,1,true);device.start("127.0.0.1",port);
+    QSignalSpy wire(&device,&PowerComm::Iec104::Iec104Server::commandReceived);
+    auto model=project();auto &config=std::get<Iec104ClientConfig>(model.channels[0].config);config.port=port;config.automaticGeneralInterrogation=false;
+    auto binding=streamBinding(1);binding.channelId={"input"};PointDefinition point;point.id=binding.pointId;point.name="position";point.kind=PointKind::Status;point.valueType=ValueType::Boolean;model.points={point};model.bindings={binding};
+    const auto bytes=ProjectModelJsonCodec::encode(model);QVERIFY(bytes);Scada::PrepareConfig prepared;QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(bytes.value()),&prepared));
+    const auto snapshot=directory.filePath("applied.json");QVERIFY(Scada::ManagedConfigSnapshotStore(snapshot).save(prepared));Scada::ManagedConfigService service(5000,snapshot);
+    QSignalSpy restored(&service,&Scada::ManagedConfigService::restored);QVERIFY(service.restore(u"node-1"));QTRY_COMPARE(restored.size(),1);QVERIFY(restored[0][0].toBool());
+    QTRY_COMPARE(service.runtime().channelManager()->state({"input"}),ChannelState::Running);
+    const auto event=streamEvent(binding,1,5,false);QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));QTRY_COMPARE(service.pointSource()->latest().size(),1);
+    QSslServer server;server.setSslConfiguration(testTlsConfiguration(directory.path(),"localhost","client"));QVERIFY(server.listen(QHostAddress::LocalHost,0));QPointer<QSslSocket> socket;
+    connect(&server,&QTcpServer::pendingConnectionAvailable,&server,[&]{socket=qobject_cast<QSslSocket*>(server.nextPendingConnection());});
+    Scada::ManagedScadaTlsClient client;const auto journal=directory.filePath("protocol.sqlite");if(mode!=7)QVERIFY(client.setProtocolControlJournal(journal));
+    auto hello=handshakeHello();hello.appliedConfigRevision="revision-4";hello.capabilities.unite({"capabilityNegotiationV1","controlContextV1","controlProtocolV1"});hello.supportedValueKinds.insert("singlePoint");
+    QVERIFY(client.connectToScada("127.0.0.1",server.serverPort(),"localhost",testTlsConfiguration(directory.path(),"client","localhost"),hello,&service));
+    QTRY_VERIFY(socket);QByteArray buffer;QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());auto welcome=QJsonDocument::fromJson(encodedWelcome()).object();
+    welcome["projects"]=QJsonArray{QJsonObject{{"projectId","project-a"},{"expectedConfigRevision","revision-4"}}};welcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1","controlContextV1","controlProtocolV1"};
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    if(mode==7){QTRY_VERIFY(socket->state()==QAbstractSocket::UnconnectedState);QVERIFY(!client.protocolControlReady());QCOMPARE(wire.size(),0);return;}
+    QJsonObject begin,end;for(int i=0;i<4;++i){auto message=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();if(message["messageType"]==QJsonValue("BeginPointSnapshot"))begin=message;if(message["messageType"]==QJsonValue("EndPointSnapshot"))end=message;}
+    QVERIFY(!end.isEmpty());QTRY_VERIFY(client.protocolControlReady());QVERIFY(!client.setProtocolControlJournal("changed"));
+    QJsonObject ack{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","DataAck"},{"projectId","project-a"},{"nodeId","node-1"},{"instanceId",hello.instanceId},{"configRevision","revision-4"},
+        {"streamId",begin["streamId"]},{"streamKind","point"},{"sessionEpoch","7"},{"nextSequence",begin["nextSequence"]},{"level","received"},{"checkpointId",QJsonValue::Null},{"committedConsumers",QJsonArray{}}};
+    socket->write(tlsFrame(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
+    const auto now=QDateTime::currentDateTimeUtc();QJsonObject target{{"targetId","target-1"},{"equipmentId","fan-1"},{"nodeId","node-1"},{"pointId","point-1"},{"targetBindingId","binding-1"},
+        {"action","close"},{"parameterType","none"},{"minimum",""},{"maximum",""},{"approvalRequired",false},{"configRevision","revision-4"},{"sourceGeneration","5"},{"enabled",true},{"executionMode","protocol"},
+        {"protocolControl",QJsonObject{{"schemaVersion",1},{"kind","iec104Single"},{"channelId","input"},{"commonAddress",1},{"ioa",100},{"close",true},{"selectBeforeExecute",true}}}};
+    if(mode==6)target["feedback"]=QJsonObject{{"pointId","feedback"}};
+    QJsonObject command{{"schemaVersion",1},{"projectId","project-a"},{"commandId","command-1"},{"idempotencyKey","key-1"},{"target",target},{"parameter",QJsonObject{{"type","none"},{"value",""}}},
+        {"actor",QJsonObject{{"actorId","operator-1"},{"sessionId","11111111-1111-4111-8111-111111111111"},{"authzVersion","1"}}},{"approver",QJsonObject{{"actorId",""},{"sessionId",""},{"authzVersion","0"}}},
+        {"deadline",now.addSecs(20).toString(Qt::ISODateWithMs)},{"createdAt",now.toString(Qt::ISODateWithMs)},{"updatedAt",now.toString(Qt::ISODateWithMs)},{"approvedAt",QJsonValue::Null},
+        {"executionGeneration","7"},{"rowVersion","1"},{"status","dispatching"},{"reasonCode",""},{"archived",false}};
+    QJsonObject identity;for(const auto key:{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline"})identity[key]=command[key];
+    command["requestSha256"]=QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+    const auto generation=service.runtime().channelManager()->statistics({"input"}).value().generation;
+    PowerComm::ControlWire::Execution execution{"project-a","command-1","node-1","input","revision-4","binding-1","5",7,generation,1,100,true,now.addSecs(20),command};
+    QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId","project-a"},{"commandId","command-1"},{"nodeId","node-1"},{"instanceId",hello.instanceId},{"sessionEpoch","7"},
+        {"channelGeneration",QString::number(generation)},{"executionSha256",QString::fromLatin1(execution.digest().toHex())},{"command",command}};
+    QVERIFY(PowerComm::ControlWire::requestExecution(request));socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+    if(mode==6){QTRY_VERIFY(!client.isReady());QCOMPARE(wire.size(),0);return;}
+    for(int phase=0;phase<2;++phase){const auto check=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+        QVERIFY(PowerComm::ControlWire::checkMatchesRequest(check,request));QCOMPARE(check["phase"].toString(),phase?QStringLiteral("execute"):QStringLiteral("select"));
+        if(mode==4)break;
+        if(phase==1&&(mode==2||mode==5)){
+            if(mode==2)socket->disconnectFromHost();else socket->write(tlsFrame(preparePayload(bytes.value())));
+            QTRY_VERIFY(!client.isReady());QCOMPARE(wire.size(),1);
+            PowerCommForwarder::Infrastructure::ProtocolControlRepository recovered(journal);QVERIFY(recovered.initializeAndRecover());
+            QCOMPARE(recovered.find(u"project-a",u"command-1").record->state,PowerCommForwarder::Infrastructure::ProtocolControlState::ResultUnknown);return;
+        }
+        auto grant=check;grant["messageType"]="ProtocolControlAuthorizationResult";grant["authorized"]=!(mode==1&&phase==1);
+        grant["grantUntil"]=grant["authorized"].toBool()?QDateTime::currentDateTimeUtc().addMSecs(1000).toString(Qt::ISODateWithMs):QString{};
+        if(mode==3&&phase==1)grant["executionSha256"]=QString(64,'0');socket->write(tlsFrame(QJsonDocument(grant).toJson(QJsonDocument::Compact)));
+    }
+    const auto result=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();QVERIFY(PowerComm::ControlWire::resultMatchesRequest(result,request));
+    QCOMPARE(result["state"].toString(),mode==0?QStringLiteral("protocol_completed"):mode==4?QStringLiteral("rejected"):QStringLiteral("result_unknown"));
+    QVERIFY(result["persisted"].toBool());QCOMPARE(wire.size(),mode==0?2:mode==4?0:1);
+    if(mode==0){socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));const auto replay=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+        QVERIFY(PowerComm::ControlWire::resultMatchesRequest(replay,request));QCOMPARE(replay["state"].toString(),QStringLiteral("result_unknown"));QCOMPARE(replay["reasonCode"].toString(),QStringLiteral("CONTROL_PRIOR_COMPLETION_REQUIRES_QUERY"));QCOMPARE(wire.size(),2);}
+    client.disconnectFromScada();QVERIFY(!client.protocolControlReady());
+}
+
 void RuntimeTests::managedTlsPointSnapshotAndIncrementRespectAckBoundary()
 {
     if (!QSslSocket::supportsSsl()
@@ -597,6 +684,7 @@ void RuntimeTests::managedTlsPointSnapshotAndIncrementRespectAckBoundary()
     });
     Scada::ManagedScadaTlsClient client;
     auto declaration = handshakeHello();
+    declaration.capabilities.insert("capabilityNegotiationV1");declaration.capabilities.insert("controlContextV1");
     declaration.appliedConfigRevision = QStringLiteral("revision-4");
     QVERIFY(client.connectToScada(
         QStringLiteral("127.0.0.1"), server.serverPort(),
@@ -614,6 +702,7 @@ void RuntimeTests::managedTlsPointSnapshotAndIncrementRespectAckBoundary()
                           QStringLiteral("revision-4"));
     projects.replace(0, managedProject);
     welcome.insert(QStringLiteral("projects"), projects);
+    welcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1","controlContextV1"};
     serverSocket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
     const QByteArray begin = takeTlsFrame(serverSocket, &buffer);
     const QByteArray chunk = takeTlsFrame(serverSocket, &buffer);
@@ -675,6 +764,17 @@ void RuntimeTests::managedTlsPointSnapshotAndIncrementRespectAckBoundary()
     QCOMPARE(QJsonDocument::fromJson(secondBatch).object().value(
         QStringLiteral("updates")).toArray().first().toObject().value(
         QStringLiteral("sequence")).toString(), QStringLiteral("2"));
+    QJsonObject query{{"protocolVersion",1},{"messageType","ProtocolControlContextQuery"},{"requestId",QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"projectId","project-a"},{"nodeId","node-1"},{"instanceId",declaration.instanceId},{"sessionEpoch","7"},{"configRevision","revision-4"},
+        {"channelId","input"},{"pointId","point-1"},{"bindingId","binding-1"},{"sourceGeneration","5"},{"commonAddress",1}};
+    const auto generation=service.runtime().channelManager()->statistics({"input"}).value().generation;QVERIFY(generation);QVERIFY(generation!=5);
+    for(int mode=0;mode<5;++mode){auto q=query;q["requestId"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        if(mode==1)q["commonAddress"]=2;if(mode==2)q["sourceGeneration"]="6";if(mode==3)q["bindingId"]="other";if(mode==4)q["configRevision"]="other";
+        serverSocket->write(tlsFrame(QJsonDocument(q).toJson(QJsonDocument::Compact)));
+        const auto reply=QJsonDocument::fromJson(takeTlsFrame(serverSocket,&buffer)).object();
+        QVERIFY(PowerComm::ControlWire::matchesContextResult(reply,q));QCOMPARE(reply["available"].toBool(),mode==0);
+        QCOMPARE(reply["channelGeneration"].toString(),mode==0?QString::number(generation):QStringLiteral("0"));
+    }
     serverSocket->write(tlsFrame(ack(QStringLiteral("4"))));
     QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(), 5000);
 

@@ -15,6 +15,8 @@ struct ControlResult {
     bool succeeded() const { return outcome == ControlOutcome::Success && command.has_value(); }
 };
 enum class ControlDispatchOutcome { NotSent, Sent, ResultUnknown };
+// Internal host policy, never accepted from an HTTP payload.
+enum class ProtocolExecutionPolicy { Disabled, HumanDiscrete };
 
 class ControlService final {
 public:
@@ -28,7 +30,8 @@ public:
     using Clock = std::function<QDateTime()>;
 
     ControlService(IControlRepository &repository, Authorizer authorize,
-        RuntimeProvider runtime, Dispatcher dispatch, bool enabled = false, Clock clock = {});
+        RuntimeProvider runtime, Dispatcher dispatch, bool enabled = false, Clock clock = {},
+        ProtocolExecutionPolicy protocolPolicy = ProtocolExecutionPolicy::Disabled);
     ControlResult request(const ControlRequest &request, const ControlActor &actor,
                           const QDateTime &nowUtc);
     ControlResult requestSceneStep(QStringView projectId, QStringView revisionId,
@@ -48,6 +51,19 @@ public:
     ControlResult expire(QStringView projectId, QStringView commandId,
                          const QDateTime &nowUtc);
 
+    ControlResult observeFeedback(QStringView projectId, QStringView commandId,
+        const realtime::PointPartitionBatch *liveBatch, const QDateTime &nowUtc, bool inputLost = false);
+    // Read-only request preflight; approval and dispatch remain separate operations.
+    QString requestBlockReason(const ControlTarget &target, QStringView projectId,
+        const ControlActor &actor, const QDateTime &nowUtc);
+    // Eligibility inspection only; sending requires dispatchAuthorizationBlockReason.
+    QString executionBlockReason(const ControlCommand &command, const QDateTime &nowUtc);
+    // Worker-only: require the exact durable Dispatching row before and after
+    // fresh authorization. A cached or reconciled command cannot grant a send.
+    QString dispatchAuthorizationBlockReason(const ControlCommand &command, const QDateTime &nowUtc);
+    QString permissiveBlockReason(const ControlTarget &target, QStringView projectId,
+        const ControlActor &actor, const QDateTime &nowUtc);
+
 private:
     ControlResult load(QStringView projectId, QStringView commandId);
     ControlResult transition(ControlCommand command, ControlStatus status,
@@ -63,6 +79,7 @@ private:
     Dispatcher m_dispatch;
     Clock m_clock;
     bool m_enabled = false;
+    ProtocolExecutionPolicy m_protocolPolicy = ProtocolExecutionPolicy::Disabled;
 };
 
 } // namespace powercommscada::control

@@ -175,6 +175,17 @@ bool validateAlarmTransition(const AlarmRule &rule, const AlarmTransition &value
         || pointBytes(value.identity, value.point, value.sequence).isEmpty()) return false;
     if (value.kind == AlarmTransitionKind::Acknowledged) return id(value.operatorId);
     if (!value.operatorId.isEmpty()) return false;
+    if (rule.kind == AlarmConditionKind::HeartbeatTimeout) {
+        if (evaluateAlarmCondition(rule, value.point, false) != AlarmCondition::Normal) return false;
+        if (value.kind == AlarmTransitionKind::Recovered) return value.inputId != u"alarm-heartbeat-timeout";
+        const auto start = value.point.receivedTime, end = value.processedTime;
+        if (value.inputId != u"alarm-heartbeat-timeout" || end.seconds < start.seconds
+            || (end.seconds == start.seconds && end.nanos < start.nanos)) return false;
+        const auto seconds = quint64(end.seconds) - quint64(start.seconds);
+        if (seconds > 86401) return true;
+        const auto nanos = qint64(seconds) * 1000000000LL + qint64(end.nanos) - qint64(start.nanos);
+        return nanos >= qint64(rule.activationDelayMillis) * 1000000LL;
+    }
     return evaluateAlarmCondition(rule, value.point, value.kind == AlarmTransitionKind::Recovered)
         == (value.kind == AlarmTransitionKind::Activated ? AlarmCondition::Abnormal : AlarmCondition::Normal);
 }

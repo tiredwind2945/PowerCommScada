@@ -16,6 +16,11 @@ identity::audit::AuditEvent makeAuditEvent(){
 class TestAuditWriter final:public QObject {
  Q_OBJECT
 private slots:
+ void maintenanceScopeIsExplicitAndBounded(){
+    auto e=makeAuditEvent();e.action="alarm.shelve";e.moduleId="alarm";e.subjectType="alarm";e.details={{"shelvingReason","检修"},{"shelvingScope","rule"}};
+    identity::audit::PreparedAuditEvent out;QVERIFY(identity::audit::AuditWriter::prepare(e,&out));QVERIFY(identity::audit::AuditWriter::verify(out));
+    e.details["shelvingScope"]="global";QVERIFY(!identity::audit::AuditWriter::prepare(e,&out));
+ }
  void packageJobAuditKeepsOnlyCorrelatedEvidence(){
     auto e=makeAuditEvent();e.projectId.clear();e.moduleId="project";e.action="package.job.created";
     e.subjectType="package_job";e.subjectId="package-job-1";e.context.taskId=e.subjectId;

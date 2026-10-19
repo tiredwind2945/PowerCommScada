@@ -145,4 +145,34 @@ QJsonObject encodeAlarmTransitionHistoryJson(const AlarmTransitionQuery &query,
         ? object : QJsonObject{};
 }
 
+QJsonObject encodeAlarmTransitionSnapshotJson(const AlarmTransitionQuery &query,
+                                             const AlarmTransitionSnapshot &snapshot)
+{
+    if (!validateAlarmTransitionQuery(query) || query.afterOrdinal != 0
+        || query.limit != MaximumAlarmHistoryPageRows || snapshot.pages.isEmpty()
+        || snapshot.pages.size() > MaximumAlarmExportPages) return {};
+    auto cursor = query;
+    QJsonArray pages;
+    QSet<QString> ids;
+    qsizetype records = 0, scanned = 0, bytes = 1024;
+    for (qsizetype i = 0; i < snapshot.pages.size(); ++i) {
+        const auto &page = snapshot.pages[i];
+        if (page.nextAfterOrdinal.has_value() != (i + 1 < snapshot.pages.size())) return {};
+        auto object = encodeAlarmTransitionHistoryJson(cursor, page);
+        if (object.isEmpty()) return {};
+        bytes += QJsonDocument(object).toJson(QJsonDocument::Compact).size() + 1;
+        if (bytes > MaximumAlarmExportBytes) return {};
+        for (const auto &record : page.records) {
+            if (ids.contains(record.transition.transitionId)) return {};
+            ids.insert(record.transition.transitionId);
+        }
+        records += page.records.size(); scanned += page.scannedCount;
+        pages.append(object);
+        if (page.nextAfterOrdinal) cursor.afterOrdinal = *page.nextAfterOrdinal;
+    }
+    return {{"schemaVersion", 2}, {"projectId", query.projectId}, {"pointId", query.pointId},
+        {"consistency", "databaseSnapshot"}, {"complete", true},
+        {"recordCount", int(records)}, {"scannedCount", int(scanned)}, {"pages", pages}};
+}
+
 } // namespace powercommscada::alarm

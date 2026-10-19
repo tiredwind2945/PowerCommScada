@@ -8,7 +8,8 @@ namespace powercommscada::app {
 class AutomaticScenePipeline final {
 public:
     static constexpr qsizetype MaximumJobs=64, MaximumUpdates=8192, MaximumBytes=8*1024*1024;
-    AutomaticScenePipeline(ControlHttpBackendFactory,ControlHttpApi::RuntimeProvider,ControlHttpApi::Dispatch,bool enabled);
+    using AlarmPermit = std::function<QString(const alarm::AlarmTransition &)>;
+    AutomaticScenePipeline(ControlHttpBackendFactory,ControlHttpApi::RuntimeProvider,ControlHttpApi::Dispatch,bool enabled,AlarmPermit permit = {});
     ~AutomaticScenePipeline();
     bool live(realtime::PointPartitionBatch);
     bool alarm(const alarm::AlarmTransition &,quint64 epoch);
@@ -18,7 +19,7 @@ public:
     quint64 rejectedCount()const{return m_rejected.load();}
     quint64 completedCount()const{return m_completed.load();}
 private:
-    struct Work { realtime::PointPartitionBatch batch; std::optional<alarm::AlarmTransition> transition; quint64 generation=0; qsizetype bytes=0; };
+    struct Work { realtime::PointPartitionBatch batch; std::optional<alarm::AlarmTransition> transition; quint64 generation=0; qsizetype bytes=0; QString alarmPermit; };
     bool submit(Work);
     void drain();
     void execute(IControlHttpBackend &,const control::ControlTargetSet &,const control::ControlScene &,const Work &,const realtime::PointPartitionUpdate &);
@@ -26,6 +27,7 @@ private:
     ControlHttpApi::RuntimeProvider m_runtime;
     ControlHttpApi::Dispatch m_dispatch;
     bool m_enabled;
+    AlarmPermit m_alarmPermit;
     QThreadPool m_pool;
     QMutex m_mutex;
     std::deque<Work> m_pending;

@@ -37,6 +37,15 @@ struct AlarmTransitionPage
     std::optional<quint64> nextAfterOrdinal;
 };
 
+inline constexpr qsizetype MaximumAlarmExportPages = 64;
+inline constexpr qsizetype MaximumAlarmExportBytes = 16 * 1024 * 1024;
+struct AlarmTransitionSnapshot
+{
+    QVector<AlarmTransitionPage> pages;
+};
+QJsonObject encodeAlarmTransitionSnapshotJson(const AlarmTransitionQuery &query,
+                                             const AlarmTransitionSnapshot &snapshot);
+
 bool validateAlarmTransitionQuery(const AlarmTransitionQuery &query);
 bool matchesAlarmTransitionQuery(const AlarmTransitionQuery &query,
                                  const AlarmTransitionRecord &record);

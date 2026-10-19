@@ -19,6 +19,15 @@
 
 namespace powercommscada::persistence::mysql {
 namespace {
+bool delayReached(realtime::UtcInstant start,realtime::UtcInstant now,quint64 delay)
+{
+    if(now.seconds<start.seconds || (now.seconds==start.seconds && now.nanos<start.nanos))return false;
+    quint64 seconds=quint64(now.seconds)-quint64(start.seconds),nanos=now.nanos;
+    if(nanos<start.nanos){--seconds;nanos+=1000000000;}
+    nanos-=start.nanos;
+    return seconds>delay/1000 || (seconds==delay/1000 && nanos>=(delay%1000)*1000000);
+}
+
 DbError error(DbErrorCode code, QString message, QString diagnostic)
 {
     return {code, std::move(message), std::move(diagnostic), false};
@@ -278,6 +287,49 @@ DbResult<alarm::AlarmTransitionPage> MySqlAlarmRuntimeRepository::queryTransitio
         QStringLiteral("告警历史扫描页无效"), QStringLiteral("MYSQL_ALARM_HISTORY_PAGE_INVALID")));
     return Result::success(std::move(page));
 }
+DbResult<alarm::AlarmTransitionSnapshot> MySqlAlarmRuntimeRepository::exportTransitions(
+    const alarm::AlarmTransitionQuery &request, const std::function<bool()> &authorize)
+{
+    using Result = DbResult<alarm::AlarmTransitionSnapshot>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!alarm::validateAlarmTransitionQuery(request) || request.afterOrdinal != 0
+        || request.limit != alarm::MaximumAlarmHistoryPageRows)
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("快照导出须从起点读取"), QStringLiteral("ALARM_EXPORT_QUERY_INVALID")));
+    const auto denied = [] { return Result::failure(error(DbErrorCode::PermissionDenied,
+        QStringLiteral("告警导出授权已失效"), QStringLiteral("ALARM_EXPORT_DENIED"))); };
+    if (!authorize || !authorize()) return denied();
+    QSqlQuery transaction(m_impl->database);
+    if (!transaction.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        || !transaction.exec(QStringLiteral("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")))
+        return Result::failure(sqlError(QStringLiteral("无法开始告警导出快照"), transaction.lastError(), QStringLiteral("ALARM_EXPORT_BEGIN_FAILED")));
+    struct Rollback { QSqlDatabase &database; ~Rollback() { database.rollback(); } } rollback{m_impl->database};
+    QDeadlineTimer deadline(10000);
+    auto cursor = request;
+    alarm::AlarmTransitionSnapshot snapshot;
+    qsizetype bytes = 1024;
+    while (snapshot.pages.size() < alarm::MaximumAlarmExportPages) {
+        if (!authorize()) return denied();
+        if (deadline.hasExpired()) return Result::failure(error(DbErrorCode::Timeout,
+            QStringLiteral("告警导出超过读取期限，请缩小范围"), QStringLiteral("ALARM_EXPORT_TIMEOUT")));
+        auto page = queryTransitions(cursor);
+        if (!page) return Result::failure(page.error());
+        bytes += QJsonDocument(alarm::encodeAlarmTransitionHistoryJson(cursor, page.value())).toJson(QJsonDocument::Compact).size() + 1;
+        if (bytes > alarm::MaximumAlarmExportBytes) break;
+        const auto next = page.value().nextAfterOrdinal;
+        snapshot.pages.append(page.takeValue());
+        if (deadline.hasExpired()) return Result::failure(error(DbErrorCode::Timeout,
+            QStringLiteral("告警导出超过读取期限，请缩小范围"), QStringLiteral("ALARM_EXPORT_TIMEOUT")));
+        if (!next) {
+            if (!authorize()) return denied();
+            return Result::success(std::move(snapshot));
+        }
+        cursor.afterOrdinal = *next;
+    }
+    return Result::failure(error(DbErrorCode::CapacityExceeded,
+        QStringLiteral("告警导出超过预算，请缩小范围；未生成部分文件"), QStringLiteral("ALARM_EXPORT_LIMIT")));
+}
+
 DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRuntimeRecord &candidate,
     quint64 expectedRowVersion, const std::optional<alarm::AlarmTransition> &transition)
 {
@@ -390,9 +442,9 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
             if(!candidate.state.synchronized && candidate.state.indeterminate){before["synchronized"]=false;before["indeterminate"]=true;before["pendingActive"]=QJsonValue::Null;before["pendingSince"]=QJsonValue::Null;}
             before.remove("shelving");after.remove("shelving");before.remove("rowVersion");after.remove("rowVersion");
             if(transition||!candidate.state.shelving||before!=after
-                ||candidate.state.shelving->occurrenceId!=previous.state.occurrenceId
+                ||candidate.state.shelving->occurrenceId!=(candidate.state.shelving->ruleScope?rule.ruleId:previous.state.occurrenceId)
                 ||(candidate.state.shelving->until.seconds>candidate.state.shelving->time.seconds
-                   &&(!previous.state.active||!previous.state.synchronized||previous.state.indeterminate)))
+                   &&((!candidate.state.shelving->ruleScope&&!previous.state.active)||!previous.state.synchronized||previous.state.indeterminate)))
                 return fail(error(DbErrorCode::InvalidData,QStringLiteral("搁置不得改变告警判定或确认"),QStringLiteral("ALARM_SHELVING_STATE_MISMATCH")));
         }
     }else if(candidate.state.shelving)return fail(error(DbErrorCode::InvalidData,QStringLiteral("搁置缺少告警前态"),QStringLiteral("ALARM_SHELVING_PRIOR_MISSING")));
@@ -413,8 +465,18 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
                     == pointEvidence(candidate.state.identity, *candidate.state.lastPoint, candidate.state.lastSequence)
                 && previous.state.lastSequence == candidate.state.lastSequence;
         } else {
+            const bool timed=transition->inputId==u"alarm-delay" || (rule.kind==alarm::AlarmConditionKind::HeartbeatTimeout && transition->inputId==u"alarm-heartbeat-timeout");
+            const bool desired=transition->kind==alarm::AlarmTransitionKind::Activated;
+            const bool timerEvidence=timed && previous.state.pendingActive && previous.state.pendingSince
+                && *previous.state.pendingActive==desired && !candidate.state.pendingActive
+                && previous.state.lastPoint && candidate.state.lastPoint
+                && candidate.state.lastSequence==previous.state.lastSequence
+                && pointEvidence(previous.state.identity,*previous.state.lastPoint,previous.state.lastSequence)
+                    == pointEvidence(candidate.state.identity,*candidate.state.lastPoint,candidate.state.lastSequence)
+                && delayReached(*previous.state.pendingSince,transition->processedTime,
+                    desired?rule.activationDelayMillis:rule.recoveryDelayMillis);
             valid = valid && previous.state.synchronized && candidate.state.synchronized && !candidate.state.indeterminate
-                && candidate.state.lastSequence > previous.state.lastSequence
+                && (timed?timerEvidence:candidate.state.lastSequence > previous.state.lastSequence)
                 && previous.state.lastPoint && candidate.state.lastPoint
                 && previous.state.lastPoint->sourceGeneration == candidate.state.lastPoint->sourceGeneration;
             if (transition->kind == alarm::AlarmTransitionKind::Activated)
@@ -468,7 +530,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
         audit.context.taskId=operation.operationId;audit.context.configRevision=rule.configRevision;
         audit.context.reasonCode="ALARM_SHELVING_COMMITTED";
         audit.details={{"ruleId",rule.ruleId},{"pointId",rule.pointId},{"rowVersion",QString::number(candidate.state.rowVersion)},
-            {"operationId",operation.operationId},{"shelvingReason",operation.reason},
+            {"operationId",operation.operationId},{"shelvingScope",operation.ruleScope?"rule":"occurrence"},{"shelvingReason",operation.reason},
             {"validFrom",QDateTime::fromSecsSinceEpoch(operation.time.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
             {"validUntil",QDateTime::fromSecsSinceEpoch(operation.until.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
             {"afterDigest",QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(alarm::encodeAlarmShelving(operation)).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())}};

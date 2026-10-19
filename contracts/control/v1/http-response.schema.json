@@ -147,6 +147,9 @@
               "control.cancel"
             ]
           }
+        },
+        "feedbackEvidence": {
+          "$ref": "command.schema.json#/properties/feedbackEvidence"
         }
       }
     },
@@ -179,7 +182,8 @@
           }
         },
         "current": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "当前主体通过服务端申请前检查；不代表审批、发送或设备动作完成，实际操作仍逐次核验。"
         },
         "configRevision": {
           "anyOf": [
@@ -215,13 +219,16 @@
       ],
       "properties": {
         "schemaVersion": {
-          "const": 1
+          "enum": [
+            1,
+            2
+          ]
         },
         "enabled": {
           "type": "boolean"
         },
         "simulationOnly": {
-          "const": true
+          "type": "boolean"
         },
         "targetSet": {
           "$ref": "target-set.schema.json"
@@ -233,7 +240,25 @@
             "$ref": "#/$defs/runtimeState"
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "simulationOnly": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
     },
     "commandResponse": {
       "type": "object",

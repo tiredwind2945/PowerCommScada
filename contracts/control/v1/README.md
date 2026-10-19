@@ -50,3 +50,22 @@ Forward 任务在执行前与提交前各通过 [ControlAuthorizationCheck/Resul
 2026-10-18：目标集增加可选 scenes，见[指定设备与手动场景](scenes.md)。新增 `/api/v1/control/scene-step` 复用 control.request 逐设备授权，不扩大系统主体或现场执行范围；无场景旧配置保持原编码。
 
 自动场景的 trigger、内部 system actor 及新 Forward 能力见[自动场景接口](../../../docs/interfaces/指定设备自动场景联动.md)，既有手动载荷保持兼容。
+
+2026-10-18 新增可选[设备控制许可条件](permissives.md)，纳入命令摘要和最终授权；仍仅模拟执行。
+
+2026-10-18 后续增量：可选独立反馈绑定及证据见[feedback](feedback.md)，协议回执后保持等待，匹配仍为模拟协议完成。
+
+2026-10-18 运行可申请状态：published-targets.runtime.current 表示当前主体通过申请前检查（包括部署开关、目标投退、执行模式、当前授权、已发布配置、节点/来源、许可及反馈可用性）；不表示已经审批或发送。原因码与服务端申请路径一致，只读预检不产生命令或审计写入。提交及最终执行仍重新核验。
+
+协议控制的独立选择/执行挑战格式见 [protocol-authorization.schema.json](protocol-authorization.schema.json)，处理约束见[分阶段授权](../../../docs/interfaces/协议控制分阶段授权.md)。当前为内部授权组件，未注册生产 TLS 能力；不得按已开放协议执行理解。
+
+只读运行上下文消息见[protocol-context.schema.json](protocol-context.schema.json)，通过 `controlContextV1` 协商，中心核对已发布归属、会话与当前点流；见[接口](../../../docs/interfaces/协议控制运行上下文查询.md)。该能力不启用协议设备控制。
+
+协议请求与结果见[protocol-command.schema.json](protocol-command.schema.json)。中心 TLS 会话已有严格上下文、阶段及结果关联；`controlProtocolV1` 尚未由普通应用/CLI 宣告，完整派发仍未开放。见[中心会话接口](../../../docs/interfaces/协议控制中心TLS会话.md)。
+
+
+## 2026-10-18 能力响应 envelope v2
+
+目标读取/保存/操作查证/已发布目录的响应在中心显式开启 protocolEnabled 时使用 schemaVersion=2、simulationOnly=false；未开启继续返回 schemaVersion=1、simulationOnly=true。http-response.schema.json 同时描述两个 envelope，v1 不接受 false；目标集、命令、请求与动作 schemaVersion 继续为1，URL不变。旧客户端必须拒绝未知 envelope，不得将协议执行显示为模拟。新客户端兼容v1/v2并逐目标核对运行状态和权限。
+
+开关为宿主配置，不属于浏览器请求。协议仅人类离散目标，自动主体、设定值及独立反馈暂不接入；消息与逐阶段授权仍用原 protocol-command/authorization/context 契约。部署与验证见[显式启用](../../../docs/interfaces/协议控制显式启用.md)。

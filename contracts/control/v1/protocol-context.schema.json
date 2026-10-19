@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "messageType",
+        "requestId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "configRevision",
+        "channelId",
+        "pointId",
+        "bindingId",
+        "sessionEpoch",
+        "sourceGeneration",
+        "commonAddress"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "messageType": {
+          "const": "ProtocolControlContextQuery"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "configRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pointId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "bindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "maxLength": 20
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "maxLength": 20
+        },
+        "commonAddress": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "messageType",
+        "requestId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "configRevision",
+        "channelId",
+        "pointId",
+        "bindingId",
+        "sessionEpoch",
+        "sourceGeneration",
+        "commonAddress",
+        "available",
+        "channelGeneration"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "messageType": {
+          "const": "ProtocolControlContextResult"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "configRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pointId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "bindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "maxLength": 20
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "maxLength": 20
+        },
+        "commonAddress": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "channelGeneration": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "maxLength": 20
+        }
+      }
+    }
+  ]
+}

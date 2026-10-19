@@ -1,5 +1,6 @@
 #include "managedscadatlsclient.h"
 #include "controlsimulationguard.h"
+#include <powercomm/controlwire/ProtocolContext.h>
 #include "infrastructure/repositories/controlsimulationrepository.h"
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
@@ -194,6 +195,7 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
         m_welcomeDeadline.stop();
         startPointStream();
         if (!m_active) return;
+        if (!startProtocolControl()) { close(); return; }
         if (m_hello.capabilities.contains(QStringLiteral("eventBatch"))
             && m_configService && m_configService->eventQueue()
             && !m_configService->actualRevision().isEmpty()) {
@@ -227,6 +229,16 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     if (readOnlyRecovery && messageType != QStringLiteral("QueryConfigState")) {
         close();
         return;
+    }
+    if(messageType=="ProtocolControlRequest"){receiveProtocolControl(document.object());return;}
+    if(messageType=="ProtocolControlAuthorizationResult"){receiveProtocolAuthorization(document.object());return;}
+    if(!m_protocolRequest.isEmpty()&&(messageType=="ControlRequest"||messageType=="PrepareConfig"||messageType=="ActivateConfig"||messageType=="QueryConfigState")){close();return;}
+    if(messageType=="ProtocolControlContextQuery"){
+        const auto query=document.object();
+        if(!m_welcome||!m_welcome->negotiatedCapabilities.contains("controlContextV1")||!PowerComm::ControlWire::validContextQuery(query)
+            ||query["nodeId"]!=QJsonValue(m_welcome->nodeId)||query["instanceId"]!=QJsonValue(m_welcome->instanceId)
+            ||query["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch))){close();return;}
+        send(QJsonDocument(PowerComm::ControlWire::contextResult(query,protocolContextGeneration(query))).toJson(QJsonDocument::Compact));return;
     }
     if (messageType == QStringLiteral("ControlAuthorizationResult")) {
         const auto result=document.object();const auto id=result.value("requestId").toString();
@@ -264,6 +276,26 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     } else {
         close();
     }
+}
+
+quint64 ManagedScadaTlsClient::protocolContextGeneration(const QJsonObject &q) const {
+    if(!m_active||!m_socket.isEncrypted()||!m_welcome||!m_configService||m_dataSuspendedByActivation||!m_pointSource||!m_pointSource->canStream()
+        ||q["projectId"].toString()!=m_configService->activeProjectId()||q["configRevision"].toString()!=m_configService->actualRevision()
+        ||m_welcome->expectedConfigRevisions.value(m_configService->activeProjectId())!=m_configService->actualRevision())return 0;
+    const auto binding=m_pointSource->bindings().constFind(q["pointId"].toString());const auto observation=m_pointSource->latest().constFind(q["pointId"].toString());
+    if(binding==m_pointSource->bindings().cend()||observation==m_pointSource->latest().cend()||binding->id.value!=q["bindingId"].toString()
+        ||binding->channelId.value!=q["channelId"].toString()||QString::number(observation->propagation.originGeneration)!=q["sourceGeneration"].toString())return 0;
+    const auto &quality=observation->current.quality;
+    if(quality.validity!=PowerComm::App::Validity::Good||quality.oldData||quality.blocked||quality.substituted||quality.failure||quality.inconsistent||quality.test)return 0;
+    auto &runtime=m_configService->runtime();
+    for(const auto &channel:runtime.project().channels){
+        if(channel.id.value!=q["channelId"].toString())continue;
+        if(!channel.enabled||channel.protocol!=PowerComm::App::ProtocolKind::Iec104||channel.role!=PowerComm::App::ChannelRole::Client
+            ||int(std::get<PowerComm::App::Iec104ClientConfig>(channel.config).commonAddress)!=q["commonAddress"].toInt())return 0;
+        const auto stats=runtime.channelManager()->statistics(channel.id);
+        return stats&&stats.value().state==PowerComm::App::ChannelState::Running?stats.value().generation:0;
+    }
+    return 0;
 }
 
 bool ManagedScadaTlsClient::controlAllowed(const QJsonObject &r) const
@@ -633,6 +665,7 @@ void ManagedScadaTlsClient::close()
 {
     if (!m_active) return;
     m_active = false;
+    stopProtocolControl();
     m_welcomeDeadline.stop();
     m_pointPumpTimer.stop();
     m_pointAckDeadline.stop();

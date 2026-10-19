@@ -266,6 +266,9 @@ Result AlarmEventRecovery::prepare(const event::EventConsumerPage &page,const Po
         for(auto it=state.rules.begin();it!=state.rules.end();++it) {
             auto &t=it.value();if(t.rule.pointId!=*e.pointId)continue;
             auto gap=[&](AlarmRecoveryGapCode code){auto r=makeRecord(cp.stream,e,raw,t.rule,processedTime);r.gapCode=code;return append(r);};
+            if(t.rule.kind==AlarmConditionKind::HeartbeatTimeout) {
+                reset(&t);if(!gap(AlarmRecoveryGapCode::IncompleteInputBoundary))return invalid(persistence::DbErrorCode::CapacityExceeded);continue;
+            }
             if(e.sourceGeneration==0) {reset(&t);if(!gap(AlarmRecoveryGapCode::InvalidBindingOrType))return invalid(persistence::DbErrorCode::CapacityExceeded);continue;}
             bool baselineGap=false;ForwardEvent previous;
             if(t.event) {

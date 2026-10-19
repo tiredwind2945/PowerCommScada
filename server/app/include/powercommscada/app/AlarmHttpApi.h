@@ -36,6 +36,9 @@ public:
     virtual persistence::DbResult<QVector<alarm::AlarmTransitionRecord>> events(QStringView projectId, QStringView revisionId, QStringView ruleId, qsizetype limit, quint64 afterOrdinal) = 0;
     virtual persistence::DbResult<alarm::AlarmTransitionPage> history(const alarm::AlarmTransitionQuery &)
     { return persistence::DbResult<alarm::AlarmTransitionPage>::failure({persistence::DbErrorCode::Unavailable, {}, {}, true}); }
+    virtual persistence::DbResult<alarm::AlarmTransitionSnapshot> exportSnapshot(
+        const alarm::AlarmTransitionQuery &, const std::function<bool()> &)
+    { return persistence::DbResult<alarm::AlarmTransitionSnapshot>::failure({persistence::DbErrorCode::Unavailable, {}, {}, true}); }
     virtual persistence::DbResult<QVector<alarm::AlarmRecoveryStoredRecord>> recovery(QStringView, QStringView, qsizetype, quint64)
     { return persistence::DbResult<QVector<alarm::AlarmRecoveryStoredRecord>>::failure({persistence::DbErrorCode::Unavailable, {}, {}, true}); }
     virtual persistence::DbResult<QVector<alarm::AlarmRecoveryAnchorView>> anchors(QStringView, QStringView, qsizetype, quint64)
@@ -66,12 +69,14 @@ public:
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> states(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> events(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> historySnapshotExport(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> historyExport(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> history(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> recovery(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> anchors(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> anchorReplay(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> checkpointReplay(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> maintenance(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> shelve(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> acknowledge(const transport::HttpRequest &);
     void resume();
@@ -79,7 +84,7 @@ public:
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
-    enum class Operation { Draft, Save, States, Events, History, HistoryExport, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge, Shelve };
+    enum class Operation { Draft, Save, States, Events, History, HistoryExport, HistorySnapshotExport, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge, Shelve, Maintenance };
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Operation);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;

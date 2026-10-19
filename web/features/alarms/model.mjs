@@ -1,8 +1,8 @@
-export const conditionNames = Object.freeze({booleanEquals:'遥信状态',doublePointEquals:'双点状态',analogHigh:'遥测上限',analogLow:'遥测下限',qualityAbnormal:'质量异常',integerHigh:'整数遥测上限',integerLow:'整数遥测下限'});
+export const conditionNames = Object.freeze({booleanEquals:'遥信状态',doublePointEquals:'双点状态',analogHigh:'遥测上限',analogLow:'遥测下限',qualityAbnormal:'质量异常',integerHigh:'整数遥测上限',integerLow:'整数遥测下限',heartbeatTimeout:'专用心跳点超时',compound:'同点数值复合条件'});
 export const severityNames = Object.freeze({information:'提示',warning:'一般',major:'重要',critical:'紧急'});
 export const severityLabel = rule => severityNames[rule?.severity] || '未分级';
-export const ruleSchemaVersion = rule => Object.hasOwn(rule,'severity') ? 3 : integerKind(rule.kind)?2:1;
-export function withSeverity(rule,severity){const next={...rule};if(severity){next.schemaVersion=3;next.severity=severity;next.guidance=next.guidance||'';}else{delete next.severity;delete next.guidance;next.schemaVersion=integerKind(next.kind)?2:1;}return next;}
+export const ruleSchemaVersion = rule => rule.kind==='compound'?5:rule.kind==='heartbeatTimeout'?4:Object.hasOwn(rule,'severity') ? 3 : integerKind(rule.kind)?2:1;
+export function withSeverity(rule,severity){const next={...rule};if(severity){next.schemaVersion=next.kind==='compound'?5:next.kind==='heartbeatTimeout'?4:3;next.severity=severity;next.guidance=next.guidance||'';}else{delete next.severity;delete next.guidance;next.schemaVersion=next.kind==='compound'?5:next.kind==='heartbeatTimeout'?4:integerKind(next.kind)?2:1;}return next;}
 export const integerKind = kind => ['integerHigh','integerLow'].includes(kind);
 export const numericKind = kind => ['analogHigh','analogLow','integerHigh','integerLow'].includes(kind);
 export function compareIntegerBoundary(value,boundary){const number=BigInt(value),whole=BigInt(Math.trunc(boundary));return number<whole?-1:number>whole?1:boundary>Math.trunc(boundary)?-1:boundary<Math.trunc(boundary)?1:0;}
@@ -14,24 +14,34 @@ export function createRule(projectId, revisionId) {
 }
 export function validateRule(rule) {
   if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return ['告警规则格式不符合当前版本。'];
-  const expected=rule.schemaVersion===3?[...keys,'severity','guidance']:keys;
+  const expected=[3,4,5].includes(rule.schemaVersion)?[...keys,'severity','guidance',...(rule.kind==='compound'?['combination','conditions']:[])]:keys;
   if(Object.keys(rule).length!==expected.length || Object.keys(rule).some(key=>!expected.includes(key)) || rule.schemaVersion!==ruleSchemaVersion(rule))return ['告警规则格式不符合当前版本。'];
-  if(rule.schemaVersion===3 && (!Object.hasOwn(severityNames,rule.severity)||typeof rule.guidance!=='string'||rule.guidance.length>1024||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(rule.guidance)))return ['告警等级无效或处置提示超过 1024 字符/包含控制字符。'];
+  if([3,4,5].includes(rule.schemaVersion) && (!Object.hasOwn(severityNames,rule.severity)||typeof rule.guidance!=='string'||rule.guidance.length>1024||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(rule.guidance)))return ['告警等级无效或处置提示超过 1024 字符/包含控制字符。'];
   if (keys.slice(1,9).some(key=>!validId(rule[key]))) return ['工程、节点、规则、版本与绑定 ID 须为有效稳定 ID。'];
   if (!Object.hasOwn(conditionNames,rule.kind) || typeof rule.booleanValue !== 'boolean' || !['on','off'].includes(rule.doublePointValue)) return ['告警条件类型无效。'];
   if (!Number.isFinite(rule.threshold) || !Number.isFinite(rule.hysteresis) || rule.hysteresis < 0 || !Number.isFinite(rule.threshold-rule.hysteresis) || !Number.isFinite(rule.threshold+rule.hysteresis)) return ['阈值和回差须为有效数值，回差不能为负。'];
   if (!numericKind(rule.kind) && (rule.threshold !== 0 || rule.hysteresis !== 0)) return ['状态与质量规则不使用模拟量阈值。'];
   if (rule.hysteresis > 0 && (['analogHigh','integerHigh'].includes(rule.kind) && rule.threshold-rule.hysteresis === rule.threshold || ['analogLow','integerLow'].includes(rule.kind) && rule.threshold+rule.hysteresis === rule.threshold)) return ['回差太小，不能形成不同的恢复边界。'];
   if (['activationDelayMillis','recoveryDelayMillis'].some(key=>!Number.isInteger(rule[key]) || rule[key]<0 || rule[key]>86400000)) return ['激活和恢复延时须为 0～86400000 毫秒整数。'];
+  if(rule.kind==='heartbeatTimeout' && (rule.activationDelayMillis<100 || rule.recoveryDelayMillis!==0))return ['专用心跳超时须为100～86400000毫秒，恢复延时须为0。'];
+  if(rule.kind==='compound'){
+    if(!['all','any'].includes(rule.combination)||!Array.isArray(rule.conditions)||rule.conditions.length<2||rule.conditions.length>8)return ['复合条件须为全部/任一满足，且有2～8项。'];
+    const integer=integerKind(rule.conditions[0]?.kind);
+    for(const item of rule.conditions){
+      if(!item || typeof item!=='object' || Object.keys(item).length!==3 || !['kind','threshold','hysteresis'].every(key=>Object.hasOwn(item,key)) || !numericKind(item.kind) || integerKind(item.kind)!==integer)return ['子条件须为同一种整数或浮点来源的上下限。'];
+      const {conditions,combination,...base}=rule;
+      if(validateRule({...base,...item,schemaVersion:3}).length)return ['子条件阈值或回差无效。'];
+    }
+  }
   return [];
 }
 export function stateLabel(state) {
   const status = state.active ? '活动' : state.occurrenceId ? '已恢复' : '正常';
   const confirmation = state.occurrenceId ? (state.acknowledged ? '已确认' : '未确认') : '无待确认记录';
-  return `${status} · ${confirmation}${state.shelvingActive?' · 已搁置':''}${!state.synchronized ? ' · 陈旧 / 待同步' : state.indeterminate ? ' · 判定不确定' : ''}`;
+  return `${status} · ${confirmation}${state.shelvingActive?(state.shelving?.scope==='rule'?' · 规则检修抑制':' · 已搁置'):''}${!state.synchronized ? ' · 陈旧 / 待同步' : state.indeterminate ? ' · 判定不确定' : ''}`;
 }
 export function validateShelving(value){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='occurrenceId,operationId,operatorId,reason,time,until')return false;
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==(value.scope==='rule'?'occurrenceId,operationId,operatorId,reason,scope,time,until':'occurrenceId,operationId,operatorId,reason,time,until'))return false;
   if(!['occurrenceId','operationId','operatorId'].every(key=>validId(value[key]))||typeof value.reason!=='string'||!value.reason.trim()||value.reason.length>512||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value.reason)||!validTime(value.time)||!validTime(value.until))return false;
   const seconds=BigInt(value.until.seconds)-BigInt(value.time.seconds);
   return value.until.nanos===value.time.nanos&&seconds>=0n&&seconds<=86400n;
@@ -124,7 +134,22 @@ function validHistoryTransition(item,query,projectId) {
     if(rule.kind==='qualityAbnormal')abnormal=abnormalQuality;
     else {
       if(abnormalQuality)return false;
-      if(rule.kind==='booleanEquals'){if(value.kind!=='singlePoint')return false;abnormal=value.value===rule.booleanValue;}
+      if(rule.kind==='compound'){
+        if(value.kind!==(integerKind(rule.conditions[0].kind)?'int64':'float64'))return false;
+        const results=rule.conditions.map(item=>{
+          const high=['analogHigh','integerHigh'].includes(item.kind),recovery=transition.kind==='recovered'&&item.hysteresis>0;
+          const boundary=recovery?(high?item.threshold-item.hysteresis:item.threshold+item.hysteresis):item.threshold;
+          const comparison=integerKind(item.kind)?compareIntegerBoundary(value.value,boundary):value.value<boundary?-1:value.value>boundary?1:0;
+          return high?(recovery?comparison>0:comparison>=0):(recovery?comparison<0:comparison<=0);
+        });
+        abnormal=rule.combination==='all'?results.every(Boolean):results.some(Boolean);
+      }
+      else if(rule.kind==='heartbeatTimeout'){
+        if(value.kind!=='singlePoint')return false;
+        abnormal=transition.kind==='activated';
+        if(abnormal ? transition.inputId!=='alarm-heartbeat-timeout' || instantNanos(transition.processedTime)-instantNanos(transition.point.receivedTime)<BigInt(rule.activationDelayMillis)*1000000n : transition.inputId==='alarm-heartbeat-timeout')return false;
+      }
+      else if(rule.kind==='booleanEquals'){if(value.kind!=='singlePoint')return false;abnormal=value.value===rule.booleanValue;}
       else if(rule.kind==='doublePointEquals'){if(value.kind!=='doublePoint' || !['on','off'].includes(value.value))return false;abnormal=value.value===rule.doublePointValue;}
       else if(integerKind(rule.kind)){
         if(value.kind!=='int64')return false;
@@ -158,6 +183,18 @@ export function validateAlarmHistoryPage(body,projectId,input) {
     previous=BigInt(item.ordinal);ids.add(item.transition.transitionId);
   }
   return true;
+}
+export function validateAlarmHistorySnapshot(body,projectId,input) {
+  const query=normalizeAlarmHistoryQuery(input);
+  if(!query || query.afterOrdinal!=='0' || query.limit!==100 || !exactKeys(body,['schemaVersion','projectId','pointId','consistency','complete','recordCount','scannedCount','pages']) || body.schemaVersion!==2 || body.projectId!==projectId || body.pointId!==query.pointId || body.consistency!=='databaseSnapshot' || body.complete!==true || !Array.isArray(body.pages) || !body.pages.length || body.pages.length>64)return false;
+  let afterOrdinal='0',records=0,scanned=0;const ids=new Set();
+  for(let index=0;index<body.pages.length;index++) {
+    const page=body.pages[index];
+    if(!validateAlarmHistoryPage(page,projectId,{...query,afterOrdinal}) || (page.nextAfterOrdinal!==null)!==(index+1<body.pages.length))return false;
+    for(const item of page.events){if(ids.has(item.transition.transitionId))return false;ids.add(item.transition.transitionId);}
+    records+=page.events.length;scanned+=page.scannedCount;afterOrdinal=page.nextAfterOrdinal;
+  }
+  return body.recordCount===records && body.scannedCount===scanned && new TextEncoder().encode(JSON.stringify(body)).length<=16*1024*1024;
 }
 function validReplayEvent(event,pointId,revisionId) {
   return exactKeys(event,['eventId','eventKind','pointId','bindingId','channelId','sourceGeneration','sequence','sourceEventId','sourceSequence','effectiveConfigRevision','origin','value','quality','sourceTime','receivedTime']) && event.eventKind==='pointTransition' && ['eventId','pointId','bindingId','channelId','effectiveConfigRevision'].every(key=>validId(event[key])) && event.pointId===pointId && event.effectiveConfigRevision===revisionId && positiveVersion(event.sourceGeneration) && positiveVersion(event.sequence) && (event.sourceEventId===null || typeof event.sourceEventId==='string' && event.sourceEventId.length>0 && event.sourceEventId.length<=256) && (event.sourceSequence===null || validVersion(event.sourceSequence)) && ['live','replay'].includes(event.origin) && validValue(event.value) && validQuality(event.quality) && (event.sourceTime===null || validTime(event.sourceTime,true)) && validTime(event.receivedTime);
@@ -223,4 +260,13 @@ export function validateCheckpointReplayReport(report,projectId,pointId,startOrd
   const projection={...report,schemaVersion:1,rules:report.rules.map(result=>Object.fromEntries(originalRules.map(key=>[key,result[key]]))),transitions:report.transitions.map(transition=>({...transition,occurrenceOrigin:transition.occurrenceOrigin==='checkpoint'?'snapshot':transition.occurrenceOrigin,occurrenceId:transition.occurrenceOrigin==='checkpoint'?'0'.repeat(64):transition.occurrenceId}))};
   if(!validateAnchorReplayReport(projection,projectId,pointId,startOrdinal,endOrdinal))return false;
   return new TextEncoder().encode(JSON.stringify(report)).length<=4*1024*1024;
+}
+
+export function withCompound(rule,integer=false){
+ const prefix=integer?'integer':'analog';
+ return {...rule,schemaVersion:5,kind:'compound',severity:rule.severity||'warning',guidance:rule.guidance||'',threshold:0,hysteresis:0,combination:'any',conditions:[{kind:prefix+'Low',threshold:0,hysteresis:0},{kind:prefix+'High',threshold:100,hysteresis:0}]};
+}
+export function sameAlarmRule(left,right){
+ return !validateRule(left).length&&!validateRule(right).length&&Object.keys(left).every(key=>key==='conditions'?
+   left.conditions.length===right.conditions.length&&left.conditions.every((item,i)=>['kind','threshold','hysteresis'].every(field=>item[field]===right.conditions[i][field])):left[key]===right[key]);
 }

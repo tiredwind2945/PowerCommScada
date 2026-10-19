@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 
 #include "powercommscada/integration/forward/ConfigPublication.h"
 #include "powercommscada/integration/forward/ConfigState.h"
@@ -52,6 +53,10 @@ public:
     // The caller persists send intent and reauthorizes before invoking this.
     // Simulation is explicitly negotiated; this never uses data Publish.
     bool sendControl(const QJsonObject &request);
+    // Read-only, at most one outstanding query; no command dispatch or authorization.
+    bool queryProtocolControlContext(const QJsonObject &query);
+    bool sendProtocolControl(const QJsonObject &request);
+    bool sendProtocolControlAuthorization(const QJsonObject &result);
     bool sendControlAuthorization(const QJsonObject &result);
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
@@ -66,6 +71,9 @@ signals:
         std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void configResultReceived(const ForwardConfigResult &result);
     void configStateReceived(const ConfigState &state);
+    void protocolControlAuthorizationRequested(const QJsonObject &check);
+    void protocolControlResultReceived(const QJsonObject &result);
+    void protocolControlContextReceived(const QJsonObject &result);
     void controlResultReceived(const QJsonObject &result);
     void controlAuthorizationRequested(const QJsonObject &request);
     void pointStateChanged(const QString &projectId);
@@ -79,6 +87,7 @@ private:
                        ActualUnknown, Closed };
     void receive(const QByteArray &payload);
     void close();
+    bool protocolContextCurrent(const QJsonObject &query) const;
     bool matchingContext(const ForwardConfigContext &context) const;
     bool sendReceivedPointAck(QStringView projectId);
 
@@ -95,6 +104,14 @@ private:
     ForwardConfigContext m_pending;
     std::optional<ConfigStateQuery> m_stateQuery;
     bool m_stateReplyReceived = false;
+    QHash<QString,QHash<QString,TrustedSnapshotBinding>> m_controlBindings;
+    QJsonObject m_contextQuery;
+    QJsonObject m_protocolContext,m_protocolPending,m_protocolCheck,m_protocolQuery;
+    QElapsedTimer m_protocolContextElapsed,m_protocolCheckElapsed;
+    QString m_protocolPhase="select",m_protocolSelectNonce;
+    bool m_protocolDenied=false;
+    quint64 m_protocolSerial=0;
+    QElapsedTimer m_contextElapsed;
     QHash<QString, QString> m_controlPending;
     QHash<QString, QString> m_controlHashes;
     Stage m_stage = Stage::Hello;

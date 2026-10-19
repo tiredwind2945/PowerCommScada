@@ -4,7 +4,7 @@ export const permissionNames = {
   'identity.password.change_self': '修改自己的密码', 'audit.read': '查询审计', 'audit.export': '导出审计',
   'equipment.read': '查看设备', 'equipment.edit': '编辑设备', 'project.structure.edit': '编辑工程结构', 'project.read': '查询工程', 'project.edit': '编辑工程', 'project.validate': '校验工程', 'project.publish': '发布工程', 'project.rollback': '回滚工程', 'project.activate': '激活工程', 'project.import': '导入工程', 'project.export': '导出工程',
   'point.read': '读取点值', 'point.edit': '编辑点表', 'channel.edit': '编辑通道', 'forwarding.read': '查看转发', 'forwarding.edit': '编辑转发', 'screen.view': '查看画面', 'screen.edit': '编辑画面', 'rule.edit': '编辑规则',
-  'alarm.read': '查询告警', 'alarm.export': '导出告警', 'alarm.ack': '确认告警', 'alarm.shelve': '搁置告警', 'event.read': '查询事件', 'event.export': '导出事件', 'history.read': '查询历史', 'history.export': '导出历史',
+  'alarm.read': '查询告警', 'alarm.export': '导出告警', 'alarm.ack': '确认告警', 'alarm.shelve': '告警搁置与检修抑制', 'event.read': '查询事件', 'event.export': '导出事件', 'history.read': '查询历史', 'history.export': '导出历史',
   'control.read': '查询控制目标与命令', 'control.edit': '编辑设备控制目标与场景', 'control.request': '申请设备与场景控制', 'control.approve': '审批控制', 'control.cancel': '取消控制', 'backup.full.export': '导出完整备份', 'backup.full.restore': '恢复完整备份',
   'secret.use': '使用机密引用', 'secret.import': '导入机密', 'secret.export': '导出机密', 'diagnostics.read': '读取诊断', 'logs.read': '读取日志', 'protocol.trace': '跟踪报文', 'network.test': '网络测试',
   'channel.restart': '重启通道', 'protocol.interrogate': '总召唤', 'protocol.timeSync': '时间同步', 'simulation.manage': '管理仿真', 'deployment.manage': '管理部署', 'database.configure': '配置数据库'
@@ -31,7 +31,7 @@ export function groupedPermissions(keys, search = '') {
 
 export const auditActions = {
     'control.target.save': '保存控制目标草稿', 'control.request': '申请设备控制', 'control.approve': '审批设备控制', 'control.cancel': '取消未发送控制', 'control.dispatch': '准备发送控制', 'control.result': '留存控制结果',
-    'identity.bootstrap': '初始化管理员', 'identity.recovery': '恢复管理员资格', 'equipment.directory.save': '保存设备目录', 'alarm.ack': '确认告警', 'alarm.shelve': '搁置或解除告警', 'alarm.activated': '告警激活', 'alarm.recovered': '告警恢复', 'project.publication.create': '创建发布任务', 'project.publication.transition': '变更发布阶段', 'project.publication.applied': '确认发布生效', 'project.publication.recovery': '恢复发布任务', 'project.publication.reconcile': '核查发布状态', 'iam.capabilities.read': '读取管理能力', 'iam.user.list': '查询账号', 'iam.role.list': '查询角色', 'iam.binding.list': '查询角色范围', 'iam.system.list': '查询系统主体', 'iam.permission.list': '查询权限字典', 'audit.query': '查询审计', 'identity.login': '登录', 'identity.logout': '退出登录', 'identity.password.change': '自助修改密码',
+    'identity.bootstrap': '初始化管理员', 'identity.recovery': '恢复管理员资格', 'equipment.directory.save': '保存设备目录', 'alarm.ack': '确认告警', 'alarm.shelve': '设置或解除告警搁置/检修抑制', 'alarm.activated': '告警激活', 'alarm.recovered': '告警恢复', 'project.publication.create': '创建发布任务', 'project.publication.transition': '变更发布阶段', 'project.publication.applied': '确认发布生效', 'project.publication.recovery': '恢复发布任务', 'project.publication.reconcile': '核查发布状态', 'iam.capabilities.read': '读取管理能力', 'iam.user.list': '查询账号', 'iam.role.list': '查询角色', 'iam.binding.list': '查询角色范围', 'iam.system.list': '查询系统主体', 'iam.permission.list': '查询权限字典', 'audit.query': '查询审计', 'identity.login': '登录', 'identity.logout': '退出登录', 'identity.password.change': '自助修改密码',
     'iam.user.create': '创建账号', 'iam.user.update': '修改账号',
     'iam.role.create': '创建角色', 'iam.role.update': '修改角色',
     'iam.binding.create': '分配角色与范围', 'iam.binding.update': '修改角色与范围',

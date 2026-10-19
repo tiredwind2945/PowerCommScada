@@ -400,7 +400,7 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
     if (!previous.value()) return fail(failure(DbErrorCode::NotFound, QStringLiteral("CONTROL_COMMAND_NOT_FOUND")));
     const auto &old = *previous.value();
     if (old.archived || old.rowVersion != expectedRowVersion || !sameControlCommandIdentity(old,next)
-        || !controlTransitionAllowed(old.status,next.status) || next.createdAtUtc != old.createdAtUtc
+        || !controlTransitionAllowed(old.status,next.status) || !controlEvidenceTransitionAllowed(old,next) || next.createdAtUtc != old.createdAtUtc
         || next.updatedAtUtc < old.updatedAtUtc || next.executionGeneration < old.executionGeneration)
         return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_TRANSITION_CAS_CONFLICT")));
     const bool approval = old.status == ControlStatus::AwaitingApproval && next.status == ControlStatus::Ready;
@@ -452,6 +452,16 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
     if (authorize && !authorize()) return fail(failure(DbErrorCode::PermissionDenied, QStringLiteral("CONTROL_AUTHORIZATION_REVOKED")));
     const auto committed = m_impl->commit(); if (!committed) return Result::failure(committed.error());
     return Result::success(next);
+}
+
+DbResult<QVector<ControlCommand>> MySqlControlRepository::pendingFeedback(QStringView projectId){
+    using Result=DbResult<QVector<ControlCommand>>;const auto thread=m_impl->check();if(!thread)return Result::failure(thread.error());
+    QSqlQuery query(m_impl->database);
+    query.prepare(selectCommands+QStringLiteral("WHERE archived=FALSE AND command_status='sent' AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(command_json USING utf8mb4),'$.reasonCode'))='CONTROL_FEEDBACK_PENDING' ")
+        +(projectId.isEmpty()?QString{}:QStringLiteral("AND project_id=? "))+QStringLiteral("ORDER BY deadline_at,project_id,command_id LIMIT 100"));
+    if(!projectId.isEmpty())query.addBindValue(projectId.toString());
+    if(!query.exec())return Result::failure(sqlFailure(query.lastError(),QStringLiteral("CONTROL_FEEDBACK_READ_FAILED")));
+    QVector<ControlCommand> result;while(query.next()){auto value=readCommand(query);if(!value)return Result::failure(value.error());result.append(value.takeValue());}return Result::success(result);
 }
 
 DbResult<quint64> MySqlControlRepository::reconcileInterrupted(const QDateTime &nowUtc)

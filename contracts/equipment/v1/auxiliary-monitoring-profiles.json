@@ -1,0 +1,1012 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "fireController",
+      "label": "消防主机",
+      "module": "fire",
+      "topology": "controller",
+      "initialRole": "fire",
+      "roles": [
+        {
+          "id": "fire",
+          "label": "火警",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "火警",
+          "off": "无火警",
+          "tone": "danger"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        },
+        {
+          "id": "supervisory",
+          "label": "监管",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "监管报警",
+          "off": "无监管报警",
+          "tone": "warning"
+        },
+        {
+          "id": "disabled",
+          "label": "屏蔽",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已屏蔽",
+          "off": "未屏蔽",
+          "tone": "warning"
+        },
+        {
+          "id": "started",
+          "label": "启动",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已启动",
+          "off": "未启动",
+          "tone": "warning"
+        },
+        {
+          "id": "feedback",
+          "label": "反馈",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已反馈",
+          "off": "未反馈",
+          "tone": "normal"
+        },
+        {
+          "id": "automatic",
+          "label": "手自动",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动",
+          "tone": "normal"
+        },
+        {
+          "id": "mainPowerFault",
+          "label": "主电故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "主电故障",
+          "off": "主电正常",
+          "tone": "danger"
+        },
+        {
+          "id": "backupPowerFault",
+          "label": "备电故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "备电故障",
+          "off": "备电正常",
+          "tone": "danger"
+        },
+        {
+          "id": "online",
+          "label": "主机通信",
+          "types": ["single_point"],
+          "units": [""],
+          "required": false,
+          "on": "通信正常",
+          "off": "通信异常",
+          "tone": "normal",
+          "offTone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "fireDevice",
+      "label": "消防末端",
+      "module": "fire",
+      "topology": "fireDevice",
+      "initialRole": "fire",
+      "roles": [
+        {
+          "id": "fire",
+          "label": "火警",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "火警",
+          "off": "无火警",
+          "tone": "danger"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        },
+        {
+          "id": "supervisory",
+          "label": "监管",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "监管报警",
+          "off": "无监管报警",
+          "tone": "warning"
+        },
+        {
+          "id": "disabled",
+          "label": "屏蔽",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已屏蔽",
+          "off": "未屏蔽",
+          "tone": "warning"
+        },
+        {
+          "id": "started",
+          "label": "启动",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已启动",
+          "off": "未启动",
+          "tone": "warning"
+        },
+        {
+          "id": "feedback",
+          "label": "反馈",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已反馈",
+          "off": "未反馈",
+          "tone": "normal"
+        },
+        {
+          "id": "automatic",
+          "label": "手自动",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动",
+          "tone": "normal"
+        }
+      ]
+    },
+    {
+      "id": "fireWater",
+      "label": "消防水系统",
+      "module": "fire",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "level",
+          "label": "消防水位",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "m"
+          ],
+          "required": false
+        },
+        {
+          "id": "pressure",
+          "label": "消防水压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "MPa",
+            "kPa"
+          ],
+          "required": false
+        },
+        {
+          "id": "powerFault",
+          "label": "消防电源故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "电源故障",
+          "off": "电源正常",
+          "tone": "danger"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "intrusion",
+      "label": "入侵防区设备",
+      "module": "security",
+      "topology": "security",
+      "roles": [
+        {
+          "id": "intrusion",
+          "label": "入侵报警",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "入侵报警",
+          "off": "未触发",
+          "tone": "danger"
+        },
+        {
+          "id": "armed",
+          "label": "布防反馈",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已布防",
+          "off": "已撤防",
+          "tone": "normal"
+        },
+        {
+          "id": "tamper",
+          "label": "防拆",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "防拆报警",
+          "off": "无防拆",
+          "tone": "danger"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "access",
+      "label": "门禁监视设备",
+      "module": "security",
+      "topology": "security",
+      "roles": [
+        {
+          "id": "open",
+          "label": "门开启",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "开启",
+          "off": "关闭",
+          "tone": "normal"
+        },
+        {
+          "id": "locked",
+          "label": "锁闭反馈",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已锁闭",
+          "off": "未锁闭",
+          "tone": "normal"
+        },
+        {
+          "id": "timeout",
+          "label": "开门超时",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "开启超时",
+          "off": "未超时",
+          "tone": "warning"
+        },
+        {
+          "id": "tamper",
+          "label": "防拆",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "防拆报警",
+          "off": "无防拆",
+          "tone": "danger"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "camera",
+      "label": "视频源监视",
+      "module": "security",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "online",
+          "label": "视频源在线",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "在线",
+          "off": "离线",
+          "tone": "normal",
+          "offTone": "warning"
+        },
+        {
+          "id": "recording",
+          "label": "录像反馈",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "录像中",
+          "off": "未录像",
+          "tone": "normal"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "patrol",
+      "label": "巡视设备监视",
+      "module": "monitoring",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "online",
+          "label": "巡视设备在线",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "在线",
+          "off": "离线",
+          "tone": "normal",
+          "offTone": "warning"
+        },
+        {
+          "id": "running",
+          "label": "巡视任务运行",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "运行中",
+          "off": "未运行",
+          "tone": "normal"
+        },
+        {
+          "id": "result",
+          "label": "巡视结果原值",
+          "types": [
+            "enumeration",
+            "text"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "transformer",
+      "label": "变压器监测",
+      "module": "monitoring",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "oilTemperature",
+          "label": "油温",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ],
+          "required": false
+        },
+        {
+          "id": "hydrogen",
+          "label": "氢气浓度",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "ppm"
+          ],
+          "required": false
+        },
+        {
+          "id": "acetylene",
+          "label": "乙炔浓度",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "ppm"
+          ],
+          "required": false
+        },
+        {
+          "id": "ironCurrent",
+          "label": "铁芯接地电流",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "mA",
+            "A"
+          ],
+          "required": false
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "gis",
+      "label": "GIS 气室监测",
+      "module": "monitoring",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "pressure",
+          "label": "气室压力",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "MPa",
+            "kPa"
+          ],
+          "required": false
+        },
+        {
+          "id": "density",
+          "label": "气体密度",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "kg/m³",
+            "kg/m3"
+          ],
+          "required": false
+        },
+        {
+          "id": "temperature",
+          "label": "气室温度",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ],
+          "required": false
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "arrester",
+      "label": "避雷器监测",
+      "module": "monitoring",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "leakageCurrent",
+          "label": "泄漏电流",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "mA",
+            "A"
+          ],
+          "required": false
+        },
+        {
+          "id": "resistiveCurrent",
+          "label": "阻性电流",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "mA",
+            "A"
+          ],
+          "required": false
+        },
+        {
+          "id": "dischargeCount",
+          "label": "放电计数",
+          "types": [
+            "counter"
+          ],
+          "units": [
+            "",
+            "次"
+          ],
+          "required": false
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "breaker",
+      "label": "断路器监测",
+      "module": "monitoring",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "operationCount",
+          "label": "动作计数",
+          "types": [
+            "counter"
+          ],
+          "units": [
+            "",
+            "次"
+          ],
+          "required": false
+        },
+        {
+          "id": "pressure",
+          "label": "机构压力",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "MPa",
+            "kPa"
+          ],
+          "required": false
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "dcPower",
+      "label": "直流电源监测",
+      "module": "power",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "voltage",
+          "label": "直流电压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "V"
+          ],
+          "required": true
+        },
+        {
+          "id": "current",
+          "label": "直流电流",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "A"
+          ],
+          "required": false
+        },
+        {
+          "id": "batteryVoltage",
+          "label": "蓄电池电压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "V"
+          ],
+          "required": false
+        },
+        {
+          "id": "groundFault",
+          "label": "接地故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "接地故障",
+          "off": "无接地故障",
+          "tone": "danger"
+        },
+        {
+          "id": "acLoss",
+          "label": "交流失电",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "交流失电",
+          "off": "交流供电",
+          "tone": "danger"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "acPower",
+      "label": "交流电源监测",
+      "module": "power",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "voltage",
+          "label": "交流电压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "V"
+          ],
+          "required": true
+        },
+        {
+          "id": "current",
+          "label": "交流电流",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "A"
+          ],
+          "required": false
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    },
+    {
+      "id": "ups",
+      "label": "UPS 专业监视",
+      "module": "power",
+      "topology": "none",
+      "roles": [
+        {
+          "id": "outputVoltage",
+          "label": "输出电压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "V"
+          ],
+          "required": true
+        },
+        {
+          "id": "inputVoltage",
+          "label": "输入电压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "V"
+          ],
+          "required": false
+        },
+        {
+          "id": "batteryVoltage",
+          "label": "电池电压",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "V"
+          ],
+          "required": false
+        },
+        {
+          "id": "load",
+          "label": "负载率",
+          "types": [
+            "analog"
+          ],
+          "units": [
+            "%"
+          ],
+          "required": false
+        },
+        {
+          "id": "bypass",
+          "label": "旁路状态",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "旁路投入",
+          "off": "旁路未投入",
+          "tone": "warning"
+        },
+        {
+          "id": "fault",
+          "label": "设备故障",
+          "types": [
+            "single_point"
+          ],
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障",
+          "tone": "danger"
+        }
+      ]
+    }
+  ]
+}

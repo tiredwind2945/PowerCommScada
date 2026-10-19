@@ -1,4 +1,6 @@
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
+#include <powercomm/controlwire/ProtocolContext.h>
+#include <powercomm/controlwire/ProtocolCommand.h>
 #include <QJsonDocument>
 #include <QUuid>
 #include <QJsonObject>
@@ -65,7 +67,7 @@ bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) con
 
 bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
-    if (m_stateQuery || !m_anchorPending.isEmpty() || m_stage != Stage::Ready || !matchingContext(request.context)
+    if (!m_protocolPending.isEmpty() || m_stateQuery || !m_anchorPending.isEmpty() || m_stage != Stage::Ready || !matchingContext(request.context)
         || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
                != request.expectedActualRevision
         || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
@@ -101,7 +103,7 @@ bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
 bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
 {
     const auto *active = welcome();
-    if (m_stage != Stage::Ready || !m_anchorPending.isEmpty() || m_stateQuery || !active
+    if (!m_protocolPending.isEmpty() || m_stage != Stage::Ready || !m_anchorPending.isEmpty() || m_stateQuery || !active
         || !m_hello.capabilities.contains(QStringLiteral("configStateQuery"))
         || query.nodeId != active->nodeId || query.instanceId != active->instanceId
         || query.sessionEpoch != active->sessionEpoch
@@ -113,12 +115,67 @@ bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
     return true;
 }
 
+bool ForwardTlsSession::protocolContextCurrent(const QJsonObject &q) const {
+    const auto *w=welcome();if(!PowerComm::ControlWire::validContextQuery(q)||m_stage!=Stage::Ready||m_stateQuery||!w
+        ||!w->negotiatedCapabilities.contains("controlContextV1")||q["nodeId"]!=QJsonValue(w->nodeId)||q["instanceId"]!=QJsonValue(w->instanceId)
+        ||q["sessionEpoch"]!=QJsonValue(QString::number(w->sessionEpoch)))return false;
+    const auto project=q["projectId"].toString();const auto revision=q["configRevision"].toString();
+    if(w->expectedConfigRevisions.value(project)!=revision||reportedActualRevision()!=revision)return false;
+    const auto bindings=m_controlBindings.constFind(project);if(bindings==m_controlBindings.cend())return false;
+    const auto binding=bindings->constFind(q["pointId"].toString());
+    if(binding==bindings->cend()||binding->bindingId!=q["bindingId"].toString()||binding->channelId!=q["channelId"].toString()||binding->sourceProtocol!="iec104")return false;
+    const auto snapshot=pointSnapshot(project);if(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current
+        ||snapshot->sessionEpoch!=w->sessionEpoch||snapshot->identity.configRevision!=revision)return false;
+    const auto point=snapshot->points.constFind(q["pointId"].toString());
+    return point!=snapshot->points.cend()&&point->bindingId==binding->bindingId&&QString::number(point->sourceGeneration)==q["sourceGeneration"].toString()
+        &&point->quality.validity==realtime::Validity::Good&&point->quality.freshness==realtime::Freshness::Fresh&&!point->quality.test&&!point->quality.substituted;
+}
+bool ForwardTlsSession::queryProtocolControlContext(const QJsonObject &query){
+    if(QThread::currentThread()!=thread()||!m_contextQuery.isEmpty()||!m_protocolPending.isEmpty()||!protocolContextCurrent(query))return false;
+    if(!m_connection->send(QJsonDocument(query).toJson(QJsonDocument::Compact)))return false;
+    m_protocolContext={};m_protocolContextElapsed.invalidate();
+    m_contextQuery=query;m_contextElapsed.start();const auto id=query["requestId"];
+    QTimer::singleShot(1500,this,[this,id]{if(!m_contextQuery.isEmpty()&&m_contextQuery["requestId"]==id)close();});
+    return true;
+}
+
+bool ForwardTlsSession::sendProtocolControl(const QJsonObject &request){
+    if(QThread::currentThread()!=thread()||!welcome()||!welcome()->negotiatedCapabilities.contains("controlProtocolV1")
+        ||!m_protocolPending.isEmpty()||!m_controlPending.isEmpty()||!m_protocolContextElapsed.isValid()||m_protocolContextElapsed.elapsed()>=1500)return false;
+    const auto execution=PowerComm::ControlWire::requestExecution(request);if(!execution)return false;
+    auto query=m_protocolContext;query.remove("available");query.remove("channelGeneration");query["messageType"]="ProtocolControlContextQuery";
+    const auto &e=*execution;const auto t=e.command["target"].toObject();
+    if(!protocolContextCurrent(query)||m_protocolContext["available"]!=QJsonValue(true)||m_protocolContext["channelGeneration"]!=request["channelGeneration"]
+        ||query["projectId"]!=request["projectId"]||query["nodeId"]!=request["nodeId"]||query["instanceId"]!=request["instanceId"]||query["sessionEpoch"]!=request["sessionEpoch"]
+        ||query["configRevision"]!=QJsonValue(e.configRevision)||query["channelId"]!=QJsonValue(e.channelId)||query["pointId"]!=t["pointId"]
+        ||query["bindingId"]!=QJsonValue(e.bindingId)||query["sourceGeneration"]!=QJsonValue(e.sourceGeneration)||query["commonAddress"]!=QJsonValue(e.commonAddress))return false;
+    const auto now=QDateTime::currentDateTimeUtc();if(e.deadline<=now||e.deadline>now.addSecs(300))return false;
+    m_protocolContext={};m_protocolContextElapsed.invalidate();
+    if(!m_connection->send(QJsonDocument(request).toJson(QJsonDocument::Compact)))return false;
+    m_protocolPending=request;m_protocolQuery=query;m_protocolCheck={};m_protocolPhase="select";m_protocolDenied=false;m_protocolSelectNonce.clear();
+    const auto serial=++m_protocolSerial;
+    QTimer::singleShot(int(now.msecsTo(e.deadline)),this,[this,serial]{if(!m_protocolPending.isEmpty()&&m_protocolSerial==serial)close();});
+    return true;
+}
+bool ForwardTlsSession::sendProtocolControlAuthorization(const QJsonObject &result){
+    if(QThread::currentThread()!=thread()||m_stage!=Stage::Ready||m_stateQuery||m_protocolPending.isEmpty()||m_protocolCheck.isEmpty()
+        ||!m_protocolCheckElapsed.isValid()||m_protocolCheckElapsed.elapsed()>=1500||!protocolContextCurrent(m_protocolQuery))return false;
+    auto echo=result;echo.remove("authorized");echo.remove("grantUntil");echo["messageType"]="ProtocolControlAuthorizationCheck";
+    if(result.size()!=13||result["messageType"]!=QJsonValue("ProtocolControlAuthorizationResult")||!result["authorized"].isBool()||echo!=m_protocolCheck)return false;
+    const auto deadline=QDateTime::fromString(m_protocolPending["command"].toObject()["deadline"].toString(),Qt::ISODateWithMs);
+    if(result["authorized"].toBool()? !PowerComm::ControlWire::granted(result,m_protocolCheck,QDateTime::currentDateTimeUtc(),deadline):result["grantUntil"]!=QJsonValue(""))return false;
+    if(!m_connection->send(QJsonDocument(result).toJson(QJsonDocument::Compact)))return false;
+    if(!result["authorized"].toBool())m_protocolDenied=true;
+    if(m_protocolPhase=="select"){m_protocolSelectNonce=m_protocolCheck["requestId"].toString();m_protocolPhase="execute";}else m_protocolPhase="done";
+    m_protocolCheck={};m_protocolCheckElapsed.invalidate();return true;
+}
+
 bool ForwardTlsSession::sendControl(const QJsonObject &request)
 {
     const auto *active = welcome();
     const auto id = request.value("commandId").toString();
     const auto project = request.value("projectId").toString();
-    if (m_stage != Stage::Ready || m_stateQuery || !active || id.isEmpty()
+    if (m_stage != Stage::Ready || m_stateQuery || !m_protocolPending.isEmpty() || !active || id.isEmpty()
         || m_controlPending.size() >= 16 || m_controlPending.contains(id)
         || !active->negotiatedCapabilities.contains("controlSimulationV1")
         || request.value("nodeId").toString() != active->nodeId
@@ -209,6 +266,7 @@ void ForwardTlsSession::receive(const QByteArray &payload)
             return;
         }
         m_hello = std::move(hello);
+        m_controlBindings=peer->publishedPointBindings;
         for (auto it = peer->publishedPointBindings.cbegin();
              it != peer->publishedPointBindings.cend(); ++it) {
             if (m_guard.welcome()->expectedConfigRevisions.value(it.key()).isEmpty()
@@ -239,6 +297,26 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     const QJsonDocument document = QJsonDocument::fromJson(payload);
     const QJsonObject object = document.object();
     const QString type = object.value(QStringLiteral("messageType")).toString();
+    if(type=="ProtocolControlAuthorizationCheck"){
+        if(m_stage!=Stage::Ready||m_stateQuery||m_protocolPending.isEmpty()||m_protocolDenied||!m_protocolCheck.isEmpty()
+            ||!protocolContextCurrent(m_protocolQuery)||QDateTime::fromString(m_protocolPending["command"].toObject()["deadline"].toString(),Qt::ISODateWithMs)<=QDateTime::currentDateTimeUtc()
+            ||!PowerComm::ControlWire::checkMatchesRequest(object,m_protocolPending)||object["phase"].toString()!=m_protocolPhase
+            ||object["requestId"].toString()==m_protocolSelectNonce){close();return;}
+        m_protocolCheck=object;m_protocolCheckElapsed.start();const auto nonce=object["requestId"];const auto serial=m_protocolSerial;
+        QTimer::singleShot(1500,this,[this,nonce,serial]{if(m_protocolSerial==serial&&!m_protocolCheck.isEmpty()&&m_protocolCheck["requestId"]==nonce)close();});
+        emit protocolControlAuthorizationRequested(object);return;
+    }
+    if(type=="ProtocolControlResult"){
+        if(m_stage!=Stage::Ready||m_protocolPending.isEmpty()||!PowerComm::ControlWire::resultMatchesRequest(object,m_protocolPending)
+            ||(object["state"]==QJsonValue("protocol_completed")&&(m_protocolPhase!="done"||m_protocolDenied))){close();return;}
+        m_protocolPending={};m_protocolCheck={};m_protocolQuery={};m_protocolCheckElapsed.invalidate();emit protocolControlResultReceived(object);return;
+    }
+    if(type=="ProtocolControlContextResult"){
+        if(m_contextQuery.isEmpty()||!m_contextElapsed.isValid()||m_contextElapsed.elapsed()>=1500
+            ||!PowerComm::ControlWire::matchesContextResult(object,m_contextQuery)||!protocolContextCurrent(m_contextQuery)){close();return;}
+        m_protocolContext=object;m_protocolContextElapsed.start();
+        m_contextQuery={};m_contextElapsed.invalidate();emit protocolControlContextReceived(object);return;
+    }
     if (type == QStringLiteral("ControlAuthorizationCheck")) {
         const auto *active=welcome();const auto id=object.value("commandId").toString();
         if(!active || m_stage!=Stage::Ready || object.size()!=9 || object.value("protocolVersion")!=QJsonValue(1)
@@ -415,6 +493,9 @@ void ForwardTlsSession::close()
     m_helloDeadline.stop();
     m_guard.clear();
     m_anchorPending.clear();
+    m_contextQuery={};m_contextElapsed.invalidate();m_controlBindings.clear();
+    m_protocolContext={};m_protocolPending={};m_protocolCheck={};m_protocolQuery={};++m_protocolSerial;
+    m_protocolContextElapsed.invalidate();m_protocolCheckElapsed.invalidate();
     m_snapshotHashes.clear();
     m_anchorProjects.clear();
     for (const auto &receiver : m_pointReceivers)

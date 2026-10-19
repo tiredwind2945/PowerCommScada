@@ -48,6 +48,9 @@ class EquipmentDirectoryTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void auxiliaryMonitoringChecksTopologyPolarityAndReadiness();
+    void fireReadOnlyAllowsProvidedRolesWithoutFabricatedSummary();
+    void auxiliaryMonitoringRejectsMalformedAndPreservesOutput();
     void emptyLegacyDirectoryHasExplicitSchema();
     void auxiliaryPresentationIsExplicitBoundedAndBackwardCompatible();
     void identifiersUseStrict64CharacterAsciiBoundaries();
@@ -63,6 +66,89 @@ private slots:
     void enforcesAllBudgets();
     void validatesRecordOwnershipDigestAndReceipt();
 };
+
+namespace {
+EquipmentDirectory monitoredDirectory() {
+    auto d = sample(); d.equipment.clear();
+    for (const auto &pair : {qMakePair("controller", "fireController"), qMakePair("detector", "fireDevice"),
+                            qMakePair("camera", "camera"), qMakePair("door", "access")}) {
+        Equipment e; e.equipmentId = QString::fromLatin1(pair.first); e.name = e.equipmentId;
+        e.stationId = "station-1"; e.areaId = "bay"; e.category = "general";
+        e.configurationStatus = ConfigurationStatus::Ready;
+        e.pointSlots.append({"signal", "renamable", {PointSemantic::SinglePoint}, "", false});
+        e.pointBindings.append({e.equipmentId + "-binding", "signal", "point-1"});
+        AuxiliaryMonitoring m; m.profileId = QString::fromLatin1(pair.second);
+        m.signalBindings.append({m.profileId == "camera" ? "online" : m.profileId == "access" ? "open" : "fire", "signal", false});
+        if (m.profileId == "fireDevice") { m.controllerEquipmentId = "controller"; m.circuit = "loop-1"; m.relatedEquipmentIds = {"camera"}; }
+        if (m.profileId == "fireDevice" || m.profileId == "access") m.zoneAreaId = "bay";
+        e.auxiliaryMonitoring = m; d.equipment.append(e);
+    }
+    return d;
+}
+}
+void EquipmentDirectoryTest::auxiliaryMonitoringChecksTopologyPolarityAndReadiness() {
+    auto d = monitoredDirectory(); QString error;
+    QVERIFY2(validateEquipmentDirectory(d, &error), qPrintable(error));
+    EquipmentDirectory decoded;
+    QVERIFY(decodeEquipmentDirectory(encodeEquipmentDirectory(d), &decoded));
+    QVERIFY(decoded.equipment[1].auxiliaryMonitoring->signalBindings[0].activeValue.has_value());
+    QCOMPARE(*decoded.equipment[1].auxiliaryMonitoring->signalBindings[0].activeValue, false);
+    const auto reject = [&](auto change) { auto invalid = d; change(invalid); return !validateEquipmentDirectory(invalid); };
+    QVERIFY(reject([](auto &x) { x.equipment.removeAt(0); }));
+    QVERIFY(reject([](auto &x) { x.equipment[0].auxiliaryMonitoring->profileId = "camera"; }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].stationId = "station-2"; x.equipment[1].areaId.clear(); }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].auxiliaryMonitoring->zoneAreaId = "room"; }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].auxiliaryMonitoring->circuit.clear(); }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].auxiliaryMonitoring->signalBindings[0].activeValue.reset(); }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].pointSlots[0].allowedPointTypes = {PointSemantic::Analog}; }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].pointSlots[0].unit = "V"; }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].auxiliaryMonitoring->relatedEquipmentIds.append("camera"); }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].auxiliaryMonitoring->relatedEquipmentIds = {"door"}; }));
+    QVERIFY(reject([](auto &x) { x.equipment[2].auxiliaryMonitoring->relatedEquipmentIds = {"camera"}; }));
+    QVERIFY(reject([](auto &x) { x.equipment[2].auxiliaryMonitoring->externalSystemId = "video"; }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].pointBindings.clear(); }));
+    QVERIFY(reject([](auto &x) { x.equipment[1].auxiliaryMonitoring->signalBindings.append(x.equipment[1].auxiliaryMonitoring->signalBindings[0]); }));
+    d.equipment[1].configurationStatus = ConfigurationStatus::Pending;
+    d.equipment[1].auxiliaryMonitoring->signalBindings.clear();
+    d.equipment[1].auxiliaryMonitoring->controllerEquipmentId.clear();
+    d.equipment[1].auxiliaryMonitoring->circuit.clear();
+    d.equipment[1].auxiliaryMonitoring->zoneAreaId.clear();
+    QVERIFY(validateEquipmentDirectory(d));
+}
+void EquipmentDirectoryTest::auxiliaryMonitoringRejectsMalformedAndPreservesOutput() {
+    const auto d = monitoredDirectory(); auto preserved = sample();
+    const auto original = encodeEquipmentDirectory(preserved);
+    const auto change = [&](const char *key, QJsonValue value) {
+        auto o = equipmentDirectoryToJson(d); auto instances = o["equipment"].toArray();
+        auto e = instances[1].toObject(); auto m = e["auxiliaryMonitoring"].toObject();
+        m[QLatin1String(key)] = value; e["auxiliaryMonitoring"] = m; instances[1] = e; o["equipment"] = instances;
+        return json(o);
+    };
+    for (const auto &payload : {change("schemaVersion", 2), change("approved", true), change("signals", "bad"),
+            change("relatedEquipmentIds", QJsonArray{3}), change("circuit", "loop\n"),
+            change("signals", QJsonArray{QJsonObject{{"role", "fire"}, {"slotId", "signal"}, {"activeValue", 0}}})}) {
+        QVERIFY(!decodeEquipmentDirectory(payload, &preserved));
+        QCOMPARE(encodeEquipmentDirectory(preserved), original);
+    }
+}
+
+void EquipmentDirectoryTest::fireReadOnlyAllowsProvidedRolesWithoutFabricatedSummary() {
+    auto d = monitoredDirectory(); QString error;
+    d.equipment[0].auxiliaryMonitoring->signalBindings[0].role = "online";
+    for (const auto &role : {QStringLiteral("feedback"), QStringLiteral("supervisory")}) {
+        d.equipment[1].auxiliaryMonitoring->signalBindings[0].role = role;
+        QVERIFY2(validateEquipmentDirectory(d, &error), qPrintable(error));
+        EquipmentDirectory decoded;
+        QVERIFY(decodeEquipmentDirectory(encodeEquipmentDirectory(d), &decoded));
+        QCOMPARE(decoded.equipment[0].auxiliaryMonitoring->signalBindings[0].role, QStringLiteral("online"));
+        QCOMPARE(decoded.equipment[1].auxiliaryMonitoring->signalBindings.size(), 1);
+        QCOMPARE(decoded.equipment[1].auxiliaryMonitoring->signalBindings[0].role, role);
+    }
+    d.equipment[0].auxiliaryMonitoring->signalBindings[0].activeValue.reset();
+    QVERIFY(!validateEquipmentDirectory(d));
+    d.equipment[0].auxiliaryMonitoring->signalBindings.clear();
+    QVERIFY(!validateEquipmentDirectory(d));
+}
 
 void EquipmentDirectoryTest::emptyLegacyDirectoryHasExplicitSchema()
 {

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v1/protocol-authorization.schema.json",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "messageType",
+        "requestId",
+        "commandId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "phase",
+        "requestSha256",
+        "executionSha256"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "messageType": {
+          "const": "ProtocolControlAuthorizationCheck"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "maxLength": 20
+        },
+        "phase": {
+          "enum": [
+            "select",
+            "execute"
+          ]
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "executionSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolVersion",
+        "messageType",
+        "requestId",
+        "commandId",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "phase",
+        "requestSha256",
+        "executionSha256",
+        "authorized",
+        "grantUntil"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "messageType": {
+          "const": "ProtocolControlAuthorizationResult"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "maxLength": 20
+        },
+        "phase": {
+          "enum": [
+            "select",
+            "execute"
+          ]
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "executionSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "authorized": {
+          "type": "boolean"
+        },
+        "grantUntil": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "authorized": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "grantUntil": {
+                "format": "date-time"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "grantUntil": {
+                "const": ""
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

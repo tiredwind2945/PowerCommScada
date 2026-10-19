@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char AuxiliaryMonitoringProfiles[] = R"pcaux(@AUXILIARY_MONITORING_PROFILES@)pcaux";

@@ -257,7 +257,7 @@ set_tests_properties(powercommscada_integration_mysql_identity_maintenance PROPE
     TIMEOUT 120 LABELS "integration;mysql;database;identity;audit"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 
-add_executable(powercommscada_integration_mysql_control test_mysql_control.cpp)
-target_link_libraries(powercommscada_integration_mysql_control PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_control Qt6::Test Qt6::Sql)
+add_executable(powercommscada_integration_mysql_control test_mysql_control.cpp protocol_control_loop.cpp)
+target_link_libraries(powercommscada_integration_mysql_control PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_control powercommforwarder_scada Qt6::Test Qt6::Sql)
 add_test(NAME powercommscada_integration_mysql_control COMMAND powercommscada_integration_mysql_control)
 set_tests_properties(powercommscada_integration_mysql_control PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;control")

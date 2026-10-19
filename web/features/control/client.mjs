@@ -7,7 +7,7 @@ export function createControlClient(context,fetcher=globalThis.fetch){
   const query=values=>new URLSearchParams({projectId:context.projectId,...values}).toString();
   const write=(body,signal)=>({method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify(body)});
   function targets(body,revisionId=context.revisionId){
-    if(!exactKeys(body,['schemaVersion','targetSet'],['enabled','simulationOnly','runtime']) || body.schemaVersion!==1 || Object.hasOwn(body,'enabled') && typeof body.enabled!=='boolean' || Object.hasOwn(body,'simulationOnly') && body.simulationOnly!==true || Object.hasOwn(body,'runtime') && (!Array.isArray(body.runtime) || body.runtime.length!==0) || !validateTargetSet(body.targetSet,context.projectId,revisionId))fail('控制目标返回的工程、版本或内容不匹配。');
+    if(!exactKeys(body,['schemaVersion','targetSet'],['enabled','simulationOnly','runtime']) || ![1,2].includes(body.schemaVersion) || body.schemaVersion===2 && (typeof body.enabled!=='boolean'||typeof body.simulationOnly!=='boolean') || Object.hasOwn(body,'enabled') && typeof body.enabled!=='boolean' || Object.hasOwn(body,'simulationOnly') && (typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true) || Object.hasOwn(body,'runtime') && (!Array.isArray(body.runtime) || body.runtime.length!==0) || !validateTargetSet(body.targetSet,context.projectId,revisionId))fail('控制目标返回的工程、版本或内容不匹配。');
     return body.targetSet;
   }
   function command(body,commandId){
@@ -27,7 +27,7 @@ export function createControlClient(context,fetcher=globalThis.fetch){
     },
     async published(signal){
       const body=await request(`/api/v1/control/published-targets?${query({})}`,{signal});
-      if(!exactKeys(body,['schemaVersion','enabled','simulationOnly','targetSet','runtime']) || body.schemaVersion!==1 || typeof body.enabled!=='boolean' || body.simulationOnly!==true || !validateTargetSet(body.targetSet,context.projectId) || !Array.isArray(body.runtime) || body.runtime.length!==body.targetSet.targets.length)fail('控制能力或已发布目标返回不匹配。');
+      if(!exactKeys(body,['schemaVersion','enabled','simulationOnly','targetSet','runtime']) || ![1,2].includes(body.schemaVersion) || typeof body.enabled!=='boolean' || typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true || !validateTargetSet(body.targetSet,context.projectId) || !Array.isArray(body.runtime) || body.runtime.length!==body.targetSet.targets.length)fail('控制能力或已发布目标返回不匹配。');
       const remaining=new Set(body.targetSet.targets.map(target=>target.targetId));
       if(body.runtime.some(item=>!exactKeys(item,['targetId','current','configRevision','sourceGeneration','executionGeneration','reasonCode','availableActions']) || !remaining.delete(item.targetId) || typeof item.current!=='boolean' || !(item.configRevision==='' || validId(item.configRevision)) || !(item.sourceGeneration==='' && !item.current || validVersion(item.sourceGeneration) && (!item.current || item.sourceGeneration!=='0')) || !validVersion(item.executionGeneration) || typeof item.reasonCode!=='string' || item.reasonCode.length>128 || !validActions(item.availableActions)))fail('控制目标运行观测范围或代次无效。');
       return body;

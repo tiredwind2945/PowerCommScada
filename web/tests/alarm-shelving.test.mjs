@@ -23,3 +23,12 @@ test('current reminder requires consecutive current observations and never treat
  reminder.reset();reminder.observe([item],0);
  assert.equal(reminder.observe([{...item,rule:{...item.rule,projectId:'other'}}],5000).sound,false);
 });
+test('rule maintenance uses v2, scope identity and current reminder suppression across occurrences',async()=>{
+ const item=record();item.state.occurrenceId='new-occurrence';item.state.shelving={...shelf(),scope:'rule',occurrenceId:'rule'};item.state.shelvingActive=true;
+ assert.equal(validateShelving(item.state.shelving),true);assert.equal(validateShelving({...item.state.shelving,scope:'global'}),false);
+ let sent;const client=createAlarmClient({projectId:'p',csrfToken:'csrf'},async(url,options)=>{assert.equal(url,'/api/v2/alarms/shelve');sent=JSON.parse(options.body);return {ok:true,status:200,json:async()=>({schemaVersion:1,projectId:'p',configRevision:'r',record:item})};});
+ await client.shelve('rule','rule','id','1',900,'现场检修',undefined,'rule');assert.equal(sent.schemaVersion,2);assert.equal(sent.scope,'rule');
+ const reminder=createCurrentReminder();assert.equal(reminder.observe([item],0).count,0);assert.equal(reminder.observe([item],5000).sound,false);
+ item.state.shelvingActive=false;assert.equal(reminder.observe([item],10000).sound,false);assert.equal(reminder.observe([item],15000).sound,true);
+ await assert.rejects(client.shelve('rule','occurrence','id','1',900,'现场检修',undefined,'rule'),error=>error.status===400);
+});

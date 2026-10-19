@@ -80,6 +80,11 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     equipment::PointSlot ambient; ambient.slotId = "temperature"; ambient.name = "环境温度";
     ambient.allowedPointTypes = {equipment::PointSemantic::Analog}; ambient.unit = "degC";
     breaker.pointSlots.append(ambient); breaker.pointBindings.append({"ambient-ref", ambient.slotId, temperature.pointId});
+    equipment::AuxiliaryMonitoring monitoring;
+    monitoring.profileId = "access"; monitoring.zoneAreaId = area.areaId;
+    monitoring.externalSystemId = "access-system"; monitoring.externalObjectId = "external-door-1";
+    monitoring.signalBindings.append({"open", position.slotId, false});
+    breaker.auxiliaryMonitoring = monitoring;
     directory.equipment.append(breaker);
     equipment::EquipmentDirectoryRecord record; record.projectId = p.projectId; record.revisionId = draft.revisionId;
     record.directoryJson = equipment::encodeEquipmentDirectory(directory);
@@ -140,7 +145,8 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     for (int index = 0; index < 3; ++index) {
         auto invalid = directory;
         if (index == 0) invalid.equipment[0].pointBindings[0].pointId = "missing-point";
-        if (index == 1) invalid.equipment[0].pointSlots[0].allowedPointTypes = {equipment::PointSemantic::Analog};
+        // Keep the monitoring slot valid; the actual target point has the wrong type.
+        if (index == 1) invalid.equipment[0].pointBindings[0].pointId = "temperature";
         if (index == 2) invalid.equipment[0].pointSlots[1].unit = "K";
         auto invalidRecord = record; invalidRecord.directoryJson = equipment::encodeEquipmentDirectory(invalid);
         rejected = repository->saveDraft(invalidRecord, 1, 5, QStringLiteral("invalid-%1").arg(index), u"engineer-1");
@@ -177,6 +183,12 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     const auto published = repository->findPublished(p.projectId); QVERIFY(published && published.value());
     equipment::EquipmentDirectory publishedDirectory;
     QVERIFY(equipment::decodeEquipmentDirectory(published.value()->directoryJson, &publishedDirectory));
+    QVERIFY(publishedDirectory.equipment[0].auxiliaryMonitoring.has_value());
+    const auto &publishedMonitoring = *publishedDirectory.equipment[0].auxiliaryMonitoring;
+    QCOMPARE(publishedMonitoring.profileId, QString("access"));
+    QCOMPARE(publishedMonitoring.zoneAreaId, QString("bay-1"));
+    QCOMPARE(*publishedMonitoring.signalBindings[0].activeValue, false);
+    QCOMPARE(publishedMonitoring.externalObjectId, QString("external-door-1"));
     QVERIFY(publishedDirectory.auxiliaryModules.has_value());
     QCOMPARE(*publishedDirectory.auxiliaryModules, (QStringList{"fire", "environment"}));
     QCOMPARE(published.value()->rowVersion, quint64(2));

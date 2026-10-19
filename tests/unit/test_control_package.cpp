@@ -25,6 +25,7 @@ class ControlPackageTest final : public QObject {
     Q_OBJECT
 private slots:
     void automaticReferenceRewrites();
+    void permissiveReferenceRewrite();
     void targetBackupAndSafeImport();
     void cloneAndCorruptionAreAtomic();
     void commandBackupPreservesApprovalButCannotExecute();
@@ -98,5 +99,29 @@ void ControlPackageTest::targetOperationEvidenceCoverageAndDiscard() {
     QCOMPARE(project::ControlTargetOperationPackageCodec::descriptor().coverage,QVector<project::PackageCoverage>{project::PackageCoverage::FullBackup});
     QCOMPARE(project::ControlTargetPackageCodec::descriptor().coverage.size(),2);
 }
+void ControlPackageTest::permissiveReferenceRewrite(){
+    auto set=sourceSet();set.targets[0].permissives={{"remote","remote-point","remote-binding","1",true}};
+    set.targets[0].feedback=control::ControlFeedback{"feedback-point","feedback-binding","1",true,5000};
+    set.targets[0].executionMode="protocol";set.targets[0].protocolControl=control::ControlProtocol{"command-channel",1,500,true};
+    const auto bytes=project::ControlTargetPackageCodec::encode(set);control::ControlTargetSet restored;
+    QVERIFY(project::ControlTargetPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,{},&restored));
+    QCOMPARE(control::encodeControlTargetSet(restored),control::encodeControlTargetSet(set));
+    project::ReferenceRewriteMap map;
+    map.add(u"project",u"project-1",u"copy");map.add(u"projectRevision",u"revision-1",u"copy-r");map.add(u"controlTarget",u"open-1",u"copy-t");
+    map.add(u"equipment",u"breaker-1",u"copy-e");map.add(u"logicalPoint",u"point-1",u"copy-p");map.add(u"sourceBinding",u"binding-1",u"copy-b");
+    QVERIFY(!project::ControlTargetPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,map,&restored));
+    map.add(u"logicalPoint",u"remote-point",u"copy-remote");map.add(u"sourceBinding",u"remote-binding",u"copy-remote-binding");
+    QVERIFY(!project::ControlTargetPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,map,&restored));
+    map.add(u"logicalPoint",u"feedback-point",u"copy-feedback");map.add(u"sourceBinding",u"feedback-binding",u"copy-feedback-binding");
+    QVERIFY(!project::ControlTargetPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,map,&restored));
+    map.add(u"channel",u"command-channel",u"copy-channel");
+    QVERIFY(project::ControlTargetPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,map,&restored));
+    QCOMPARE(restored.targets[0].protocolControl->channelId,QStringLiteral("copy-channel"));
+    QVERIFY(!restored.targets[0].enabled);QVERIFY(restored.targets[0].nodeId.isEmpty());
+    QCOMPARE(restored.targets[0].feedback->pointId,QStringLiteral("copy-feedback"));
+    QCOMPARE(restored.targets[0].permissives[0].pointId,QStringLiteral("copy-remote"));
+    QCOMPARE(restored.targets[0].permissives[0].bindingId,QStringLiteral("copy-remote-binding"));
+}
+
 QTEST_GUILESS_MAIN(ControlPackageTest)
 #include "test_control_package.moc"

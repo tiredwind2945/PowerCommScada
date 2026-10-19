@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "AlarmMmsSourcePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/LogicalPoint.h"
@@ -72,7 +73,7 @@ bool matchesType(alarm::AlarmConditionKind kind, QStringView type)
 {
     using Kind = alarm::AlarmConditionKind;
     return kind == Kind::QualityAbnormal
-        || (kind == Kind::BooleanEquals && type == u"single_point")
+        || ((kind == Kind::BooleanEquals || kind == Kind::HeartbeatTimeout) && type == u"single_point")
         || (kind == Kind::DoublePointEquals && type == u"double_point")
         || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow || kind == Kind::IntegerHigh || kind == Kind::IntegerLow) && type == u"analog");
 }
@@ -185,16 +186,20 @@ DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
     if (!project::decodeIec104InputBindings(source.value(1).toString().toUtf8(), &inputs)
         || (source.value(2).toString() != rule.nodeId && (candidate.enabled || rule.nodeId != u"unassigned"))
         || (source.value(4).toString() != u"acquisition" && source.value(4).toString() != u"bidirectional")
-        || source.value(5).toString() != u"iec104" || !matchesType(rule.kind, source.value(0).toString())
+        || (source.value(5).toString() != u"iec104" && source.value(5).toString() != u"iec61850") || !matchesType(alarm::alarmRuleSourceKind(rule), source.value(0).toString())
         || (candidate.enabled && source.value(3).toInt() != 1))
         return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则类型、节点或通道来源无效"), QStringLiteral("ALARM_RULE_SOURCE_INVALID")));
     project::Iec104ClientSettings settings;
-    if (candidate.enabled && !project::decodeIec104ClientSettings(source.value(6).toString().toUtf8(), &settings))
+    if (source.value(5).toString() == u"iec104" && candidate.enabled && !project::decodeIec104ClientSettings(source.value(6).toString().toUtf8(), &settings))
         return fail(error(DbErrorCode::InvalidData, QStringLiteral("启用的告警规则缺少有效通道配置"), QStringLiteral("ALARM_RULE_SOURCE_INVALID")));
-    bool bound = false;
-    for (const auto &binding : inputs) if (binding.bindingId == rule.bindingId && binding.channelId == rule.channelId && (!candidate.enabled || binding.enabled)
-        && ((rule.kind != alarm::AlarmConditionKind::IntegerHigh && rule.kind != alarm::AlarmConditionKind::IntegerLow)
-            || binding.typeId == 11 || binding.typeId == 12 || binding.typeId == 35)) bound = true;
+    bool bound = source.value(5).toString() == u"iec61850"
+        && inputs.isEmpty() && alarm_mms_private::currentSource(m_impl->database,rule,expectedRevisionRowVersion);
+    if (source.value(5).toString() == u"iec104") for (const auto &binding : inputs) if (binding.bindingId == rule.bindingId && binding.channelId == rule.channelId && (!candidate.enabled || binding.enabled)
+        && ((alarm::alarmRuleSourceKind(rule) != alarm::AlarmConditionKind::IntegerHigh && alarm::alarmRuleSourceKind(rule) != alarm::AlarmConditionKind::IntegerLow)
+            || binding.typeId == 11 || binding.typeId == 12 || binding.typeId == 35)
+        && (rule.kind != alarm::AlarmConditionKind::Compound
+            || (alarm::alarmRuleSourceKind(rule) != alarm::AlarmConditionKind::AnalogHigh && alarm::alarmRuleSourceKind(rule) != alarm::AlarmConditionKind::AnalogLow)
+            || (binding.typeId != 11 && binding.typeId != 12 && binding.typeId != 35))) bound = true;
     if (!bound) return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则输入绑定不存在或未启用"), QStringLiteral("ALARM_RULE_SOURCE_INVALID")));
     source.finish();
     if (!expectedRuleRowVersion) {

@@ -7,3 +7,6 @@ target_sources(powercommscada_control PRIVATE
     src/Control.cpp
     src/ControlService.cpp)
 target_link_libraries(powercommscada_control PUBLIC powercommscada_identity powercommscada_persistence powercommscada_realtime)
+
+target_sources(powercommscada_control PRIVATE src/ProtocolControlAuthorization.cpp include/powercommscada/control/ProtocolControlAuthorization.h)
+target_link_libraries(powercommscada_control PUBLIC powercomm_controlwire)

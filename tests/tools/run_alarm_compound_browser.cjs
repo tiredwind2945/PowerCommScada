@@ -1,0 +1,22 @@
+const {chromium}=require('playwright');const assert=require('node:assert/strict');
+(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});try{
+ const page=await browser.newPage({viewport:{width:1400,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(process.argv[2]);await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ for(const [label,value] of [['规则 ID','compound'],['逻辑点 ID','point'],['负责节点 ID','node'],['采集通道 ID','channel'],['输入绑定 ID','input']])await page.getByLabel(label,{exact:true}).fill(value);
+ const kind=page.locator('label').filter({has:page.locator('span').filter({hasText:/^条件$/})}).locator('select');
+ await kind.selectOption('compound');await page.getByLabel('组合方式',{exact:true}).selectOption('any');
+ await page.getByLabel('条件1阈值',{exact:true}).fill('10');await page.getByLabel('条件1回差',{exact:true}).fill('1');
+ await page.getByLabel('条件2阈值',{exact:true}).fill('30');await page.getByLabel('条件2回差',{exact:true}).fill('1');
+ await page.getByRole('button',{name:'添加条件',exact:true}).click();await page.getByRole('button',{name:'删除条件 3',exact:true}).click();
+ const saving=page.waitForRequest(r=>r.method()==='PUT'&&r.url().endsWith('/api/v1/alarms/draft'));
+ await page.getByRole('button',{name:'保存草稿',exact:true}).click();const payload=(await saving).postDataJSON();
+ assert.equal(payload.rule.schemaVersion,5);assert.equal(payload.rule.combination,'any');assert.deepEqual(payload.rule.conditions,[{kind:'analogLow',threshold:10,hysteresis:1},{kind:'analogHigh',threshold:30,hysteresis:1}]);
+ await page.getByRole('button',{name:'查看 / 编辑',exact:true}).click();
+ assert.equal(await page.getByLabel('条件2阈值',{exact:true}).inputValue(),'30');
+ assert.equal(await page.getByLabel('组合方式',{exact:true}).inputValue(),'any');
+ await page.screenshot({path:'/tmp/alarm-compound-editor.png',fullPage:true});
+ await kind.selectOption('booleanEquals');
+ const converted=page.waitForRequest(r=>r.method()==='PUT'&&r.url().endsWith('/api/v1/alarms/draft'));
+ await page.getByRole('button',{name:'保存草稿',exact:true}).click();const next=(await converted).postDataJSON();assert.equal(next.rule.schemaVersion,3);assert.equal('conditions' in next.rule,false);assert.equal('combination' in next.rule,false);
+ assert.deepEqual(errors,[]);console.log('PASS: compound conditions add/remove, v5 save, reload and conversion to legacy kind');
+ }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1);});

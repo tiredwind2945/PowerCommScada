@@ -41,6 +41,7 @@ class TestAppConfig : public QObject
     Q_OBJECT
 
 private slots:
+    void protocolControlFailsClosed();
     void defaultsListenOnLoopback();
     void missingFileIsReported();
     void invalidJsonIsReported();
@@ -95,6 +96,14 @@ void TestAppConfig::forwardIngressRequiresPinnedRegistration()
         "\"projectIds\":[\"project-a\"]}]}}");
     auto result = loadAppConfig(writeConfigFile(dir, valid));
     QVERIFY2(result.ok(), qPrintable(result.errors.join(u'\n')));
+    auto enabled=QJsonDocument::fromJson(valid).object();
+    enabled["control"]=QJsonObject{{"enabled",true},{"protocolEnabled",true}};
+    enabled["identity"]=QJsonObject{{"enabled",true},{"allowedOrigins",QJsonArray{"https://scada.example.com"}},
+        {"mysql",QJsonObject{{"host","127.0.0.1"},{"port",3306},{"databaseName","powercommscada"},{"username","scada"},{"passwordSecretRef","env:MYSQL_PASSWORD"}}},
+        {"passwordPepperSecretRefs",QJsonObject{{"identity.password.pepper.v1","env:IAM_PEPPER"}}}};
+    const auto protocol=loadAppConfig(writeConfigFile(dir,QJsonDocument(enabled).toJson()));
+    QVERIFY2(protocol.ok(),qPrintable(protocol.errors.join(u'\n')));QVERIFY(protocol.config.protocolControlEnabled);
+
     QVERIFY(result.config.forwardIngress.enabled);
     QCOMPARE(result.config.forwardIngress.registrations.first().certificateSha256,
              fingerprint);
@@ -506,6 +515,17 @@ void TestAppConfig::failedLoadDoesNotExposePartialConfig()
     QVERIFY(!result.ok());
     QCOMPARE(result.config.http.listenAddress, QStringLiteral("127.0.0.1"));
     QCOMPARE(result.config.http.port, static_cast<quint16>(8000));
+}
+
+void TestAppConfig::protocolControlFailsClosed(){
+    QTemporaryDir dir;
+    auto load=[&](QJsonObject control){return loadAppConfig(writeConfigFile(dir,QJsonDocument(QJsonObject{{"schemaVersion",1},{"control",control}}).toJson()));};
+    auto defaults=load({{"enabled",false}});QVERIFY(defaults.ok());QVERIFY(!defaults.config.protocolControlEnabled);
+    auto off=load({{"enabled",false},{"protocolEnabled",false}});QVERIFY(off.ok());
+    for(auto invalid:{QJsonObject{{"enabled",false},{"protocolEnabled",true}},QJsonObject{{"enabled",true},{"protocolEnabled",true}},
+        QJsonObject{{"enabled",false},{"protocolEnabled","true"}},QJsonObject{{"enabled",false},{"protocolEnabled",false},{"unknown",false}}}){
+        auto result=load(invalid);QVERIFY(!result.ok());QVERIFY(!result.config.controlEnabled);QVERIFY(!result.config.protocolControlEnabled);
+    }
 }
 
 QTEST_APPLESS_MAIN(TestAppConfig)

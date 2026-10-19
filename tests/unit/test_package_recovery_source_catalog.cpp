@@ -1,3 +1,4 @@
+#include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/PackageRecoverySourceCatalog.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
@@ -94,6 +95,7 @@ class TestPackageRecoverySourceCatalog final:public QObject{
     Q_OBJECT
 private slots:
     void typedConfigurationClosureAndHashOnlyMetadata();
+    void auxiliaryMonitoringAddsTypedRequiredReferences();
     void sourceMissingReferencesRejectButTargetInventoryPreservesDraft();
     void duplicateEntityAndPhysicalRevisionNumberReject();
     void disabledReferencesRemainExplicitHistoricalReview();
@@ -117,6 +119,28 @@ void TestPackageRecoverySourceCatalog::typedConfigurationClosureAndHashOnlyMetad
     copy.entities[0].contentSha256=QByteArray(64,'f');QVERIFY(!validatePackageRecoveryCatalog(copy));
     // Domain object stores no payload/name/username/password hash fields.
     for(const auto&e:c.entities){QVERIFY(e.contentSha256.size()==64);QVERIFY(!packageRecoveryEntityKeyString(e.key).contains("private"));}
+}
+void TestPackageRecoverySourceCatalog::auxiliaryMonitoringAddsTypedRequiredReferences(){
+    equipment::EquipmentDirectory d;d.projectId="project-a";
+    d.stations.append({"station","station","",""});
+    d.areas.append({"zone","station","",equipment::AreaType::General,"zone","","",0});
+    for(const auto &pair:{qMakePair("controller","fireController"),qMakePair("detector","fireDevice"),qMakePair("camera","camera")}){
+        equipment::Equipment e;e.equipmentId=QString::fromLatin1(pair.first);e.name=e.equipmentId;e.category="general";e.stationId="station";
+        e.pointSlots.append({"signal","signal",{equipment::PointSemantic::SinglePoint},"",false});
+        e.pointBindings.append({e.equipmentId+"-binding","signal","point-a"});
+        equipment::AuxiliaryMonitoring m;m.profileId=QString::fromLatin1(pair.second);
+        m.signalBindings.append({m.profileId=="camera"?"online":"fire","signal",false});
+        if(m.profileId=="fireDevice"){m.controllerEquipmentId="controller";m.zoneAreaId="zone";m.circuit="loop";m.relatedEquipmentIds={"camera"};}
+        e.auxiliaryMonitoring=m;d.equipment.append(e);
+    }
+    equipment::EquipmentDirectoryRecord record;record.projectId=d.projectId;record.revisionId="revision-a";record.rowVersion=1;record.directoryJson=equipment::encodeEquipmentDirectory(d);
+    const auto bytes=EquipmentDirectoryPackageCodec::encode(record);QVERIFY(!bytes.isEmpty());
+    auto records=configuration();records.append({"equipment.directory",bytes});
+    QString error;PackageRecoveryCatalogProjector p(registry());QVERIFY2(append(p,records,&error),qPrintable(error));
+    PackageRecoveryCatalog c;QVERIFY2(p.finish(31,true,&c,&error),qPrintable(error));
+    const auto has=[&](QString kind,QString local){return std::any_of(c.references.begin(),c.references.end(),[&](const auto &ref){return ref.from.kind=="equipment"&&ref.from.localId=="detector"&&ref.to.kind==kind&&ref.to.localId==local&&ref.referenceKind==PackageRecoveryReferenceKind::Required;});};
+    QVERIFY(has("equipment","controller"));QVERIFY(has("equipment","camera"));QVERIFY(has("area","zone"));QVERIFY(has("equipment_slot","signal"));
+    QVERIFY(c.configurationReferencesVerified);
 }
 void TestPackageRecoverySourceCatalog::sourceMissingReferencesRejectButTargetInventoryPreservesDraft(){
     const QVector<Record> partial{{"project.metadata",projectRecord(true)},{"project.revisions",revisionRecord()},{"project.logicalPoints",pointRecord()}};

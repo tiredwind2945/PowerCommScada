@@ -49,7 +49,7 @@ const QSet<QString> &knownOptionalForwardCapabilities()
 {
     static const QSet<QString> names{QStringLiteral("iec61850ResourcesV1"),
         QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),
-        QStringLiteral("controlSimulationV1"), QStringLiteral("controlAutomaticSimulationV1")};
+        QStringLiteral("controlSimulationV1"), QStringLiteral("controlAutomaticSimulationV1"), QStringLiteral("controlContextV1"),QStringLiteral("controlProtocolV1")};
     return names;
 }
 

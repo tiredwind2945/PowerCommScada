@@ -187,11 +187,33 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
             if (!saved) return Result::failure(saved.error());
             if (prepared.decision == AlarmDecision::ResyncRequired) return Result::failure(failure(persistence::DbErrorCode::Conflict,
                 QStringLiteral("告警输入来源变化，需要重新同步"), QStringLiteral("ALARM_RESYNC_REQUIRED")));
-            if (prepared.transition && m_observer) m_observer(*prepared.transition,batch.sessionEpoch);
+            const auto &shelving=selected.value()->state().shelving;
+            const bool maintenance=shelving && shelving->ruleScope && alarmShelvingActive(*shelving,selected.value()->state().occurrenceId,processedTime);
+            if (!maintenance && prepared.transition && rule.kind != AlarmConditionKind::HeartbeatTimeout && m_observer) m_observer(*prepared.transition,batch.sessionEpoch);
             ++changed;
         }
     }
     return Result::success(changed);
+}
+persistence::DbResult<bool> AlarmRuntimeProcessor::processElapsed(const AlarmRule &rule,
+    quint64 expectedRowVersion, quint64 elapsedMillis,
+    realtime::UtcInstant processedTime, const Authorize &stillCurrent)
+{
+    using Result = persistence::DbResult<bool>;
+    const auto found = m_state.machines.find(key(rule));
+    if (!validateAlarmRule(rule) || found == m_state.machines.end()
+        || alarmRuleFingerprint(found->second->rule()) != alarmRuleFingerprint(rule)
+        || !stillCurrent || !stillCurrent())
+        return Result::failure(failure(persistence::DbErrorCode::Conflict,
+            QStringLiteral("告警延时缺少当前运行证据"), QStringLiteral("ALARM_DELAY_NOT_CURRENT")));
+    auto &machine = *found->second;
+    const auto prepared = machine.prepareElapsed(expectedRowVersion, elapsedMillis, processedTime);
+    if (prepared.decision == AlarmDecision::DuplicateOrOld) return Result::success(false);
+    const auto saved = persist(machine, prepared, stillCurrent);
+    if (!saved) return Result::failure(saved.error());
+    // Timer-driven transitions deliberately do not enter the live-input action
+    // observer. Its current contract requires an actual incoming input event.
+    return Result::success(true);
 }
 persistence::DbResult<void> AlarmRuntimeProcessor::markStale(QStringView projectId, QStringView nodeId)
 {

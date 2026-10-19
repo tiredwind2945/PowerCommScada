@@ -123,6 +123,12 @@
               },
               {
                 "$ref": "../v3/rule.schema.json"
+              },
+              {
+                "$ref": "../v4/rule.schema.json"
+              },
+              {
+                "$ref": "../v5/rule.schema.json"
               }
             ]
           },

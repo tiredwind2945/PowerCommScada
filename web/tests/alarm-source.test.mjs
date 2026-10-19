@@ -15,7 +15,7 @@ function fixture(){
 }
 const resolve=f=>resolveAlarmSource(context,row,'7',undefined,f.clients);
 test('verified source carries stable IDs and unit without inferring alarm thresholds',async()=>{
-  const source=await resolve(fixture());assert.deepEqual(source.kinds,['analogHigh','analogLow','qualityAbnormal']);assert.match(source.label,/℃/);
+  const source=await resolve(fixture());assert.deepEqual(source.kinds,['analogHigh','analogLow','compound','qualityAbnormal']);assert.match(source.label,/℃/);
   let rule=createGuidedRule(context,source,'alarm-1');assert.equal(rule.nodeId,'n');assert.equal(rule.bindingId,'b');assert.ok(validateRule(rule).length);
   rule=chooseGuidedKind(rule,'analogHigh');assert.equal(rule.threshold,'');assert.ok(validateRule(rule).length);
   rule.threshold=40;assert.deepEqual(validateRule(rule),[]);
@@ -29,7 +29,7 @@ test('single and double state require explicit polarity; quality clears unused v
   }
 });
 test('integer analog types cannot create float threshold conditions',()=>{
-  for(const typeId of [11,12,35])assert.deepEqual(alarmKindsForSource({type:'analog'},{typeId}),['integerHigh','integerLow','qualityAbnormal']);
+  for(const typeId of [11,12,35])assert.deepEqual(alarmKindsForSource({type:'analog'},{typeId}),['integerHigh','integerLow','compound','qualityAbnormal']);
   assert.deepEqual(alarmKindsForSource({type:'single_point'},{}),['booleanEquals','qualityAbnormal']);
   assert.deepEqual(alarmKindsForSource({type:'double_point'},{}),['doublePointEquals','qualityAbnormal']);
 });

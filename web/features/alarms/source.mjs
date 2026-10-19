@@ -27,7 +27,7 @@ export function alarmKindsForSource(point,input){
   if(point.type==='single_point')kinds.unshift('booleanEquals');
   if(point.type==='double_point')kinds.unshift('doublePointEquals');
   // IEC 104 scaled integer values use explicit v2 integer conditions.
-  if(point.type==='analog')kinds.unshift(...([11,12,35].includes(input.typeId)?['integerHigh','integerLow']:['analogHigh','analogLow']));
+  if(point.type==='analog')kinds.unshift(...([11,12,35].includes(input.typeId)?['integerHigh','integerLow']:['analogHigh','analogLow']),'compound');
   return kinds;
 }
 export async function resolveAlarmSource(context,row,version,signal,clients={equipment:createEquipmentClient(context),points:createScadaPointClient(context),channels:createScadaChannelClient(context)}){

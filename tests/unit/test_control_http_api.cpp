@@ -28,6 +28,9 @@ struct State {
     QHash<QString,ControlCommand> commands;
     bool revokeDuringRead=false,failAudit=false,unknownCommit=false,failRejectedAudit=false;
     int revokeOnForwardCheck=0;
+    int blockOnForwardCheck=0;
+    bool permitValue=true;
+    bool feedbackAvailable=true,feedbackHealthy=true;
     bool supportsSimulation=true;QString runtimeGeneration=QStringLiteral("7");
     std::atomic<bool> revoked{false},wrongThread{false};
     std::atomic<int> factories{0},saves{0},authentications{0},dispatches{0},rejectedAudits{0},forwardChecks{0};
@@ -128,16 +131,22 @@ struct Harness {
     identity::BoundedAuthenticationWorker auth{[state=state](QString*){return std::make_unique<IdentityBackend>(state);}};
     app::AuthenticationHttpPolicy policy{{"https://scada.example.com"}};
     app::ControlHttpApi api;
-    explicit Harness(bool enabled=true):api(auth,policy,[state=state]{return std::make_unique<Backend>(state);},
-        [state=state](QStringView,const ControlTarget&){return std::optional<ControlRuntimeState>{{"revision-live",state->runtimeGeneration,9,true,true,true,state->supportsSimulation}};},
+    explicit Harness(bool enabled=true,bool protocol=false):api(auth,policy,[state=state]{return std::make_unique<Backend>(state);},
+        [state=state](QStringView,const ControlTarget&t){
+            ControlRuntimeState result{"revision-live",state->runtimeGeneration,9,true,true,true,state->supportsSimulation};
+            result.supportsProtocol=true;result.feedbackMonitoring=state->feedbackHealthy;result.streamId="stream-1";
+            if(t.pointId=="remote-point"||(t.pointId=="feedback"&&state->feedbackAvailable)) {realtime::PointState p;p.pointId=t.pointId;p.bindingId=t.targetBindingId;p.sourceGeneration=7;p.value=state->permitValue;
+                p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;p.receivedTime={QDateTime::currentSecsSinceEpoch(),0};result.observation=p;}
+            return std::optional<ControlRuntimeState>{result};},
         [state=state](const ControlCommand&command,std::function<bool()>authorize){
             for(int check=1;check<=2;++check){
                 ++state->forwardChecks;
+                if(state->blockOnForwardCheck==check)state->permitValue=false;
                 if(state->revokeOnForwardCheck==check){QMutexLocker lock(&state->mutex);state->authorization.bindings.clear();}
                 if(!authorize||!authorize())return QJsonObject{{"state","rejected"},{"reasonCode","CONTROL_FINAL_AUTHORIZATION_REJECTED"},{"requestSha256",QString::fromLatin1(command.requestSha256)}};
             }
             ++state->dispatches;return QJsonObject{{"state","protocol_completed"},{"reasonCode","CONTROL_SIMULATION_COMPLETED"},{"requestSha256",QString::fromLatin1(command.requestSha256)}};
-        },enabled){if(!auth.start())qFatal("identity worker failed");}
+        },enabled,protocol){if(!auth.start())qFatal("identity worker failed");}
     ~Harness(){api.stop();auth.stop();}
     transport::HttpRequest get(QString path="/api/v1/control/commands",QString query="projectId=project-1"){
         transport::HttpRequest r;r.method="GET";r.path=path;r.query=query;
@@ -155,6 +164,9 @@ QJsonObject json(const transport::HttpResponse&r){return QJsonDocument::fromJson
 class TestControlHttpApi final:public QObject{
     Q_OBJECT
 private slots:
+    void protocolRequiresExplicitHostPolicy();
+    void permissivesFilterAndFinalChallenge();
+    void publishedReadinessUsesRequestChecks();
     void sceneStepRequiresPublishedAllowlistAndCsrf();
     void sessionRequiredBeforeBackend();
     void originAndCsrfBeforeAnyMutation();
@@ -173,6 +185,57 @@ private slots:
     void initialRejectionNeedsPersistentAudit();
     void freshAuthorizationBeforeForwardExecutionAndCommit();
 };
+void TestControlHttpApi::protocolRequiresExplicitHostPolicy(){
+    for(bool enabled:{false,true}){
+        Harness h(true,enabled);auto &t=h.state->set.targets[0];t.executionMode="protocol";t.protocolControl=ControlProtocol{"channel-1",1,500,true};t.equipmentId="fan-1";t.approvalRequired=false;
+        auto view=wait(h.api.published(h.get()));QCOMPARE(view.status,200);const auto body=json(view);
+        QCOMPARE(body["schemaVersion"].toInt(),enabled?2:1);QCOMPARE(body["simulationOnly"].toBool(),!enabled);
+        const auto runtime=body["runtime"].toArray().first().toObject();QCOMPARE(runtime["current"].toBool(),enabled);
+        const auto result=wait(h.api.request(h.commandRequest()));
+        if(enabled){QCOMPARE(result.status,200);QCOMPARE(json(result)["command"].toObject()["status"].toString(),QStringLiteral("protocol_completed"));QCOMPARE(h.state->dispatches.load(),1);}
+        else {QVERIFY(result.status!=200);QCOMPARE(h.state->dispatches.load(),0);}
+    }
+}
+void TestControlHttpApi::publishedReadinessUsesRequestChecks(){
+    for(const auto &kind:QStringList{"disabled","target","protocol","feedback","pipeline","permission","ready"}){
+        Harness h(kind!="disabled");auto &t=h.state->set.targets[0];QString reason;
+        if(kind=="disabled")reason="CONTROL_DISABLED";
+        if(kind=="target"){t.enabled=false;reason="CONTROL_TARGET_DISABLED";}
+        if(kind=="protocol"){t.executionMode="protocol";reason="CONTROL_PROTOCOL_UNSUPPORTED";}
+        if(kind=="feedback"||kind=="pipeline"||kind=="ready"){
+            t.equipmentId="fan";t.feedback=ControlFeedback{"feedback","feedback-binding","7",true,5000};
+            h.state->feedbackAvailable=kind!="feedback";h.state->feedbackHealthy=kind!="pipeline";
+            if(kind!="ready")reason="CONTROL_FEEDBACK_UNAVAILABLE";
+        }
+        if(kind=="permission"){
+            auto grants=permissions();grants.removeAll("control.request");
+            h.state->authorization.bindings={binding("user-1",grants)};reason="CONTROL_FORBIDDEN";
+        }
+        auto response=wait(h.api.published(h.get()));QCOMPARE(response.status,200);
+        auto state=json(response)["runtime"].toArray().first().toObject();
+        QCOMPARE(state["current"].toBool(),reason.isEmpty());QCOMPARE(state["reasonCode"].toString(),reason);
+        QVERIFY(h.state->commands.isEmpty());QCOMPARE(h.state->dispatches.load(),0);QCOMPARE(h.state->rejectedAudits.load(),0);
+        if(!reason.isEmpty()){
+            response=wait(h.api.request(h.commandRequest()));QVERIFY(response.status>=400);
+            QVERIFY(h.state->commands.isEmpty());QCOMPARE(h.state->dispatches.load(),0);
+        }
+    }
+}
+void TestControlHttpApi::permissivesFilterAndFinalChallenge(){
+    for(int block=0;block<=2;++block){Harness h;auto &t=h.state->set.targets[0];t.equipmentId="fan";t.approvalRequired=false;
+        t.permissives={{"remote","remote-point","remote-binding","7",true}};h.state->blockOnForwardCheck=block;
+        auto response=wait(h.api.request(h.commandRequest()));QCOMPARE(response.status,200);
+        QCOMPARE(json(response)["command"].toObject()["status"].toString(),block?QStringLiteral("rejected"):QStringLiteral("protocol_completed"));
+        QCOMPARE(h.state->dispatches.load(),block?0:1);
+    }
+    Harness h;auto &t=h.state->set.targets[0];t.equipmentId="fan";t.permissives={{"remote","remote-point","remote-binding","7",true}};
+    h.state->authorization.bindings={binding("user-1",permissions(),identity::ScopeType::Point,"point-1")};
+    auto published=wait(h.api.published(h.get("/api/v1/control/published-targets")));QCOMPARE(published.status,403);
+    QCOMPARE(wait(h.api.request(h.commandRequest())).status,403);QCOMPARE(h.state->dispatches.load(),0);
+    t.permissives.clear();t.feedback=control::ControlFeedback{"feedback","feedback-binding","7",true,5000};
+    QCOMPARE(wait(h.api.published(h.get("/api/v1/control/published-targets"))).status,403);
+    QCOMPARE(wait(h.api.request(h.commandRequest())).status,403);QCOMPARE(h.state->dispatches.load(),0);
+}
 void TestControlHttpApi::sceneStepRequiresPublishedAllowlistAndCsrf(){
     Harness h;h.state->set.targets[0].equipmentId="fan-1";h.state->set.targets[0].approvalRequired=false;
     h.state->set.scenes={{"ventilation","通风",true,{{"breaker-open",{}}}}};

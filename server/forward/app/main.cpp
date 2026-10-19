@@ -85,6 +85,7 @@ int main(int argc, char *argv[])
         QStringLiteral("Configured local node ID for snapshot ownership check"),
         QStringLiteral("id"));
     parser.addOption(managedNodeOption);
+    parser.addOption({QStringLiteral("control-protocol-journal"), QStringLiteral("Explicit IEC104 protocol control SQLite journal for an authorized isolated environment"), QStringLiteral("path")});
     parser.addOption({QStringLiteral("control-simulation-journal"), QStringLiteral("Explicit isolated control simulator SQLite journal; never sends device commands"), QStringLiteral("path")});
     const QStringList scadaOptions{
         QStringLiteral("scada-host"), QStringLiteral("scada-port"),
@@ -108,6 +109,16 @@ int main(int argc, char *argv[])
              QStringLiteral("authority-actor"),QStringLiteral("authority-reason")})
         parser.addOption({name,QStringLiteral("Offline configuration authority %1").arg(name),QStringLiteral("value")});
     parser.process(app);
+    if(parser.isSet("control-protocol-journal")){
+        const QFileInfo protocol(parser.value("control-protocol-journal"));
+        const QFileInfo simulation(parser.value("control-simulation-journal"));
+        const auto normalized=[](const QFileInfo &file){return file.exists()?file.canonicalFilePath():QDir::cleanPath(file.absoluteFilePath());};
+        if(parser.isSet("management-port")||parser.isSet("authority-action")||!parser.isSet("scada-host")||parser.value("control-protocol-journal").isEmpty()||!protocol.isAbsolute()
+            ||protocol.isDir()||(parser.isSet("control-simulation-journal")&&normalized(protocol)==normalized(simulation))){
+            qCritical()<<"Protocol control requires managed SCADA mode and a separate absolute journal file";return 2;
+        }
+    }
+
     if (parser.isSet(QStringLiteral("authority-action"))) {
         if (parser.isSet(projectOption) || parser.isSet(QStringLiteral("management-port"))
             || parser.isSet(QStringLiteral("validate-only")) || parser.isSet(QStringLiteral("allow-first-activation"))
@@ -405,6 +416,7 @@ int main(int argc, char *argv[])
             }
             if (!hello.appliedConfigRevision.isEmpty()
                 && managedService->pointSource()->canStream()) {
+                hello.capabilities.insert(QStringLiteral("controlContextV1"));
                 hello.capabilities.insert(QStringLiteral("pointUpdateBatch"));
                 hello.capabilities.insert(QStringLiteral("pointSnapshotCursor"));
                 if (managedService->canRecoveryAnchor())
@@ -416,7 +428,9 @@ int main(int argc, char *argv[])
                 hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             }
             if (parser.isSet("control-simulation-journal")) { hello.capabilities.insert(QStringLiteral("controlSimulationV1")); hello.capabilities.insert(QStringLiteral("controlAutomaticSimulationV1")); }
+            if(parser.isSet("control-protocol-journal")&&hello.capabilities.contains("controlContextV1"))hello.capabilities.insert("controlProtocolV1");
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
+            if(parser.isSet("control-protocol-journal"))scadaClient->setProtocolControlJournal(parser.value("control-protocol-journal"));
             scadaClient->setControlSimulationJournal(parser.value("control-simulation-journal"));
             QObject::connect(scadaClient.get(),
                 &PowerCommForwarder::Scada::ManagedScadaTlsClient::admitted,

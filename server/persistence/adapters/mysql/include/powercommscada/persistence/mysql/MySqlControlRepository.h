@@ -23,6 +23,7 @@ public:
     DbResult<std::optional<control::ControlCommand>> findByIdempotency(
         QStringView projectId, QStringView actorId, QStringView key) override;
     DbResult<QVector<control::ControlCommand>> listCommands(QStringView projectId, int limit) override;
+    DbResult<QVector<control::ControlCommand>> pendingFeedback(QStringView projectId = {}) override;
     DbResult<control::ControlCommand> createCommand(const control::ControlCommand &command,
         int maxPending, std::function<bool()> authorize = {}) override;
     DbResult<control::ControlCommand> transitionCommand(const control::ControlCommand &next,

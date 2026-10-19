@@ -33,9 +33,9 @@ ControlOutcome eligibilityOutcome(const QString &reason) {
 }
 
 ControlService::ControlService(IControlRepository &repository,Authorizer authorize,
-    RuntimeProvider runtime,Dispatcher dispatch,bool enabled,Clock clock)
+    RuntimeProvider runtime,Dispatcher dispatch,bool enabled,Clock clock,ProtocolExecutionPolicy protocolPolicy)
     :m_repository(repository),m_authorize(std::move(authorize)),m_runtime(std::move(runtime)),
-      m_dispatch(std::move(dispatch)),m_clock(std::move(clock)),m_enabled(enabled) {}
+      m_dispatch(std::move(dispatch)),m_clock(std::move(clock)),m_enabled(enabled),m_protocolPolicy(protocolPolicy) {}
 
 QDateTime ControlService::effectiveNow(const QDateTime &supplied) const {
     QDateTime current;
@@ -62,6 +62,72 @@ ControlResult ControlService::load(QStringView projectId,QStringView commandId) 
     return {ControlOutcome::Success,{},*result.value()};
 }
 
+QString ControlService::requestBlockReason(const ControlTarget &target,QStringView projectId,
+    const ControlActor &actor,const QDateTime &nowUtc) {
+    const auto now=effectiveNow(nowUtc);
+    ControlCommand probe;probe.projectId=projectId.toString();probe.target=target;probe.actor=actor;
+    probe.deadlineUtc=now.addSecs(MaximumControlDeadlineSeconds);
+    return eligibility(probe,now,false);
+}
+
+QString ControlService::executionBlockReason(const ControlCommand &command,const QDateTime &nowUtc) {
+    return eligibility(command,nowUtc,true);
+}
+
+QString ControlService::dispatchAuthorizationBlockReason(const ControlCommand &command,const QDateTime &nowUtc) {
+    if(!validateControlCommand(command)||command.archived||command.status!=ControlStatus::Dispatching
+        ||!command.executionGeneration)return "CONTROL_DISPATCH_INTENT_INVALID";
+    const auto persisted=[&]() -> QString {
+        auto current=load(command.projectId,command.commandId);
+        if(!current.succeeded())return current.reasonCode;
+        if(controlCommandToJson(*current.command)!=controlCommandToJson(command))return "CONTROL_DISPATCH_INTENT_CHANGED";
+        return {};
+    };
+    auto blocked=persisted();if(!blocked.isEmpty())return blocked;
+    blocked=eligibility(command,nowUtc,true);if(!blocked.isEmpty())return blocked;
+    // Authorization may wait for repositories or external runtime inspection.
+    // Recheck the durable row after it returns; startup recovery must win.
+    blocked=persisted();if(!blocked.isEmpty())return blocked;
+    const auto checked=effectiveNow(nowUtc);
+    return !checked.isValid()||checked>=command.deadlineUtc?QStringLiteral("CONTROL_EXPIRED"):QString{};
+}
+
+QString ControlService::permissiveBlockReason(const ControlTarget &target,QStringView projectId,
+    const ControlActor &actor,const QDateTime &nowUtc) {
+    if(target.permissives.isEmpty())return {};
+    if(!m_runtime)return "CONTROL_PERMISSIVE_UNAVAILABLE";
+    try {
+        const auto base=m_runtime(projectId,target);
+        if(!base||!base->nodeOnline||!base->sessionEpoch)return "CONTROL_PERMISSIVE_UNAVAILABLE";
+        for(const auto &p:target.permissives){
+            ControlCommand scoped;scoped.projectId=projectId.toString();scoped.target=target;
+            scoped.target.pointId=p.pointId;scoped.target.targetBindingId=p.bindingId;scoped.target.sourceGeneration=p.sourceGeneration;scoped.target.permissives.clear();
+            if(!allowed(actor,u"point.read",scoped,nowUtc))return "CONTROL_FORBIDDEN";
+            const auto state=m_runtime(projectId,scoped.target);
+            if(!state||!state->current||!state->goodQuality||!state->nodeOnline||state->sessionEpoch!=base->sessionEpoch||state->streamId!=base->streamId
+                ||state->configRevision!=target.configRevision||state->sourceGeneration!=p.sourceGeneration||!state->observation)
+                return "CONTROL_PERMISSIVE_UNAVAILABLE";
+            const auto &point=*state->observation;
+            const auto checked=effectiveNow(nowUtc);const auto received=point.receivedTime;
+            if(!checked.isValid()||received.seconds<checked.toSecsSinceEpoch()-30||received.seconds>checked.toSecsSinceEpoch()
+                ||received.nanos>=1000000000||received.seconds*1000+received.nanos/1000000>checked.toMSecsSinceEpoch()
+                ||checked.toMSecsSinceEpoch()-(received.seconds*1000+received.nanos/1000000)>30000
+                ||point.pointId!=p.pointId||point.bindingId!=p.bindingId||QString::number(point.sourceGeneration)!=p.sourceGeneration
+                ||point.quality.validity!=realtime::Validity::Good||point.quality.freshness!=realtime::Freshness::Fresh||point.quality.test||point.quality.substituted)
+                return "CONTROL_PERMISSIVE_UNAVAILABLE";
+            const auto value=std::get_if<bool>(&point.value);
+            if(!value)return "CONTROL_PERMISSIVE_UNAVAILABLE";
+            if(*value!=p.expectedValue){
+                if(p.role=="remote")return "CONTROL_REMOTE_REQUIRED";
+                if(p.role=="maintenance")return "CONTROL_MAINTENANCE_BLOCKED";
+                if(p.role=="fault")return "CONTROL_FAULT_BLOCKED";
+                return "CONTROL_PERMIT_BLOCKED";
+            }
+        }
+    } catch(...) {return "CONTROL_PERMISSIVE_UNAVAILABLE";}
+    return {};
+}
+
 QString ControlService::eligibility(const ControlCommand &command,const QDateTime &nowUtc,
     bool requireApproval,ControlRuntimeState *runtime) {
     if(!m_enabled)return "CONTROL_DISABLED";
@@ -69,7 +135,13 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
     const auto checked=effectiveNow(nowUtc);
     if(!checked.isValid()||checked>=command.deadlineUtc)return "CONTROL_EXPIRED";
     if(!command.target.enabled)return "CONTROL_TARGET_DISABLED";
-    if(command.target.executionMode!="simulation")return "CONTROL_PROTOCOL_UNSUPPORTED";
+    const bool protocol=command.target.executionMode=="protocol";
+    if(protocol){
+        if(m_protocolPolicy!=ProtocolExecutionPolicy::HumanDiscrete||!command.target.protocolControl
+            ||command.actor.system||command.target.feedback||command.feedbackEvidence
+            ||command.target.action==ControlAction::Setpoint||command.target.parameterType!=ControlParameterType::None)
+            return "CONTROL_PROTOCOL_UNSUPPORTED";
+    }else if(command.target.executionMode!="simulation")return "CONTROL_PROTOCOL_UNSUPPORTED";
     if(!allowed(command.actor,u"control.request",command,checked))return "CONTROL_FORBIDDEN";
     if(requireApproval&&command.target.approvalRequired) {
         if(command.approver.actorId.isEmpty()||command.approver.actorId==command.actor.actorId
@@ -105,12 +177,30 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
     std::optional<ControlRuntimeState> state;
     try { state=m_runtime(command.projectId,command.target); } catch(...) { return "CONTROL_RUNTIME_UNAVAILABLE"; }
     if(!state||!state->nodeOnline||!state->sessionEpoch)return "CONTROL_NODE_OFFLINE";
-    if(!state->supportsSimulation)return "CONTROL_SIMULATION_UNSUPPORTED";
-    if(command.actor.system&&!state->supportsAutomaticSimulation)return "CONTROL_AUTOMATIC_UNSUPPORTED";
+    if(protocol){if(!state->supportsProtocol)return "CONTROL_PROTOCOL_UNSUPPORTED";}
+    else {
+        if(!state->supportsSimulation)return "CONTROL_SIMULATION_UNSUPPORTED";
+        if(command.actor.system&&!state->supportsAutomaticSimulation)return "CONTROL_AUTOMATIC_UNSUPPORTED";
+    }
     if(state->configRevision!=command.target.configRevision)return "CONTROL_REVISION_CHANGED";
     if(state->sourceGeneration!=command.target.sourceGeneration)return "CONTROL_SOURCE_CHANGED";
     if(!state->current||!state->goodQuality)return "CONTROL_INPUT_UNSAFE";
     if(command.executionGeneration&&command.executionGeneration!=state->sessionEpoch)return "CONTROL_EXECUTION_GENERATION_CHANGED";
+    if(command.target.feedback){if(!state->feedbackMonitoring)return "CONTROL_FEEDBACK_UNAVAILABLE";const auto &f=*command.target.feedback;auto source=command;source.target.feedback.reset();source.target.permissives.clear();
+        source.target.pointId=f.pointId;source.target.targetBindingId=f.bindingId;source.target.sourceGeneration=f.sourceGeneration;
+        if(!allowed(command.actor,u"point.read",source,checked)||(requireApproval&&command.target.approvalRequired&&!allowed(command.approver,u"point.read",source,checked)))return "CONTROL_FORBIDDEN";
+        const auto input=m_runtime(command.projectId,source.target);
+        if(!input||!input->current||!input->goodQuality||!input->nodeOnline||!input->observation||input->streamId.isEmpty()
+            ||input->sessionEpoch!=state->sessionEpoch||input->configRevision!=command.target.configRevision||input->sourceGeneration!=f.sourceGeneration
+            ||!std::holds_alternative<bool>(input->observation->value))return "CONTROL_FEEDBACK_UNAVAILABLE";
+        if(command.feedbackEvidence&&input->streamId!=command.feedbackEvidence->streamId)return "CONTROL_FEEDBACK_SOURCE_CHANGED";
+    }
+    const auto blocked=permissiveBlockReason(command.target,command.projectId,command.actor,checked);
+    if(!blocked.isEmpty())return blocked;
+    if(requireApproval&&command.target.approvalRequired){
+        const auto approvalBlocked=permissiveBlockReason(command.target,command.projectId,command.approver,checked);
+        if(!approvalBlocked.isEmpty())return approvalBlocked;
+    }
     if(runtime)*runtime=*state;
     return {};
 }
@@ -243,13 +333,18 @@ ControlResult ControlService::dispatch(QStringView projectId,QStringView command
     if(command.archived||command.status!=ControlStatus::Ready)return failure(ControlOutcome::UnsafeState,"CONTROL_NOT_READY");
     ControlRuntimeState runtime;const auto reason=eligibility(command,nowUtc,true,&runtime);
     if(!reason.isEmpty())return transition(command,reason=="CONTROL_EXPIRED"?ControlStatus::Expired:ControlStatus::Rejected,reason,nowUtc);
+    if(command.target.feedback){const auto &f=*command.target.feedback;auto source=command.target;source.feedback.reset();source.permissives.clear();source.pointId=f.pointId;source.targetBindingId=f.bindingId;source.sourceGeneration=f.sourceGeneration;
+        const auto input=m_runtime(command.projectId,source);
+        if(!input||!input->observation||!input->current||!input->goodQuality)return failure(ControlOutcome::UnsafeState,"CONTROL_FEEDBACK_UNAVAILABLE");
+        ControlFeedbackEvidence e;e.armedAtUtc=effectiveNow(nowUtc);e.deadlineUtc=std::min(command.deadlineUtc,e.armedAtUtc.addMSecs(f.timeoutMillis));e.streamId=input->streamId;e.baselineReceived=input->observation->receivedTime;command.feedbackEvidence=e;
+    }
     command.executionGeneration=runtime.sessionEpoch;command.auditActorId="control-service";
     auto intention=transition(command,ControlStatus::Dispatching,{},nowUtc,[this,command,nowUtc]{return eligibility(command,nowUtc,true).isEmpty();});
     // Even CommitResultUnknown cannot authorize a send. Startup reconciliation
     // will conservatively turn a committed dispatch intent into ResultUnknown.
     if(!intention.succeeded())return intention;
     command=*intention.command;
-    if(!eligibility(command,nowUtc,true).isEmpty())return transition(command,ControlStatus::Rejected,"CONTROL_CHANGED_BEFORE_SEND",nowUtc);
+    if(!dispatchAuthorizationBlockReason(command,nowUtc).isEmpty())return transition(command,ControlStatus::Rejected,"CONTROL_CHANGED_BEFORE_SEND",nowUtc);
     if(!m_dispatch)return transition(command,ControlStatus::Rejected,"CONTROL_DISPATCH_UNAVAILABLE",nowUtc);
     ControlDispatchOutcome sent=ControlDispatchOutcome::ResultUnknown;
     try { sent=m_dispatch(command); } catch(...) { sent=ControlDispatchOutcome::ResultUnknown; }
@@ -269,7 +364,52 @@ ControlResult ControlService::receipt(QStringView projectId,QStringView commandI
     if(command.status==result)return current;
     if(command.status!=ControlStatus::Sent)return failure(ControlOutcome::UnsafeState,"CONTROL_RECEIPT_NOT_PENDING");
     command.auditActorId="control-service";
+    if(result==ControlStatus::ProtocolCompleted&&command.target.feedback){
+        if(!command.feedbackEvidence)return failure(ControlOutcome::UnsafeState,"CONTROL_FEEDBACK_UNARMED");
+        if(command.feedbackEvidence->protocolCompletedAtUtc.isValid())return current;
+        if(effectiveNow(nowUtc)>=command.feedbackEvidence->deadlineUtc)return transition(command,ControlStatus::ResultUnknown,"CONTROL_FEEDBACK_TIMEOUT",nowUtc);
+        command.feedbackEvidence->protocolCompletedAtUtc=effectiveNow(nowUtc);
+        return transition(command,ControlStatus::Sent,"CONTROL_FEEDBACK_PENDING",nowUtc);
+    }
     return transition(command,result,std::move(reasonCode),nowUtc);
+}
+
+ControlResult ControlService::observeFeedback(QStringView projectId,QStringView commandId,
+    const realtime::PointPartitionBatch *batch,const QDateTime &nowUtc,bool inputLost){
+    auto current=load(projectId,commandId);if(!current.succeeded())return current;
+    auto command=*current.command;
+    if(command.archived||command.status!=ControlStatus::Sent||!command.target.feedback||!command.feedbackEvidence||!command.feedbackEvidence->protocolCompletedAtUtc.isValid())return current;
+    command.auditActorId="control-service";const auto &f=*command.target.feedback;auto &e=*command.feedbackEvidence;
+    const auto unknown=[&](QString reason){return transition(command,ControlStatus::ResultUnknown,std::move(reason),nowUtc);};
+    const auto checked=effectiveNow(nowUtc);
+    if(inputLost)return unknown("CONTROL_FEEDBACK_INPUT_LOST");
+    if(!checked.isValid()||checked>=e.deadlineUtc)return unknown("CONTROL_FEEDBACK_TIMEOUT");
+    auto source=command.target;source.feedback.reset();source.permissives.clear();source.pointId=f.pointId;source.targetBindingId=f.bindingId;source.sourceGeneration=f.sourceGeneration;
+    const auto state=m_runtime?m_runtime(projectId,source):std::nullopt;
+    if(!state||!state->current||!state->goodQuality||!state->nodeOnline||state->sessionEpoch!=command.executionGeneration
+        ||state->configRevision!=command.target.configRevision||state->sourceGeneration!=f.sourceGeneration||state->streamId!=e.streamId||!state->observation||!std::holds_alternative<bool>(state->observation->value))return unknown("CONTROL_FEEDBACK_SOURCE_CHANGED");
+    if(!batch)return current;
+    if(batch->identity.projectId!=projectId||batch->identity.nodeId!=source.nodeId)return current;
+    if(batch->identity.configRevision!=command.target.configRevision||batch->identity.streamId!=e.streamId||batch->sessionEpoch!=command.executionGeneration)return unknown("CONTROL_FEEDBACK_SOURCE_CHANGED");
+    for(const auto &update:batch->updates){const auto &p=update.point;if(p.pointId!=f.pointId)continue;
+        if(p.bindingId!=f.bindingId||QString::number(p.sourceGeneration)!=f.sourceGeneration||p.quality.validity!=realtime::Validity::Good
+            ||p.quality.freshness!=realtime::Freshness::Fresh||p.quality.test||p.quality.substituted||!std::holds_alternative<bool>(p.value))return unknown("CONTROL_FEEDBACK_INPUT_UNSAFE");
+        const auto received=p.receivedTime;
+        if(received.nanos>=1000000000||received.seconds<e.armedAtUtc.toSecsSinceEpoch()||received.seconds>checked.toSecsSinceEpoch())continue;
+        const auto ms=received.seconds*1000+received.nanos/1000000;
+        if(ms<=e.armedAtUtc.toMSecsSinceEpoch()||ms>checked.toMSecsSinceEpoch()||ms>=e.deadlineUtc.toMSecsSinceEpoch()
+            ||received.seconds<e.baselineReceived.seconds||(received.seconds==e.baselineReceived.seconds&&received.nanos<=e.baselineReceived.nanos))continue;
+        if(p.sourceTime&&p.sourceTime->trusted&&(p.sourceTime->instant.seconds>checked.toSecsSinceEpoch()||p.sourceTime->instant.seconds<e.armedAtUtc.toSecsSinceEpoch()
+            ||p.sourceTime->instant.seconds==e.armedAtUtc.toSecsSinceEpoch()&&p.sourceTime->instant.nanos/1000000<=e.armedAtUtc.toMSecsSinceEpoch()%1000))continue;
+        if(std::get<bool>(p.value)!=f.expectedValue)continue;
+        QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false}};
+        if(p.quality.raw)quality["raw"]=QJsonObject{{"protocol",p.quality.raw->protocol},{"bits",QString::number(p.quality.raw->bits)}};
+        QJsonValue sourceTime=QJsonValue::Null;
+        if(p.sourceTime)sourceTime=QJsonObject{{"seconds",QString::number(p.sourceTime->instant.seconds)},{"nanos",int(p.sourceTime->instant.nanos)},{"precision",int(p.sourceTime->precision)},{"trusted",p.sourceTime->trusted}};
+        e.sample=QJsonObject{{"sequence",QString::number(update.sequence)},{"value",std::get<bool>(p.value)},{"receivedSeconds",QString::number(received.seconds)},{"receivedNanos",int(received.nanos)},{"sourceTime",sourceTime},{"quality",quality}};
+        return transition(command,ControlStatus::ProtocolCompleted,"CONTROL_SIMULATION_FEEDBACK_MATCHED",nowUtc);
+    }
+    return current;
 }
 
 ControlResult ControlService::expire(QStringView projectId,QStringView commandId,const QDateTime &nowUtc) {

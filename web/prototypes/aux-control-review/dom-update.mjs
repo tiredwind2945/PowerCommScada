@@ -19,7 +19,7 @@ function patchNode(current,next,resolveAsset){
   const style=templateStyles.get(next);
   if(templateStyles.get(current)!==style){current.style.cssText=style||'';templateStyles.set(current,style);}
   if(asset&&assetChanged)current.setAttribute('src',resolveAsset(asset));
-  if(current.hasAttribute('data-aux-location-root')||current.hasAttribute('data-aux-overview-root')||current.hasAttribute('data-aux-project-picker'))return;
+  if(current.hasAttribute('data-aux-location-root')||current.hasAttribute('data-aux-overview-root')||current.hasAttribute('data-aux-project-picker')||current.hasAttribute('data-aux-events-root'))return;
   patchChildren(current,next,resolveAsset);
   // A focused input may contain an in-progress IME composition. Its input event
   // commits the filter; point updates must not overwrite the editor's value.

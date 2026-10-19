@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start/stop a persistent, isolated six-module SCADA demonstration on Linux.
+"""Start/stop persistent, isolated auxiliary SCADA simulations on Linux.
 
 Only the bundled demo's private MySQL datadir is used. No system database or
 field device is contacted. Credentials, certificates and queues stay in runtime/.
@@ -103,10 +103,11 @@ def serve(args):
         credentials['pepper'] = secrets.token_hex(32)
         credentials.update(mysqlPort=port(), ingressPort=port(), httpPort=args.http_port)
         write_json(root / 'secrets.json', credentials)
-        generator = "import {catalog} from './tests/tools/auxiliary-demo/catalog.mjs'; process.stdout.write(JSON.stringify(catalog()));"
+        catalog_path = 'fire-monitoring' if args.scenario_profile == 'fire-monitoring' else 'auxiliary-demo'
+        generator = "import {catalog} from './tests/tools/" + catalog_path + "/catalog.mjs'; process.stdout.write(JSON.stringify(catalog()));"
         manifest = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', generator], cwd=REPO))
         manifest.update(origin=f'http://127.0.0.1:{args.http_port}', channels=[
-            {'module': name, 'channelId': 'aux-' + name, 'port': port()} for name in manifest['modules']])
+            {'module': name, 'channelId': 'fire-104' if args.scenario_profile == 'fire-monitoring' else 'aux-' + name, 'port': port()} for name in manifest['modules']])
         write_json(root / 'manifest.json', manifest)
         write_json(root / 'scenario.json', {'mode': 'normal', 'overrides': {}})
     credentials = json.loads((root / 'secrets.json').read_text())
@@ -114,6 +115,9 @@ def serve(args):
         credentials['rootPassword'] = secrets.token_hex(24)
         write_json(root / 'secrets.json', credentials)
     manifest = json.loads((root / 'manifest.json').read_text())
+    if manifest.get('scenarioProfile', 'six-module') != args.scenario_profile:
+        raise RuntimeError('Existing private trial belongs to a different scenario; use a new --state-dir')
+    fire_monitoring = args.scenario_profile == 'fire-monitoring'
     # Ubuntu's packaged mysqld is confined by AppArmor. Keep its private files
     # in the permitted /tmp tree, while engineering inputs/secrets stay in root.
     mysql_root = Path('/tmp') / ('powercommscada-aux-mysql-' + str(os.getuid()) + '-' + hashlib.sha256(str(root).encode()).hexdigest()[:12])
@@ -174,7 +178,7 @@ def serve(args):
         fingerprint = hashlib.sha256(subprocess.check_output(['openssl', 'x509', '-in', str(certs / 'client.crt'), '-outform', 'DER'])).hexdigest()
         config = {'schemaVersion': 1, 'http': {'listenAddress': '127.0.0.1', 'port': credentials['httpPort']},
             'identity': {'enabled': True, 'bootstrapDefaultAdministrator': True, 'bootstrapInitialPasswordSecretRef': 'env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD', 'allowedOrigins': [manifest['origin']], 'mysql': {'host': '127.0.0.1', 'port': credentials['mysqlPort'], 'databaseName': 'powercommscada', 'username': 'powercommscada_app', 'passwordSecretRef': 'env:POWERCOMMSCADA_MYSQL_PASSWORD'}, 'passwordPepperSecretRefs': {'identity.password.pepper.v1': 'env:POWERCOMMSCADA_IDENTITY_PEPPER_V1'}},
-            'control': {'enabled': True}, 'forwardIngress': {'enabled': True, 'listenAddress': '127.0.0.1', 'port': credentials['ingressPort'], 'serverCertificatePath': str(certs / 'localhost.crt'), 'serverPrivateKeyPath': str(certs / 'localhost.key'), 'caCertificatePath': str(certs / 'client.crt'), 'registrations': [{'nodeId': manifest['nodeId'], 'machineIdentityId': 'aux-machine', 'certificateSha256': fingerprint, 'projectIds': [manifest['projectId']]}]}}
+            'control': {'enabled': not fire_monitoring}, 'forwardIngress': {'enabled': True, 'listenAddress': '127.0.0.1', 'port': credentials['ingressPort'], 'serverCertificatePath': str(certs / 'localhost.crt'), 'serverPrivateKeyPath': str(certs / 'localhost.key'), 'caCertificatePath': str(certs / 'client.crt'), 'registrations': [{'nodeId': manifest['nodeId'], 'machineIdentityId': 'aux-machine', 'certificateSha256': fingerprint, 'projectIds': [manifest['projectId']]}]}}
         write_json(root / 'server.json', config)
         launch([paths['simulator'], root / 'manifest.json', root / 'scenario.json'], root, 'simulator', env)
         launch([paths['server'], '-c', root / 'server.json'], root, 'scada', env)
@@ -184,11 +188,15 @@ def serve(args):
         wait_ready(healthy, 'SCADA HTTP startup')
         forward = root / 'forward'
         forward.mkdir(exist_ok=True)
-        launch([paths['forward'], '--data-dir', forward, '--managed-snapshot', forward / 'applied.json', '--managed-node-id', manifest['nodeId'], '--managed-authority-id', 'scada-aux-demo', '--managed-machine-id', 'aux-machine', '--scada-host', '127.0.0.1', '--scada-port', str(credentials['ingressPort']), '--scada-peer-name', 'localhost', '--scada-client-cert', certs / 'client.crt', '--scada-client-key', certs / 'client.key', '--scada-ca', certs / 'localhost.crt', '--allow-first-activation', '--control-simulation-journal', forward / 'simulation.sqlite'], root, 'forward', env)
-        wait_ready(lambda: 'READY' in (root / 'simulator.log').read_text(), 'Six IEC104 simulator listeners')
+        forward_args = [paths['forward'], '--data-dir', forward, '--managed-snapshot', forward / 'applied.json', '--managed-node-id', manifest['nodeId'], '--managed-authority-id', 'scada-aux-demo', '--managed-machine-id', 'aux-machine', '--scada-host', '127.0.0.1', '--scada-port', str(credentials['ingressPort']), '--scada-peer-name', 'localhost', '--scada-client-cert', certs / 'client.crt', '--scada-client-key', certs / 'client.key', '--scada-ca', certs / 'localhost.crt', '--allow-first-activation']
+        if not fire_monitoring:
+            forward_args += ['--control-simulation-journal', forward / 'simulation.sqlite']
+        launch(forward_args, root, 'forward', env)
+        wait_ready(lambda: 'READY' in (root / 'simulator.log').read_text(), 'IEC104 simulator listeners')
         time.sleep(2)
         with (root / 'provision.log').open('a') as log:
-            subprocess.run(['node', str(REPO / 'tests/tools/auxiliary-demo/provision.mjs'), str(root)], cwd=REPO, env=env, stdout=log, stderr=log, check=True, timeout=240)
+            provision_path = 'fire-monitoring' if fire_monitoring else 'auxiliary-demo'
+            subprocess.run(['node', str(REPO / ('tests/tools/' + provision_path + '/provision.mjs')), str(root)], cwd=REPO, env=env, stdout=log, stderr=log, check=True, timeout=240)
         write_json(root / 'access.json', {'url': manifest['origin'] + '/ops', 'username': 'admin', 'password': credentials['loginPassword']})
         verified = json.loads((root / 'verified.json').read_text())
         write_json(root / 'ready.json', {'url': manifest['origin'] + '/ops', 'pid': os.getpid(), **verified})
@@ -224,6 +232,7 @@ def main():
     parser.add_argument('--state-dir', type=Path, default=REPO / 'runtime/auxiliary-six-module')
     parser.add_argument('--build-dir', type=Path, default=REPO / '.build/linux-scada')
     parser.add_argument('--http-port', type=int, default=18080)
+    parser.add_argument('--scenario-profile', choices=['six-module', 'fire-monitoring'], default='six-module')
     args = parser.parse_args()
     args.state_dir, args.build_dir = args.state_dir.resolve(), args.build_dir.resolve()
     root = args.state_dir
@@ -239,7 +248,7 @@ def main():
             return
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (root / 'supervisor.log').open('ab') as log:
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '_serve', '--state-dir', str(root), '--build-dir', str(args.build_dir), '--http-port', str(args.http_port)], cwd=REPO, stdout=log, stderr=log, start_new_session=True)
+            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '_serve', '--state-dir', str(root), '--build-dir', str(args.build_dir), '--http-port', str(args.http_port), '--scenario-profile', args.scenario_profile], cwd=REPO, stdout=log, stderr=log, start_new_session=True)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             if (root / 'ready.json').exists() and live(root):

@@ -2284,12 +2284,15 @@ function renderRoute() {
   window.PowerCommChannelUI?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
   window.PowerCommChannelUI?.updatePointDiagnostics?.({epoch: state.epoch, visible: window.location.pathname === "/diagnostics" && !!state.session,openPoint:state.diagnosticsOpenPoint,onReturn:()=>returnToAuxiliaryDevice(state.diagnosticsOpenPoint), onSessionExpired: expireSession});
   renderOpsViews();
+  window.PowerCommChannelUI?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
+    visible:window.location.pathname==='/ops'&&!!state.session,onSessionExpired:expireSession,
+    onOpenAlarms:()=>{state.opsView='alarms';renderRoute();}});
   window.PowerCommChannelUI?.updateControlRuntime?.({epoch:state.epoch,visible:window.location.pathname==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
     actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
   window.PowerCommChannelUI?.updateEquipmentRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
-  window.PowerCommChannelUI?.updateAlarmRuntime?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
+  window.PowerCommChannelUI?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
   window.PowerCommChannelUI?.updateScreenRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
@@ -2434,7 +2437,7 @@ document.querySelector("#logout-button").addEventListener("click", async () => {
 });
 
 document.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
-  window.PowerCommChannelUI?.updateAlarmRuntime?.({epoch: state.epoch, csrfToken: state.csrfToken,
+  window.PowerCommChannelUI?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken,
     visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId,
     onSessionExpired: expireSession});
 });

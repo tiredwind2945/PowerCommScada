@@ -86,8 +86,12 @@ QJsonObject parameterJson(const ControlParameter &parameter) {
 bool readTarget(const QJsonValue &value, ControlTarget *target) {
     if (!value.isObject()) return false;
     const auto object = value.toObject();
-    if (!fields(object,{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType",
-            "minimum","maximum","approvalRequired","configRevision","sourceGeneration","enabled","executionMode"})
+    auto keys=QSet<QString>{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType",
+            "minimum","maximum","approvalRequired","configRevision","sourceGeneration","enabled","executionMode"};
+    if(object.contains("permissives"))keys.insert("permissives");
+    if(object.contains("feedback"))keys.insert("feedback");
+    if(object.contains("protocolControl"))keys.insert("protocolControl");
+    if (!fields(object,keys)
         || !strings(object,{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType",
             "minimum","maximum","configRevision","sourceGeneration","executionMode"})
         || !object["enabled"].isBool() || !object["approvalRequired"].isBool()
@@ -99,6 +103,30 @@ bool readTarget(const QJsonValue &value, ControlTarget *target) {
     target->maximum=object["maximum"].toString(); target->approvalRequired=object["approvalRequired"].toBool();
     target->configRevision=object["configRevision"].toString(); target->sourceGeneration=object["sourceGeneration"].toString();
     target->enabled=object["enabled"].toBool(); target->executionMode=object["executionMode"].toString();
+    if(object.contains("permissives")){
+        if(!object["permissives"].isArray()||object["permissives"].toArray().size()>4)return false;
+        for(const auto &value:object["permissives"].toArray()){
+            const auto p=value.toObject();
+            if(!value.isObject()||!fields(p,{"role","pointId","bindingId","sourceGeneration","expectedValue"})
+                ||!strings(p,{"role","pointId","bindingId","sourceGeneration"})||!p["expectedValue"].isBool())return false;
+            target->permissives.append({p["role"].toString(),p["pointId"].toString(),p["bindingId"].toString(),p["sourceGeneration"].toString(),p["expectedValue"].toBool()});
+        }
+    }
+    if(object.contains("feedback")){
+        const auto f=object["feedback"].toObject();
+        if(!object["feedback"].isObject()||!fields(f,{"pointId","bindingId","sourceGeneration","expectedValue","timeoutMillis"})
+            ||!strings(f,{"pointId","bindingId","sourceGeneration"})||!f["expectedValue"].isBool()
+            ||!f["timeoutMillis"].isDouble()||f["timeoutMillis"].toDouble()!=f["timeoutMillis"].toInt(-1))return false;
+        target->feedback=ControlFeedback{f["pointId"].toString(),f["bindingId"].toString(),f["sourceGeneration"].toString(),f["expectedValue"].toBool(),f["timeoutMillis"].toInt()};
+    }
+    if(object.contains("protocolControl")){
+        const auto p=object["protocolControl"].toObject();
+        if(!object["protocolControl"].isObject()||!fields(p,{"schemaVersion","kind","channelId","commonAddress","ioa","close","selectBeforeExecute"})
+            ||p["schemaVersion"]!=QJsonValue(1)||p["kind"]!=QJsonValue("iec104Single")||!p["channelId"].isString()
+            ||!p["close"].isBool()||p["selectBeforeExecute"]!=QJsonValue(true))return false;
+        for(const auto key:{"commonAddress","ioa"})if(!p[key].isDouble()||p[key].toDouble()!=p[key].toInt(-1))return false;
+        target->protocolControl=ControlProtocol{p["channelId"].toString(),p["commonAddress"].toInt(),p["ioa"].toInt(),p["close"].toBool()};
+    }
     return validateControlTarget(*target);
 }
 QJsonObject identityJson(const ControlCommand &command) {
@@ -157,7 +185,7 @@ bool controlStatusTerminal(ControlStatus status) {
         || status==ControlStatus::Cancelled || status==ControlStatus::ResultUnknown;
 }
 bool controlTransitionAllowed(ControlStatus previous, ControlStatus next) {
-    if(previous==next) return false;
+    if(previous==next) return previous==ControlStatus::Sent;
     if(previous==ControlStatus::AwaitingApproval)
         return next==ControlStatus::Ready || next==ControlStatus::Rejected || next==ControlStatus::Expired || next==ControlStatus::Cancelled;
     if(previous==ControlStatus::Ready)
@@ -171,6 +199,26 @@ bool controlTransitionAllowed(ControlStatus previous, ControlStatus next) {
     return false;
 }
 bool validateControlTarget(const ControlTarget &target, QString *error) {
+    if(target.protocolControl){const auto &p=*target.protocolControl;
+        if(target.executionMode!="protocol"||target.equipmentId.isEmpty()||target.action==ControlAction::Setpoint
+            ||target.parameterType!=ControlParameterType::None||!isControlIdentifier(p.channelId)
+            ||p.commonAddress<1||p.commonAddress>65535||p.ioa<0||p.ioa>16777215)
+            return fail("IEC104命令通道、地址或离散动作无效",error);
+    }
+    if(target.feedback){const auto &f=*target.feedback;bool ok=false;const auto g=f.sourceGeneration.toULongLong(&ok);
+        if(target.equipmentId.isEmpty()||!isControlIdentifier(f.pointId)||!isControlIdentifier(f.bindingId)
+            ||f.pointId==target.pointId||f.bindingId==target.targetBindingId||!ok||!g||QString::number(g)!=f.sourceGeneration
+            ||f.timeoutMillis<100||f.timeoutMillis>30000)return fail("独立反馈点、来源代次或时限无效",error);
+    }
+    if(target.permissives.size()>4||(!target.permissives.isEmpty()&&target.equipmentId.isEmpty()))return fail("控制许可条件必须关联设备且最多4项",error);
+    QSet<QString> roles,points;
+    for(const auto &p:target.permissives){
+        bool ok=false;const auto generation=p.sourceGeneration.toULongLong(&ok);
+        if(!QStringList{"remote","maintenance","fault","permit"}.contains(p.role)||roles.contains(p.role)||points.contains(p.pointId)
+            ||!isControlIdentifier(p.pointId)||!isControlIdentifier(p.bindingId)||!ok||!generation||QString::number(generation)!=p.sourceGeneration)
+            return fail("控制许可条件身份、角色或来源代次无效",error);
+        roles.insert(p.role);points.insert(p.pointId);
+    }
     for(const auto &id:{target.targetId,target.pointId,target.targetBindingId,target.configRevision})
         if(!isControlIdentifier(id)) return fail("控制目标缺少稳定身份或版本",error);
     if((target.nodeId.isEmpty()&&target.enabled)||(!target.nodeId.isEmpty()&&!isControlIdentifier(target.nodeId)))
@@ -250,11 +298,21 @@ QString controlSceneCommandId(QStringView sceneId,QStringView runId,int stepInde
     return QStringLiteral("s.%1.%2.%3").arg(sceneId.toString(),runId.toString()).arg(stepIndex);
 }
 QJsonObject controlTargetToJson(const ControlTarget &target) {
-    return {{"targetId",target.targetId},{"equipmentId",target.equipmentId},{"nodeId",target.nodeId},
+    QJsonObject result{{"targetId",target.targetId},{"equipmentId",target.equipmentId},{"nodeId",target.nodeId},
         {"pointId",target.pointId},{"targetBindingId",target.targetBindingId},{"action",controlActionName(target.action)},
         {"parameterType",controlParameterTypeName(target.parameterType)},{"minimum",target.minimum},{"maximum",target.maximum},
         {"approvalRequired",target.approvalRequired},{"configRevision",target.configRevision},
         {"sourceGeneration",target.sourceGeneration},{"enabled",target.enabled},{"executionMode",target.executionMode}};
+    if(target.protocolControl){const auto &p=*target.protocolControl;
+        result["protocolControl"]=QJsonObject{{"schemaVersion",1},{"kind","iec104Single"},{"channelId",p.channelId},
+            {"commonAddress",p.commonAddress},{"ioa",p.ioa},{"close",p.close},{"selectBeforeExecute",true}};
+    }
+    if(!target.permissives.isEmpty()){QJsonArray values;
+        for(const auto &p:target.permissives)values.append(QJsonObject{{"role",p.role},{"pointId",p.pointId},{"bindingId",p.bindingId},{"sourceGeneration",p.sourceGeneration},{"expectedValue",p.expectedValue}});
+        result["permissives"]=values;
+    }
+    if(target.feedback){const auto &f=*target.feedback;result["feedback"]=QJsonObject{{"pointId",f.pointId},{"bindingId",f.bindingId},{"sourceGeneration",f.sourceGeneration},{"expectedValue",f.expectedValue},{"timeoutMillis",f.timeoutMillis}};}
+    return result;
 }
 QJsonObject controlTargetSetToJson(const ControlTargetSet &set) {
     QJsonArray targets; for(const auto &target:set.targets) targets.append(controlTargetToJson(target));
@@ -312,6 +370,16 @@ bool sameControlCommandIdentity(const ControlCommand &previous,const ControlComm
     return previous.requestSha256==next.requestSha256&&previous.requestSha256==controlCommandDigest(next)
         &&controlCommandDigest(previous)==controlCommandDigest(next)&&previous.createdAtUtc==next.createdAtUtc;
 }
+bool controlEvidenceTransitionAllowed(const ControlCommand &old,const ControlCommand &next){
+    if(!old.feedbackEvidence)return old.status!=next.status&&(!next.feedbackEvidence||(old.status==ControlStatus::Ready&&next.status==ControlStatus::Dispatching));
+    if(!next.feedbackEvidence)return false;
+    const auto &a=*old.feedbackEvidence,&b=*next.feedbackEvidence;
+    if(a.armedAtUtc!=b.armedAtUtc||a.deadlineUtc!=b.deadlineUtc||a.streamId!=b.streamId
+        ||a.baselineReceived.seconds!=b.baselineReceived.seconds||a.baselineReceived.nanos!=b.baselineReceived.nanos)return false;
+    if(a.protocolCompletedAtUtc!=b.protocolCompletedAtUtc&&!(old.status==ControlStatus::Sent&&next.status==ControlStatus::Sent&&!a.protocolCompletedAtUtc.isValid()&&b.protocolCompletedAtUtc.isValid()&&next.reasonCode=="CONTROL_FEEDBACK_PENDING"))return false;
+    if(old.status==next.status)return old.status==ControlStatus::Sent&&!a.protocolCompletedAtUtc.isValid()&&b.protocolCompletedAtUtc.isValid()&&a.sample==b.sample;
+    return a.sample==b.sample||(old.status==ControlStatus::Sent&&next.status==ControlStatus::ProtocolCompleted&&a.sample.isEmpty()&&!b.sample.isEmpty());
+}
 bool validateControlCommand(const ControlCommand &command,QString *error) {
     if(!isControlIdentifier(command.projectId)||!isControlIdentifier(command.commandId)||!isControlIdentifier(command.idempotencyKey)
         ||!validateControlTarget(command.target,error)||!validateControlParameter(command.parameter,command.target,error)
@@ -332,11 +400,39 @@ bool validateControlCommand(const ControlCommand &command,QString *error) {
     if((command.status==ControlStatus::Dispatching||command.status==ControlStatus::Sent||command.status==ControlStatus::ProtocolCompleted
         ||command.status==ControlStatus::FeedbackVerified||command.status==ControlStatus::ResultUnknown)&&!command.executionGeneration)
         return fail("派发命令缺少执行代次",error);
+    if(command.feedbackEvidence){const auto &e=*command.feedbackEvidence;
+        if(!command.target.feedback||!utc(e.armedAtUtc)||!utc(e.deadlineUtc)||e.armedAtUtc<command.createdAtUtc||e.deadlineUtc>command.deadlineUtc
+            ||e.deadlineUtc<=e.armedAtUtc||e.deadlineUtc>e.armedAtUtc.addMSecs(command.target.feedback->timeoutMillis)
+            ||e.streamId.isEmpty()||e.streamId.size()>128||e.baselineReceived.nanos>=1000000000
+            ||(e.protocolCompletedAtUtc.isValid()&&(!utc(e.protocolCompletedAtUtc)||e.protocolCompletedAtUtc<e.armedAtUtc)))return fail("反馈证据基线无效",error);
+        if(command.status==ControlStatus::ProtocolCompleted){
+            const auto &sample=e.sample;
+            bool receivedOk=false;const auto seconds=sample["receivedSeconds"].toString().toLongLong(&receivedOk);quint64 sequence=0;
+            const auto nanos=sample["receivedNanos"].toInt(-1);const auto quality=sample["quality"].toObject();auto qualityKeys=QSet<QString>{"validity","freshness","test","substituted"};if(quality.contains("raw"))qualityKeys.insert("raw");
+            if(!e.protocolCompletedAtUtc.isValid()||e.protocolCompletedAtUtc>command.updatedAtUtc||!fields(sample,{"sequence","value","receivedSeconds","receivedNanos","sourceTime","quality"})
+                ||!version(sample["sequence"],&sequence)||!sample["value"].isBool()||sample["value"].toBool()!=command.target.feedback->expectedValue
+                ||!receivedOk||QString::number(seconds)!=sample["receivedSeconds"].toString()||!sample["receivedNanos"].isDouble()||sample["receivedNanos"].toDouble()!=nanos||nanos<0||nanos>=1000000000
+                ||seconds<e.armedAtUtc.toSecsSinceEpoch()||seconds>command.updatedAtUtc.toSecsSinceEpoch()
+                ||seconds*1000+nanos/1000000<=e.armedAtUtc.toMSecsSinceEpoch()||seconds*1000+nanos/1000000>=e.deadlineUtc.toMSecsSinceEpoch()
+                ||seconds*1000+nanos/1000000>command.updatedAtUtc.toMSecsSinceEpoch()
+                ||seconds<e.baselineReceived.seconds||(seconds==e.baselineReceived.seconds&&quint32(nanos)<=e.baselineReceived.nanos)
+                ||!fields(quality,qualityKeys)||quality["validity"]!=QJsonValue("good")||quality["freshness"]!=QJsonValue("fresh")||quality["test"]!=QJsonValue(false)||quality["substituted"]!=QJsonValue(false)
+                ||command.reasonCode!="CONTROL_SIMULATION_FEEDBACK_MATCHED")return fail("反馈完成缺少独立观测",error);
+            if(quality.contains("raw")){const auto raw=quality["raw"].toObject();quint64 bits=0;
+                if(!fields(raw,{"protocol","bits"})||!raw["protocol"].isString()||raw["protocol"].toString().size()>64||!version(raw["bits"],&bits))return fail("反馈原始质量无效",error);}
+            if(!sample["sourceTime"].isNull()){const auto time=sample["sourceTime"].toObject();bool ok=false;const auto sec=time["seconds"].toString().toLongLong(&ok);const auto ns=time["nanos"].toInt(-1),precision=time["precision"].toInt(-1);
+                if(!fields(time,{"seconds","nanos","precision","trusted"})||!ok||QString::number(sec)!=time["seconds"].toString()||!time["trusted"].isBool()
+                    ||!time["nanos"].isDouble()||time["nanos"].toDouble()!=ns||ns<0||ns>=1000000000||!time["precision"].isDouble()||time["precision"].toDouble()!=precision||precision<0||precision>4)return fail("反馈源时间无效",error);}
+
+        } else if(!e.sample.isEmpty())return fail("非完成命令不可声明反馈匹配",error);
+    } else if(command.target.feedback&&(command.status==ControlStatus::Dispatching||command.status==ControlStatus::Sent||command.status==ControlStatus::ProtocolCompleted))return fail("派发命令缺少反馈基线",error);
     if(command.target.executionMode=="simulation"&&command.status==ControlStatus::FeedbackVerified)return fail("模拟不能声明反馈验证",error);
     return true;
 }
 QJsonObject controlCommandToJson(const ControlCommand &command) {
     auto object=identityJson(command);object.insert("approver",actorJson(command.approver));
+    if(command.feedbackEvidence){const auto&e=*command.feedbackEvidence;object["feedbackEvidence"]=QJsonObject{{"armedAt",date(e.armedAtUtc)},{"protocolCompletedAt",date(e.protocolCompletedAtUtc)},{"deadline",date(e.deadlineUtc)},{"streamId",e.streamId},{"baselineSeconds",QString::number(e.baselineReceived.seconds)},{"baselineNanos",int(e.baselineReceived.nanos)},{"sample",e.sample}};}
+
     object.insert("requestSha256",QString::fromLatin1(command.requestSha256));
     object.insert("createdAt",date(command.createdAtUtc));object.insert("updatedAt",date(command.updatedAtUtc));object.insert("approvedAt",date(command.approvedAtUtc));
     object.insert("executionGeneration",QString::number(command.executionGeneration));object.insert("rowVersion",QString::number(command.rowVersion));
@@ -352,8 +448,10 @@ bool decodeControlCommand(QByteArrayView payload,ControlCommand *out,QString *er
     QJsonParseError parse;const auto document=QJsonDocument::fromJson(payload.toByteArray(),&parse);
     if(parse.error!=QJsonParseError::NoError||!document.isObject())return fail("命令JSON无效",error);
     const auto object=document.object();ControlCommand command;
-    if(!fields(object,{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","approver",
-            "deadline","requestSha256","createdAt","updatedAt","approvedAt","executionGeneration","rowVersion","status","reasonCode","archived"})
+    auto keys=QSet<QString>{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","approver",
+            "deadline","requestSha256","createdAt","updatedAt","approvedAt","executionGeneration","rowVersion","status","reasonCode","archived"};
+    if(object.contains("feedbackEvidence"))keys.insert("feedbackEvidence");
+    if(!fields(object,keys)
         ||object["schemaVersion"]!=QJsonValue(1)||!strings(object,{"projectId","commandId","idempotencyKey","deadline","requestSha256","createdAt","updatedAt","approvedAt","status","reasonCode"})
         ||!readTarget(object["target"],&command.target)||!readActor(object["actor"],&command.actor)||!readActor(object["approver"],&command.approver)
         ||!version(object["executionGeneration"],&command.executionGeneration)||!version(object["rowVersion"],&command.rowVersion)
@@ -367,6 +465,17 @@ bool decodeControlCommand(QByteArrayView payload,ControlCommand *out,QString *er
     command.createdAtUtc=QDateTime::fromString(object["createdAt"].toString(),Qt::ISODateWithMs);command.updatedAtUtc=QDateTime::fromString(object["updatedAt"].toString(),Qt::ISODateWithMs);
     if(!object["approvedAt"].toString().isEmpty())command.approvedAtUtc=QDateTime::fromString(object["approvedAt"].toString(),Qt::ISODateWithMs);
     command.requestSha256=object["requestSha256"].toString().toLatin1();command.reasonCode=object["reasonCode"].toString();command.archived=object["archived"].toBool();
+    if(object.contains("feedbackEvidence")){
+        const auto f=object["feedbackEvidence"].toObject();ControlFeedbackEvidence e;bool ok=false;
+        if(!object["feedbackEvidence"].isObject()||!fields(f,{"armedAt","protocolCompletedAt","deadline","streamId","baselineSeconds","baselineNanos","sample"})
+            ||!strings(f,{"armedAt","protocolCompletedAt","deadline","streamId","baselineSeconds"})||!f["sample"].isObject()
+            ||!f["baselineNanos"].isDouble()||f["baselineNanos"].toDouble()!=f["baselineNanos"].toInt(-1)||f["baselineNanos"].toInt(-1)<0)return false;
+        e.armedAtUtc=QDateTime::fromString(f["armedAt"].toString(),Qt::ISODateWithMs);e.deadlineUtc=QDateTime::fromString(f["deadline"].toString(),Qt::ISODateWithMs);
+        if(!f["protocolCompletedAt"].toString().isEmpty()){e.protocolCompletedAtUtc=QDateTime::fromString(f["protocolCompletedAt"].toString(),Qt::ISODateWithMs);if(!e.protocolCompletedAtUtc.isValid())return false;}
+        e.streamId=f["streamId"].toString();e.baselineReceived.seconds=f["baselineSeconds"].toString().toLongLong(&ok);
+        if(!ok||QString::number(e.baselineReceived.seconds)!=f["baselineSeconds"].toString())return false;
+        e.baselineReceived.nanos=f["baselineNanos"].toInt();e.sample=f["sample"].toObject();command.feedbackEvidence=e;
+    }
     if(!validateControlCommand(command,error))return false;*out=std::move(command);return true;
 }
 } // namespace powercommscada::control

@@ -22,3 +22,7 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 新增 `targetCommitted`、完整恢复或现场控制声明。
 
 `controlAutomaticSimulationV1` 表示支持显式 `subjectType=system` 的内部规则主体模拟命令，仍要求 `controlSimulationV1`、当前中心授权及模拟日志开关。不会授权现场协议动作。
+
+2026-10-18：新增可选 `controlContextV1`，仅提供认证会话内的协议控制运行上下文只读查询，不授予执行权限，也不等于协议控制能力。节点与中心须显式协商，具体消息及失效规则见[上下文查询](../../../docs/interfaces/协议控制运行上下文查询.md)与[契约](../../control/v1/protocol-context.schema.json)。
+
+2026-10-18：登记可选 `controlProtocolV1`，用于独立协议命令和分阶段挑战消息。当前仅中心会话和协商检查实现，普通应用/CLI 未宣告该能力；必须与成功的 `controlContextV1` 查询及完整中心授权链路组合，不能以能力名称单独启用现场控制。见[中心会话](../../../docs/interfaces/协议控制中心TLS会话.md)。

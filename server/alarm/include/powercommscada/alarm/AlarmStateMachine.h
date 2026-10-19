@@ -44,6 +44,7 @@ struct AlarmShelving
     QString occurrenceId, operationId, operatorId, reason;
     realtime::UtcInstant time, until;
     identity::audit::AuditContext auditContext;
+    bool ruleScope = false; // Timed maintenance of this published rule.
 };
 bool validateAlarmShelving(const AlarmShelving &);
 QJsonObject encodeAlarmShelving(const AlarmShelving &);
@@ -107,6 +108,12 @@ public:
     // an upstream gap must explicitly call prepareStale().
     PreparedAlarmChange prepareLive(const AlarmInput &input,
                                    realtime::UtcInstant processedTime) const;
+    // Internal timer fence: caller proves continuous live validity and measures
+    // elapsed time with a monotonic clock for this exact state row. No input
+    // sequence or source/receive timestamp is manufactured. Not used by replay.
+    PreparedAlarmChange prepareElapsed(quint64 expectedRowVersion,
+                                       quint64 elapsedMillis,
+                                       realtime::UtcInstant processedTime) const;
     // Caller must already hold latest alarm.ack authorization for this rule's
     // resource and record the operator; no client approval flag is accepted.
     PreparedAlarmChange prepareAcknowledgement(const AlarmAcknowledgement &) const;

@@ -9,9 +9,9 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require=createRequire(import.meta.url);
-const result=await build({entryPoints:['ControlEditor','ControlRuntime','ControlUI'].map(name=>new URL(`../features/control/${name}.jsx`,import.meta.url).pathname),outdir:'unused-control-render',bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
-const temporary=await mkdtemp(join(tmpdir(),'powercomm-control-render-'));let ControlEditor,ControlRuntime,UnknownCommand,ControlConfirmation;
-try{for(const output of result.outputFiles.filter(file=>file.path.endsWith('.js')))await writeFile(join(temporary,basename(output.path).replace(/\.js$/,'.mjs')),output.text);({ControlEditor}=await import(pathToFileURL(join(temporary,'ControlEditor.mjs')).href));({ControlRuntime}=await import(pathToFileURL(join(temporary,'ControlRuntime.mjs')).href));({UnknownCommand,ControlConfirmation}=await import(pathToFileURL(join(temporary,'ControlUI.mjs')).href));}finally{await rm(temporary,{recursive:true,force:true});}
+const result=await build({entryPoints:['ControlEditor','ControlRuntime','ControlUI','PermissiveEditor','ProtocolEditor'].map(name=>new URL(`../features/control/${name}.jsx`,import.meta.url).pathname),outdir:'unused-control-render',bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
+const temporary=await mkdtemp(join(tmpdir(),'powercomm-control-render-'));let ControlEditor,ControlRuntime,UnknownCommand,ControlConfirmation,PermissiveEditor,ProtocolEditor;
+try{for(const output of result.outputFiles.filter(file=>file.path.endsWith('.js')))await writeFile(join(temporary,basename(output.path).replace(/\.js$/,'.mjs')),output.text);({ProtocolEditor}=await import(pathToFileURL(join(temporary,'ProtocolEditor.mjs')).href));({PermissiveEditor}=await import(pathToFileURL(join(temporary,'PermissiveEditor.mjs')).href));({ControlEditor}=await import(pathToFileURL(join(temporary,'ControlEditor.mjs')).href));({ControlRuntime}=await import(pathToFileURL(join(temporary,'ControlRuntime.mjs')).href));({UnknownCommand,ControlConfirmation}=await import(pathToFileURL(join(temporary,'ControlUI.mjs')).href));}finally{await rm(temporary,{recursive:true,force:true});}
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
 test('runtime defaults to closed control capability and shows only independently authorized entry points',()=>{
   const markup=render(ControlRuntime,{context:{visible:true,projectId:'project-1',actorUserId:'actor-1'}});
@@ -37,4 +37,14 @@ test('engineering editor states draft and simulation boundaries without active c
 test('confirmation has named modal and explicit review and submit actions',()=>{
   const markup=render(ControlConfirmation,{title:'确认模拟控制申请',children:React.createElement('p',null,'工程 p1 · 分闸 · 修订 r1'),busy:false,onClose:()=>{},onConfirm:()=>{}});
   assert.match(markup,/role="dialog" aria-modal="true" aria-labelledby=/);assert.match(markup,/工程 p1 · 分闸 · 修订 r1/);assert.match(markup,/返回核对/);assert.match(markup,/确认申请/);
+});
+
+test('permissive editor shows explicit polarity and disables changes for readonly context',()=>{
+ const markup=render(PermissiveEditor,{target:{equipmentId:'fan',permissives:[{role:'maintenance',pointId:'maintenance',bindingId:'binding',sourceGeneration:'1',expectedValue:false}]},editable:false,onChange:()=>{}});
+ assert.match(markup,/<fieldset disabled=""/);assert.match(markup,/检修状态/);assert.match(markup,/value="false" selected=""/);assert.match(markup,/所有条件均满足才允许执行/);
+});
+
+test('protocol editor distinguishes command IOA from telemetry and honors readonly context',()=>{
+ const markup=render(ProtocolEditor,{target:{executionMode:'protocol',protocolControl:{channelId:'input-1',commonAddress:1,ioa:500,close:false}},editable:false,onChange:()=>{}});
+ assert.match(markup,/<fieldset[^>]*disabled=""/);assert.match(markup,/命令 IOA/);assert.match(markup,/value="500"/);assert.match(markup,/协议控制默认关闭/);assert.match(markup,/不会从遥信地址推断/);
 });

@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/equipment/v1/auxiliary-monitoring-import.schema.json",
+  "title": "专用监视接入清单 v1（本地草稿预览）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "projectId",
+    "devices"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "const": "auxiliaryMonitoringImport"
+    },
+    "projectId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "devices": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "equipmentId",
+          "auxiliaryMonitoring"
+        ],
+        "properties": {
+          "equipmentId": {
+            "$ref": "#/$defs/identifier"
+          },
+          "auxiliaryMonitoring": {
+            "$ref": "#/$defs/monitoring"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+      "not": {
+        "pattern": "[\\r\\n]"
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "profileId",
+        "controllerEquipmentId",
+        "circuit",
+        "zoneAreaId",
+        "externalSystemId",
+        "externalObjectId",
+        "relatedEquipmentIds",
+        "signals"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1,
+          "type": "integer"
+        },
+        "profileId": {
+          "enum": [
+            "fireController",
+            "fireDevice",
+            "fireWater",
+            "intrusion",
+            "access",
+            "camera",
+            "patrol",
+            "transformer",
+            "gis",
+            "arrester",
+            "breaker",
+            "dcPower",
+            "acPower",
+            "ups"
+          ]
+        },
+        "controllerEquipmentId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/identifier"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "circuit": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "zoneAreaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/identifier"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "externalSystemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/identifier"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "externalObjectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "relatedEquipmentIds": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        },
+        "signals": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/importSignal"
+          }
+        }
+      }
+    },
+    "importSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "slotId",
+        "pointId",
+        "unit"
+      ],
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/identifier"
+        },
+        "slotId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "pointId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/identifier"
+            }
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$(?![\\s\\S])"
+        },
+        "activeValue": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

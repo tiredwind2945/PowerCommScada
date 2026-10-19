@@ -1,3 +1,4 @@
+import {monitoringProfile} from './monitoring.mjs';
 import {createDataClient} from '../data/client.mjs';
 import {uniqueSource,referenceKey,readingStatus,valueLabel} from '../data/model.mjs';
 import {cardDefinitionForCategory} from './device-cards/definitions.mjs';
@@ -14,7 +15,7 @@ export const auxiliaryModules=Object.freeze([
 ]);
 const categoryIds=new Set(auxiliaryModules.map(module=>module.id));
 // Categories are explicit engineering data; equipment names never classify devices.
-export const moduleFor=device=>cardDefinitionForCategory(device.category)?.module||(categoryIds.has(device.category)?device.category:'general');
+export const moduleFor=device=>monitoringProfile(device.auxiliaryMonitoring?.profileId)?.module||cardDefinitionForCategory(device.category)?.module||(categoryIds.has(device.category)?device.category:'general');
 export const modulesFor=devices=>auxiliaryModules.filter(module=>devices.some(device=>moduleFor(device)===module.id));
 export const enabledModulesFor=directory=>directory.auxiliaryPresentation?.enabledModules ?? modulesFor(directory.equipment).map(module=>module.id);
 export function slotRows(device,slots=device.slots){

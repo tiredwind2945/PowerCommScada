@@ -71,6 +71,7 @@ class AlarmTransitionQueryTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void snapshotRejectsPartialBrokenAndDuplicatedPages();
     void boundsRemainCorrectAtSignedTimestampExtremes();
     void rejectsMalformedScopesEnumsLimitsAndCursors();
     void timeBasisPreservesActualAcknowledgementAndInputTime();
@@ -79,6 +80,29 @@ private slots:
     void validatesOrderingScopeUniqueIdentityAndBudgets();
     void serializationPreservesOriginalTypedEvidenceAndExactShape();
 };
+
+void AlarmTransitionQueryTest::snapshotRejectsPartialBrokenAndDuplicatedPages()
+{
+    auto first = page({record(1)}); first.nextAfterOrdinal = 1;
+    auto last = page({record(3)});
+    alarm::AlarmTransitionSnapshot snapshot{{first, last}};
+    auto encoded = alarm::encodeAlarmTransitionSnapshotJson(query(), snapshot);
+    QCOMPARE(encoded.value("recordCount").toInt(), 2);
+    QCOMPARE(encoded.value("scannedCount").toInt(), 2);
+    QVERIFY(encoded.value("complete").toBool());
+    auto broken = snapshot; broken.pages.removeLast();
+    QVERIFY(alarm::encodeAlarmTransitionSnapshotJson(query(), broken).isEmpty());
+    broken = snapshot; broken.pages[0].nextAfterOrdinal.reset();
+    QVERIFY(alarm::encodeAlarmTransitionSnapshotJson(query(), broken).isEmpty());
+    broken = snapshot; broken.pages[1].records[0].transition.transitionId = first.records[0].transition.transitionId;
+    QVERIFY(alarm::encodeAlarmTransitionSnapshotJson(query(), broken).isEmpty());
+    auto suffix = query(); suffix.afterOrdinal = 1;
+    QVERIFY(alarm::encodeAlarmTransitionSnapshotJson(suffix, snapshot).isEmpty());
+    snapshot.pages = {{{}, 256, 256, 256}, {{}, 0, 256, std::nullopt}};
+    QVERIFY(!alarm::encodeAlarmTransitionSnapshotJson(query(), snapshot).isEmpty());
+    snapshot.pages.resize(alarm::MaximumAlarmExportPages + 1);
+    QVERIFY(alarm::encodeAlarmTransitionSnapshotJson(query(), snapshot).isEmpty());
+}
 
 void AlarmTransitionQueryTest::boundsRemainCorrectAtSignedTimestampExtremes()
 {

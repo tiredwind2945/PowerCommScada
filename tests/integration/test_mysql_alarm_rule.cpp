@@ -1,3 +1,4 @@
+#include "../../server/persistence/adapters/mysql/src/AlarmMmsSourcePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
@@ -18,8 +19,27 @@ class MySqlAlarmRuleTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void mmsSourceKindFiltering();
     void draftCasSourceReferencesImmutablePublicationInheritanceAndRestart();
 };
+void MySqlAlarmRuleTest::mmsSourceKindFiltering()
+{
+    alarm::AlarmRule rule; rule.bindingId="b";rule.channelId="c";
+    integration::forward_::PublishedInputBinding input;
+    input.bindingId="b";input.channelId="c";input.enabled=true;input.sourceProtocol="iec61850";input.valueKind="singlePoint";
+    QVERIFY(alarm_mms_private::matches(rule,input));
+    rule.kind=alarm::AlarmConditionKind::HeartbeatTimeout;QVERIFY(!alarm_mms_private::matches(rule,input));
+    rule.kind=alarm::AlarmConditionKind::AnalogHigh;QVERIFY(!alarm_mms_private::matches(rule,input));
+    input.valueKind="float64";QVERIFY(alarm_mms_private::matches(rule,input));
+    rule.kind=alarm::AlarmConditionKind::Compound;rule.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
+    QVERIFY(alarm_mms_private::matches(rule,input));
+    input.valueKind="int64";QVERIFY(!alarm_mms_private::matches(rule,input));
+    rule.kind=alarm::AlarmConditionKind::QualityAbnormal;QVERIFY(!alarm_mms_private::matches(rule,input));
+    input.valueKind="float64";QVERIFY(alarm_mms_private::matches(rule,input));
+    input.enabled=false;QVERIFY(!alarm_mms_private::matches(rule,input));input.enabled=true;
+    input.sourceProtocol="iec104";QVERIFY(!alarm_mms_private::matches(rule,input));input.sourceProtocol="iec61850";
+    input.bindingId="other";QVERIFY(!alarm_mms_private::matches(rule,input));
+}
 void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritanceAndRestart()
 {
     const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
@@ -158,6 +178,39 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritance
     integerRecord.rule.ruleId = "wrong-integer"; integerRecord.rule.pointId = floatPoint.pointId; integerRecord.rule.bindingId = "float-binding";
     const auto wrongRule = repository->saveDraft(integerRecord, 0, 5);
     QVERIFY(!wrongRule); QCOMPARE(wrongRule.error().diagnosticCode, QStringLiteral("ALARM_RULE_SOURCE_INVALID"));
+
+    // Explicit heartbeat source: persisted v4 definition and reference guard.
+    auto heartbeatPoint=point;heartbeatPoint.projectId=integerProject.projectId;heartbeatPoint.revisionId=integerDraft.revisionId;
+    heartbeatPoint.pointId="heartbeat-point";heartbeatPoint.type=project::LogicalPointType::SinglePoint;
+    heartbeatPoint.iec104Inputs[0].bindingId="heartbeat-binding";heartbeatPoint.iec104Inputs[0].ioa=102;heartbeatPoint.iec104Inputs[0].typeId=1;
+    QVERIFY(points.value()->createInDraft(heartbeatPoint,5));
+    auto heartbeatRecord=record;auto &heart=heartbeatRecord.rule;
+    heart.projectId=integerProject.projectId;heart.configRevision=integerDraft.revisionId;heart.nodeId=c.nodeId;
+    heart.ruleId="heartbeat";heart.pointId=heartbeatPoint.pointId;heart.bindingId="heartbeat-binding";
+    heart.kind=alarm::AlarmConditionKind::HeartbeatTimeout;heart.threshold=0;heart.hysteresis=0;
+    heart.activationDelayMillis=1000;heart.recoveryDelayMillis=0;heart.severity="warning";
+    auto heartSaved=repository->saveDraft(heartbeatRecord,0,6);QVERIFY(heartSaved);
+    auto heartRead=repository->find(heart.projectId,heart.configRevision,heart.ruleId);QVERIFY(heartRead && heartRead.value());
+    QCOMPARE(alarm::alarmRuleFingerprint(heartRead.value()->rule),alarm::alarmRuleFingerprint(heart));
+    heartbeatPoint.name="Heartbeat renamed";QVERIFY(points.value()->updateInDraft(heartbeatPoint,7,1));
+    heartbeatPoint.type=project::LogicalPointType::Analog;heartbeatPoint.iec104Inputs[0].typeId=13;
+    const auto incompatible=points.value()->updateInDraft(heartbeatPoint,8,2);QVERIFY(!incompatible);
+    QCOMPARE(incompatible.error().diagnosticCode,QStringLiteral("DRAFT_POINT_ALARM_REFERENCED"));
+
+    auto compoundRecord=integerRecord;compoundRecord.rule.ruleId="compound-integer";
+    compoundRecord.rule.pointId=integerPoint.pointId;compoundRecord.rule.bindingId=integerPoint.iec104Inputs[0].bindingId;
+    compoundRecord.rule.kind=alarm::AlarmConditionKind::Compound;compoundRecord.rule.threshold=0;compoundRecord.rule.hysteresis=0;
+    compoundRecord.rule.combination=alarm::AlarmCombination::Any;
+    compoundRecord.rule.conditions={{alarm::AlarmConditionKind::IntegerLow,10,1},{alarm::AlarmConditionKind::IntegerHigh,30,1}};
+    auto compoundSaved=repository->saveDraft(compoundRecord,0,8);QVERIFY(compoundSaved);
+    auto compoundRead=repository->find(compoundRecord.rule.projectId,compoundRecord.rule.configRevision,compoundRecord.rule.ruleId);QVERIFY(compoundRead && compoundRead.value());
+    QCOMPARE(alarm::alarmRuleFingerprint(compoundRead.value()->rule),alarm::alarmRuleFingerprint(compoundRecord.rule));
+    compoundRecord.rule.ruleId="compound-float";compoundRecord.rule.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
+    auto incompatibleRule=repository->saveDraft(compoundRecord,0,9);QVERIFY(!incompatibleRule);QCOMPARE(incompatibleRule.error().diagnosticCode,QStringLiteral("ALARM_RULE_SOURCE_INVALID"));
+    compoundRecord.rule.pointId=floatPoint.pointId;compoundRecord.rule.bindingId=floatPoint.iec104Inputs[0].bindingId;
+    QVERIFY(repository->saveDraft(compoundRecord,0,9));
+    floatPoint.iec104Inputs[0].typeId=11;const auto floatChanged=points.value()->updateInDraft(floatPoint,10,1);
+    QVERIFY(!floatChanged);QCOMPARE(floatChanged.error().diagnosticCode,QStringLiteral("DRAFT_POINT_ALARM_REFERENCED"));
 
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRuleTest)

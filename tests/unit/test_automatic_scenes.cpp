@@ -1,4 +1,5 @@
 #include "powercommscada/app/AutomaticScenePipeline.h"
+#include "powercommscada/app/ControlFeedbackPipeline.h"
 #include <QTest>
 #include <QMap>
 #include <QSemaphore>
@@ -22,6 +23,7 @@ public:
     int writes=0,audits=0;
     bool unavailable=false,auditFailure=false,unknownCreate=false,unknownTransition=false;
     std::function<void()> afterIntent;
+    std::function<void()> feedbackDone;
     template<typename T> DbResult<T> failed(DbErrorCode code=DbErrorCode::Unavailable){return DbResult<T>::failure({code,{},"TEST_STORAGE_FAILURE",false});}
     DbResult<std::optional<ControlTargetSet>> findTargets(QStringView p,QStringView r)override{
         if(unavailable)return failed<std::optional<ControlTargetSet>>();
@@ -46,6 +48,9 @@ public:
         QVector<ControlCommand> results;for(const auto &command:commands)if(command.projectId==p&&results.size()<limit)results.append(command);
         return DbResult<QVector<ControlCommand>>::success(results);
     }
+    DbResult<QVector<ControlCommand>> pendingFeedback(QStringView project={})override{
+        QVector<ControlCommand> result;for(const auto &c:commands)if(c.status==ControlStatus::Sent&&c.reasonCode=="CONTROL_FEEDBACK_PENDING"&&(project.isEmpty()||c.projectId==project))result.append(c);return DbResult<QVector<ControlCommand>>::success(result);
+    }
     DbResult<ControlCommand> createCommand(const ControlCommand &command,int maximumPending,std::function<bool()> authorize)override{
         if(unknownCreate)return failed<ControlCommand>(DbErrorCode::CommitResultUnknown);
         if(unavailable||auditFailure)return failed<ControlCommand>();
@@ -67,6 +72,7 @@ public:
             ||!sameControlCommandIdentity(*found,next)||!controlTransitionAllowed(found->status,next.status))return failed<ControlCommand>(DbErrorCode::InvalidData);
         if(authorize&&!authorize())return failed<ControlCommand>(DbErrorCode::PermissionDenied);
         ++writes;++audits;commands[next.commandId]=next;
+        if(controlStatusTerminal(next.status)&&feedbackDone)feedbackDone();
         if(next.status==ControlStatus::Dispatching&&afterIntent){auto callback=std::move(afterIntent);afterIntent={};callback();}
         return DbResult<ControlCommand>::success(next);
     }
@@ -98,20 +104,45 @@ realtime::PointPartitionBatch batch(bool value,quint64 seq){
  realtime::PointState p;p.pointId="point";p.bindingId="binding";p.sourceGeneration=7;p.value=value;p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;
  p.receivedTime={QDateTime::currentSecsSinceEpoch(),0};b.updates={{seq,p}};return b;
 }
-std::unique_ptr<app::AutomaticScenePipeline> pipeline(Shared &s){
+std::unique_ptr<app::AutomaticScenePipeline> pipeline(Shared &s,app::AutomaticScenePipeline::AlarmPermit permit={}){
  return std::make_unique<app::AutomaticScenePipeline>([&]{return std::make_unique<Backend>(s);},
  [](QStringView,const ControlTarget &target){ControlRuntimeState state{"revision","7",5,true,true,true,true,true};state.streamId="stream";state.observation=batch(true,1).updates[0].point;return std::optional<ControlRuntimeState>{state};},
- [&](const ControlCommand&,std::function<bool()> authorize){if(!authorize())return QJsonObject{{"notSent",true}};++s.sends;if(s.revoke)s.allow=false;return QJsonObject{{"state",s.unknown?"result_unknown":"protocol_completed"},{"reasonCode","SIMULATED"}};},true);
+ [&](const ControlCommand&,std::function<bool()> authorize){if(!authorize())return QJsonObject{{"notSent",true}};++s.sends;if(s.revoke)s.allow=false;return QJsonObject{{"state",s.unknown?"result_unknown":"protocol_completed"},{"reasonCode","SIMULATED"}};},true,std::move(permit));
 }
 }
 class AutomaticScenesTest:public QObject{Q_OBJECT
 private slots:
+ void feedbackWorkerAndTimeout();
+ void feedbackOverflow();
  void edgesAndQuality();
  void pipelineSequence();
  void unknownAndRevocation();
  void committedAlarmOnly();
+ void maintenancePermitRechecked();
  void boundedQueueFailsClosed();
 };
+void AutomaticScenesTest::feedbackWorkerAndTimeout(){
+ for(int mode=0;mode<3;++mode){Shared s;auto &t=s.repository.published.targets[0];t.feedback=ControlFeedback{"feedback","feedback-binding","7",true,mode==2?250:5000};
+    auto runtime=[](QStringView,const ControlTarget &t){ControlRuntimeState state{"revision","7",5,true,true,true,true,true};state.streamId="stream";auto p=batch(false,1).updates[0].point;p.pointId=t.pointId;p.bindingId=t.targetBindingId;p.receivedTime.seconds-=1;state.observation=p;return std::optional<ControlRuntimeState>{state};};
+    const auto now=QDateTime::currentDateTimeUtc();ControlService service(s.repository,[](const auto&,auto,const auto&,auto,const auto&){return true;},runtime,[](const auto&){return ControlDispatchOutcome::Sent;},true);
+    ControlActor actor{"operator","11111111-1111-4111-8111-111111111111",1};
+    auto created=service.request({"project","feedback-command","feedback-key","fan",{},"revision","7",now.addSecs(30)},actor,now);QVERIFY(created.succeeded());
+    auto sent=service.dispatch(u"project",u"feedback-command",created.command->rowVersion,now);QVERIFY(sent.succeeded());
+    QVERIFY(service.receipt(u"project",u"feedback-command",5,ControlStatus::ProtocolCompleted,"SIMULATED",now).succeeded());
+    QSemaphore complete;s.repository.feedbackDone=[&]{complete.release();};
+    app::ControlFeedbackPipeline worker([&]{return std::make_unique<Backend>(s);},runtime,true);worker.resume();
+    if(mode==0){QTest::qWait(20);auto b=batch(true,2);auto &p=b.updates[0].point;p.pointId="feedback";p.bindingId="feedback-binding";const auto time=QDateTime::currentMSecsSinceEpoch();p.receivedTime={time/1000,quint32(time%1000*1000000)};QVERIFY(worker.live(b));QVERIFY(complete.tryAcquire(1,2000));}
+    else if(mode==1){worker.boundary("project","node");QVERIFY(complete.tryAcquire(1,2000));}
+    else QTest::qWait(750);
+    worker.stop();QCOMPARE(s.repository.commands["feedback-command"].status,mode==0?ControlStatus::ProtocolCompleted:ControlStatus::ResultUnknown);
+ }
+}
+void AutomaticScenesTest::feedbackOverflow(){
+ Shared s;QSemaphore entered,release;
+ app::ControlFeedbackPipeline worker([&]{entered.release();release.acquire();return std::make_unique<Backend>(s);},{},true);worker.resume();
+ QVERIFY(worker.live(batch(false,1)));QVERIFY(entered.tryAcquire(1,2000));
+ for(int i=0;i<64;++i)QVERIFY(worker.live(batch(false,i+2)));QVERIFY(!worker.live(batch(true,100)));QVERIFY(!worker.healthy());release.release(100);worker.stop();
+}
 void AutomaticScenesTest::boundedQueueFailsClosed(){
  Shared s;QSemaphore entered,release;
  app::AutomaticScenePipeline worker([&]{entered.release();release.acquire();return std::make_unique<Backend>(s);},{},{},true);
@@ -144,6 +175,16 @@ void AutomaticScenesTest::committedAlarmOnly(){
  auto worker=pipeline(s);auto b=batch(true,1);alarm::AlarmTransition t;t.identity=b.identity;t.point=b.updates[0].point;t.ruleId="alarm";t.transitionId="activation";t.sequence=1;
  t.kind=alarm::AlarmTransitionKind::Recovered;QVERIFY(worker->alarm(t,5));QCOMPARE(s.sends.load(),0);
  t.kind=alarm::AlarmTransitionKind::Activated;QVERIFY(worker->alarm(t,5));QTRY_COMPARE(worker->completedCount(),quint64(1));worker->stop();QCOMPARE(s.sends.load(),2);
+}
+void AutomaticScenesTest::maintenancePermitRechecked(){
+ for(int mode=0;mode<3;++mode){
+    Shared s;s.repository.published.scenes[0].trigger->kind="alarmActivated";s.repository.published.scenes[0].trigger->ruleId="alarm";
+    QString permit=mode==0?QString{}:QStringLiteral("old");
+    s.repository.afterIntent=[&]{permit=mode==1?QString{}:QStringLiteral("new");};
+    auto worker=pipeline(s,[&](const auto &){return permit;});
+    const auto b=batch(true,1);alarm::AlarmTransition transition;transition.kind=alarm::AlarmTransitionKind::Activated;transition.ruleId="alarm";transition.projectId="project";transition.configRevision="revision";transition.identity=b.identity;transition.point=b.updates[0].point;transition.sequence=1;transition.transitionId="transition";
+    QVERIFY(worker->alarm(transition,5));QTest::qWait(100);worker->stop();QCOMPARE(s.sends,0);
+ }
 }
 QTEST_GUILESS_MAIN(AutomaticScenesTest)
 #include "test_automatic_scenes.moc"

@@ -116,6 +116,16 @@ bool EquipmentDirectoryPackageCodec::decode(QByteArrayView payload, ProjectPacka
             if (!rewrite(rewrites, u"equipment", &instance.equipmentId, error)
                 || !rewrite(rewrites, u"station", &instance.stationId, error)
                 || (!instance.areaId.isEmpty() && !rewrite(rewrites, u"area", &instance.areaId, error))) return false;
+            if (instance.auxiliaryMonitoring) {
+                auto &m = *instance.auxiliaryMonitoring;
+                if ((!m.controllerEquipmentId.isEmpty() && !rewrite(rewrites, u"equipment", &m.controllerEquipmentId, error))
+                    || (!m.zoneAreaId.isEmpty() && !rewrite(rewrites, u"area", &m.zoneAreaId, error))) return false;
+                for (auto &id : m.relatedEquipmentIds) if (!rewrite(rewrites, u"equipment", &id, error)) return false;
+                for (auto &signal : m.signalBindings)
+                    if (!localRewrite(rewrites, u"equipmentSlot", sourceOwner, &signal.slotId, error)) return false;
+                m.externalSystemId.clear(); m.externalObjectId.clear();
+                instance.configurationStatus = equipment::ConfigurationStatus::Pending;
+            }
             for (auto &definition : instance.attributeDefinitions)
                 if (!localRewrite(rewrites, u"equipmentAttribute", sourceOwner, &definition.attributeId, error)) return false;
             for (auto &value : instance.attributeValues)

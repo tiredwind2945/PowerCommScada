@@ -25,7 +25,7 @@ public:
     using RuntimeProvider=control::ControlService::RuntimeProvider;
     using Dispatch=std::function<QJsonObject(const control::ControlCommand &,std::function<bool()>)>;
     ControlHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,
-        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false);
+        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false, bool protocolEnabled=false);
     ~ControlHttpApi();
     QFuture<transport::HttpResponse> targets(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> saveTargets(const transport::HttpRequest &);
@@ -47,7 +47,7 @@ private:
     ControlHttpBackendFactory m_backend;
     RuntimeProvider m_runtime;
     Dispatch m_dispatch;
-    bool m_enabled=false, m_stopping=false;
+    bool m_enabled=false, m_stopping=false, m_protocolEnabled=false;
     QThreadPool m_pool;
     mutable QMutex m_mutex;
     qsizetype m_inFlight=0;quint64 m_rejected=0;

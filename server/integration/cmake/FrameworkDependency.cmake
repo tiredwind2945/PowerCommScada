@@ -34,6 +34,6 @@ function(powercomm_resolve_framework_app)
         add_subdirectory("${POWERCOMMFRAMEWORK_SOURCE_DIR}/app"
             "${PROJECT_BINARY_DIR}/framework/app" EXCLUDE_FROM_ALL)
     else()
-        find_package(PowerCommApp 0.7 CONFIG REQUIRED COMPONENTS App)
+        find_package(PowerCommApp 0.8 CONFIG REQUIRED COMPONENTS App)
     endif()
 endfunction()

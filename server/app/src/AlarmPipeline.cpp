@@ -90,8 +90,9 @@ bool AlarmPipeline::live(realtime::PointPartitionBatch batch)
 {
     if (!batch.sessionEpoch || batch.updates.isEmpty() || batch.updates.size() > 1024) return false;
     Work work; work.projectId = batch.identity.projectId; work.nodeId = batch.identity.nodeId;
+    work.liveInput = true;
     work.revisionId = batch.identity.configRevision; work.updates = batch.updates.size(); work.bytes = 512;
-    for (const auto &update : batch.updates) work.bytes += pointBudget(update.point);
+    for (const auto &update : batch.updates) {work.bytes += pointBudget(update.point);work.points.insert(update.point.pointId);}
     work.execute = [batch = std::move(batch)](alarm::AlarmRuntimeProcessor &processor, const QVector<alarm::AlarmRule> &rules) {
         const auto now = QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
         const auto result = processor.processBatch(batch, rules, {now / 1000, quint32(now % 1000) * 1000000});
@@ -154,13 +155,21 @@ QFuture<DbResult<alarm::AlarmRuntimeRecord>> AlarmPipeline::acknowledge(alarm::A
     auto promise = std::make_shared<QPromise<Result>>(); promise->start(); auto future = promise->future();
     Work work; work.projectId = rule.projectId; work.nodeId = rule.nodeId;
     work.revisionId = rule.configRevision; work.bytes = 8192; work.acknowledgement = true;
-    work.cancel = [promise] { promise->addResult(Result::failure(unavailable())); promise->finish(); };
-    work.execute = [rule, ack, expected, authorize = std::move(authorize), promise](
+    const auto gateKey=rule.projectId+"/"+rule.configRevision+"/"+rule.ruleId;
+    if(ack.shelving){QMutexLocker lock(&m_mutex);++m_gatePending[gateKey];}
+
+    work.cancel = [this,promise,gateKey,hasShelving=bool(ack.shelving)] { if(hasShelving){QMutexLocker lock(&m_mutex);m_automationGates.remove(gateKey);if(--m_gatePending[gateKey]==0)m_gatePending.remove(gateKey);} promise->addResult(Result::failure(unavailable())); promise->finish(); };
+    work.execute = [this, gateKey, rule, ack, expected, authorize = std::move(authorize), promise](
         alarm::AlarmRuntimeProcessor &processor, const QVector<alarm::AlarmRule> &rules) {
         const bool trusted = std::any_of(rules.cbegin(), rules.cend(), [&rule](const alarm::AlarmRule &current) {
             return alarm::alarmRuleFingerprint(current) == alarm::alarmRuleFingerprint(rule);
         });
         auto result = trusted ? processor.acknowledge(rule, ack, expected, authorize) : Result::failure(unavailable());
+        if(ack.shelving){QMutexLocker lock(&m_mutex);
+            if(result)m_automationGates[gateKey]={QString::fromLatin1(alarm::alarmRuleFingerprint(rule)),result.value().state.shelving};
+            if(--m_gatePending[gateKey]==0)m_gatePending.remove(gateKey);
+            if(!result && result.error().code!=persistence::DbErrorCode::PermissionDenied && result.error().code!=persistence::DbErrorCode::Conflict)m_automationGates.remove(gateKey);
+        }
         promise->addResult(result); promise->finish();
         // A denied/stale human request does not fault the point stream.
         if (!result && (result.error().code == persistence::DbErrorCode::Unavailable
@@ -201,13 +210,57 @@ void AlarmPipeline::drain()
     std::unique_ptr<persistence::mysql::MySqlAlarmRuntimeRepository> runtime;
     std::unique_ptr<persistence::mysql::MySqlAlarmRuleRepository> definitions;
     std::unique_ptr<persistence::mysql::MySqlProjectRepository> projects;
+    struct DelayWatch {
+        std::chrono::steady_clock::time_point started;
+        realtime::UtcInstant pendingSince;
+        quint64 generation = 0, sequence = 0;
+    };
+    // Non-persistent and bounded by the 256 runtime machines. Only live input
+    // arms watches; snapshots/restarts never manufacture delayed occurrences.
+    std::map<QString, DelayWatch> delays;
     auto stoppingSince = std::chrono::steady_clock::time_point{};
     while (true) {
         Work work;
         {
             QMutexLocker lock(&m_mutex);
-            while (m_pending.empty() && !m_stopping)
-                m_workAvailable.wait(&m_mutex);
+            while (m_pending.empty() && !m_stopping) {
+                m_workAvailable.wait(&m_mutex, 250);
+                if (!m_pending.empty() || m_stopping) continue;
+                for (auto it=delays.begin(); it!=delays.end();) {
+                    const auto found=m_state.machines.find(it->first);
+                    if(found==m_state.machines.end()){it=delays.erase(it);continue;}
+                    const auto &machine=*found->second;const auto &state=machine.state();
+                    const auto rule=machine.rule();const auto source=sourceKey(rule.projectId,rule.nodeId);
+                    if(!state.synchronized || !state.pendingActive || !state.pendingSince
+                        || state.pendingSince->seconds!=it->second.pendingSince.seconds
+                        || state.pendingSince->nanos!=it->second.pendingSince.nanos
+                        || !m_availableSources.contains(source) || m_faulted.contains(source)
+                        || m_generations.value(source)!=it->second.generation){it=delays.erase(it);continue;}
+                    const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now()-it->second.started).count();
+                    const auto delay=*state.pendingActive?rule.activationDelayMillis:rule.recoveryDelayMillis;
+                    if(quint64(elapsed)<delay || m_jobs>=MaximumPendingJobs || m_bytes+512>MaximumPendingBytes){++it;continue;}
+                    Work timer;timer.elapsed=true;timer.projectId=rule.projectId;timer.nodeId=rule.nodeId;
+                    timer.revisionId=rule.configRevision;timer.bytes=512;timer.generation=it->second.generation;
+                    const auto version=state.rowVersion;const auto generation=timer.generation;
+                    timer.execute=[this,rule,source,version,generation,elapsed](alarm::AlarmRuntimeProcessor &processor,const QVector<alarm::AlarmRule> &rules){
+                        const auto current=[this,source,generation]{QMutexLocker lock(&m_mutex);
+                            return !m_stopping && std::none_of(m_pending.cbegin(),m_pending.cend(),[&](const Work &pending){
+                                    return sourceKey(pending.projectId,pending.nodeId)==source && (pending.liveInput || pending.boundary || pending.stale);})
+                                && m_availableSources.contains(source) && !m_faulted.contains(source)
+                                && m_generations.value(source)==generation;};
+                        if(!current())return DbResult<void>::success();
+                        if(!std::any_of(rules.cbegin(),rules.cend(),[&](const auto &r){return alarm::alarmRuleFingerprint(r)==alarm::alarmRuleFingerprint(rule);}))
+                            return DbResult<void>::failure(unavailable());
+                        const auto now=QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
+                        const auto result=processor.processElapsed(rule,version,quint64(elapsed),
+                            {now/1000,quint32(now%1000)*1000000},current);
+                        return result?DbResult<void>::success():DbResult<void>::failure(result.error());
+                    };
+                    m_bytes+=timer.bytes;++m_jobs;m_pending.push_back(std::move(timer));
+                    it=delays.erase(it);
+                }
+            }
             if (m_stopping && stoppingSince == std::chrono::steady_clock::time_point{})
                 stoppingSince = std::chrono::steady_clock::now();
             if (m_pending.empty()) { m_running = false; return; }
@@ -256,9 +309,23 @@ void AlarmPipeline::drain()
                             if (work.boundary && work.generation == m_generations.value(source)) {
                                 m_faulted.remove(source); m_availableSources.insert(source);
                             }
+                            m_automationGates.clear();
                             for (const auto &entry : m_state.machines) {
                                 const auto &machine = *entry.second;
+                                m_automationGates[machine.rule().projectId+"/"+machine.rule().configRevision+"/"+machine.rule().ruleId]={QString::fromLatin1(alarm::alarmRuleFingerprint(machine.rule())),machine.state().shelving};
                                 if (machine.rule().projectId != work.projectId || machine.rule().nodeId != work.nodeId) continue;
+                                if(work.boundary || work.stale) delays.erase(entry.first);
+                                const auto &state=machine.state();
+                                if(!state.pendingActive || !state.pendingSince || !state.synchronized) delays.erase(entry.first);
+                                else if(((work.liveInput && work.points.contains(machine.rule().pointId)) || work.elapsed) && work.generation==m_generations.value(source) && m_availableSources.contains(source)) {
+                                    // Restart the quiet-period clock on every observed
+                                    // sample, including same-timestamp reversals inside
+                                    // one batch. Live samples retain the original delay
+                                    // calculation; the timer is a conservative fallback.
+                                    const auto existing=delays.find(entry.first);
+                                    if(existing==delays.end() || existing->second.sequence!=state.lastSequence || work.elapsed)
+                                        delays[entry.first]={std::chrono::steady_clock::now(),*state.pendingSince,work.generation,state.lastSequence};
+                                }
                                 const auto fingerprint = QString::fromLatin1(alarm::alarmRuleFingerprint(machine.rule()));
                                 if (machine.state().synchronized && m_availableSources.contains(source)
                                     && !m_faulted.contains(source))
@@ -277,6 +344,16 @@ void AlarmPipeline::drain()
         if (success) ++m_committed;
         m_bytes -= work.bytes; m_updates -= work.updates; --m_jobs;
     }
+}
+QString AlarmPipeline::automationPermit(const alarm::AlarmTransition &transition) const
+{
+    QMutexLocker lock(&m_mutex);
+    const auto key=transition.projectId+"/"+transition.configRevision+"/"+transition.ruleId;
+    const auto gate=m_automationGates.constFind(key);
+    if(m_stopping || m_gatePending.contains(key) || gate==m_automationGates.cend() || !m_current.contains(gate->fingerprint))return {};
+    const auto now=QDateTime::currentDateTimeUtc();
+    if(gate->shelving && gate->shelving->ruleScope && alarm::alarmShelvingActive(*gate->shelving,transition.occurrenceId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U}))return {};
+    return gate->fingerprint+"/"+(gate->shelving?gate->shelving->operationId:QStringLiteral("none"));
 }
 bool AlarmPipeline::current(const alarm::AlarmRule &rule) const
 {

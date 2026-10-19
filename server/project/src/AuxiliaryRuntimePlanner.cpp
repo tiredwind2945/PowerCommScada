@@ -132,7 +132,7 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
         bool complete=true;
         for(const auto &slot:device.pointSlots)if(slot.required&&!boundSlots.contains(slot.slotId)){complete=false;break;}
         if(!complete)issue("RUNTIME_SLOT_UNBOUND",device.name+QStringLiteral("：仍有必填点槽未配置采集映射"));
-        else if(device.attributeDefinitions.isEmpty())device.configurationStatus=equipment::ConfigurationStatus::Ready;
+        else if(device.attributeDefinitions.isEmpty()&&!device.auxiliaryMonitoring)device.configurationStatus=equipment::ConfigurationStatus::Ready;
     }
     // Source ownership ignores the assigned node: one device source cannot be
     // duplicated merely by assigning it to a second Forward process.
@@ -142,7 +142,7 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
     projection->channels=channels.values();projection->points=points.values();
     auto generated=projection->generated;generated["channels"]=baselineChannels;generated["points"]=baselinePoints;generated["origins"]=origins;
     QJsonObject devices;
-    for(const auto &value:equipment::equipmentDirectoryToJson(projection->directory).value("equipment").toArray()){auto device=value.toObject();device["areaId"]="";devices[device.value("equipmentId").toString()]=device;}
+    for(const auto &value:equipment::equipmentDirectoryToJson(projection->directory).value("equipment").toArray()){auto device=value.toObject();device["areaId"]="";device.remove("auxiliaryMonitoring");devices[device.value("equipmentId").toString()]=device;}
     generated["equipment"]=devices;generated["inputSha256"]=QString::fromLatin1(engineeringDigest(engineeringEditableSetup(input)));
     generated["structureInputSha256"]=QString::fromLatin1(auxiliaryStructureDigest(input));projection->generated=generated;
     QString error;if(!equipment::validateEquipmentDirectory(projection->directory,&error)||!validateEngineeringGenerated(snapshot.project.projectId,u"auxiliary",generated,&error))issue("RUNTIME_PROJECTION_INVALID",QStringLiteral("采集运行配置的类型或引用闭包校验未通过"));

@@ -47,3 +47,9 @@ Windows 对应预设为 `windows-forward`；完整 SCADA 两服务为 `linux-sca
 - [需求审核历史](prototype/requirements-audit.md) 与 [浏览器设计 QA 历史](prototype/design-qa.md)
 
 现行产品基线仍是 [SCADA 需求](../PowerCommSCADA_需求设计_完整合订版_v1.0.md)。专项文档中的目录/分仓描述按迁移路径表与 ADR-0003 阅读；历史图仅作存档。真实设备、现场数据库、物理断电、目标硬件容量、168 小时长稳和生产发布仍需各自的实测证据。
+
+2026-10-18 增量：内部新增[协议控制持久执行日志](../interfaces/Forward协议控制持久执行日志.md)，使用独立 SQLite 文件且尚未装配启动/配置/API；不改变现有模拟控制日志，也不开放协议控制。
+
+2026-10-18 增量：新增[内部协议控制执行器](../interfaces/Forward协议控制执行器.md)，仅可显式注入授权后启动；尚未在产品 CLI/API/TLS 配置装配。
+
+协议控制可在授权隔离环境通过 `--control-protocol-journal` 显式装配，默认不开放，与模拟日志分离；中心需对应开关及当前授权。完整说明和验证限制见[协议控制显式启用](../interfaces/协议控制显式启用.md)。

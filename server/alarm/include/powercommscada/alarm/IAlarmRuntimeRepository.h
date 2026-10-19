@@ -5,6 +5,7 @@
 #include "powercommscada/persistence/DbContracts.h"
 
 #include <QVector>
+#include <functional>
 
 namespace powercommscada::alarm {
 
@@ -27,6 +28,13 @@ public:
         return persistence::DbResult<AlarmTransitionPage>::failure({
             persistence::DbErrorCode::Unavailable, QStringLiteral("告警历史查询仓储未装配"),
             QStringLiteral("ALARM_HISTORY_REPOSITORY_UNAVAILABLE"), false});
+    }
+    virtual persistence::DbResult<AlarmTransitionSnapshot> exportTransitions(
+        const AlarmTransitionQuery &, const std::function<bool()> &)
+    {
+        return persistence::DbResult<AlarmTransitionSnapshot>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("告警快照导出仓储未装配"),
+            QStringLiteral("ALARM_EXPORT_UNAVAILABLE"), false});
     }
     // Compare-and-swap state and append optional immutable transition in one
     // transaction. Identical retries are idempotent; altered retries conflict.

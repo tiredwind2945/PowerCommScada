@@ -1,3 +1,4 @@
+export const permissiveLabels=Object.freeze({remote:'远方状态',maintenance:'检修状态',fault:'故障状态',permit:'其他许可'});
 export const actionLabels=Object.freeze({open:'分闸',close:'合闸',start:'启动',stop:'停止',setpoint:'写入设定值'});
 export const parameterLabels=Object.freeze({none:'无参数',boolean:'布尔值',int64:'有符号 64 位整数',decimal:'十进制数'});
 export const stateLabels=Object.freeze({awaiting_approval:'待另一身份审批',ready:'已授权 · 待发送',dispatching:'发送准备中',sent:'已发送',protocol_completed:'协议已完成',feedback_verified:'反馈已核验',rejected:'已拒绝',expired:'已过期',cancelled:'发送前已取消',result_unknown:'结果未知 · 需查证'});
@@ -36,7 +37,21 @@ export function initialParameter(target){return {type:target.parameterType,value
 export function createTarget(revisionId){return {targetId:`target-${globalThis.crypto.randomUUID()}`,equipmentId:'',nodeId:'',pointId:'',targetBindingId:'',action:'open',parameterType:'none',minimum:'',maximum:'',approvalRequired:true,configRevision:revisionId,sourceGeneration:'1',enabled:false,executionMode:'simulation'};}
 export function validateTarget(target){
   const fields=['targetId','equipmentId','nodeId','pointId','targetBindingId','action','parameterType','minimum','maximum','approvalRequired','configRevision','sourceGeneration','enabled','executionMode'];
-  if(!exactKeys(target,fields))return ['控制目标字段不完整或含未知字段。'];
+  if(!exactKeys(target,fields,['permissives','feedback','protocolControl']))return ['控制目标字段不完整或含未知字段。'];
+  if(Object.hasOwn(target,'protocolControl')){const p=target.protocolControl;
+    if(target.executionMode!=='protocol'||!validId(target.equipmentId)||target.action==='setpoint'||target.parameterType!=='none'
+      ||!exactKeys(p,['schemaVersion','kind','channelId','commonAddress','ioa','close','selectBeforeExecute'])||p.schemaVersion!==1||p.kind!=='iec104Single'||!validId(p.channelId)
+      ||!Number.isInteger(p.commonAddress)||p.commonAddress<1||p.commonAddress>65535||!Number.isInteger(p.ioa)||p.ioa<0||p.ioa>16777215||typeof p.close!=='boolean'||p.selectBeforeExecute!==true)return ['IEC104命令必须显式绑定设备、通道、公共地址、命令IOA及动作电平。'];
+  }
+  if(Object.hasOwn(target,'feedback')){const f=target.feedback;
+    if(!validId(target.equipmentId)||!exactKeys(f,['pointId','bindingId','sourceGeneration','expectedValue','timeoutMillis'])||!validId(f.pointId)||!validId(f.bindingId)||f.pointId===target.pointId||f.bindingId===target.targetBindingId||!validVersion(f.sourceGeneration)||f.sourceGeneration==='0'||typeof f.expectedValue!=='boolean'||!Number.isInteger(f.timeoutMillis)||f.timeoutMillis<100||f.timeoutMillis>30000)return ['独立反馈必须绑定另一布尔点，时限为100～30000毫秒。'];
+  }
+  if(Object.hasOwn(target,'permissives')){
+    const values=target.permissives;
+    if(!Array.isArray(values)||values.length>4||values.length&&!validId(target.equipmentId)
+      ||new Set(values.map(p=>p?.role)).size!==values.length||new Set(values.map(p=>p?.pointId)).size!==values.length
+      ||values.some(p=>!exactKeys(p,['role','pointId','bindingId','sourceGeneration','expectedValue'])||!Object.hasOwn(permissiveLabels,p.role)||!validId(p.pointId)||!validId(p.bindingId)||!validVersion(p.sourceGeneration)||p.sourceGeneration==='0'||typeof p.expectedValue!=='boolean'))return ['控制许可条件必须绑定设备，角色和点位不可重复，且只接受明确的布尔允许值。'];
+  }
   if(['targetId','nodeId','pointId','targetBindingId','configRevision'].some(field=>!validId(target[field])) || !validVersion(target.sourceGeneration) || target.sourceGeneration==='0' || !(target.equipmentId==='' || validId(target.equipmentId)))return ['目标、设备、点位、绑定、版本或来源代次无效。'];
   if(!Object.hasOwn(actionLabels,target.action) || !Object.hasOwn(parameterLabels,target.parameterType) || !['simulation','protocol'].includes(target.executionMode) || typeof target.enabled!=='boolean' || typeof target.approvalRequired!=='boolean')return ['控制动作、参数类型、模式或策略无效。'];
   if(target.action!=='setpoint' && target.parameterType!=='none' || target.action==='setpoint' && target.parameterType==='none')return ['分合与启停不接受参数；设定值必须声明类型。'];
@@ -68,8 +83,12 @@ const instant=value=>typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d
 const actor=(value,empty=false)=>exactKeys(value,['actorId','authzVersion'],empty?[]:['subjectType']) && (!Object.hasOwn(value,'subjectType')||value.subjectType==='system') && validVersion(value.authzVersion) && (empty && value.actorId===''?value.authzVersion==='0':validId(value.actorId) && value.authzVersion!=='0');
 export function validateCommand(value,projectId,commandId){
   const fields=['schemaVersion','projectId','commandId','idempotencyKey','target','parameter','actor','approver','requestSha256','deadline','createdAt','updatedAt','approvedAt','executionGeneration','rowVersion','status','reasonCode','archived','availableActions'];
-  if(!exactKeys(value,fields) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.commandId) || commandId && value.commandId!==commandId || !validId(value.idempotencyKey) || validateTarget(value.target).length || validateParameterForTarget(value.parameter,value.target)!=='' || !actor(value.actor) || !actor(value.approver,true))return false;
+  if(!exactKeys(value,fields,['feedbackEvidence']) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.commandId) || commandId && value.commandId!==commandId || !validId(value.idempotencyKey) || validateTarget(value.target).length || validateParameterForTarget(value.parameter,value.target)!=='' || !actor(value.actor) || !actor(value.approver,true))return false;
   if(typeof value.requestSha256!=='string' || !/^[a-f0-9]{64}$(?![\s\S])/.test(value.requestSha256) || !['deadline','createdAt','updatedAt'].every(key=>instant(value[key])) || !(value.approvedAt===null || value.approvedAt==='' || instant(value.approvedAt)) || !validVersion(value.executionGeneration) || !validVersion(value.rowVersion) || value.rowVersion==='0' || !Object.hasOwn(stateLabels,value.status) || typeof value.reasonCode!=='string' || value.reasonCode.length>128 || typeof value.archived!=='boolean' || !validActions(value.availableActions))return false;
+  if(Object.hasOwn(value,'feedbackEvidence')){const e=value.feedbackEvidence;
+    if(!value.target.feedback||!exactKeys(e,['armedAt','protocolCompletedAt','deadline','streamId','baselineSeconds','baselineNanos','sample'])||!instant(e.armedAt)||!instant(e.deadline)||!(e.protocolCompletedAt===''||instant(e.protocolCompletedAt))||typeof e.streamId!=='string'||!e.streamId||e.streamId.length>128||!signed(e.baselineSeconds)||!Number.isInteger(e.baselineNanos)||e.baselineNanos<0||e.baselineNanos>=1e9||!e.sample||typeof e.sample!=='object'||Array.isArray(e.sample))return false;
+    if(value.status==='protocol_completed'&&(!e.protocolCompletedAt||e.sample.value!==value.target.feedback.expectedValue||value.reasonCode!=='CONTROL_SIMULATION_FEEDBACK_MATCHED'))return false;
+  }
   const created=Date.parse(value.createdAt),deadline=Date.parse(value.deadline),approved=!!value.approver.actorId;
   if(Date.parse(value.updatedAt)<created || deadline<=created || deadline-created>300000)return false;
   if(approved?(value.approver.actorId===value.actor.actorId || !instant(value.approvedAt) || Date.parse(value.approvedAt)<created || Date.parse(value.approvedAt)>=deadline):value.approvedAt!=='' && value.approvedAt!==null)return false;

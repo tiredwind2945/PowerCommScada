@@ -1,4 +1,6 @@
 #include "powercommscada/control/Control.h"
+#include "powercommscada/control/ControlService.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
 #include "powercommscada/persistence/mysql/MySqlControlRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
@@ -9,6 +11,8 @@
 #include "powercommscada/project/ControlPackageCodec.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 #include "powercommscada/identity/Authorization.h"
+#include "powercommscada/identity/PasswordHasher.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -19,6 +23,8 @@ using namespace persistence;
 using namespace persistence::mysql;
 using namespace control;
 
+void verifyProtocolControlLoop(const MySqlProbeConfig &,const ControlTargetSet &,const std::function<bool()> &,const std::function<bool()> &);
+
 class MySqlControlTest final : public QObject {
     Q_OBJECT
 private slots:
@@ -27,6 +33,9 @@ private slots:
     void commandsBindApprovalAuditAndRestartUnknown();
     void inheritedTargetsAndArchivedHistoryCannotDispatch();
     void internalSystemAuthorization();
+    void feedbackLifecycleAndAuditAtomicity();
+    void protocolDurableAuthorization();
+    void protocolWireLoop();
     void cleanupTestCase();
 private:
     ControlCommand command(QString id,QString key,QString actor="operator-1");
@@ -66,9 +75,19 @@ void MySqlControlTest::initTestCase() {
     m_fixture=QSqlDatabase::addDatabase("QMYSQL","control-test-fixture");
     m_fixture.setHostName(m_config.host);m_fixture.setPort(m_config.port);m_fixture.setDatabaseName(database);
     QVERIFY(m_fixture.open(m_config.username,{}));
+    equipment::EquipmentDirectory directory;directory.projectId=project.projectId;
+    directory.stations={{"station","测试站",{}, {}}};
+    equipment::Equipment fan;fan.equipmentId="fan";fan.stationId="station";fan.name="测试风机";fan.category="fan";
+    fan.pointSlots={{"remote","远方状态",{equipment::PointSemantic::SinglePoint},{},true}};
+    fan.pointBindings={{"fan-remote","remote",point.pointId}};directory.equipment={fan};
+    const auto directoryBytes=equipment::encodeEquipmentDirectory(directory);QVERIFY(!directoryBytes.isEmpty());
+    QSqlQuery fixture(m_fixture);fixture.prepare("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?)");
+    fixture.addBindValue(draft.revisionId);fixture.addBindValue(directoryBytes);QVERIFY(fixture.exec());
+
     m_targets.projectId=project.projectId;m_targets.revisionId=draft.revisionId;
     ControlTarget target;target.targetId="open-1";target.nodeId=channel.nodeId;target.pointId=point.pointId;
     target.targetBindingId="binding-1";target.configRevision=draft.revisionId;target.sourceGeneration="1";target.enabled=true;
+    target.equipmentId="fan";target.permissives={{"remote",point.pointId,"binding-1","1",true}};
     auto close=target;close.targetId="close-1";close.action=ControlAction::Close;
     m_targets.targets={target,close};m_targets.scenes={{"scene-1","设备控制场景",false,{{"open-1",{}}}}};m_available=true;
 }
@@ -77,9 +96,13 @@ void MySqlControlTest::targetCasReplayReferenceAuthorizationAndAuditRollback() {
     const auto empty=m_repository->findTargets(m_targets.projectId,m_targets.revisionId);
     QVERIFY(empty&&empty.value());QCOMPARE(empty.value()->rowVersion,quint64(0));
     QCOMPARE(empty.value()->revisionRowVersion,quint64(3));QVERIFY(empty.value()->targets.isEmpty());
-    const auto input=m_targets;auto saved=m_repository->saveDraft(input,0,3,u"save-1",u"engineer",[]{return true;});
+    auto input=m_targets;input.targets[0].executionMode="protocol";input.targets[0].protocolControl=ControlProtocol{"input-1",1,500,true};auto saved=m_repository->saveDraft(input,0,3,u"save-1",u"engineer",[]{return true;});
     QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));QCOMPARE(saved.value().rowVersion,quint64(1));
     QCOMPARE(saved.value().revisionRowVersion,quint64(4));
+    QCOMPARE(saved.value().targets[0].permissives[0].expectedValue,true);
+    QCOMPARE(saved.value().targets[0].protocolControl->ioa,500);
+    const auto readback=m_repository->findTargets(input.projectId,input.revisionId);QVERIFY(readback&&readback.value());
+    QCOMPARE(readback.value()->targets[0].protocolControl->channelId,QStringLiteral("input-1"));
     QVERIFY(!m_repository->findPublishedTargets(input.projectId).value());
     auto replay=m_repository->saveDraft(input,0,3,u"save-1",u"engineer");QVERIFY(replay);QCOMPARE(replay.value().rowVersion,quint64(1));
     auto denied=m_repository->findTargetOperation(input.projectId,u"save-1",u"other-actor");QVERIFY(denied);QVERIFY(!denied.value());
@@ -91,8 +114,16 @@ void MySqlControlTest::targetCasReplayReferenceAuthorizationAndAuditRollback() {
     rejected=m_repository->saveDraft(invalid,1,4,u"bad-node",u"engineer");QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("CONTROL_TARGET_NODE_MISMATCH"));
     invalid=input;invalid.targets[0].targetBindingId="wrong-binding";
     rejected=m_repository->saveDraft(invalid,1,4,u"bad-binding",u"engineer");QVERIFY(!rejected);
+    invalid=input;invalid.targets[0].protocolControl->channelId="other-channel";
+    rejected=m_repository->saveDraft(invalid,1,4,u"bad-command-channel",u"engineer");QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("CONTROL_PROTOCOL_CHANNEL_MISMATCH"));
+    invalid=input;invalid.targets[0].protocolControl->commonAddress=2;
+    rejected=m_repository->saveDraft(invalid,1,4,u"bad-command-ca",u"engineer");QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("CONTROL_PROTOCOL_CHANNEL_MISMATCH"));
     invalid=input;invalid.targets[0].equipmentId="missing-equipment";
     rejected=m_repository->saveDraft(invalid,1,4,u"bad-equipment",u"engineer");QVERIFY(!rejected);
+    invalid=input;invalid.targets[0].permissives[0].pointId="not-on-device";
+    rejected=m_repository->saveDraft(invalid,1,4,u"bad-permissive-point",u"engineer");QVERIFY(!rejected);
+    invalid=input;invalid.targets[0].permissives[0].bindingId="wrong-condition-binding";
+    rejected=m_repository->saveDraft(invalid,1,4,u"bad-permissive-binding",u"engineer");QVERIFY(!rejected);
     rejected=m_repository->saveDraft(input,1,4,u"revoked",u"engineer",[]{return false;});QVERIFY(!rejected);
     auto noOperation=m_repository->findTargetOperation(input.projectId,u"revoked",u"engineer");QVERIFY(noOperation);QVERIFY(!noOperation.value());
     QSqlQuery fixture(m_fixture);
@@ -101,6 +132,7 @@ void MySqlControlTest::targetCasReplayReferenceAuthorizationAndAuditRollback() {
     QVERIFY(fixture.exec("DROP TRIGGER control_fail_audit"));
     auto unchanged=m_repository->findTargets(input.projectId,input.revisionId);QVERIFY(unchanged&&unchanged.value());
     QCOMPARE(unchanged.value()->rowVersion,quint64(1));QCOMPARE(unchanged.value()->revisionRowVersion,quint64(4));
+    input.targets[0].protocolControl.reset();input.targets[0].executionMode="simulation";
     saved=m_repository->saveDraft(input,1,4,u"save-2",u"engineer");QVERIFY(saved);m_targets=saved.value();
     auto original=m_repository->findTargetOperation(input.projectId,u"save-1",u"engineer");QVERIFY(original&&original.value());
     QCOMPARE(original.value()->rowVersion,quint64(1));QCOMPARE(original.value()->revisionRowVersion,quint64(4));
@@ -200,6 +232,116 @@ void MySqlControlTest::internalSystemAuthorization(){
  QVERIFY(q.exec("UPDATE iam_system_subjects SET enabled=0,authz_version=2 WHERE system_id='rules'"));QVERIFY(!roles.value()->loadForInternalSystem(u"rules",u"control-project"));
  QVERIFY(q.exec("UPDATE iam_system_subjects SET enabled=1,trust_mode='certificate_fingerprint',peer_identity=REPEAT('a',64) WHERE system_id='rules'"));QVERIFY(!roles.value()->loadForInternalSystem(u"rules",u"control-project"));
 }
+void MySqlControlTest::feedbackLifecycleAndAuditAtomicity(){
+ if(!m_available)QSKIP("Disposable fixture unavailable");
+ auto draft=m_repository->findTargets(m_targets.projectId,u"control-next");QVERIFY(draft&&draft.value());
+ auto points=MySqlLogicalPointRepository::connect(m_config,{});QVERIFY(points);
+ project::LogicalPoint p;p.projectId=m_targets.projectId;p.revisionId="control-next";p.pointId="feedback";p.name="独立反馈";p.iec104Inputs={{"feedback-binding","input-1",101,1,true}};
+ QVERIFY(points.value()->createInDraft(p,draft.value()->revisionRowVersion));
+ QSqlQuery q(m_fixture);q.prepare("SELECT directory_json FROM project_equipment_directories WHERE revision_id='control-next'");QVERIFY(q.exec());QVERIFY(q.next());
+ equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(q.value(0).toByteArray(),&directory));q.finish();
+ directory.equipment[0].pointSlots.append({"feedback","运行反馈",{equipment::PointSemantic::SinglePoint},{},true});directory.equipment[0].pointBindings.append({"feedback-equipment-binding","feedback",p.pointId});
+ q.prepare("UPDATE project_equipment_directories SET directory_json=? WHERE revision_id='control-next'");q.addBindValue(equipment::encodeEquipmentDirectory(directory));QVERIFY(q.exec());
+ draft=m_repository->findTargets(m_targets.projectId,u"control-next");QVERIFY(draft&&draft.value());auto set=*draft.value();set.targets[0].feedback=ControlFeedback{p.pointId,"feedback-binding","1",true,5000};set.targets[0].approvalRequired=false;
+ auto saved=m_repository->saveDraft(set,set.rowVersion,set.revisionRowVersion,u"feedback-save",u"engineer",[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+ QVERIFY(q.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='control-next'"));
+ QVERIFY(q.exec("UPDATE projects SET active_revision_id='control-next',row_version=row_version+1 WHERE project_id='control-project'"));
+ // Earlier test receipts are removed only in this disposable fixture to isolate its binding lock.
+ QVERIFY(q.exec("DELETE FROM control_commands"));
+ const auto start=QDateTime::currentDateTimeUtc();auto clock=start;
+ ControlRuntimeState state{"control-next","1",9,true,true,true,true};state.streamId="feedback-stream";
+ realtime::PointState observation;observation.pointId=p.pointId;observation.bindingId="feedback-binding";observation.sourceGeneration=1;observation.value=false;
+ observation.quality.validity=realtime::Validity::Good;observation.quality.freshness=realtime::Freshness::Fresh;observation.receivedTime={start.addSecs(-1).toSecsSinceEpoch(),0};state.observation=observation;
+ ControlService service(*m_repository,[](const auto&,auto,const auto&,auto,const auto&){return true;},[&](auto,const ControlTarget &t){auto input=state;input.observation->pointId=t.pointId;input.observation->bindingId=t.targetBindingId;input.observation->value=t.pointId!=p.pointId;return std::optional<ControlRuntimeState>{input};},[](const auto&){return ControlDispatchOutcome::Sent;},true,[&]{return clock;});
+ ControlActor actor{"operator-1","11111111-1111-4111-8111-111111111111",1};
+ ControlRequest request{m_targets.projectId,"feedback-command","feedback-key",set.targets[0].targetId,{},"control-next","1",start.addSecs(30)};
+ auto created=service.request(request,actor,clock);QVERIFY2(created.succeeded(),qPrintable(created.reasonCode));auto dispatched=service.dispatch(request.projectId,request.commandId,created.command->rowVersion,clock);QVERIFY(dispatched.succeeded());QCOMPARE(dispatched.command->status,ControlStatus::Sent);
+ auto receipt=service.receipt(request.projectId,request.commandId,9,ControlStatus::ProtocolCompleted,"CONTROL_SIMULATION_COMPLETED",clock);QVERIFY(receipt.succeeded());QCOMPARE(receipt.command->reasonCode,QStringLiteral("CONTROL_FEEDBACK_PENDING"));
+ auto waiting=m_repository->pendingFeedback();QVERIFY(waiting);QCOMPARE(waiting.value().size(),1);
+ auto tampered=*receipt.command;tampered.feedbackEvidence->streamId="different";tampered.status=ControlStatus::ResultUnknown;++tampered.rowVersion;
+ QVERIFY(!m_repository->transitionCommand(tampered,receipt.command->rowVersion));
+ clock=start.addSecs(1);observation.value=true;observation.receivedTime={clock.toSecsSinceEpoch(),quint32(clock.time().msec()*1000000)};
+ realtime::PointPartitionBatch batch;batch.identity={request.projectId,"node-1","instance","control-next","feedback-stream"};batch.sessionEpoch=9;batch.updates={{3,observation}};
+ QVERIFY(q.exec("CREATE TRIGGER feedback_fail_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='feedback audit failure'"));
+ QVERIFY(!service.observeFeedback(request.projectId,request.commandId,&batch,clock).succeeded());
+ auto stillPending=m_repository->findCommand(request.projectId,request.commandId);QVERIFY(stillPending&&stillPending.value());QCOMPARE(stillPending.value()->status,ControlStatus::Sent);QVERIFY(stillPending.value()->feedbackEvidence->sample.isEmpty());
+ QVERIFY(q.exec("DROP TRIGGER feedback_fail_audit"));auto matched=service.observeFeedback(request.projectId,request.commandId,&batch,clock);QVERIFY2(matched.succeeded(),qPrintable(matched.reasonCode));QCOMPARE(matched.command->status,ControlStatus::ProtocolCompleted);
+ waiting=m_repository->pendingFeedback();QVERIFY(waiting);QVERIFY(waiting.value().isEmpty());
+ std::optional<ControlCommand> restored;QVERIFY(project::ControlCommandPackageCodec::decode(project::ControlCommandPackageCodec::encode(*matched.command),project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored&&restored->archived);QCOMPARE(restored->feedbackEvidence->sample,matched.command->feedbackEvidence->sample);
+}
+
+void MySqlControlTest::protocolDurableAuthorization(){
+    if(!m_available)QSKIP("Disposable fixture unavailable");
+    auto loaded=m_repository->findPublishedTargets(m_targets.projectId);QVERIFY(loaded&&loaded.value());auto set=*loaded.value();
+    auto &target=set.targets[0];target.feedback.reset();target.executionMode="protocol";target.approvalRequired=true;
+    target.protocolControl=ControlProtocol{"input-1",1,500,true};QVERIFY(validateControlTargetSet(set));
+    // Fixture-only replacement of the published baseline; no product activation or device access.
+    QSqlQuery q(m_fixture);q.prepare("UPDATE project_control_targets SET targets_json=? WHERE revision_id=?");
+    q.addBindValue(encodeControlTargetSet(set));q.addBindValue(set.revisionId);QVERIFY(q.exec());
+    const auto start=QDateTime::currentDateTimeUtc();
+    ControlRuntimeState state{set.revisionId,"1",9,true,true,true,false};state.supportsProtocol=true;state.streamId="protocol-stream";
+    realtime::PointState observation;observation.sourceGeneration=1;observation.value=true;
+    observation.quality.validity=realtime::Validity::Good;observation.quality.freshness=realtime::Freshness::Fresh;
+    observation.receivedTime={start.toSecsSinceEpoch(),quint32(start.time().msec()*1000000)};state.observation=observation;
+    for(bool reconcile:{false,true}){
+        const auto id=reconcile?QStringLiteral("protocol-interrupted"):QStringLiteral("protocol-complete");
+        bool before=false,after=false;int sends=0;ControlCommand intent;
+        ControlService service(*m_repository,[](const auto&,auto,const auto&,auto,const auto&){return true;},
+            [&](auto,const ControlTarget &t){auto input=state;input.observation->pointId=t.pointId;input.observation->bindingId=t.targetBindingId;return std::optional<ControlRuntimeState>{input};},
+            [&](const ControlCommand &c){++sends;intent=c;
+                before=service.dispatchAuthorizationBlockReason(c,start).isEmpty();
+                if(reconcile)m_repository->reconcileInterrupted(start.addSecs(1));
+                after=service.dispatchAuthorizationBlockReason(c,start).isEmpty();
+                return after?ControlDispatchOutcome::Sent:ControlDispatchOutcome::ResultUnknown;
+            },true,[&]{return start;},ProtocolExecutionPolicy::HumanDiscrete);
+        ControlActor actor{"operator-1","11111111-1111-4111-8111-111111111111",1},approver{"operator-2","22222222-2222-4222-8222-222222222222",1};
+        ControlRequest request{set.projectId,id,id,target.targetId,{},set.revisionId,"1",start.addSecs(60)};
+        auto created=service.request(request,actor,start);QVERIFY2(created.succeeded(),qPrintable(created.reasonCode));
+        auto approved=service.approve(set.projectId,id,created.command->rowVersion,approver,start);QVERIFY2(approved.succeeded(),qPrintable(approved.reasonCode));
+        const auto dispatched=service.dispatch(set.projectId,id,approved.command->rowVersion,start);
+        QVERIFY(before);QCOMPARE(after,!reconcile);QCOMPARE(sends,1);
+        if(!reconcile){QVERIFY2(dispatched.succeeded(),qPrintable(dispatched.reasonCode));
+            auto result=service.receipt(set.projectId,id,9,ControlStatus::ProtocolCompleted,"CONTROL_PROTOCOL_COMPLETED",start);QVERIFY(result.succeeded());
+        }else QVERIFY(!dispatched.succeeded()); // Recovery has already consumed the row version.
+        auto stored=m_repository->findCommand(set.projectId,id);QVERIFY(stored&&stored.value());
+        QCOMPARE(stored.value()->status,reconcile?ControlStatus::ResultUnknown:ControlStatus::ProtocolCompleted);
+        QVERIFY(!service.dispatchAuthorizationBlockReason(intent,start).isEmpty());
+        QVERIFY(service.request(request,actor,start).succeeded());QCOMPARE(sends,1);
+        q.prepare("SELECT COUNT(*) FROM iam_administration_audit WHERE module_id='control' AND command_id=?");q.addBindValue(id);
+        QVERIFY(q.exec());QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),reconcile?4:5);q.finish();
+    }
+}
+
+void MySqlControlTest::protocolWireLoop(){
+    if(!m_available)QSKIP("Disposable fixture unavailable");
+    auto loaded=m_repository->findPublishedTargets(m_targets.projectId);QVERIFY(loaded&&loaded.value());
+    QSqlQuery q(m_fixture);QVERIFY(q.exec("DELETE FROM control_commands"));
+    auto accounts=MySqlIdentityRepository::connect(m_config,{});QVERIFY(accounts);
+    for(const auto user:{"operator-1","operator-2"}){
+        identity::LoginIdentityRecord record;record.user.userId=user;record.user.username=user;record.user.normalizedUsername=user;record.user.displayName=user;
+        record.user.passwordChangeRequired=false;record.password.algorithm=identity::PasswordHasher::algorithmId();record.password.formatVersion=identity::PasswordHasher::formatVersion();
+        record.password.iterations=600000;record.password.salt=QByteArray(16,'s');record.password.derivedKey=QByteArray(32,'h');record.password.pepperRef="fixture.pepper.v1";
+        QVERIFY(accounts.value()->create(record));
+    }
+    QVERIFY(q.exec("INSERT INTO iam_roles VALUES ('wire-role','wire fixture',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    for(const auto permission:{"workspace.ops.enter","control.request","control.approve","control.read","point.read"}){
+        q.prepare("INSERT INTO iam_role_permissions VALUES ('wire-role',?,UTC_TIMESTAMP(6))");q.addBindValue(permission);QVERIFY(q.exec());
+    }
+    for(int i=1;i<=2;++i){const auto user=QString("operator-%1").arg(i);
+        q.prepare("INSERT INTO iam_project_users VALUES ('control-project',?)");q.addBindValue(user);QVERIFY(q.exec());
+        q.prepare("INSERT INTO iam_subject_role_scope_bindings VALUES (?,'human_user',?,'wire-role','control-project','project','control-project',NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        q.addBindValue(QString("wire-binding-%1").arg(i));q.addBindValue(user);QVERIFY(q.exec());
+        q.prepare("INSERT INTO iam_sessions VALUES (?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 8 HOUR),NULL,NULL,1)");
+        q.addBindValue(i==1?"11111111-1111-4111-8111-111111111111":"22222222-2222-4222-8222-222222222222");q.addBindValue(user);q.addBindValue(QByteArray(32,char('a'+i)));QVERIFY(q.exec());
+    }
+    QVERIFY(q.exec("INSERT INTO iam_project_roles VALUES ('control-project','wire-role')"));
+    verifyProtocolControlLoop(m_config,*loaded.value(),[&]{return q.exec("DELETE FROM control_commands");},
+        [&]{return q.exec("UPDATE iam_users SET authz_version=authz_version+1,row_version=row_version+1 WHERE user_id='operator-2'");});
+    for(int i=0;i<3;++i){q.prepare("SELECT COUNT(*) FROM iam_administration_audit WHERE module_id='control' AND command_id=?");
+        q.addBindValue(QString("wire-command-%1").arg(i));QVERIFY(q.exec());QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),i==0?5:4);q.finish();}
+
+}
+
 void MySqlControlTest::cleanupTestCase() {
     m_repository.reset();m_fixture.close();m_fixture=QSqlDatabase();QSqlDatabase::removeDatabase("control-test-fixture");
 }

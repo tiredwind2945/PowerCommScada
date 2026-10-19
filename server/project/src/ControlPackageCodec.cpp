@@ -62,6 +62,10 @@ bool ControlTargetPackageCodec::decode(QByteArrayView payload,ProjectPackageImpo
             if (!rewrite(rewrites,u"controlTarget",&target.targetId) || !rewrite(rewrites,u"logicalPoint",&target.pointId)
                 || !rewrite(rewrites,u"sourceBinding",&target.targetBindingId)
                 || (!target.equipmentId.isEmpty() && !rewrite(rewrites,u"equipment",&target.equipmentId))) return fail(error);
+            for(auto &condition:target.permissives)
+                if(!rewrite(rewrites,u"logicalPoint",&condition.pointId)||!rewrite(rewrites,u"sourceBinding",&condition.bindingId))return fail(error);
+            if(target.feedback&&(!rewrite(rewrites,u"logicalPoint",&target.feedback->pointId)||!rewrite(rewrites,u"sourceBinding",&target.feedback->bindingId)))return fail(error);
+            if(target.protocolControl&&!rewrite(rewrites,u"channel",&target.protocolControl->channelId))return fail(error);
             target.configRevision = result.revisionId;
         }
         for(auto &scene:result.scenes){

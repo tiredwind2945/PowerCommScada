@@ -33,6 +33,8 @@ public:
         QStringView projectId, QStringView actorId, QStringView key) = 0;
     virtual persistence::DbResult<QVector<ControlCommand>> listCommands(
         QStringView projectId, int limit = 50) = 0;
+    virtual persistence::DbResult<QVector<ControlCommand>> pendingFeedback(QStringView projectId = {})
+    { return persistence::DbResult<QVector<ControlCommand>>::success({}); }
     // Unique project/actor/key; matching digest returns existing command. Changed
     // input conflicts. Current active target, pending capacity and audit are atomic.
     virtual persistence::DbResult<ControlCommand> createCommand(

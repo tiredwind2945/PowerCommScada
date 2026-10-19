@@ -44,6 +44,7 @@ public:
         alarm::AlarmRule rule, alarm::AlarmAcknowledgement acknowledgement,
         quint64 expectedRowVersion, std::function<bool()> authorize);
     bool current(const alarm::AlarmRule &rule) const;
+    QString automationPermit(const alarm::AlarmTransition &) const;
     void stop();
     qsizetype pendingJobs() const;
     quint64 committedCount() const;
@@ -54,7 +55,8 @@ private:
     struct Work {
         QString projectId, nodeId;
         qsizetype bytes = 0, updates = 0;
-        bool boundary = false, stale = false, acknowledgement = false;
+        bool boundary = false, stale = false, acknowledgement = false, liveInput = false, elapsed = false;
+        QSet<QString> points;
         quint64 generation = 0;
         std::function<persistence::DbResult<void>(alarm::AlarmRuntimeProcessor &,
                                                  const QVector<alarm::AlarmRule> &)> execute;
@@ -75,6 +77,9 @@ private:
     QWaitCondition m_workAvailable;
     std::deque<Work> m_pending;
     QHash<QString, QString> m_current;
+    struct AutomationGate { QString fingerprint; std::optional<alarm::AlarmShelving> shelving; };
+    QHash<QString, AutomationGate> m_automationGates;
+    QHash<QString, quint64> m_gatePending;
     QSet<QString> m_faulted;
     QHash<QString, quint64> m_generations;
     QSet<QString> m_availableSources;

@@ -372,7 +372,7 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
     }
     screenReferences.finish();
     QSqlQuery alarmReferences(m_impl->database);
-    alarmReferences.prepare(QStringLiteral("SELECT node_id,enabled FROM project_alarm_rules WHERE revision_id=? AND channel_id=? LIMIT 257"));
+    alarmReferences.prepare(QStringLiteral("SELECT a.node_id,a.enabled,c.protocol_id FROM project_alarm_rules a JOIN project_channels c ON c.revision_id=a.revision_id AND c.channel_id=a.channel_id WHERE a.revision_id=? AND a.channel_id=? LIMIT 257"));
     alarmReferences.addBindValue(candidate.revisionId); alarmReferences.addBindValue(candidate.channelId);
     if (!alarmReferences.exec()) {
         const auto failure = sqlError(QStringLiteral("无法核对通道告警引用"), alarmReferences.lastError(), QStringLiteral("MYSQL_CHANNEL_ALARM_REFERENCES_FAILED"));
@@ -388,8 +388,8 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
         const bool enabled = alarmReferences.value(1).toInt() == 1;
         if ((alarmReferences.value(0).toString() != candidate.nodeId
                 && (enabled || alarmReferences.value(0).toString() != u"unassigned"))
-            || candidate.protocolId != u"iec104" || candidate.role == project::ChannelRole::Forward
-            || (enabled && (!candidate.enabled || !candidate.iec104Client))) {
+            || candidate.protocolId != alarmReferences.value(2).toString() || candidate.role == project::ChannelRole::Forward
+            || (enabled && (!candidate.enabled || (candidate.protocolId == u"iec104" && !candidate.iec104Client)))) {
             m_impl->database.rollback();
             return DbResult<project::Channel>::failure(error(DbErrorCode::Conflict,
                 QStringLiteral("通道仍被告警规则引用，请先调整告警规则再修改节点、协议或启用状态"), QStringLiteral("DRAFT_CHANNEL_ALARM_REFERENCED")));

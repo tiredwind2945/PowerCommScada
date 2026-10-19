@@ -10,3 +10,8 @@ test('station health includes later equipment and every slot; device detail reta
  assert.deepEqual(auxiliaryPointIds([devices[252]],{drawer:true,slotPage:1}),devices[252].readings.slice(32).map(r=>r.pointId));
  assert.deepEqual(auxiliaryPointIds([{readings:[{pointId:'p'},{pointId:'p'},{pointId:''}]}]),['p']);
 });
+test('specialized roles stay subscribed outside the raw slot page without widening to related devices',()=>{
+ const device={readings:Array.from({length:100},(_,i)=>({pointId:'p'+i})),specialized:{roles:[{configured:true,pointId:'p90'},{configured:true,pointId:'p1'},{configured:false,pointId:'ignored'}],related:[{id:'camera',pointId:'foreign'}]}};
+ const first=auxiliaryPointIds([device],{drawer:true});assert.equal(first.length,33);assert.ok(first.includes('p90'));assert.ok(!first.includes('p32'));assert.ok(!first.includes('ignored'));assert.ok(!first.includes('foreign'));
+ const second=auxiliaryPointIds([device],{drawer:true,slotPage:2});assert.equal(second.length,33);assert.ok(second.includes('p1'));assert.ok(second.includes('p90'));
+});

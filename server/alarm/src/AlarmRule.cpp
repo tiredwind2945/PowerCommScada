@@ -106,6 +106,12 @@ bool abnormalQuality(const realtime::Quality &quality)
 
 } // namespace
 
+AlarmConditionKind alarmRuleSourceKind(const AlarmRule &rule)
+{
+    return rule.kind == AlarmConditionKind::Compound && !rule.conditions.isEmpty()
+        ? rule.conditions.first().kind : rule.kind;
+}
+
 bool validateAlarmRule(const AlarmRule &rule)
 {
     if (rule.severity.isEmpty() ? !rule.guidance.isEmpty()
@@ -126,7 +132,27 @@ bool validateAlarmRule(const AlarmRule &rule)
         || rule.recoveryDelayMillis > MaximumDelayMillis)
         return false;
 
+    if (rule.kind == AlarmConditionKind::Compound) {
+        if (rule.conditions.size() < 2 || rule.conditions.size() > 8 || rule.severity.isEmpty()
+            || rule.threshold != 0 || rule.hysteresis != 0
+            || (rule.combination != AlarmCombination::All && rule.combination != AlarmCombination::Any)) return false;
+        const auto integer = [](AlarmConditionKind kind) { return kind == AlarmConditionKind::IntegerHigh || kind == AlarmConditionKind::IntegerLow; };
+        const bool integerSource = integer(rule.conditions.first().kind);
+        for (const auto &condition : rule.conditions) {
+            if ((condition.kind != AlarmConditionKind::AnalogHigh && condition.kind != AlarmConditionKind::AnalogLow && !integer(condition.kind))
+                || integer(condition.kind) != integerSource) return false;
+            auto leaf = rule; leaf.conditions.clear(); leaf.combination = AlarmCombination::All;
+            leaf.kind = condition.kind; leaf.threshold = condition.threshold; leaf.hysteresis = condition.hysteresis;
+            if (!validateAlarmRule(leaf)) return false;
+        }
+        return true;
+    }
+    if (!rule.conditions.isEmpty() || rule.combination != AlarmCombination::All) return false;
     switch (rule.kind) {
+    case AlarmConditionKind::Compound: return false; // Validated above.
+    case AlarmConditionKind::HeartbeatTimeout:
+        return !rule.severity.isEmpty() && rule.activationDelayMillis >= 100
+            && rule.recoveryDelayMillis == 0 && rule.threshold == 0.0 && rule.hysteresis == 0.0;
     case AlarmConditionKind::BooleanEquals:
     case AlarmConditionKind::QualityAbnormal:
         return rule.threshold == 0.0 && rule.hysteresis == 0.0;
@@ -157,13 +183,25 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
 {
     if (!validateAlarmRule(rule) || !validPoint(rule, point))
         return AlarmCondition::Invalid;
+    if (rule.kind == AlarmConditionKind::Compound) {
+        bool combined = rule.combination == AlarmCombination::All;
+        for (const auto &condition : rule.conditions) {
+            auto leaf = rule; leaf.conditions.clear(); leaf.combination = AlarmCombination::All;
+            leaf.kind = condition.kind; leaf.threshold = condition.threshold; leaf.hysteresis = condition.hysteresis;
+            const auto value = evaluateAlarmCondition(leaf, point, currentlyActive);
+            if (value == AlarmCondition::Invalid || value == AlarmCondition::Indeterminate) return value;
+            if (rule.combination == AlarmCombination::All) combined = combined && value == AlarmCondition::Abnormal;
+            else combined = combined || value == AlarmCondition::Abnormal;
+        }
+        return combined ? AlarmCondition::Abnormal : AlarmCondition::Normal;
+    }
     if (rule.kind == AlarmConditionKind::QualityAbnormal)
         return abnormalQuality(point.quality)
             ? AlarmCondition::Abnormal : AlarmCondition::Normal;
 
     // A mismatched, otherwise valid source type cannot be compared by silently
     // converting integer, counter, decimal, enumeration, or text semantics.
-    if ((rule.kind == AlarmConditionKind::BooleanEquals
+    if (((rule.kind == AlarmConditionKind::BooleanEquals || rule.kind == AlarmConditionKind::HeartbeatTimeout)
          && !std::holds_alternative<bool>(point.value))
         || (rule.kind == AlarmConditionKind::DoublePointEquals
             && !std::holds_alternative<realtime::DoublePointState>(point.value))
@@ -215,6 +253,8 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
                         : (recovery ? comparison < 0 : comparison <= 0);
         break;
     }
+    case AlarmConditionKind::Compound: return AlarmCondition::Invalid;
+    case AlarmConditionKind::HeartbeatTimeout: return AlarmCondition::Normal;
     case AlarmConditionKind::QualityAbnormal: break;
     }
     return abnormal ? AlarmCondition::Abnormal : AlarmCondition::Normal;
@@ -237,7 +277,14 @@ QByteArray alarmRuleFingerprint(const AlarmRule &rule)
            << (rule.hysteresis == 0.0 ? 0.0 : rule.hysteresis)
            << rule.activationDelayMillis << rule.recoveryDelayMillis;
     if (!rule.severity.isEmpty())
-        stream << QByteArrayLiteral("PowerCommSCADA.AlarmPresentation.v3") << rule.severity << rule.guidance;
+        stream << QByteArrayLiteral("PowerCommSCADA.AlarmPresentation.v3") << rule.severity
+               << ((rule.kind == AlarmConditionKind::HeartbeatTimeout || rule.kind == AlarmConditionKind::Compound) && rule.guidance.isNull() ? QStringLiteral("") : rule.guidance);
+    if (rule.kind == AlarmConditionKind::Compound) {
+        stream << QByteArrayLiteral("PowerCommSCADA.AlarmCompound.v5") << quint8(rule.combination) << quint8(rule.conditions.size());
+        for (const auto &condition : rule.conditions)
+            stream << quint8(condition.kind) << (condition.threshold == 0.0 ? 0.0 : condition.threshold)
+                   << (condition.hysteresis == 0.0 ? 0.0 : condition.hysteresis);
+    }
     if (stream.status() != QDataStream::Ok) return {};
     return QCryptographicHash::hash(canonical, QCryptographicHash::Sha256).toHex();
 }

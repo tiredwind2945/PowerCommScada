@@ -1,6 +1,7 @@
 # Forward owns the sole protocol runtime and has no dependency on SCADA business
 # targets. A forwarding-only build does not even configure those targets.
 add_subdirectory(shared/pointtable)
+add_subdirectory(shared/controlwire)
 add_subdirectory(forward)
 if(NOT POWERCOMMSCADA_BUILD_SERVER)
     return()

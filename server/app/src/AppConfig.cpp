@@ -568,11 +568,15 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     }
     const auto control = root.value(QStringLiteral("control"));
     if (!control.isUndefined()) {
-        if (!control.isObject() || control.toObject().size() != 1
-            || !control.toObject().value(QStringLiteral("enabled")).isBool())
-            result.errors.append(QStringLiteral("control 仅接受 enabled 布尔字段"));
-        else result.config.controlEnabled = control.toObject().value(QStringLiteral("enabled")).toBool();
+        const auto fields=control.toObject();
+        if(!control.isObject()||!fields.value("enabled").isBool()
+            ||(fields.contains("protocolEnabled")&&!fields.value("protocolEnabled").isBool())
+            ||fields.size()!=(fields.contains("protocolEnabled")?2:1))
+            result.errors.append(QStringLiteral("control 仅接受 enabled 与可选 protocolEnabled 布尔字段"));
+        else {result.config.controlEnabled=fields.value("enabled").toBool();result.config.protocolControlEnabled=fields.value("protocolEnabled").toBool();}
     }
+    if(result.config.protocolControlEnabled&&!result.config.controlEnabled)
+        result.errors.append(QStringLiteral("协议控制要求同时启用 control.enabled"));
     if (result.config.controlEnabled && (!result.config.identity.enabled || !result.config.forwardIngress.enabled))
         result.errors.append(QStringLiteral("启用控制需要身份服务和受管 Forward 入口"));
 

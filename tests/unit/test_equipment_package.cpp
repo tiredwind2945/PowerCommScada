@@ -62,6 +62,7 @@ private slots:
     void rejectCorruptionAndIncompleteMappingsAtomically();
     void operationBackupIsEvidenceOnly();
     void participantDependencies();
+    void monitoringReferencesCloneAndBackupRoundTrip();
 };
 
 void EquipmentPackageTest::directoryRoundTripsAllCoverageAndExactValues()
@@ -187,6 +188,49 @@ void EquipmentPackageTest::participantDependencies()
     QCOMPARE(operations.coverage, QVector<project::PackageCoverage>{project::PackageCoverage::FullBackup});
     QVERIFY(operations.dependencies.contains(directory.participantId));
     QVERIFY(operations.dependencies.contains(QStringLiteral("identity.accounts")));
+}
+
+void EquipmentPackageTest::monitoringReferencesCloneAndBackupRoundTrip() {
+    auto d = sourceDirectory();
+    for (auto &e : d.equipment) {
+        e.pointSlots[0].allowedPointTypes = {equipment::PointSemantic::SinglePoint};
+        equipment::AuxiliaryMonitoring m;
+        m.profileId = e.equipmentId == "equipment-1" ? "fireController" : "fireDevice";
+        m.signalBindings.append({"fire", e.pointSlots[0].slotId, false});
+        if (m.profileId == "fireDevice") { m.controllerEquipmentId = "equipment-1"; m.zoneAreaId = "bay-1"; m.circuit = "loop-1"; }
+        m.externalSystemId = "vendor"; m.externalObjectId = "object-1";
+        e.auxiliaryMonitoring = m;
+    }
+    equipment::Equipment camera; camera.equipmentId = "camera"; camera.stationId = "station-1";
+    camera.name = "camera"; camera.category = "security";
+    camera.pointSlots.append({"online", "online", {equipment::PointSemantic::SinglePoint}, "", false});
+    camera.pointBindings.append({"camera-ref", "online", "point-1"});
+    equipment::AuxiliaryMonitoring media; media.profileId = "camera";
+    media.signalBindings.append({"online", "online", true}); camera.auxiliaryMonitoring = media;
+    d.equipment.append(camera); d.equipment[1].auxiliaryMonitoring->relatedEquipmentIds = {"camera"};
+    auto mappings = cloneRewrites();
+    mappings.add(u"equipment", u"camera", u"camera-copy");
+    mappings.add(u"equipmentSlot", u"camera/online", u"online-copy");
+    mappings.add(u"equipmentBinding", u"camera-ref", u"camera-ref-copy");
+    auto record = sourceRecord(); record.directoryJson = equipment::encodeEquipmentDirectory(d);
+    QVERIFY(!record.directoryJson.isEmpty());
+    record.sha256 = QCryptographicHash::hash(record.directoryJson, QCryptographicHash::Sha256);
+    const auto payload = project::EquipmentDirectoryPackageCodec::encode(record); QVERIFY(!payload.isEmpty());
+    equipment::EquipmentDirectoryRecord restored;
+    QVERIFY(project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::BackupRestore, {}, &restored));
+    QCOMPARE(restored.directoryJson, record.directoryJson);
+    QString error;
+    QVERIFY2(project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::Clone, mappings, &restored, &error), qPrintable(error));
+    equipment::EquipmentDirectory copy; QVERIFY(equipment::decodeEquipmentDirectory(restored.directoryJson, &copy));
+    const auto &m = *copy.equipment[1].auxiliaryMonitoring;
+    QCOMPARE(m.controllerEquipmentId, QString("equipment-copy-1"));
+    QCOMPARE(m.zoneAreaId, QString("bay-copy"));
+    QCOMPARE(m.relatedEquipmentIds, QStringList{"camera-copy"});
+    QCOMPARE(m.signalBindings[0].slotId, QString("position-copy-2"));
+    QCOMPARE(*m.signalBindings[0].activeValue, false);
+    QVERIFY(m.externalSystemId.isEmpty() && m.externalObjectId.isEmpty());
+    QCOMPARE(copy.equipment[1].configurationStatus, equipment::ConfigurationStatus::Pending);
+    QVERIFY(!project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::Clone, {}, &restored));
 }
 
 QTEST_GUILESS_MAIN(EquipmentPackageTest)

@@ -333,14 +333,17 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     }
     QMap<QString,screens::ScreenSceneRecord> scenes;for(const auto &scene:snapshot.screens)scenes.insert(scene.screenId,scene);
     QMap<QString,QStringList> categories;for(auto i=p.pointCategories.begin();i!=p.pointCategories.end();++i)if(existingPoints.contains(i.key()))categories[i.value()].append(i.key());
-    if(p.data.value("scheme")!="forward")for(auto group=categories.begin();group!=categories.end();++group){const auto ids=group.value();for(int start=0;start<ids.size();start+=300){
-        const auto screenKey=group.key()+":"+QString::number(start/300+1);
-        const int count=qMin(300,int(ids.size())-start);const int screenWidth=qMin(3,count)*400+56;
-        const auto screenId=p.screenKeys.contains(screenKey)?p.screenKeys.value(screenKey).toString():"auto-"+group.key()+"-"+QString::number(start/300+1);
+    // Every generated value has a distinct logical source. Match Scene v1's
+    // 32-source validation budget; element capacity alone is not sufficient.
+    constexpr int pointsPerScreen=32;
+    if(p.data.value("scheme")!="forward")for(auto group=categories.begin();group!=categories.end();++group){const auto ids=group.value();for(int start=0;start<ids.size();start+=pointsPerScreen){
+        const auto screenKey=group.key()+":"+QString::number(start/pointsPerScreen+1);
+        const int count=qMin(pointsPerScreen,int(ids.size())-start);const int screenWidth=qMin(3,count)*400+56;
+        const auto screenId=p.screenKeys.contains(screenKey)?p.screenKeys.value(screenKey).toString():"auto-"+group.key()+"-"+QString::number(start/pointsPerScreen+1);
         p.screenKeys.insert(screenKey,screenId);QJsonArray elements;
         const auto previousElements=p.old.value("screens").toObject().value(screenId).toObject().value("elements").toArray();
         elements.append(element("heading","text",28,20,screenWidth-56,36,categoryName(group.key())));
-        for(int offset=0;offset<300&&start+offset<ids.size();++offset){const auto point=existingPoints.value(ids[start+offset]);const int x=28+(offset%3)*400,y=82+(offset/3)*94;
+        for(int offset=0;offset<pointsPerScreen&&start+offset<ids.size();++offset){const auto point=existingPoints.value(ids[start+offset]);const int x=28+(offset%3)*400,y=82+(offset/3)*94;
             const auto input=std::find_if(point.iec104Inputs.begin(),point.iec104Inputs.end(),[](const auto &v){return v.enabled;});
             if(input==point.iec104Inputs.end())continue;
             auto labelId="label-"+point.pointId,valueId="value-"+point.pointId;
@@ -353,7 +356,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
             if(point.type==LogicalPointType::DoublePoint){addState("off","off");addState("on","on");addState("intermediate",QStringLiteral("中间态"));addState("indeterminate",QStringLiteral("不确定"));}
             const auto c=existingChannels.value(input->channelId);
             value.insert("binding",QJsonObject{{"pointId",point.pointId},{"nodeId",c.nodeId},{"property","value"},{"unit",point.unit},{"decimals",2},{"states",states}});elements.append(value);}
-        QJsonObject scene{{"schemaVersion",1},{"projectId",snapshot.project.projectId},{"screenId",screenId},{"name",categoryName(group.key())+(start?QStringLiteral(" %1").arg(start/300+1):QString{})},
+        QJsonObject scene{{"schemaVersion",1},{"projectId",snapshot.project.projectId},{"screenId",screenId},{"name",categoryName(group.key())+(start?QStringLiteral(" %1").arg(start/pointsPerScreen+1):QString{})},
             {"width",screenWidth},{"height",qMax(260,140+((count+2)/3)*94)},{"background","#f4f6f9"},{"gridSize",10},{"elements",elements},{"resources",QJsonArray{}}};
         const auto current=scenes.contains(screenId)?object(scenes.value(screenId).sceneJson):QJsonObject{};
         const auto merged=p.merge("screen",screenId,p.old.value("screens").toObject().value(screenId).toObject(),current,scene);p.baselineScreens.insert(screenId,scene);

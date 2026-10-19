@@ -3,6 +3,10 @@
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 
 #include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/persistence/mysql/MySqlAlarmRuntimeRepository.h"
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -121,6 +125,88 @@ void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision
         QTRY_COMPARE(pipeline.pendingJobs(), 0);
         QCOMPARE(pipeline.committedCount(), quint64(515));
         QCOMPARE(connections(), 4);
+        // One live change must mature without a second sample. Published
+        // fixture rule uses the same durable runtime repository as production.
+        alarm::AlarmRule delayed;delayed.projectId="pipeline-project";delayed.nodeId="node-1";
+        delayed.ruleId="delayed";delayed.ruleVersion="v1";delayed.configRevision="revision-2";
+        delayed.pointId="point-1";delayed.bindingId="binding-1";delayed.channelId="channel-1";
+        delayed.activationDelayMillis=500;delayed.recoveryDelayMillis=500;
+        auto conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(delayed)).object();
+        for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})conditions.remove(key);
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES('revision-2','delayed','node-1','v1','point-1','binding-1','channel-1',1,?,1)");
+        sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        auto readerResult=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(readerResult);
+        auto reader=readerResult.takeValue();
+        QVERIFY(pipeline.boundary(std::make_shared<realtime::PointPartitionSnapshot>(snapshot("revision-2"))));
+        QTRY_COMPARE(pipeline.pendingJobs(),0);
+        const auto active=[&]{auto state=reader->findState(delayed);return state && state.value() && state.value()->state.active;};
+        auto abnormal=batch(1,"revision-2");abnormal.updates[0].point.value=true;
+        QElapsedTimer duration;duration.start();QVERIFY(pipeline.live(abnormal));
+        QTRY_VERIFY_WITH_TIMEOUT(active(),4000);QVERIFY(duration.elapsed()>=500);
+        auto saved=reader->findState(delayed);QVERIFY(saved && saved.value());
+        QCOMPARE(saved.value()->state.lastSequence,quint64(1));
+        QCOMPARE(saved.value()->state.lastPoint->receivedTime.seconds,qint64(100));
+        QVERIFY(pipeline.live(batch(2,"revision-2")));
+        QTRY_VERIFY_WITH_TIMEOUT(!active(),4000);
+        // A queued disconnect revokes the delay immediately, before idle tick.
+        abnormal.updates[0].sequence=3;QVERIFY(pipeline.live(abnormal));
+        QTRY_COMPARE(pipeline.pendingJobs(),0);QVERIFY(pipeline.stale("pipeline-project","node-1"));
+        QTRY_COMPARE(pipeline.pendingJobs(),0);QTest::qWait(900);QVERIFY(!active());
+        // An abnormal snapshot alone cannot produce a timer event.
+        auto restored=snapshot("revision-2");restored.points["point-1"].value=true;
+        QVERIFY(pipeline.boundary(std::make_shared<realtime::PointPartitionSnapshot>(restored)));
+        QTRY_COMPARE(pipeline.pendingJobs(),0);QTest::qWait(900);QVERIFY(!active());
+        auto heartbeat=delayed;heartbeat.ruleId="heartbeat";heartbeat.kind=alarm::AlarmConditionKind::HeartbeatTimeout;
+        heartbeat.severity="warning";heartbeat.recoveryDelayMillis=0;
+        conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(heartbeat)).object();
+        for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})conditions.remove(key);
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES('revision-2','heartbeat','node-1','v1','point-1','binding-1','channel-1',1,?,1)");
+        sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        restored.nextSequence=4; // Preserve the last accepted live sequence (3).
+        QVERIFY(pipeline.boundary(std::make_shared<realtime::PointPartitionSnapshot>(restored)));
+        QTRY_COMPARE(pipeline.pendingJobs(),0);QTest::qWait(700);
+        auto heartState=reader->findState(heartbeat);QVERIFY(heartState && heartState.value());
+        QVERIFY(heartState.value()->state.indeterminate);QVERIFY(!heartState.value()->state.active);
+        const auto heartActive=[&]{auto state=reader->findState(heartbeat);return state && state.value() && state.value()->state.active;};
+        duration.restart();QVERIFY(pipeline.live(batch(4,"revision-2")));
+        QTRY_VERIFY_WITH_TIMEOUT(heartActive(),4000);QVERIFY(duration.elapsed()>=500);
+        auto transitions=reader->listTransitions(u"pipeline-project",u"revision-2",u"heartbeat",100);QVERIFY(transitions);
+        QCOMPARE(transitions.value().size(),1);QCOMPARE(transitions.value()[0].transition.inputId,QStringLiteral("alarm-heartbeat-timeout"));
+        QCOMPARE(transitions.value()[0].transition.sequence,quint64(4));QCOMPARE(transitions.value()[0].transition.point.receivedTime.seconds,qint64(100));
+        QVERIFY(pipeline.live(batch(5,"revision-2")));QTRY_VERIFY_WITH_TIMEOUT(!heartActive(),4000);
+        transitions=reader->listTransitions(u"pipeline-project",u"revision-2",u"heartbeat",100);QVERIFY(transitions);QCOMPARE(transitions.value().size(),2);
+        QCOMPARE(transitions.value()[1].transition.kind,alarm::AlarmTransitionKind::Recovered);
+        QVERIFY(pipeline.stale("pipeline-project","node-1"));QTRY_COMPARE(pipeline.pendingJobs(),0);QTest::qWait(700);QVERIFY(!heartActive());
+        heartState=reader->findState(heartbeat);QVERIFY(heartState && heartState.value());QVERIFY(heartState.value()->state.indeterminate);
+        auto compound=delayed;compound.ruleId="compound";compound.kind=alarm::AlarmConditionKind::Compound;compound.severity="warning";
+        compound.pointId="point-2";compound.bindingId="binding-2";compound.recoveryDelayMillis=0;
+        compound.combination=alarm::AlarmCombination::Any;compound.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
+        conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(compound)).object();
+        for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})conditions.remove(key);
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES('revision-2','compound','node-1','v1','point-2','binding-2','channel-1',1,?,1)");
+        sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        restored.nextSequence=6;auto numeric=restored.points["point-1"];numeric.pointId="point-2";numeric.bindingId="binding-2";numeric.value=20.0;
+        restored.points.insert("point-2",numeric);restored.sourceGenerations.insert("binding-2",1);
+        QVERIFY(pipeline.boundary(std::make_shared<realtime::PointPartitionSnapshot>(restored)));QTRY_COMPARE(pipeline.pendingJobs(),0);
+        const auto compoundActive=[&]{auto state=reader->findState(compound);return state&&state.value()&&state.value()->state.active;};
+        auto numericBatch=batch(6,"revision-2");numericBatch.updates[0].point=numeric;numericBatch.updates[0].point.value=35.0;
+        QVERIFY(pipeline.live(numericBatch));QTRY_VERIFY_WITH_TIMEOUT(compoundActive(),4000);
+        numericBatch.updates[0].sequence=7;numericBatch.updates[0].point.value=29.0;
+        QVERIFY(pipeline.live(numericBatch));QTRY_VERIFY_WITH_TIMEOUT(!compoundActive(),4000);
+        transitions=reader->listTransitions(u"pipeline-project",u"revision-2",u"compound",100);QVERIFY(transitions);QCOMPARE(transitions.value().size(),2);
+        QCOMPARE(transitions.value()[0].rule.conditions.size(),2);QCOMPARE(transitions.value()[1].transition.kind,alarm::AlarmTransitionKind::Recovered);
+        const auto trigger=transitions.value()[0].transition;
+        const auto permit=pipeline.automationPermit(trigger);QVERIFY(!permit.isEmpty());
+        saved=reader->findState(compound);QVERIFY(saved&&saved.value());
+        const auto now=QDateTime::currentSecsSinceEpoch();
+        alarm::AlarmAcknowledgement maintenance;maintenance.shelving=alarm::AlarmShelving{compound.ruleId,"maintenance","operator","检修",{now,0},{now+900,0},{},true};
+        auto operation=pipeline.acknowledge(compound,maintenance,saved.value()->state.rowVersion,[]{return true;});operation.waitForFinished();QVERIFY(operation.result());
+        QVERIFY(pipeline.automationPermit(trigger).isEmpty());QTRY_COMPARE(pipeline.pendingJobs(),0);
+        saved=reader->findState(compound);QVERIFY(saved&&saved.value());QVERIFY(saved.value()->state.shelving->ruleScope);QVERIFY(!saved.value()->state.active);
+        maintenance.shelving->operationId="release-maintenance";maintenance.shelving->until=maintenance.shelving->time;
+        operation=pipeline.acknowledge(compound,maintenance,saved.value()->state.rowVersion,[]{return true;});operation.waitForFinished();QVERIFY(operation.result());
+        QTRY_VERIFY(!pipeline.automationPermit(trigger).isEmpty());QVERIFY(pipeline.automationPermit(trigger)!=permit);
+        reader.reset();
         QElapsedTimer stopping; stopping.start();
         pipeline.stop();
         QVERIFY(stopping.elapsed() < 2000);

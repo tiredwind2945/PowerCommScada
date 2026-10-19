@@ -10,6 +10,7 @@
 #include <QBuffer>
 #include <QImage>
 #include <QTest>
+#include <QSet>
 using namespace powercommscada;
 using namespace powercommscada::project;
 namespace {
@@ -57,6 +58,33 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void generatedOverviewSplitsAtSourceBudget_data(){
+        QTest::addColumn<int>("count");
+        for(int count:{31,32,33,117})QTest::newRow(qPrintable(QString::number(count)))<<count;
+    }
+    void generatedOverviewSplitsAtSourceBudget(){
+        QFETCH(int,count);auto s=snapshot();
+        QByteArray csv="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\n";
+        for(int i=0;i<count;++i)csv+=QString("s%1,Fire %1,single_point,%2,30,,e%1,Device %1,fire\n").arg(i).arg(10000+i).toUtf8();
+        replaceFiles(s,{upload(csv)});
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.screens.size(),(count+31)/32);QSet<QString> references;
+        for(const auto &screen:plan.projection.screens){
+            QVERIFY(screens::validateScreenSceneRecord(screen));int bindings=0;
+            for(const auto &v:QJsonDocument::fromJson(screen.sceneJson).object()["elements"].toArray()){
+                const auto binding=v.toObject()["binding"].toObject();if(binding.isEmpty())continue;
+                const auto id=binding["pointId"].toString();QVERIFY(!references.contains(id));references.insert(id);++bindings;
+            }
+            QVERIFY(bindings>0&&bindings<=32);
+        }
+        QCOMPARE(references.size(),count);
+        s.channels=plan.projection.channels;s.points=plan.projection.points;s.screens=plan.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        const auto repeated=planEngineeringSetup(s,{"node-1"});QVERIFY(repeated.ready);
+        QCOMPARE(repeated.projection.screens.size(),s.screens.size());
+        for(int i=0;i<s.screens.size();++i)QCOMPARE(repeated.projection.screens[i].sceneJson,s.screens[i].sceneJson);
+    }
     void namesAreAppliedByDefaultToStructureAndOutputRemainsSourceOnly() {
         auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
         input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
@@ -161,6 +189,22 @@ private slots:
         QCOMPARE(plan.projection.points[0].iec104Inputs[0].ioa,quint32(10001));QCOMPARE(plan.report["generationKind"].toString(),QString("auxiliary_runtime"));QVERIFY(s.project.activeRevisionId.isEmpty());
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);s.channels=plan.projection.channels;s.points=plan.projection.points;s.directory.directoryJson=equipment::encodeEquipmentDirectory(plan.projection.directory);
         const auto again=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY2(again.ready,qPrintable(QString::fromUtf8(encoded(again.report))));QCOMPARE(again.projection.points[0].pointId,plan.projection.points[0].pointId);QCOMPARE(again.projection.directory.equipment[0].pointBindings.size(),2);
+    }
+    void auxiliaryRuntimePreservesPendingMonitoringAndItsDirectoryAuthority(){
+        auto s=runtimeDraft();equipment::EquipmentDirectory d;QVERIFY(equipment::decodeEquipmentDirectory(s.directory.directoryJson,&d));
+        equipment::AuxiliaryMonitoring m;m.profileId="fireDevice";m.zoneAreaId="special-zone";m.externalSystemId="fire-system";m.externalObjectId="source-1";
+        d.areas.append({"special-zone",d.equipment[0].stationId,"",equipment::AreaType::General,"Fire zone","","",0});
+        d.equipment[0].auxiliaryMonitoring=m;d.equipment[0].configurationStatus=equipment::ConfigurationStatus::Pending;
+        s.directory.directoryJson=equipment::encodeEquipmentDirectory(d);QVERIFY(!s.directory.directoryJson.isEmpty());
+        for(int n=0;n<2;++n){
+            const auto plan=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+            const auto &e=plan.projection.directory.equipment[0];QVERIFY(e.auxiliaryMonitoring.has_value());
+            QCOMPARE(e.auxiliaryMonitoring->zoneAreaId,QString("special-zone"));QCOMPARE(e.auxiliaryMonitoring->externalObjectId,QString("source-1"));
+            QCOMPARE(e.configurationStatus,equipment::ConfigurationStatus::Pending);
+            QVERIFY(!plan.projection.generated["equipment"].toObject()[e.equipmentId].toObject().contains("auxiliaryMonitoring"));
+            auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+            s.channels=plan.projection.channels;s.points=plan.projection.points;s.directory.directoryJson=equipment::encodeEquipmentDirectory(plan.projection.directory);
+        }
     }
     void auxiliaryRuntimeRejectsIncompleteDuplicateUnregisteredAndChangedSources(){
         const auto base=runtimeDraft();auto mutate=[&](auto edit){auto s=base;auto input=QJsonDocument::fromJson(s.setup.setupJson).object();edit(input);s.setup.setupJson=encoded(input);return planAuxiliaryStructure(s,{}, {"node-1"});};

@@ -11,6 +11,7 @@ import {ScadaBindings} from '../bindings/ScadaBindings.jsx';
 import {ScreenEditor} from '../../features/screens/ScreenEditor.jsx';
 import {MonitorRuntime} from '../../features/auxiliary/MonitorRuntime.jsx';
 import {AlarmEditor} from '../../features/alarms/AlarmEditor.jsx';
+import {WorkspaceAlarmReminder} from '../../features/alarms/WorkspaceAlarmReminder.jsx';
 import {AlarmRuntime} from '../../features/alarms/AlarmRuntime.jsx';
 import {DataBrowser} from '../../features/data/DataBrowser.jsx';
 import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
@@ -151,3 +152,10 @@ let controlRoot,controlRuntimeRoot;
 export function updateControl(context){const element=document.getElementById("control-management-root");if(!element)return;controlRoot ||= createRoot(element);controlRoot.render(<ControlEditor key={`${context.epoch}:${context.projectId}:${context.revisionId}`} context={context}/>);}
 export function updateControlRuntime(context){const element=document.getElementById("control-runtime-root");if(!element)return;controlRuntimeRoot ||= createRoot(element);controlRuntimeRoot.render(<ControlRuntime key={context.epoch} context={context}/>);}
 export function reset() {placementRoot?.render(null);publishedRoot?.render(null);setupRoot?.render(null);pointDiagnosticsRoot?.render(null);controlRoot?.render(null);controlRuntimeRoot?.render(null);identityRoot?.render(null);identityAuditRoot?.render(null);root?.render(null);pointRoot?.render(null);bindingRoot?.render(null);acquisitionRoot?.render(null);screenRoot?.render(null);screenRuntimeRoot?.render(null);alarmRoot?.render(null);alarmRuntimeRoot?.render(null);dataBrowserRoot?.render(null);equipmentRoot?.render(null);equipmentRuntimeRoot?.render(null);forwardingRoot?.render(null);}
+
+let workspaceReminderRoot;
+export function updateWorkspaceAlarmReminder(context){
+ const element=document.getElementById('workspace-alarm-reminder-root');if(!element)return;
+ workspaceReminderRoot ||= createRoot(element);
+ workspaceReminderRoot.render(<WorkspaceAlarmReminder key={`${context.epoch}:${context.projectId||''}`} context={context}/>);
+}

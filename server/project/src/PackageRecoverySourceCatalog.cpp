@@ -306,6 +306,15 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             const auto item=value.toObject();const auto eq=text(item,"equipmentId");const auto sub=scoped(QStringLiteral("equipment"),p,r,eq);
             if(!entity(sub,participant,item,Class::Configuration,error,nullptr)||!ref(sub,scoped(QStringLiteral("station"),p,r,text(item,"stationId")),Ref::Required,error))return false;
             if(!text(item,"areaId").isEmpty()&&!ref(sub,scoped(QStringLiteral("area"),p,r,text(item,"areaId")),Ref::Required,error))return false;
+            if(item.contains("auxiliaryMonitoring")){
+                const auto monitoring=item["auxiliaryMonitoring"].toObject();
+                if(!text(monitoring,"zoneAreaId").isEmpty()&&!ref(sub,scoped(QStringLiteral("area"),p,r,text(monitoring,"zoneAreaId")),Ref::Required,error))return false;
+                if(!text(monitoring,"controllerEquipmentId").isEmpty()&&!ref(sub,scoped(QStringLiteral("equipment"),p,r,text(monitoring,"controllerEquipmentId")),Ref::Required,error))return false;
+                for(const auto &id:monitoring["relatedEquipmentIds"].toArray())
+                    if(!ref(sub,scoped(QStringLiteral("equipment"),p,r,id.toString()),Ref::Required,error))return false;
+                for(const auto &signal:monitoring["signals"].toArray())
+                    if(!ref(sub,scoped(QStringLiteral("equipment_slot"),p,r,text(signal.toObject(),"slotId"),tuple(QJsonArray{eq})),Ref::Required,error))return false;
+            }
             for(const auto &field:{"attributeDefinitions","slots","pointBindings"})for(const auto &entry:item[QLatin1String(field)].toArray()){
                 const auto leaf=entry.toObject();const QString fieldName=QString::fromLatin1(field);
                 const auto kind=fieldName==u"slots"?QStringLiteral("equipment_slot"):fieldName==u"pointBindings"?QStringLiteral("equipment_binding"):QStringLiteral("equipment_attribute");
@@ -353,6 +362,12 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             if(!entity(sub,participant,target,Class::Configuration,error,nullptr)
                 ||!pointRefs(sub,cp,cr,text(target,"pointId"),text(target,"targetBindingId"),{},text(target,"nodeId"),error,enabled))return false;
             if(!text(target,"equipmentId").isEmpty()&&!required(sub,scoped(QStringLiteral("equipment"),cp,cr,text(target,"equipmentId")),enabled,error))return false;
+            if(target.contains("protocolControl")&&!required(sub,scoped(QStringLiteral("channel"),cp,cr,text(target["protocolControl"].toObject(),"channelId")),enabled,error))return false;
+            if(target.contains("feedback")){const auto f=target["feedback"].toObject();if(!pointRefs(sub,cp,cr,text(f,"pointId"),text(f,"bindingId"),{},text(target,"nodeId"),error,enabled))return false;}
+            for(const auto &condition:target["permissives"].toArray()){
+                const auto input=condition.toObject();
+                if(!pointRefs(sub,cp,cr,text(input,"pointId"),text(input,"bindingId"),{},text(target,"nodeId"),error,enabled))return false;
+            }
         }
         for(const auto &value:record["scenes"].toArray()){
             const auto scene=value.toObject();const bool enabled=scene["enabled"].toBool();
@@ -479,6 +494,12 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         const auto targets=participant==u"control.commands"?QJsonArray{record["target"]}:record["result"].toObject()["targets"].toArray();
         for(const auto &value:targets){const auto target=value.toObject();
             if(!historical(from,cp,text(target,"configRevision"),text(target,"pointId"),text(target,"targetBindingId"),{},error)||!node(from,text(target,"nodeId"),error))return false;
+            if(target.contains("protocolControl")&&!ref(from,scoped(QStringLiteral("channel"),cp,text(target,"configRevision"),text(target["protocolControl"].toObject(),"channelId")),Ref::HistoricalProvenance,error))return false;
+            if(target.contains("feedback")){const auto f=target["feedback"].toObject();if(!historical(from,cp,text(target,"configRevision"),text(f,"pointId"),text(f,"bindingId"),{},error))return false;}
+            for(const auto &condition:target["permissives"].toArray()){
+                const auto input=condition.toObject();
+                if(!historical(from,cp,text(target,"configRevision"),text(input,"pointId"),text(input,"bindingId"),{},error))return false;
+            }
             if(!text(target,"equipmentId").isEmpty()&&!ref(from,scoped(QStringLiteral("equipment"),cp,text(target,"configRevision"),text(target,"equipmentId")),Ref::HistoricalProvenance,error))return false;
         }
         const auto approver=text(record["approver"].toObject(),"actorId");

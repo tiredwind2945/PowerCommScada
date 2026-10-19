@@ -57,6 +57,10 @@ public:
 class TestAlarmRuntimeProcessor : public QObject {
     Q_OBJECT
 private slots:
+    void maintenancePreservesRecordingAndBlocksActions();
+    void compoundDelayAndBackupKeepOriginalConditions();
+    void heartbeatTransactionsNeverNotifyControl();
+    void elapsedDelayRequiresFenceAndAtomicPersistence();
     void persistBeforeInstallAndFailedWriteDoesNotAdvance();
     void restoreStaleNeedsBoundaryAndRetainsAcknowledgement();
     void acknowledgementRechecksPermissionAndVersion();
@@ -204,6 +208,104 @@ void TestAlarmRuntimeProcessor::publicationRetiresOldRevisionForEveryNode()
     auto boundary=snapshot(); boundary.identity.nodeId="node-2"; boundary.identity.configRevision="revision-2";
     QVERIFY(p.processBoundary(boundary,{current})); QCOMPARE(state.machines.size(),size_t(1));
     QCOMPARE(state.machines.begin()->second->rule().configRevision,QStringLiteral("revision-2"));
+}
+void TestAlarmRuntimeProcessor::elapsedDelayRequiresFenceAndAtomicPersistence()
+{
+    Repository repo; alarm::AlarmRuntimeProcessor::State owner;
+    int notifications=0;
+    alarm::AlarmRuntimeProcessor processor(repo,owner,[&](const auto &,quint64){++notifications;});
+    auto r=rule();r.activationDelayMillis=1000;
+    QVERIFY(!processor.processElapsed(r,1,1000,{300,0},[]{return true;}));
+    QVERIFY(owner.machines.empty());
+    QVERIFY(processor.processBoundary(snapshot(),{r}));
+    QVERIFY(processor.processBatch(batch(1,true),{r},{200,0}));
+    const auto before=*repo.stored;
+    QVERIFY(!processor.processElapsed(r,before.state.rowVersion,1000,{300,0},{}));
+    int calls=0;
+    QVERIFY(!processor.processElapsed(r,before.state.rowVersion,1000,{300,0},[&]{return ++calls==1;}));
+    QCOMPARE(repo.stored->state.rowVersion,before.state.rowVersion);
+    repo.fail=true;
+    QVERIFY(!processor.processElapsed(r,before.state.rowVersion,1000,{300,0},[]{return true;}));
+    QCOMPARE(repo.stored->checkpointBytes,before.checkpointBytes);
+    repo.fail=false;
+    const auto result=processor.processElapsed(r,before.state.rowVersion,1000,{300,0},[]{return true;});
+    QVERIFY(result);QVERIFY(result.value());QCOMPARE(repo.transitions.size(),1);
+    QVERIFY(repo.stored->state.active);QCOMPARE(notifications,0);
+    const auto encoded=alarm::encodeAlarmTransitionRecord(repo.transitions.first());
+    QVERIFY(!encoded.isEmpty());alarm::AlarmTransitionRecord decoded;
+    QVERIFY(alarm::decodeAlarmTransitionRecord(encoded,&decoded));
+    QCOMPARE(decoded.transition.inputId,QStringLiteral("alarm-delay"));
+    const auto repeated=processor.processElapsed(r,repo.stored->state.rowVersion,2000,{301,0},[]{return true;});
+    QVERIFY(repeated);QVERIFY(!repeated.value());QCOMPARE(repo.transitions.size(),1);
+}
+
+void TestAlarmRuntimeProcessor::heartbeatTransactionsNeverNotifyControl()
+{
+    Repository repo;alarm::AlarmRuntimeProcessor::State owner;int actions=0;
+    alarm::AlarmRuntimeProcessor processor(repo,owner,[&](const auto &,quint64){++actions;});
+    auto r=rule();r.kind=alarm::AlarmConditionKind::HeartbeatTimeout;r.severity="warning";r.activationDelayMillis=1000;
+    QVERIFY(processor.processBoundary(snapshot(),{r}));
+    QVERIFY(processor.processBatch(batch(1,false),{r},{101,999}));
+    const auto before=repo.stored->checkpointBytes;repo.fail=true;
+    QVERIFY(!processor.processElapsed(r,repo.stored->state.rowVersion,1000,{103,0},[]{return true;}));
+    QCOMPARE(repo.stored->checkpointBytes,before);repo.fail=false;
+    QVERIFY(processor.processElapsed(r,repo.stored->state.rowVersion,1000,{103,0},[]{return true;}));
+    QVERIFY(repo.stored->state.active);QCOMPARE(repo.transitions.size(),1);
+    QVERIFY(processor.processBatch(batch(2,true,104),{r},{104,999}));
+    QVERIFY(!repo.stored->state.active);QCOMPARE(repo.transitions.size(),2);QCOMPARE(actions,0);
+    const auto encoded=project::AlarmRuntimePackageCodec::encodeState(*repo.stored);
+    QVERIFY(!encoded.isEmpty());
+    std::optional<alarm::AlarmRuntimeRecord> restored;
+    QVERIFY(project::AlarmRuntimePackageCodec::decodeState(encoded,project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);
+    QCOMPARE(alarm::alarmRuleFingerprint(restored->rule),alarm::alarmRuleFingerprint(r));
+    for(const auto &event:repo.transitions){
+        std::optional<alarm::AlarmTransitionRecord> decoded;
+        QVERIFY(project::AlarmRuntimePackageCodec::decodeTransition(project::AlarmRuntimePackageCodec::encodeTransition(event),project::ProjectPackageImportMode::BackupRestore,&decoded));QVERIFY(decoded);
+    }
+}
+
+void TestAlarmRuntimeProcessor::compoundDelayAndBackupKeepOriginalConditions()
+{
+    Repository repo;alarm::AlarmRuntimeProcessor::State owner;
+    alarm::AlarmRuntimeProcessor processor(repo,owner);
+    auto r=rule();r.kind=alarm::AlarmConditionKind::Compound;r.severity="warning";r.activationDelayMillis=500;r.recoveryDelayMillis=500;
+    r.combination=alarm::AlarmCombination::Any;r.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
+    auto baseline=snapshot();baseline.points["point-1"].value=20.0;QVERIFY(processor.processBoundary(baseline,{r}));
+    auto update=batch(1,false);update.updates[0].point.value=35.0;QVERIFY(processor.processBatch(update,{r},{101,999}));
+    const auto before=repo.stored->checkpointBytes;repo.fail=true;
+    QVERIFY(!processor.processElapsed(r,repo.stored->state.rowVersion,500,{102,0},[]{return true;}));QCOMPARE(repo.stored->checkpointBytes,before);repo.fail=false;
+    QVERIFY(processor.processElapsed(r,repo.stored->state.rowVersion,500,{102,0},[]{return true;}));QVERIFY(repo.stored->state.active);
+    update=batch(2,false,103);update.updates[0].point.value=20.0;QVERIFY(processor.processBatch(update,{r},{103,999}));
+    QVERIFY(processor.processElapsed(r,repo.stored->state.rowVersion,500,{104,0},[]{return true;}));QVERIFY(!repo.stored->state.active);
+    QCOMPARE(repo.transitions.size(),2);
+    for(const auto &event:repo.transitions){std::optional<alarm::AlarmTransitionRecord> restored;
+        QVERIFY(project::AlarmRuntimePackageCodec::decodeTransition(project::AlarmRuntimePackageCodec::encodeTransition(event),project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);
+        QCOMPARE(alarm::alarmRuleFingerprint(restored->rule),alarm::alarmRuleFingerprint(r));}
+}
+
+void TestAlarmRuntimeProcessor::maintenancePreservesRecordingAndBlocksActions()
+{
+    Repository repository; alarm::AlarmRuntimeProcessor::State state;int actions=0;
+    alarm::AlarmRuntimeProcessor processor(repository,state,[&](const auto &,quint64){++actions;});
+    QVERIFY(processor.processBoundary(snapshot(),{rule()}));
+    alarm::AlarmAcknowledgement request;request.shelving=alarm::AlarmShelving{rule().ruleId,"maintenance","operator","检修",{101,0},{201,0},{},true};
+    QVERIFY(!processor.acknowledge(rule(),request,repository.stored->state.rowVersion,[]{return false;}));
+    repository.fail=true;QVERIFY(!processor.acknowledge(rule(),request,repository.stored->state.rowVersion,[]{return true;}));repository.fail=false;
+    QVERIFY(!repository.stored->state.shelving);
+    QVERIFY(processor.acknowledge(rule(),request,repository.stored->state.rowVersion,[]{return true;}));
+    QVERIFY(!repository.stored->state.active);QVERIFY(!repository.stored->state.acknowledged);
+    QVERIFY(processor.processBatch(batch(1,true,102),{rule()},{102,0}));
+    QVERIFY(processor.processBatch(batch(2,false,103),{rule()},{103,0}));
+    QVERIFY(processor.processBatch(batch(3,true,104),{rule()},{104,0}));
+    QCOMPARE(actions,0);QCOMPARE(repository.transitions.size(),3);QVERIFY(repository.stored->state.active);
+    QVERIFY(alarm::alarmShelvingActive(*repository.stored->state.shelving,repository.stored->state.occurrenceId,{100,0}));
+    const auto bytes=project::AlarmRuntimePackageCodec::encodeState(*repository.stored);std::optional<alarm::AlarmRuntimeRecord> restored;
+    QVERIFY(project::AlarmRuntimePackageCodec::decodeState(bytes,project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored->state.shelving->ruleScope);
+    alarm::AlarmStateMachine machine(rule());QVERIFY(machine.restoreStale(restored->checkpointBytes));QVERIFY(!machine.state().synchronized);
+    QVERIFY(!alarm::alarmShelvingActive(*restored->state.shelving,restored->state.occurrenceId,{201,0}));
+    QVERIFY(processor.processBatch(batch(4,false,202),{rule()},{202,0}));
+    QVERIFY(processor.processBatch(batch(5,true,203),{rule()},{203,0}));QCOMPARE(actions,2);QCOMPARE(repository.transitions.size(),5);
+    auto changed=request;changed.shelving->ruleScope=false;QVERIFY(!processor.acknowledge(rule(),changed,repository.stored->state.rowVersion,[]{return true;}));
 }
 QTEST_GUILESS_MAIN(TestAlarmRuntimeProcessor)
 #include "test_alarm_runtime_processor.moc"

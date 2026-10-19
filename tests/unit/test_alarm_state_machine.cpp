@@ -1,4 +1,5 @@
 #include "powercommscada/alarm/AlarmStateMachine.h"
+#include "powercommscada/alarm/AlarmRuntimeRecord.h"
 
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -122,6 +123,9 @@ class TestAlarmStateMachine : public QObject
 {
     Q_OBJECT
 private slots:
+    void compoundConditionsKeepHysteresisQualityAndIntegerPrecision();
+    void heartbeatTimeoutRequiresLiveInputAndPreservesEvidence();
+    void elapsedDelayPreservesEvidenceAndRejectsStaleFence();
     void boundaryEstablishesStateWithoutInventingEvents();
     void integerRuleTransitionsAndCheckpoint();
     void shelvingPreservesAlarmAndExpiresWithoutReplay();
@@ -1007,6 +1011,105 @@ void TestAlarmStateMachine::transitionIdsAreDeterministicAndSeparateContexts()
     QVERIFY(!leftId.isEmpty());
     QVERIFY(!rightId.isEmpty());
     QVERIFY(leftId != rightId);
+}
+
+void TestAlarmStateMachine::elapsedDelayPreservesEvidenceAndRejectsStaleFence()
+{
+    auto r=rule(); r.activationDelayMillis=1000; r.recoveryDelayMillis=500;
+    alarm::AlarmStateMachine machine(r);
+    QVERIFY(baseline(machine,input(0,false)));
+    const auto observation=input(1,true,{101,0});
+    QVERIFY(machine.commit(machine.prepareLive(observation,{101,0})));
+    const auto version=machine.state().rowVersion;
+    QCOMPARE(machine.prepareElapsed(version,999,{200,0}).decision,alarm::AlarmDecision::DuplicateOrOld);
+    QCOMPARE(machine.prepareElapsed(version,1000,{100,0}).decision,alarm::AlarmDecision::Invalid);
+    QCOMPARE(machine.prepareElapsed(version+1,1000,{102,0}).decision,alarm::AlarmDecision::Conflict);
+    const auto due=machine.prepareElapsed(version,1000,{102,0});
+    QVERIFY(due.transition); QCOMPARE(due.transition->kind,alarm::AlarmTransitionKind::Activated);
+    QCOMPARE(due.transition->inputId,QStringLiteral("alarm-delay"));
+    QCOMPARE(due.state.lastSequence,quint64(1));
+    QVERIFY(sameBooleanPoint(due.transition->point,observation.point));
+    QVERIFY(!machine.state().active); // Preparation is not a durable commit.
+    QVERIFY(machine.commit(due));
+    alarm::AlarmState decoded;
+    QVERIFY(alarm::AlarmStateMachine::decodeCheckpoint(r,machine.checkpoint(),&decoded));
+    QCOMPARE(machine.prepareElapsed(machine.state().rowVersion,2000,{103,0}).decision,alarm::AlarmDecision::DuplicateOrOld);
+    const auto normal=input(2,false,{104,0});
+    QVERIFY(machine.commit(machine.prepareLive(normal,{104,0})));
+    const auto recovery=machine.prepareElapsed(machine.state().rowVersion,500,{104,500000000});
+    QVERIFY(recovery.transition); QCOMPARE(recovery.transition->kind,alarm::AlarmTransitionKind::Recovered);
+    QVERIFY(sameBooleanPoint(recovery.transition->point,normal.point));
+    QVERIFY(machine.commit(recovery));
+    QVERIFY(machine.commit(machine.prepareLive(input(3,true,{105,0}),{105,0})));
+    alarm::AlarmStateMachine restored(r); QVERIFY(restored.restoreStale(machine.checkpoint()));
+    QCOMPARE(restored.prepareElapsed(restored.state().rowVersion,1000,{106,0}).decision,alarm::AlarmDecision::NotSynchronized);
+    auto bad=input(4,true,{105,100000000}); bad.point.quality.validity=realtime::Validity::Bad;
+    QVERIFY(machine.commit(machine.prepareLive(bad,{105,100000000})));
+    QCOMPARE(machine.prepareElapsed(machine.state().rowVersion,1000,{106,0}).decision,alarm::AlarmDecision::NotSynchronized);
+}
+
+void TestAlarmStateMachine::heartbeatTimeoutRequiresLiveInputAndPreservesEvidence()
+{
+    auto r=rule();r.kind=alarm::AlarmConditionKind::HeartbeatTimeout;r.severity="warning";r.activationDelayMillis=1000;
+    alarm::AlarmStateMachine machine(r);
+    QVERIFY(baseline(machine,input(0,false)));QVERIFY(machine.state().indeterminate);
+    QCOMPARE(machine.prepareElapsed(machine.state().rowVersion,5000,{200,0}).decision,alarm::AlarmDecision::NotSynchronized);
+    const auto observation=input(1,false,{101,0});
+    QVERIFY(machine.commit(machine.prepareLive(observation,{101,0})));
+    QVERIFY(machine.state().pendingActive);QVERIFY(!machine.state().active);
+    auto version=machine.state().rowVersion;
+    QCOMPARE(machine.prepareElapsed(version,999,{200,0}).decision,alarm::AlarmDecision::DuplicateOrOld);
+    QCOMPARE(machine.prepareElapsed(version,1000,{101,999999999}).decision,alarm::AlarmDecision::DuplicateOrOld);
+    auto changed=machine.prepareLive(input(2,false,{102,0}),{102,0});QVERIFY(!changed.transition);QVERIFY(machine.commit(changed));
+    QCOMPARE(machine.prepareElapsed(version,2000,{103,0}).decision,alarm::AlarmDecision::Conflict);
+    auto due=machine.prepareElapsed(machine.state().rowVersion,1000,{103,0});QVERIFY(due.transition);
+    QCOMPARE(due.transition->inputId,QStringLiteral("alarm-heartbeat-timeout"));
+    QVERIFY(alarm::validateAlarmTransition(r,*due.transition));
+    auto forged=*due.transition;forged.processedTime={102,0};QVERIFY(!alarm::validateAlarmTransition(r,forged));
+    QCOMPARE(due.state.lastSequence,quint64(2));QCOMPARE(due.transition->point.receivedTime.seconds,qint64(102));
+    QVERIFY(machine.commit(due));const auto occurrence=machine.state().occurrenceId;
+    QVERIFY(machine.commit(machine.prepareAcknowledgement({occurrence,"user-1","ack-1",{103,0}})));
+    auto recovered=machine.prepareLive(input(3,true,{104,0}),{104,0});QVERIFY(recovered.transition);
+    QCOMPARE(recovered.transition->kind,alarm::AlarmTransitionKind::Recovered);
+    QVERIFY(alarm::validateAlarmTransition(r,*recovered.transition));QVERIFY(machine.commit(recovered));
+    QVERIFY(machine.state().acknowledged);QVERIFY(machine.state().pendingActive);
+    alarm::AlarmState decoded;QVERIFY(alarm::AlarmStateMachine::decodeCheckpoint(r,machine.checkpoint(),&decoded));
+    alarm::AlarmStateMachine restored(r);QVERIFY(restored.restoreStale(machine.checkpoint()));
+    QCOMPARE(restored.prepareElapsed(restored.state().rowVersion,9999,{200,0}).decision,alarm::AlarmDecision::NotSynchronized);
+    due=machine.prepareElapsed(machine.state().rowVersion,1000,{105,0});QVERIFY(due.transition);QVERIFY(machine.commit(due));
+    QVERIFY(machine.state().occurrenceId!=occurrence);QVERIFY(!machine.state().acknowledged);
+    auto bad=input(4,false,{106,0});bad.point.quality.test=true;
+    QVERIFY(machine.commit(machine.prepareLive(bad,{106,0})));QVERIFY(machine.state().indeterminate);
+    QVERIFY(!machine.state().pendingActive);QVERIFY(machine.state().active);
+    auto replay=input(5,true,{107,0});replay.origin=alarm::AlarmInputOrigin::Replay;
+    QCOMPARE(machine.prepareLive(replay,{107,0}).decision,alarm::AlarmDecision::ReplayRejected);
+    QVERIFY(machine.commit(machine.prepareBoundary(input(5,true,{107,0}))));QVERIFY(machine.state().active);QVERIFY(machine.state().indeterminate);
+}
+
+void TestAlarmStateMachine::compoundConditionsKeepHysteresisQualityAndIntegerPrecision()
+{
+    auto r=rule();r.kind=alarm::AlarmConditionKind::Compound;r.severity="warning";r.combination=alarm::AlarmCombination::Any;
+    r.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
+    auto sample=input(0,false);sample.point.value=20.0;
+    alarm::AlarmStateMachine machine(r);QVERIFY(baseline(machine,sample));
+    const auto send=[&](quint64 seq,double value){auto x=input(seq,false,{100+qint64(seq),0});x.point.value=value;return machine.prepareLive(x,{100+qint64(seq),0});};
+    auto next=send(1,30);QVERIFY(next.transition);QVERIFY(machine.commit(next));
+    next=send(2,29.5);QVERIFY(!next.transition);QVERIFY(machine.commit(next));QVERIFY(machine.state().active);
+    next=send(3,29);QVERIFY(next.transition);QCOMPARE(next.transition->kind,alarm::AlarmTransitionKind::Recovered);QVERIFY(machine.commit(next));
+    next=send(4,10);QVERIFY(next.transition);QVERIFY(machine.commit(next));
+    next=send(5,11);QVERIFY(next.transition);QVERIFY(machine.commit(next));QVERIFY(!machine.state().active);
+    auto bad=input(6,false,{106,0});bad.point.value=40.0;bad.point.quality.validity=realtime::Validity::Bad;
+    next=machine.prepareLive(bad,{106,0});QVERIFY(!next.transition);QVERIFY(machine.commit(next));QVERIFY(machine.state().indeterminate);
+    alarm::AlarmState decoded;QVERIFY(alarm::AlarmStateMachine::decodeCheckpoint(r,machine.checkpoint(),&decoded));
+    r.combination=alarm::AlarmCombination::All;r.conditions={{alarm::AlarmConditionKind::AnalogHigh,10,1},{alarm::AlarmConditionKind::AnalogLow,30,1}};
+    sample.point.value=20.0;QCOMPARE(alarm::evaluateAlarmCondition(r,sample.point,false),alarm::AlarmCondition::Abnormal);
+    sample.point.value=9.0;QCOMPARE(alarm::evaluateAlarmCondition(r,sample.point,true),alarm::AlarmCondition::Normal);
+    r.combination=alarm::AlarmCombination::Any;r.conditions={{alarm::AlarmConditionKind::IntegerHigh,0x1p63,0},{alarm::AlarmConditionKind::IntegerLow,-0x1p63,0}};
+    sample.point.value=std::numeric_limits<qint64>::max();QCOMPARE(alarm::evaluateAlarmCondition(r,sample.point,false),alarm::AlarmCondition::Normal);
+    sample.point.value=std::numeric_limits<qint64>::min();QCOMPARE(alarm::evaluateAlarmCondition(r,sample.point,false),alarm::AlarmCondition::Abnormal);
+    sample.point.value=1.0;QCOMPARE(alarm::evaluateAlarmCondition(r,sample.point,false),alarm::AlarmCondition::Invalid);
+    r.conditions[0].kind=alarm::AlarmConditionKind::AnalogHigh;QVERIFY(!alarm::validateAlarmRule(r));
+    r.conditions[0].kind=alarm::AlarmConditionKind::Compound;QVERIFY(!alarm::validateAlarmRule(r));
 }
 
 QTEST_APPLESS_MAIN(TestAlarmStateMachine)

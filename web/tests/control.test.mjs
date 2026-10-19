@@ -84,3 +84,22 @@ test('unknown target saves remain independent of command references and cannot c
   const store=storage();assert.equal(persistPendingTargetSave(context,'operation-original',store),true);assert.equal(persistPendingCommand(context,'command-original',store),true);assert.equal(readPendingTargetSave({...context,revisionId:'other'},store),null);assert.equal(persistPendingTargetSave(context,'replacement',store),false);
   clearPendingTargetSave(context,'operation-original',store);assert.equal(readPendingTargetSave(context,store),null);assert.ok(readPendingCommand(context,store));
 });
+
+test('protocol commands require explicit bounded addresses and preserve legacy unsupported targets',()=>{
+ const p={schemaVersion:1,kind:'iec104Single',channelId:'channel-1',commonAddress:1,ioa:500,close:true,selectBeforeExecute:true};
+ const t={...target,action:'open',parameterType:'none',minimum:'',maximum:'',executionMode:'protocol',protocolControl:p};
+ assert.deepEqual(validateTarget(t),[]);
+ for(const changes of [{ioa:1.5},{ioa:'500'},{ioa:16777216},{commonAddress:0},{commonAddress:65536},{close:1},{selectBeforeExecute:false},{schemaVersion:2},{kind:'iec104Double'},{channelId:''}])assert.ok(validateTarget({...t,protocolControl:{...p,...changes}}).length);
+ assert.ok(validateTarget({...t,executionMode:'simulation'}).length);
+ assert.ok(validateTarget({...t,equipmentId:''}).length);
+ const legacy={...t};delete legacy.protocolControl;assert.deepEqual(validateTarget(legacy),[]);
+});
+
+test('protocol capability requires version 2 and strict booleans',async()=>{
+  const previous=globalThis.fetch;
+  try{for(const [version,simulationOnly,accepted] of [[1,true,true],[1,false,false],[2,false,true],[2,true,true],[2,'false',false],[3,false,false]]){
+    globalThis.fetch=async()=>response({...published,schemaVersion:version,simulationOnly});
+    const client=createControlClient({projectId:'project-1',csrfToken:'csrf'});
+    if(accepted)assert.equal((await client.published()).simulationOnly,simulationOnly);else await assert.rejects(()=>client.published());
+  }}finally{globalThis.fetch=previous;}
+});

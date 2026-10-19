@@ -19,6 +19,7 @@ endfunction()
 # Configuration authority reads the managed snapshot format, so its codecs sit
 # below both local storage and the SCADA transport rather than creating a cycle.
 powercomm_forward_library(powercommforwarder_scada_protocol
+    integration/scada/protocolauthorizationexchange.h
     integration/scada/controlsimulationguard.cpp
     integration/scada/controlsimulationguard.h
     integration/scada/forwardhandshake.cpp
@@ -28,9 +29,11 @@ powercomm_forward_library(powercommforwarder_scada_protocol
     integration/scada/managedconfigsnapshot.cpp
     integration/scada/managedconfigsnapshot.h
 )
-target_link_libraries(powercommforwarder_scada_protocol PUBLIC Qt6::Core)
+target_link_libraries(powercommforwarder_scada_protocol PUBLIC Qt6::Core powercomm_controlwire)
 
 powercomm_forward_library(powercommforwarder_storage
+    infrastructure/repositories/protocolcontrolrepository.cpp
+    infrastructure/repositories/protocolcontrolrepository.h
     infrastructure/repositories/controlsimulationrepository.cpp
     infrastructure/repositories/controlsimulationrepository.h
     infrastructure/configauthority.cpp
@@ -87,6 +90,8 @@ target_link_libraries(powercommforwarder_runtime PUBLIC
 )
 
 powercomm_forward_library(powercommforwarder_scada
+    integration/scada/protocolcontrolexecutor.cpp
+    integration/scada/protocolcontrolexecutor.h
     integration/scada/managedeventsender.cpp
     integration/scada/managedeventsender.h
     integration/scada/soeeventcollector.cpp
@@ -103,6 +108,7 @@ powercomm_forward_library(powercommforwarder_scada
     integration/scada/managedpointsource.h
     integration/scada/managedconfigservice.cpp
     integration/scada/managedconfigservice.h
+    integration/scada/managedprotocolcontrol.cpp
     integration/scada/managedscadatlsclient.cpp
     integration/scada/managedscadatlsclient.h
 )

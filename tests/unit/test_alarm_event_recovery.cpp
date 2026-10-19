@@ -48,6 +48,8 @@ QJsonObject analog(QJsonObject event,double value) {event["value"]=QJsonObject{{
 class TestAlarmEventRecovery:public QObject {
     Q_OBJECT
 private slots:
+    void compoundReplayUsesOriginalCondition();
+    void heartbeatReplayReportsCoverageGap();
     void isolatedNormalAbnormalNormalAndStableIdentity();
     void firstAbnormalNeverInventsActivationOrPairedRecovery();
     void originalPublishedRulesAndMissingVersionAreDistinctFromFailure();
@@ -229,6 +231,23 @@ void TestAlarmEventRecovery::backupConsumerPositionAlwaysResetsToRawInputStart()
     QVERIFY(project::EventConsumerCheckpointPackageCodec::decode(bytes,project::ProjectPackageImportMode::ProjectImport,&restored));QVERIFY(!restored);
     auto object=QJsonDocument::fromJson(bytes).object();object["stateBase64"]=QString::fromLatin1(QByteArray("corrupt").toBase64());
     QVERIFY(!project::EventConsumerCheckpointPackageCodec::decode(QJsonDocument(object).toJson(),project::ProjectPackageImportMode::BackupRestore,&restored));
+}
+void TestAlarmEventRecovery::heartbeatReplayReportsCoverageGap()
+{
+    auto r=rule();r.kind=alarm::AlarmConditionKind::HeartbeatTimeout;r.severity="warning";r.activationDelayMillis=1000;
+    auto result=alarm::AlarmEventRecovery::prepare(page({input(1,true,100),input(2,false,200)}),catalog({r}),{300,0});
+    QVERIFY(result);QVERIFY(transitions(result.value()).isEmpty());
+    QVERIFY(hasGap(result.value(),alarm::AlarmRecoveryGapCode::IncompleteInputBoundary));
+    QCOMPARE(result.value().nextSequence,quint64(3));
+}
+void TestAlarmEventRecovery::compoundReplayUsesOriginalCondition()
+{
+    auto r=rule();r.kind=alarm::AlarmConditionKind::Compound;r.severity="warning";r.combination=alarm::AlarmCombination::Any;
+    r.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
+    auto result=alarm::AlarmEventRecovery::prepare(page({analog(input(1,false),20),analog(input(2,false,101),35),analog(input(3,false,102),29)}),catalog({r}),{200,0});
+    QVERIFY(result);const auto events=transitions(result.value());QCOMPARE(events.size(),2);
+    QCOMPARE(*events[0].transition,alarm::AlarmTransitionKind::Activated);QCOMPARE(*events[1].transition,alarm::AlarmTransitionKind::Recovered);
+    QCOMPARE(alarm::alarmRuleFingerprint(*events[0].rule),alarm::alarmRuleFingerprint(r));
 }
 QTEST_GUILESS_MAIN(TestAlarmEventRecovery)
 #include "test_alarm_event_recovery.moc"

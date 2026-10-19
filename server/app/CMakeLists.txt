@@ -39,9 +39,11 @@ add_library(powercommscada_app STATIC
     src/DraftArtifactComposition.cpp
     src/ProjectHttpApi.cpp
     src/ScreenHttpApi.cpp
+    src/ControlFeedbackPipeline.cpp
     src/AutomaticScenePipeline.cpp
     src/ControlHttpApi.cpp
     src/ControlForwardBridge.cpp
+    src/ProtocolControlDispatch.cpp
     include/powercommscada/app/ControlHttpApi.h
     include/powercommscada/app/ControlForwardBridge.h
     src/EquipmentHttpApi.cpp
@@ -178,6 +180,7 @@ add_custom_command(
     COMMAND "${POWERCOMMSCADA_NPM_EXECUTABLE}" run build -- --outDir "${CMAKE_CURRENT_BINARY_DIR}/web"
     WORKING_DIRECTORY "${_powercommscada_web_root}"
     DEPENDS ${_powercommscada_channel_sources}
+            "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/auxiliary-monitoring-profiles.json"
             "${_powercommscada_web_root}/vite.config.mjs"
             "${_powercommscada_web_root}/src/engineering-review/engineering-review.css"
             "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"

@@ -102,6 +102,172 @@
     },
     "archived": {
       "type": "boolean"
+    },
+    "feedbackEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "armedAt",
+        "protocolCompletedAt",
+        "deadline",
+        "streamId",
+        "baselineSeconds",
+        "baselineNanos",
+        "sample"
+      ],
+      "properties": {
+        "armedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "protocolCompletedAt": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "type": "string",
+              "format": "date-time"
+            }
+          ]
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "streamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baselineSeconds": {
+          "type": "string",
+          "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"
+        },
+        "baselineNanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "sample": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sequence",
+                "value",
+                "receivedSeconds",
+                "receivedNanos",
+                "sourceTime",
+                "quality"
+              ],
+              "properties": {
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})(?![\\s\\S])"
+                },
+                "value": {
+                  "type": "boolean"
+                },
+                "receivedSeconds": {
+                  "type": "string",
+                  "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"
+                },
+                "receivedNanos": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999999999
+                },
+                "sourceTime": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "seconds",
+                        "nanos",
+                        "precision",
+                        "trusted"
+                      ],
+                      "properties": {
+                        "seconds": {
+                          "type": "string",
+                          "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"
+                        },
+                        "nanos": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 999999999
+                        },
+                        "precision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4
+                        },
+                        "trusted": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "quality": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "validity",
+                    "freshness",
+                    "test",
+                    "substituted"
+                  ],
+                  "properties": {
+                    "validity": {
+                      "const": "good"
+                    },
+                    "freshness": {
+                      "const": "fresh"
+                    },
+                    "test": {
+                      "const": false
+                    },
+                    "substituted": {
+                      "const": false
+                    },
+                    "raw": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "protocol",
+                        "bits"
+                      ],
+                      "properties": {
+                        "protocol": {
+                          "type": "string",
+                          "maxLength": 64
+                        },
+                        "bits": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})(?![\\s\\S])"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
     }
   },
   "$defs": {

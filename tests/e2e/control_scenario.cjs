@@ -1,29 +1,40 @@
 "use strict";
 // Invoked by the disposable minimal-loop harness. All configuration and control
-// writes use shipped UI/API paths; no browser interception or device control.
+// writes use shipped UI/API paths; protocol mode controls only the loopback simulator.
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
 const {randomBytes}=require("node:crypto");
 const projectId="default-project",revisionId="loop-revision",pointId="loop-point";
-const evidence={};
+const protocol=process.env.POWERCOMMSCADA_CONTROL_PROTOCOL==="1";
+const mode=protocol?"protocol":"simulation";
+const evidence={mode};
 const artifactDir=()=>process.env.POWERCOMMSCADA_CONTROL_ARTIFACT_DIR || "/tmp/powercommscada-control-browser";
 function saveEvidence(){const filename=process.env.POWERCOMMSCADA_CONTROL_ARTIFACT;if(!filename)return;fs.mkdirSync(path.dirname(filename),{recursive:true});fs.writeFileSync(filename,JSON.stringify(evidence,null,2)+"\n");}
-function assertSafeView(command){assert.equal(Object.hasOwn(command.actor,"sessionId"),false);assert.equal(Object.hasOwn(command.approver,"sessionId"),false);assert.equal(command.target.executionMode,"simulation");assert.ok(Array.isArray(command.availableActions));}
+function assertSafeView(command){assert.equal(Object.hasOwn(command.actor,"sessionId"),false);assert.equal(Object.hasOwn(command.approver,"sessionId"),false);assert.equal(command.target.executionMode,mode);assert.ok(Array.isArray(command.availableActions));}
 
 async function createDraft({page,context,origin,clickApi,until}){
-  if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")await require("./equipment_scenario.cjs").createDraft({page,context,origin,clickApi,until});
+  if(protocol || process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")await require("./equipment_scenario.cjs").createDraft({page,context,origin,clickApi,until});
   await page.locator("#engineering-nav-control").click();const panel=page.locator("#control-management-root");
   await until(()=>panel.getByRole("button",{name:"新增目标",exact:true}).isEnabled(),value=>value,"control target draft loads with current authorization");
   const before=await context.request.get(`${origin}/api/v1/control/targets?projectId=${projectId}&revisionId=${revisionId}`);assert.equal(before.status(),200);evidence.draftBefore=await before.json();assert.equal(evidence.draftBefore.targetSet.targets.length,0);
   for(const approvalRequired of [false,true]){
     await panel.getByRole("button",{name:"新增目标",exact:true}).click();
+    if(protocol){
+      await panel.getByRole("button",{name:"读取设备目录",exact:true}).click();
+      const equipment=panel.getByLabel(/^选择设备/);await equipment.waitFor();
+      await until(()=>equipment.locator("option").count(),n=>n>1,"equipment directory loaded");
+      await equipment.selectOption({index:1});await panel.getByLabel(/^设备关联点/).selectOption(pointId);
+      await panel.getByLabel(/^执行方式/).selectOption("protocol");
+      await panel.getByLabel("命令通道 ID",{exact:true}).fill("loop-channel");
+      await panel.getByLabel("命令 IOA",{exact:true}).fill("500");
+    }
     for(const [label,value]of Object.entries({"负责节点 ID":"loop-node","逻辑点 ID":pointId,"目标绑定 ID":"loop-binding","来源代次":"1"}))await panel.getByLabel(label,{exact:true}).fill(value);
     const approval=panel.getByLabel("要求另一身份审批",{exact:true});if(approvalRequired)await approval.check();else await approval.uncheck();await panel.getByLabel("工程发布后启用此目标",{exact:true}).check();
   }
   const sending=page.waitForRequest(request=>new URL(request.url()).pathname==="/api/v1/control/targets" && request.method()==="PUT");void sending.catch(()=>{});
   const stored=await clickApi('#control-management-root button:text-is("保存目标草稿")',"/api/v1/control/targets","PUT");evidence.saveRequest=(await sending).postDataJSON();evidence.draftAfter=stored;
-  assert.equal(stored.targetSet.projectId,projectId);assert.equal(stored.targetSet.revisionId,revisionId);assert.equal(stored.targetSet.targets.length,2);assert.ok(stored.targetSet.targets.every(target=>target.enabled && target.executionMode==="simulation" && target.pointId===pointId));
+  assert.equal(stored.targetSet.projectId,projectId);assert.equal(stored.targetSet.revisionId,revisionId);assert.equal(stored.targetSet.targets.length,2);assert.ok(stored.targetSet.targets.every(target=>target.enabled && target.executionMode===mode && target.pointId===pointId));
   evidence.directTargetId=stored.targetSet.targets.find(target=>!target.approvalRequired).targetId;evidence.dualTargetId=stored.targetSet.targets.find(target=>target.approvalRequired).targetId;
   assert.ok(evidence.saveRequest.operationId);assert.equal(evidence.saveRequest.expectedRowVersion,evidence.draftBefore.targetSet.rowVersion);
   const receipt=await context.request.get(`${origin}/api/v1/control/target-operations?projectId=${projectId}&operationId=${evidence.saveRequest.operationId}`);assert.equal(receipt.status(),200);evidence.saveReceipt=await receipt.json();assert.deepEqual(evidence.saveReceipt.targetSet,stored.targetSet);
@@ -37,21 +48,21 @@ async function verifyPublished({page,context,origin,clickApi,until,control}){
   if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")return require("./automatic_scene_scenario.cjs").verify({page,context,origin,until,control});
   const readPublished=async()=>{const response=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(response.status(),200);return response.json();};
   const published=await until(readPublished,body=>body.runtime.some(item=>item.targetId===evidence.directTargetId && item.current),"published target gets trusted live simulation observation",20000);
-  evidence.published=published;assert.equal(published.enabled,true);assert.equal(published.simulationOnly,true);assert.equal(published.targetSet.revisionId,revisionId);
+  evidence.published=published;assert.equal(published.enabled,true);assert.equal(published.simulationOnly,!protocol);assert.equal(published.targetSet.revisionId,revisionId);
   const runtime=published.runtime.find(item=>item.targetId===evidence.directTargetId);assert.ok(runtime.availableActions.includes("control.request"));
   const pointUrl=`${origin}/api/v1/realtime/points/latest?projectId=${projectId}&nodeId=loop-node&pointId=${pointId}`;
   const pointBefore=await(await context.request.get(pointUrl)).json();
   await page.locator("#ops-tab-control").click();const panel=page.locator("#control-runtime-root");await panel.getByLabel("控制工程 ID",{exact:true}).fill(projectId);await panel.getByRole("button",{name:"读取工程",exact:true}).click();
   const choose=async id=>{await until(()=>panel.locator(".pc-control-target-list button").filter({hasText:id}).count(),value=>value===1,"published control target appears in runtime");await panel.locator(".pc-control-target-list button").filter({hasText:id}).click();};
-  await choose(evidence.directTargetId);const prepare=panel.getByRole("button",{name:"核对并申请模拟分闸",exact:true});await until(()=>prepare.isEnabled(),value=>value,"authorized simulation control request is enabled");await prepare.click();
-  const dialog=panel.getByRole("dialog",{name:"确认模拟控制申请",exact:true});await dialog.waitFor();const confirmText=await dialog.textContent();assert.ok(confirmText.includes(projectId) && confirmText.includes(revisionId) && confirmText.includes("模拟执行器"));
+  await choose(evidence.directTargetId);const prepare=panel.getByRole("button",{name:protocol?"核对并申请协议分闸":"核对并申请模拟分闸",exact:true});await until(()=>prepare.isEnabled(),value=>value,"authorized simulation control request is enabled");await prepare.click();
+  const dialog=panel.getByRole("dialog",{name:protocol?"确认发送协议控制":"确认模拟控制申请",exact:true});await dialog.waitFor();const confirmText=await dialog.textContent();assert.ok(confirmText.includes(projectId) && confirmText.includes(revisionId) && confirmText.includes(protocol?"将发送设备命令":"模拟执行器"));
   const sending=page.waitForRequest(request=>new URL(request.url()).pathname==="/api/v1/control/commands" && request.method()==="POST");void sending.catch(()=>{});
   const created=await clickApi('#control-runtime-root button:text-is("确认申请")',"/api/v1/control/commands","POST");evidence.directRequest=(await sending).postDataJSON();evidence.directResponse=created;assertSafeView(created.command);assert.equal(created.command.target.targetId,evidence.directTargetId);
   const readCommand=async id=>{const response=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}&commandId=${id}`);assert.equal(response.status(),200);const body=await response.json();assert.equal(body.commands.length,1);assertSafeView(body.commands[0]);return body.commands[0];};
   const completed=await until(()=>readCommand(created.command.commandId),command=>command.status==="protocol_completed","authenticated Forward simulation receipt becomes durable protocol completion",20000);evidence.completed=completed;assert.notEqual(completed.status,"feedback_verified");
   await panel.getByLabel("查询控制命令 ID",{exact:true}).fill(completed.commandId);await clickApi('#control-runtime-root button:text-is("查询命令")',"/api/v1/control/commands","GET");await until(()=>panel.textContent(),value=>value.includes("协议已完成") && value.includes(completed.commandId),"runtime displays distinct protocol completion");
   assert.equal(await panel.getByRole("button",{name:"取消未发送命令",exact:true}).isEnabled(),false,"a transmitted command cannot be cancelled");
-  const pointAfter=await(await context.request.get(pointUrl)).json();assert.deepEqual(pointAfter.point.value,pointBefore.point.value,"simulation result never mutates the live IEC104 input");evidence.pointUnchanged={before:pointBefore.point.value,after:pointAfter.point.value};
+  const pointAfter=await(await context.request.get(pointUrl)).json();if(!protocol)assert.deepEqual(pointAfter.point.value,pointBefore.point.value,"simulation result never mutates the live IEC104 input");evidence.pointObservation={before:pointBefore.point.value,after:pointAfter.point.value,feedbackVerified:false};
   await panel.locator(".pc-control-state").last().screenshot({path:path.join(artifactDir(),"protocol-completed.png")});
 
   const me=await(await context.request.get(`${origin}/api/v1/auth/me`)).json();assert.ok(me.csrfToken);
@@ -79,8 +90,28 @@ async function verifyPublished({page,context,origin,clickApi,until,control}){
   const cancel=panel.getByRole("button",{name:"取消未发送命令",exact:true});await until(()=>cancel.isEnabled(),value=>value,"currently authorized pending command may be cancelled");await cancel.click();const cancelled=await clickApi('#control-runtime-root button:text-is("确认取消")',"/api/v1/control/cancel","POST");assert.equal(cancelled.command.status,"cancelled");evidence.cancelled=cancelled.command;
   const retained=await readCommand(next.command.commandId);assert.equal(retained.status,"cancelled");assert.equal(retained.actor.actorId,next.command.actor.actorId);evidence.cancelledRetained=retained;
   await until(()=>panel.textContent(),value=>value.includes("发送前已取消"),"runtime renders durable pre-send cancellation");await panel.locator(".pc-control-state").last().screenshot({path:path.join(artifactDir(),"cancelled.png")});saveEvidence();
-  console.log("PASS: real MySQL/browser control target draft → publication → authenticated Forward simulation protocol completion → distinct identity browser approval → safe HTTP view → self-approval rejected → pending cancellation; live point unchanged");
+  if(protocol){
+    const status=await control("status");evidence.wire=status.commandFrames;
+    assert.equal(evidence.wire.length,4,"two approved commands each select then execute; rejected self-approval and cancellation send no frames");
+    evidence.wire.forEach((item,i)=>{assert.equal(item.type,45);assert.equal(item.ioa,500);const frame=Buffer.from(item.frame,"hex");assert.equal(frame[15]&0x80,i%2===0?0x80:0);assert.equal(frame[15]&1,0);});
+    saveEvidence();
+    console.log("PASS: independent SCADA/Forward browser protocol control, two identities, four IEC104 select/execute frames, self-approval rejection and pre-send cancellation");
+  }
+  else console.log("PASS: real MySQL/browser control target draft → publication → authenticated Forward simulation protocol completion → distinct identity browser approval → safe HTTP view → self-approval rejected → pending cancellation; live point unchanged");
   }finally{await reviewerContext.close();}
 }
+async function verifyRetained({context,origin,control}){
+  if(!protocol)return;
+  evidence.afterRestart=[];
+  for(const previous of [evidence.completed,evidence.dualCompleted,evidence.cancelled]){
+    const response=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}&commandId=${previous.commandId}`);
+    assert.equal(response.status(),200);const body=await response.json();assert.equal(body.commands.length,1);
+    const command=body.commands[0];assertSafeView(command);assert.equal(command.status,previous.status);
+    assert.equal(command.requestSha256,previous.requestSha256);assert.equal(command.rowVersion,previous.rowVersion);
+    evidence.afterRestart.push(command);
+  }
+  assert.deepEqual((await control("status")).commandFrames,evidence.wire,"process restart must not replay commands");
+  saveEvidence();console.log("PASS: protocol command completion/cancellation survives both service restarts without wire replay");
+}
 async function guarded(name,scenario,args){try{return await scenario(args);}catch(error){fs.mkdirSync(artifactDir(),{recursive:true});try{await args.page.screenshot({path:path.join(artifactDir(),`${name}-failure.png`),fullPage:true});}catch{}saveEvidence();throw error;}}
-module.exports={createDraft:args=>guarded("editor",createDraft,args),verifyPublished:args=>guarded("runtime",verifyPublished,args)};
+module.exports={verifyRetained,createDraft:args=>guarded("editor",createDraft,args),verifyPublished:args=>guarded("runtime",verifyPublished,args)};

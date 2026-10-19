@@ -4,10 +4,11 @@
 #include <QJsonDocument>
 #include <QMutexLocker>
 #include <algorithm>
+#include <QThread>
 namespace powercommscada::app {
 using namespace control;
 AutomaticScenePipeline::AutomaticScenePipeline(ControlHttpBackendFactory backend,ControlHttpApi::RuntimeProvider runtime,
-    ControlHttpApi::Dispatch dispatch,bool enabled):m_backend(std::move(backend)),m_runtime(std::move(runtime)),m_dispatch(std::move(dispatch)),m_enabled(enabled) {
+    ControlHttpApi::Dispatch dispatch,bool enabled,AlarmPermit permit):m_backend(std::move(backend)),m_runtime(std::move(runtime)),m_dispatch(std::move(dispatch)),m_enabled(enabled),m_alarmPermit(std::move(permit)) {
     m_pool.setMaxThreadCount(1);m_pool.setExpiryTimeout(-1);
 }
 AutomaticScenePipeline::~AutomaticScenePipeline(){stop();}
@@ -19,7 +20,9 @@ bool AutomaticScenePipeline::alarm(const alarm::AlarmTransition &transition,quin
     if(transition.kind!=alarm::AlarmTransitionKind::Activated)return true;
     // Only the live processor's post-commit observer calls this method.
     realtime::PointPartitionBatch batch;batch.identity=transition.identity;batch.sessionEpoch=epoch;batch.updates={{transition.sequence,transition.point}};
-    return submit({std::move(batch),transition,0,0});
+    Work work{std::move(batch),transition,0,0};
+    if(m_alarmPermit){work.alarmPermit=m_alarmPermit(transition);if(work.alarmPermit.isEmpty())return true;}
+    return submit(std::move(work));
 }
 bool AutomaticScenePipeline::submit(Work work){
     if(!m_enabled)return true;
@@ -64,6 +67,7 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
     source.configRevision=set.revisionId;source.sourceGeneration=QString::number(update.point.sourceGeneration);
     const auto valid=[&](){
         if(work.generation!=m_generation.load())return false;
+        if(work.transition&&m_alarmPermit&&(work.alarmPermit.isEmpty()||m_alarmPermit(*work.transition)!=work.alarmPermit))return false;
         auto state=m_runtime?m_runtime(set.projectId,source):std::nullopt;
         if(!state||!state->nodeOnline||!state->current||!state->goodQuality||state->configRevision!=set.revisionId
            ||state->streamId!=work.batch.identity.streamId||state->sourceGeneration!=source.sourceGeneration||state->sessionEpoch!=work.batch.sessionEpoch)return false;
@@ -91,10 +95,7 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
         auto authorize=[&](const auto &a,QStringView p,const auto &t,QStringView project,const auto &now){return valid()&&backend.authorize(a,p,t,project,now);};
         ControlService service(backend.repository(),authorize,m_runtime,[&](const ControlCommand &command){
             const auto finalAuthorize=[&](){
-                if(!valid()||QDateTime::currentDateTimeUtc()>=command.deadlineUtc)return false;
-                const auto state=m_runtime?m_runtime(command.projectId,command.target):std::nullopt;
-                return state&&state->supportsAutomaticSimulation&&state->supportsSimulation&&state->nodeOnline&&state->current&&state->goodQuality
-                    &&state->sessionEpoch==command.executionGeneration&&state->configRevision==command.target.configRevision&&state->sourceGeneration==command.target.sourceGeneration;
+                return valid()&&service.dispatchAuthorizationBlockReason(command,QDateTime::currentDateTimeUtc()).isEmpty();
             };
             if(!finalAuthorize())return ControlDispatchOutcome::NotSent;
             receipt=m_dispatch?m_dispatch(command,finalAuthorize):QJsonObject{};
@@ -106,6 +107,13 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
             if(result.succeeded()&&result.command->status==ControlStatus::Sent){ControlStatus status;
                 if(!parseControlStatus(receipt.value("state").toString(),&status))status=ControlStatus::ResultUnknown;
                 result=service.receipt(set.projectId,result.command->commandId,result.command->executionGeneration,status,receipt.value("reasonCode").toString(),QDateTime::currentDateTimeUtc());}}
+        while(result.succeeded()&&result.command->status==ControlStatus::Sent&&result.command->feedbackEvidence
+            &&result.command->feedbackEvidence->protocolCompletedAtUtc.isValid()){
+            if(!valid()){reject("CONTROL_AUTOMATIC_REVOKED");return;}
+            if(QDateTime::currentDateTimeUtc()>=result.command->feedbackEvidence->deadlineUtc){result=service.observeFeedback(set.projectId,result.command->commandId,nullptr,QDateTime::currentDateTimeUtc());break;}
+            QThread::msleep(25);auto pending=backend.repository().findCommand(set.projectId,result.command->commandId);
+            if(!pending||!pending.value()){reject("CONTROL_AUTOMATIC_STORAGE_UNAVAILABLE");return;}result.command=*pending.value();
+        }
         if(!result.succeeded()||result.command->status!=ControlStatus::ProtocolCompleted){reject(result.reasonCode.isEmpty()?QStringLiteral("CONTROL_AUTOMATIC_STOPPED"):result.reasonCode);return;}
     }
     ++m_completed;

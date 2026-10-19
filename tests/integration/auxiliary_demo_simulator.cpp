@@ -1,4 +1,4 @@
-// Development demo only: six real IEC104 server endpoints on loopback.
+// Development demo only: one to six IEC104 server endpoints on loopback.
 // No device control endpoint, database access, or product runtime modifications.
 #include <powercomm/iec104/iec104server.h>
 #include <QCoreApplication>
@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QTextStream>
 #include <QTimer>
 #include <cmath>
@@ -21,14 +22,20 @@ int main(int argc,char **argv)
     if(!manifest.open(QIODevice::ReadOnly)||manifest.size()>1024*1024)return 2;
     const auto data=QJsonDocument::fromJson(manifest.readAll()).object();
     const auto channels=data.value("channels").toArray(),points=data.value("points").toArray();
-    if(channels.size()!=6||points.isEmpty()||points.size()>256)return 2;
+    if(channels.isEmpty()||channels.size()>6||points.isEmpty()||points.size()>256)return 2;
+    const int interval=data.value("updateIntervalMs").toInt(400);
+    if(interval<100||interval>1000)return 2;
     std::map<QString,std::unique_ptr<PowerComm::Iec104::Iec104Server>> servers;
+    QHash<QString,int> ports;
+    QSet<QString> offline;
     for(const auto &value:channels){
         const auto channel=value.toObject();const int port=channel.value("port").toInt();
         const QString id=channel.value("channelId").toString();
         if(port<1024||port>65535||id.isEmpty()||servers.count(id))return 2;
         auto server=std::make_unique<PowerComm::Iec104::Iec104Server>();
         QObject::connect(server.get(),&PowerComm::Iec104::Iec104Server::pointUpdateFinished,&app,[id](quint64,const PowerComm::Error &error){if(error)qWarning().noquote()<<id<<error.message;});
+        QObject::connect(server.get(),&PowerComm::Iec104::Iec104Server::commandReceived,&app,[](quint8 type,quint32 ioa,const QString &,const QByteArray &){qWarning().noquote()<<"UNEXPECTED_CONTROL"<<type<<ioa;});
+        ports[id]=port;
         server->start("127.0.0.1",quint16(port),1);servers.emplace(id,std::move(server));
     }
     for(const auto &value:points){const auto p=value.toObject();if(!servers.count(p.value("channelId").toString())||!p.value("value").isBool()&&!p.value("value").isDouble())return 2;}
@@ -42,17 +49,28 @@ int main(int argc,char **argv)
         const bool alarming=selected.value("mode")==QJsonValue("alarm");
         if(previousMode!=selected.value("mode").toString()){previousMode=selected.value("mode").toString();for(const auto &entry:servers)qInfo().noquote()<<previousMode<<entry.first<<"clients="<<entry.second->clientCount();}
         const auto overrides=selected.value("overrides").toObject();
+        const auto qualities=selected.value("qualityOverrides").toObject();
+        QSet<QString> requestedOffline;
+        for(const auto &id:selected.value("offlineChannels").toArray())if(ports.contains(id.toString()))requestedOffline.insert(id.toString());
+        for(const auto &entry:servers){
+            if(requestedOffline.contains(entry.first)&&!offline.contains(entry.first))entry.second->stop();
+            if(!requestedOffline.contains(entry.first)&&offline.contains(entry.first))entry.second->start("127.0.0.1",ports[entry.first],1);
+        }
+        offline=requestedOffline;
         const auto now=QDateTime::currentDateTimeUtc();
         QHash<QString,int> ordinal;
         for(const auto &value:points){
             const auto p=value.toObject();const auto channel=p.value("channelId").toString();
+            if(offline.contains(channel))continue;
             // Seed the interrogation snapshot once, then pace each source at
-            // one ASDU / 400 ms. Bursting a complete table can fill IEC104's
+            // one ASDU per configured tick. Bursting a table can fill IEC104's
             // send window and indefinitely starve the final points.
             const int position=ordinal[channel]++;
             if(tick&&position!=int((tick-1)%unsigned(counts[channel])))continue;
             PowerComm::Iec104::DataUpdate u;u.spontaneous=tick!=0;
             u.ioa=p.value("ioa").toInt();u.typeId=p.value("typeId").toInt();
+            const auto quality=qualities.value(p.value("sourcePointId").toString());
+            if(quality.isDouble()&&quality.toDouble()==quality.toInt()&&quality.toInt()>=0&&quality.toInt()<=255)u.quality=quint8(quality.toInt());
             u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
             u.timestamp.date=now.date();u.timestamp.time=now.time();
             auto current=p.value("value");
@@ -69,6 +87,6 @@ int main(int argc,char **argv)
         ++tick;
         if(!announced){bool ready=true;for(const auto &entry:servers)ready=ready&&entry.second->isRunning();if(ready){QTextStream(stdout)<<"READY"<<Qt::endl;announced=true;}}
     };
-    QObject::connect(&timer,&QTimer::timeout,&app,update);timer.start(400);
+    QObject::connect(&timer,&QTimer::timeout,&app,update);timer.start(interval);
     return app.exec();
 }

@@ -1,0 +1,20 @@
+const {chromium}=require('playwright');const assert=require('node:assert/strict');const fs=require('node:fs/promises');
+(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});try{
+ const page=await browser.newPage({viewport:{width:1400,height:1000},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(process.argv[2]);
+ await page.getByRole('textbox',{name:'历史点 ID',exact:true}).fill('point');
+ await page.getByRole('button',{name:'查询历史告警',exact:true}).click();
+ const downloadPromise=page.waitForEvent('download');
+ await page.getByRole('button',{name:'导出完整查询（JSON）',exact:true}).click();
+ const download=await downloadPromise;assert.equal(download.suggestedFilename(),'alarm-history-snapshot.json');
+ const report=JSON.parse(await fs.readFile(await download.path(),'utf8'));assert.equal(report.schemaVersion,2);assert.equal(report.recordCount,2);assert.equal(report.pages.length,2);
+ assert.equal(report.pages[1].events[0].transition.point.quality.raw.bits,'18446744073709551615');
+ await page.getByText('已导出此查询的一致性快照，共 2 条保留转换；不包含快照建立后的新增记录。',{exact:true}).waitFor();
+ assert.equal(await page.locator('#alarm-history-rows tr').count(),1);
+ await page.getByRole('button',{name:'撤销测试导出权限',exact:true}).click();
+ let unexpected=0;page.on('download',()=>unexpected++);
+ await page.getByRole('button',{name:'导出完整查询（JSON）',exact:true}).click();
+ await page.getByText('测试：导出权限已撤销',{exact:true}).waitFor();assert.equal(unexpected,0);assert.deepEqual(errors,[]);
+ await page.screenshot({path:'/tmp/alarm-snapshot-export.png',fullPage:true});
+ console.log('PASS: complete snapshot download, preserved evidence/current page, denied export produces no file');
+ }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1);});

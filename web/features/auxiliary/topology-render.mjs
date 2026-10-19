@@ -1,0 +1,17 @@
+import {topologyEnabled} from './topology.mjs';
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stateLabels=role=>({on:role?.on||'有效',off:role?.off||'未触发',unknown:'已配但未知',unconfigured:'尚未配置'});
+function select(field,label,options,value){
+  const missing=value&&!options.some(option=>option.value===value);
+  return `<label>${label}<select class="filter-select" data-topology-field="${field}" aria-label="${label}"><option value="">全部</option>${missing?`<option value="${esc(value)}" selected>原选择已失效 · 请清除</option>`:''}${options.map(option=>`<option value="${esc(option.value)}" ${value===option.value?'selected':''}>${esc(option.label)}</option>`).join('')}</select></label>`;
+}
+export function renderAuxiliaryTopology(model,{module,filters,open=false,preview=false}={}){
+  if(!topologyEnabled(module))return '';
+  const selected=filters.controller||filters.circuit||filters.zone||filters.role,role=model.roleOptions.find(role=>role.id===filters.role);
+  return `<section class="panel aux-topology" data-dom-key="topology:${module}" aria-label="业务分组与信号汇总"><div class="panel-head"><h2>${module==='fire'?'主机 / 回路 / 防火区域':'安防业务防区'}</h2><span class="small muted">业务分组 ${model.scope.length} 台${selected?` · 业务筛选 ${model.matches.length} 台`:''}</span><button class="button" data-action="toggle-topology" aria-expanded="${open}">${open?'收起汇总':'展开汇总与筛选'}</button>${selected?'<button class="button" data-action="clear-topology">清除业务筛选</button>':''}</div>
+    ${!model.valid?'<p class="notice" role="status">原业务分组已不在当前目录，保持空范围；请清除或重新选择筛选。</p>':''}
+    ${!open&&selected?`<p class="small muted aux-topology-current">已保留业务筛选${role?`：${esc(role.label)} / ${esc(stateLabels(role)[filters.signalState])}`:''}，展开查看具体范围。</p>`:''}
+    ${open?`<div class="aux-topology-body"><div class="aux-topology-filters">${module==='fire'?select('controller','消防主机',model.controllerOptions,filters.controller)+select('circuit','消防回路',model.circuitOptions,filters.circuit):''}${select('zone',module==='fire'?'业务防火区域':'业务防区',model.zoneOptions,filters.zone)}${select('role','监视信号',model.roleOptions.map(role=>({value:role.id,label:role.label})),filters.role)}${filters.role?`<label>信号状态<select class="filter-select" data-topology-field="signalState" aria-label="信号状态">${Object.entries(stateLabels(role)).map(([value,label])=>`<option value="${value}" ${filters.signalState===value?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`:''}</div>
+      <p class="small muted">业务分组范围内 ${model.scope.length} 台目录设备，${model.unclassified} 台未配置专用模型。下表先按业务分组统计；列表、位置图及关联告警再叠加其他筛选。${preview?'草稿预览，已配信号均按未知展示。':'未知含未订阅、缺值、陈旧和坏质量。'}安装区域与业务防区分别筛选。</p>
+      <div class="table-wrap"><table aria-label="业务分组信号汇总"><thead><tr><th>信号 / 适用设备数</th><th>确认有效</th><th>确认反向</th><th>已配但未知</th><th>尚未配置</th></tr></thead><tbody>${model.summaries.map(role=>`<tr data-dom-key="topology-role:${esc(role.id)}"><td>${esc(role.label)} · ${role.total}</td>${['on','off','unknown','unconfigured'].map(key=>`<td><button class="link-button" data-topology-role="${esc(role.id)}" data-topology-state="${key}" aria-pressed="${filters.role===role.id&&filters.signalState===key}" aria-label="${esc(role.label)} · ${esc(stateLabels(role)[key])} · ${role.counts[key]} 台">${role.counts[key]}<small>${esc(stateLabels(role)[key])}</small></button></td>`).join('')}</tr>`).join('')||'<tr><td colspan="5" class="empty">该分组尚无适用的专用布尔角色</td></tr>'}</tbody></table></div></div>`:''}</section>`;
+}

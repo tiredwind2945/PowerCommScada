@@ -360,11 +360,13 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
         }
         for (const auto &binding : instance.pointBindings)
             bindings.append(QJsonObject{{"bindingId", binding.bindingId}, {"slotId", binding.slotId}, {"pointId", binding.pointId}});
-        instances.append(QJsonObject{{"equipmentId", instance.equipmentId}, {"stationId", instance.stationId},
+        QJsonObject item{{"equipmentId", instance.equipmentId}, {"stationId", instance.stationId},
             {"areaId", instance.areaId}, {"name", instance.name}, {"category", instance.category},
             {"code", instance.code}, {"description", instance.description},
             {"configurationStatus", configurationStatusName(instance.configurationStatus)},
-            {"attributeDefinitions", definitions}, {"attributeValues", values}, {"slots", slotValues}, {"pointBindings", bindings}});
+            {"attributeDefinitions", definitions}, {"attributeValues", values}, {"slots", slotValues}, {"pointBindings", bindings}};
+        if (instance.auxiliaryMonitoring) item.insert("auxiliaryMonitoring", auxiliaryMonitoringToJson(*instance.auxiliaryMonitoring));
+        instances.append(item);
     }
     QJsonObject result{{"schemaVersion", 1}, {"projectId", directory.projectId},
         {"stations", stations}, {"areas", areas}, {"equipment", instances}};
@@ -455,7 +457,7 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         QString status;
         QJsonArray definitions, values, slotValues, bindings;
         if (!fields(instance, {"equipmentId", "stationId", "areaId", "name", "category", "code", "description",
-                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {}, error)
+                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {"auxiliaryMonitoring"}, error)
             || !stringField(instance, "equipmentId", &value.equipmentId, error)
             || !stringField(instance, "stationId", &value.stationId, error)
             || !stringField(instance, "areaId", &value.areaId, error)
@@ -506,6 +508,12 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
                 || !stringField(item.toObject(), "slotId", &binding.slotId, error)
                 || !stringField(item.toObject(), "pointId", &binding.pointId, error)) return false;
             value.pointBindings.append(binding);
+        }
+        if (instance.contains("auxiliaryMonitoring")) {
+            AuxiliaryMonitoring monitoring;
+            if (!instance["auxiliaryMonitoring"].isObject()
+                || !decodeAuxiliaryMonitoring(instance["auxiliaryMonitoring"].toObject(), &monitoring, error)) return false;
+            value.auxiliaryMonitoring = monitoring;
         }
         result.equipment.append(value);
     }
@@ -622,6 +630,7 @@ bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *er
                     return fail(error, QStringLiteral("已组态设备缺少必填点位槽"));
         }
     }
+    if (!validateAuxiliaryMonitoring(directory, error)) return false;
     // Serialize only after structural/count validation to keep allocation bounded.
     if (QJsonDocument(equipmentDirectoryToJson(directory)).toJson(QJsonDocument::Compact).size() > MaximumEquipmentDirectoryBytes)
         return fail(error, QStringLiteral("设备目录超过 2 MiB"));

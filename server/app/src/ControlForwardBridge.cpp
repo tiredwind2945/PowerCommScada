@@ -1,4 +1,5 @@
 #include "powercommscada/app/ControlForwardBridge.h"
+#include "powercommscada/app/ProtocolControlDispatch.h"
 #include "powercommscada/app/ControlAuthorizationQueue.h"
 #include <QDeadlineTimer>
 #include <QJsonDocument>
@@ -18,6 +19,8 @@ std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStr
     if(it==snapshot->points.cend()||it->bindingId!=target.targetBindingId)return {};
     control::ControlRuntimeState state;state.configRevision=snapshot->identity.configRevision;state.sourceGeneration=QString::number(it->sourceGeneration);
     state.sessionEpoch=session->welcome()->sessionEpoch;state.nodeOnline=true;
+    state.supportsProtocol=session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")
+        &&session->welcome()->negotiatedCapabilities.contains("controlContextV1");
     state.supportsSimulation=session->welcome()->negotiatedCapabilities.contains("controlSimulationV1");
     state.supportsAutomaticSimulation=session->welcome()->negotiatedCapabilities.contains("controlAutomaticSimulationV1");
     const auto now=QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
@@ -39,6 +42,13 @@ std::optional<control::ControlRuntimeState> readControlRuntime(ForwardIngress *i
 }
 QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlCommand &command,std::function<bool()> authorize) {
     if(!ingress)return {{"notSent",true}};
+    if(command.target.executionMode=="protocol"){
+        const QPointer<ForwardIngress> owner(ingress);
+        return dispatchProtocolControl(ingress,[owner,command]{return owner?owner->activeSession(command.target.nodeId):nullptr;},
+            [owner,command]{const auto s=owner?runtime(owner,command.projectId,command.target):std::nullopt;
+                return s&&s->current&&s->goodQuality&&s->supportsProtocol&&s->sessionEpoch==command.executionGeneration
+                    &&s->configRevision==command.target.configRevision&&s->sourceGeneration==command.target.sourceGeneration;},command,std::move(authorize));
+    }
     auto p=std::make_shared<QPromise<QJsonObject>>();p->start();auto f=p->future();const QPointer<ForwardIngress> owner(ingress);
     auto cancelled=std::make_shared<std::atomic_bool>(false);
     auto checks=std::make_shared<ControlAuthorizationQueue>();

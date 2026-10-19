@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRule,validateRule,stateLabel,validateRecoveryRecord,recoveryLabel,validateRecoveryAnchor,anchorInputNames,validateAnchorReplayReport,compatibleReplayAnchors,validateCheckpointReplayReport,checkpointReplayGapNames,filterCurrentAlarmStates,normalizeAlarmHistoryQuery,validateAlarmHistoryPage} from '../features/alarms/model.mjs';
+import {createRule,validateRule,withCompound,stateLabel,validateRecoveryRecord,recoveryLabel,validateRecoveryAnchor,anchorInputNames,validateAnchorReplayReport,compatibleReplayAnchors,validateCheckpointReplayReport,checkpointReplayGapNames,filterCurrentAlarmStates,normalizeAlarmHistoryQuery,validateAlarmHistoryPage} from '../features/alarms/model.mjs';
 import {createAlarmClient} from '../features/alarms/client.mjs';
 const rule=()=>({...createRule('project-1','draft-1'),ruleId:'rule-1',pointId:'point-1',channelId:'channel-1',bindingId:'binding-1',nodeId:'node-1'});
 const response=body=>({ok:true,status:200,json:async()=>body});
@@ -287,4 +287,50 @@ test('history export does not reuse a previously read page after permission deni
 test('history export validates response scope and page boundaries before download',async()=>{
  const page=historyPage();page.projectId='foreign';await assert.rejects(createAlarmClient({projectId:'project-1'},async()=>response(page)).historyExport(historyQuery()),error=>error.status===502);
  let calls=0;await assert.rejects(createAlarmClient({projectId:'project-1'},async()=>{calls++;return response(page);}).historyExport({...historyQuery(),limit:101}));assert.equal(calls,0);
+});
+
+test('snapshot export starts from zero and verifies complete page chain',async()=>{
+ const first=historyPage();first.nextAfterOrdinal=first.scannedThroughOrdinal;
+ const query=historyQuery();
+ const last={...structuredClone(first),filters:{...first.filters,afterOrdinal:first.nextAfterOrdinal},events:[],scannedCount:0,nextAfterOrdinal:null};
+ const snapshot={schemaVersion:2,projectId:'project-1',pointId:query.pointId,consistency:'databaseSnapshot',complete:true,recordCount:first.events.length,scannedCount:first.scannedCount,pages:[first,last]};
+ let url;const read=body=>createAlarmClient({projectId:'project-1'},async input=>{url=input;return response(body);}).historySnapshotExport({...query,afterOrdinal:'99'});
+ assert.deepEqual(await read(snapshot),snapshot);assert.equal(new URL(url,'https://test').pathname,'/api/v2/alarms/history-export');assert.equal(new URL(url,'https://test').searchParams.get('afterOrdinal'),'0');
+ for(const mutate of [x=>x.pages.pop(),x=>x.recordCount++,x=>x.complete=false,x=>x.pages[1].filters.afterOrdinal='0',x=>x.pages[1].projectId='foreign',x=>x.pages[1].nextAfterOrdinal='99']){
+  const invalid=structuredClone(snapshot);mutate(invalid);await assert.rejects(read(invalid),error=>error.status===502);
+ }
+});
+
+test('dedicated heartbeat v4 validates timeout and original timer evidence',()=>{
+ const heart={...rule(),schemaVersion:4,kind:'heartbeatTimeout',severity:'warning',guidance:'专用周期上送点',activationDelayMillis:1000};
+ assert.deepEqual(validateRule(heart),[]);
+ for(const change of [{schemaVersion:3},{severity:''},{activationDelayMillis:99},{recoveryDelayMillis:1},{threshold:1}])assert.ok(validateRule({...heart,...change}).length);
+ const query=historyQuery(),page=historyPage(query);page.events[0].rule={...heart,configRevision:'revision-original'};
+ page.events[0].transition.inputId='alarm-heartbeat-timeout';
+ assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
+ const bad=structuredClone(page);bad.events[0].transition.processedTime={...bad.events[0].transition.point.receivedTime};
+ assert.equal(validateAlarmHistoryPage(bad,'project-1',query),false);
+ page.events[0].transition.kind='recovered';assert.equal(validateAlarmHistoryPage(page,'project-1',query),false);
+ page.events[0].transition.inputId='input-2';assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
+});
+
+test('compound rules preserve all/any conditions and validate returned arrays by content',async()=>{
+ const composite=withCompound(rule());assert.deepEqual(validateRule(composite),[]);
+ for(const corrupt of [r=>r.conditions.pop(),r=>r.conditions[0].kind='compound',r=>r.conditions[0].kind='integerLow',r=>r.conditions[0].pointId='foreign',r=>r.conditions[0].hysteresis=-1,r=>r.combination='xor']){
+  const invalid=structuredClone(composite);corrupt(invalid);assert.ok(validateRule(invalid).length);
+ }
+ const ctx={projectId:'project-1',revisionId:'draft-1',csrfToken:'csrf'};
+ const client=createAlarmClient(ctx,async()=>response({schemaVersion:1,projectId:ctx.projectId,revisionId:ctx.revisionId,revisionRowVersion:'2',record:{rule:structuredClone(composite),enabled:true,rowVersion:'1'}}));
+ assert.deepEqual((await client.save(composite,true,'0','1')).record.rule,composite);
+});
+test('compound retained evidence honors integer precision and recovery hysteresis',()=>{
+ const query=historyQuery(),page=historyPage(query),item=page.events[0];item.rule=withCompound(item.rule,true);
+ item.rule.conditions=[{kind:'integerLow',threshold:10,hysteresis:1},{kind:'integerHigh',threshold:30,hysteresis:1}];
+ item.transition.point.value={kind:'int64',value:'30'};assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
+ item.transition.kind='recovered';item.transition.point.value.value='29';assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
+ item.transition.point.value.value='30';assert.equal(validateAlarmHistoryPage(page,'project-1',query),false);
+ item.transition.kind='activated';item.transition.point.value.value='9223372036854775807';item.rule.conditions[1].threshold=2**63;
+ assert.equal(validateAlarmHistoryPage(page,'project-1',query),false);
+ item.rule.combination='all';item.rule.conditions=[{kind:'integerHigh',threshold:10,hysteresis:1},{kind:'integerLow',threshold:30,hysteresis:1}];item.transition.point.value.value='20';
+ assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
 });

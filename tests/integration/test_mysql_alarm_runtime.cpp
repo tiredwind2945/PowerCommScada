@@ -141,7 +141,7 @@ void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuar
         QCOMPARE(events.value().first().transition.operatorId,QStringLiteral("operator-1"));
         saved=repository->findState(rule());QVERIFY(saved);
         alarm::AlarmAcknowledgement shelving{saved.value()->state.occurrenceId,"operator-1","shelf-1",{350,0}};
-        shelving.shelving=alarm::AlarmShelving{shelving.occurrenceId,"shelf-1","operator-1",QStringLiteral("现场检修\n核验"),{350,0},{1250,0},ack.auditContext};
+        shelving.shelving=alarm::AlarmShelving{rule().ruleId,"shelf-1","operator-1",QStringLiteral("现场检修\n核验"),{350,0},{1250,0},ack.auditContext,true};
         QVERIFY(sql.exec("CREATE TRIGGER alarm_shelving_audit_fault BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected shelving audit failure'"));
         QVERIFY(!processor.acknowledge(rule(),shelving,saved.value()->state.rowVersion,[]{return true;}));
         const auto afterAuditFailure=repository->findState(rule());QVERIFY(afterAuditFailure);
@@ -157,6 +157,7 @@ void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuar
         QVERIFY(!restart.processBatch(batch(2,false,102),{rule()},{400,0}));
         QVERIFY(restarted.machines.begin()->second->state().shelving);
         QCOMPARE(restarted.machines.begin()->second->state().shelving->operationId,QStringLiteral("shelf-1"));
+        QVERIFY(restarted.machines.begin()->second->state().shelving->ruleScope);
         QVERIFY(restarted.machines.begin()->second->state().acknowledged); QVERIFY(!restarted.machines.begin()->second->state().synchronized);
         auto boundary=snapshot(); boundary.nextSequence=2; boundary.points["point-1"]=point(true,102);
         QVERIFY(restart.processBoundary(boundary,{rule()}));
@@ -304,6 +305,30 @@ void MySqlAlarmRuntimeTest::retainedPointHistoryAcrossRevisionsAndBoundedScan()
         filtered.afterOrdinal=*page.value().nextAfterOrdinal;
         page=repository->queryTransitions(filtered); QVERIFY(page); QCOMPARE(page.value().scannedCount,2);
         QVERIFY(page.value().records.isEmpty()); QVERIFY(!page.value().nextAfterOrdinal);
+        // One database snapshot spans filtered empty pages and excludes a
+        // concurrently committed matching event from the second connection.
+        int checks=0; bool appended=false;
+        auto snapshot=repository->exportTransitions(query,[&] {
+            if (++checks==3) appended=append(makeRecord(first,"concurrent-export",alarm::AlarmTransitionKind::Activated,200,101));
+            return true;
+        });
+        QVERIFY2(snapshot,snapshot?"":qPrintable(snapshot.error().diagnosticCode)); QVERIFY(appended);
+        auto exported=alarm::encodeAlarmTransitionSnapshotJson(query,snapshot.value());
+        QCOMPARE(exported.value("recordCount").toInt(),5);
+        QCOMPARE(exported.value("scannedCount").toInt(),263);
+        QCOMPARE(snapshot.value().pages.size(),2);
+        QVERIFY(snapshot.value().pages.last().records.isEmpty());
+        snapshot=repository->exportTransitions(query,[]{return true;}); QVERIFY(snapshot);
+        QCOMPARE(alarm::encodeAlarmTransitionSnapshotJson(query,snapshot.value()).value("recordCount").toInt(),6);
+        auto broad=query;broad.through={3000,0};
+        snapshot=repository->exportTransitions(broad,[]{return true;});QVERIFY(snapshot);
+        QCOMPARE(snapshot.value().pages.size(),3);
+        QCOMPARE(alarm::encodeAlarmTransitionSnapshotJson(broad,snapshot.value()).value("recordCount").toInt(),264);
+        checks=0;snapshot=repository->exportTransitions(query,[&]{return ++checks<3;});
+        QVERIFY(!snapshot);QCOMPARE(snapshot.error().code,DbErrorCode::PermissionDenied);
+        // Aborted export releases the transaction; a new export succeeds.
+        QVERIFY(repository->exportTransitions(query,[]{return true;}));
+        QVERIFY(!repository->exportTransitions(query,{}));
         // A self-consistent payload altered away from its original published
         // rule must fail closed; query cannot trust only JSON point IDs.
         auto forged=activation; forged.rule.booleanValue=false; forged.transition.point.value=false;
@@ -311,6 +336,7 @@ void MySqlAlarmRuntimeTest::retainedPointHistoryAcrossRevisionsAndBoundedScan()
         sql.prepare("UPDATE alarm_transitions SET transition_json=? WHERE transition_id=?");
         sql.addBindValue(forgedBytes); sql.addBindValue(activation.transition.transitionId); QVERIFY(sql.exec());
         rejected=repository->queryTransitions(query); QVERIFY(!rejected); QCOMPARE(rejected.error().code,DbErrorCode::InvalidData);
+        snapshot=repository->exportTransitions(query,[]{return true;});QVERIFY(!snapshot);QCOMPARE(snapshot.error().code,DbErrorCode::InvalidData);
         sql.prepare("UPDATE alarm_transitions SET transition_json=? WHERE transition_id=?");
         sql.addBindValue(alarm::encodeAlarmTransitionRecord(activation)); sql.addBindValue(activation.transition.transitionId); QVERIFY(sql.exec());
         QVERIFY(sql.exec("SELECT (SELECT COUNT(*) FROM alarm_runtime_states),(SELECT COUNT(*) FROM alarm_transitions)")); QVERIFY(sql.next());

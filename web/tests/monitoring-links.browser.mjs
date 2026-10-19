@@ -1,0 +1,34 @@
+import {monitoringLinksFixture} from './monitoring-links-fixture.mjs';
+import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
+import {createMonitoringLinkIndex,monitoringLinkContext,monitoringLinkPointIds} from '../features/auxiliary/monitoring-links.mjs';
+import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+const {directory,points,readings}=monitoringLinksFixture(),host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
+const check=(name,pass)=>{checks.push({name,pass:!!pass});if(!pass)throw Error(name);};
+let ids=[],context,snapshot=projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
+const page=mountAuxiliaryPrototype(host,{snapshot,linkedMonitoring:true,asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(next){ids=next;},onRendered(root,next){context=next;}});
+const scope=(id='fire1')=>monitoringLinkContext(createMonitoringLinkIndex(snapshot.devices),id,{stationId:'s',enabledModules:snapshot.sites.s.modules});
+const reference=(id='fire1',number=0)=>({projectId:'p',revisionId:'r',equipmentId:id,request:context.drawerLinkedRequest,scopeKey:scope(id).key,page:number,pointIds:monitoringLinkPointIds(scope(id),number,{open:true})});
+try{
+ host.querySelector('[data-view="fire"]').click();host.querySelector('[data-mode="cards"]').click();page.openDevice('fire1');
+ check('默认设备详情只订阅自身角色',ids.join(',')==='fire1-fire');
+ page.setLinkedPoints({...reference(),pointIds:['fire2-fire']});check('关联回调不能订阅无关设备点',ids.join(',')==='fire1-fire');page.setLinkedPoints({...reference(),pointIds:['patrol-online']});check('关联回调不能预读当前页之外的设备',ids.join(',')==='fire1-fire');
+ snapshot={...snapshot,alarms:[{id:'fixture-alarm',device:'fire1',title:'模拟火警',time:'记录',severity:'danger',state:'active',ack:true}]};page.update(snapshot);host.querySelector('[data-action="alarms-detail"]').click();
+ check('告警中心提供关联监视入口',!!host.querySelector('[data-linked-monitoring="fire1"]'));host.querySelector('[data-linked-monitoring="fire1"]').click();check('告警入口显式展开来源设备关联监视',context.drawerEquipmentId==='fire1'&&context.drawerLinkedOpen);
+ host.querySelector('[data-action="close"]').click();host.querySelector('[data-view="fire"]').click();page.openDevice('fire1');
+ page.setLinkedPoints(reference());check('关联第一页4台与源设备点并集，未读第5台',ids.length===5&&ids.includes('camera3-online')&&!ids.includes('patrol-online'));
+ const oldReference=reference();page.openRelatedDevice('camera0',1);check('关联跳转只读目标本身并携返回来源',ids.join(',')==='camera0-online'&&context.drawerReturnEquipmentId==='fire1');
+ page.setLinkedPoints(oldReference);check('旧设备迟到关联点回调不能扩大目标订阅',ids.join(',')==='camera0-online');
+ page.returnFromRelated();check('返回来源恢复关联展开和原页意图',context.drawerEquipmentId==='fire1'&&context.drawerLinkedOpen&&context.drawerLinkedPage===1);
+ page.setLinkedPoints(reference('fire1',1));check('第二页只读巡视已配角色和源点',ids.join(',')==='fire1-fire,patrol-online,patrol-result');
+ const priorVisit=reference('fire1',1);page.openDevice('fire1');page.setLinkedPoints(priorVisit);check('同设备新一轮打开也拒绝旧请求回调',ids.join(',')==='fire1-fire');
+ page.setLinkedPoints(reference());
+ const changed=structuredClone(directory);changed.equipment.find(device=>device.equipmentId==='camera0').pointBindings[0].pointId='rebound';snapshot=projectAuxiliarySnapshot({directory:changed,revisionId:'r',points,readings,alarms:[]});page.update(snapshot);
+ check('关联绑定变化时原范围立即失效',ids.join(',')==='fire1-fire');page.setLinkedPoints(oldReference);check('旧关系元数据回调不能恢复已失效范围',ids.join(',')==='fire1-fire');
+ page.setLinkedPoints({...reference(),projectId:'other'});page.setLinkedPoints({...reference(),revisionId:'old'});check('跨工程或修订的回调被拒绝',ids.join(',')==='fire1-fire');
+ page.setLinkedPoints(reference());host.querySelector('[data-action="close"]').click();check('关闭详情立即恢复当前消防列表范围',ids.join(',')==='fire1-fire,fire2-fire');
+ page.openDevice('camera0');page.openRelatedDevice('fire2');check('反向关联可进入实际引用设备',context.drawerEquipmentId==='fire2'&&context.drawerReturnEquipmentId==='camera0');
+ page.returnFromRelated();check('反向返回恢复视频设备的引用监视',context.drawerEquipmentId==='camera0'&&context.drawerLinkedOpen);
+ page.openDevice('fire1');page.openRelatedDevice('not-related');check('任意未关联设备不能借关联入口进入',context.drawerEquipmentId==='fire1');
+ const preview={...snapshot,preview:true};snapshot=preview;page.update(preview);page.setLinkedPoints(reference());check('预览拒绝非空关联点集',ids.join(',')==='fire1-fire');
+ result.textContent=JSON.stringify({checks,passed:checks.every(item=>item.pass)},null,2);
+}catch(error){result.textContent='失败：'+error.message+'\n'+JSON.stringify(checks,null,2);throw error;}

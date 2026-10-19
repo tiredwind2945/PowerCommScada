@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QDateTime>
 #include <QFile>
+#include <QJsonArray>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 using PowerCommForwarder::Infrastructure::ControlSimulationRepository;
@@ -28,6 +29,20 @@ private slots:
             {"requestSha256",QString(64,'a')},{"createdAt",now.toString(Qt::ISODateWithMs)},{"updatedAt",now.toString(Qt::ISODateWithMs)},
             {"approvedAt",""},{"executionGeneration","1"},{"rowVersion","1"},{"status","dispatching"},{"reasonCode",""},{"archived",false}};
         QVERIFY(PowerCommForwarder::Scada::validSimulationControlCommand(c));
+        auto guarded=c;auto guardedTarget=target;guardedTarget["equipmentId"]="fan";
+        QJsonObject condition{{"role","remote"},{"pointId","remote-point"},{"bindingId","remote-binding"},{"sourceGeneration","1"},{"expectedValue",true}};
+        guardedTarget["permissives"]=QJsonArray{condition};guarded["target"]=guardedTarget;
+        QVERIFY(PowerCommForwarder::Scada::validSimulationControlCommand(guarded));
+        condition["expectedValue"]="true";guardedTarget["permissives"]=QJsonArray{condition};guarded["target"]=guardedTarget;
+        QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(guarded));
+        auto withFeedback=c;auto feedbackTarget=target;feedbackTarget["equipmentId"]="fan";
+        feedbackTarget["feedback"]=QJsonObject{{"pointId","feedback"},{"bindingId","feedback-binding"},{"sourceGeneration","1"},{"expectedValue",true},{"timeoutMillis",5000}};
+        withFeedback["target"]=feedbackTarget;
+        QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(withFeedback));
+        withFeedback["feedbackEvidence"]=QJsonObject{{"armedAt",now.toString(Qt::ISODateWithMs)},{"protocolCompletedAt",""},{"deadline",now.addSecs(5).toString(Qt::ISODateWithMs)},{"streamId","stream-1"},{"baselineSeconds",QString::number(now.toSecsSinceEpoch())},{"baselineNanos",0},{"sample",QJsonObject{}}};
+        QVERIFY(PowerCommForwarder::Scada::validSimulationControlCommand(withFeedback));
+        auto invalidFeedback=feedbackTarget["feedback"].toObject();invalidFeedback["pointId"]="point-1";feedbackTarget["feedback"]=invalidFeedback;withFeedback["target"]=feedbackTarget;
+        QVERIFY(!PowerCommForwarder::Scada::validSimulationControlCommand(withFeedback));
         auto automatic=c;automatic["commandId"]="s.vent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.0";
         automatic["actor"]=QJsonObject{{"actorId","rules"},{"sessionId",""},{"authzVersion","1"},{"subjectType","system"}};
         QVERIFY(PowerCommForwarder::Scada::validSimulationControlCommand(automatic));

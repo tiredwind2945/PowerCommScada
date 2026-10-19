@@ -74,12 +74,13 @@ export function createDataClient(context = {}, fetcher = globalThis.fetch) {
       const query = new URLSearchParams({projectId: context.projectId, points: JSON.stringify(references)});
       return validatePointSet(await request(`/api/v1/realtime/points/set?${queryString(query)}`, {signal}), context.projectId, references, activeRevisionId, points);
     },
-    async history(pointId, source, range, after, signal) {
-      const fields = {projectId: context.projectId, pointId, ...rangeFields(range), limit: '100'};
+    async history(pointId, source, range, after, signal, limit = 100) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ScadaApiError(400, '历史单页预算须为1至100条。');
+      const fields = {projectId: context.projectId, pointId, ...rangeFields(range), limit: String(limit)};
       if (after) for (const key of ['seconds', 'nanos', 'nodeId', 'instanceId', 'streamId', 'sessionEpoch', 'sequence']) if (key in after) fields[`after${key[0].toUpperCase()}${key.slice(1)}`] = String(after[key]);
       const body = await request(`/api/v1/history/${source === 'events' ? 'events' : 'points'}?${queryString(new URLSearchParams(fields))}`, {signal});
       checkRange(body, range);
-      if (body.pointId !== pointId || !Array.isArray(body.samples) || body.samples.length > 100 || typeof body.truncated !== 'boolean') fail('历史记录范围不匹配。');
+      if (body.pointId !== pointId || !Array.isArray(body.samples) || body.samples.length > limit || typeof body.truncated !== 'boolean') fail('历史记录范围不匹配。');
       const samples = source === 'events' ? body.samples.map(sample => ({...sample, point: sample.event, sequence: sample.event?.sequence, configRevision: sample.event?.effectiveConfigRevision, inputSource: 'events'})) : body.samples.map(sample => ({...sample, inputSource: 'realtime'}));
       if (samples.some(sample => !validSample(sample, pointId) || source === 'events' && (sample.projectId !== context.projectId || sample.event.eventKind !== 'pointTransition' || !validId(sample.event.eventId)) || source !== 'events' && (!validId(sample.instanceId) || !validUnsigned(sample.sessionEpoch)))) fail('历史记录类型或来源无效。');
       const next = body.nextAfter ?? null;

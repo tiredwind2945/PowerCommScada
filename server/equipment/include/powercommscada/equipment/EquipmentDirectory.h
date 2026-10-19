@@ -77,6 +77,25 @@ struct PointSlot
 
 struct PointBinding { QString bindingId; QString slotId; QString pointId; };
 
+struct AuxiliarySignal
+{
+    QString role;
+    QString slotId;
+    std::optional<bool> activeValue;
+};
+
+struct AuxiliaryMonitoring
+{
+    QString profileId;
+    QString controllerEquipmentId;
+    QString circuit;
+    QString zoneAreaId;
+    QString externalSystemId;
+    QString externalObjectId;
+    QStringList relatedEquipmentIds;
+    QVector<AuxiliarySignal> signalBindings;
+};
+
 struct Equipment
 {
     QString equipmentId;
@@ -91,6 +110,7 @@ struct Equipment
     QVector<AttributeValue> attributeValues;
     QVector<PointSlot> pointSlots;
     QVector<PointBinding> pointBindings;
+    std::optional<AuxiliaryMonitoring> auxiliaryMonitoring;
 };
 
 struct EquipmentDirectory
@@ -162,6 +182,10 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
                               QString *error = nullptr);
 bool validateEquipmentDirectory(const EquipmentDirectory &directory,
                                 QString *error = nullptr);
+QJsonObject auxiliaryMonitoringToJson(const AuxiliaryMonitoring &value);
+bool decodeAuxiliaryMonitoring(const QJsonObject &object, AuxiliaryMonitoring *value,
+                              QString *error = nullptr);
+bool validateAuxiliaryMonitoring(const EquipmentDirectory &directory, QString *error = nullptr);
 bool validateEquipmentDirectoryRecord(const EquipmentDirectoryRecord &record,
                                       QString *error = nullptr);
 bool validateEquipmentOperationRecord(const EquipmentOperationRecord &record,

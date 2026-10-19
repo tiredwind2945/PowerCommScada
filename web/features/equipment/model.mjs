@@ -1,3 +1,4 @@
+import {validateMonitoringDirectory} from '../auxiliary/monitoring.mjs';
 export const areaTypes = Object.freeze({general:'一般区域',voltageLevel:'电压等级',bay:'间隔',building:'楼宇',floor:'楼层',room:'房间'});
 export const attributeTypes = Object.freeze({bool:'布尔',int64:'整数',decimal:'定点数',text:'文本',enum:'枚举',date:'日期',datetime:'UTC 日期时间'});
 export const pointTypes = Object.freeze({single_point:'单点状态',double_point:'双点状态',analog:'模拟量',counter:'累计量',enumeration:'枚举',text:'文本'});
@@ -49,7 +50,7 @@ function validateDirectoryUnchecked(directory) {
     while(parent){const ancestor=areaMap.get(parent);if(!ancestor || ancestor.stationId!==item.stationId || visited.has(parent)){errors.push('区域层级存在孤儿、跨站关系或循环。');break;}visited.add(parent);parent=ancestor.parentAreaId;if(++depth>8){errors.push('区域层级最多 8 层。');break;}}
   }
   for(const item of equipment){
-    if(!keys(item,['equipmentId','stationId','areaId','name','category','code','description','configurationStatus','attributeDefinitions','attributeValues','slots','pointBindings']) || !validId(item.equipmentId) || !stationIds.has(item.stationId) || !optionalId(item.areaId) || item.areaId && areaMap.get(item.areaId)?.stationId!==item.stationId || !basic(item) || !validId(item.category) || !['pending','ready'].includes(item.configurationStatus) || ['attributeDefinitions','attributeValues','slots','pointBindings'].some(key=>!Array.isArray(item[key]) || item[key].length>128)){errors.push('设备位置、定义或格式无效。');continue;}
+    if(!keys(item,['equipmentId','stationId','areaId','name','category','code','description','configurationStatus','attributeDefinitions','attributeValues','slots','pointBindings'],['auxiliaryMonitoring']) || !validId(item.equipmentId) || !stationIds.has(item.stationId) || !optionalId(item.areaId) || item.areaId && areaMap.get(item.areaId)?.stationId!==item.stationId || !basic(item) || !validId(item.category) || !['pending','ready'].includes(item.configurationStatus) || ['attributeDefinitions','attributeValues','slots','pointBindings'].some(key=>!Array.isArray(item[key]) || item[key].length>128)){errors.push('设备位置、定义或格式无效。');continue;}
     if(['attributeDefinitions','attributeValues','slots','pointBindings'].some(key=>item[key].some(value=>!object(value)))){errors.push('设备属性、槽或绑定格式无效。');continue;}
     const definitions=new Map(item.attributeDefinitions.map(definition=>[definition.attributeId,definition])),slots=new Map(item.slots.map(slot=>[slot.slotId,slot]));
     if(!unique(item.attributeDefinitions,'attributeId') || !unique(item.attributeValues,'attributeId') || !unique(item.slots,'slotId') || !unique(item.pointBindings,'bindingId') || !unique(item.pointBindings,'slotId'))errors.push('设备属性、槽位或绑定 ID 重复。');
@@ -68,7 +69,7 @@ function validateDirectoryUnchecked(directory) {
   const bindingIds=equipment.flatMap(item=>item.pointBindings?.map(binding=>binding?.bindingId) || []);if(new Set(bindingIds).size!==bindingIds.length)errors.push('工程内设备绑定 ID 重复。');
   const normalized=value=>value.normalize('NFC').trim().toLowerCase();
   for(const [items,scope] of [[stations,()=> 'project'],[areas,item=>`${item.stationId}:${item.parentAreaId}`],[equipment,item=>item.stationId]]){const used=new Set();for(const item of items){if(!item.code?.trim())continue;const key=`${scope(item)}:${normalized(item.code)}`;if(used.has(key))errors.push('同一位置的编码重复。');used.add(key);}}
-  return [...new Set(errors)];
+  return [...new Set([...errors,...validateMonitoringDirectory(directory)])];
 }
 export function validateDirectory(directory){try{return validateDirectoryUnchecked(directory);}catch{return ['设备目录或属性结构无效。'];}}
 export function createDirectory(projectId){return {schemaVersion:1,projectId,stations:[],areas:[],equipment:[]};}

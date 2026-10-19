@@ -19,6 +19,8 @@ public:
     DbResult<QVector<alarm::AlarmTransitionRecord>> listTransitions(QStringView projectId,
         QStringView configRevision, QStringView ruleId, qsizetype limit, quint64 afterOrdinal = 0) override;
     DbResult<alarm::AlarmTransitionPage> queryTransitions(const alarm::AlarmTransitionQuery &) override;
+    DbResult<alarm::AlarmTransitionSnapshot> exportTransitions(const alarm::AlarmTransitionQuery &,
+        const std::function<bool()> &) override;
     DbResult<void> replaceState(const alarm::AlarmRuntimeRecord &, quint64 expectedRowVersion,
         const std::optional<alarm::AlarmTransition> &) override;
 private:

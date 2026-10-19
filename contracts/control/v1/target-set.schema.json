@@ -143,6 +143,19 @@
             "simulation",
             "protocol"
           ]
+        },
+        "permissives": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/permissive"
+          }
+        },
+        "feedback": {
+          "$ref": "#/$defs/feedback"
+        },
+        "protocolControl": {
+          "$ref": "#/$defs/protocolControl"
         }
       },
       "allOf": [
@@ -212,6 +225,34 @@
               },
               "maximum": {
                 "const": ""
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "protocolControl"
+            ]
+          },
+          "then": {
+            "properties": {
+              "executionMode": {
+                "const": "protocol"
+              },
+              "equipmentId": {
+                "$ref": "#/$defs/id"
+              },
+              "action": {
+                "enum": [
+                  "open",
+                  "close",
+                  "start",
+                  "stop"
+                ]
+              },
+              "parameterType": {
+                "const": "none"
               }
             }
           }
@@ -332,6 +373,111 @@
         "value": {
           "type": "string",
           "maxLength": 64
+        }
+      }
+    },
+    "permissive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "pointId",
+        "bindingId",
+        "sourceGeneration",
+        "expectedValue"
+      ],
+      "properties": {
+        "role": {
+          "enum": [
+            "remote",
+            "maintenance",
+            "fault",
+            "permit"
+          ]
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "expectedValue": {
+          "type": "boolean"
+        }
+      }
+    },
+    "feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "bindingId",
+        "sourceGeneration",
+        "expectedValue",
+        "timeoutMillis"
+      ],
+      "properties": {
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "expectedValue": {
+          "type": "boolean"
+        },
+        "timeoutMillis": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 30000
+        }
+      }
+    },
+    "protocolControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "channelId",
+        "commonAddress",
+        "ioa",
+        "close",
+        "selectBeforeExecute"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "iec104Single"
+        },
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "commonAddress": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "ioa": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "close": {
+          "type": "boolean"
+        },
+        "selectBeforeExecute": {
+          "const": true
         }
       }
     }

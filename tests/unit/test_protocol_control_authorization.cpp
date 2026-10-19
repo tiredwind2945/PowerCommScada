@@ -1,0 +1,89 @@
+#include "powercommscada/control/ProtocolControlAuthorization.h"
+#include "integration/scada/protocolauthorizationexchange.h"
+#include <QtTest>
+#include <powercomm/controlwire/ProtocolContext.h>
+using namespace powercommscada::control;
+using namespace PowerComm::ControlWire;
+using PowerCommForwarder::Scada::ProtocolAuthorizationExchange;
+namespace {
+const auto start=QDateTime::fromString("2026-10-18T01:00:00.000Z",Qt::ISODateWithMs);
+ControlCommand command(){
+    ControlCommand c;c.projectId="project-1";c.commandId="command-1";c.idempotencyKey="key-1";
+    c.actor={"operator-1","11111111-1111-4111-8111-111111111111",1};
+    auto &t=c.target;t.targetId="target-1";t.equipmentId="fan-1";t.nodeId="node-1";t.pointId="point-1";t.targetBindingId="binding-1";
+    t.configRevision="revision-1";t.sourceGeneration="3";t.enabled=true;t.approvalRequired=false;t.executionMode="protocol";
+    t.protocolControl=ControlProtocol{"channel-1",1,500,true};c.status=ControlStatus::Dispatching;c.executionGeneration=9;
+    c.createdAtUtc=c.updatedAtUtc=start;c.deadlineUtc=start.addSecs(60);c.rowVersion=1;c.requestSha256=controlCommandDigest(c);return c;
+}
+Execution execution(const ControlCommand &c){const auto &t=c.target;const auto&p=*t.protocolControl;
+    return {c.projectId,c.commandId,t.nodeId,p.channelId,t.configRevision,t.targetBindingId,t.sourceGeneration,c.executionGeneration,7,p.commonAddress,p.ioa,p.close,c.deadlineUtc,controlCommandToJson(c)};}
+QJsonObject check(const ControlCommand&c,QString phase="select"){return challenge(execution(c),"instance-1",phase,QString::fromLatin1(c.requestSha256));}
+}
+class ProtocolAuthorizationTest:public QObject {
+ Q_OBJECT
+private slots:
+ void contextWireRejectsCoercionAndUnknownFields(){
+    QJsonObject q{{"protocolVersion",1},{"messageType","ProtocolControlContextQuery"},{"requestId",QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"projectId","project-1"},{"nodeId","node-1"},{"instanceId","instance-1"},{"sessionEpoch","7"},{"configRevision","revision-1"},
+        {"channelId","channel-1"},{"pointId","point-1"},{"bindingId","binding-1"},{"sourceGeneration","5"},{"commonAddress",1}};
+    QVERIFY(validContextQuery(q));QVERIFY(matchesContextResult(contextResult(q,9),q));QVERIFY(matchesContextResult(contextResult(q,0),q));
+    for(auto value:{QJsonValue(0),QJsonValue(1.5),QJsonValue("1"),QJsonValue(65536)}){auto bad=q;bad["commonAddress"]=value;QVERIFY(!validContextQuery(bad));}
+    auto bad=q;bad["extra"]=true;QVERIFY(!validContextQuery(bad));bad=q;bad["sourceGeneration"]="05";QVERIFY(!validContextQuery(bad));
+    auto result=contextResult(q,9);result["available"]=false;QVERIFY(!matchesContextResult(result,q));result=contextResult(q,0);result["available"]="false";QVERIFY(!matchesContextResult(result,q));
+ }
+ void phasesAndReplay(){
+    const auto c=command();QVERIFY(validateControlCommand(c));auto now=start;ProtocolControlAuthorization center(c,"instance-1",7,[&]{return now;});
+    ProtocolAuthorizationExchange forward;int checks=0;
+    const auto select=forward.begin(execution(c),"instance-1","select",QString::fromLatin1(c.requestSha256),now);
+    QVERIFY(!select.isEmpty());QVERIFY(forward.begin(execution(c),"instance-1","select",QString::fromLatin1(c.requestSha256),now).isEmpty());
+    auto grant=center.respond(select,[&](const auto &bound){++checks;return bound.requestSha256==c.requestSha256;});
+    QVERIFY(forward.finish(grant,now));QVERIFY(!forward.finish(grant,now));
+    now=now.addMSecs(50);const auto execute=forward.begin(execution(c),"instance-1","execute",QString::fromLatin1(c.requestSha256),now);
+    grant=center.respond(execute,[&](const auto &){++checks;return true;});QVERIFY(forward.finish(grant,now));QCOMPARE(checks,2);QVERIFY(center.closed());
+    QVERIFY(center.respond(execute,[&](const auto&){++checks;return true;}).isEmpty());QCOMPARE(checks,2);
+ }
+ void tamperedContextNeverCallsAuthority(){
+    const auto c=command();const QMap<QString,QJsonValue> changes{{"phase","execute"},{"executionSha256",QString(64,'0')},{"requestSha256",QString(64,'0')},
+        {"sessionEpoch","10"},{"instanceId","other"},{"nodeId","other"},{"projectId","other"},{"commandId","other"},{"requestId","bad"},{"extra",true}};
+    for(auto it=changes.begin();it!=changes.end();++it){ProtocolControlAuthorization center(c,"instance-1",7,[]{return start;});auto r=check(c);r[it.key()]=it.value();int calls=0;
+        QVERIFY(center.respond(r,[&](const auto&){++calls;return true;}).isEmpty());QCOMPARE(calls,0);QVERIFY(center.closed());}
+    ProtocolControlAuthorization wrongGeneration(c,"instance-1",8,[]{return start;});QVERIFY(wrongGeneration.respond(check(c),[](const auto&){return true;}).isEmpty());
+ }
+ void revokeAndSlowAuthorization(){
+    const auto c=command();auto now=start;ProtocolControlAuthorization center(c,"instance-1",7,[&]{return now;});
+    QVERIFY(center.respond(check(c),[](const auto&){return true;})["authorized"].toBool());
+    auto denied=center.respond(check(c,"execute"),[](const auto&){return false;});QVERIFY(!denied["authorized"].toBool());QVERIFY(center.closed());
+    ProtocolControlAuthorization slow(c,"instance-1",7,[&]{return now;});denied=slow.respond(check(c),[&](const auto&){now=c.deadlineUtc;return true;});QVERIFY(!denied["authorized"].toBool());
+    now=start;ProtocolControlAuthorization lost(c,"instance-1",7,[&]{return now;});denied=lost.respond(check(c),[&](const auto&){lost.revoke();return true;});QVERIFY(!denied["authorized"].toBool());
+ }
+ void lateOrWrongPhaseResponseConsumed(){
+    const auto c=command();for(int mode=0;mode<7;++mode){auto now=start;ProtocolControlAuthorization center(c,"instance-1",7,[&]{return now;});ProtocolAuthorizationExchange f;
+        const auto r=f.begin(execution(c),"instance-1","select",QString::fromLatin1(c.requestSha256),now);auto g=center.respond(r,[](const auto&){return true;});
+        switch(mode){case 0:now=now.addMSecs(1500);break;case 1:g["phase"]="execute";break;case 2:g["grantUntil"]=now.addSecs(3).toString(Qt::ISODateWithMs);break;
+            case 3:g["requestId"]=QUuid::createUuid().toString(QUuid::WithoutBraces);break;case 4:g["authorized"]="true";break;case 5:f.reset();break;case 6:now=now.addMSecs(-1);break;}
+        QVERIFY(!f.finish(g,now));QVERIFY(!f.finish(center.respond(r,[](const auto&){return true;}),now));
+    }
+ }
+ void phaseCannotReuseSelectionNonce(){
+    const auto c=command();ProtocolControlAuthorization center(c,"instance-1",7,[]{return start;});auto r=check(c);int calls=0;
+    QVERIFY(center.respond(r,[&](const auto&){++calls;return true;})["authorized"].toBool());
+    r["phase"]="execute";QVERIFY(center.respond(r,[&](const auto&){++calls;return true;}).isEmpty());QCOMPARE(calls,1);QVERIFY(center.closed());
+ }
+ void incompleteOrArchivedContextIsClosed(){
+    for(int mode=0;mode<5;++mode){auto c=command();quint64 generation=7;
+        switch(mode){case 0:c.archived=true;break;case 1:c.status=ControlStatus::Ready;break;case 2:c.target.protocolControl.reset();break;case 3:generation=0;break;case 4:c.target.protocolControl->ioa++;break;}
+        ProtocolControlAuthorization center(c,"instance-1",generation,[]{return start;});QVERIFY(center.closed());
+        QVERIFY(center.respond(check(command()),[](const auto&){return true;}).isEmpty());
+    }
+ }
+ void digestMatchesExistingJournalEnvelope(){
+    const auto c=command();const auto e=execution(c);
+    const QJsonObject old{{"projectId",c.projectId},{"commandId",c.commandId},{"targetKey","node-1/channel-1/1/500"},{"deadline",c.deadlineUtc.toString(Qt::ISODateWithMs)},
+      {"command",QJsonObject{{"schemaVersion",1},{"command",controlCommandToJson(c)},{"nodeId","node-1"},{"channelId","channel-1"},{"commonAddress",1},
+      {"configRevision","revision-1"},{"bindingId","binding-1"},{"sourceGeneration","3"},{"sessionEpoch","9"},{"channelGeneration","7"},{"ioa",500},{"close",true}}}};
+    QCOMPARE(e.digest(),QCryptographicHash::hash(QJsonDocument(old).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256));
+    for(int mode=0;mode<5;++mode){auto changed=e;switch(mode){case 0:changed.ioa++;break;case 1:changed.close=false;break;case 2:changed.channelGeneration++;break;case 3:changed.deadline=changed.deadline.addMSecs(1);break;case 4:changed.configRevision="other";break;}QVERIFY(changed.digest()!=e.digest());}
+ }
+};
+QTEST_GUILESS_MAIN(ProtocolAuthorizationTest)
+#include "test_protocol_control_authorization.moc"

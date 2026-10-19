@@ -33,6 +33,28 @@ struct ControlParameter {
     { return type == other.type && value == other.value; }
 };
 
+struct ControlPermissive {
+    QString role, pointId, bindingId, sourceGeneration;
+    bool expectedValue = false;
+};
+
+struct ControlFeedback {
+    QString pointId, bindingId, sourceGeneration;
+    bool expectedValue = false;
+    int timeoutMillis = 5000;
+};
+struct ControlFeedbackEvidence {
+    QDateTime armedAtUtc, protocolCompletedAtUtc, deadlineUtc;
+    QString streamId;
+    realtime::UtcInstant baselineReceived;
+    QJsonObject sample;
+};
+struct ControlProtocol {
+    QString channelId;
+    int commonAddress = 1;
+    int ioa = 0;
+    bool close = false;
+};
 struct ControlTarget {
     QString targetId;
     QString equipmentId;
@@ -48,6 +70,9 @@ struct ControlTarget {
     QString sourceGeneration;
     bool enabled = false;
     QString executionMode = QStringLiteral("simulation");
+    QVector<ControlPermissive> permissives;
+    std::optional<ControlFeedback> feedback;
+    std::optional<ControlProtocol> protocolControl;
 };
 
 struct ControlSceneStep { QString targetId; ControlParameter parameter; };
@@ -98,6 +123,7 @@ struct ControlCommand {
     QString reasonCode;
     // Backup history never regains execution eligibility, even if status is Ready.
     bool archived = false;
+    std::optional<ControlFeedbackEvidence> feedbackEvidence;
     QString auditActorId;
     identity::audit::AuditContext auditContext;
 };
@@ -125,6 +151,8 @@ struct ControlRuntimeState {
     bool supportsAutomaticSimulation = false;
     std::optional<realtime::PointState> observation;
     QString streamId;
+    bool feedbackMonitoring = true; // Host overrides false when observation pipeline is unavailable.
+    bool supportsProtocol = false; // Both protocol execution and context capabilities negotiated.
 };
 
 QString controlActionName(ControlAction value);
@@ -136,6 +164,7 @@ bool parseControlStatus(QStringView text, ControlStatus *out);
 bool isControlIdentifier(QStringView text);
 bool controlStatusTerminal(ControlStatus status);
 bool controlTransitionAllowed(ControlStatus previous, ControlStatus next);
+bool controlEvidenceTransitionAllowed(const ControlCommand &previous, const ControlCommand &next);
 bool validateControlTarget(const ControlTarget &target, QString *error = nullptr);
 bool validateControlParameter(const ControlParameter &parameter, const ControlTarget &target,
                               QString *error = nullptr);

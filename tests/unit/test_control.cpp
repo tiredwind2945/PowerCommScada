@@ -1,4 +1,5 @@
 #include "powercommscada/control/ControlService.h"
+#include "powercommscada/control/ProtocolControlAuthorization.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
@@ -70,7 +71,7 @@ public:
         const auto found=commands.constFind(next.commandId);
         if(found==commands.cend()||found->rowVersion!=expected)return failed<ControlCommand>(DbErrorCode::Conflict);
         if(!validateControlCommand(next)||next.archived||found->archived||next.rowVersion!=expected+1
-            ||!sameControlCommandIdentity(*found,next)||!controlTransitionAllowed(found->status,next.status))return failed<ControlCommand>(DbErrorCode::InvalidData);
+            ||!sameControlCommandIdentity(*found,next)||!controlTransitionAllowed(found->status,next.status)||!controlEvidenceTransitionAllowed(*found,next))return failed<ControlCommand>(DbErrorCode::InvalidData);
         if(authorize&&!authorize())return failed<ControlCommand>(DbErrorCode::PermissionDenied);
         ++writes;++audits;commands[next.commandId]=next;
         if(next.status==ControlStatus::Dispatching&&afterIntent){auto callback=std::move(afterIntent);afterIntent={};callback();}
@@ -92,21 +93,27 @@ struct Harness {
     FakeRepository repository;
     ControlRuntimeState runtime{"revision-1","7",9,true,true,true,true};
     QString deniedPoint;
+    std::optional<ControlRuntimeState> permissive,feedbackRuntime;
+    bool pointReadAllowed=true;
     bool requesterAllowed=true,reviewerAllowed=true,readAllowed=true,cancelAllowed=true;
     int dispatches=0;
+    std::function<ControlDispatchOutcome(const ControlCommand &)> onDispatch;
+    std::function<void()> onAuthorize;
     ControlDispatchOutcome sendOutcome=ControlDispatchOutcome::Sent;
     QDateTime clockTime=now;
     std::unique_ptr<ControlService> service;
-    explicit Harness(bool enabled=true){
+    explicit Harness(bool enabled=true,ProtocolExecutionPolicy policy=ProtocolExecutionPolicy::Disabled){
         service=std::make_unique<ControlService>(repository,
             [this](const ControlActor&actor,QStringView permission,const ControlTarget&target,QStringView,const QDateTime&){
+                if(onAuthorize)onAuthorize();
+                if(permission==u"point.read")return pointReadAllowed;
                 if(permission==u"control.read")return readAllowed;
                 if(permission==u"control.cancel")return cancelAllowed;
                 if(permission==u"control.request")return target.pointId!=deniedPoint&&requesterAllowed&&actor.actorId==requester().actorId&&actor.authzVersion==3;
                 if(permission==u"control.approve")return reviewerAllowed&&actor.actorId==reviewer().actorId&&actor.authzVersion==4;
                 return false;
-            },[this](QStringView,const ControlTarget&){return std::optional<ControlRuntimeState>{runtime};},
-            [this](const ControlCommand&){++dispatches;return sendOutcome;},enabled,[this]{return clockTime;});
+            },[this](QStringView,const ControlTarget&t){return t.pointId=="feedback-point"?feedbackRuntime:t.pointId=="permit-point"?permissive:std::optional<ControlRuntimeState>{runtime};},
+            [this](const ControlCommand&c){++dispatches;return onDispatch?onDispatch(c):sendOutcome;},enabled,[this]{return clockTime;},policy);
     }
     ControlResult create(){return service->request(request(),requester(),now);}
     ControlResult approve(){return service->approve(QStringLiteral("project-1"),QStringLiteral("command-1"),repository.commands["command-1"].rowVersion,reviewer(),now.addSecs(1));}
@@ -117,6 +124,14 @@ struct Harness {
 class TestControl final:public QObject {
     Q_OBJECT
 private slots:
+    void protocolServiceDurablePhaseAuthorization();
+    void protocolServiceAdmissionAndIntentFailures();
+    void durableAuthorizationRejectsChangedRow_data();
+    void durableAuthorizationRejectsChangedRow();
+    void protocolAddressRoundTripAndDigest();
+    void independentFeedbackLifecycle();
+    void permissiveConditionsFailClosedAndRecheck();
+    void permissiveWireAndDigest();
     void automaticIdentityAndCapability();
     void sceneSequenceGatesAndRoundTrip();
     void strictTargetRoundTripAndLimits();
@@ -139,6 +154,112 @@ private slots:
     void interruptedAndArchivedRecordsDoNotResume();
     void protocolTargetExplicitlyUnsupported();
 };
+void TestControl::protocolServiceDurablePhaseAuthorization(){
+    for(bool revoke:{false,true}){
+        Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);
+        auto &t=h.repository.published.targets[0];t.executionMode="protocol";t.protocolControl=ControlProtocol{"channel-1",1,500,true};
+        h.runtime.supportsSimulation=false;h.runtime.supportsProtocol=true;
+        QVERIFY(h.create().succeeded());QVERIFY(h.approve().succeeded());
+        bool selected=false,executed=false;ControlCommand dispatched;
+        h.onDispatch=[&](const ControlCommand &c){
+            dispatched=c;
+            ProtocolControlAuthorization phases(c,"instance-1",11,[&]{return h.clockTime;});
+            const auto &p=*c.target.protocolControl;
+            PowerComm::ControlWire::Execution e{c.projectId,c.commandId,c.target.nodeId,p.channelId,c.target.configRevision,c.target.targetBindingId,
+                c.target.sourceGeneration,c.executionGeneration,11,p.commonAddress,p.ioa,p.close,c.deadlineUtc,controlCommandToJson(c)};
+            auto authorize=[&](const auto &bound){return h.service->dispatchAuthorizationBlockReason(bound,now.addSecs(2)).isEmpty();};
+            auto check=PowerComm::ControlWire::challenge(e,"instance-1","select",QString::fromLatin1(c.requestSha256));
+            selected=phases.respond(check,authorize)["authorized"].toBool();
+            if(revoke)h.reviewerAllowed=false;
+            check=PowerComm::ControlWire::challenge(e,"instance-1","execute",QString::fromLatin1(c.requestSha256));
+            executed=phases.respond(check,authorize)["authorized"].toBool();
+            return executed?ControlDispatchOutcome::Sent:ControlDispatchOutcome::ResultUnknown;
+        };
+        auto sent=h.dispatch();QVERIFY2(sent.succeeded(),qPrintable(sent.reasonCode));QVERIFY(selected);QCOMPARE(executed,!revoke);
+        QCOMPARE(sent.command->status,revoke?ControlStatus::ResultUnknown:ControlStatus::Sent);
+        QVERIFY(!h.service->dispatchAuthorizationBlockReason(dispatched,now.addSecs(3)).isEmpty());
+        if(!revoke){
+            auto result=h.service->receipt(u"project-1",u"command-1",9,ControlStatus::ProtocolCompleted,"CONTROL_PROTOCOL_COMPLETED",now.addSecs(3));
+            QVERIFY(result.succeeded());QCOMPARE(result.command->status,ControlStatus::ProtocolCompleted);
+        }
+        auto replay=h.create();QVERIFY(replay.succeeded());QCOMPARE(h.dispatches,1);QVERIFY(!h.dispatch().succeeded());
+        QCOMPARE(h.repository.audits,h.repository.writes);
+    }
+}
+void TestControl::protocolServiceAdmissionAndIntentFailures(){
+    {
+        Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);auto t=target();t.executionMode="protocol";
+        t.protocolControl=ControlProtocol{"channel-1",1,500,true};h.runtime.supportsProtocol=true;
+        auto system=requester();system.system=true;system.sessionId.clear();
+        QCOMPARE(h.service->requestBlockReason(t,u"project-1",system,now),QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+        t.action=ControlAction::Setpoint;t.parameterType=ControlParameterType::Int64;
+        QCOMPARE(h.service->requestBlockReason(t,u"project-1",requester(),now),QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+    }
+    for(int mode=0;mode<9;++mode){
+        Harness h(true,mode==0?ProtocolExecutionPolicy::Disabled:ProtocolExecutionPolicy::HumanDiscrete);
+        auto &t=h.repository.published.targets[0];t.executionMode="protocol";t.protocolControl=ControlProtocol{"channel-1",1,500,true};
+        h.runtime.supportsProtocol=true;h.runtime.supportsSimulation=false;
+        if(mode==1)h.runtime.supportsProtocol=false;
+        if(mode==2)t.protocolControl.reset();
+        if(mode==3)t.feedback=ControlFeedback{"feedback-point","feedback-binding","7",true,5000};
+        if(mode==4)h.runtime.goodQuality=false;
+        if(mode<=4){QVERIFY(!h.create().succeeded());QCOMPARE(h.repository.writes,0);continue;}
+        QVERIFY(h.create().succeeded());QVERIFY(h.approve().succeeded());
+        if(mode==5)h.repository.unknownTransition=true;
+        if(mode==6)h.repository.auditFailure=true;
+        if(mode==7)h.repository.afterIntent=[&]{h.runtime.supportsProtocol=false;};
+        if(mode==8)h.repository.afterIntent=[&]{h.runtime.sessionEpoch++;};
+        const auto result=h.dispatch();QCOMPARE(h.dispatches,0);
+        if(mode<=6)QVERIFY(!result.succeeded());else {QVERIFY(result.succeeded());QCOMPARE(result.command->status,ControlStatus::Rejected);}
+    }
+}
+void TestControl::durableAuthorizationRejectsChangedRow_data(){
+    QTest::addColumn<int>("mutation");
+    const char *names[]={"missing","storage-failure","reconciled","row-version","approver","epoch","during-authorization","expired-during-read","requester-revoked","approver-revoked","revision-changed","quality-lost"};
+    for(int i=0;i<12;++i)QTest::newRow(names[i])<<i;
+}
+void TestControl::durableAuthorizationRejectsChangedRow(){
+    QFETCH(int,mutation);Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);
+    auto &t=h.repository.published.targets[0];t.executionMode="protocol";t.protocolControl=ControlProtocol{"channel-1",1,500,true};h.runtime.supportsProtocol=true;
+    QVERIFY(h.create().succeeded());QVERIFY(h.approve().succeeded());QString blocked;bool initiallyAllowed=false;
+    h.onDispatch=[&](const ControlCommand &c){
+        initiallyAllowed=h.service->dispatchAuthorizationBlockReason(c,now.addSecs(2)).isEmpty();
+        auto &stored=h.repository.commands[c.commandId];
+        switch(mutation){
+        case 0:h.repository.commands.remove(c.commandId);break;
+        case 1:h.repository.unavailable=true;break;
+        case 2:h.repository.reconcileInterrupted(now.addSecs(3));break;
+        case 3:++stored.rowVersion;break;
+        case 4:stored.approver.authzVersion++;break;
+        case 5:stored.executionGeneration++;break;
+        case 6:h.onAuthorize=[&]{++h.repository.commands[c.commandId].rowVersion;};break;
+        case 7:h.onAuthorize=[&]{h.clockTime=c.deadlineUtc;};break;
+        case 8:h.requesterAllowed=false;break;
+        case 9:h.reviewerAllowed=false;break;
+        case 10:h.runtime.configRevision="revision-2";break;
+        case 11:h.runtime.goodQuality=false;break;
+        }
+        blocked=h.service->dispatchAuthorizationBlockReason(c,now.addSecs(2));
+        h.onAuthorize={};return ControlDispatchOutcome::ResultUnknown;
+    };
+    h.dispatch();QVERIFY(initiallyAllowed);QVERIFY2(!blocked.isEmpty(),qPrintable(blocked));QCOMPARE(h.dispatches,1);
+}
+void TestControl::protocolAddressRoundTripAndDigest(){
+    auto set=targetSet();auto &t=set.targets[0];t.executionMode="protocol";t.protocolControl=ControlProtocol{"channel-1",1,500,true};
+    ControlTargetSet parsed;QVERIFY(decodeControlTargetSet(encodeControlTargetSet(set),&parsed));
+    QCOMPARE(parsed.targets[0].protocolControl->ioa,500);
+    ControlCommand c;c.target=t;const auto digest=controlCommandDigest(c);
+    c.target.protocolControl->close=false;QVERIFY(controlCommandDigest(c)!=digest);
+    c.target=t;c.target.protocolControl->ioa++;QVERIFY(controlCommandDigest(c)!=digest);
+    for(const auto key:{"commonAddress","ioa","close","selectBeforeExecute","schemaVersion","kind","channelId"}){
+        auto o=controlTargetSetToJson(set);auto target=controlTargetToJson(t);auto p=target["protocolControl"].toObject();p.remove(key);target["protocolControl"]=p;o["targets"]=QJsonArray{target};
+        QVERIFY(!decodeControlTargetSet(QJsonDocument(o).toJson(),&parsed));
+    }
+    for(int address:{-1,16777216}){auto invalid=t;invalid.protocolControl->ioa=address;QVERIFY(!validateControlTarget(invalid));}
+    auto invalid=t;invalid.executionMode="simulation";QVERIFY(!validateControlTarget(invalid));
+    invalid=t;invalid.protocolControl->commonAddress=0;QVERIFY(!validateControlTarget(invalid));
+    auto o=controlTargetSetToJson(set);auto obj=controlTargetToJson(t);auto p=obj["protocolControl"].toObject();p["ioa"]=1.5;obj["protocolControl"]=p;o["targets"]=QJsonArray{obj};QVERIFY(!decodeControlTargetSet(QJsonDocument(o).toJson(),&parsed));
+}
 void TestControl::automaticIdentityAndCapability(){
     FakeRepository repo;repo.published.targets[0].approvalRequired=false;
     repo.published.scenes={{"auto","自动",true,{{"breaker-open",{}}},ControlSceneTrigger{"pointBoolean","system-1","node-1","point-1","binding-1","","true"}}};
@@ -322,6 +443,79 @@ void TestControl::interruptedAndArchivedRecordsDoNotResume(){
 void TestControl::protocolTargetExplicitlyUnsupported(){
     Harness h;h.repository.published.targets[0].executionMode="protocol";
     QCOMPARE(h.create().outcome,ControlOutcome::Unsupported);QCOMPARE(h.repository.commands.size(),0);QCOMPARE(h.dispatches,0);
+    h.repository.published.targets[0].protocolControl=ControlProtocol{"channel-1",1,500,true};
+    QCOMPARE(h.create().outcome,ControlOutcome::Unsupported);QCOMPARE(h.repository.commands.size(),0);QCOMPARE(h.dispatches,0);
 }
+void TestControl::permissiveConditionsFailClosedAndRecheck(){
+    auto setup=[](Harness &h){
+        h.repository.published.targets[0].permissives={{"remote","permit-point","permit-binding","7",true}};
+        h.permissive=h.runtime;realtime::PointState p;p.pointId="permit-point";p.bindingId="permit-binding";p.sourceGeneration=7;p.value=true;
+        p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;
+        p.receivedTime={now.toSecsSinceEpoch(),0};h.permissive->observation=p;
+    };
+    {Harness h;setup(h);QVERIFY(h.create().succeeded());QVERIFY(h.approve().succeeded());QVERIFY(h.dispatch().succeeded());QCOMPARE(h.dispatches,1);
+     auto command=h.repository.commands["command-1"];QVERIFY(h.service->executionBlockReason(command,now.addSecs(3)).isEmpty());
+     h.permissive->observation->value=false;QCOMPARE(h.service->executionBlockReason(command,now.addSecs(3)),QStringLiteral("CONTROL_REMOTE_REQUIRED"));
+     h.permissive->observation->value=true;h.pointReadAllowed=false;QCOMPARE(h.service->executionBlockReason(command,now.addSecs(3)),QStringLiteral("CONTROL_FORBIDDEN"));}
+    for(int mode=0;mode<11;++mode){Harness h;setup(h);
+        switch(mode){case 0:h.permissive.reset();break;case 1:h.permissive->observation->value=qint64(1);break;
+        case 2:h.permissive->observation->quality.test=true;break;case 3:h.permissive->observation->quality.substituted=true;break;
+        case 4:h.permissive->observation->quality.validity=realtime::Validity::Bad;break;
+        case 5:h.permissive->sourceGeneration="8";break;case 6:h.permissive->sessionEpoch=10;break;
+        case 7:h.permissive->observation->receivedTime.seconds-=31;break;case 8:h.permissive->current=false;break;
+        case 9:h.permissive->observation->bindingId="wrong";break;case 10:h.permissive->streamId="replacement-stream";break;}
+        QCOMPARE(h.create().reasonCode,QStringLiteral("CONTROL_PERMISSIVE_UNAVAILABLE"));QCOMPARE(h.repository.writes,0);QCOMPARE(h.dispatches,0);
+    }
+    for(const auto &role:QStringList{"remote","maintenance","fault","permit"}){
+        Harness h;setup(h);h.repository.published.targets[0].permissives[0].role=role;
+        QVERIFY(h.create().succeeded());h.permissive->observation->value=false;
+        auto result=h.approve();QVERIFY(result.succeeded());QCOMPARE(result.command->status,ControlStatus::Rejected);QCOMPARE(h.dispatches,0);
+    }
+    {Harness h;setup(h);QVERIFY(h.create().succeeded());QVERIFY(h.approve().succeeded());
+     h.repository.afterIntent=[&]{h.permissive->observation->value=false;};
+     auto result=h.dispatch();QVERIFY(result.succeeded());QCOMPARE(result.command->status,ControlStatus::Rejected);QCOMPARE(h.dispatches,0);}
+}
+void TestControl::permissiveWireAndDigest(){
+    auto set=targetSet();set.targets[0].permissives={{"maintenance","permit-point","permit-binding","7",false}};
+    const auto bytes=encodeControlTargetSet(set);QVERIFY(!bytes.isEmpty());ControlTargetSet decoded;
+    QVERIFY(decodeControlTargetSet(bytes,&decoded));QCOMPARE(encodeControlTargetSet(decoded),bytes);
+    auto duplicate=set;duplicate.targets[0].permissives.append(duplicate.targets[0].permissives.first());QVERIFY(!validateControlTargetSet(duplicate));
+    auto o=controlTargetSetToJson(set);auto targets=o["targets"].toArray();auto t=targets[0].toObject();auto values=t["permissives"].toArray();auto p=values[0].toObject();p["expectedValue"]="false";values[0]=p;t["permissives"]=values;targets[0]=t;o["targets"]=targets;
+    QVERIFY(!decodeControlTargetSet(QJsonDocument(o).toJson(),&decoded));
+    ControlCommand command;command.target=set.targets[0];const auto digest=controlCommandDigest(command);
+    command.target.permissives[0].expectedValue=true;QVERIFY(controlCommandDigest(command)!=digest);
+}
+
+void TestControl::independentFeedbackLifecycle(){
+    auto arm=[](Harness &h){
+        h.runtime.streamId="stream";h.feedbackRuntime=h.runtime;
+        realtime::PointState p;p.pointId="feedback-point";p.bindingId="feedback-binding";p.sourceGeneration=7;p.value=false;
+        p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;p.receivedTime={now.toSecsSinceEpoch(),0};h.feedbackRuntime->observation=p;
+        h.repository.published.targets[0].feedback=ControlFeedback{"feedback-point","feedback-binding","7",true,5000};
+    };
+    auto sent=[&](Harness &h){arm(h);QVERIFY(h.create().succeeded());QVERIFY(h.approve().succeeded());QVERIFY(h.dispatch().succeeded());
+        auto receipt=h.service->receipt(u"project-1",u"command-1",9,ControlStatus::ProtocolCompleted,"CONTROL_SIMULATION_COMPLETED",now.addSecs(3));
+        QVERIFY(receipt.succeeded());QCOMPARE(receipt.command->status,ControlStatus::Sent);QCOMPARE(receipt.command->reasonCode,QStringLiteral("CONTROL_FEEDBACK_PENDING"));};
+    auto batch=[&](Harness &h){realtime::PointPartitionBatch b;b.identity={"project-1","node-1","instance","revision-1","stream"};b.sessionEpoch=9;
+        auto p=*h.feedbackRuntime->observation;p.value=true;p.receivedTime={now.addSecs(4).toSecsSinceEpoch(),0};b.updates={{10,p}};return b;};
+    {Harness h;sent(h);auto b=batch(h);auto stale=b;stale.updates[0].point.receivedTime={now.toSecsSinceEpoch(),0};
+        auto old=h.service->observeFeedback(u"project-1",u"command-1",&stale,now.addSecs(4));QVERIFY(old.succeeded());QCOMPARE(old.command->status,ControlStatus::Sent);
+        auto matched=h.service->observeFeedback(u"project-1",u"command-1",&b,now.addSecs(4));QVERIFY(matched.succeeded());QCOMPARE(matched.command->status,ControlStatus::ProtocolCompleted);
+        QCOMPARE(matched.command->reasonCode,QStringLiteral("CONTROL_SIMULATION_FEEDBACK_MATCHED"));QVERIFY(!matched.command->feedbackEvidence->sample.isEmpty());
+        ControlCommand restored;QVERIFY(decodeControlCommand(encodeControlCommand(*matched.command),&restored));QCOMPARE(encodeControlCommand(restored),encodeControlCommand(*matched.command));
+        auto again=h.service->observeFeedback(u"project-1",u"command-1",&b,now.addSecs(5));QCOMPARE(again.command->rowVersion,matched.command->rowVersion);QCOMPARE(h.dispatches,1);
+    }
+    for(int mode=0;mode<6;++mode){Harness h;sent(h);auto b=batch(h);const realtime::PointPartitionBatch *input=&b;
+        switch(mode){case 0:h.clockTime=now.addSecs(8);input=nullptr;break;case 1:b.updates[0].point.quality.test=true;break;
+        case 2:b.identity.streamId="reconnected";break;case 3:h.feedbackRuntime->nodeOnline=false;break;
+        case 4:input=nullptr;break;case 5:b.updates[0].point.value=false;break;}
+        auto result=h.service->observeFeedback(u"project-1",u"command-1",input,now.addSecs(4),mode==4);QVERIFY(result.succeeded());
+        QCOMPARE(result.command->status,mode==5?ControlStatus::Sent:ControlStatus::ResultUnknown);QCOMPARE(h.dispatches,1);
+    }
+    {Harness h;sent(h);h.repository.auditFailure=true;auto b=batch(h);QVERIFY(!h.service->observeFeedback(u"project-1",u"command-1",&b,now.addSecs(4)).succeeded());QCOMPARE(h.repository.commands["command-1"].status,ControlStatus::Sent);}
+    {Harness h;sent(h);QVERIFY(h.repository.reconcileInterrupted(now.addSecs(4)));QCOMPARE(h.repository.commands["command-1"].status,ControlStatus::ResultUnknown);auto b=batch(h);QCOMPARE(h.service->observeFeedback(u"project-1",u"command-1",&b,now.addSecs(4)).command->status,ControlStatus::ResultUnknown);}
+    {Harness h;arm(h);h.pointReadAllowed=false;QCOMPARE(h.create().outcome,ControlOutcome::Forbidden);QCOMPARE(h.dispatches,0);}
+}
+
 QTEST_GUILESS_MAIN(TestControl)
 #include "test_control.moc"

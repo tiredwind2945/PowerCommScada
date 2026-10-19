@@ -4,6 +4,7 @@
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/project/Channel.h"
 
 #include <QJsonDocument>
 #include <QSqlDatabase>
@@ -32,6 +33,25 @@ inline DbResult<void> validateControlReferences(QSqlDatabase &database,
     for (const auto &target : set.targets) {
         if (!target.enabled) continue;
         if (target.configRevision != set.revisionId) return invalid(QStringLiteral("CONTROL_TARGET_REVISION_MISMATCH"));
+        for(const auto &condition:target.permissives){
+            control::ControlTargetSet inputs;inputs.projectId=set.projectId;inputs.revisionId=set.revisionId;
+            auto input=target;input.permissives.clear();input.protocolControl.reset();input.feedback.reset();input.pointId=condition.pointId;
+            input.targetBindingId=condition.bindingId;input.sourceGeneration=condition.sourceGeneration;
+            inputs.targets.append(input);
+            const auto checked=validateControlReferences(database,inputs);if(!checked)return checked;
+            QSqlQuery type(database);type.prepare(QStringLiteral("SELECT point_type FROM logical_points WHERE revision_id=? AND point_id=?"));
+            type.addBindValue(set.revisionId);type.addBindValue(condition.pointId);
+            if(!type.exec()||!type.next()||type.value(0).toString()!=u"single_point")
+                return invalid(QStringLiteral("CONTROL_PERMISSIVE_POINT_TYPE_INVALID"));
+        }
+
+        if(target.feedback){const auto &f=*target.feedback;
+            auto input=target;input.protocolControl.reset();input.feedback.reset();input.permissives.clear();input.pointId=f.pointId;input.targetBindingId=f.bindingId;input.sourceGeneration=f.sourceGeneration;
+            control::ControlTargetSet sources;sources.projectId=set.projectId;sources.revisionId=set.revisionId;sources.targets={input};
+            const auto checked=validateControlReferences(database,sources);if(!checked)return checked;
+            QSqlQuery type(database);type.prepare(QStringLiteral("SELECT point_type FROM logical_points WHERE revision_id=? AND point_id=?"));type.addBindValue(set.revisionId);type.addBindValue(f.pointId);
+            if(!type.exec()||!type.next()||type.value(0).toString()!=u"single_point")return invalid(QStringLiteral("CONTROL_FEEDBACK_POINT_TYPE_INVALID"));
+        }
         bool equipmentFound = false;
         for (const auto &item : directory.equipment) {
             if (item.equipmentId != target.equipmentId) continue;
@@ -57,12 +77,16 @@ inline DbResult<void> validateControlReferences(QSqlDatabase &database,
         if (!source || source->bindingId != target.targetBindingId)
             return invalid(QStringLiteral("CONTROL_TARGET_BINDING_MISMATCH"));
         QSqlQuery channelQuery(database);
-        channelQuery.prepare(QStringLiteral("SELECT node_id,enabled,channel_role,protocol_id FROM project_channels WHERE revision_id=? AND channel_id=?"));
+        channelQuery.prepare(QStringLiteral("SELECT node_id,enabled,channel_role,protocol_id,protocol_config FROM project_channels WHERE revision_id=? AND channel_id=?"));
         channelQuery.addBindValue(set.revisionId); channelQuery.addBindValue(source->channelId);
         if (!channelQuery.exec() || !channelQuery.next() || channelQuery.value(0).toString() != target.nodeId
             || channelQuery.value(1).toInt() != 1 || channelQuery.value(2).toString() == u"forward"
             || channelQuery.value(3).toString() != u"iec104")
             return invalid(QStringLiteral("CONTROL_TARGET_NODE_MISMATCH"));
+        if(target.protocolControl){const auto &p=*target.protocolControl;project::Iec104ClientSettings settings;
+            if(p.channelId!=source->channelId||!project::decodeIec104ClientSettings(channelQuery.value(4).toByteArray(),&settings)
+                ||settings.commonAddress!=p.commonAddress)return invalid(QStringLiteral("CONTROL_PROTOCOL_CHANNEL_MISMATCH"));
+        }
     }
     for(const auto &scene:set.scenes){
         if(!scene.enabled||!scene.trigger)continue;

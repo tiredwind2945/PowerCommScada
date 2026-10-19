@@ -92,8 +92,9 @@ struct AppConfig
         bool enabled=false;
         QString pythonEnvironmentPath,workerPath,bubblewrapPath;
     } pdfImport;
-    // Only an explicitly configured managed Forward simulator is supported.
+    // Both control paths default off; protocol execution requires its own explicit opt-in.
     bool controlEnabled = false;
+    bool protocolControlEnabled = false;
 
     /// 默认配置路径：可执行文件同目录下的 server.json。
     static QString defaultPath();

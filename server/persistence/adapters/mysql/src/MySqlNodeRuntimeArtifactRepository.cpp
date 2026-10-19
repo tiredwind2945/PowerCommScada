@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "AlarmMmsSourcePrivate.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
 #include "ControlPersistencePrivate.h"
@@ -190,6 +191,8 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
     integration::forward_::FrameworkAppRuntimeModelValidator adapter;
     if (!adapter.inputBindings(model.modelJson,&candidateInputs))
         return fail(error(DbErrorCode::InvalidData,"节点工件输入模型无效","NODE_ARTIFACT_INPUT_SOURCE_INVALID"));
+    if (!alarm_mms_private::referencesMatch(m_impl->database,model.projectId,model.revisionId,model.nodeId,candidateInputs))
+        return fail(error(DbErrorCode::InvalidData,"MMS工件与告警输入引用不一致","NODE_ARTIFACT_ALARM_SOURCE_INVALID"));
     QSqlQuery other(m_impl->database);
     other.prepare(QStringLiteral("SELECT model_json FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id<>? AND source_row_version=?"));
     other.addBindValue(model.revisionId);other.addBindValue(model.nodeId);other.addBindValue(QVariant::fromValue(model.sourceRowVersion));

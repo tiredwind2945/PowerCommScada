@@ -58,6 +58,13 @@ try{
   const checkbox=scratch.querySelector('input'),oldPortal=scratch.querySelector('div');
   writeAuxiliaryHTML(scratch,'<input type="checkbox"><div data-aux-location-root data-dom-key="b"></div><span style="color:blue">2</span>',{patch:true});
   check('绑定切换、表单状态与CSSOM样式正确更新',!oldPortal.isConnected&&!checkbox.checked&&scratch.querySelector('span').style.color==='blue');scratch.remove();
+  const eventHost=document.createElement('div');host.append(eventHost);
+  writeAuxiliaryHTML(eventHost,'<div data-aux-events-root data-dom-key="device-a"></div>');
+  const originalEvents=eventHost.firstChild,query=document.createElement('input');query.value='保持查询时间';originalEvents.append(query);
+  writeAuxiliaryHTML(eventHost,'<div data-aux-events-root data-dom-key="device-a"></div>',{patch:true});
+  check('设备事件插槽在实时刷新时保留React内容',originalEvents.isConnected&&originalEvents.contains(query)&&query.value==='保持查询时间');
+  writeAuxiliaryHTML(eventHost,'<div data-aux-events-root data-dom-key="device-b"></div>',{patch:true});
+  check('切换设备身份后替换事件插槽，不复用旧记录',!originalEvents.isConnected&&!eventHost.firstChild.children.length);eventHost.remove();
   const assets=document.createElement('div');host.append(assets);let resolved=0;
   const write=()=>writeAuxiliaryHTML(assets,'<img src="aux-asset:station.svg"><details><summary>身份</summary><p>设备</p></details>',{patch:true,resolveAsset(){resolved++;return 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E';}});
   write();assets.querySelector('details').open=true;for(let i=0;i<10;i++)write();

@@ -39,6 +39,22 @@ async function main(){let fixture,mms,context,info,csrf="",logs="";const sockets
   const denied=await context.post('/api/v1/draft-artifacts',{headers:{Origin:origin},data:requestModel(model)});assert.equal(denied.status(),403);
   const artifact=await api("POST","/api/v1/draft-artifacts",requestModel(model),[200,201]);assert.equal(artifact.sourceRowVersion,"3");
   const stale={...requestModel(model),expectedRevisionRowVersion:"2",expectedArtifactRowVersion:artifact.artifactRowVersion};await api("POST","/api/v1/draft-artifacts",stale,[409]);
+  if(process.env.POWERCOMMSCADA_MMS_ALARMS==='1') {
+   const rule={schemaVersion:3,projectId,configRevision:revisionId,nodeId,ruleId:'mms-alarm',ruleVersion:'v1',pointId:'mms-point',bindingId:'mms-binding',channelId:'mms-channel',kind:'booleanEquals',booleanValue:true,doublePointValue:'on',threshold:0,hysteresis:0,activationDelayMillis:0,recoveryDelayMillis:0,severity:'warning',guidance:'核对MMS状态'};
+   const save=value=>({schemaVersion:1,projectId,revisionId,expectedRevisionRowVersion:'3',expectedRuleRowVersion:'0',enabled:true,rule:value});
+   await api('PUT','/api/v1/alarms/draft',save({...rule,bindingId:'wrong'}),[400]);
+   await api('PUT','/api/v1/alarms/draft',save({...rule,schemaVersion:4,kind:'heartbeatTimeout',activationDelayMillis:1000}),[400]);
+   const alarm=await api('PUT','/api/v1/alarms/draft',save(rule));assert.equal(alarm.revisionRowVersion,'4');
+   // Saving the rule invalidates the old artifact; rebuild only after checking references.
+   const changed=structuredClone(model);changed.bindings[0].id='changed-binding';
+   const nextRequest=value=>({...requestModel(value),expectedRevisionRowVersion:'4',expectedArtifactRowVersion:artifact.artifactRowVersion});
+   await api('POST','/api/v1/draft-artifacts',nextRequest(changed),[400]);
+   await api('POST','/api/v1/draft-artifacts',nextRequest(model),[200,201]);
+   const pointEdit={schemaVersion:'1',projectId,revisionId,pointId:'mms-point',type:'analog',name:'MMS status',unit:'',expectedRevisionRowVersion:'4',expectedPointRowVersion:'1',iec104Inputs:[],historyPolicy:{schemaVersion:1,onValueChange:true,onQualityChange:true,periodicMillis:null,maximumGapMillis:null,floatDeadband:0,inputSource:'events'}};
+   const pointDenied=await api('PUT','/api/v1/draft-points',pointEdit,[400]);assert.equal(pointDenied.code,'DRAFT_POINT_INVALID');
+   const channelDenied=await api('PUT','/api/v1/draft-channels',{schemaVersion:'1',projectId,revisionId,channelId:'mms-channel',nodeId,expectedRevisionRowVersion:'4',expectedChannelRowVersion:'1',enabled:false,protocolId:'iec61850',iec104Client:null},[409]);assert.equal(channelDenied.code,'DRAFT_CHANNEL_CONFLICT');
+
+  }
   const query=`projectId=${projectId}&revisionId=${revisionId}&nodeId=${nodeId}`;
   const source=await api("GET",`/api/v1/publication-sources?${query}`);const publicationId="mms-publication";
   await api("POST","/api/v1/activation-tasks",{schemaVersion:"1",projectId,revisionId,nodeId,publicationId,sourceRowVersion:source.sourceRowVersion,artifactRowVersion:source.artifactRowVersion,expectedActualRevision:source.expectedActualRevision},[201]);
@@ -48,6 +64,10 @@ async function main(){let fixture,mms,context,info,csrf="",logs="";const sockets
   const point=await until(async()=>{try{return await api("GET",pointPath,undefined,[200,404]);}catch{return null;}},p=>p?.availability==="current"&&p.point?.quality?.raw?.protocol==="iec61850","MMS point current",30000);
   assert.equal(point.configRevision,revisionId);assert.equal(point.point.value.kind,"singlePoint");assert.ok(point.point.sourceTime);
   const before=await until(()=>control("event-status"),p=>p.persisted>=2&&p.persisted===p.unique&&p.queued===0,"MMS SOE locallyPersisted and drained",30000);assert.equal(before.first.quality.raw.protocol,"iec61850");assert.ok(before.first.sourceTime);assert.equal(before.first.effectiveConfigRevision,revisionId);assert.equal(before.first._sourceProtocol,undefined);
+  if(process.env.POWERCOMMSCADA_MMS_ALARMS==='1') {
+   const events=await until(()=>api('GET',`/api/v1/alarms/events?projectId=${projectId}&ruleId=mms-alarm&afterOrdinal=0&limit=100`),body=>body.events.some(item=>item.transition.kind==='activated')&&body.events.some(item=>item.transition.kind==='recovered'),'MMS live alarm activation and recovery',30000);
+   for(const item of events.events){assert.equal(item.transition.point.quality.raw.protocol,'iec61850');assert.ok(item.transition.point.sourceTime);assert.equal(item.transition.point.bindingId,'mms-binding');}
+  }
   const savedPath=path.join(path.dirname(info.forwardLog),"forward-data/applied.json");
   const saved=fs.readFileSync(savedPath);const savedModel=JSON.parse(Buffer.from(JSON.parse(saved).projectModelBase64,"base64"));
   assert.equal(savedModel.iec61850Resources[0].sha256,hash);assert.equal(savedModel.iec61850Resources[0].contentBase64,scd.toString("base64"));

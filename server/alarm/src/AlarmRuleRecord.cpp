@@ -1,6 +1,7 @@
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
 
@@ -16,6 +17,8 @@ bool fail(QStringView message, QString *error)
 QString kindName(AlarmConditionKind kind)
 {
     switch (kind) {
+    case AlarmConditionKind::Compound: return QStringLiteral("compound");
+    case AlarmConditionKind::HeartbeatTimeout: return QStringLiteral("heartbeatTimeout");
     case AlarmConditionKind::BooleanEquals: return QStringLiteral("booleanEquals");
     case AlarmConditionKind::DoublePointEquals: return QStringLiteral("doublePointEquals");
     case AlarmConditionKind::AnalogHigh: return QStringLiteral("analogHigh");
@@ -29,7 +32,7 @@ QString kindName(AlarmConditionKind kind)
 bool parseKind(QStringView text, AlarmConditionKind *kind)
 {
     for (auto candidate : {AlarmConditionKind::BooleanEquals, AlarmConditionKind::DoublePointEquals,
-            AlarmConditionKind::AnalogHigh, AlarmConditionKind::AnalogLow, AlarmConditionKind::QualityAbnormal, AlarmConditionKind::IntegerHigh, AlarmConditionKind::IntegerLow}) {
+            AlarmConditionKind::AnalogHigh, AlarmConditionKind::AnalogLow, AlarmConditionKind::QualityAbnormal, AlarmConditionKind::IntegerHigh, AlarmConditionKind::IntegerLow, AlarmConditionKind::HeartbeatTimeout, AlarmConditionKind::Compound}) {
         if (text == kindName(candidate)) { *kind = candidate; return true; }
     }
     return false;
@@ -57,7 +60,7 @@ QByteArray encodeAlarmRule(const AlarmRule &rule)
     if (!validateAlarmRule(rule)
         || (rule.doublePointValue != realtime::DoublePointState::Off
             && rule.doublePointValue != realtime::DoublePointState::On)) return {};
-    QJsonObject object{{"schemaVersion", !rule.severity.isEmpty() ? 3 : (rule.kind == AlarmConditionKind::IntegerHigh || rule.kind == AlarmConditionKind::IntegerLow) ? 2 : 1}, {"projectId", rule.projectId},
+    QJsonObject object{{"schemaVersion", rule.kind == AlarmConditionKind::Compound ? 5 : rule.kind == AlarmConditionKind::HeartbeatTimeout ? 4 : !rule.severity.isEmpty() ? 3 : (rule.kind == AlarmConditionKind::IntegerHigh || rule.kind == AlarmConditionKind::IntegerLow) ? 2 : 1}, {"projectId", rule.projectId},
         {"nodeId", rule.nodeId}, {"ruleId", rule.ruleId}, {"ruleVersion", rule.ruleVersion},
         {"configRevision", rule.configRevision}, {"pointId", rule.pointId}, {"bindingId", rule.bindingId},
         {"channelId", rule.channelId}, {"kind", kindName(rule.kind)}, {"booleanValue", rule.booleanValue},
@@ -67,6 +70,14 @@ QByteArray encodeAlarmRule(const AlarmRule &rule)
         {"activationDelayMillis", double(rule.activationDelayMillis)},
         {"recoveryDelayMillis", double(rule.recoveryDelayMillis)}};
     if (!rule.severity.isEmpty()) { object["severity"] = rule.severity; object["guidance"] = rule.guidance; }
+    if (rule.kind == AlarmConditionKind::Compound) {
+        object["combination"] = rule.combination == AlarmCombination::All ? "all" : "any";
+        QJsonArray conditions;
+        for (const auto &condition : rule.conditions) conditions.append(QJsonObject{
+            {"kind", kindName(condition.kind)}, {"threshold", condition.threshold == 0.0 ? 0.0 : condition.threshold},
+            {"hysteresis", condition.hysteresis == 0.0 ? 0.0 : condition.hysteresis}});
+        object["conditions"] = conditions;
+    }
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
@@ -82,7 +93,10 @@ bool decodeAlarmRule(QByteArrayView payload, AlarmRule *rule, QString *error)
     QSet<QString> keys{"schemaVersion", "projectId", "nodeId", "ruleId", "ruleVersion",
         "configRevision", "pointId", "bindingId", "channelId", "kind", "booleanValue",
         "doublePointValue", "threshold", "hysteresis", "activationDelayMillis", "recoveryDelayMillis"};
-    const bool presentation = object.value("schemaVersion").toDouble() == 3;
+    const bool compound = object.value("schemaVersion").toDouble() == 5;
+    const bool heartbeat = object.value("schemaVersion").toDouble() == 4;
+    const bool presentation = object.value("schemaVersion").toDouble() == 3 || heartbeat || compound;
+    if (compound) { keys.insert("combination"); keys.insert("conditions"); }
     if (presentation) { keys.insert("severity"); keys.insert("guidance"); }
     if (object.size() != keys.size()) return fail(u"告警规则字段不完整", error);
     for (auto it = object.begin(); it != object.end(); ++it)
@@ -95,6 +109,9 @@ bool decodeAlarmRule(QByteArrayView payload, AlarmRule *rule, QString *error)
         || !readDelay(object.value("activationDelayMillis"), &result.activationDelayMillis)
         || !readDelay(object.value("recoveryDelayMillis"), &result.recoveryDelayMillis))
         return fail(u"告警规则版本、条件或参数无效", error);
+    if (compound != (result.kind == AlarmConditionKind::Compound)) return fail(u"复合条件须使用版本5", error);
+    if (heartbeat != (result.kind == AlarmConditionKind::HeartbeatTimeout))
+        return fail(u"心跳规则须使用版本4", error);
     const bool integerRule = result.kind == AlarmConditionKind::IntegerHigh || result.kind == AlarmConditionKind::IntegerLow;
     if (!presentation && object.value("schemaVersion").toDouble() != (integerRule ? 2 : 1))
         return fail(u"告警规则版本与数值类型不匹配", error);
@@ -117,6 +134,20 @@ bool decodeAlarmRule(QByteArrayView payload, AlarmRule *rule, QString *error)
     result.doublePointValue = doublePoint == u"off" ? realtime::DoublePointState::Off : realtime::DoublePointState::On;
     result.threshold = object.value("threshold").toDouble();
     result.hysteresis = object.value("hysteresis").toDouble();
+    if (compound) {
+        const auto combination = object["combination"].toString();
+        if ((combination != u"all" && combination != u"any") || !object["conditions"].isArray()
+            || object["conditions"].toArray().size() < 2 || object["conditions"].toArray().size() > 8)
+            return fail(u"复合条件组合或数量无效", error);
+        result.combination = combination == u"all" ? AlarmCombination::All : AlarmCombination::Any;
+        for (const auto &value : object["conditions"].toArray()) {
+            const auto item = value.toObject(); AlarmNumericCondition condition;
+            if (!value.isObject() || item.size() != 3 || !item["threshold"].isDouble() || !item["hysteresis"].isDouble()
+                || !parseKind(item["kind"].toString(), &condition.kind)) return fail(u"复合子条件字段无效", error);
+            condition.threshold = item["threshold"].toDouble(); condition.hysteresis = item["hysteresis"].toDouble();
+            result.conditions.append(condition);
+        }
+    }
     if (!validateAlarmRule(result)) return fail(u"告警规则标识、条件或边界无效", error);
     *rule = std::move(result);
     if (error) error->clear();

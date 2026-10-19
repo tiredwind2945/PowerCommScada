@@ -40,7 +40,7 @@ struct Query {
     qsizetype limit = 100;
     alarm::AlarmRuleRecord record;
     alarm::AlarmTransitionQuery historyQuery;
-    QString reason;quint64 durationSeconds=0;
+    QString reason;quint64 durationSeconds=0;bool ruleScope=false;
 };
 std::optional<Query> parseHistory(const transport::HttpRequest &request)
 {
@@ -83,7 +83,7 @@ std::optional<Query> parseHistory(const transport::HttpRequest &request)
     if(!alarm::validateAlarmTransitionQuery(query))return std::nullopt;
     result.projectId=query.projectId;result.pointId=query.pointId;return result;
 }
-std::optional<Query> parse(const transport::HttpRequest &request, bool draft, bool save, bool events, bool ack, bool recovery, bool replay, bool shelve=false)
+std::optional<Query> parse(const transport::HttpRequest &request, bool draft, bool save, bool events, bool ack, bool recovery, bool replay, bool shelve=false, bool maintenance=false)
 {
     Query result;
     if(replay && request.method!=QStringLiteral("GET"))return std::nullopt;
@@ -97,6 +97,7 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool draft, bo
         const auto object = document.object();
         QSet<QString> keys = save ? QSet<QString>{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("revisionId"),QStringLiteral("expectedRevisionRowVersion"),QStringLiteral("expectedRuleRowVersion"),QStringLiteral("enabled"),QStringLiteral("rule")}
             : QSet<QString>{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("ruleId"),QStringLiteral("occurrenceId"),QStringLiteral("acknowledgementId"),QStringLiteral("expectedRowVersion")};
+        if(maintenance){keys.insert("scope");if(object["scope"]!="rule")return std::nullopt;result.ruleScope=true;}
         if(shelve){
             keys.insert("durationSeconds");keys.insert("reason");
             const auto duration=object["durationSeconds"].toDouble(-1);
@@ -105,7 +106,7 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool draft, bo
             alarm::AlarmShelving test{"occurrence","operation","operator",result.reason,{0,0},{qint64(result.durationSeconds),0}};
             if(!alarm::validateAlarmShelving(test))return std::nullopt;
         }
-        if (object.size() != keys.size() || object.value(QStringLiteral("schemaVersion")) != QJsonValue(1)) return std::nullopt;
+        if (object.size() != keys.size() || object.value(QStringLiteral("schemaVersion")) != QJsonValue(maintenance?2:1)) return std::nullopt;
         for (auto it = object.begin(); it != object.end(); ++it) if (!keys.contains(it.key())) return std::nullopt;
         result.projectId = object.value(QStringLiteral("projectId")).toString();
         if (save) {
@@ -125,7 +126,7 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool draft, bo
             result.ruleId = object.value(QStringLiteral("ruleId")).toString();
             result.occurrenceId = object.value(QStringLiteral("occurrenceId")).toString();
             result.acknowledgementId = object.value(QStringLiteral("acknowledgementId")).toString();
-            if (!validId(result.occurrenceId) || !validId(result.acknowledgementId)
+            if ((maintenance&&result.occurrenceId!=result.ruleId) || !validId(result.occurrenceId) || !validId(result.acknowledgementId)
                 || !object.value(QStringLiteral("expectedRowVersion")).isString()
                 || !version(object.value(QStringLiteral("expectedRowVersion")).toString(), &result.expectedState)
                 || !result.expectedState || result.expectedState == std::numeric_limits<quint64>::max()) return std::nullopt;
@@ -224,6 +225,8 @@ public:
     DbResult<std::optional<alarm::AlarmRuntimeRecord>> state(const alarm::AlarmRule &rule) override { return runtime->findState(rule); }
     DbResult<QVector<alarm::AlarmRuntimeRecord>> states(QStringView p,QStringView r) override { return runtime->listStates(p,r,alarm::MaximumAlarmRuntimeRules); }
     DbResult<QVector<alarm::AlarmTransitionRecord>> events(QStringView p,QStringView r,QStringView id,qsizetype limit,quint64 after) override { return runtime->listTransitions(p,r,id,limit,after); }
+    DbResult<alarm::AlarmTransitionSnapshot> exportSnapshot(const alarm::AlarmTransitionQuery &query,
+        const std::function<bool()> &authorize) override { return runtime->exportTransitions(query, authorize); }
     DbResult<alarm::AlarmTransitionPage> history(const alarm::AlarmTransitionQuery &query) override { return runtime->queryTransitions(query); }
     DbResult<QVector<alarm::AlarmRecoveryStoredRecord>> recovery(QStringView p,QStringView point,qsizetype limit,quint64 after) override { return recovered->query(p,point,limit,after); }
     DbResult<QVector<alarm::AlarmRecoveryAnchorView>> anchors(QStringView p,QStringView point,qsizetype limit,quint64 after) override
@@ -292,12 +295,14 @@ QFuture<transport::HttpResponse> AlarmHttpApi::draft(const transport::HttpReques
 QFuture<transport::HttpResponse> AlarmHttpApi::saveDraft(const transport::HttpRequest &r){return handle(r,Operation::Save);}
 QFuture<transport::HttpResponse> AlarmHttpApi::states(const transport::HttpRequest &r){return handle(r,Operation::States);}
 QFuture<transport::HttpResponse> AlarmHttpApi::events(const transport::HttpRequest &r){return handle(r,Operation::Events);}
+QFuture<transport::HttpResponse> AlarmHttpApi::historySnapshotExport(const transport::HttpRequest &r){return handle(r,Operation::HistorySnapshotExport);}
 QFuture<transport::HttpResponse> AlarmHttpApi::historyExport(const transport::HttpRequest &r){return handle(r,Operation::HistoryExport);}
 QFuture<transport::HttpResponse> AlarmHttpApi::history(const transport::HttpRequest &r){return handle(r,Operation::History);}
 QFuture<transport::HttpResponse> AlarmHttpApi::recovery(const transport::HttpRequest &r){return handle(r,Operation::Recovery);}
 QFuture<transport::HttpResponse> AlarmHttpApi::anchors(const transport::HttpRequest &r){return handle(r,Operation::Anchors);}
 QFuture<transport::HttpResponse> AlarmHttpApi::anchorReplay(const transport::HttpRequest &r){return handle(r,Operation::AnchorReplay);}
 QFuture<transport::HttpResponse> AlarmHttpApi::checkpointReplay(const transport::HttpRequest &r){return handle(r,Operation::CheckpointReplay);}
+QFuture<transport::HttpResponse> AlarmHttpApi::maintenance(const transport::HttpRequest &r){return handle(r,Operation::Maintenance);}
 QFuture<transport::HttpResponse> AlarmHttpApi::shelve(const transport::HttpRequest &r){return handle(r,Operation::Shelve);}
 QFuture<transport::HttpResponse> AlarmHttpApi::acknowledge(const transport::HttpRequest &r){return handle(r,Operation::Acknowledge);}
 QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpRequest &request,Operation operation)
@@ -305,15 +310,15 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
     const auto context=responseContext(request);
     const QString auditSource=request.peerAddress.isEmpty()?QStringLiteral("http.unknown"):
         QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
-    const bool shelve=operation==Operation::Shelve,save=operation==Operation::Save,ack=operation==Operation::Acknowledge || shelve,draft=operation==Operation::Draft || save,eventList=operation==Operation::Events,exportHistory=operation==Operation::HistoryExport,historyList=operation==Operation::History || exportHistory,recovery=operation==Operation::Recovery,anchors=operation==Operation::Anchors,checkpointReplay=operation==Operation::CheckpointReplay,replay=operation==Operation::AnchorReplay || checkpointReplay;
+    const bool maintenance=operation==Operation::Maintenance,shelve=operation==Operation::Shelve||maintenance,save=operation==Operation::Save,ack=operation==Operation::Acknowledge || shelve,draft=operation==Operation::Draft || save,eventList=operation==Operation::Events,snapshotExport=operation==Operation::HistorySnapshotExport,exportHistory=operation==Operation::HistoryExport || snapshotExport,historyList=operation==Operation::History || exportHistory,recovery=operation==Operation::Recovery,anchors=operation==Operation::Anchors,checkpointReplay=operation==Operation::CheckpointReplay,replay=operation==Operation::AnchorReplay || checkpointReplay;
     if ((save || ack) && !originAllowed(request,m_policy)) return ready(error(context,403,QStringLiteral("AUTH_ORIGIN_REJECTED"),QStringLiteral("请求来源不受信任")));
     auto session=cookie(request,kSessionCookieName);
     if(session.state!=CookieState::Found || !canonicalToken(session.value)){wipe(session.value);auto response=error(context,401,QStringLiteral("AUTH_SESSION_INVALID"),QStringLiteral("登录会话无效或已过期"));addClearedCookies(&response);return ready(response);}
     if(save || ack){auto supplied=request.headers.value(QStringLiteral("x-csrf-token")).toLatin1();auto expected=csrfToken(session.value);const bool okay=canonicalToken(supplied)&&constantTimeEqual(supplied,expected);wipe(supplied);wipe(expected);if(!okay){wipe(session.value);return ready(error(context,403,QStringLiteral("AUTH_CSRF_REJECTED"),QStringLiteral("请求安全校验失败")));}}
-    auto query=historyList?parseHistory(request):parse(request,draft,save,eventList,ack,recovery||anchors,replay,shelve);if(!query){wipe(session.value);return ready(error(context,400,QStringLiteral("ALARM_INVALID"),QStringLiteral("告警请求参数无效")));}
+    auto query=historyList?parseHistory(request):parse(request,draft,save,eventList,ack,recovery||anchors,replay,shelve,maintenance);if(!query || (snapshotExport && (query->historyQuery.afterOrdinal != 0 || query->historyQuery.limit != alarm::MaximumAlarmHistoryPageRows))){wipe(session.value);return ready(error(context,400,QStringLiteral("ALARM_INVALID"),QStringLiteral("告警请求参数无效")));}
     {QMutexLocker lock(&m_mutex);if(m_stopping || m_inFlight>=MaximumInFlight){++m_rejected;wipe(session.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();QString token=QString::fromLatin1(session.value);wipe(session.value);
-    m_pool.start(QRunnable::create([this,promise,context,auditSource,query=*query,operation,draft,save,ack,shelve,eventList,historyList,exportHistory,recovery,anchors,replay,checkpointReplay,token=std::move(token)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,auditSource,query=*query,operation,draft,save,ack,shelve,eventList,historyList,exportHistory,snapshotExport,recovery,anchors,replay,checkpointReplay,token=std::move(token)]()mutable{
         struct End{AlarmHttpApi*self;QString&token;~End(){wipe(token);QMutexLocker lock(&self->m_mutex);--self->m_inFlight;}}end{this,token};
         const auto execute=[&]() -> transport::HttpResponse {
             {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
@@ -328,18 +333,28 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
             auto project=backend->project(query.projectId);if(!project)return storageError(context,project.error());
             if(!project.value()||project.value()->projectId!=query.projectId||project.value()->status==project::ProjectStatus::Disabled)return error(context,404,QStringLiteral("ALARM_NOT_FOUND"),QStringLiteral("工程不存在"));
             if(historyList){
-                auto page=backend->history(query.historyQuery);if(!page)return storageError(context,page.error());
-                if(!alarm::validateAlarmTransitionPage(query.historyQuery,page.value()))return unavailableResponse(context,false);
-                auto object=alarm::encodeAlarmTransitionHistoryJson(query.historyQuery,page.value());
-                if(object.isEmpty())return storageError(context,{persistence::DbErrorCode::CapacityExceeded,{},{},false});
-                if(QJsonDocument(object).toJson(QJsonDocument::Compact).size()>alarm::MaximumAlarmHistoryReportBytes)return storageError(context,{persistence::DbErrorCode::CapacityExceeded,{},{},false});
+                QJsonObject object;
+                if (snapshotExport) {
+                    const auto authorize = [&] {
+                        { QMutexLocker lock(&m_mutex); if (m_stopping) return false; }
+                        const auto latest = current();
+                        return validSession(latest) && exportAllowed(latest, requestedPoint);
+                    };
+                    auto snapshot = backend->exportSnapshot(query.historyQuery, authorize);
+                    if (!snapshot) return storageError(context, snapshot.error());
+                    object = alarm::encodeAlarmTransitionSnapshotJson(query.historyQuery, snapshot.value());
+                } else {
+                    auto page=backend->history(query.historyQuery);if(!page)return storageError(context,page.error());
+                    object=alarm::encodeAlarmTransitionHistoryJson(query.historyQuery,page.value());
+                }
+                if(object.isEmpty())return unavailableResponse(context,false);
                 auto enabled=backend->project(query.projectId);if(!enabled)return storageError(context,enabled.error());
                 if(!enabled.value()||enabled.value()->projectId!=query.projectId||enabled.value()->status==project::ProjectStatus::Disabled)return error(context,404,QStringLiteral("ALARM_NOT_FOUND"),QStringLiteral("工程不存在"));
                 authorization=current();if(!validSession(authorization))return authError(authorization);
                 if(!allowed(authorization,permission,requestedPoint))return forbidden(context);
                 if(exportHistory && !exportAllowed(authorization,requestedPoint))return forbidden(context);
                 auto response=json(std::move(object));
-                if(exportHistory)response.headers.push_back({QByteArrayLiteral("Content-Disposition"),QByteArrayLiteral("attachment; filename=\"alarm-history-page.json\"")});
+                if(exportHistory)response.headers.push_back({QByteArrayLiteral("Content-Disposition"),snapshotExport ? QByteArrayLiteral("attachment; filename=\"alarm-history-snapshot.json\"") : QByteArrayLiteral("attachment; filename=\"alarm-history-page.json\"")});
                 return response;
             }
             if(replay){
@@ -432,12 +447,12 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
             if(eventList||ack||!query.ruleId.isEmpty()){
                 auto selected=backend->rule(query.projectId,query.revisionId,query.ruleId);if(!selected)return storageError(context,selected.error());if(!selected.value()||!recordValid(selected.value()->rule)||selected.value()->rule.ruleId!=query.ruleId)return error(context,404,QStringLiteral("ALARM_NOT_FOUND"),QStringLiteral("当前修订中没有该规则"));const auto selectedRule=selected.value()->rule;
                 if(!allowed(authorization,permission,selectedRule))return forbidden(context);
-                if(ack){if(!m_acknowledge)return unavailableResponse(context,false);auto stored=backend->state(selectedRule);if(!stored)return storageError(context,stored.error());if(!stored.value()||!alarm::validateAlarmRuntimeRecord(*stored.value())||alarm::alarmRuleFingerprint(stored.value()->rule)!=alarm::alarmRuleFingerprint(selectedRule)||stored.value()->state.occurrenceId!=query.occurrenceId)return error(context,409,QStringLiteral("ALARM_VERSION_CONFLICT"),QStringLiteral("发生实例已变化，请重新查询"));authorization=current();if(!validSession(authorization))return authError(authorization);if(!allowed(authorization,permission,selectedRule))return forbidden(context);if(auto failure=verifyBaseline())return *failure;const auto now=QDateTime::currentDateTimeUtc();alarm::AlarmAcknowledgement acknowledgement{query.occurrenceId,authorization.success->user.userId,query.acknowledgementId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U}};acknowledgement.auditContext.requestId=context.requestId;acknowledgement.auditContext.sourceId=auditSource;acknowledgement.auditContext.sessionId=authorization.success->session.sessionId;acknowledgement.auditContext.authzVersion=authorization.success->user.authzVersion;
+                if(ack){if(!m_acknowledge)return unavailableResponse(context,false);auto stored=backend->state(selectedRule);if(!stored)return storageError(context,stored.error());if(!stored.value()||!alarm::validateAlarmRuntimeRecord(*stored.value())||alarm::alarmRuleFingerprint(stored.value()->rule)!=alarm::alarmRuleFingerprint(selectedRule)||(!query.ruleScope&&stored.value()->state.occurrenceId!=query.occurrenceId))return error(context,409,QStringLiteral("ALARM_VERSION_CONFLICT"),QStringLiteral("发生实例已变化，请重新查询"));authorization=current();if(!validSession(authorization))return authError(authorization);if(!allowed(authorization,permission,selectedRule))return forbidden(context);if(auto failure=verifyBaseline())return *failure;const auto now=QDateTime::currentDateTimeUtc();alarm::AlarmAcknowledgement acknowledgement{query.occurrenceId,authorization.success->user.userId,query.acknowledgementId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U}};acknowledgement.auditContext.requestId=context.requestId;acknowledgement.auditContext.sourceId=auditSource;acknowledgement.auditContext.sessionId=authorization.success->session.sessionId;acknowledgement.auditContext.authzVersion=authorization.success->user.authzVersion;
                     if(shelve&&query.durationSeconds>0&&(!m_available||!m_available(selectedRule)))return error(context,409,QStringLiteral("ALARM_SOURCE_NOT_CURRENT"),QStringLiteral("告警来源尚未同步，不能新建搁置"));
                     if(shelve){acknowledgement.shelving=alarm::AlarmShelving{query.occurrenceId,query.acknowledgementId,acknowledgement.operatorId,query.reason,
-                        acknowledgement.time,{acknowledgement.time.seconds+qint64(query.durationSeconds),acknowledgement.time.nanos},acknowledgement.auditContext};}
+                        acknowledgement.time,{acknowledgement.time.seconds+qint64(query.durationSeconds),acknowledgement.time.nanos},acknowledgement.auditContext,query.ruleScope};}
                     auto latestAuthorization=[current,selectedRule,permission](){const auto session=current();return allowed(session,permission,selectedRule);};
-                    auto completion=m_acknowledge(selectedRule,acknowledgement,query.expectedState,std::move(latestAuthorization));if(!completion.isValid())return unavailableResponse(context,false);QDeadlineTimer timeout(20000);while(!completion.isFinished()&&!timeout.hasExpired())QThread::msleep(2);if(!completion.isFinished())return error(context,503,QStringLiteral("ALARM_WRITE_RESULT_UNKNOWN"),QStringLiteral("确认结果尚未完成，请重新查询核验"));auto result=completion.result();if(!result)return storageError(context,result.error());if(!alarm::validateAlarmRuntimeRecord(result.value())||alarm::alarmRuleFingerprint(result.value().rule)!=alarm::alarmRuleFingerprint(selectedRule)||result.value().state.occurrenceId!=query.occurrenceId||(!shelve&&!result.value().state.acknowledged)||(shelve&&(!result.value().state.shelving||result.value().state.shelving->operationId!=query.acknowledgementId)))return unavailableResponse(context,false);authorization=current();if(!validSession(authorization))return authError(authorization);if(!allowed(authorization,permission,selectedRule))return forbidden(context);if(auto failure=verifyBaseline())return *failure;const auto &record=result.value();auto publicRecord=alarm::encodeAlarmStateJson(record);if(record.state.shelving){auto state=publicRecord["state"].toObject();const auto now=QDateTime::currentDateTimeUtc();state["shelvingActive"]=alarm::alarmShelvingActive(*record.state.shelving,record.state.occurrenceId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U});publicRecord["state"]=state;}if(!m_available||!m_available(record.rule)){auto state=publicRecord.value(QStringLiteral("state")).toObject();state.insert(QStringLiteral("synchronized"),false);state.insert(QStringLiteral("indeterminate"),true);state.insert(QStringLiteral("pendingActive"),QJsonValue(QJsonValue::Null));state.insert(QStringLiteral("pendingSince"),QJsonValue(QJsonValue::Null));publicRecord.insert(QStringLiteral("state"),state);}responseBase.insert(QStringLiteral("record"),publicRecord);return json(responseBase);}
+                    auto completion=m_acknowledge(selectedRule,acknowledgement,query.expectedState,std::move(latestAuthorization));if(!completion.isValid())return unavailableResponse(context,false);QDeadlineTimer timeout(20000);while(!completion.isFinished()&&!timeout.hasExpired())QThread::msleep(2);if(!completion.isFinished())return error(context,503,QStringLiteral("ALARM_WRITE_RESULT_UNKNOWN"),QStringLiteral("确认结果尚未完成，请重新查询核验"));auto result=completion.result();if(!result)return storageError(context,result.error());if(!alarm::validateAlarmRuntimeRecord(result.value())||alarm::alarmRuleFingerprint(result.value().rule)!=alarm::alarmRuleFingerprint(selectedRule)||(!query.ruleScope&&result.value().state.occurrenceId!=query.occurrenceId)||(!shelve&&!result.value().state.acknowledged)||(shelve&&(!result.value().state.shelving||result.value().state.shelving->operationId!=query.acknowledgementId||result.value().state.shelving->ruleScope!=query.ruleScope)))return unavailableResponse(context,false);authorization=current();if(!validSession(authorization))return authError(authorization);if(!allowed(authorization,permission,selectedRule))return forbidden(context);if(auto failure=verifyBaseline())return *failure;const auto &record=result.value();auto publicRecord=alarm::encodeAlarmStateJson(record);if(record.state.shelving){auto state=publicRecord["state"].toObject();const auto now=QDateTime::currentDateTimeUtc();state["shelvingActive"]=alarm::alarmShelvingActive(*record.state.shelving,record.state.occurrenceId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U});publicRecord["state"]=state;}if(!m_available||!m_available(record.rule)){auto state=publicRecord.value(QStringLiteral("state")).toObject();state.insert(QStringLiteral("synchronized"),false);state.insert(QStringLiteral("indeterminate"),true);state.insert(QStringLiteral("pendingActive"),QJsonValue(QJsonValue::Null));state.insert(QStringLiteral("pendingSince"),QJsonValue(QJsonValue::Null));publicRecord.insert(QStringLiteral("state"),state);}responseBase.insert(QStringLiteral("record"),publicRecord);return json(responseBase);}
                 if(eventList){auto rows=backend->events(query.projectId,query.revisionId,query.ruleId,query.limit,query.afterOrdinal);if(!rows)return storageError(context,rows.error());if(rows.value().size()>query.limit)return unavailableResponse(context,false);QJsonArray array;quint64 previous=query.afterOrdinal;for(const auto &row:rows.value()){if(!recordValid(row.rule)||alarm::alarmRuleFingerprint(row.rule)!=alarm::alarmRuleFingerprint(selectedRule)||row.ordinal<=previous||!alarm::validateAlarmTransition(row.rule,row.transition))return unavailableResponse(context,false);previous=row.ordinal;array.append(alarm::encodeAlarmTransitionJson(row));}if(auto failure=verifyBaseline())return *failure;authorization=current();if(!validSession(authorization))return authError(authorization);if(!allowed(authorization,permission,selectedRule))return forbidden(context);responseBase.insert(QStringLiteral("events"),array);responseBase.insert(QStringLiteral("nextAfterOrdinal"),rows.value().size()==query.limit?QJsonValue(QString::number(previous)):QJsonValue(QJsonValue::Null));return json(responseBase);}
             }
             auto rows=backend->states(query.projectId,query.revisionId);if(!rows)return storageError(context,rows.error());if(rows.value().size()>alarm::MaximumAlarmRuntimeRules)return unavailableResponse(context,false);QVector<alarm::AlarmRuntimeRecord> visible;QSet<QString> ids;for(const auto &record:rows.value()){if(!recordValid(record.rule)||!alarm::validateAlarmRuntimeRecord(record)||ids.contains(record.rule.ruleId))return unavailableResponse(context,false);ids.insert(record.rule.ruleId);if((query.ruleId.isEmpty()||record.rule.ruleId==query.ruleId)&&allowed(authorization,permission,record.rule))visible.append(record);}if(auto failure=verifyBaseline())return *failure;authorization=current();if(!validSession(authorization))return authError(authorization);if(!anyScope(authorization,permission,query.projectId))return forbidden(context);QJsonArray array;for(auto &record:visible){if(!allowed(authorization,permission,record.rule))return forbidden(context);auto publicRecord=alarm::encodeAlarmStateJson(record);if(record.state.shelving){auto state=publicRecord["state"].toObject();const auto now=QDateTime::currentDateTimeUtc();state["shelvingActive"]=alarm::alarmShelvingActive(*record.state.shelving,record.state.occurrenceId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U});publicRecord["state"]=state;}if(!m_available||!m_available(record.rule)){auto state=publicRecord.value(QStringLiteral("state")).toObject();state.insert(QStringLiteral("synchronized"),false);state.insert(QStringLiteral("indeterminate"),true);state.insert(QStringLiteral("pendingActive"),QJsonValue(QJsonValue::Null));state.insert(QStringLiteral("pendingSince"),QJsonValue(QJsonValue::Null));publicRecord.insert(QStringLiteral("state"),state);}array.append(publicRecord);}responseBase.insert(QStringLiteral("states"),array);return json(responseBase);

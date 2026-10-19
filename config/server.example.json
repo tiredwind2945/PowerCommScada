@@ -8,7 +8,8 @@
     "enabled": false
   },
   "control": {
-    "enabled": false
+    "enabled": false,
+    "protocolEnabled": false
   },
   "cadConversion": {
     "enabled": false

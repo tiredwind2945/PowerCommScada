@@ -37,6 +37,7 @@
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/app/ControlHttpApi.h"
 #include "powercommscada/app/AutomaticScenePipeline.h"
+#include "powercommscada/app/ControlFeedbackPipeline.h"
 #include "powercommscada/app/PointDiagnosticsHttpApi.h"
 #include "powercommscada/app/ControlForwardBridge.h"
 #include "powercommscada/app/ForwardingHttpApi.h"
@@ -293,6 +294,7 @@ bool Application::start(QString *error)
         m_alarmBoundaryConnection = connect(m_forwardIngress.get(), &ForwardIngress::alarmBoundaryAccepted, this,
             [this](std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot) {
                 if(m_automaticScenes)m_automaticScenes->invalidate();
+                if(m_controlFeedback&&snapshot)m_controlFeedback->boundary(snapshot->identity.projectId,snapshot->identity.nodeId);
                 if (!snapshot || !m_alarmPipeline) return;
                 if (!m_alarmPipeline->boundary(snapshot)) {
                     m_alarmPipeline->stale(snapshot->identity.projectId, snapshot->identity.nodeId);
@@ -301,6 +303,7 @@ bool Application::start(QString *error)
             });
         m_alarmBatchConnection = connect(m_forwardIngress.get(), &ForwardIngress::alarmBatchAccepted, this,
             [this](const realtime::PointPartitionBatch &batch) {
+                if(m_controlFeedback)m_controlFeedback->live(batch);
                 if(m_automaticScenes)m_automaticScenes->live(batch);
                 if (m_alarmPipeline && !m_alarmPipeline->live(batch)) {
                     m_alarmPipeline->stale(batch.identity.projectId, batch.identity.nodeId);
@@ -311,6 +314,7 @@ bool Application::start(QString *error)
             [this](const QString &node, const QString &project) {
                 const auto snapshot = m_forwardIngress->pointSnapshot(node, project);
                 if(m_automaticScenes&&(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current))m_automaticScenes->invalidate();
+                if(m_controlFeedback&&(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current))m_controlFeedback->boundary(project,node);
                 if (m_alarmPipeline && (!snapshot || snapshot->availability != realtime::PartitionAvailability::Current))
                     m_alarmPipeline->stale(project, node);
             });
@@ -479,6 +483,8 @@ bool Application::start(QString *error)
         if (m_config.controlEnabled && m_authentication)
             supportedOptionalCapabilities.insert(QStringLiteral("controlSimulationV1"));
         if (m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlAutomaticSimulationV1"));
+        if (m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlContextV1"));
+        if (m_config.protocolControlEnabled && m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlProtocolV1"));
         if (!m_forwardIngress->setAlarmAnchorPersister(std::move(anchorPersister))
             || !m_forwardIngress->setSupportedOptionalCapabilities(std::move(supportedOptionalCapabilities))) {
             if (error) *error = QStringLiteral("Forward 宿主能力必须在停服时配置");
@@ -529,6 +535,7 @@ bool Application::start(QString *error)
     if (m_screenHttpApi) m_screenHttpApi->resume();
     if (m_equipmentHttpApi) m_equipmentHttpApi->resume();
     if (m_engineeringHttpApi) m_engineeringHttpApi->resume();
+    if (m_controlFeedback) m_controlFeedback->resume();
     if (m_automaticScenes) m_automaticScenes->resume();
     if (m_controlHttpApi) m_controlHttpApi->resume();
     if (m_forwardingHttpApi) m_forwardingHttpApi->resume();
@@ -546,7 +553,8 @@ bool Application::start(QString *error)
         if (m_screenHttpApi) m_screenHttpApi->stop();
         if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
         if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
-        if (m_automaticScenes) m_automaticScenes->stop();
+        if (m_controlFeedback) m_controlFeedback->stop();
+    if (m_automaticScenes) m_automaticScenes->stop();
         if (m_controlHttpApi) m_controlHttpApi->stop();
     if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
         if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
@@ -597,6 +605,7 @@ void Application::stop()
     if (m_screenHttpApi) m_screenHttpApi->stop();
     if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
     if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
+    if (m_controlFeedback) m_controlFeedback->stop();
     if (m_automaticScenes) m_automaticScenes->stop();
     if (m_controlHttpApi) m_controlHttpApi->stop();
     if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
@@ -877,19 +886,24 @@ void Application::registerRoutes()
             return HealthCheckResult{m_forwardingHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_forwardingHttpApi->inFlight()).arg(m_forwardingHttpApi->rejectedCount())};
         });
+        const auto controlRuntime=[this](QStringView project,const control::ControlTarget &target){
+            auto state=readControlRuntime(m_forwardIngress.get(),project,target);
+            if(state)state->feedbackMonitoring=m_controlFeedback&&m_controlFeedback->healthy();return state;
+        };
+        m_controlFeedback=std::make_unique<ControlFeedbackPipeline>(createMySqlControlHttpBackendFactory(m_config.identity,m_secrets),controlRuntime,m_config.controlEnabled);
+        m_health.addCheck("control-feedback",[this]{return HealthCheckResult{m_controlFeedback->healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),QStringLiteral("rejected=%1; simulationOnly=true").arg(m_controlFeedback->rejectedCount())};});
         m_automaticScenes = std::make_unique<AutomaticScenePipeline>(
             createMySqlControlHttpBackendFactory(m_config.identity,m_secrets),
-            [this](QStringView project,const control::ControlTarget &target){return readControlRuntime(m_forwardIngress.get(),project,target);},
-            [this](const control::ControlCommand &command,std::function<bool()> authorize){return dispatchControl(m_forwardIngress.get(),command,std::move(authorize));},m_config.controlEnabled);
+            controlRuntime,
+            [this](const control::ControlCommand &command,std::function<bool()> authorize){return dispatchControl(m_forwardIngress.get(),command,std::move(authorize));},m_config.controlEnabled,
+            [this](const alarm::AlarmTransition &transition){return m_alarmPipeline?m_alarmPipeline->automationPermit(transition):QString{};});
         m_health.addCheck("automatic-scenes",[this]{return HealthCheckResult{m_automaticScenes->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
             QStringLiteral("enabled=%1; simulationOnly=true; completed=%2; rejected=%3").arg(m_config.controlEnabled).arg(m_automaticScenes->completedCount()).arg(m_automaticScenes->rejectedCount())};});
         m_controlHttpApi = std::make_unique<ControlHttpApi>(*m_authentication, policy,
             createMySqlControlHttpBackendFactory(m_config.identity,m_secrets),
-            [this](QStringView project,const control::ControlTarget &target) {
-                return readControlRuntime(m_forwardIngress.get(),project,target);
-            }, [this](const control::ControlCommand &command,std::function<bool()> authorize) {
+            controlRuntime, [this](const control::ControlCommand &command,std::function<bool()> authorize) {
                 return dispatchControl(m_forwardIngress.get(),command,std::move(authorize));
-            }, m_config.controlEnabled);
+            }, m_config.controlEnabled, m_config.protocolControlEnabled);
         m_transport->addAsyncRoute("GET", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->targets(r);});
         m_transport->addAsyncRoute("PUT", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->saveTargets(r);});
         m_transport->addAsyncRoute("GET", "/api/v1/control/target-operations", [this](const auto &r){return m_controlHttpApi->targetOperation(r);});
@@ -900,7 +914,7 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("POST", "/api/v1/control/approve", [this](const auto &r){return m_controlHttpApi->approve(r);});
         m_transport->addAsyncRoute("POST", "/api/v1/control/cancel", [this](const auto &r){return m_controlHttpApi->cancel(r);});
         m_health.addCheck("control-tasks",[this]{return HealthCheckResult{m_controlHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
-            QStringLiteral("enabled=%1; simulationOnly=true; inFlight=%2; rejected=%3").arg(m_config.controlEnabled).arg(m_controlHttpApi->inFlight()).arg(m_controlHttpApi->rejectedCount())};});
+            QStringLiteral("enabled=%1; protocolEnabled=%2; inFlight=%3; rejected=%4").arg(m_config.controlEnabled).arg(m_config.protocolControlEnabled).arg(m_controlHttpApi->inFlight()).arg(m_controlHttpApi->rejectedCount())};});
         m_engineeringHttpApi = std::make_unique<EngineeringHttpApi>(*m_authentication, policy,
             createMySqlEngineeringBackendFactory(m_config.identity,m_secrets),
             [registrations=m_config.forwardIngress.registrations,enabled=m_config.forwardIngress.enabled](QStringView projectId) {
@@ -948,12 +962,16 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->draft(request); });
         m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/alarms/draft"),
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->saveDraft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v2/alarms/shelve"),
+            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->maintenance(request); });
         m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/alarms/shelve"),
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->shelve(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/states"),
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->states(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/events"),
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->events(request); });
+        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v2/alarms/history-export"),
+            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->historySnapshotExport(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/history-export"),
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->historyExport(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/history"),

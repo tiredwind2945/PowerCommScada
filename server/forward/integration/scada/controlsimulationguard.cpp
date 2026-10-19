@@ -1,6 +1,8 @@
 #include "controlsimulationguard.h"
 #include <QDateTime>
 #include <QStringList>
+#include <QJsonArray>
+#include <QSet>
 #include <QRegularExpression>
 #include <algorithm>
 namespace PowerCommForwarder::Scada {
@@ -40,9 +42,40 @@ bool exact(const QJsonObject&o,std::initializer_list<const char*> keys){if(o.siz
 bool uuid(QString text){static const QRegularExpression p(QStringLiteral("\\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\z"));return p.match(text).hasMatch();}
 bool integer(QString text,qint64*out){static const QRegularExpression p(QStringLiteral("\\A(0|-?[1-9][0-9]*)\\z"));if(!p.match(text).hasMatch())return false;bool ok=false;*out=text.toLongLong(&ok);return ok;}
 }
-bool validSimulationControlCommand(const QJsonObject &c){
+bool validSimulationControlCommand(const QJsonObject &input){
+    auto c=input;
+    if(c.contains("feedbackEvidence")){
+        const auto e=c.take("feedbackEvidence");
+        if(!e.isObject()||!exact(e.toObject(),{"armedAt","protocolCompletedAt","deadline","streamId","baselineSeconds","baselineNanos","sample"})||!c["target"].toObject().contains("feedback"))return false;
+    }
     if(!exact(c,{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline","approver","requestSha256","createdAt","updatedAt","approvedAt","executionGeneration","rowVersion","status","reasonCode","archived"})||c.value("schemaVersion")!=QJsonValue(1))return false;
     auto t=c.value("target").toObject(),p=c.value("parameter").toObject(),a=c.value("actor").toObject(),b=c.value("approver").toObject();
+    // The central authority evaluates inputs again during the existing challenge;
+    // Forward validates and retains the conditions in the immutable command digest.
+    if(t.contains("permissives")){
+        const auto values=t.take("permissives");
+        if(!values.isArray()||values.toArray().size()>4||t.value("equipmentId").toString().isEmpty())return false;
+        QSet<QString> roles,points;
+        static const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
+        for(const auto &value:values.toArray()){
+            const auto p=value.toObject();const auto role=p.value("role").toString(),point=p.value("pointId").toString();
+            bool ok=false;const auto generation=p.value("sourceGeneration").toString().toULongLong(&ok);
+            if(!value.isObject()||!exact(p,{"role","pointId","bindingId","sourceGeneration","expectedValue"})
+                ||!QStringList{"remote","maintenance","fault","permit"}.contains(role)||roles.contains(role)||points.contains(point)
+                ||!id.match(point).hasMatch()||!id.match(p.value("bindingId").toString()).hasMatch()||!p.value("expectedValue").isBool()
+                ||!ok||!generation||QString::number(generation)!=p.value("sourceGeneration").toString())return false;
+            roles.insert(role);points.insert(point);
+        }
+    }
+    if(t.contains("feedback")){
+        const auto value=t.take("feedback");const auto f=value.toObject();bool ok=false;const auto generation=f["sourceGeneration"].toString().toULongLong(&ok);
+        static const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
+        if(!value.isObject()||!exact(f,{"pointId","bindingId","sourceGeneration","expectedValue","timeoutMillis"})
+            ||t["equipmentId"].toString().isEmpty()||!id.match(f["pointId"].toString()).hasMatch()||!id.match(f["bindingId"].toString()).hasMatch()
+            ||f["pointId"]==t["pointId"]||f["bindingId"]==t["targetBindingId"]||!ok||!generation||QString::number(generation)!=f["sourceGeneration"].toString()
+            ||!f["expectedValue"].isBool()||!f["timeoutMillis"].isDouble()||f["timeoutMillis"].toDouble()!=f["timeoutMillis"].toInt(-1)
+            ||f["timeoutMillis"].toInt()<100||f["timeoutMillis"].toInt()>30000||!input.contains("feedbackEvidence"))return false;
+    }
     const bool system=a.value("subjectType")==QJsonValue("system");
     if(system && (t.value("approvalRequired")!=QJsonValue(false) || !c.value("commandId").toString().startsWith("s.")))return false;
     if(!exact(t,{"targetId","equipmentId","nodeId","pointId","targetBindingId","action","parameterType","minimum","maximum","approvalRequired","configRevision","sourceGeneration","enabled","executionMode"})

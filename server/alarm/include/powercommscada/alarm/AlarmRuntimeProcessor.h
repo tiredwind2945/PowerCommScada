@@ -32,6 +32,11 @@ public:
         const realtime::PointPartitionBatch &batch,
         const QVector<AlarmRule> &trustedRules,
         realtime::UtcInstant processedTime);
+    // Requires an existing live machine and a fresh validity fence; never
+    // restores a timer from SQL. The caller owns monotonic timing/session proof.
+    persistence::DbResult<bool> processElapsed(const AlarmRule &rule,
+        quint64 expectedRowVersion, quint64 elapsedMillis,
+        realtime::UtcInstant processedTime, const Authorize &stillCurrent);
     persistence::DbResult<void> markStale(QStringView projectId, QStringView nodeId);
     persistence::DbResult<AlarmRuntimeRecord> acknowledge(
         const AlarmRule &rule, const AlarmAcknowledgement &ack,

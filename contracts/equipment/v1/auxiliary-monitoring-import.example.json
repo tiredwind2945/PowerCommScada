@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "kind": "auxiliaryMonitoringImport",
+  "projectId": "p",
+  "devices": [
+    {
+      "equipmentId": "controller",
+      "auxiliaryMonitoring": {
+        "schemaVersion": 1,
+        "profileId": "fireController",
+        "controllerEquipmentId": "",
+        "circuit": "",
+        "zoneAreaId": "",
+        "externalSystemId": "",
+        "externalObjectId": "",
+        "relatedEquipmentIds": [],
+        "signals": [
+          {
+            "role": "fire",
+            "slotId": "raw",
+            "pointId": "controller-point",
+            "unit": "",
+            "activeValue": false
+          },
+          {
+            "role": "fault",
+            "slotId": "import-fault",
+            "pointId": "extra-fault",
+            "unit": "",
+            "activeValue": true
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "detector",
+      "auxiliaryMonitoring": {
+        "schemaVersion": 1,
+        "profileId": "fireDevice",
+        "controllerEquipmentId": "controller",
+        "circuit": "L-IMPORTED",
+        "zoneAreaId": "z",
+        "externalSystemId": "",
+        "externalObjectId": "",
+        "relatedEquipmentIds": [
+          "camera"
+        ],
+        "signals": [
+          {
+            "role": "fire",
+            "slotId": "raw",
+            "pointId": "detector-point",
+            "unit": "",
+            "activeValue": false
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "camera",
+      "auxiliaryMonitoring": {
+        "schemaVersion": 1,
+        "profileId": "camera",
+        "controllerEquipmentId": "",
+        "circuit": "",
+        "zoneAreaId": "",
+        "externalSystemId": "video",
+        "externalObjectId": "source-001",
+        "relatedEquipmentIds": [],
+        "signals": [
+          {
+            "role": "online",
+            "slotId": "raw",
+            "pointId": "camera-point",
+            "unit": "",
+            "activeValue": true
+          }
+        ]
+      }
+    }
+  ]
+}
