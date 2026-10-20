@@ -66,6 +66,9 @@ ALARMS.push({id:'env-water-alarm',device:'w1',title:'水浸告警',severity:'dan
 
 // Explicit review observations and limits. All history is illustrative fixture data.
 for(const device of DEVICES){
+ // Explicit local control capabilities, separate from observed business status.
+ if(device.type==='air')device.control={writable:true,mode:device.secondary==='自动模式'?'自动':'制冷',modes:['自动','制冷','制热','除湿','送风'],target:24,targetUnit:'℃',minimum:16,maximum:30};
+ if(device.type==='pump')device.control={writable:true,mode:'自动',modes:['自动','手动']};
  device.quality=device.status==='offline'?'stale':'good';
  device.sourceTime=`2026-10-14T${device.status==='offline'?(device.id==='f8'?'09:20:03':'09:26:16'):'09:42:16'}+08:00`;
  device.receivedTime=`2026-10-14T${device.status==='offline'?(device.id==='f8'?'09:20:05':'09:26:18'):'09:42:18'}+08:00`;

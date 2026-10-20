@@ -7,11 +7,11 @@ const PLACEMENT_ROOMS={
 };
 function placementRoom(floor,x,y){return PLACEMENT_ROOMS[floor]?.find(([,left,top,right,bottom])=>x*9.6>left&&x*9.6<right&&y*5.6>top&&y*5.6<bottom)?.[0]||null;}
 function placementDraft(d){return placementEditor.draft[d.id]||{x:d.x,y:d.y,floor:d.floor,room:d.room,placed:d.placed!==false};}
-function placementDevices(){return currentDevices(placementEditor.module);}
+function placementDevices(){return placementEditor.module==='overview'?currentDevices():currentDevices(placementEditor.module);}
 function placementDirty(){return JSON.stringify(placementEditor.draft)!==JSON.stringify(placementEditor.baseline);}
 function openPlacement(){
-  const ds=currentDevices(state.view);
-  placementEditor={site:state.site,module:state.view,floor:state.floor,selected:ds.find(d=>d.id===state.selected)?.id||ds[0]?.id||null,filter:'all',search:'',draft:{},baseline:{},pending:null,closing:false,error:'',message:'选择设备后点击底图放置，也可拖动设备或输入坐标。'};
+  const module=state.modules[state.site].includes(state.view)?state.view:'overview',ds=module==='overview'?currentDevices():currentDevices(module);
+  placementEditor={site:state.site,module,floor:state.floor,selected:ds.find(d=>d.id===state.selected)?.id||ds[0]?.id||null,filter:'all',search:'',draft:{},baseline:{},pending:null,closing:false,error:'',message:'选择设备后点击底图放置，也可拖动设备或输入坐标。'};
   for(const d of ds)placementEditor.draft[d.id]={x:d.x,y:d.y,floor:d.floor,room:d.room,placed:d.placed!==false};
   placementEditor.baseline=JSON.parse(JSON.stringify(placementEditor.draft));
   openOverlay('<section class="placement-workbench" role="dialog" aria-modal="true" aria-labelledby="placement-title"></section>');
