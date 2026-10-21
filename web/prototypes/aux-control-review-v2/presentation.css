@@ -67,3 +67,13 @@ html[data-presentation="true"] .station-view-body>:is(.station-scene,.site-plan)
   html[data-presentation="true"] .heading-actions .overview-viewbar{width:100%}
 }
 @media(max-width:480px){.topbar:has(.presentation-trigger) .demo-tag{display:none}}
+
+/* Pending results and exit remain reachable outside the hidden application header. */
+.presentation-controls{position:fixed;z-index:40;top:18px;right:max(24px,2.5vw);display:flex;align-items:center;gap:10px}
+.presentation-controls[hidden]{display:none}
+.presentation-controls>.button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:13px;box-shadow:0 2px 8px #152e4b0c}
+.button.presentation-exit[hidden]{display:none}
+.presentation-controls .icon{width:16px;height:16px;filter:var(--icon-filter,none)}
+html[data-presentation="true"] .heading-actions{padding-right:248px}
+html[data-presentation="true"] .review-workspace{margin-top:0;height:100dvh}
+html[data-presentation="true"] .cfg-heading-actions{padding-right:248px}

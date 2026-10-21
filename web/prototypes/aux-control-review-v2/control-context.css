@@ -85,7 +85,3 @@ html[data-theme] .v2-adjust-form select,html[data-theme] .v2-adjust-form input{w
  .v2-control-panel .v2-control-content{gap:5px}
  .v2-card-controls>.v2-equipment-panel{height:310px}
 }
-/* Keep complete device rows visible when two lighting rows use the Full HD column. */
-@media(min-width:1001px) and (min-height:1001px) and (max-height:1140px){
- .station-dashboard>.station-column.right:has(.v2-control-region:nth-child(4)) .v2-equipment-list{max-height:48px}
-}

@@ -13,10 +13,11 @@ export function createLocalOperationJournal(capacity=60){
  let sequence=0;
  const records=[];
  return {
+  canAppend(){return records.length<capacity||records.some(record=>!record.entries.some(entry=>['unanswered','failed'].includes(entry.outcome)));},
   append({siteId,action,entries,detail='',time,incidentId=''}){
    const record={id:++sequence,siteId,incidentId,action,detail,time,entries:entries.map(entry=>({...entry}))};
+   if(records.length>=capacity){const index=records.findLastIndex(record=>!record.entries.some(entry=>['unanswered','failed'].includes(entry.outcome)));if(index<0)throw new Error('待核查记录已满');records.splice(index,1);}
    records.unshift(record);
-   if(records.length>capacity)records.length=capacity;
    return record;
   },
   list({siteId,scope='all',deviceId=''}={}){
