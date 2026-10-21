@@ -13,8 +13,8 @@ export function createLocalOperationJournal(capacity=60){
  let sequence=0;
  const records=[];
  return {
-  append({siteId,action,entries,detail='',time}){
-   const record={id:++sequence,siteId,action,detail,time,entries:entries.map(entry=>({...entry}))};
+  append({siteId,action,entries,detail='',time,incidentId=''}){
+   const record={id:++sequence,siteId,incidentId,action,detail,time,entries:entries.map(entry=>({...entry}))};
    records.unshift(record);
    if(records.length>capacity)records.length=capacity;
    return record;
