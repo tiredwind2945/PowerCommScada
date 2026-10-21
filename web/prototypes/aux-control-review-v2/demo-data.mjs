@@ -31,6 +31,10 @@ const DEVICES=[
 {id:'l1',module:'lighting',name:'控制室照明回路',room:'控制室',floor:1,type:'light',icon:'lighting',x:24,y:34,status:'normal',value:'开启',secondary:'自动模式 · 6 盏灯'},
 {id:'l2',module:'lighting',name:'走廊照明回路',room:'走廊',floor:1,type:'light',icon:'lighting',x:61,y:50,status:'normal',value:'开启',secondary:'自动模式 · 8 盏灯'},
 {id:'l3',module:'lighting',name:'门厅照明回路',room:'门厅',floor:1,type:'light',icon:'lighting',x:87,y:67,status:'normal',value:'关闭',secondary:'自动模式 · 4 盏灯'},
+{id:'l4',module:'lighting',name:'继保室照明回路',room:'继保室',floor:1,type:'light',icon:'lighting',x:51,y:34,status:'normal',value:'开启',secondary:'自动模式 · 6 盏灯'},
+{id:'l5',module:'lighting',name:'通信室照明回路',room:'通信室',floor:1,type:'light',icon:'lighting',x:80,y:34,status:'normal',value:'关闭',secondary:'自动模式 · 4 盏灯'},
+{id:'l6',module:'lighting',name:'蓄电池室照明回路',room:'蓄电池室',floor:1,type:'light',icon:'lighting',x:24,y:77,status:'normal',value:'开启',secondary:'自动模式 · 4 盏灯'},
+{id:'l7',module:'lighting',name:'保安室照明回路',room:'保安室',floor:1,type:'light',icon:'lighting',x:90,y:78,status:'normal',value:'开启',dutyLighting:true,secondary:'值守回路 · 不参与批量关灯'},
 {id:'p1',module:'water',name:'集水井 1# 排水泵',room:'消防泵房',floor:1,type:'pump',icon:'drop',x:52,y:75,status:'normal',value:'待机',secondary:'自动模式 · 无故障'},
 {id:'p2',module:'water',name:'集水井 2# 排水泵',room:'消防泵房',floor:1,type:'pump',icon:'drop',x:57,y:75,status:'normal',value:'运行',secondary:'自动模式 · 无故障'},
 {id:'level1',module:'water',name:'集水井水位',room:'消防泵房',floor:1,type:'quantity',icon:'drop',x:55,y:65,status:'normal',value:'0.42',unit:'m',secondary:'液位 · 高水位阈值 1.20 m'}

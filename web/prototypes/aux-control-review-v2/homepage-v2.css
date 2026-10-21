@@ -2,14 +2,14 @@
 html[data-theme] .v2-runtime-overview{display:flex;align-items:center;gap:22px;min-height:60px;padding:9px 15px;margin-bottom:14px;flex:0 0 auto}
 .v2-overview-heading{display:flex;align-items:center;gap:7px;flex:0 0 auto}
 .v2-overview-heading .icon{width:18px;height:18px;filter:var(--icon-filter,none)}
-.v2-overview-heading h2{font-size:14px;white-space:nowrap}
-.v2-overview-heading>span{font-size:10px;color:var(--muted);margin-left:4px;white-space:nowrap}
-.v2-overview-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));flex:1;min-width:0}
-.v2-overview-metrics>div,.v2-overview-metrics>button{display:flex;align-items:center;justify-content:center;gap:10px;min-width:0;padding:0 12px;border-left:1px solid var(--line);color:var(--ink)}
-.v2-overview-metrics span{font-size:11px;color:var(--muted);white-space:nowrap}
+.v2-overview-heading h2{font-size:14px;font-weight:600;line-height:1.5;white-space:nowrap}
+.v2-overview-heading>span{font-size:11px;color:var(--muted);margin-left:4px;white-space:nowrap}
+.v2-overview-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:baseline;flex:1;min-width:0}
+.v2-overview-metrics>div,.v2-overview-metrics>button{display:flex;align-items:baseline;justify-content:center;gap:10px;min-width:0;padding:0 12px;border-left:1px solid var(--line);color:var(--ink)}
+.v2-overview-metrics span{font-size:12px;font-weight:400;line-height:1.5;color:color-mix(in srgb,var(--ink) 20%,var(--muted));white-space:nowrap}
 .v2-overview-metrics span .icon{width:11px;height:11px}
-.v2-overview-metrics b{font-size:22px;font-weight:650;line-height:1.4;font-variant-numeric:tabular-nums;white-space:nowrap}
-.v2-overview-metrics b small{font-size:10px;font-weight:400;color:var(--muted);margin-left:4px}
+.v2-overview-metrics b{font-size:20px;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v2-overview-metrics b small{font-size:12px;font-weight:400;color:var(--muted);margin-left:4px}
 .v2-overview-metrics .is-warning b{color:var(--amber)}
 .v2-overview-metrics .is-unknown b{color:var(--muted)}
 .v2-overview-metrics>button:hover:enabled span{color:var(--blue)}

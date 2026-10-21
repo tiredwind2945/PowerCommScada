@@ -1,3 +1,4 @@
+import {renderControlMenu} from './control-context.mjs';
 // Standalone review UI. Categories come from the current station's device directory.
 export const DEVICE_CONTROL_TYPES = [
  {type:'air',label:'空调',icon:'air-conditioner'},
@@ -21,20 +22,15 @@ export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,
  const status=device=>getStatus(device)==='offline'||!getQuality(device).valid?'状态未知':`${device.value||'待同步'}${getStatus(device)!=='normal'?' · 异常':''}`;
  const id=esc(selected.id);
  return `<section class="panel v2-equipment-panel" aria-labelledby="v2-equipment-title">
-  <div class="panel-head v2-panel-header"><h2 id="v2-equipment-title">${icon('devices')} 设备控制</h2><button class="link-button" data-review-route="equipment" data-review-device="${id}">策略设置 ${icon('arrow')}</button></div>
+  <div class="panel-head v2-panel-header"><h2 id="v2-equipment-title">${icon('devices')} 设备控制</h2>${renderControlMenu({label:'设备控制',scope:group.type,deviceId:selected.id,esc,icon})}</div>
   <div class="v2-equipment-tabs" role="tablist" aria-label="设备控制分类">${groups.map(item=>`<button type="button" role="tab" id="control-tab-${item.type}" aria-selected="${item.type===group.type}" aria-controls="control-tabpanel" tabindex="${item.type===group.type?0:-1}" data-equipment-tab="${item.type}">${item.label}</button>`).join('')}</div>
   <div class="v2-equipment-body" id="control-tabpanel" role="tabpanel" aria-labelledby="control-tab-${group.type}">
    <div class="v2-equipment-list" role="group" aria-label="${group.label}设备选择">${group.devices.map(device=>`<button type="button" class="v2-equipment-device ${device.id===selected.id?'is-selected':''}" data-equipment-select="${esc(device.id)}" aria-pressed="${device.id===selected.id}" aria-label="选择${esc(device.name)}"><span class="v2-equipment-icon">${icon(group.icon)}</span><span class="v2-equipment-copy"><strong>${esc(device.name)}</strong><small>${device.floor}F · ${esc(device.room)}</small></span><span class="v2-equipment-state ${getStatus(device)==='offline'?'is-unknown':['运行','开启'].includes(device.value)?'is-running':''}">${esc(status(device))}</span></button>`).join('')}</div>
-   <form class="v2-equipment-editor" data-equipment-settings="${id}">
-    <div class="v2-equipment-context"><span>${esc(selected.name)}${!known?' · '+esc(quality.label):''}</span><button type="button" class="link-button" data-device="${id}">设备详情 ${icon('arrow')}</button></div>
-    <div class="v2-equipment-fields">
-     ${control.modes?.length?`<label>模式<select name="mode" aria-label="${esc(selected.name)}模式" ${!writable?'disabled':''}>${control.modes.map(mode=>`<option value="${esc(mode)}" ${mode===control.mode?'selected':''}>${esc(mode)}</option>`).join('')}</select></label>`:''}
-     ${Number.isFinite(control.target)?`<label>设定<span class="v2-equipment-target"><input type="number" name="target" aria-label="${esc(selected.name)}设定值" min="${control.minimum}" max="${control.maximum}" step="1" value="${control.target}" ${!writable?'disabled':''}><span>${esc(control.targetUnit||'℃')}</span></span></label>`:''}
-     ${selected.type==='pump'?`<span class="v2-equipment-waterlevel">水位 <strong>${known&&selected.waterLevel?.valid?esc(selected.waterLevel.value)+' '+esc(selected.waterLevel.unit):'—'}</strong></span>`:''}
-    </div>
-    <div class="v2-equipment-actions"><button type="button" class="v2-control-button is-on" data-equipment-run="${id}" data-run-value="on" ${disabled||on?'disabled':''}>启动</button><button type="button" class="v2-control-button is-off" data-equipment-run="${id}" data-run-value="off" ${disabled||!on?'disabled':''}>停止</button>${control.modes?.length||Number.isFinite(control.target)?`<button type="submit" class="v2-control-button v2-equipment-apply" ${!writable?'disabled':''}>应用设置</button>`:''}</div>
-   </form>
+   <div class="v2-equipment-selected" aria-label="所选设备的当前参数">
+    <div class="v2-equipment-snapshot"><div><span>当前模式</span><strong>${known?esc(control.mode||'—'):'—'}</strong></div>${Number.isFinite(control.target)?`<div><span>设定温度</span><strong>${known?esc(control.target)+'<small> '+esc(control.targetUnit||'℃')+'</small>':'—'}</strong></div>`:''}${selected.type==='pump'?`<div><span>同区水位</span><strong>${known&&selected.waterLevel?.valid?esc(selected.waterLevel.value)+'<small> '+esc(selected.waterLevel.unit)+'</small>':'—'}</strong></div>`:''}<button type="button" class="link-button" data-device="${id}">设备详情 ${icon('arrow')}</button></div>
+    <div class="v2-equipment-actions"><button type="button" class="v2-control-button is-on" data-equipment-run="${id}" data-run-value="on" ${disabled||on?'disabled':''}>启动</button><button type="button" class="v2-control-button is-off" data-equipment-run="${id}" data-run-value="off" ${disabled||!on?'disabled':''}>停止</button><button type="button" class="v2-control-button v2-equipment-apply" data-equipment-adjust="${id}" ${!writable||!control.modes?.length&&!Number.isFinite(control.target)?'disabled':''}>调整参数</button></div>
+   </div>
   </div>
-  <div class="v2-equipment-feedback" role="status" aria-live="polite">${esc(!known?'数据待同步，暂不可控制':getStatus(selected)!=='normal'?'设备异常，请先核查状态':feedback||(control.writable!==true?'仅监视':manualRequired?'自动运行 · 切换手动并应用后可启停':'操作仅作用于所选设备'))}</div>
+  <div class="v2-equipment-feedback"><button class="v2-policy-link" data-runtime-policy="${group.type}" data-runtime-device="${id}">策略未接入</button><span role="status" aria-live="polite" class="${feedback?.includes('未响应')?'is-unresolved':''}" title="${esc(feedback||'')}">${esc(!known?'数据待同步，暂不可控制':getStatus(selected)!=='normal'?'设备异常，请先核查状态':feedback||(control.writable!==true?'仅监视':manualRequired?'自动模式 · 调整为手动后可启停':'暂无本页操作'))}</span>${feedback?`<button class="link-button" data-operation-history="${group.type}" data-runtime-device="${id}" aria-label="查看所选设备本页操作记录">${icon('arrow')}</button>`:''}</div>
  </section>`;
 }
