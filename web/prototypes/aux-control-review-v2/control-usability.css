@@ -1,4 +1,9 @@
 /* Full HD control selection uses bounded shortcuts, with the complete directory in a drawer. */
+.v2-control-panel .v2-region-name,.v2-equipment-panel .v2-equipment-copy strong{font-size:13px;font-weight:600;line-height:16px}
+.v2-control-panel .v2-region-copy small,.v2-equipment-panel .v2-equipment-copy small{font-size:12px;font-weight:400;line-height:14px;color:var(--muted)}
+.v2-control-panel .v2-region-state,.v2-equipment-panel .v2-equipment-state{font-size:12px;font-weight:500;line-height:16px}
+.v2-control-panel .v2-region-copy,.v2-equipment-panel .v2-equipment-copy{gap:1px}
+html[data-theme] .v2-control-panel .v2-control-region,html[data-theme] .v2-equipment-panel .v2-equipment-device{padding-block:3px}
 .v2-pending-trigger{white-space:nowrap;gap:6px}
 .v2-pending-trigger b{display:grid;place-items:center;min-width:19px;height:19px;border-radius:4px;background:var(--surface-soft);color:var(--muted);font-size:12px;font-weight:600}
 html[data-theme] .v2-pending-trigger.has-pending{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 35%,var(--line))}

@@ -1,4 +1,5 @@
 // Local review projections only: no command dispatch or inferred alarm recovery.
+import {roomMeasurementSummary} from './station-workspace.mjs';
 const severityRank={danger:0,warning:1,neutral:2};
 const timeValue=alarm=>Number.isFinite(Date.parse(alarm.occurredAt))?Date.parse(alarm.occurredAt):String(alarm.time||'');
 export function rankIncidentAlarms(alarms){
@@ -33,14 +34,14 @@ export function densePlanGroups(devices,selectedId,statusOf){
  for(const device of devices){
   const status=statusOf(device);
   if(device.type!=='sensor'||device.id===selectedId||!['normal','offline'].includes(status))continue;
-  const key=`${device.floor}:${device.room}:${status}`;
+  const key=`${device.floor}:${device.room}`;
   if(!candidates.has(key))candidates.set(key,[]);candidates.get(key).push(device);
  }
  const groups=[...candidates.entries()].filter(([,items])=>items.length>=3).map(([key,items])=>{
-  const y=items.reduce((sum,item)=>sum+item.y,0)/items.length,temperatures=items.map(item=>item.temperature).filter(Number.isFinite);
-  return {key,devices:items,floor:items[0].floor,room:items[0].room,status:statusOf(items[0]),
-   x:items.reduce((sum,item)=>sum+item.x,0)/items.length,y:Math.max(8,y-(y>50?12:5)),
-   peak:statusOf(items[0])==='normal'&&temperatures.length?Math.max(...temperatures):null};
+  const y=items.reduce((sum,item)=>sum+item.y,0)/items.length;
+  const summary=roomMeasurementSummary(devices.filter(device=>device.floor===items[0].floor&&device.room===items[0].room),statusOf);
+  return {key,devices:items,floor:items[0].floor,room:items[0].room,...summary,
+   x:items.reduce((sum,item)=>sum+item.x,0)/items.length,y:Math.max(8,y-(y>50?12:5))};
  });
  const grouped=new Set(groups.flatMap(group=>group.devices.map(device=>device.id)));
  return {individuals:devices.filter(device=>!grouped.has(device.id)),groups};
