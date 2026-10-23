@@ -1,4 +1,5 @@
 import communicationInputs from "@powercomm/communication-inputs/v1";
+import {sameOriginApiPath} from '../../../features/common/same-origin.mjs';
 
 export class ManagementError extends Error {
   constructor(message, { code = "connection_failed", resource = null, traceId = null, status = 0 } = {}) {
@@ -19,12 +20,19 @@ export function classifyManagementReadErrors(failures) {
   return { connectionError, queryError };
 }
 
-export function createManagementClient(token, transport = globalThis.fetch) {
+export function createManagementClient(token, transport = globalThis.fetch, {onUnauthorized, onForbidden} = {}) {
+  let lifecycle = new AbortController(), generation = 0;
+  const dispose = () => {generation += 1; lifecycle.abort();};
   async function request(path, { method = "GET", body } = {}) {
+    const started = generation, owner = lifecycle;
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    owner.signal.addEventListener('abort', cancel, {once: true});
+    if (owner.signal.aborted) controller.abort();
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await transport(`/api/v1${path}`, {
+      if (controller.signal.aborted) throw new DOMException('请求上下文已关闭', 'AbortError');
+      const response = await transport(sameOriginApiPath(`/api/v1${path}`), {
         method,
         headers: {
           Accept: "application/json",
@@ -34,6 +42,7 @@ export function createManagementClient(token, transport = globalThis.fetch) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: controller.signal,
         cache: "no-store",
+        credentials: "omit",
       });
       let payload;
       try {
@@ -41,7 +50,10 @@ export function createManagementClient(token, transport = globalThis.fetch) {
       } catch {
         throw new ManagementError("服务未返回有效的管理接口响应。", { code: "invalid_response", status: response.status });
       }
+      if (started !== generation || owner.signal.aborted) throw new DOMException('请求上下文已切换', 'AbortError');
       if (!response.ok) {
+        if (response.status === 401) {dispose(); onUnauthorized?.();}
+        if (response.status === 403) onForbidden?.();
         throw new ManagementError(payload.error?.message || `请求失败（HTTP ${response.status}）`, {
           ...payload.error, status: response.status,
         });
@@ -52,9 +64,11 @@ export function createManagementClient(token, transport = globalThis.fetch) {
       return payload.data;
     } catch (error) {
       if (error instanceof ManagementError) throw error;
+      if (started !== generation || owner.signal.aborted) throw new DOMException('请求上下文已切换', 'AbortError');
       throw new ManagementError(error.name === "AbortError" ? "连接超时，请检查 Forwarder 服务。" : "无法连接 Forwarder，请检查服务和网络。");
     } finally {
       clearTimeout(timeout);
+      owner.signal.removeEventListener('abort', cancel);
     }
   }
   const page = (path, offset, limit, filters = {}) => {
@@ -65,6 +79,8 @@ export function createManagementClient(token, transport = globalThis.fetch) {
     return request(`${path}?${query}`);
   };
   return {
+    beginScope: () => {dispose(); lifecycle = new AbortController();},
+    dispose,
     system: async () => {
       const snapshot = await request("/system");
       if (snapshot.apiVersion !== "1") {

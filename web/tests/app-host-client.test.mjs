@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createContextRevalidator, createHostClient, createRequestScope, validateContext, validateHost, validateSession} from '../app/host-client.mjs';
+import {createNativeRouter, resolveRoute} from '../app/router.mjs';
+import {sameOriginApiPath} from '../features/common/same-origin.mjs';
+
+const forward = {hostKind: 'forwardLocal', webContractVersion: '1', authKind: 'bearerToken', workspacePaths: ['/'], documentRoutes: ['/', '/login', '/workspaces', '/configuration'], modules: ['acquisition', 'configuration']};
+const scada = {hostKind: 'scada', webContractVersion: '1', authKind: 'sessionCookie', workspacePaths: ['/ops', '/engineering', '/diagnostics'], documentRoutes: ['/', '/login', '/workspaces', '/password', '/ops', '/engineering', '/diagnostics'], modules: ['acquisition', 'monitoring']};
+const context = {schemaVersion: '1', hostKind: 'forwardLocal', configAuthority: 'localForward', workspaces: [{id: 'forward', name: '采集转发', entryPath: '/'}], modules: ['acquisition', 'configuration', 'unregistered']};
+const session = {schemaVersion: '1', user: {userId: 'actor', username: 'engineer'}, csrfToken: 'csrf-memory', authzVersion: '4'};
+const json = (payload, status = 200) => new Response(JSON.stringify(payload), {status});
+
+test('host discovery compares the compiled registry before authenticated requests', async () => {
+  const requests = [], client = createHostClient(forward, {transport: async (url, options) => {requests.push({url, options}); return json({schemaVersion: '1', webContractVersion: '1', hostKind: 'scada', authKind: 'sessionCookie'});}});
+  await assert.rejects(client.discover(), {code: 'incompatible_web_host'});
+  assert.equal(requests.length, 1); assert.equal(requests[0].url, '/api/v1/web/host');
+  assert.equal(requests[0].options.headers.Authorization, undefined);
+  for (const change of [{webContractVersion: '2'}, {schemaVersion: 1}, {authKind: 'sessionCookie'}]) {
+    assert.throws(() => validateHost({schemaVersion: '1', webContractVersion: '1', hostKind: 'forwardLocal', authKind: 'bearerToken', ...change}, forward), {code: 'incompatible_web_host'});
+  }
+});
+
+test('Forward context uses only same-origin bearer and filters unknown module hints', async () => {
+  let observed;
+  const client = createHostClient(forward, {transport: async (url, options) => {observed = {url, options}; return json(context);}});
+  const result = await client.context({token: 'only-memory-token'});
+  assert.equal(observed.url, '/api/v1/web/context');
+  assert.equal(observed.options.headers.Authorization, 'Bearer only-memory-token');
+  assert.equal(observed.options.credentials, 'omit');
+  assert.equal(observed.options.cache, 'no-store');
+  assert.deepEqual(result.modules, ['acquisition', 'configuration']);
+  assert.equal(result.user, undefined); assert.equal(result.authzVersion, undefined);
+});
+
+test('context rejects a second configuration authority, mismatched entry IDs, and duplicate workspaces', () => {
+  assert.throws(() => validateContext({...context, configAuthority: 'scadaProject'}, forward), {code: 'invalid_web_context'});
+  for (const workspaces of [[{id: 'engineering', name: '坏入口', entryPath: '/ops'}], [{id: 'ops', name: '监控', entryPath: '/ops'}, {id: 'ops', name: '重复', entryPath: '/ops'}]]) {
+    assert.throws(() => validateContext({...context, hostKind: 'scada', configAuthority: 'scadaProject', workspaces}, scada), {code: 'invalid_web_context'});
+  }
+});
+
+test('SCADA login, password and logout preserve identity request contracts', async () => {
+  const requests = [], client = createHostClient(scada, {transport: async (url, options) => {requests.push({url, options}); return json(session);}});
+  assert.deepEqual(await client.login('engineer', 'temporary-password'), session);
+  await client.password(session, 'old-password', 'new-longer-password'); await client.logout(session);
+  assert.deepEqual(JSON.parse(requests[0].options.body), {schemaVersion: '1', username: 'engineer', password: 'temporary-password'});
+  assert.deepEqual(JSON.parse(requests[1].options.body), {schemaVersion: '1', currentPassword: 'old-password', newPassword: 'new-longer-password'});
+  assert.equal(requests[1].options.headers['X-CSRF-Token'], 'csrf-memory');
+  assert.equal(requests[2].options.headers['X-CSRF-Token'], 'csrf-memory');
+  assert.ok(requests.every(item => item.options.credentials === 'same-origin' && item.options.headers.Authorization === undefined));
+  assert.throws(() => validateSession({...session, csrfToken: undefined}), {code: 'invalid_session'});
+});
+
+test('session generation aborts pending requests and refuses a late transport reply', async () => {
+  const scope = createRequestScope(); let finish, signal;
+  const client = createHostClient(forward, {scope, transport: async (_url, options) => {signal = options.signal; return new Promise(resolve => {finish = resolve;});}});
+  const pending = client.context({token: 'old'}); scope.advance();
+  assert.equal(signal.aborted, true); finish(json(context));
+  await assert.rejects(pending, {name: 'AbortError'});
+});
+
+test('multi-workspace deep links/history cannot choose the workspace for a new session', () => {
+  const ctx = {workspaces: [{id: 'ops', entryPath: '/ops'}, {id: 'engineering', entryPath: '/engineering'}]};
+  const input = {registry: scada, session, context: ctx, selectedWorkspaceId: null, path: '/engineering'};
+  assert.deepEqual(resolveRoute(input), {page: 'workspaces', path: '/workspaces'});
+  assert.deepEqual(resolveRoute({...input, selectedWorkspaceId: 'engineering'}), {page: 'workspace', path: '/engineering', workspace: 'engineering'});
+  assert.deepEqual(resolveRoute({...input, selectedWorkspaceId: 'ops'}), {page: 'workspaces', path: '/workspaces'});
+  assert.deepEqual(resolveRoute({...input, session: {...session, user: {...session.user, passwordChangeRequired: true}}}), {page: 'password', path: '/password'});
+});
+
+test('native router guards browser history as well as UI links and removes its listener', () => {
+  let pop, removed = false; const changes = [], visits = [];
+  const browser = {location: {pathname: '/engineering'}, history: {pushState(_state, _title, path) {visits.push(['push', path]); browser.location.pathname = path;}, replaceState(_state, _title, path) {visits.push(['replace', path]); browser.location.pathname = path;}},
+    addEventListener(name, listener) {assert.equal(name, 'popstate'); pop = listener;}, removeEventListener(_name, listener) {removed = listener === pop;}};
+  const router = createNativeRouter({browser, canNavigate: path => path !== '/ops', onChange: path => changes.push(path)});
+  assert.equal(router.navigate('//outside'), false); assert.equal(router.navigate('/ops'), false);
+  browser.location.pathname = '/ops'; pop(); assert.equal(browser.location.pathname, '/engineering'); assert.deepEqual(changes, []);
+  assert.equal(router.navigate('/workspaces'), true); assert.deepEqual(changes, ['/workspaces']);
+  router.close(); assert.equal(removed, true);
+});
+
+test('shared transport paths cannot select a remote origin or traverse API directories', () => {
+  for (const path of ['https://node.example/api/v1/system', '//node.example/api/v1/system', '/api/../admin', '/api/%2e%2e/admin', '/api/v1\\remote', '/api/v1/system#token', '/ops']) assert.throws(() => sameOriginApiPath(path), TypeError);
+  assert.equal(sameOriginApiPath('/api/v1/web/context?projectId=authorized%2Fvalue'), '/api/v1/web/context?projectId=authorized%2Fvalue');
+});
+
+test('context revalidation coalesces requests and reports actual authorization/workspace changes', async () => {
+  const scope = createRequestScope(); let currentSession = session, currentContext = {...context, authzVersion: '1'}, complete, calls = 0;
+  const changes = [], checker = createContextRevalidator({scope, client: {context: () => {calls += 1; return new Promise(resolve => {complete = resolve;});}},
+    getSession: () => currentSession, getContext: () => currentContext,
+    onChange: next => {changes.push(next); currentContext = next;}, onUnauthorized: () => {currentSession = null;}});
+  const first = checker.refresh(), second = checker.refresh(); assert.equal(first, second); assert.equal(calls, 1);
+  complete(currentContext); await first; assert.deepEqual(changes, []);
+  const changed = checker.refresh(); complete({...currentContext, authzVersion: '2', workspaces: []}); await changed;
+  assert.equal(changes.length, 1); assert.deepEqual(changes[0].workspaces, []); assert.equal(changes[0].authzVersion, '2'); checker.close();
+});
+
+test('logout/closure rejects late context refresh and 401 clears the current session', async () => {
+  const scope = createRequestScope(); let currentSession = session, complete, expired = 0, changed = 0;
+  const checker = createContextRevalidator({scope, client: {context: () => new Promise(resolve => {complete = resolve;})}, getSession: () => currentSession, getContext: () => context, onChange: () => {changed += 1;}, onUnauthorized: () => {expired += 1;}});
+  const old = checker.refresh(); currentSession = null; scope.advance(); complete({...context, modules: []}); await old; assert.equal(changed, 0); checker.close();
+  currentSession = session;
+  const denied = createContextRevalidator({scope, client: {context: async () => {throw Object.assign(new Error('expired'), {status: 401});}}, getSession: () => currentSession, getContext: () => context, onChange: () => {changed += 1;}, onUnauthorized: () => {expired += 1; currentSession = null;}});
+  await denied.refresh(); assert.equal(expired, 1); assert.equal(currentSession, null); assert.equal(changed, 0); denied.close();
+});
+
+test('optional project context keeps the authorized project identifier encoded', async () => {
+  let url; const client = createHostClient(scada, {transport: async path => {url = path; return json({...context, hostKind:'scada', configAuthority:'scadaProject', workspaces: []});}});
+  await client.context(session, '工程/1'); assert.equal(url, '/api/v1/web/context?projectId=%E5%B7%A5%E7%A8%8B%2F1');
+});
