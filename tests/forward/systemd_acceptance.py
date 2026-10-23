@@ -41,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--run-systemd", action="store_true")
-    parser.add_argument("--managed-fixture",type=Path,default=ROOT/".build/linux-forward/tests/forward/powercommforwarder_managed_systemd_fixture")
+    parser.add_argument("--managed-fixture",type=Path,default=ROOT/".build/linux/tests/forward/powercommforwarder_managed_systemd_fixture")
     parser.add_argument("--output", type=Path, default=ROOT / ".build/acceptance-results/systemd.json")
     args = parser.parse_args()
     if not args.run_systemd or os.geteuid() != 0:

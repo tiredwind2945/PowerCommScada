@@ -2,7 +2,7 @@
 """Black-box management tests against an isolated real Forwarder process.
 
 Run after building the service and Web:
-  python3 tests/forward/management_api_test.py --executable .build/linux-forward/server/forward/powercomm-forwarderd
+  python3 tests/forward/management_api_test.py --executable .build/linux/server/forward/powercomm-forwarderd
 Only Python's standard library is required. Every test owns its process, data,
 Web fixture, and ephemeral loopback ports; no existing service is contacted.
 """
@@ -32,7 +32,7 @@ import unittest
 from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
-EXECUTABLE = ROOT / ".build/linux-forward/server/forward/powercomm-forwarderd"
+EXECUTABLE = ROOT / ".build/linux/server/forward/powercomm-forwarderd"
 WEB_ROOT = ROOT / "web/forward/dist/client"
 
 

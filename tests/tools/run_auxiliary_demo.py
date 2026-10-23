@@ -230,7 +230,7 @@ def main():
     parser.add_argument('action', choices=['start', 'stop', 'status', 'scenario', '_serve'])
     parser.add_argument('scenario', nargs='?', choices=['normal', 'alarm'])
     parser.add_argument('--state-dir', type=Path, default=REPO / 'runtime/auxiliary-six-module')
-    parser.add_argument('--build-dir', type=Path, default=REPO / '.build/linux-scada')
+    parser.add_argument('--build-dir', type=Path, default=REPO / '.build/linux')
     parser.add_argument('--http-port', type=int, default=18080)
     parser.add_argument('--scenario-profile', choices=['six-module', 'fire-monitoring'], default='six-module')
     args = parser.parse_args()

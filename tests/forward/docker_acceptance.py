@@ -279,7 +279,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
-    parser.add_argument("--build-dir", type=Path, default=ROOT / ".build/linux-forward")
+    parser.add_argument("--build-dir", type=Path, default=ROOT / ".build/linux")
     parser.add_argument("--output", type=Path, default=ROOT / ".build/acceptance-results")
     parser.add_argument("--image", default="ubuntu:24.04")
     parser.add_argument("--rounds", type=int, default=5)

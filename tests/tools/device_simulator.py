@@ -257,7 +257,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path, default=REPO / 'runtime/device-simulator')
     parser.add_argument('--config', type=Path)
-    parser.add_argument('--executable', type=Path, default=REPO / '.build/linux-scada/tests/simulators/powercomm-device-simulator')
+    parser.add_argument('--executable', type=Path, default=REPO / '.build/linux/tests/simulators/powercomm-device-simulator')
     commands = parser.add_subparsers(dest='command', required=True)
     init = commands.add_parser('init'); init.add_argument('--six-modules', action='store_true')
     commands.add_parser('start'); commands.add_parser('status'); commands.add_parser('stop')

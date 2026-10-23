@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the current SCADA joint development baseline using disposable databases.
 
-Build both profiles first. Every database runner creates its own new loopback
+Build the unified product first. Every database runner creates its own new loopback
 MySQL instance; no existing database or field device is selected by this tool.
 This is a development baseline, not a capacity or production release verdict.
 """
@@ -16,14 +16,15 @@ import subprocess
 import sys
 import tempfile
 
+from report_ctest_skips import skip_evidence
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def product_artifacts(args):
     candidates = [Path(args.build_dir) / "server/app/powercommscada-server",
                   Path(args.build_dir) / "server/persistence/adapters/mysql/powercommscada-package-capture",
-                  Path(args.build_dir) / "server/forward/powercomm-forwarderd",
-                  Path(args.forward_build_dir) / "server/forward/powercomm-forwarderd"]
+                  Path(args.build_dir) / "server/forward/powercomm-forwarderd"]
     result = {}
     for candidate in candidates:
         if not candidate.is_file():
@@ -44,8 +45,9 @@ def commands(args):
         return [python, str(ROOT / "tests/tools" / name), "--build-dir", build, *extra]
     return [
         ("web", ["npm", "--prefix", "web", "test"], 120),
-        ("scada-ctest", ["ctest", "--test-dir", build, "--parallel", "3", "--output-on-failure"], 600),
-        ("forward-ctest", ["ctest", "--test-dir", str(Path(args.forward_build_dir).resolve()), "--parallel", "3", "--output-on-failure"], 300),
+        ("forward-web", ["npm", "--prefix", "web/forward", "run", "test:management"], 120),
+        ("forward-sites", ["npm", "--prefix", "web/forward", "run", "test:sites"], 120),
+        ("ctest", ["ctest", "--test-dir", build, "--parallel", "3", "--verbose"], 600),
         ("identity-audit", runner("run_identity_administration_mysql.py"), 240),
         ("equipment", runner("run_equipment_mysql.py"), 180),
         ("forwarding", runner("run_forwarding_mysql.py"), 180),
@@ -66,8 +68,7 @@ def commands(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-dir", default=str(ROOT / ".build/linux-scada"))
-    parser.add_argument("--forward-build-dir", default=str(ROOT / ".build/linux-forward"))
+    parser.add_argument("--build-dir", default=str(ROOT / ".build/linux"))
     parser.add_argument("--browser", default="/usr/bin/google-chrome")
     parser.add_argument("--output-dir", help="A new directory for logs and the result manifest")
     parser.add_argument("--plan", action="store_true", help="Print the command matrix without starting tests")
@@ -118,6 +119,7 @@ def main():
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait(timeout=10)
                 entry.update(exitCode=124, timedOut=True)
+        entry["environmentSkips"] = skip_evidence((output / entry["log"]).read_text())
         report["checks"].append(entry)
         summary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         if entry["exitCode"]:
@@ -128,9 +130,13 @@ def main():
         summary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         print("FAILED: production executables changed; start a new baseline", file=sys.stderr)
         return 1
-    report.update(passed=True, finishedAtUtc=datetime.now(timezone.utc).isoformat())
+    skips = [name for name in report["checks"] if name["environmentSkips"]]
+    report.update(passed=True, environmentValidationComplete=not skips,
+                  result="passed-with-environment-skips" if skips else "passed",
+                  finishedAtUtc=datetime.now(timezone.utc).isoformat())
     summary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-    print(f"PASS: all {len(matrix)} development checks; report: {summary}")
+    print(f"PASS: all {len(matrix)} development commands; environment validation "
+          f"{'incomplete (skips recorded)' if skips else 'complete'}; report: {summary}")
     return 0
 
 

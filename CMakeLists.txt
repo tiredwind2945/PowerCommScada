@@ -1,5 +1,21 @@
 cmake_minimum_required(VERSION 3.22)
 
+# Reject obsolete selectors and caches before compiler/dependency discovery.
+if(DEFINED POWERCOMM_PRODUCT_PROFILE)
+    message(FATAL_ERROR
+        "POWERCOMM_PRODUCT_PROFILE was removed. Use cmake --preset linux or windows "
+        "with a new .build/linux or .build/windows directory; old product caches cannot be reused.")
+endif()
+if(EXISTS "${CMAKE_BINARY_DIR}/CMakeCache.txt" AND NOT DEFINED POWERCOMM_BUILD_LAYOUT_VERSION)
+    message(FATAL_ERROR
+        "Legacy build cache detected. Configure a new .build/linux or .build/windows directory "
+        "with the linux or windows preset; old build caches cannot be reused.")
+endif()
+if(DEFINED POWERCOMM_BUILD_LAYOUT_VERSION AND NOT POWERCOMM_BUILD_LAYOUT_VERSION EQUAL 1)
+    message(FATAL_ERROR "Unsupported POWERCOMM_BUILD_LAYOUT_VERSION; use a new build directory.")
+endif()
+set(POWERCOMM_BUILD_LAYOUT_VERSION 1 CACHE INTERNAL "Unified product build layout version")
+
 project(PowerCommSCADA
     VERSION 0.1.0
     DESCRIPTION "模块化采集转发 / 电力集控与辅控服务端及 Web 工作区"
@@ -19,23 +35,11 @@ set(CMAKE_AUTORCC ON)
 # Expose the configured target graph to the product dependency regression test.
 file(WRITE "${CMAKE_BINARY_DIR}/.cmake/api/v1/query/codemodel-v2" "")
 
-# Product presets select complete, supported dependency closures. The forwarding
-# process stays independent from the SCADA composition root in every profile.
-set(POWERCOMM_PRODUCT_PROFILE "SCADA" CACHE STRING
-    "Product profile: SCADA or FORWARD")
-set_property(CACHE POWERCOMM_PRODUCT_PROFILE PROPERTY STRINGS SCADA FORWARD)
-if(NOT POWERCOMM_PRODUCT_PROFILE MATCHES "^(SCADA|FORWARD)$")
-    message(FATAL_ERROR "Unknown POWERCOMM_PRODUCT_PROFILE: ${POWERCOMM_PRODUCT_PROFILE}")
-endif()
-set(POWERCOMMSCADA_BUILD_SERVER ON)
-if(POWERCOMM_PRODUCT_PROFILE STREQUAL "FORWARD")
-    set(POWERCOMMSCADA_BUILD_SERVER OFF)
-endif()
-
-option(POWERCOMMSCADA_BUILD_TESTS "构建所选产品的单元、契约与集成测试" ON)
+# Every build produces both independent services; deployment selects components.
+option(POWERCOMMSCADA_BUILD_TESTS "构建统一产品的单元、契约与集成测试" ON)
 option(POWERCOMM_BUILD_SIMULATORS "构建独立开发模拟装置（不安装到产品组件）" OFF)
 option(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
-    "链接 PowerCommFramework/app 校验 Forward 运行模型" ${POWERCOMMSCADA_BUILD_SERVER})
+    "链接 PowerCommFramework/app 校验 Forward 运行模型" ON)
 set(POWERCOMMSCADA_QT_SQL_PLUGIN_PATH "" CACHE PATH
     "额外 Qt SQL 插件目录的父目录，例如 <install>/plugins")
 set(POWERCOMMSCADA_MYSQL_RUNTIME_DIR "" CACHE PATH
@@ -51,12 +55,9 @@ if(NOT POWERCOMMSCADA_MYSQL_RUNTIME_DIR AND DEFINED ENV{MYSQL_ROOT})
         "$ENV{MYSQL_ROOT}/lib" CACHE PATH "" FORCE)
 endif()
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Network Sql WebSockets Xml Concurrent)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Core Network Sql WebSockets Xml Concurrent HttpServer)
 find_package(ZLIB REQUIRED)
-if(POWERCOMMSCADA_BUILD_SERVER)
-    find_package(Qt6 6.10 REQUIRED COMPONENTS HttpServer)
-    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
-endif()
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 
 include(server/integration/cmake/FrameworkDependency.cmake)
 powercomm_resolve_framework_app()
@@ -66,7 +67,7 @@ if(POWERCOMMSCADA_BUILD_TESTS)
     find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
 endif()
 
-message(STATUS "PowerComm profile: ${POWERCOMM_PRODUCT_PROFILE} (SCADA=${POWERCOMMSCADA_BUILD_SERVER}, Forward=ON)")
+message(STATUS "PowerComm unified product: SCADA Server + Forward (independent install components)")
 
 add_subdirectory(server)
 

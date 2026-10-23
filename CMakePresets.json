@@ -7,74 +7,31 @@
   },
   "configurePresets": [
     {
-      "name": "base",
-      "hidden": true,
-      "binaryDir": "${sourceDir}/.build/${presetName}",
+      "name": "linux",
+      "displayName": "Linux / PowerComm unified product",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.build/linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "Qt6_ROOT": "$penv{QT_ROOT}",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "POWERCOMMSCADA_BUILD_TESTS": "ON",
+        "POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION": "ON"
+      }
+    },
+    {
+      "name": "windows",
+      "displayName": "Windows / MSVC 2022 / PowerComm / Qt 6.10+",
+      "description": "使用 QT_ROOT 环境变量定位 Qt，例如 C:/Qt/6.10.3/msvc2022_64。",
       "generator": "Visual Studio 17 2022",
       "architecture": {
         "value": "x64",
         "strategy": "set"
       },
-      "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-      }
-    },
-    {
-      "name": "windows-msvc-qt6",
-      "displayName": "Windows / MSVC 2022 / SCADA / Qt 6.10+ (msvc2022_64)",
-      "description": "使用 QT_ROOT 环境变量定位 Qt，例如 C:/Qt/6.10.3/msvc2022_64。",
-      "inherits": "base",
+      "binaryDir": "${sourceDir}/.build/windows",
       "cacheVariables": {
         "Qt6_ROOT": "$penv{QT_ROOT}",
-        "POWERCOMMSCADA_BUILD_TESTS": "ON",
-        "POWERCOMM_PRODUCT_PROFILE": "SCADA",
-        "POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION": "ON"
-      }
-    },
-    {
-      "name": "linux-forward",
-      "displayName": "Linux / FORWARD",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/.build/${presetName}",
-      "cacheVariables": {
-        "POWERCOMM_PRODUCT_PROFILE": "FORWARD",
-        "POWERCOMMSCADA_BUILD_TESTS": "ON",
-        "POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION": "OFF",
-        "CMAKE_BUILD_TYPE": "Debug",
-        "Qt6_ROOT": "$penv{QT_ROOT}",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-      }
-    },
-    {
-      "name": "linux-scada",
-      "displayName": "Linux / SCADA",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/.build/${presetName}",
-      "cacheVariables": {
-        "POWERCOMM_PRODUCT_PROFILE": "SCADA",
-        "POWERCOMMSCADA_BUILD_TESTS": "ON",
-        "POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION": "ON",
-        "CMAKE_BUILD_TYPE": "Debug",
-        "Qt6_ROOT": "$penv{QT_ROOT}",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-      }
-    },
-    {
-      "name": "windows-forward",
-      "displayName": "Windows / FORWARD",
-      "inherits": "windows-msvc-qt6",
-      "cacheVariables": {
-        "POWERCOMM_PRODUCT_PROFILE": "FORWARD",
-        "POWERCOMMSCADA_BUILD_TESTS": "ON",
-        "POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION": "OFF"
-      }
-    },
-    {
-      "name": "windows-scada",
-      "displayName": "Windows / SCADA",
-      "inherits": "windows-msvc-qt6",
-      "cacheVariables": {
-        "POWERCOMM_PRODUCT_PROFILE": "SCADA",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "POWERCOMMSCADA_BUILD_TESTS": "ON",
         "POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION": "ON"
       }
@@ -82,72 +39,43 @@
   ],
   "buildPresets": [
     {
-      "name": "windows-msvc-qt6-debug",
-      "configurePreset": "windows-msvc-qt6",
+      "name": "linux",
+      "configurePreset": "linux"
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows",
       "configuration": "Debug"
     },
     {
-      "name": "windows-msvc-qt6-release",
-      "configurePreset": "windows-msvc-qt6",
+      "name": "windows-release",
+      "configurePreset": "windows",
       "configuration": "Release"
-    },
-    {
-      "name": "linux-forward",
-      "configurePreset": "linux-forward"
-    },
-    {
-      "name": "linux-scada",
-      "configurePreset": "linux-scada"
-    },
-    {
-      "name": "windows-forward",
-      "configurePreset": "windows-forward",
-      "configuration": "Debug"
-    },
-    {
-      "name": "windows-scada",
-      "configurePreset": "windows-scada",
-      "configuration": "Debug"
     }
   ],
   "testPresets": [
     {
-      "name": "windows-msvc-qt6-debug",
-      "configurePreset": "windows-msvc-qt6",
+      "name": "linux",
+      "configurePreset": "linux",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows",
       "configuration": "Debug",
       "output": {
         "outputOnFailure": true
       }
     },
     {
-      "name": "linux-forward",
-      "configurePreset": "linux-forward",
+      "name": "windows-release",
+      "configurePreset": "windows",
+      "configuration": "Release",
       "output": {
         "outputOnFailure": true
       }
-    },
-    {
-      "name": "linux-scada",
-      "configurePreset": "linux-scada",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "windows-forward",
-      "configurePreset": "windows-forward",
-      "output": {
-        "outputOnFailure": true
-      },
-      "configuration": "Debug"
-    },
-    {
-      "name": "windows-scada",
-      "configurePreset": "windows-scada",
-      "output": {
-        "outputOnFailure": true
-      },
-      "configuration": "Debug"
     }
   ]
 }

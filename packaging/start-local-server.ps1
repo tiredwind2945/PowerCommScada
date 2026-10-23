@@ -1,3 +1,4 @@
+# Development launcher only; use packaging/product/deploy.py for new deployments.
 $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
@@ -27,7 +28,7 @@ try {
 
 $mysqlSettingsPath = Join-Path $repositoryRoot 'config\local\mysql-test.ps1'
 $serverCandidates = @()
-foreach ($presetName in @('windows-scada', 'windows-msvc-qt6')) {
+foreach ($presetName in @('windows')) {
     foreach ($configuration in @('Release', 'Debug')) {
         $serverCandidates += Join-Path $repositoryRoot ".build\$presetName\server\app\$configuration\powercommscada-server.exe"
     }
@@ -44,7 +45,7 @@ if (-not (Test-Path -LiteralPath $serverConfigPath -PathType Leaf)) {
 
 $serverPath = $serverCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $serverPath) {
-    throw 'Server executable is missing. Build windows-scada before using start-server.bat.'
+    throw 'Server executable is missing. Build windows-debug or windows-release before using start-server.bat.'
 }
 
 $qtRoot = if ($env:QT_ROOT) { $env:QT_ROOT } else { 'C:\Qt\6.10.3\msvc2022_64' }

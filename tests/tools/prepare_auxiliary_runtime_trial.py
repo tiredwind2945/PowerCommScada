@@ -48,7 +48,7 @@ forward.mkdir(mode=0o700, exist_ok=True)
 pidfile = forward / 'pid'
 if pidfile.exists() and Path('/proc/' + pidfile.read_text().strip() + '/cmdline').exists():
     raise SystemExit('Existing private Forward retained; SCADA configuration prepared.')
-args = [str(repo / '.build/linux-scada/server/forward/powercomm-forwarderd'), '--data-dir', str(forward),
+args = [str(repo / '.build/linux/server/forward/powercomm-forwarderd'), '--data-dir', str(forward),
     '--managed-snapshot', str(forward / 'applied.json'), '--managed-node-id', trial['nodeId'],
     '--managed-authority-id', 'scada-huaian-review', '--managed-machine-id', trial['machineId'],
     '--scada-host', '127.0.0.1', '--scada-port', str(trial['ingressPort']), '--scada-peer-name', 'localhost',

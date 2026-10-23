@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check actual configured product target closures, not a second module list."""
+"""Check the unified build and Forward isolation using the actual CMake target graph."""
 import argparse
 import json
 from pathlib import Path
@@ -7,27 +7,53 @@ import subprocess
 import tempfile
 
 
-def check(build: Path, source: Path, profile: str) -> None:
+def check_removed_build_inputs(source: Path) -> None:
+    """Obsolete selectors/caches must fail before dependency discovery."""
+    for value in ("FORWARD", "SCADA", "SCADA_SERVER", "UNSUPPORTED", ""):
+        with tempfile.TemporaryDirectory(prefix="powercomm-obsolete-profile-") as temporary:
+            result = subprocess.run(["cmake", "-S", str(source), "-B", temporary,
+                f"-DPOWERCOMM_PRODUCT_PROFILE={value}"], capture_output=True, text=True, timeout=30)
+            assert result.returncode != 0
+            assert "POWERCOMM_PRODUCT_PROFILE was removed" in result.stderr, result.stderr
+            assert "Could NOT find" not in result.stderr, result.stderr
+    with tempfile.TemporaryDirectory(prefix="powercomm-obsolete-cache-") as temporary:
+        (Path(temporary) / "CMakeCache.txt").write_text("# Old cache without the unified layout marker\n")
+        result = subprocess.run(["cmake", "-S", str(source), "-B", temporary],
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0
+        assert "Legacy build cache detected" in result.stderr, result.stderr
+    presets = json.loads((source / "CMakePresets.json").read_text())
+    assert {p["name"] for p in presets["configurePresets"]} == {"linux", "windows"}
+    for key in ("buildPresets", "testPresets"):
+        assert {p["name"] for p in presets[key]} == {"linux", "windows-debug", "windows-release"}
+
+
+def check(build: Path, source: Path, configuration: str = "") -> None:
+    build, source = build.resolve(), source.resolve()
     reply = build / ".cmake/api/v1/reply"
     indices = list(reply.glob("index-*.json"))
     if not indices:
-        # A query written during the first configure is answered on the next
-        # configure. Reuse the existing cache, without changing its profile.
-        subprocess.run(["cmake", "-S", str(source.resolve()), "-B", str(build.resolve())],
+        # A query written during the first configure is answered on the next one.
+        subprocess.run(["cmake", "-S", str(source), "-B", str(build)],
                        check=True, capture_output=True, text=True, timeout=60)
         indices = list(reply.glob("index-*.json"))
+    assert indices, "CMake file API did not return a codemodel"
     index = json.loads(max(indices, key=lambda p: p.stat().st_mtime).read_text())
     model_file = index["reply"]["codemodel-v2"]["jsonFile"]
     model = json.loads((reply / model_file).read_text())
-    for configuration in model["configurations"]:
-        targets = {t["id"]: t for t in configuration["targets"]}
+    configurations = [c for c in model["configurations"] if not configuration or c["name"] == configuration]
+    assert configurations, f"Unknown build configuration: {configuration}"
+    for configured in configurations:
+        targets = {t["id"]: t for t in configured["targets"]}
         names = {t["name"] for t in targets.values()}
-        if profile == "FORWARD":
-            assert "powercommforwarder" in names
-            assert not any(name.startswith("powercommscada_") or name == "powercommscada-server" for name in names), names
-        else:
-            assert profile == "SCADA", profile
-            assert {"powercommforwarder", "powercommscada-server"} <= names
+        assert {"powercommforwarder", "powercommscada-server"} <= names
+        for name in ("powercommforwarder", "powercommscada-server"):
+            target = next(t for t in targets.values() if t["name"] == name)
+            product = json.loads((reply / target["jsonFile"]).read_text())
+            assert product["type"] == "EXECUTABLE", (name, product["type"])
+            artifacts = [build / artifact["path"] for artifact in product.get("artifacts", [])]
+            executable = next((artifact for artifact in artifacts if artifact.is_file()), None)
+            assert executable is not None, f"Build the executable first: {name} ({configured['name']})"
         for target in targets.values():
             if not target["name"].startswith("powercommforwarder"):
                 continue
@@ -42,20 +68,14 @@ def check(build: Path, source: Path, profile: str) -> None:
                 assert not metadata["name"].startswith("powercommscada"), (target["name"], metadata["name"])
                 details = json.loads((reply / metadata["jsonFile"]).read_text())
                 pending.extend(d["id"] for d in details.get("dependencies", []) if d["id"] in targets)
-    # Invalid profiles must fail before selecting dependencies or touching services.
-    for invalid_profile in ("SCADA_SERVER", "UNSUPPORTED"):
-        with tempfile.TemporaryDirectory(prefix="powercomm-invalid-profile-") as temporary:
-            result = subprocess.run(["cmake", "-S", str(source), "-B", temporary,
-                f"-DPOWERCOMM_PRODUCT_PROFILE={invalid_profile}"], capture_output=True, text=True, timeout=30)
-            assert result.returncode != 0
-            assert "Unknown POWERCOMM_PRODUCT_PROFILE" in result.stderr, result.stderr
-    print(f"{profile}: target dependency closure and invalid-profile rejection passed")
+    check_removed_build_inputs(source)
+    print("Unified product: both executables, Forward dependency isolation, legacy-input rejection passed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--source-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=["FORWARD", "SCADA"], required=True)
+    parser.add_argument("--configuration", default="", help="Built configuration for multi-configuration generators")
     args = parser.parse_args()
-    check(args.build_dir, args.source_dir, args.profile)
+    check(args.build_dir, args.source_dir, args.configuration)

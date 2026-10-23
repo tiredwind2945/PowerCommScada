@@ -23,15 +23,12 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(powercommscada_contract_recovery_plan PROPERTIES TIMEOUT 30)
     add_test(NAME powercommscada_contract_compatibility
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_compatibility.py")
-    add_test(NAME powercomm_product_profiles
+    add_test(NAME powercomm_product_build
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_product_profiles.py"
             --build-dir "${PROJECT_BINARY_DIR}" --source-dir "${PROJECT_SOURCE_DIR}"
-            --profile "${POWERCOMM_PRODUCT_PROFILE}")
+            --configuration "$<CONFIG>")
 endif()
 
-if(NOT POWERCOMMSCADA_BUILD_SERVER)
-    return()
-endif()
 
 # 顶层测试目录（需求文档 §18）：单元、契约、集成、E2E、故障、性能。
 add_subdirectory(unit)

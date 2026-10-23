@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Development launcher only; use packaging/product/deploy.py for new deployments.
+
 install_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd -- "$install_dir/.." && pwd)"
 cd -- "$repo_dir"
@@ -35,10 +37,7 @@ server_bin="${POWERCOMMSCADA_SERVER_BIN:-}"
 if [[ -z "$server_bin" ]]; then
     for candidate in \
         "$install_dir/powercommscada-server" \
-        "$repo_dir/.build/linux-scada/server/app/powercommscada-server" \
-        "$repo_dir/.build/linux-framework-validation/server/app/powercommscada-server" \
-        "$repo_dir/.build/linux-local/server/app/powercommscada-server" \
-        "$repo_dir/.build/linux-qt6/server/app/powercommscada-server"; do
+        "$repo_dir/.build/linux/server/app/powercommscada-server"; do
         if [[ -x "$candidate" ]]; then
             server_bin="$candidate"
             break

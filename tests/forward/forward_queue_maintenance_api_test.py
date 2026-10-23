@@ -23,7 +23,7 @@ import management_api_test as common
 import forward_policy_api_test as protocol
 
 ROOT = Path(__file__).resolve().parents[2]
-EXECUTABLE = ROOT / '.build/linux-forward/server/forward/powercomm-forwarderd'
+EXECUTABLE = ROOT / '.build/linux/server/forward/powercomm-forwarderd'
 WEB_ROOT = ROOT / 'web/forward/dist/client'
 QUEUE = '/api/v1/forward-queue'
 STORAGE = '/api/v1/storage'

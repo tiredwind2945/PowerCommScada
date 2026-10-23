@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 import management_api_test as management
 
 ROOT = Path(__file__).resolve().parents[2]
-EXECUTABLE = ROOT / ".build/linux-forward/server/forward/powercomm-forwarderd"
+EXECUTABLE = ROOT / ".build/linux/server/forward/powercomm-forwarderd"
 WEB_ROOT = ROOT / "web/forward/dist/client"
 STORAGE = "/api/v1/storage"
 VALIDATE_OPENAPI = False
