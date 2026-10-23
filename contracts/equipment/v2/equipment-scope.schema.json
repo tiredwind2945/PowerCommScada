@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/equipment/v2/equipment-scope.schema.json",
+  "title": "SCADA equipment scope v2 requests and shared types",
+  "$defs": {
+    "assignmentChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pointId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "ownerType": {
+          "enum": [
+            "unassigned",
+            "station",
+            "area",
+            "equipment"
+          ]
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "expectedRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "pointId",
+        "ownerType",
+        "ownerId",
+        "expectedRowVersion"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "ownerType": {
+                "const": "unassigned"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "ownerId": {
+                "const": ""
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "ownerId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "assignmentRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "expectedRevisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/assignmentChange"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "expectedRevisionRowVersion",
+        "operationId",
+        "changes"
+      ]
+    },
+    "planRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "expectedRevisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "expectedRevisionRowVersion",
+        "operationId"
+      ]
+    },
+    "confirmationRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "planId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "expectedPlanRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "contentSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "planId",
+        "expectedPlanRowVersion",
+        "contentSha256",
+        "operationId"
+      ]
+    },
+    "scopeMatchPolicy": {
+      "enum": [
+        "exact_v1",
+        "descendant_read_v1"
+      ]
+    },
+    "installationState": {
+      "enum": [
+        "awaiting_publication",
+        "ready",
+        "closed",
+        "actual_unknown",
+        "loading",
+        "unavailable"
+      ]
+    }
+  }
+}

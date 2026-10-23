@@ -1,0 +1,324 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PowerCommSCADA equipment ownership and trusted scope",
+    "version": "2.0.0"
+  },
+  "paths": {
+    "/api/v2/equipment/catalog": {
+      "get": {
+        "operationId": "getCatalog",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/equipment/detail": {
+      "get": {
+        "operationId": "getDetail",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/equipment/point-assignments": {
+      "get": {
+        "operationId": "getPointAssignments",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "putPointAssignments",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "equipment-scope.schema.json#/$defs/assignmentRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/equipment/scope-change-plans": {
+      "post": {
+        "operationId": "postScopeChangePlans",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "equipment-scope.schema.json#/$defs/planRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/equipment/scope-change-confirmations": {
+      "post": {
+        "operationId": "postScopeChangeConfirmations",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "equipment-scope.schema.json#/$defs/confirmationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/equipment/scope-installation": {
+      "get": {
+        "operationId": "getScopeInstallation",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/equipment/operations": {
+      "get": {
+        "operationId": "getOperations",
+        "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
+        "responses": {
+          "200": {
+            "description": "Current authorized result; no execution qualification"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Not found or invisible"
+          },
+          "409": {
+            "description": "Version, cursor or plan conflict"
+          },
+          "503": {
+            "description": "Unavailable, closed, budget exceeded or commit unknown"
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
