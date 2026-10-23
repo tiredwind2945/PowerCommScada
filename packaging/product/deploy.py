@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Verify and first-install product format 2, then explicitly control its services.
+
+This tool does not upgrade installations, provision SQL databases or run migrations.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import grp
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from package import extract_package, verify_package
+import runtime
+
+
+def checked_directory(path: Path) -> Path:
+    path = Path(path)
+    if (not path.is_absolute() or len(path.parts) < 3 or ".." in path.parts
+            or any(ord(char) < 32 for char in str(path))
+            or any(parent.is_symlink() for parent in [path, *path.parents])):
+        raise ValueError("Unsafe deployment directory")
+    return path
+
+
+def systemd_directories(paths) -> None:
+    hidden = ("/home", "/root", "/tmp", "/var/tmp", "/run/user")
+    for path in paths:
+        if (any(path == Path(base) or path.is_relative_to(base) for base in hidden)
+                or any(char.isspace() or char in '%"\\' for char in str(path))):
+            raise ValueError("Systemd paths must remain visible under ProtectHome and PrivateTmp")
+
+
+def scenario_plan(scenario: str, role: str | None = None, *, mode: str = "user",
+                  prefix: Path = Path("/opt/powercomm"),
+                  config_dir: Path = Path("/etc/powercomm"),
+                  data_dir: Path = Path("/var/lib/powercomm")) -> dict:
+    role = role or ("standalone" if scenario == "forward" else "combined")
+    if scenario == "forward" and role == "standalone":
+        components = ["Forward"]
+    elif scenario in {"auxiliary", "central"} and role in {"combined", "center", "node"}:
+        components = {"combined": ["Forward", "Scada"], "center": ["Scada"],
+                      "node": ["Forward"]}[role]
+    else:
+        raise ValueError("Invalid scenario and deployment role")
+    if mode not in {"user", "systemd"}:
+        raise ValueError("Invalid service control mode")
+    if mode == "systemd":
+        # Reject hidden locations without inspecting inaccessible home directories.
+        systemd_directories(map(Path, (prefix, config_dir, data_dir)))
+    prefix, config_dir, data_dir = map(checked_directory, (prefix, config_dir, data_dir))
+    paths = [prefix, config_dir, data_dir]
+    if any(first == second or first.is_relative_to(second) or second.is_relative_to(first)
+           for index, first in enumerate(paths) for second in paths[index + 1:]):
+        raise ValueError("Installation, configuration and data directories must be separate")
+    if mode == "systemd":
+        systemd_directories(paths)
+    operations = ["verify-package", "install-selected-components", "create-private-configuration",
+                  "create-private-state-directories"]
+    if mode == "systemd":
+        operations += ["provision-service-accounts", "install-systemd-units"]
+    requirements = {}
+    if "Forward" in components:
+        requirements["Forward"] = ["qt-tls-openssl3", "sqlite-driver", "private-state-directory"]
+        requirements["Forward"] += (["private-management-token"] if scenario == "forward" else [
+            "managed-tls-credentials", "scada-node-registration", "explicit-first-activation-or-applied-snapshot"])
+    if "Scada" in components:
+        requirements["Scada"] = ["qt-tls-openssl3", "qmysql-driver", "prepared-mysql-schema", "private-secret-references"]
+    services = runtime.services_for(components, scenario)
+    actions = [{"component": component, "service": services[component],
+                "action": "register-unit" if mode == "systemd" else "install-reference",
+                "startsService": False} for component in components]
+    return {"schemaVersion": 1, "scenario": scenario, "role": role, "components": components,
+            "mode": mode, "directories": {"prefix": str(prefix), "config": str(config_dir), "data": str(data_dir)},
+            "requirements": requirements, "serviceActions": actions,
+            "operations": operations, "startsServices": False, "modifiesDatabase": False,
+            "upgradeSupported": False}
+
+
+def plan_package(plan: dict, package: Path) -> dict:
+    """Read-only archive evidence; deliberately never execute packaged binaries."""
+    with tempfile.TemporaryDirectory(prefix="powercomm-plan-") as temporary:
+        source = Path(temporary)
+        extract_package(package, source)
+        manifest = verify_package(source, check_runtime=False, components=plan["components"])
+        selected = {name: item for name, item in manifest["files"].items()
+                    if set(plan["components"]).intersection(item["components"])}
+        summary = {"packageId": manifest["packageId"],
+                   "sourceManifestSha256": hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest(),
+                   "selectedFileCount": len(selected), "selectedBytes": sum(item["size"] for item in selected.values()),
+                   "bundledLibraries": sorted(Path(name).name for name in selected if name.startswith("lib/"))}
+    return {**plan, "package": summary}
+
+
+def write_private(path: Path, content: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def empty_destination(path: Path) -> None:
+    if path.exists() or path.is_symlink():
+        raise ValueError("First install refuses existing installation, configuration or data")
+
+
+def claim_directory(path: Path, mode: int) -> None:
+    """Exclusively create a fresh leaf, never following any parent symlink."""
+    descriptor = os.open("/", os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in path.parts[1:-1]:
+            try:
+                following = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            except FileNotFoundError:
+                os.mkdir(name, mode=0o755, dir_fd=descriptor)
+                following = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = following
+        os.mkdir(path.name, mode=mode, dir_fd=descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def select_release(source: Path, destination: Path, manifest: dict, components: list[str]) -> dict:
+    selected = set(components)
+    destination.mkdir(mode=0o755)
+    inventory = {}
+    for name, metadata in manifest["files"].items():
+        owners = selected.intersection(metadata["components"])
+        if not owners:
+            continue
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / name, target)
+        inventory[name] = {**metadata, "components": sorted(owners)}
+    for directory in destination.rglob("*"):
+        if directory.is_dir():
+            directory.chmod(0o755)
+    installed = {**manifest, "components": components,
+                 "requiredFiles": {name: manifest["requiredFiles"][name] for name in components},
+                 "files": inventory,
+                 "sourceManifestSha256": hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest()}
+    if "bundledLibraries" in installed:
+        installed["bundledLibraries"] = sorted(Path(name).name for name in inventory if name.startswith("lib/"))
+    if isinstance(installed.get("runtimeProbe"), dict):
+        installed["runtimeProbe"] = {name: manifest["runtimeProbe"][name] for name in components
+                                     if name in manifest["runtimeProbe"]}
+    (destination / "manifest.json").write_text(json.dumps(installed, ensure_ascii=False, indent=2) + "\n")
+    (destination / "manifest.json").chmod(0o644)
+    return installed
+
+
+def create_configuration(plan: dict) -> tuple[dict, dict]:
+    config, data = Path(plan["directories"]["config"]), Path(plan["directories"]["data"])
+    refs, services = {}, {}
+    for component in plan["components"]:
+        name = component.lower()
+        (config / name).mkdir(mode=0o700)
+        (data / name).mkdir(mode=0o700)
+        if component == "Scada":
+            refs["scada"] = str(config / name / "server.json")
+            refs["scadaSecrets"] = str(config / name / "secrets.env")
+            settings = {
+                "schemaVersion": 1, "http": {"listenAddress": "127.0.0.1", "port": 8000},
+                "identity": {"enabled": True, "bootstrapDefaultAdministrator": False,
+                             "allowedOrigins": ["http://127.0.0.1:8000"],
+                             "mysql": {"host": "127.0.0.1", "port": 3306, "databaseName": "powercommscada",
+                                       "username": "powercommscada_app", "passwordSecretRef": "env:POWERCOMMSCADA_MYSQL_PASSWORD"},
+                             "passwordPepperSecretRefs": {"identity.password.pepper.v1": "env:POWERCOMMSCADA_IDENTITY_PEPPER_V1"}},
+                "forwardIngress": {"enabled": False}, "control": {"enabled": False, "protocolEnabled": False,
+                                                                           "automaticProtocolEnabled": False,
+                                                                           "protocolReleaseEnabled": False}}
+            write_private(Path(refs["scada"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+            write_private(Path(refs["scadaSecrets"]),
+                          "# Provision the database/schema and administrator explicitly before startup.\n"
+                          "# POWERCOMMSCADA_MYSQL_PASSWORD='...'\n"
+                          "# POWERCOMMSCADA_IDENTITY_PEPPER_V1='...'\n"
+                          "# Enable bootstrap explicitly with a one-time POWERCOMMSCADA_BOOTSTRAP_PASSWORD.\n")
+            services[component] = "powercomm-scada.service"
+        else:
+            refs["forward"] = str(config / name / "runtime.json")
+            standalone = plan["scenario"] == "forward"
+            settings = {"schemaVersion": 1, "mode": "standalone" if standalone else "managed"}
+            if standalone:
+                token = data / name / "management.token"
+                write_private(token, secrets.token_hex(32) + "\n")
+                settings.update(managementAddress="127.0.0.1", managementPort=8080,
+                                managementTokenFile=str(token))
+                services[component] = "powercomm-forwarder.service"
+            else:
+                settings.update(nodeId="node-1", authorityId="scada-main", machineId="machine-1",
+                                allowFirstActivation=False,
+                                scada={"host": "127.0.0.1", "port": 9443, "peerName": "scada.example.internal",
+                                       "caFile": str(config / name / "scada-ca.crt"),
+                                       "certificateFile": str(config / name / "scada-client.crt"),
+                                       "privateKeyFile": str(config / name / "scada-client.key")})
+                services[component] = "powercomm-forwarder-managed.service"
+            write_private(Path(refs["forward"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+    return refs, runtime.services_for(plan["components"], plan["scenario"])
+
+
+def service_unit(record: dict, component: str) -> str:
+    prefix = Path(record["prefix"])
+    # Systemd specifiers and whitespace in executable paths require separate escaping rules.
+    paths = [str(prefix), record["dataDir"], record["configDir"]]
+    if record.get("mode") == "systemd":
+        systemd_directories(map(Path, paths))
+    if any(any(char.isspace() or char in '%"\\' for char in path) for path in paths):
+        raise ValueError("Systemd deployment paths must not contain whitespace or specifiers")
+    template = "powercomm-forwarder.service.in" if component == "Forward" else "powercomm-scada.service.in"
+    text = (Path(__file__).parent / "templates" / template).read_text(encoding="utf-8")
+    other = "powercomm-forwarder-managed.service" if record["scenario"] == "forward" else "powercomm-forwarder.service"
+    return (text.replace("@PREFIX@", str(prefix)).replace("@DATA_DIR@", record["dataDir"])
+            .replace("@CONFLICTING_FORWARD_SERVICE@", other))
+
+
+
+def provision_system(record: dict, unit_dir: Path) -> None:
+    accounts = {}
+    for component in record["components"]:
+        name = "powercomm-" + component.lower()
+        try:
+            account = pwd.getpwnam(name)
+        except KeyError:
+            subprocess.run(["useradd", "--system", "--user-group", "--home-dir",
+                            str(Path(record["dataDir"]) / component.lower()), "--shell", "/usr/sbin/nologin", name],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+            account = pwd.getpwnam(name)
+        if account.pw_uid == 0 or account.pw_shell not in {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false"}:
+            raise ValueError("Refusing an unsuitable existing service account")
+        try:
+            group = grp.getgrnam(name)
+        except KeyError as error:
+            raise ValueError("Service account requires its matching dedicated group") from error
+        if group.gr_gid == 0 or group.gr_gid != account.pw_gid:
+            raise ValueError("Service account and dedicated group GID differ")
+        accounts[component] = account
+    for component, account in accounts.items():
+        for base in (record["configDir"], record["dataDir"]):
+            directory = Path(base) / component.lower()
+            for path in [directory, *directory.rglob("*")]:
+                os.chown(path, account.pw_uid, account.pw_gid)
+        unit = unit_dir / record["services"][component]
+        descriptor = os.open(unit, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(service_unit(record, component))
+    subprocess.run(["systemctl", "daemon-reload"], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.PIPE, timeout=15)
+
+
+def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
+                    provision_system_services: bool = False,
+                    unit_dir: Path = Path("/etc/systemd/system")) -> dict:
+    prefix, config_dir, data_dir = [Path(plan["directories"][key]) for key in ("prefix", "config", "data")]
+    if plan != scenario_plan(plan["scenario"], plan["role"], mode=plan["mode"], prefix=prefix,
+                             config_dir=config_dir, data_dir=data_dir):
+        raise ValueError("Deployment plan was modified")
+    if plan["mode"] == "systemd":
+        if not provision_system_services or os.geteuid() != 0:
+            raise ValueError("Systemd installation requires root and explicit --provision-system")
+        checked_directory(unit_dir)
+        for name in ("powercomm-scada.service", "powercomm-forwarder.service", "powercomm-forwarder-managed.service"):
+            if (unit_dir / name).exists() or (unit_dir / name).is_symlink():
+                raise ValueError("Refusing to overwrite an existing service unit")
+    for path in (prefix, config_dir, data_dir):
+        empty_destination(path)
+    with tempfile.TemporaryDirectory(prefix="powercomm-verify-") as temporary:
+        source = Path(temporary)
+        extract_package(Path(package), source)
+        manifest = verify_package(source, check_runtime=check_runtime, components=plan["components"])
+        if set(manifest["components"]) != {"Forward", "Scada"} or "sourceManifestSha256" in manifest:
+            raise ValueError("First install requires a complete product source archive")
+        # Heavy verification happens before the exclusive installation boundary.
+        # Re-claim every destination; an existing empty directory is not ours to chmod.
+        claim_directory(prefix, 0o755)
+        lock_path = prefix / ".install.lock"
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The journal deliberately survives interruption; no implicit retry overwrites data.
+            runtime.atomic_json(prefix / "pending-install.json", plan)
+            for path in (config_dir, data_dir):
+                claim_directory(path, 0o755 if plan["mode"] == "systemd" else 0o700)
+            releases = prefix / "releases"
+            releases.mkdir(mode=0o755)
+            release = releases / manifest["packageId"]
+            installed = select_release(source, release, manifest, plan["components"])
+            verify_package(release, check_runtime=check_runtime)
+            refs, services = create_configuration(plan)
+            record = {"schemaVersion": 1, "scenario": plan["scenario"], "role": plan["role"],
+                      "components": plan["components"], "packageId": manifest["packageId"],
+                      "productVersion": manifest["productVersion"], "mode": plan["mode"],
+                      "prefix": str(prefix), "configDir": str(config_dir), "dataDir": str(data_dir),
+                      "configRefs": refs, "services": services,
+                      "sourceManifestSha256": installed["sourceManifestSha256"],
+                      "installedAt": datetime.now(timezone.utc).isoformat()}
+            # Render before any privileged account operation to reject unsafe systemd paths early.
+            if plan["mode"] == "systemd":
+                for component in record["components"]:
+                    service_unit(record, component)
+            (prefix / "current").symlink_to(Path("releases") / release.name)
+            runtime.atomic_json(prefix / "deployment.json", record)
+            if plan["mode"] == "systemd":
+                (prefix / "deployment.json").chmod(0o644)
+                provision_system(record, unit_dir)
+            (prefix / "pending-install.json").unlink()
+            return record
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["verify", "plan", "install", "start", "stop", "status"])
+    parser.add_argument("--package", type=Path)
+    parser.add_argument("--scenario", choices=["forward", "auxiliary", "central"])
+    parser.add_argument("--role", choices=["standalone", "combined", "center", "node"])
+    parser.add_argument("--mode", choices=["user", "systemd"])
+    parser.add_argument("--prefix", type=Path, default=Path("/opt/powercomm"))
+    parser.add_argument("--config-dir", type=Path, default=Path("/etc/powercomm"))
+    parser.add_argument("--data-dir", type=Path, default=Path("/var/lib/powercomm"))
+    parser.add_argument("--provision-system", action="store_true",
+                        help="Explicitly create/reuse dedicated service accounts and register units; never starts them")
+    args = parser.parse_args()
+    if args.action == "verify":
+        if args.package is None:
+            parser.error("verify requires --package")
+        with tempfile.TemporaryDirectory(prefix="powercomm-verify-") as temporary:
+            extract_package(args.package, Path(temporary))
+            manifest = verify_package(Path(temporary))
+        result = {"verified": manifest["packageId"], "components": manifest["components"],
+                  "releaseEligible": manifest.get("releaseEligible", False)}
+    elif args.action in {"plan", "install"}:
+        if args.scenario is None:
+            parser.error("plan/install requires --scenario")
+        plan = scenario_plan(args.scenario, args.role, mode=args.mode or "user", prefix=args.prefix,
+                             config_dir=args.config_dir, data_dir=args.data_dir)
+        if args.action == "plan":
+            result = plan_package(plan, args.package) if args.package is not None else plan
+        else:
+            if args.package is None:
+                parser.error("install requires --package")
+            result = install_package(args.package, plan, provision_system_services=args.provision_system)
+    else:
+        record, release, _ = runtime.load_deployment(args.prefix / "deployment.json")
+        if ((args.scenario and args.scenario != record["scenario"])
+                or (args.role and args.role != record["role"]) or (args.mode and args.mode != record["mode"])):
+            raise ValueError("Installed scenario, role and service-control mode cannot be changed")
+        result = {"start": lambda: runtime.start(record, release), "stop": lambda: runtime.stop(record),
+                  "status": lambda: runtime.status(record)}[args.action]()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        print("Deployment operation failed; no automatic overwrite, upgrade or database recovery is performed", file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,39 @@
+[Unit]
+Description=PowerComm Scada service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=powercomm-scada
+Group=powercomm-scada
+WorkingDirectory=@DATA_DIR@/scada
+ExecStart=/usr/bin/python3 @PREFIX@/current/share/powercomm/product/runtime.py run --deployment @PREFIX@/deployment.json --component Scada
+ExecStartPost=/usr/bin/python3 @PREFIX@/current/share/powercomm/product/runtime.py ready --deployment @PREFIX@/deployment.json --component Scada
+KillSignal=SIGTERM
+TimeoutStartSec=30
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ReadWritePaths=@DATA_DIR@/scada
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=65536
+TasksMax=256
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

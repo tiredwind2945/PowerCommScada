@@ -1,0 +1,165 @@
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fixtures import install_fixture
+import deploy
+import runtime
+
+
+def unused_port():
+    with socket.socket() as stream:
+        stream.bind(('127.0.0.1',0))
+        return stream.getsockname()[1]
+
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary=tempfile.TemporaryDirectory(prefix='pc-runtime-')
+        self.addCleanup(self.temporary.cleanup)
+        self.directory=Path(self.temporary.name)
+
+    def test_scada_health_requires_identity_version_and_required_checks(self):
+        valid={'service':'powercommscada-server','version':'0.1.0','status':'ok',
+               'checks':[{'name':name,'status':'ok'} for name in ('module-lifecycle','transport')]}
+        self.assertTrue(runtime.validate_scada_health(valid,'0.1.0',False))
+        self.assertFalse(runtime.validate_scada_health(valid,'0.1.0',True))
+        self.assertFalse(runtime.validate_scada_health(valid,'0.2.0',False))
+        for change in ({'status':'degraded'},{'service':'another-service'},
+                       {'checks':[{'name':'transport','status':'ok'}]},
+                       {'checks':[{'name':'module-lifecycle','status':'failed'},{'name':'transport','status':'ok'}]}):
+            self.assertFalse(runtime.validate_scada_health({**valid,**change},'0.1.0',False))
+
+    def test_secret_assignments_are_not_shell_commands_and_require_private_modes(self):
+        secret=self.directory/'secrets.env'
+        secret.write_text('POWERCOMMSCADA_MYSQL_PASSWORD="$(touch NEVER)"\n')
+        secret.chmod(0o600)
+        self.assertEqual(runtime.secrets_environment(secret)['POWERCOMMSCADA_MYSQL_PASSWORD'],'$(touch NEVER)')
+        self.assertFalse((self.directory/'NEVER').exists())
+        secret.chmod(0o644)
+        with self.assertRaises(ValueError): runtime.secrets_environment(secret)
+        secret.chmod(0o600); secret.write_text('LD_PRELOAD=malicious\n')
+        with self.assertRaises(ValueError): runtime.secrets_environment(secret)
+
+    def test_real_scada_process_start_status_stop_in_user_mode(self):
+        record,release=install_fixture(self.directory)
+        config=Path(record['configRefs']['scada'])
+        credential=self.directory/'test-tls.pem'
+        credential.write_text('test credential'); credential.chmod(0o600)
+        config.write_text(json.dumps({'schemaVersion':1,'http':{'listenAddress':'127.0.0.1','port':unused_port()},
+                                     'identity':{'enabled':False},'forwardIngress':{'enabled':True,
+                                     'caCertificatePath':str(credential),'serverCertificatePath':str(credential),
+                                     'serverPrivateKeyPath':str(credential)}}))
+        try:
+            report=runtime.start(record,release,timeout=5)
+            self.assertTrue(report['components']['Scada']['processRunning'])
+            self.assertTrue(report['components']['Scada']['processReady'])
+            self.assertEqual(report['components']['Scada']['businessState'],'not-assessed')
+            with self.assertRaises(ValueError): runtime.start(record,release,timeout=2)
+        finally:
+            report=runtime.stop(record)
+        self.assertFalse(report['components']['Scada']['processRunning'])
+
+    def test_real_standalone_forward_retains_local_management(self):
+        record,release=install_fixture(self.directory,'forward','standalone')
+        path=Path(record['configRefs']['forward'])
+        config=json.loads(path.read_text()); config['managementPort']=unused_port()
+        path.write_text(json.dumps(config))
+        try:
+            report=runtime.start(record,release,timeout=5)
+            self.assertTrue(report['components']['Forward']['processReady'])
+        finally:
+            runtime.stop(record)
+
+    def test_real_managed_forward_reports_pending_activation_separately(self):
+        record,release=install_fixture(self.directory,'central','node')
+        path=Path(record['configRefs']['forward'])
+        config=json.loads(path.read_text())
+        for key in ('caFile','certificateFile','privateKeyFile'):
+            credential=Path(config['scada'][key]); credential.write_text('test credential'); credential.chmod(0o600)
+        with self.assertRaisesRegex(ValueError,'First managed activation'):
+            runtime.command_environment(record,release,'Forward')
+        config['allowFirstActivation']=True; path.write_text(json.dumps(config))
+        try:
+            report=runtime.start(record,release,timeout=5)
+            self.assertTrue(report['components']['Forward']['processReady'])
+            self.assertEqual(report['components']['Forward']['businessState'],'pending-first-activation')
+        finally:
+            runtime.stop(record)
+
+    def test_interrupted_start_requires_explicit_stop(self):
+        record,_=install_fixture(self.directory)
+        directory=Path(record['dataDir'])/'.runtime'; directory.mkdir(mode=0o700)
+        runtime.atomic_json(directory/'pending-start.json',{'schemaVersion':1,'packageId':record['packageId']})
+        with self.assertRaisesRegex(ValueError,'Interrupted'):
+            runtime.start(record,Path(record['prefix'])/'current',timeout=1)
+        runtime.stop(record)
+        self.assertFalse((directory/'pending-start.json').exists())
+
+    def test_pid_reuse_never_counts_as_the_recorded_process(self):
+        item={'pid':os.getpid(),'startTicks':'not-the-current-start','packageId':'fixture-1','ready':True}
+        self.assertFalse(runtime.process_running(item,'fixture-1'))
+
+    def test_systemd_can_read_public_reference_record_but_group_writes_are_rejected(self):
+        record,_=install_fixture(self.directory)
+        record['mode']='systemd'
+        path=Path(record['prefix'])/'deployment.json'
+        path.write_text(json.dumps(record)); path.chmod(0o644)
+        # This fixture lives in /tmp; exercise record permissions independently
+        # of the separate systemd path visibility policy.
+        with patch.object(deploy,'systemd_directories'):
+            loaded,_,_=runtime.load_deployment(path)
+        self.assertEqual(loaded['mode'],'systemd')
+        path.chmod(0o664)
+        with self.assertRaisesRegex(ValueError,'permissions'):
+            runtime.load_deployment(path)
+
+    def test_scada_tls_private_key_must_be_protected_before_process_start(self):
+        record,release=install_fixture(self.directory)
+        config=Path(record['configRefs']['scada'])
+        credential=self.directory/'tls.pem'
+        credential.write_text('not a real key'); credential.chmod(0o644)
+        config.write_text(json.dumps({'schemaVersion':1,'identity':{'enabled':False},'forwardIngress':{'enabled':True,
+                         'caCertificatePath':str(credential),'serverCertificatePath':str(credential),
+                         'serverPrivateKeyPath':str(credential)}}))
+        with self.assertRaisesRegex(ValueError,'permissions'):
+            runtime.start(record,release,timeout=1)
+        self.assertFalse((Path(record['dataDir'])/'.runtime/pending-start.json').exists())
+
+    def test_service_mapping_must_match_component_and_scenario(self):
+        record,_=install_fixture(self.directory)
+        record['services']['Scada']='powercomm-forwarder.service'
+        path=Path(record['prefix'])/'deployment.json'
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError,'service inventory'):
+            runtime.load_deployment(path)
+
+    def test_record_configuration_and_state_reject_nonobjects_duplicate_keys_and_bad_types(self):
+        record,_=install_fixture(self.directory)
+        path=Path(record['prefix'])/'deployment.json'
+        original=path.read_text()
+        for content in ('[]','{"schemaVersion":1,"schemaVersion":1}'):
+            path.write_text(content)
+            with self.subTest(content=content),self.assertRaises(ValueError):
+                runtime.load_deployment(path)
+        path.write_text(original)
+        config=Path(record['configRefs']['scada'])
+        for content in ('[]','{"schemaVersion":1,"schemaVersion":1}',
+                        '{"schemaVersion":true}', '{"schemaVersion":1,"identity":[]}'):
+            config.write_text(content)
+            with self.subTest(content=content),self.assertRaises(ValueError):
+                runtime.configuration(record,'Scada')
+        directory=Path(record['dataDir'])/'.runtime'; directory.mkdir(mode=0o700)
+        state=directory/'runtime-state.json'
+        for content in ('[]','{"schemaVersion":1,"schemaVersion":1,"processes":{}}',
+                        '{"schemaVersion":true,"processes":{}}',
+                        '{"schemaVersion":1,"processes":{"Scada":{"pid":true}}}'):
+            state.write_text(content); state.chmod(0o600)
+            with self.subTest(content=content),self.assertRaises(ValueError): runtime.load_state(directory)
+
+
+if __name__=='__main__': unittest.main()

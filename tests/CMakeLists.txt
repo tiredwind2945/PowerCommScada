@@ -4,6 +4,9 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
+    add_test(NAME powercommscada_contract_deployment
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_deployment.py")
+    set_tests_properties(powercommscada_contract_deployment PROPERTIES TIMEOUT 30)
     add_test(NAME powercommscada_contract_control_capabilities
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_control_capabilities.py")
     add_test(NAME powercommscada_contract_monitoring_import

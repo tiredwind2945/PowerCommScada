@@ -1,0 +1,29 @@
+include_guard(GLOBAL)
+
+add_executable(powercomm-product-runtime-probe
+    "${CMAKE_CURRENT_LIST_DIR}/runtime-probe.cpp")
+target_link_libraries(powercomm-product-runtime-probe PRIVATE Qt6::Core Qt6::Network Qt6::Sql)
+target_compile_features(powercomm-product-runtime-probe PRIVATE cxx_std_17)
+
+# Both selected installations need the same manifest verifier and controller.
+foreach(_component IN ITEMS Forward Scada)
+    install(TARGETS powercomm-product-runtime-probe RUNTIME DESTINATION bin COMPONENT ${_component})
+    install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/deploy.py"
+        DESTINATION share/powercomm/product COMPONENT ${_component})
+    install(FILES "${CMAKE_CURRENT_LIST_DIR}/package.py" "${CMAKE_CURRENT_LIST_DIR}/runtime.py"
+        DESTINATION share/powercomm/product COMPONENT ${_component})
+endforeach()
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-forwarder.service.in"
+    DESTINATION share/powercomm/product/templates COMPONENT Forward)
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-scada.service.in"
+    DESTINATION share/powercomm/product/templates COMPONENT Scada)
+install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/powercomm-scada-launch"
+    DESTINATION bin COMPONENT Scada)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(UNIX AND POWERCOMMSCADA_BUILD_TESTS AND Python3_Interpreter_FOUND)
+    add_test(NAME powercomm_product_deployment
+        COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+            -s "${CMAKE_CURRENT_LIST_DIR}/tests" -v)
+    set_tests_properties(powercomm_product_deployment PROPERTIES TIMEOUT 120)
+endif()

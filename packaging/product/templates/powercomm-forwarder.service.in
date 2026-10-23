@@ -1,0 +1,41 @@
+[Unit]
+Description=PowerComm Forward service
+Conflicts=@CONFLICTING_FORWARD_SERVICE@
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=30
+User=powercomm-forward
+Group=powercomm-forward
+WorkingDirectory=@DATA_DIR@/forward
+ExecStart=/usr/bin/python3 @PREFIX@/current/share/powercomm/product/runtime.py run --deployment @PREFIX@/deployment.json --component Forward
+KillSignal=SIGTERM
+TimeoutStartSec=30
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ReadWritePaths=@DATA_DIR@/forward
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=65536
+TasksMax=256
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
