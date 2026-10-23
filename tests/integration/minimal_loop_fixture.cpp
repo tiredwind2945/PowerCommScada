@@ -176,7 +176,11 @@ int main(int argc, char **argv)
     scada.setStandardOutputFile(files.filePath("scada.log"), QIODevice::Append);
     scada.setStandardErrorFile(files.filePath("scada.log"), QIODevice::Append);
     auto startScada = [&] {
-        scada.start(QStringLiteral(SCADA_SERVER_EXECUTABLE), {"-c", configuration.fileName()});
+        // Delivery acceptance can select the verified installed launcher; the
+        // default still exercises the executable from this CMake build.
+        scada.start(qEnvironmentVariable("POWERCOMM_TEST_SCADA_EXECUTABLE",
+                                        QStringLiteral(SCADA_SERVER_EXECUTABLE)),
+                    {"-c", configuration.fileName()});
         return scada.waitForStarted(5000);
     };
     auto stopScada = [&] {
@@ -357,7 +361,8 @@ int main(int argc, char **argv)
         else if (action == "forward-start") {
             if (forward.state() != QProcess::NotRunning)
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
-            forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE), forwardArguments);
+            forward.start(qEnvironmentVariable("POWERCOMM_TEST_FORWARD_EXECUTABLE",
+                                              QStringLiteral(FORWARDER_TEST_EXECUTABLE)), forwardArguments);
             if (!forward.waitForStarted(5000))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
         } else if (action == "quit") QTimer::singleShot(0, &eventLoop, &QCoreApplication::quit);

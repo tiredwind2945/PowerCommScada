@@ -124,8 +124,14 @@ async function main() {
     };
     const showDetailedEngineering = async () => {
       const detailed=page.getByRole('button',{name:'详细配置',exact:true});
-      await detailed.click();
-      await page.locator('#project-select').waitFor({state:'visible'});
+      const projectSelect=page.locator('#project-select');
+      await until(async()=>{
+        const loaded=await projectSelect.locator('option[value="default-project"]').count()>0;
+        if(loaded&&await projectSelect.isVisible()&&await projectSelect.isEnabled())return true;
+        if(await detailed.isVisible()&&await detailed.isEnabled())await detailed.click();
+        return loaded&&await projectSelect.isVisible()&&await projectSelect.isEnabled();
+      },ready=>ready,'loaded engineering setup or detailed view');
+      await projectSelect.waitFor({state:'visible'});
     };
     const showPublication = async () => {
       await page.locator("#engineering-nav-publication").click();
@@ -524,7 +530,7 @@ async function main() {
       const runtime = page.locator("#alarm-runtime-root");
       await runtime.getByLabel("工程 ID", {exact: true}).fill("default-project");
       await clickApi("#alarm-runtime-root button:has-text('查询告警')", "/api/v1/alarms/states", "GET");
-      const ack = await clickApi("#alarm-runtime-root button:has-text('确认')", "/api/v1/alarms/ack", "POST");
+      const ack = await clickApi("#alarm-runtime-root button:text-is('确认')", "/api/v1/alarms/ack", "POST");
       assert.equal(ack.record.state.active, true, "acknowledgement does not recover the device");
       assert.equal(ack.record.state.acknowledged, true);
       assert.equal(ack.record.state.occurrenceId, acknowledgedOccurrence);
@@ -683,6 +689,9 @@ async function main() {
     await page.goto(`${origin}/engineering`);
     await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
+    await page.locator("#engineering-start-edit").click();
+    await until(() => page.locator("#draft-channel-revision").inputValue(),
+      value => Boolean(value), "published engineering enters an editable draft");
     await openDetails("#engineering-draft-selector");
     await page.locator("#draft-create-id").fill("loop-revision-2");
     const secondDraft = await clickApi("#draft-create-button", "/api/v1/draft-revisions", "POST", [201]);
@@ -723,6 +732,7 @@ async function main() {
     const monitor = await context.newPage();
     monitor.on("pageerror", error => pageErrors.push(error.message));
     await monitor.goto(`${origin}/ops`);
+    await monitor.locator("#ops-tab-realtime").click();
     await monitor.locator("#ops-point-tools summary").click();
     await monitor.locator("#ops-project-id").fill("default-project");
     await monitor.locator("#ops-node-id").fill("loop-node");

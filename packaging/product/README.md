@@ -78,7 +78,7 @@ LD_LIBRARY_PATH="$POWERCOMM_RELEASE/lib" QT_PLUGIN_PATH="$POWERCOMM_RELEASE/plug
 
 纳管 Forward 初始 `allowFirstActivation=false`，TLS CA、客户端证书、私钥、中心地址、节点/归属/机器身份均须由部署者核验。缺少已应用快照时，只有明确配置允许首次受控连接后才能启动；部署器不会自动开启。中心仍须按原流程登记指纹/范围并发布工程，进程就绪不等于已纳管、已采集或已生效。
 
-`status` 分开报告 `processRunning`、`processReady` 与业务状态。用户态控制核对 PID 与启动标记，按安装记录选择组件；启动中后续组件失败会停止本次已启动组件。原始协议采集/转发是否继续，由 Forward 实际配置与服务状态判断；SCADA 停止不应自动停止独立 Forward 已运行链路。
+`status` 分开报告 `processRunning`、`processReady` 与业务状态。尚无已应用配置的纳管节点显示 `pending-first-activation`；其他运行进程显示 `not-assessed`，表示部署器未获得完整业务链路证据，不能据此认定采集、转发、实时或历史正常。实际链路沿既有业务API与专项检查验证。用户态控制核对 PID 与启动标记，按安装记录选择组件；启动中后续组件失败会停止本次已启动组件。SCADA 停止不应自动停止独立 Forward 已运行链路。
 
 ## 首轮边界
 
