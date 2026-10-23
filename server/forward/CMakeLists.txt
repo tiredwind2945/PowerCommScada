@@ -152,62 +152,18 @@ set_target_properties(powercommforwarder PROPERTIES
     OUTPUT_NAME "powercomm-forwarderd"
 )
 
-# The service serves its own production Web bundle. Make a clean product build
-# produce it before process tests and installation can consume the daemon.
-find_program(POWERCOMM_FORWARD_NPM_EXECUTABLE npm REQUIRED)
-set(_powercomm_forward_web_root "${PROJECT_SOURCE_DIR}/web/forward")
-set(_powercomm_forward_web_index "${_powercomm_forward_web_root}/dist/client/index.html")
-file(GLOB_RECURSE _powercomm_forward_web_sources CONFIGURE_DEPENDS
-    "${_powercomm_forward_web_root}/src/*"
-    "${_powercomm_forward_web_root}/public/*"
-    "${_powercomm_forward_web_root}/scripts/*"
-    "${_powercomm_forward_web_root}/worker/*"
-    "${_powercomm_forward_web_root}/.openai/*"
-    "${PROJECT_SOURCE_DIR}/web/shared/channel-ui/*"
-    "${PROJECT_SOURCE_DIR}/web/shared/point-ui/*"
-    "${PROJECT_SOURCE_DIR}/web/shared/binding-ui/*"
-    "${PROJECT_SOURCE_DIR}/web/shared/communication-inputs/*"
-)
-file(GLOB _powercomm_forward_shared_manifests CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/web/shared/*/package.json")
-add_custom_command(
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
-    COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" ci --no-audit --no-fund
-    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
-    WORKING_DIRECTORY "${_powercomm_forward_web_root}"
-    DEPENDS "${_powercomm_forward_web_root}/package.json"
-            "${_powercomm_forward_web_root}/package-lock.json"
-            ${_powercomm_forward_shared_manifests}
-    COMMENT "Install locked Forward Web build dependencies"
-    VERBATIM
-)
-add_custom_command(
-    OUTPUT "${_powercomm_forward_web_index}"
-           "${CMAKE_CURRENT_BINARY_DIR}/web-build.stamp"
-    COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" --prefix "${_powercomm_forward_web_root}" run build
-    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/web-build.stamp"
-    DEPENDS ${_powercomm_forward_web_sources}
-            "${_powercomm_forward_web_root}/index.html"
-            "${_powercomm_forward_web_root}/vite.config.mjs"
-            "${_powercomm_forward_web_root}/package.json"
-            "${_powercomm_forward_web_root}/package-lock.json"
-            "${CMAKE_CURRENT_BINARY_DIR}/web-dependencies.stamp"
-    COMMENT "Build Forward management Web resources"
-    VERBATIM
-)
-add_custom_target(powercommforwarder_web
-    DEPENDS "${_powercomm_forward_web_index}"
-            "${CMAKE_CURRENT_BINARY_DIR}/web-build.stamp")
-add_dependencies(powercommforwarder powercommforwarder_web)
+# Both resource artifacts are built by the root Web target once.
+add_dependencies(powercommforwarder powercomm_web)
+set(_powercomm_forward_web_root "${POWERCOMM_WEB_OUTPUT}/forward")
 
 include(GNUInstallDirs)
 install(TARGETS powercommforwarder
     BUNDLE DESTINATION . COMPONENT Forward
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Forward
 )
-install(DIRECTORY "${_powercomm_forward_web_root}/dist/client/"
+install(DIRECTORY "${_powercomm_forward_web_root}/"
     DESTINATION web COMPONENT Forward
 )
 include("${PROJECT_SOURCE_DIR}/packaging/forward/PowerCommPackaging.cmake")
 powercomm_install_delivery_assets(
-    TARGET powercommforwarder WEB_DIR "${_powercomm_forward_web_root}/dist/client")
+    TARGET powercommforwarder WEB_DIR "${_powercomm_forward_web_root}")

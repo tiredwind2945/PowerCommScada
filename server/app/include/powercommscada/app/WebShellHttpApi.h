@@ -3,34 +3,32 @@
 #include "powercommscada/transport/HttpTypes.h"
 
 #include <QByteArray>
+#include <QHash>
+#include <QStringList>
 #include <QStringView>
+#include <memory>
+
+namespace PowerComm::WebDelivery { class WebBuildManifest; }
 
 namespace powercommscada::app {
 
-/// 内置、无外部运行时依赖的首个 Web shell 垂直切片。
-/// 只负责登录、会话恢复、工作区分流和占位外壳；所有授权仍由服务端决定。
+/// 只提供经过宿主清单及摘要核验的内嵌 Web 资源；授权仍由业务接口决定。
 class WebShellHttpApi final
 {
 public:
-    enum class HomeAsset {
-        Brand, Buildings, Monitor, Gear, Wrench, User,
-        ArrowRight, ArrowRightWhite, Info
-    };
-
     WebShellHttpApi();
+    ~WebShellHttpApi();
+
+    bool buildValid() const;
+    QString buildError() const;
+    QStringList documentRoutes() const;
+    QHash<QString, QByteArray> assets() const;
+    transport::HttpResponse asset(const QString &url) const;
 
     transport::HttpResponse index() const;
-    transport::HttpResponse stylesheet() const;
-    transport::HttpResponse script() const;
-    transport::HttpResponse channelScript() const;
-    transport::HttpResponse channelStylesheet() const;
-    transport::HttpResponse cadLayoutWorker() const;
-    transport::HttpResponse homeAsset(HomeAsset asset) const;
-
 private:
-    static transport::HttpResponse resource(QStringView path,
-                                            QByteArray contentType,
-                                            bool document);
+    std::unique_ptr<PowerComm::WebDelivery::WebBuildManifest> m_build;
+    QString m_buildError;
 };
 
 }  // namespace powercommscada::app

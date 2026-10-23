@@ -1,10 +1,11 @@
 #include "managementserver.h"
 #include <QDateTime>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QMimeDatabase>
+#include <QJsonArray>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSslServer>
@@ -111,6 +112,7 @@ ManagementServer::~ManagementServer() {
 bool ManagementServer::start(const Options &options,QString *errorMessage) {
     m_options=options;
     if(options.address.isNull() || (!options.address.isLoopback() && !options.useTls)) { *errorMessage="非回环管理地址必须配置 TLS";return false; }
+    if (!options.webRoot.isEmpty() && !m_webBuild.load(options.webRoot, "forwardLocal", errorMessage)) return false;
     if(!QDir().mkpath(options.dataDirectory)) { *errorMessage="无法创建数据目录";return false; }
     QFile::setPermissions(options.dataDirectory,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
     const QString tokenPath=options.tokenFile.isEmpty()?QDir(options.dataDirectory).filePath("management.token"):options.tokenFile;
@@ -216,14 +218,22 @@ void ManagementServer::readRequest(QTcpSocket *socket) {
     const QUrl url=QUrl::fromEncoded(first[1],QUrl::StrictMode);
     if(!url.isValid()) {error(socket,400,"INVALID_REQUEST","URL 无效");return;}
     const QString path=url.path();const QString method=QString::fromLatin1(first[0]);
+    const QByteArray rawPath = first[1].split('?').value(0);
+    const bool apiPath = path=="/api" || path.startsWith("/api/");
+    // Existing API identifiers use encodeURIComponent (including ':' and Unicode).
+    // Canonical asset URLs are stricter; do not change business API ID semantics.
+    if (!apiPath && (rawPath.contains('%') || !PowerComm::WebDelivery::WebBuildManifest::safeUrl(path))) {
+        error(socket,404,"NOT_FOUND","资源不存在");return;
+    }
     const bool health=path=="/api/v1/health/live" || path=="/api/v1/health/ready";
+    const bool webHost=path=="/api/v1/web/host";
     if(path=="/api/v1/events" && headers.value("upgrade").toLower()=="websocket") {
         const QString ticket=QUrlQuery(url).queryItemValue("ticket");const qint64 expiry=m_tickets.take(ticket);
         if(method!="GET" || length!=0 || m_clients.size()>=16 || expiry<QDateTime::currentMSecsSinceEpoch()) {error(socket,401,"INVALID_TICKET","事件票据失效或连接超限");return;}
         socket->setProperty("upgraded",true);m_sockets.remove(socket);QObject::disconnect(socket,nullptr,this,nullptr);
         m_websockets.handleConnection(socket);return;
     }
-    if((path=="/api" || path.startsWith("/api/")) && !health && !constantEqual(headers.value("authorization"),"Bearer "+m_token)) {error(socket,401,"UNAUTHORIZED","请提供有效的管理令牌",path);return;}
+    if((path=="/api" || path.startsWith("/api/")) && !health && !webHost && !constantEqual(headers.value("authorization"),"Bearer "+m_token)) {error(socket,401,"UNAUTHORIZED","请提供有效的管理令牌",path);return;}
     if((path=="/api" || path.startsWith("/api/")) && (m_pendingRequests>=32 || m_pendingBytes+length>16*1024*1024)) {
         error(socket,429,"QUEUE_FULL","管理任务队列已满，请稍后重试");return;
     }
@@ -236,6 +246,21 @@ void ManagementServer::readRequest(QTcpSocket *socket) {
     if(!(path=="/api" || path.startsWith("/api/"))) {
         if(method!="GET" && method!="HEAD"){error(socket,404,"NOT_FOUND","资源不存在");return;}
         serveStatic(socket,path,method=="HEAD");return;
+    }
+    if (webHost || path=="/api/v1/web/context") {
+        if (method!="GET") {error(socket,404,"NOT_FOUND","资源不存在");return;}
+        if (length || !url.query().isEmpty()) {error(socket,400,"WEB_QUERY_INVALID","宿主查询不接受参数");return;}
+        QJsonObject result{{"schemaVersion","1"},{"hostKind","forwardLocal"}};
+        if (webHost) {
+            result.insert("webContractVersion","1"); result.insert("authKind","bearerToken");
+            result.insert("serviceVersion",QCoreApplication::applicationVersion().isEmpty()?QStringLiteral("0.0.0"):QCoreApplication::applicationVersion());
+        } else {
+            result.insert("configAuthority","localForward");
+            result.insert("workspaces",QJsonArray{QJsonObject{{"id","forward"},{"name",QStringLiteral("采集转发")},{"entryPath","/"}}});
+            result.insert("modules",QJsonArray{"acquisition","points","forwarding","configuration","communication",
+                "localRuntime","localLogs","localQueues","localStorage"});
+        }
+        respond(socket,200,QJsonDocument(result).toJson(QJsonDocument::Compact));return;
     }
     QJsonObject body;
     if(method=="POST" || method=="PUT") {
@@ -333,21 +358,11 @@ void ManagementServer::broadcast(const QJsonObject &event) {
     }
 }
 void ManagementServer::serveStatic(QTcpSocket *socket,const QString &requested,bool head) {
-    const QString root=QFileInfo(m_options.webRoot).canonicalFilePath();
-    if(root.isEmpty()){error(socket,404,"WEB_NOT_INSTALLED","未安装 Web 静态资源");return;}
-    QString path=requested;
-    for(const auto &part:path.split('/'))if(part.startsWith('.')){error(socket,404,"NOT_FOUND","资源不存在");return;}
-    if(path.contains('\\') || path.contains(QChar::Null)){error(socket,400,"INVALID_PATH","路径无效");return;}
-    if(path=="/")path="/index.html";
-    QFileInfo info(root+path);
-    if(!info.exists() && QFileInfo(path).suffix().isEmpty())info=QFileInfo(root+"/index.html");
-    const QString canonical=info.canonicalFilePath();
-    if(!canonical.startsWith(root+'/') || !info.isFile() || info.size()>16*1024*1024){error(socket,404,"NOT_FOUND","资源不存在");return;}
-    QFile file(canonical);if(!file.open(QIODevice::ReadOnly)){error(socket,404,"NOT_FOUND","资源无法读取");return;}
-    const QByteArray data=file.read(16*1024*1024+1);if(data.size()!=info.size()){error(socket,503,"READ_FAILED","静态资源读取失败");return;}
+    const auto *asset=m_webBuild.find(requested);
+    if(!asset){error(socket,404,"NOT_FOUND","资源不存在");return;}
     // Public assets keep stable names between releases and must be revalidated.
     static const QRegularExpression hashedAsset(QStringLiteral("^/assets/[^/]+-[A-Za-z0-9_-]{8}\\.(?:js|css)$"));
-    const QByteArray cache=hashedAsset.match(path).hasMatch()?"public, max-age=31536000, immutable":"no-cache";
-    respond(socket,200,data,QMimeDatabase().mimeTypeForFile(canonical).name().toUtf8(),head,cache);
+    const QByteArray cache=hashedAsset.match(requested).hasMatch()?"public, max-age=31536000, immutable":"no-cache";
+    respond(socket,200,asset->bytes,asset->mimeType,head,cache);
 }
 }

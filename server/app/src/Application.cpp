@@ -93,16 +93,6 @@ const QString kRealtimeSubscribePath =
     QStringLiteral("/api/v1/realtime/points/subscribe");
 const QString kPublicationDispatchPath =
     QStringLiteral("/api/v1/publication-tasks/dispatch");
-const QString kWebRootPath = QStringLiteral("/");
-const QString kLoginPagePath = QStringLiteral("/login");
-const QString kWorkspacePagePath = QStringLiteral("/workspaces");
-const QString kPasswordPagePath = QStringLiteral("/password");
-const QString kOpsPagePath = QStringLiteral("/ops");
-const QString kEngineeringPagePath = QStringLiteral("/engineering");
-const QString kDiagnosticsPagePath = QStringLiteral("/diagnostics");
-const QString kWebStylesPath = QStringLiteral("/assets/login.css");
-const QString kWebScriptPath = QStringLiteral("/assets/login.js");
-
 using CheckpointRepository = persistence::mysql::MySqlPointCheckpointRepository;
 using CheckpointConnection =
     persistence::DbResult<std::unique_ptr<CheckpointRepository>>;
@@ -224,6 +214,12 @@ bool Application::start(QString *error)
     if (m_started) {
         if (error)
             *error = QStringLiteral("应用已启动，重复调用 start()");
+        return false;
+    }
+
+    if (!m_webShellHttpApi) m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
+    if (!m_webShellHttpApi->buildValid()) {
+        if (error) *error = m_webShellHttpApi->buildError();
         return false;
     }
 
@@ -705,53 +701,32 @@ bool Application::registerModules(QString *error)
 
 void Application::registerRoutes()
 {
-    m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
-    const std::array shellPaths = {
-        kWebRootPath, kLoginPagePath, kWorkspacePagePath, kOpsPagePath,
-        kEngineeringPagePath, kDiagnosticsPagePath, kPasswordPagePath,
-    };
-    for (const QString &path : shellPaths) {
-        m_transport->addRoute(
-            QStringLiteral("GET"), path,
-            [this](const transport::HttpRequest &) {
-                return m_webShellHttpApi->index();
-            });
+    if (!m_webShellHttpApi) m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
+    QSet<QString> documentPaths;
+    for (const QString &path : m_webShellHttpApi->documentRoutes()) {
+        documentPaths.insert(path);
+        m_transport->addRoute(QStringLiteral("GET"), path,
+            [this, path](const transport::HttpRequest &) { return m_webShellHttpApi->asset(path); });
     }
-    m_transport->addRoute(
-        QStringLiteral("GET"), kWebStylesPath,
-        [this](const transport::HttpRequest &) {
-            return m_webShellHttpApi->stylesheet();
-        });
-    m_transport->addRoute(
-        QStringLiteral("GET"), kWebScriptPath,
-        [this](const transport::HttpRequest &) {
-            return m_webShellHttpApi->script();
-        });
-    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/channel-ui.js"),
-        [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelScript(); });
-    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/channel-ui.css"),
-        [this](const transport::HttpRequest &) { return m_webShellHttpApi->channelStylesheet(); });
-    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/assets/cad-layout-worker.js"),
-        [this](const transport::HttpRequest &) { return m_webShellHttpApi->cadLayoutWorker(); });
-    using HomeAsset = WebShellHttpApi::HomeAsset;
-    struct HomeAssetRoute { QString path; HomeAsset asset; };
-    const std::array homeAssets = {
-        HomeAssetRoute{QStringLiteral("/assets/home/home-brand.png"), HomeAsset::Brand},
-        HomeAssetRoute{QStringLiteral("/assets/home/buildings.svg"), HomeAsset::Buildings},
-        HomeAssetRoute{QStringLiteral("/assets/home/monitor.svg"), HomeAsset::Monitor},
-        HomeAssetRoute{QStringLiteral("/assets/home/gear.svg"), HomeAsset::Gear},
-        HomeAssetRoute{QStringLiteral("/assets/home/wrench.svg"), HomeAsset::Wrench},
-        HomeAssetRoute{QStringLiteral("/assets/home/user.svg"), HomeAsset::User},
-        HomeAssetRoute{QStringLiteral("/assets/home/arrow-right.svg"), HomeAsset::ArrowRight},
-        HomeAssetRoute{QStringLiteral("/assets/home/arrow-right-white.svg"), HomeAsset::ArrowRightWhite},
-        HomeAssetRoute{QStringLiteral("/assets/home/info.svg"), HomeAsset::Info},
-    };
-    for (const HomeAssetRoute &route : homeAssets) {
-        m_transport->addRoute(QStringLiteral("GET"), route.path,
-            [this, asset = route.asset](const transport::HttpRequest &) {
-                return m_webShellHttpApi->homeAsset(asset);
-            });
+    const auto webAssets = m_webShellHttpApi->assets();
+    for (auto it = webAssets.cbegin(); it != webAssets.cend(); ++it) {
+        if (documentPaths.contains(it.key())) continue;
+        m_transport->addRoute(QStringLiteral("GET"), it.key(),
+            [this, path = it.key()](const transport::HttpRequest &) { return m_webShellHttpApi->asset(path); });
     }
+    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/host"),
+        [](const transport::HttpRequest &request) {
+            return AuthenticationHttpApi::webHost(request);
+        });
+
+    m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/context"),
+        [this](const transport::HttpRequest &request) {
+            if (m_authenticationHttpApi) return m_authenticationHttpApi->webContext(request);
+            auto response = transport::HttpResponse::json(transport::makeErrorPayload(
+                QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"), request.requestId, request.path), 401);
+            response.headers.push_back({QByteArrayLiteral("Cache-Control"), QByteArrayLiteral("no-store")});
+            return QtFuture::makeReadyFuture(std::move(response));
+        });
 
     m_health.addCheck(QStringLiteral("module-lifecycle"), [this]() {
         if (m_modules.isStarted()) {

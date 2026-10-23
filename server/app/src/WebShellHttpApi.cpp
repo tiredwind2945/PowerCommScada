@@ -1,10 +1,8 @@
 #include "powercommscada/app/WebShellHttpApi.h"
 
-#include <QFile>
-#include <QLoggingCategory>
 #include <QResource>
+#include "../../web/WebBuildManifest.h"
 
-Q_LOGGING_CATEGORY(lcWebShell, "scada.web.shell")
 
 void initializePowerCommScadaWebShellResources()
 {
@@ -41,113 +39,45 @@ void addSecurityHeaders(transport::HttpResponse *response, bool document)
 }  // namespace
 
 WebShellHttpApi::WebShellHttpApi()
+    : m_build(std::make_unique<PowerComm::WebDelivery::WebBuildManifest>())
 {
     initializePowerCommScadaWebShellResources();
+    m_build->load(QStringLiteral(":/powercommscada/web"), QStringLiteral("scada"), &m_buildError);
+}
+
+WebShellHttpApi::~WebShellHttpApi() = default;
+bool WebShellHttpApi::buildValid() const { return m_build->valid(); }
+QString WebShellHttpApi::buildError() const { return m_buildError; }
+QStringList WebShellHttpApi::documentRoutes() const { return m_build->documentRoutes(); }
+QHash<QString, QByteArray> WebShellHttpApi::assets() const
+{
+    QHash<QString, QByteArray> result;
+    if (m_build->valid())
+        for (auto it = m_build->assets().cbegin(); it != m_build->assets().cend(); ++it)
+            result.insert(it.key(), it.value().mimeType);
+    return result;
+}
+
+transport::HttpResponse WebShellHttpApi::asset(const QString &url) const
+{
+    transport::HttpResponse response;
+    const auto *value = m_build->find(url);
+    if (!value) {
+        response.status = m_build->valid() ? 404 : 503;
+        response.contentType = QByteArrayLiteral("text/plain; charset=utf-8");
+        response.body = QByteArrayLiteral("Web resource unavailable");
+        addSecurityHeaders(&response, false);
+        return response;
+    }
+    response.contentType = value->mimeType;
+    response.body = value->bytes;
+    addSecurityHeaders(&response, value->mimeType.startsWith("text/html"));
+    return response;
 }
 
 transport::HttpResponse WebShellHttpApi::index() const
 {
-    return resource(QStringLiteral(
-                        ":/powercommscada/web/shell/index.html"),
-                    QByteArrayLiteral("text/html; charset=utf-8"), true);
-}
-
-transport::HttpResponse WebShellHttpApi::stylesheet() const
-{
-    auto response = resource(QStringLiteral(
-                        ":/powercommscada/web/shell/login.css"),
-                    QByteArrayLiteral("text/css; charset=utf-8"), false);
-    if (response.status != 200)
-        return response;
-    auto workspace = resource(QStringLiteral(
-                        ":/powercommscada/web/shell/workspace-home.css"),
-                    QByteArrayLiteral("text/css; charset=utf-8"), false);
-    if (workspace.status != 200)
-        return workspace;
-    response.body.append('\n');
-    response.body.append(workspace.body);
-    return response;
-}
-
-transport::HttpResponse WebShellHttpApi::script() const
-{
-    auto shared = resource(QStringLiteral(
-                        ":/powercommscada/web/shell/communication-inputs-v1.js"),
-                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
-    if (shared.status != 200)
-        return shared;
-    auto response = resource(QStringLiteral(
-                        ":/powercommscada/web/shell/login.js"),
-                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
-    if (response.status == 200)
-        response.body.prepend(shared.body + '\n');
-    return response;
-}
-
-transport::HttpResponse WebShellHttpApi::channelScript() const
-{
-    return resource(QStringLiteral(":/powercommscada/web/shell/channel-ui.js"),
-                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
-}
-
-transport::HttpResponse WebShellHttpApi::channelStylesheet() const
-{
-    return resource(QStringLiteral(":/powercommscada/web/shell/channel-ui.css"),
-                    QByteArrayLiteral("text/css; charset=utf-8"), false);
-}
-
-transport::HttpResponse WebShellHttpApi::cadLayoutWorker() const
-{
-    return resource(QStringLiteral(":/powercommscada/web/shell/cad-layout-worker.js"),
-                    QByteArrayLiteral("text/javascript; charset=utf-8"), false);
-}
-
-transport::HttpResponse WebShellHttpApi::homeAsset(HomeAsset asset) const
-{
-    // Only compiled assets are addressable; request paths never reach QFile.
-    QString path;
-    switch (asset) {
-    case HomeAsset::Brand: path = QStringLiteral("home-brand.png"); break;
-    case HomeAsset::Buildings: path = QStringLiteral("buildings.svg"); break;
-    case HomeAsset::Monitor: path = QStringLiteral("monitor.svg"); break;
-    case HomeAsset::Gear: path = QStringLiteral("gear.svg"); break;
-    case HomeAsset::Wrench: path = QStringLiteral("wrench.svg"); break;
-    case HomeAsset::User: path = QStringLiteral("user.svg"); break;
-    case HomeAsset::ArrowRight: path = QStringLiteral("arrow-right.svg"); break;
-    case HomeAsset::ArrowRightWhite: path = QStringLiteral("arrow-right-white.svg"); break;
-    case HomeAsset::Info: path = QStringLiteral("info.svg"); break;
-    }
-    if (path.isEmpty()) {
-        transport::HttpResponse response;
-        response.status = 404;
-        response.contentType = QByteArrayLiteral("text/plain; charset=utf-8");
-        response.body = QByteArrayLiteral("Web shell asset unavailable");
-        addSecurityHeaders(&response, false);
-        return response;
-    }
-    return resource(QStringLiteral(":/powercommscada/web/shell/home/") + path,
-                    asset == HomeAsset::Brand ? QByteArrayLiteral("image/png")
-                                             : QByteArrayLiteral("image/svg+xml"), false);
-}
-
-transport::HttpResponse WebShellHttpApi::resource(
-    QStringView path, QByteArray contentType, bool document)
-{
-    QFile file(path.toString());
-    transport::HttpResponse response;
-    if (!file.open(QIODevice::ReadOnly)) {
-        qCCritical(lcWebShell).noquote()
-            << QStringLiteral("无法读取内置 Web 资源：%1").arg(path);
-        response.status = 500;
-        response.contentType = QByteArrayLiteral("text/plain; charset=utf-8");
-        response.body = QByteArrayLiteral("Web shell resource unavailable");
-        addSecurityHeaders(&response, false);
-        return response;
-    }
-    response.contentType = std::move(contentType);
-    response.body = file.readAll();
-    addSecurityHeaders(&response, document);
-    return response;
+    return asset(QStringLiteral("/index.html"));
 }
 
 }  // namespace powercommscada::app

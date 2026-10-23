@@ -1,0 +1,129 @@
+import {sameOriginApiPath} from '../features/common/same-origin.mjs';
+
+export class HostError extends Error {
+  constructor(message, {status = 0, code = 'host_error'} = {}) {
+    super(message); this.name = 'HostError'; this.status = status; this.code = code;
+  }
+}
+
+export function createRequestScope() {
+  let generation = 0, controller = new AbortController();
+  return {
+    get generation() { return generation; },
+    get signal() { return controller.signal; },
+    advance() { controller.abort(); controller = new AbortController(); return ++generation; },
+    current(value) { return value === generation && !controller.signal.aborted; },
+    close() { controller.abort(); generation += 1; },
+  };
+}
+
+const authKinds = {forwardLocal: 'bearerToken', scada: 'sessionCookie'};
+export function validateHost(payload, registry) {
+  if (!payload || payload.schemaVersion !== '1' || payload.webContractVersion !== '1'
+      || registry.webContractVersion !== '1' || payload.hostKind !== registry.hostKind
+      || payload.authKind !== registry.authKind || authKinds[payload.hostKind] !== registry.authKind) {
+    throw new HostError('Web 与当前服务的宿主或契约版本不匹配，请安装配套的 Web 资源。', {code: 'incompatible_web_host'});
+  }
+  return payload;
+}
+
+export function validateContext(payload, registry) {
+  const authority = registry.hostKind === 'forwardLocal' ? 'localForward' : 'scadaProject';
+  if (!payload || payload.schemaVersion !== '1' || payload.hostKind !== registry.hostKind
+      || payload.configAuthority !== authority || !Array.isArray(payload.workspaces)
+      || !Array.isArray(payload.modules) || !payload.modules.every(value => typeof value === 'string')) {
+    throw new HostError('服务未返回有效的工作区上下文。', {code: 'invalid_web_context'});
+  }
+  const ids = new Set(), paths = new Set();
+  for (const item of payload.workspaces) {
+    if (!item || typeof item.id !== 'string' || !item.id || typeof item.name !== 'string'
+        || !registry.workspacePaths.includes(item.entryPath) || ids.has(item.id) || paths.has(item.entryPath)) {
+      throw new HostError('服务返回的工作区目录不受当前 Web 支持。', {code: 'invalid_web_context'});
+    }
+    ids.add(item.id); paths.add(item.entryPath);
+    if (registry.hostKind === 'scada' && item.entryPath !== `/${item.id}`) {
+      throw new HostError('工作区标识与入口不一致。', {code: 'invalid_web_context'});
+    }
+  }
+  if (registry.hostKind === 'forwardLocal' && (payload.workspaces.length !== 1
+      || payload.workspaces[0].id !== 'forward' || payload.workspaces[0].entryPath !== '/')) {
+    throw new HostError('独立转发宿主必须提供唯一的本地工作区。', {code: 'invalid_web_context'});
+  }
+  return {...payload, modules: payload.modules.filter(id => registry.modules.includes(id))};
+}
+
+export function validateSession(payload) {
+  if (!payload || payload.schemaVersion !== '1' || typeof payload.user?.userId !== 'string'
+      || typeof payload.user?.username !== 'string' || typeof payload.authzVersion !== 'string'
+      || typeof payload.csrfToken !== 'string' || !payload.csrfToken) {
+    throw new HostError('身份服务返回了无效的会话。', {code: 'invalid_session'});
+  }
+  return payload;
+}
+
+export function minimumPasswordCharacters(session) {
+  const value = session?.minimumPasswordCharacters;
+  return Number.isInteger(value) && value >= 15 && value <= 128 ? value : 15;
+}
+
+export function createHostClient(registry, {transport = globalThis.fetch, scope = createRequestScope()} = {}) {
+  async function request(path, {method = 'GET', body, session, anonymous = false} = {}) {
+    const generation = scope.generation;
+    const owner = scope.signal, controller = new AbortController();
+    const cancel = () => controller.abort();
+    owner.addEventListener('abort', cancel, {once: true});
+    if (owner.aborted) controller.abort();
+    const timeout = setTimeout(cancel, 10000);
+    try {
+    const response = await transport(sameOriginApiPath(path), {
+      method, credentials: registry.authKind === 'sessionCookie' ? 'same-origin' : 'omit', cache: 'no-store', signal: controller.signal,
+      headers: {Accept: 'application/json', ...(body === undefined ? {} : {'Content-Type': 'application/json'}),
+        ...(!anonymous && registry.authKind === 'bearerToken' && session?.token ? {Authorization: `Bearer ${session.token}`} : {}),
+        ...(method !== 'GET' && session?.csrfToken ? {'X-CSRF-Token': session.csrfToken} : {})},
+      ...(body === undefined ? {} : {body: JSON.stringify(body)}),
+    });
+    let payload;
+    try { payload = await response.json(); } catch { throw new HostError('服务未返回有效的 JSON。', {status: response.status, code: 'invalid_response'}); }
+    // Some transports can finish after abort. Such replies never restore an old session.
+    if (!scope.current(generation)) throw new DOMException('请求上下文已经切换', 'AbortError');
+    if (!response.ok) throw new HostError(payload?.message || payload?.error?.message || `请求失败（HTTP ${response.status}）`, {status: response.status, code: payload?.code || payload?.error?.code});
+    return payload;
+    } finally {clearTimeout(timeout); owner.removeEventListener('abort', cancel);}
+  }
+  return {
+    discover: async () => validateHost(await request('/api/v1/web/host', {anonymous: true}), registry),
+    context: async (session, projectId) => validateContext(await request('/api/v1/web/context' + (projectId ? `?${new URLSearchParams({projectId})}` : ''), {session}), registry),
+    restore: async () => validateSession(await request('/api/v1/auth/me')),
+    login: async (username, password) => validateSession(await request('/api/v1/auth/login', {method: 'POST', anonymous: true, body: {schemaVersion: '1', username, password}})),
+    logout: session => request('/api/v1/auth/logout', {method: 'POST', session}),
+    password: (session, currentPassword, newPassword) => request('/api/v1/auth/password', {method: 'POST', session, body: {schemaVersion: '1', currentPassword, newPassword}}),
+  };
+}
+
+export function contextSignature(context) {
+  return JSON.stringify([context?.authzVersion, context?.configAuthority, context?.workspaces, context?.modules]);
+}
+
+export function createContextRevalidator({client, scope, getSession, getContext, onChange, onUnauthorized, onError}) {
+  let closed = false, pending = null;
+  return {
+    refresh() {
+      if (closed || !getSession()) return Promise.resolve();
+      if (pending) return pending;
+      const session = getSession(), generation = scope.generation;
+      const current = () => !closed && scope.current(generation) && getSession() === session;
+      pending = (async () => {
+        try {
+          const context = await client.context(session);
+          if (current() && contextSignature(context) !== contextSignature(getContext())) await onChange(context);
+        } catch (error) {
+          if (!current()) return;
+          if (error.status === 401) onUnauthorized();
+          else if (error.name !== 'AbortError') onError?.(error);
+        } finally {pending = null;}
+      })();
+      return pending;
+    },
+    close() {closed = true;},
+  };
+}

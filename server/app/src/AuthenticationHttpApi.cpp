@@ -3,6 +3,7 @@
 #include "powercommscada/app/SecretProvider.h"
 
 #include <QJsonArray>
+#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLoggingCategory>
@@ -366,6 +367,84 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::currentSession(
             disableCaching(&response);
             return response;
         });
+}
+
+transport::HttpResponse AuthenticationHttpApi::webHost(const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    if (!request.query.isEmpty() || !request.body.isEmpty())
+        return publicError(context, 400, QStringLiteral("WEB_QUERY_INVALID"), QStringLiteral("宿主查询不接受参数"));
+    auto response = transport::HttpResponse::json({
+        {"schemaVersion", "1"}, {"webContractVersion", "1"}, {"hostKind", "scada"},
+        {"authKind", "sessionCookie"}, {"serviceVersion", QCoreApplication::applicationVersion().isEmpty()
+            ? QStringLiteral("0.0.0") : QCoreApplication::applicationVersion()}});
+    disableCaching(&response);
+    return response;
+}
+
+QFuture<transport::HttpResponse> AuthenticationHttpApi::webContext(const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    QString projectId;
+    if (!request.body.isEmpty() || (!request.query.isEmpty()
+        && (!request.query.startsWith("projectId=") || request.query.contains('&')
+            || !QRegularExpression("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+                    .match(projectId = request.query.mid(10)).hasMatch())))
+        return ready(publicError(context, 400, QStringLiteral("WEB_QUERY_INVALID"), QStringLiteral("上下文查询参数无效")));
+    auto session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    auto submission = m_worker.submit(identity::CurrentSessionRequest{QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!submission.accepted())
+        return ready(unavailableResponse(context, submission.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    return submission.result.then(QtFuture::Launch::Sync, [context, projectId](identity::CurrentSessionResult result) {
+        if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+            auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"));
+            addClearedCookies(&response);
+            return response;
+        }
+        if (!result.succeeded() || !result.evaluatedAtUtc.isValid()
+            || result.evaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc()) > 2000)
+            return unavailableResponse(context, false);
+        const auto &success = *result.success;
+        auto access = success.workspaceAccess;
+        if (!projectId.isEmpty()) {
+            QVector<identity::RoleBinding> bindings;
+            for (const auto &binding : success.authorization.bindings)
+                if (binding.projectId == projectId) bindings.append(binding);
+            access = identity::WorkspaceAccess{}.evaluate(success.user.userId, bindings,
+                success.workspaceAccess.availableWorkspaces, QDateTime::currentDateTimeUtc());
+            if (access.availableWorkspaces.isEmpty())
+                return publicError(context, 403, QStringLiteral("WEB_CONTEXT_ACCESS_DENIED"), QStringLiteral("无权访问该工程上下文"));
+        }
+        QJsonArray workspaces;
+        QSet<QString> moduleSet;
+        for (const auto &workspace : access.availableWorkspaces) {
+            workspaces.append(QJsonObject{{"id", workspace.id}, {"name", workspace.displayName}, {"entryPath", workspace.entryPath}});
+            if (workspace.id == "engineering") {
+                moduleSet.unite(QSet<QString>{"acquisition", "points", "forwarding", "configuration", "communication",
+                    "equipment", "screens", "alarms", "history", "control", "identity"});
+            } else if (workspace.id == "ops") {
+                moduleSet.unite(QSet<QString>{"communication", "points", "monitoring", "equipment", "screens", "alarms", "history", "control"});
+            } else if (workspace.id == "diagnostics") {
+                moduleSet.unite(QSet<QString>{"communication", "pointDiagnostics", "identity"});
+            }
+        }
+        QStringList modules(moduleSet.cbegin(), moduleSet.cend());
+        modules.sort();
+        QJsonArray moduleArray;
+        for (const auto &module : modules) moduleArray.append(module);
+        auto response = transport::HttpResponse::json({{"schemaVersion", "1"}, {"hostKind", "scada"},
+            {"configAuthority", "scadaProject"}, {"authzVersion", QString::number(success.authorization.authzVersion)},
+            {"workspaces", workspaces}, {"modules", moduleArray}});
+        disableCaching(&response);
+        return response;
+    });
 }
 
 QFuture<transport::HttpResponse> AuthenticationHttpApi::logout(

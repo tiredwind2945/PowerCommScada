@@ -1,10 +1,37 @@
-"use strict";
-
+/** Native SCADA business controller hosted by the shared React AppShell.
+ * Authentication, account forms, workspace selection and browser history are not owned here.
+ */
+export function mountScadaController({container, views: ui, ...initial}) {
+  const dom = {querySelector: selector => container.querySelector(selector)};
+  let disposed = false;
+  let cleaned = false;
+  let currentPath = "/" + (initial.workspace || "ops");
+  let callbacks = initial;
+  let sessionIdentity;
+  let activeModules = new Set();
+  const rawViews = ui;
+  const viewModules = {updateEquipmentPlacement:'equipment', updatePublishedConfiguration:'configuration',
+    updateProjectSetup:'configuration', updatePointDiagnostics:'pointDiagnostics', updateIdentity:'identity',
+    updateIdentityAudit:'identity', updateForwarding:'forwarding', updateEquipment:'equipment',
+    updateEquipmentRuntime:'equipment', updateDataBrowser:'monitoring', updateAlarms:'alarms',
+    updateAlarmRuntime:'alarms', updateScreens:'screens', updateScreenRuntime:'screens',
+    updateAcquisition:'acquisition', update:'acquisition', updatePoints:'points', updateBindings:'points',
+    updateControl:'control', updateControlRuntime:'control', updateWorkspaceAlarmReminder:'alarms'};
+  ui = new Proxy(rawViews, {get(target, name) {
+    if (viewModules[name] && !activeModules.has(viewModules[name])) return () => {};
+    return target[name];
+  }});
+  const requests = new Set();
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  const fetch = (url, options = {}) => {
+    const controller = new AbortController(); requests.add(controller);
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    return nativeFetch(url, {...options, signal}).then(response => {
+      if (!disposed && response.status === 403) callbacks.context?.onAuthorizationChanged?.();
+      return response;
+    }).finally(() => requests.delete(controller));
+  };
 const API = Object.freeze({
-  login: "/api/v1/auth/login",
-  me: "/api/v1/auth/me",
-  logout: "/api/v1/auth/logout",
-  password: "/api/v1/auth/password",
   projects: "/api/v1/projects",
   realtimeLatest: "/api/v1/realtime/points/latest",
   historyPoints: "/api/v1/history/points",
@@ -64,33 +91,6 @@ const state = { session: null, csrfToken: "", engineering: emptyEngineering(), e
     historyRange: null, historyNextAfter: null, historyPage: 0,
     trendLoading: false, trendRows: [], trendSeries: [], trendRange: null,
     trendMessage: "" } };
-const loginView = document.querySelector("#login-view");
-const shellView = document.querySelector("#shell-view");
-const loginForm = document.querySelector("#login-form");
-const loginButton = document.querySelector("#login-button");
-const loginMessage = document.querySelector("#login-message");
-const usernameInput = document.querySelector("#username");
-const passwordInput = document.querySelector("#password");
-const workspaceList = document.querySelector("#workspace-list");
-const emptyWorkspaces = document.querySelector("#empty-workspaces");
-const workspacePanel = document.querySelector("#workspace-panel");
-const passwordPanel = document.querySelector("#password-panel");
-const passwordForm = document.querySelector("#password-form");
-function minimumPasswordCharacters() {
-  const value = state.session?.minimumPasswordCharacters;
-  return Number.isInteger(value) && value >= 15 && value <= 128 ? value : 15;
-}
-
-function setMessage(message, success = false) {
-  loginMessage.textContent = message;
-  loginMessage.classList.toggle("success", success);
-}
-
-function setLoading(loading) {
-  loginButton.disabled = loading;
-  loginButton.querySelector("span").textContent = loading ? "正在验证…" : "进入系统";
-}
-
 async function responseJson(response) {
   try { return await response.json(); } catch (_) { return {}; }
 }
@@ -101,160 +101,61 @@ function publicError(payload, fallback) {
   return fallback;
 }
 
-async function restoreSession() {
-  try {
-    const response = await fetch(API.me, { credentials: "same-origin", cache: "no-store" });
-    if (!response.ok) return false;
-    acceptSession(await responseJson(response));
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-function acceptSession(payload) {
-  stopSimplePolling();
-  window.PowerCommChannelUI?.reset();
-  stopOpsMonitor();
-  state.session = payload;
-  state.opsView = "screen";
-  state.opsProjectId = "";
-  state.opsOpenPoint = null;state.diagnosticsOpenPoint=null;state.opsReturnReference=null;
-  state.csrfToken = typeof payload.csrfToken === "string" ? payload.csrfToken : "";
-  state.engineering = emptyEngineering();
-  clearRuntimeModelFile();
-  state.epoch += 1;
-}
-
 function expireSession() {
-  stopSimplePolling();
-  window.PowerCommChannelUI?.reset();
-  stopOpsMonitor();
-  state.session = null;
-  state.opsProjectId = "";
-  state.opsOpenPoint = null;state.diagnosticsOpenPoint=null;state.opsReturnReference=null;
-  state.csrfToken = "";
-  state.engineering = emptyEngineering();
-  clearRuntimeModelFile();
-  state.epoch += 1;
-  navigate("/login", true);
+  if (disposed) return;
+  stopSimplePolling(); stopOpsMonitor(); ++state.epoch; state.session = null;
+  ui.reset(); callbacks.onSessionExpired?.();
 }
-
-function internalWorkspacePath(path) {
-  return typeof path === "string" && /^\/(ops|engineering|diagnostics)$/.test(path);
-}
-
-function navigate(path, replace = false) {
-  if ((state.engineering.pendingSources.identity||state.engineering.pendingSources.placement) && window.location.pathname === "/engineering" && path !== "/engineering") {
-    state.engineering.view = state.engineering.pendingSources.identity?"users":"placement"; renderEngineering(); return;
-  }
-  if (state.session?.user?.passwordChangeRequired && path !== "/password") path = "/password";
-  if (!internalWorkspacePath(path) && path !== "/login" && path !== "/workspaces" && path !== "/password")
-    path = "/workspaces";
-  if (path !== "/engineering") stopSimplePolling();
-  window.history[replace ? "replaceState" : "pushState"]({}, "", path);
-  renderRoute();
-}
-
 function workspaces() {
-  const items = state.session && Array.isArray(state.session.availableWorkspaces)
-    ? state.session.availableWorkspaces : [];
-  return items.filter(item => item && internalWorkspacePath(item.entryPath));
+  return Array.isArray(callbacks.context?.workspaces) ? callbacks.context.workspaces : [];
 }
-
-function routeAfterLogin() {
-  if (state.session?.user?.passwordChangeRequired) { navigate("/password", true); return; }
-  const items = workspaces();
-  if (items.length === 1) navigate(items[0].entryPath, true);
-  else navigate("/workspaces", true);
+function canNavigate(toPath) {
+  if (disposed || toPath === currentPath || currentPath !== "/engineering") return true;
+  const data = state.engineering;
+  if (!data.pendingEdits && !data.creatingDraft && !data.discoveringDrafts && !legacyPublicationBusy(data)) return true;
+  data.editingMessage = "请先保存、取消或核验当前编辑，再离开工程配置。";
+  if (data.pendingSources.identity) data.view = "users";
+  if (data.pendingSources.placement) data.view = "placement";
+  renderEngineering(); return false;
 }
-
-function showLogin() {
-  document.querySelector("body").setAttribute("data-view", "login");
-  document.querySelector("#header-session").hidden = true;
-  loginView.hidden = false;
-  shellView.hidden = true;
-  passwordInput.value = "";
-  window.setTimeout(() => passwordInput.focus(), 0);
+function navigate(path) {
+  if (disposed || !canNavigate(path)) return false;
+  if (path === "/password") { callbacks.onPassword?.(); return true; }
+  callbacks.onNavigate?.(path); return true;
 }
-
-function workspaceDescription(id) {
-  return {
-    ops: "查看接线图、设备状态和告警",
-    engineering: "配置采集设备、点表和转发",
-    diagnostics: "检查连接、查看日志、排查故障"
-  }[id] || "进入授权工作区";
-}
-
-function renderWorkspaceCards(items) {
-  workspaceList.replaceChildren();
-  workspaceList.setAttribute("data-count", String(items.length));
-  items.forEach((workspace, index) => {
-    const link = document.createElement("a");
-    link.className = "workspace-card";
-    link.href = workspace.entryPath;
-    link.addEventListener("click", event => {
-      event.preventDefault();
-      navigate(workspace.entryPath);
-    });
-
-    const icon = document.createElement("span");
-    icon.className = "workspace-icon";
-    icon.setAttribute("aria-hidden", "true");
-    const iconImage = document.createElement("img");
-    const iconName = {ops: "monitor", engineering: "gear", diagnostics: "wrench"}[workspace.id] || "buildings";
-    iconImage.src = `/assets/home/${iconName}.svg`;
-    iconImage.alt = "";
-    iconImage.width = 32;
-    iconImage.height = 32;
-    icon.append(iconImage);
-    const copy = document.createElement("div");
-    copy.className = "workspace-copy";
-    const title = document.createElement("h2");
-    title.textContent = workspace.name;
-    const description = document.createElement("p");
-    description.textContent = workspaceDescription(workspace.id);
-    const action = document.createElement("span");
-    action.className = "workspace-entry-action";
-    const actionLabel = document.createElement("span");
-    actionLabel.textContent = `进入${workspace.name}`;
-    const arrow = document.createElement("img");
-    arrow.src = `/assets/home/${index === 0 ? "arrow-right-white" : "arrow-right"}.svg`;
-    arrow.alt = "";
-    arrow.width = 20;
-    arrow.height = 20;
-    action.append(actionLabel, arrow);
-    copy.append(title, description);
-    link.append(icon, copy, action);
-    workspaceList.append(link);
-  });
-}
-
 const engineeringViews = ["overview", "acquisition", "forwarding", "equipment", "control", "alarms", "screens", "placement", "publication", "users"];
 function renderEngineeringView() {
+  if (disposed) return;
   const view = state.engineering.view;
-  document.querySelector('#engineering-setup-root').hidden = view !== 'setup';
-  document.querySelector('#engineering-layout').hidden = view === 'setup';
-  document.querySelector("#engineering-main").setAttribute("data-identity-view", String(view === "users"));
+  dom.querySelector('#engineering-setup-root').hidden = view !== 'setup';
+  dom.querySelector('#engineering-layout').hidden = view === 'setup';
+  dom.querySelector("#engineering-main").setAttribute("data-identity-view", String(view === "users"));
   if (state.engineering.renderedView !== view) {
-    const main = document.querySelector("#engineering-main");
+    const main = dom.querySelector("#engineering-main");
     main.scrollTop = 0;
     main.scrollLeft = 0;
     state.engineering.renderedView = view;
   }
   for (const id of engineeringViews) {
-    document.querySelector(`#engineering-${id}-view`).hidden = id !== view;
-    document.querySelector(`#engineering-nav-${id}`).setAttribute("aria-current", id === view ? "page" : "false");
+    dom.querySelector(`#engineering-${id}-view`).hidden = id !== view;
+    dom.querySelector(`#engineering-nav-${id}`).setAttribute("aria-current", id === view ? "page" : "false");
   }
   const published = state.engineering.browsingPublished;
-  document.querySelector('#engineering-main').setAttribute('data-published-view', String(published));
+  dom.querySelector('#engineering-main').setAttribute('data-published-view', String(published));
   for (const id of ['forwarding', 'control', 'alarms', 'screens', 'publication'])
-    document.querySelector(`#engineering-nav-${id}`).hidden = published && (id !== 'publication' || !state.engineering.flow.task);
-  document.querySelector('#engineering-nav-setup').hidden = published;document.querySelector('#engineering-nav-setup').disabled=state.engineering.pendingEdits||simpleFlowLocked();
+    dom.querySelector(`#engineering-nav-${id}`).hidden = published && (id !== 'publication' || !state.engineering.flow.task);
+  dom.querySelector('#engineering-nav-setup').hidden = published;dom.querySelector('#engineering-nav-setup').disabled=state.engineering.pendingEdits||simpleFlowLocked();
   if (published && ['overview', 'acquisition', 'equipment'].includes(view)) {
-    document.querySelector('#engineering-overview-view').hidden = false;
-    document.querySelector('#engineering-acquisition-view').hidden = true;
-    document.querySelector('#engineering-equipment-view').hidden = true;
+    dom.querySelector('#engineering-overview-view').hidden = false;
+    dom.querySelector('#engineering-acquisition-view').hidden = true;
+    dom.querySelector('#engineering-equipment-view').hidden = true;
+  }
+  const capabilities = {overview:'configuration', setup:'configuration', acquisition:'acquisition',
+    forwarding:'forwarding', equipment:'equipment', control:'control', alarms:'alarms',
+    screens:'screens', placement:'equipment', publication:'configuration', users:'identity'};
+  for (const [id, capability] of Object.entries(capabilities)) {
+    const nav = dom.querySelector(`#engineering-nav-${id}`);
+    if (!activeModules.has(capability)) { nav.hidden = true; nav.disabled = true; }
   }
 }
 function engineeringPendingChanged(pending, source = "acquisition") {
@@ -280,8 +181,9 @@ function retirePublishedDraft() {
   data.draftCreateMessage = `修订 ${revisionId} 已发布；后续修改请从已发布版本创建新草稿。`;
 }
 function renderEngineering() {
+  if (disposed) return;
   const data = state.engineering;
-  const select = document.querySelector("#project-select");
+  const select = dom.querySelector("#project-select");
   select.replaceChildren();
   for (const project of data.projects) {
     const option = document.createElement("option");
@@ -293,13 +195,13 @@ function renderEngineering() {
   }
   select.value = data.selectedProjectId;
   select.disabled = data.projects.length === 0 || data.loadingProjects || data.pendingEdits;
-  document.querySelector("#project-directory-message").textContent = data.message;
-  const moreProjects = document.querySelector("#load-more-projects");
+  dom.querySelector("#project-directory-message").textContent = data.message;
+  const moreProjects = dom.querySelector("#load-more-projects");
   moreProjects.hidden = !data.projectCursor && (data.loaded || data.loadingProjects);
   moreProjects.disabled = data.loadingProjects || data.pendingEdits;
   moreProjects.textContent = data.projectCursor ? "加载更多工程" : "重试加载工程";
 
-  document.querySelector("#publication-task-button").disabled =
+  dom.querySelector("#publication-task-button").disabled =
     !data.selectedProjectId || data.loadingPublication;
   const selectedProject = data.projects.find(item =>
     item.projectId === data.selectedProjectId);
@@ -307,49 +209,49 @@ function renderEngineering() {
   const flowLocked = simpleFlowLocked(data);
   const canCreate = canEditProject && !data.pendingEdits && !flowLocked && !data.discoveringDrafts;
   select.disabled ||= flowLocked || data.creatingDraft || data.discoveringDrafts;
-  document.querySelector("#draft-create-id").disabled = data.pendingEdits || data.creatingDraft;
-  document.querySelector("#draft-create-note").disabled = data.pendingEdits || data.creatingDraft;
-  document.querySelector("#engineering-active-revision").textContent = selectedProject?.activeRevisionId || "尚未发布";
-  document.querySelector("#engineering-draft-revision").textContent = data.sealedRevisionId
+  dom.querySelector("#draft-create-id").disabled = data.pendingEdits || data.creatingDraft;
+  dom.querySelector("#draft-create-note").disabled = data.pendingEdits || data.creatingDraft;
+  dom.querySelector("#engineering-active-revision").textContent = selectedProject?.activeRevisionId || "尚未发布";
+  dom.querySelector("#engineering-draft-revision").textContent = data.sealedRevisionId
     ? `${data.sealedRevisionId}（已发布，当前编辑未提交）` : data.channelRevisionId || "未选择";
-  document.querySelector("#engineering-node-status").textContent = "待核验";
-  document.querySelector("#engineering-project-stage").textContent = data.channelRevisionId ? "工程草稿" : "未选草稿";
-  if (window.PowerCommChannelUI?.icons) {
+  dom.querySelector("#engineering-node-status").textContent = "待核验";
+  dom.querySelector("#engineering-project-stage").textContent = data.channelRevisionId ? "工程草稿" : "未选草稿";
+  if (ui?.icons) {
     for (const [id, name] of [["acquisition", "devices"], ["forwarding", "forward"], ["publication", "check"], ["settings", "gear"], ["back", "back"], ["notice", "info"], ["draft-close", "close"]]) {
-      document.querySelector(`#engineering-icon-${id}`).src = window.PowerCommChannelUI.icons[name];
+      dom.querySelector(`#engineering-icon-${id}`).src = ui.icons[name];
     }
   }
   renderEngineeringView();
-  document.querySelector("#engineering-back-button").disabled = data.pendingEdits;
+  dom.querySelector("#engineering-back-button").disabled = data.pendingEdits;
   if (data.draftPanelRevision !== data.channelRevisionId) {
-    document.querySelector("#engineering-draft-selector").open = false;
+    dom.querySelector("#engineering-draft-selector").open = false;
     data.draftPanelRevision = data.channelRevisionId;
   }
-  document.querySelector("#draft-create-button").disabled =
+  dom.querySelector("#draft-create-button").disabled =
     !canCreate || data.creatingDraft;
-  document.querySelector("#draft-find-button").disabled =
+  dom.querySelector("#draft-find-button").disabled =
     !canCreate || data.creatingDraft;
-  document.querySelector("#draft-create-message").textContent = data.draftCreateMessage;
+  dom.querySelector("#draft-create-message").textContent = data.draftCreateMessage;
   const projectId = data.selectedProjectId;
   const epoch = state.epoch;
   const current = () => state.epoch === epoch && state.engineering.selectedProjectId === projectId;
   const changed = (source, revisionId, options = {}) => {
     if (current() && state.engineering[`${source}RevisionId`] === revisionId) {
-      draftChanged(source, revisionId);
+      draftChanged(source, revisionId, options);
       if (options.resultUnknown) data.editingMessage = "画面保存结果待核验，请重新读取草稿；发布检查需要重新执行。";
       renderEngineering();
     }
   };
-  window.PowerCommChannelUI?.updateProjectSetup?.({
+  ui?.updateProjectSetup?.({
     project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,revisionId:data.channelRevisionId,csrfToken:state.csrfToken,epoch,
-    visible:data.view==='setup'&&window.location.pathname==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
+    visible:data.view==='setup'&&currentPath==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
     locked:flowLocked||data.creatingDraft||Object.entries(data.pendingSources).some(([key,value])=>key!=='setup'&&value),directoryMessage:data.message,
     onSessionExpired:commonExpired,onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'setup');},
     onCommitted:result=>{
       if(!current())return;
       for(const editor of ['channel','point','binding','screen','alarm','equipment','forwarding','control']){data[`${editor}RevisionId`]=result.revisionId;data[`${editor}RefreshVersion`]++;}
       selectedProject.name=result.projectName;data.savedChangeKinds=['channel','point','equipment','screen'];
-      document.querySelector('#publication-create-revision').value=result.revisionId;document.querySelector('#draft-create-id').value=result.revisionId;
+      dom.querySelector('#publication-create-revision').value=result.revisionId;dom.querySelector('#draft-create-id').value=result.revisionId;
       data.flow.phase='idle';data.flow.message='';data.flow.review=null;clearPublicationSource();renderEngineering();
     },
     onAdvanced:view=>{if(!current())return;data.view=view;renderEngineering();},
@@ -358,11 +260,11 @@ function renderEngineering() {
     onMoreDrafts:()=>void discoverEngineeringDrafts(true),
     onStartEditing:async()=>{await startSimpleEditing();if(current()){data.view='setup';renderEngineering();}},
     onRuntime:()=>{if(!current())return;state.opsProjectId=projectId;state.opsAutoSelectScreen=true;state.opsView='screen';void navigate('/ops');},
-    onProjectChange:id=>{if(!current()||data.pendingEdits)return;const select=document.querySelector('#project-select');select.value=id;select.dispatchEvent(new Event('change'));}
+    onProjectChange:id=>{if(!current()||data.pendingEdits)return;const select=dom.querySelector('#project-select');select.value=id;select.dispatchEvent(new Event('change'));}
   });
-  window.PowerCommChannelUI?.updatePublishedConfiguration?.({
+  ui?.updatePublishedConfiguration?.({
     project:selectedProject, epoch, draftRevisionId:data.channelRevisionId, hasDrafts:!!data.draftCandidates.length,
-    onReturn:()=>returnToAuxiliaryDevice(data.openReference),openReference:data.openReference,section:data.view, visible:data.browsingPublished&&['overview','acquisition','equipment'].includes(data.view)&&window.location.pathname==='/engineering',
+    onReturn:()=>returnToAuxiliaryDevice(data.openReference),openReference:data.openReference,section:data.view, visible:data.browsingPublished&&['overview','acquisition','equipment'].includes(data.view)&&currentPath==='/engineering',
     onSessionExpired:commonExpired, onRefreshProject:()=>{if(current())void loadProjects(false);},
     onSection:view=>{if(current()&&!data.pendingEdits){data.view=view;renderEngineering();}},
     onRuntime:()=>{if(current()){state.opsProjectId=projectId;state.opsAutoSelectScreen=true;state.opsView='screen';void navigate('/ops');}}
@@ -372,7 +274,7 @@ function renderEngineering() {
     csrfToken: state.csrfToken, epoch: state.epoch, editable: !!canEditProject && !data.browsingPublished && !data.creatingDraft && !data.sealedRevisionId && !flowLocked && !data.discoveringDrafts,
     activeRevisionId: selectedProject?.activeRevisionId,
     onSessionExpired: () => {if (current()) expireSession();}};
-  window.PowerCommChannelUI?.updateAcquisition({
+  ui?.updateAcquisition({
     channel: {...commonContext, revisionId: data.channelRevisionId,
       refreshVersion: data.channelRefreshVersion, onChanged: revisionId => changed('channel', revisionId)},
     point: {...commonContext, revisionId: data.pointRevisionId,
@@ -381,46 +283,48 @@ function renderEngineering() {
       refreshVersion: data.bindingRefreshVersion, onChanged: revisionId => changed('binding', revisionId)},
     onPendingChange: engineeringPendingChanged,
     editingNotice: data.sealedRevisionId ? '当前修订已发布，未提交的编辑已保留。请取消当前编辑，再从已发布版本创建新草稿。' : ''});
-  window.PowerCommChannelUI?.updateAlarms?.({...commonContext, revisionId: data.alarmRevisionId,
+  ui?.updateAlarms?.({...commonContext, revisionId: data.alarmRevisionId,
     refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
     onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
-  window.PowerCommChannelUI?.updateForwarding?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
+  ui?.updateForwarding?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
     refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
-  window.PowerCommChannelUI?.updateControl?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,
+  ui?.updateControl?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,
     refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
-  window.PowerCommChannelUI?.updateEquipment?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.equipmentRevisionId,
-    openReference:data.openReference,refreshVersion: data.equipmentRefreshVersion, visible: !data.browsingPublished&&data.view === "equipment"&&window.location.pathname==='/engineering',
-    onPendingChange: pending => engineeringPendingChanged(pending, "equipment"), onChanged: revisionId => changed("equipment", revisionId)});
-  window.PowerCommChannelUI?.updateIdentity?.({projectId, csrfToken: state.csrfToken, epoch: state.epoch, actorId: state.session?.user?.userId, activeRevisionId: selectedProject?.activeRevisionId,
-    visible: window.location.pathname === "/engineering" && data.view === "users", onSessionExpired: () => {if (current()) expireSession();},
+  ui?.updateEquipment?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.equipmentRevisionId,
+    openReference:data.openReference,refreshVersion: data.equipmentRefreshVersion, visible: !data.browsingPublished&&data.view === "equipment"&&currentPath==='/engineering',
+    onPendingChange: pending => engineeringPendingChanged(pending, "equipment"), onChanged: revisionId => changed("equipment", revisionId),
+    onPolicyChanged: (revisionId, kind) => changed(kind === "alarm" ? "alarm" : "point", revisionId),
+    onPolicyRefreshed: revisionId => changed("equipment", revisionId, {reconciled: true})});
+  ui?.updateIdentity?.({projectId, csrfToken: state.csrfToken, epoch: state.epoch, actorId: state.session?.user?.userId, activeRevisionId: selectedProject?.activeRevisionId,
+    visible: currentPath === "/engineering" && data.view === "users", onSessionExpired: () => {if (current()) expireSession();},
     onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
-  window.PowerCommChannelUI?.updateEquipmentPlacement?.({...commonContext,project:selectedProject,revisionId:data.screenRevisionId,readOnly:data.browsingPublished,canStartEditing:!!canEditProject,
-    pending:!!data.pendingSources.placement,openReference:data.openReference,visible:data.view==='placement'&&window.location.pathname==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
+  ui?.updateEquipmentPlacement?.({...commonContext,project:selectedProject,revisionId:data.screenRevisionId,readOnly:data.browsingPublished,canStartEditing:!!canEditProject,
+    pending:!!data.pendingSources.placement,openReference:data.openReference,visible:data.view==='placement'&&currentPath==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
     onStartEditing:()=>{data.targetView='placement';void startSimpleEditing();},onReturn:()=>{if(!data.pendingEdits&&!simpleFlowLocked())returnToAuxiliaryDevice(data.openReference);},
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'placement');},onSaved:()=>{if(current()){draftChanged('screen',data.screenRevisionId);renderEngineering();}}});
-  window.PowerCommChannelUI?.updateScreens?.({...commonContext, revisionId: data.screenRevisionId,
+  ui?.updateScreens?.({...commonContext, revisionId: data.screenRevisionId,
     refreshVersion: data.screenRefreshVersion, visible: data.view === "screens",
     onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: (revisionId, options) => changed("screen", revisionId, options)});
-  document.querySelector("#draft-prepare-check").disabled =
+  dom.querySelector("#draft-prepare-check").disabled =
     !canCreate || data.loadingDraftArtifact || data.savingDraftArtifact;
-  document.querySelector("#draft-prepare-save").disabled =
+  dom.querySelector("#draft-prepare-save").disabled =
     !canCreate || !data.draftArtifact || (data.draftArtifact.artifactCurrent && !data.runtimeModelFile)
     || data.savingDraftArtifact;
-  document.querySelector("#draft-prepare-save").textContent = data.runtimeModelFile ? "校验并保存高级工件" : "生成节点工件";
-  document.querySelector("#draft-runtime-model").disabled = !canCreate || data.savingDraftArtifact;
-  document.querySelector("#draft-runtime-model-clear").disabled = !data.runtimeModelFile || data.savingDraftArtifact;
-  document.querySelector("#draft-runtime-model-summary").textContent = data.runtimeModelFile
-    ? `${data.runtimeModelFile.name} · ${data.runtimeModelFile.size} 字节；工程 ${data.selectedProjectId} / 草稿 ${document.querySelector("#publication-create-revision").value.trim() || "待填写"} / 节点 ${document.querySelector("#publication-create-node").value.trim() || "待填写"}。保存将替换该节点完整工件，请核对所有通道与点位。`
+  dom.querySelector("#draft-prepare-save").textContent = data.runtimeModelFile ? "校验并保存高级工件" : "生成节点工件";
+  dom.querySelector("#draft-runtime-model").disabled = !canCreate || data.savingDraftArtifact;
+  dom.querySelector("#draft-runtime-model-clear").disabled = !data.runtimeModelFile || data.savingDraftArtifact;
+  dom.querySelector("#draft-runtime-model-summary").textContent = data.runtimeModelFile
+    ? `${data.runtimeModelFile.name} · ${data.runtimeModelFile.size} 字节；工程 ${data.selectedProjectId} / 草稿 ${dom.querySelector("#publication-create-revision").value.trim() || "待填写"} / 节点 ${dom.querySelector("#publication-create-node").value.trim() || "待填写"}。保存将替换该节点完整工件，请核对所有通道与点位。`
     : "未选择文件，使用普通 IEC104 工件生成。";
-  document.querySelector("#draft-prepare-message").textContent = data.draftArtifactMessage;
-  document.querySelector("#publication-source-button").disabled =
+  dom.querySelector("#draft-prepare-message").textContent = data.draftArtifactMessage;
+  dom.querySelector("#publication-source-button").disabled =
     !canCreate || data.loadingPublicationSource || data.creatingPublication;
-  document.querySelector("#publication-create-button").disabled =
+  dom.querySelector("#publication-create-button").disabled =
     !canCreate || !data.publicationSource || data.creatingPublication;
-  document.querySelector("#publication-create-button").textContent =
+  dom.querySelector("#publication-create-button").textContent =
     selectedProject?.status === "pending_activation" ? "创建待授权激活任务" : "创建待授权发布任务";
-  document.querySelector("#publication-create-baseline").textContent =
+  dom.querySelector("#publication-create-baseline").textContent =
     data.publicationSource
       ? data.publicationSource.activationRequired
         ? "首次激活：当前无已生效版本。"
@@ -430,13 +334,13 @@ function renderEngineering() {
         : selectedProject && !canCreate
           ? "该工程当前不能发布。"
         : selectedProject ? "先检查草稿工件以读取当前版本。" : "请先选择工程";
-  document.querySelector("#publication-create-message").textContent =
+  dom.querySelector("#publication-create-message").textContent =
     data.publicationCreateMessage;
-  document.querySelector("#publication-task-message").textContent =
+  dom.querySelector("#publication-task-message").textContent =
     data.publicationMessage;
-  const detail = document.querySelector("#publication-task-detail");
+  const detail = dom.querySelector("#publication-task-detail");
   detail.hidden = !data.publication;
-  const dispatchButton = document.querySelector("#publication-dispatch-button");
+  const dispatchButton = dom.querySelector("#publication-dispatch-button");
   dispatchButton.hidden = !data.publication
     || !["pending_authorization", "actual_unknown"].includes(data.publication.status);
   dispatchButton.disabled = data.dispatchingPublication || data.loadingPublication;
@@ -445,13 +349,13 @@ function renderEngineering() {
   dispatchButton.textContent = data.dispatchingPublication ? "正在受理…"
     : data.publication?.status === "actual_unknown" ? "核查节点实际配置" : "确认派发此任务";
   if (data.publication) {
-    document.querySelector("#publication-task-status").textContent =
+    dom.querySelector("#publication-task-status").textContent =
       publicationStatusNames[data.publication.status] || data.publication.status;
-    document.querySelector("#publication-task-revision").textContent =
+    dom.querySelector("#publication-task-revision").textContent =
       data.publication.revisionId;
-    document.querySelector("#publication-task-node").textContent =
+    dom.querySelector("#publication-task-node").textContent =
       data.publication.nodeId;
-    document.querySelector("#publication-task-updated").textContent =
+    dom.querySelector("#publication-task-updated").textContent =
       data.publication.updatedAt;
   }
   renderSimpleEngineering();
@@ -532,10 +436,10 @@ async function loadProjects(append = false) {
     data.forwardingRefreshVersion++;
       data.screenRefreshVersion++;
       data.bindingRefreshVersion++;
-      document.querySelector("#draft-prepare-revision-version").value = "";
-      document.querySelector("#draft-prepare-artifact-version").value = "";
-      document.querySelector("#publication-create-source-version").value = "";
-      document.querySelector("#publication-create-artifact-version").value = "";
+      dom.querySelector("#draft-prepare-revision-version").value = "";
+      dom.querySelector("#draft-prepare-artifact-version").value = "";
+      dom.querySelector("#publication-create-source-version").value = "";
+      dom.querySelector("#publication-create-artifact-version").value = "";
     }
     data.message = data.openReference?.projectId&&!projects.some(item=>item.projectId===data.selectedProjectId)?"当前授权目录未包含目标工程；请加载更多工程或重新核对访问权限。":projects.length ? "" : "当前没有可读取的工程";
     const selected = projects.find(project => project.projectId === data.selectedProjectId);
@@ -558,11 +462,11 @@ async function loadProjects(append = false) {
 async function loadPublicationTask() {
   const data = state.engineering;
   const legacyTask = data.flow.legacyAwaiting ? data.flow.task : null;
-  const publicationId = legacyTask?.publicationId || document.querySelector("#publication-task-id").value.trim();
+  const publicationId = legacyTask?.publicationId || dom.querySelector("#publication-task-id").value.trim();
   const projectId = data.selectedProjectId;
   if (!projectId || data.loadingPublication) return;
   if (legacyTask && legacyTask.projectId !== projectId) return;
-  if (legacyTask) document.querySelector("#publication-task-id").value = publicationId;
+  if (legacyTask) dom.querySelector("#publication-task-id").value = publicationId;
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(publicationId)) {
     data.publication = null;
     data.publicationMessage = "请输入有效的任务 ID";
@@ -630,7 +534,7 @@ async function loadPublicationTask() {
 
 function clearRuntimeModelFile() {
   state.engineering.runtimeModelFile = null;
-  document.querySelector("#draft-runtime-model").value = "";
+  dom.querySelector("#draft-runtime-model").value = "";
 }
 
 function clearPublicationSource() {
@@ -643,12 +547,12 @@ function clearPublicationSource() {
   data.savingDraftArtifact = false;
   data.draftArtifactMessage = "草稿或节点已更改，请重新读取草稿版本。";
   clearRuntimeModelFile();
-  document.querySelector("#draft-prepare-revision-version").value = "";
-  document.querySelector("#draft-prepare-artifact-version").value = "";
+  dom.querySelector("#draft-prepare-revision-version").value = "";
+  dom.querySelector("#draft-prepare-artifact-version").value = "";
   data.loadingPublicationSource = false;
   data.publicationCreateMessage = "草稿或节点已更改，请重新检查工件。";
-  document.querySelector("#publication-create-source-version").value = "";
-  document.querySelector("#publication-create-artifact-version").value = "";
+  dom.querySelector("#publication-create-source-version").value = "";
+  dom.querySelector("#publication-create-artifact-version").value = "";
   renderEngineering();
 }
 
@@ -657,8 +561,8 @@ async function createDraftRevision() {
   const projectId = data.selectedProjectId;
   const selected = data.projects.find(item => item.projectId === projectId);
   if (!selected || data.creatingDraft || data.pendingEdits || simpleFlowLocked(data) || data.discoveringDrafts) return;
-  const revisionId = document.querySelector("#draft-create-id").value.trim();
-  const changeNote = document.querySelector("#draft-create-note").value.trim();
+  const revisionId = dom.querySelector("#draft-create-id").value.trim();
+  const changeNote = dom.querySelector("#draft-create-note").value.trim();
   const expectedActiveRevisionId = selected.activeRevisionId ?? null;
   if (!pointIdPattern.test(revisionId) || changeNote.length > 500
       || !/^[1-9][0-9]*$/.test(selected.rowVersion)
@@ -704,7 +608,7 @@ async function createDraftRevision() {
       void loadProjects(false);
       return;
     }
-    document.querySelector("#publication-create-revision").value = revisionId;
+    dom.querySelector("#publication-create-revision").value = revisionId;
     data.channelRevisionId = revisionId;
     data.channelRefreshVersion++;
     data.pointRevisionId = revisionId;
@@ -739,7 +643,7 @@ async function createDraftRevision() {
 async function findDraftRevision() {
   const data = state.engineering;
   const projectId = data.selectedProjectId;
-  const revisionId = document.querySelector("#draft-create-id").value.trim();
+  const revisionId = dom.querySelector("#draft-create-id").value.trim();
   if (!projectId || data.creatingDraft || data.pendingEdits || simpleFlowLocked(data) || data.discoveringDrafts) return;
   if (!pointIdPattern.test(revisionId)) {
     data.draftCreateMessage = "请填写有效的草稿修订 ID。";
@@ -774,7 +678,7 @@ async function findDraftRevision() {
       data.draftCreateMessage = `已核验草稿 ${revisionId}；请保存或取消当前编辑后再次核验以切换。`;
       return;
     }
-    document.querySelector("#publication-create-revision").value = revisionId;
+    dom.querySelector("#publication-create-revision").value = revisionId;
     data.channelRevisionId = revisionId;
     data.channelRefreshVersion++;
     data.pointRevisionId = revisionId;
@@ -806,17 +710,17 @@ async function findDraftRevision() {
   }
 }
 
-function draftChanged(source, revisionId) {
+function draftChanged(source, revisionId, options = {}) {
   const data = state.engineering;
-  if (!data.savedChangeKinds.includes(source)) data.savedChangeKinds.push(source);
-  data.editingMessage = "修改已保存，发布后生效。";
+  if (!options.reconciled && !data.savedChangeKinds.includes(source)) data.savedChangeKinds.push(source);
+  data.editingMessage = options.reconciled ? "已核对当前草稿，请重新检查后发布。" : "修改已保存，发布后生效。";
   if (data.flow.review) cancelSimpleReview(false);
   for (const editor of ["channel", "point", "binding", "screen", "alarm", "equipment", "forwarding", "control"]) {
     if (editor === source) continue;
     data[`${editor}RevisionId`] = revisionId;
     data[`${editor}RefreshVersion`]++;
   }
-  document.querySelector("#publication-create-revision").value = revisionId;
+  dom.querySelector("#publication-create-revision").value = revisionId;
   clearPublicationSource();
 }
 
@@ -827,8 +731,8 @@ function bindingDraftChanged(revisionId) { draftChanged("binding", revisionId); 
 async function loadDraftArtifactVersions() {
   const data = state.engineering;
   const projectId = data.selectedProjectId;
-  const revisionId = document.querySelector("#publication-create-revision").value.trim();
-  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  const revisionId = dom.querySelector("#publication-create-revision").value.trim();
+  const nodeId = dom.querySelector("#publication-create-node").value.trim();
   if (!projectId || data.loadingDraftArtifact || data.pendingEdits || simpleFlowLocked(data)) return;
   if (!pointIdPattern.test(revisionId) || !pointIdPattern.test(nodeId)) {
     data.draftArtifactMessage = "请先填写有效的草稿修订 ID 和节点 ID。";
@@ -839,8 +743,8 @@ async function loadDraftArtifactVersions() {
   const serial = ++data.draftArtifactSerial;
   data.loadingDraftArtifact = true;
   data.draftArtifact = null;
-  document.querySelector("#draft-prepare-revision-version").value = "";
-  document.querySelector("#draft-prepare-artifact-version").value = "";
+  dom.querySelector("#draft-prepare-revision-version").value = "";
+  dom.querySelector("#draft-prepare-artifact-version").value = "";
   data.draftArtifactMessage = "正在读取草稿版本…";
   renderEngineering();
   try {
@@ -866,9 +770,9 @@ async function loadDraftArtifactVersions() {
         || typeof payload.artifactCurrent !== "boolean")
       throw new Error("invalid draft artifact versions");
     data.draftArtifact = payload;
-    document.querySelector("#draft-prepare-revision-version").value =
+    dom.querySelector("#draft-prepare-revision-version").value =
       payload.revisionRowVersion;
-    document.querySelector("#draft-prepare-artifact-version").value =
+    dom.querySelector("#draft-prepare-artifact-version").value =
       payload.artifactRowVersion;
     data.draftArtifactMessage = payload.artifactCurrent
       ? "节点工件已匹配当前草稿版本，可继续检查发布来源。"
@@ -888,8 +792,8 @@ async function saveDraftArtifact() {
   const data = state.engineering;
   const source = data.draftArtifact;
   const projectId = data.selectedProjectId;
-  const revisionId = document.querySelector("#publication-create-revision").value.trim();
-  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  const revisionId = dom.querySelector("#publication-create-revision").value.trim();
+  const nodeId = dom.querySelector("#publication-create-node").value.trim();
   if (data.pendingEdits || simpleFlowLocked(data) || data.discoveringDrafts) return;
   if (!source || data.savingDraftArtifact || source.projectId !== projectId
       || source.revisionId !== revisionId || source.nodeId !== nodeId) return;
@@ -924,8 +828,8 @@ async function saveDraftArtifact() {
     if (response.status === 401) { expireSession(); return; }
     if (!response.ok) {
       data.draftArtifact = null;
-      document.querySelector("#draft-prepare-revision-version").value = "";
-      document.querySelector("#draft-prepare-artifact-version").value = "";
+      dom.querySelector("#draft-prepare-revision-version").value = "";
+      dom.querySelector("#draft-prepare-artifact-version").value = "";
       data.draftArtifactMessage = response.status === 409
         ? "草稿或工件版本已变化，请重新读取后再生成。"
         : publicError(payload, "工件生成失败，请重新读取版本确认结果");
@@ -938,19 +842,19 @@ async function saveDraftArtifact() {
       throw new Error("invalid saved artifact");
     data.draftArtifact = {...source, artifactRowVersion: payload.artifactRowVersion,
       artifactCurrent: true};
-    document.querySelector("#draft-prepare-artifact-version").value =
+    dom.querySelector("#draft-prepare-artifact-version").value =
       payload.artifactRowVersion;
     data.draftArtifactMessage = "节点工件已保存，可检查发布来源并创建待授权任务。";
     clearRuntimeModelFile();
     data.publicationSource = null;
     data.publicationSourceSerial++;
-    document.querySelector("#publication-create-source-version").value = "";
-    document.querySelector("#publication-create-artifact-version").value = "";
+    dom.querySelector("#publication-create-source-version").value = "";
+    dom.querySelector("#publication-create-artifact-version").value = "";
   } catch (_) {
     if (epoch === state.epoch && serial === data.draftArtifactSerial) {
       data.draftArtifact = null;
-      document.querySelector("#draft-prepare-revision-version").value = "";
-      document.querySelector("#draft-prepare-artifact-version").value = "";
+      dom.querySelector("#draft-prepare-revision-version").value = "";
+      dom.querySelector("#draft-prepare-artifact-version").value = "";
       data.draftArtifactMessage = "保存结果未知，请重新读取草稿工件版本。";
     }
   } finally {
@@ -964,8 +868,8 @@ async function saveDraftArtifact() {
 async function loadPublicationSource() {
   const data = state.engineering;
   const projectId = data.selectedProjectId;
-  const revisionId = document.querySelector("#publication-create-revision").value.trim();
-  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  const revisionId = dom.querySelector("#publication-create-revision").value.trim();
+  const nodeId = dom.querySelector("#publication-create-node").value.trim();
   if (!projectId || data.loadingPublicationSource || data.pendingEdits || simpleFlowLocked(data)) return;
   if (!pointIdPattern.test(revisionId) || !pointIdPattern.test(nodeId)) {
     data.publicationCreateMessage = "请先输入有效的草稿修订 ID 和节点 ID。";
@@ -1007,9 +911,9 @@ async function loadPublicationSource() {
     if (!project || payload.activationRequired !== (project.status === "pending_activation"))
       throw new Error("publication source does not match project state");
     data.publicationSource = payload;
-    document.querySelector("#publication-create-source-version").value =
+    dom.querySelector("#publication-create-source-version").value =
       payload.sourceRowVersion;
-    document.querySelector("#publication-create-artifact-version").value =
+    dom.querySelector("#publication-create-artifact-version").value =
       payload.artifactRowVersion;
     data.publicationCreateMessage = "工件可创建待授权任务；创建时服务端会再次核对版本。";
   } catch (_) {
@@ -1032,9 +936,9 @@ async function createPublicationTask() {
   if (data.pendingEdits || simpleFlowLocked(data) || data.discoveringDrafts) return;
   if (!project || !["active", "pending_activation"].includes(project.status)
       || data.creatingPublication) return;
-  const publicationId = document.querySelector("#publication-create-id").value.trim();
-  const revisionId = document.querySelector("#publication-create-revision").value.trim();
-  const nodeId = document.querySelector("#publication-create-node").value.trim();
+  const publicationId = dom.querySelector("#publication-create-id").value.trim();
+  const revisionId = dom.querySelector("#publication-create-revision").value.trim();
+  const nodeId = dom.querySelector("#publication-create-node").value.trim();
   const source = data.publicationSource;
   const sourceRowVersion = source?.sourceRowVersion;
   const artifactRowVersion = source?.artifactRowVersion;
@@ -1083,7 +987,7 @@ async function createPublicationTask() {
     data.publicationCreateMessage = source.activationRequired
       ? "激活任务已保存，尚未向节点派发。请核对任务状态后显式派发。"
       : "任务已保存，尚未向节点派发。请核对任务状态后显式派发。";
-    document.querySelector("#publication-task-id").value = publicationId;
+    dom.querySelector("#publication-task-id").value = publicationId;
   } catch (_) {
     if (epoch === state.epoch && serial === data.publicationCreateSerial
         && data.selectedProjectId === projectId) {
@@ -1095,8 +999,8 @@ async function createPublicationTask() {
         && data.selectedProjectId === projectId) {
       data.creatingPublication = false;
       if (!data.publicationSource) {
-        document.querySelector("#publication-create-source-version").value = "";
-        document.querySelector("#publication-create-artifact-version").value = "";
+        dom.querySelector("#publication-create-source-version").value = "";
+        dom.querySelector("#publication-create-artifact-version").value = "";
       }
       renderEngineering();
     }
@@ -1156,7 +1060,7 @@ function retainLegacyPublicationTask(task, message) {
     phase: "waiting", task: {...task}, legacyAwaiting: true, message};
   data.publication = task;
   data.publicationMessage = message;
-  document.querySelector("#publication-task-id").value = task.publicationId;
+  dom.querySelector("#publication-task-id").value = task.publicationId;
   rememberSimplePublication(task);
 }
 
@@ -1174,8 +1078,8 @@ function simpleClient(onProgress = () => {}, generation) {
   const projectId = data.selectedProjectId;
   const epoch = state.epoch;
   const selectionSerial = data.selectionSerial;
-  if (!window.PowerCommChannelUI?.createEngineeringWorkflow) return null;
-  return window.PowerCommChannelUI.createEngineeringWorkflow({projectId, csrfToken: state.csrfToken,
+  if (!ui?.createEngineeringWorkflow) return null;
+  return ui.createEngineeringWorkflow({projectId, csrfToken: state.csrfToken,
     fetchImpl: fetch, isCurrent: () => data === state.engineering && epoch === state.epoch
       && projectId === data.selectedProjectId && selectionSerial === data.selectionSerial
       && (generation === undefined || generation === data.flow.generation),
@@ -1199,8 +1103,8 @@ function adoptEngineeringDraft(draft) {
     data[`${editor}RevisionId`] = draft.revisionId;
     data[`${editor}RefreshVersion`]++;
   }
-  document.querySelector("#publication-create-revision").value = draft.revisionId;
-  document.querySelector("#draft-create-id").value = draft.revisionId;
+  dom.querySelector("#publication-create-revision").value = draft.revisionId;
+  dom.querySelector("#draft-create-id").value = draft.revisionId;
   data.savedChangeKinds = [];
   data.flow.phase = "idle"; data.flow.message = ""; data.flow.task = null;
   data.editingMessage = "编辑版本已载入，保存修改后可发布。";
@@ -1294,7 +1198,7 @@ async function startSimpleEditing() {
     void loadProjects(false);
   } catch (error) {
     if (data === state.engineering && flowFailure(error, "编辑版本准备失败。")) {
-      if (error.revisionId) document.querySelector("#draft-create-id").value = error.revisionId;
+      if (error.revisionId) dom.querySelector("#draft-create-id").value = error.revisionId;
       data.draftsLoaded = false;
     }
   } finally {if (data === state.engineering) {data.creatingDraft = false; renderEngineering();}}
@@ -1380,7 +1284,7 @@ async function prepareSimplePublication() {
     if (!target.nodes.length) throw Error("请先为采集设备指定负责节点，并保存配置。");
     if (!target.nodes.includes(flow.nodeId)) flow.nodeId = target.nodes.length === 1 ? target.nodes[0] : "";
     if (!flow.nodeId) {flow.phase = "choose"; flow.message = "请选择一个发布目标节点，再检查配置。"; renderEngineering(); return;}
-    document.querySelector("#publication-create-node").value = flow.nodeId;
+    dom.querySelector("#publication-create-node").value = flow.nodeId;
     let runtimeModelBase64;
     if (data.runtimeModelFile) {
       const file = data.runtimeModelFile;
@@ -1397,10 +1301,10 @@ async function prepareSimplePublication() {
     if (flow.generation !== generation) return;
     flow.review = review; flow.task = review.task; flow.phase = "review";
     data.publication = review.task;
-    document.querySelector("#publication-task-id").value = review.task.publicationId;
-    document.querySelector("#publication-create-id").value = review.task.publicationId;
-    document.querySelector("#publication-create-source-version").value = review.revisionRowVersion;
-    document.querySelector("#publication-create-artifact-version").value = review.artifactRowVersion;
+    dom.querySelector("#publication-task-id").value = review.task.publicationId;
+    dom.querySelector("#publication-create-id").value = review.task.publicationId;
+    dom.querySelector("#publication-create-source-version").value = review.revisionRowVersion;
+    dom.querySelector("#publication-create-artifact-version").value = review.artifactRowVersion;
     rememberSimplePublication(review.task);
     renderEngineering();
   } catch (error) {
@@ -1409,7 +1313,7 @@ async function prepareSimplePublication() {
       if (error.task) {
         flow.phase = "waiting";
         flow.task = error.task; rememberSimplePublication({...error.task, projectId: data.selectedProjectId});
-        document.querySelector("#publication-task-id").value = error.task.publicationId;
+        dom.querySelector("#publication-task-id").value = error.task.publicationId;
       }
       renderEngineering();
     }
@@ -1438,7 +1342,7 @@ function applySimpleTask(task) {
   const data = state.engineering;
   const flow = data.flow;
   flow.task = task; data.publication = task;
-  document.querySelector("#publication-task-id").value = task.publicationId;
+  dom.querySelector("#publication-task-id").value = task.publicationId;
   flow.message = task.status === "completed" ? "发布完成，节点已确认此版本。"
     : task.status === "actual_unknown" ? "节点实际配置待核验，请执行只读核查；系统不会重新下发。"
       : task.status === "pending_authorization" ? "任务尚未下发，请重新检查配置后确认发布。"
@@ -1466,7 +1370,7 @@ async function pollSimplePublication() {
     const current = await flow.client.query(task);
     if (data !== state.engineering || generation !== flow.generation) return;
     applySimpleTask(current);
-    if (flow.phase === "publishing" && window.location.pathname === "/engineering") {
+    if (flow.phase === "publishing" && currentPath === "/engineering") {
       if (++flow.polls >= 120) {flow.phase = "waiting"; flow.message = "任务仍在处理中，点击查询进度继续核验。"; renderEngineering(); return;}
       flow.pollTimer = window.setTimeout(() => {flow.pollTimer = null; void pollSimplePublication();}, 1000);
     }
@@ -1494,34 +1398,35 @@ async function reconcileSimplePublication() {
 }
 
 function renderSimpleEngineering() {
+  if (disposed) return;
   const data = state.engineering;
   const flow = data.flow;
   const project = data.projects.find(item => item.projectId === data.selectedProjectId);
   const locked = simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts;
-  const start = document.querySelector("#engineering-start-edit");
+  const start = dom.querySelector("#engineering-start-edit");
   start.hidden = (!!data.channelRevisionId && !data.browsingPublished) || !project;
   start.disabled = !!data.pendingEdits || locked || !["active", "pending_activation"].includes(project?.status);
   start.textContent = data.channelRevisionId ? "继续编辑" : data.draftCandidates.length || data.draftNext ? "选择编辑版本" : "开始编辑";
-  document.querySelector('#engineering-open-publication').hidden = data.browsingPublished;
-  document.querySelector('#engineering-draft-selector').hidden = data.browsingPublished;
-  document.querySelector("#engineering-open-publication").disabled = !data.channelRevisionId || data.pendingEdits || locked || legacyPublicationBusy(data);
-  document.querySelector("#engineering-back-button").disabled = data.pendingEdits || locked;
-  document.querySelector("#engineering-project-stage").textContent = data.pendingEdits ? "正在编辑"
+  dom.querySelector('#engineering-open-publication').hidden = data.browsingPublished;
+  dom.querySelector('#engineering-draft-selector').hidden = data.browsingPublished;
+  dom.querySelector("#engineering-open-publication").disabled = !data.channelRevisionId || data.pendingEdits || locked || legacyPublicationBusy(data);
+  dom.querySelector("#engineering-back-button").disabled = data.pendingEdits || locked;
+  dom.querySelector("#engineering-project-stage").textContent = data.pendingEdits ? "正在编辑"
     : flow.phase === "preparing" ? "检查中" : flow.phase === "review" ? "待确认"
       : ["submitting", "publishing"].includes(flow.phase) ? "发布中"
         : ["waiting", "unknown"].includes(flow.phase) ? "待核验"
           : flow.phase === "error" ? flow.task ? "发布未完成" : "检查未通过"
             : data.channelRevisionId ? "待发布" : project?.activeRevisionId ? "已发布" : "待配置";
-  document.querySelector("#engineering-work-status").textContent = data.pendingEdits ? "正在编辑，请保存或取消当前修改。"
+  dom.querySelector("#engineering-work-status").textContent = data.pendingEdits ? "正在编辑，请保存或取消当前修改。"
     : !data.channelRevisionId && (data.draftCandidates.length || data.draftNext) && ["completed", "idle"].includes(flow.phase)
       ? "已有保存的编辑版本，请选择后继续编辑。"
     : flow.phase !== "idle" && flow.message ? flow.message : data.editingMessage
       || (data.channelRevisionId ? "修改已保存，发布后生效。" : project?.activeRevisionId ? "当前使用已发布配置，点击开始编辑修改。" : "点击开始编辑，系统会准备编辑版本。");
   if (data.browsingPublished && flow.phase === 'idle') {
-    document.querySelector('#engineering-project-stage').textContent = '只读浏览';
-    document.querySelector('#engineering-work-status').textContent = '正在查看中心已发布配置；修改配置请点击开始编辑。';
+    dom.querySelector('#engineering-project-stage').textContent = '只读浏览';
+    dom.querySelector('#engineering-work-status').textContent = '正在查看中心已发布配置；修改配置请点击开始编辑。';
   }
-  const choices = document.querySelector("#engineering-draft-options");
+  const choices = dom.querySelector("#engineering-draft-options");
   choices.hidden = data.browsingPublished || !!data.channelRevisionId || (!data.draftCandidates.length && !data.draftNext);
   choices.replaceChildren();
   for (const draft of data.draftCandidates) {
@@ -1537,12 +1442,12 @@ function renderSimpleEngineering() {
     more.disabled = locked || data.pendingEdits;
     more.addEventListener("click", () => void discoverEngineeringDrafts(true)); choices.append(more);
   }
-  document.querySelector("#publication-flow-status").textContent = flow.message || "点击检查配置，系统会完成校验与发布准备。";
-  const flowStatus = document.querySelector("#publication-flow-status");
+  dom.querySelector("#publication-flow-status").textContent = flow.message || "点击检查配置，系统会完成校验与发布准备。";
+  const flowStatus = dom.querySelector("#publication-flow-status");
   const needsAttention = ["error", "waiting", "unknown"].includes(flow.phase);
   flowStatus.classList.toggle("eg-inline-alert", needsAttention);
   flowStatus.setAttribute("role", needsAttention ? "alert" : "status");
-  const target = document.querySelector("#publication-target-select");
+  const target = dom.querySelector("#publication-target-select");
   target.replaceChildren();
   if (flow.nodes.length !== 1) {
     const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "请选择目标节点"; target.append(placeholder);
@@ -1550,25 +1455,25 @@ function renderSimpleEngineering() {
   for (const nodeId of flow.nodes) {const option = document.createElement("option"); option.value = nodeId; option.textContent = nodeId; target.append(option);}
   target.value = flow.nodeId;
   target.disabled = locked || flow.nodes.length < 2;
-  const prepare = document.querySelector("#publication-flow-prepare");
+  const prepare = dom.querySelector("#publication-flow-prepare");
   prepare.disabled = data.pendingEdits || data.creatingDraft || data.discoveringDrafts || flow.querying
     || ["preparing", "review", "submitting"].includes(flow.phase)
     || (flow.phase === "completed" && !data.channelRevisionId)
     || (!data.channelRevisionId && !flow.task);
   prepare.textContent = flow.phase === "completed" && !data.channelRevisionId ? "发布已完成"
     : flow.phase === "unknown" ? "核查节点状态" : ["publishing", "waiting"].includes(flow.phase) || (flow.task && flow.phase === "error") ? "查询进度" : "检查配置";
-  const runtime=document.querySelector('#publication-flow-runtime');
+  const runtime=dom.querySelector('#publication-flow-runtime');
   runtime.hidden=!(flow.phase==='completed'&&flow.task?.status==='completed'&&flow.nodes.length===1&&project?.activeRevisionId===flow.task.revisionId);
   runtime.disabled=data.pendingEdits||locked;
-  const review = document.querySelector("#publication-flow-review");
+  const review = dom.querySelector("#publication-flow-review");
   review.hidden = !flow.review;
-  const confirm = document.querySelector("#publication-flow-confirm");
+  const confirm = dom.querySelector("#publication-flow-confirm");
   confirm.hidden = flow.phase !== "review";
   confirm.disabled = flow.phase !== "review" || !flow.review || data.pendingEdits;
   confirm.textContent = flow.review?.activationRequired ? "确认首次启用并发布" : "确认发布";
-  document.querySelector("#publication-flow-cancel").disabled = ["preparing", "submitting"].includes(flow.phase);
+  dom.querySelector("#publication-flow-cancel").disabled = ["preparing", "submitting"].includes(flow.phase);
   if (flow.review) {
-    const summary = document.querySelector("#publication-flow-summary"); summary.replaceChildren();
+    const summary = dom.querySelector("#publication-flow-summary"); summary.replaceChildren();
     const add = text => {const paragraph = document.createElement("p"); paragraph.textContent = text; summary.append(paragraph);};
     add(`工程：${project?.name || data.selectedProjectId} · 目标节点：${flow.review.task.nodeId}`);
     if (flow.review.channels.length && flow.review.channels.every(channel => /^(127\.|::1$)/.test(channel.iec104Client?.remoteAddress || ''))) add("隔离模拟评审：全部采集装置使用本机回环地址。现场参数仍需按实际装置核对。");
@@ -1580,10 +1485,10 @@ function renderSimpleEngineering() {
     if (flow.review.channels.length > 8) add(`另有 ${flow.review.channels.length - 8} 个通道，发布范围包含该节点全部配置。`);
     if (data.savedChangeKinds.length) add(`本次会话保存：${data.savedChangeKinds.map(kind => ({channel: "采集连接", point: "点表", binding: "输入绑定", screen: "监控画面", alarm: "告警规则", equipment: "站点与设备", forwarding: "转发配置", control: "控制策略"})[kind]).join("、")}。`);
     add(flow.review.activationRequired ? "首次启用：确认后将应用节点配置，可能开始连接已启用设备。" : "连接参数变化可能引起重连。确认后仅派发此任务，不自动重复下发。");
-    document.querySelector("#publication-dispatch-button").hidden = true;
+    dom.querySelector("#publication-dispatch-button").hidden = true;
   }
   for (const id of engineeringViews)
-    document.querySelector(`#engineering-nav-${id}`).disabled = ["preparing", "submitting"].includes(flow.phase)
+    dom.querySelector(`#engineering-nav-${id}`).disabled = ["preparing", "submitting"].includes(flow.phase)
       || Boolean(data.pendingSources.identity && id !== "users")||Boolean(data.pendingSources.placement&&id!=="placement");
 }
 
@@ -1620,7 +1525,7 @@ function stopOpsMonitor() {
 
 function opsIsActive(generation) {
   return state.ops.active && state.ops.generation === generation
-    && window.location.pathname === "/ops" && Boolean(state.session);
+    && currentPath === "/ops" && Boolean(state.session);
 }
 
 function pointValueLabel(value) {
@@ -1692,11 +1597,12 @@ function historyPlotModel(samples) {
 }
 
 function renderOpsHistoryChart(samples) {
-  const container = document.querySelector("#ops-history-chart");
+  if (disposed) return;
+  const container = dom.querySelector("#ops-history-chart");
   container.replaceChildren();
   const model = historyPlotModel(samples);
   container.hidden = !model;
-  document.querySelector("#ops-history-legend").hidden = !model;
+  dom.querySelector("#ops-history-legend").hidden = !model;
   if (!model) return;
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -1768,11 +1674,12 @@ function trendPlotModel(series, range) {
 }
 
 function renderOpsTrendChart(series, range) {
-  const container = document.querySelector("#ops-trend-chart");
+  if (disposed) return;
+  const container = dom.querySelector("#ops-trend-chart");
   container.replaceChildren();
   const model = trendPlotModel(series, range);
   container.hidden = !model;
-  document.querySelector("#ops-trend-legend").hidden = !model;
+  dom.querySelector("#ops-trend-legend").hidden = !model;
   if (!model) return;
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -1821,15 +1728,16 @@ function renderOpsTrendChart(series, range) {
 }
 
 function renderOpsHistory() {
+  if (disposed) return;
   const ops = state.ops;
-  document.querySelector("#ops-history").hidden = !ops.active;
-  document.querySelector("#ops-history-load").disabled = !ops.active || ops.historyLoading;
-  document.querySelector("#ops-history-source").disabled = ops.historyLoading;
-  const next = document.querySelector("#ops-history-next");
+  dom.querySelector("#ops-history").hidden = !ops.active;
+  dom.querySelector("#ops-history-load").disabled = !ops.active || ops.historyLoading;
+  dom.querySelector("#ops-history-source").disabled = ops.historyLoading;
+  const next = dom.querySelector("#ops-history-next");
   next.hidden = !ops.active || !ops.historyNextAfter;
   next.disabled = ops.historyLoading;
-  document.querySelector("#ops-history-message").textContent = ops.historyMessage;
-  const body = document.querySelector("#ops-history-rows");
+  dom.querySelector("#ops-history-message").textContent = ops.historyMessage;
+  const body = dom.querySelector("#ops-history-rows");
   body.replaceChildren();
   for (const sample of ops.historySamples) {
     const row = document.createElement("tr");
@@ -1851,12 +1759,13 @@ function renderOpsHistory() {
 }
 
 function renderOpsTrend() {
+  if (disposed) return;
   const ops = state.ops;
-  document.querySelector("#ops-trend").hidden = !ops.active;
-  document.querySelector("#ops-trend-load").disabled = !ops.active || ops.trendLoading;
-  document.querySelector("#ops-trend-sampling").disabled = !ops.active || ops.trendLoading;
-  document.querySelector("#ops-trend-message").textContent = ops.trendMessage;
-  const body = document.querySelector("#ops-trend-rows");
+  dom.querySelector("#ops-trend").hidden = !ops.active;
+  dom.querySelector("#ops-trend-load").disabled = !ops.active || ops.trendLoading;
+  dom.querySelector("#ops-trend-sampling").disabled = !ops.active || ops.trendLoading;
+  dom.querySelector("#ops-trend-message").textContent = ops.trendMessage;
+  const body = dom.querySelector("#ops-trend-rows");
   body.replaceChildren();
   for (const item of ops.trendRows) {
     const row = document.createElement("tr");
@@ -1879,7 +1788,7 @@ async function loadOpsTrend() {
   const ops = state.ops;
   const generation = ops.generation;
   if (!opsIsActive(generation) || ops.trendLoading) return;
-  const pointIds = document.querySelector("#ops-trend-points").value
+  const pointIds = dom.querySelector("#ops-trend-points").value
     .split(",").map(value => value.trim());
   if (pointIds.length < 1 || pointIds.length > 4
       || pointIds.some(value => !pointIdPattern.test(value))
@@ -1891,9 +1800,9 @@ async function loadOpsTrend() {
     renderOpsTrend();
     return;
   }
-  const hours = Number(document.querySelector("#ops-history-window").value);
+  const hours = Number(dom.querySelector("#ops-history-window").value);
   if (hours !== 1 && hours !== 24) return;
-  const sampling = document.querySelector("#ops-trend-sampling").value;
+  const sampling = dom.querySelector("#ops-trend-sampling").value;
   if (sampling !== "raw" && sampling !== "preserveBreaks") return;
   const now = Math.floor(Date.now() / 1000);
   const params = new URLSearchParams({projectId: ops.key.projectId,
@@ -1975,9 +1884,9 @@ async function loadOpsHistory(nextPage = false) {
   if (!opsIsActive(generation) || ops.historyLoading) return;
   if (nextPage && (!ops.historyNextAfter || !ops.historyRange)) return;
   if (!nextPage) {
-    ops.historyInputSource = document.querySelector("#ops-history-source").value === "events"
+    ops.historyInputSource = dom.querySelector("#ops-history-source").value === "events"
       ? "events" : "realtime";
-    const hours = Number(document.querySelector("#ops-history-window").value);
+    const hours = Number(dom.querySelector("#ops-history-window").value);
     if (hours !== 1 && hours !== 24) return;
     const now = Math.floor(Date.now() / 1000);
     ops.historyRange = {fromSeconds: String(now - hours * 3600),
@@ -2072,33 +1981,35 @@ async function loadOpsHistory(nextPage = false) {
 }
 
 function renderOpsReading() {
+  if (disposed) return;
   const ops = state.ops;
-  const reading = document.querySelector("#ops-reading");
+  const reading = dom.querySelector("#ops-reading");
   reading.hidden = !ops.last;
   if (!ops.last) return;
   const data = ops.last;
   const point = data.point;
   const current = ops.confirmed && data.availability === "current";
-  const availability = document.querySelector("#ops-availability");
+  const availability = dom.querySelector("#ops-availability");
   availability.textContent = current ? "当前" : data.availability === "stale" ? "陈旧" : "待同步";
   availability.classList.toggle("current", current);
   availability.classList.toggle("stale", !current);
-  document.querySelector("#ops-value").textContent = pointValueLabel(point.value);
-  document.querySelector("#ops-value-kind").textContent = point.value.kind;
+  dom.querySelector("#ops-value").textContent = pointValueLabel(point.value);
+  dom.querySelector("#ops-value-kind").textContent = point.value.kind;
   const quality = point.quality;
   const rawQuality = quality.raw && typeof quality.raw.protocol === "string"
     && typeof quality.raw.bits === "string" ? ` · ${quality.raw.protocol}:${quality.raw.bits}` : "";
-  document.querySelector("#ops-quality").textContent =
+  dom.querySelector("#ops-quality").textContent =
     `${quality.validity} · ${quality.freshness}${quality.test ? " · 测试" : ""}${quality.substituted ? " · 替代" : ""}${rawQuality}`;
-  document.querySelector("#ops-source-time").textContent = pointTimeLabel(point.sourceTime);
-  document.querySelector("#ops-received-time").textContent = pointTimeLabel(point.receivedTime);
-  document.querySelector("#ops-source-node").textContent = data.nodeId;
-  document.querySelector("#ops-revision").textContent = data.configRevision;
-  document.querySelector("#ops-sequence").textContent = `${data.streamId} / ${data.nextSequence}`;
+  dom.querySelector("#ops-source-time").textContent = pointTimeLabel(point.sourceTime);
+  dom.querySelector("#ops-received-time").textContent = pointTimeLabel(point.receivedTime);
+  dom.querySelector("#ops-source-node").textContent = data.nodeId;
+  dom.querySelector("#ops-revision").textContent = data.configRevision;
+  dom.querySelector("#ops-sequence").textContent = `${data.streamId} / ${data.nextSequence}`;
 }
 
 function opsMessage(message) {
-  document.querySelector("#ops-message").textContent = message;
+  if (disposed) return;
+  dom.querySelector("#ops-message").textContent = message;
 }
 
 function validOpsState(data, key) {
@@ -2230,17 +2141,18 @@ function selectOpsProject(projectId) {
 }
 
 function renderOpsViews() {
-  const visible = window.location.pathname === "/ops" && !!state.session;
+  if (disposed) return;
+  const visible = currentPath === "/ops" && !!state.session;
   for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control"])
-    document.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(state.opsView === view));
-  const screen = document.querySelector("#ops-screen-pane");
-  const equipment = document.querySelector("#ops-equipment-pane");
-  const data = document.querySelector("#ops-data-pane");
-  const alarms = document.querySelector("#ops-alarm-tools");
-  const advanced = document.querySelector("#ops-point-tools");
+    dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(state.opsView === view));
+  const screen = dom.querySelector("#ops-screen-pane");
+  const equipment = dom.querySelector("#ops-equipment-pane");
+  const data = dom.querySelector("#ops-data-pane");
+  const alarms = dom.querySelector("#ops-alarm-tools");
+  const advanced = dom.querySelector("#ops-point-tools");
   if (screen) screen.hidden = state.opsView !== "screen";
   if (equipment) equipment.hidden = state.opsView !== "equipment";
-  const control=document.querySelector("#ops-control-pane");if(control)control.hidden=state.opsView!=="control";
+  const control=dom.querySelector("#ops-control-pane");if(control)control.hidden=state.opsView!=="control";
   if (data) {
     data.hidden = !["realtime", "history"].includes(state.opsView);
     data.setAttribute("aria-labelledby", `ops-tab-${state.opsView === "history" ? "history" : "realtime"}`);
@@ -2248,7 +2160,7 @@ function renderOpsViews() {
   if (alarms) { alarms.hidden = state.opsView !== "alarms"; if (state.opsView === "alarms") alarms.open = true; }
   if (advanced) advanced.hidden = state.opsView !== "realtime";
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
-  window.PowerCommChannelUI?.updateDataBrowser?.({epoch: state.epoch, visible: visible && !data?.hidden,
+  ui?.updateDataBrowser?.({epoch: state.epoch, visible: visible && !data?.hidden,
     mode: state.opsView === "history" ? "history" : "realtime", openPoint: state.opsOpenPoint,
     projectId: state.opsProjectId,onReturn:reference=>returnToAuxiliaryDevice(reference), onProjectChanged: selectOpsProject, onSessionExpired: expireSession});
 }
@@ -2262,7 +2174,7 @@ function openAuxiliaryEngineering(reference={}){
   const data=state.engineering,projectId=reference.projectId||state.opsProjectId;
   if(data.pendingEdits||simpleFlowLocked()||data.creatingDraft||data.discoveringDrafts){data.editingMessage='已有未完成的工程编辑或发布，请先处理当前工作，再打开设备配置。';void navigate('/engineering');return;}
   if(data.selectedProjectId!==projectId){
-    if(data.projects.some(project=>project.projectId===projectId)){const select=document.querySelector('#project-select');select.value=projectId;select.dispatchEvent(new Event('change'));}
+    if(data.projects.some(project=>project.projectId===projectId)){const select=dom.querySelector('#project-select');select.value=projectId;select.dispatchEvent(new Event('change'));}
     else{stopSimplePolling();state.engineering=emptyEngineering();state.engineering.selectedProjectId=projectId;}
   }
   const next=state.engineering;next.openReference=reference.projectId?{...reference,nonce:++state.opsOpenNonce}:null;
@@ -2272,182 +2184,56 @@ function openAuxiliaryEngineering(reference={}){
 }
 
 function renderRoute() {
-  if ((state.engineering.pendingSources.identity||state.engineering.pendingSources.placement) && window.location.pathname !== "/engineering") {
-    state.engineering.view = state.engineering.pendingSources.identity?"users":"placement";
-    window.history.replaceState({}, "", "/engineering");
-  }
-  if (state.session?.user?.passwordChangeRequired && window.location.pathname !== "/password") {
-    navigate("/password", true); return;
-  }
-  if (window.location.pathname !== "/engineering") window.PowerCommChannelUI?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
+  if (disposed) return;
+  const workspaceAllowed = currentPath === '/engineering' ? activeModules.has('configuration')
+    : currentPath === '/ops' ? ['monitoring','equipment','screens','alarms','history','control'].some(name=>activeModules.has(name))
+      : currentPath === '/diagnostics' && ['identity','pointDiagnostics'].some(name=>activeModules.has(name));
+  dom.querySelector('#scada-capability-unavailable').hidden = workspaceAllowed;
+  dom.querySelector('#workspace-panel').hidden = !workspaceAllowed;
+  if (!workspaceAllowed) return;
+  if (currentPath !== "/engineering") ui?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
     csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession, onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
-  window.PowerCommChannelUI?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
-  window.PowerCommChannelUI?.updatePointDiagnostics?.({epoch: state.epoch, visible: window.location.pathname === "/diagnostics" && !!state.session,openPoint:state.diagnosticsOpenPoint,onReturn:()=>returnToAuxiliaryDevice(state.diagnosticsOpenPoint), onSessionExpired: expireSession});
+  ui?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: currentPath === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
+  ui?.updatePointDiagnostics?.({epoch: state.epoch, visible: currentPath === "/diagnostics" && !!state.session,openPoint:state.diagnosticsOpenPoint,onReturn:()=>returnToAuxiliaryDevice(state.diagnosticsOpenPoint), onSessionExpired: expireSession});
   renderOpsViews();
-  window.PowerCommChannelUI?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
-    visible:window.location.pathname==='/ops'&&!!state.session,onSessionExpired:expireSession,
+  ui?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
+    visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,
     onOpenAlarms:()=>{state.opsView='alarms';renderRoute();}});
-  window.PowerCommChannelUI?.updateControlRuntime?.({epoch:state.epoch,visible:window.location.pathname==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
+  ui?.updateControlRuntime?.({epoch:state.epoch,visible:currentPath==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
     actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
-  window.PowerCommChannelUI?.updateEquipmentRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "equipment",
+  ui?.updateEquipmentRuntime?.({epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
-  window.PowerCommChannelUI?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
-  window.PowerCommChannelUI?.updateScreenRuntime?.({epoch: state.epoch, visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
+  ui?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
+  ui?.updateScreenRuntime?.({embeddedShell:true,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
-    userName:state.session?.user?.displayName||state.session?.user?.username||'',csrfToken:state.csrfToken,
+    userName:state.session?.user?.displayName||state.session?.user?.username||'',actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,
     onOpenOpsView: view=>{if(["realtime","history","alarms","control","equipment"].includes(view)){state.opsView=view;renderRoute();}},
     onOpenDiagnostics:workspaces().some(workspace=>workspace.entryPath==='/diagnostics')?reference=>{state.diagnosticsOpenPoint=reference?.pointId?{...reference,nonce:++state.opsOpenNonce}:null;state.opsReturnReference=state.diagnosticsOpenPoint;void navigate('/diagnostics');}:undefined,
-    onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>document.querySelector('#logout-button').click(),
+    onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>callbacks.onLogout?.(),
     onOpenEngineering: workspaces().some(workspace=>workspace.entryPath==='/engineering') ? openAuxiliaryEngineering : undefined});
-  if (window.location.pathname !== "/ops" && state.ops.active) stopOpsMonitor();
-  if (!state.session) {
-    if (window.location.pathname !== "/login")
-      window.history.replaceState({}, "", "/login");
-    showLogin();
-    return;
+  if (currentPath !== "/ops" && state.ops.active) stopOpsMonitor();
+  dom.querySelector("#diagnostics-panel").hidden = currentPath !== "/diagnostics";
+  dom.querySelector("#ops-panel").hidden = currentPath !== "/ops";
+  dom.querySelector("#engineering-panel").hidden = currentPath !== "/engineering";
+  if (currentPath === "/engineering") {
+    renderEngineering();
+    if (!state.engineering.loaded && !state.engineering.loadingProjects) void loadProjects(false);
   }
-
-  loginView.hidden = true;
-  shellView.hidden = false;
-  document.querySelector("#header-session").hidden = false;
-  passwordPanel.hidden = window.location.pathname !== "/password";
-  const user = state.session.user || {};
-  document.querySelector("#session-user-name").textContent = user.displayName || user.username || "用户";
-  document.querySelector("#welcome-copy").textContent =
-    "选择你要做的工作。";
-
-  const items = workspaces();
-  document.querySelector("#home-context-status").textContent = `${items.length} 个工作区`;
-  document.querySelector("#home-context").hidden = true;
-  document.querySelector("#workspace-note").hidden = true;
-  if (window.location.pathname === "/password") {
-    document.querySelector("body").setAttribute("data-view", "password");
-    document.querySelector("#welcome-copy").textContent = state.session.user?.passwordChangeRequired
-      ? "首次登录须先修改初始密码，完成后重新登录。" : "管理你的账户密码。";
-    document.querySelector("#password-policy-copy").textContent = `新密码至少 ${minimumPasswordCharacters()} 个字符，服务端拒绝常见弱口令。修改成功后，所有设备上的登录会话都会失效。`;
-    for (const id of ["#new-password", "#confirm-password"]) document.querySelector(id).setAttribute("minlength", String(minimumPasswordCharacters()));
-    document.querySelector("#back-from-password").hidden = !!state.session.user?.passwordChangeRequired;
-    workspaceList.hidden = true;
-    emptyWorkspaces.hidden = true;
-    workspacePanel.hidden = true;
-    document.querySelector("#shell-title").textContent = "账户安全";
-    return;
-  }
-  const active = items.find(item => item.entryPath === window.location.pathname);
-  if (active) {
-    document.querySelector("body").setAttribute("data-view", "workspace");
-    document.querySelector("#welcome-copy").textContent = `当前工作区：${active.name}`;
-    workspaceList.hidden = true;
-    emptyWorkspaces.hidden = true;
-    workspacePanel.hidden = false;
-    document.querySelector("#shell-title").textContent = "工作区";
-    document.querySelector("#workspace-code").textContent = active.id.toUpperCase();
-    document.querySelector("#workspace-title").textContent = active.name;
-    const engineering = active.id === "engineering";
-    const ops = active.id === "ops";
-    const diagnostics = active.id === "diagnostics";
-    document.querySelector("#workspace-placeholder").hidden = engineering || ops || diagnostics;
-    document.querySelector("#diagnostics-panel").hidden = !diagnostics;
-    document.querySelector("#ops-panel").hidden = !ops;
-    document.querySelector("#engineering-panel").hidden = !engineering;
-    if (engineering) {
-      renderEngineering();
-      if (!state.engineering.loaded && !state.engineering.loadingProjects)
-        void loadProjects(false);
-    }
-    return;
-  }
-
-  if (items.length === 1) {
-    navigate(items[0].entryPath, true);
-    return;
-  }
-
-  if (state.ops.active) stopOpsMonitor();
-  if (window.location.pathname !== "/workspaces")
-    window.history.replaceState({}, "", "/workspaces");
-  workspacePanel.hidden = true;
-  document.querySelector("body").setAttribute("data-view", "workspaces");
-  document.querySelector("#home-context").hidden = false;
-  document.querySelector("#workspace-note").hidden = !items.some(item => item.id === "engineering");
-  document.querySelector("#shell-title").textContent = items.length ? "选择工作区" : "工作区入口";
-  if (!items.length)
-    document.querySelector("#welcome-copy").textContent = "当前账号没有可用工作区。";
-  workspaceList.hidden = items.length === 0;
-  emptyWorkspaces.hidden = items.length !== 0;
-  renderWorkspaceCards(items);
 }
-
-loginForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const username = usernameInput.value.trim();
-  const password = passwordInput.value;
-  if (!username || !password) {
-    setMessage("请输入用户名和密码");
-    return;
-  }
-
-  setLoading(true);
-  setMessage("");
-  try {
-    const response = await fetch(API.login, {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ schemaVersion: "1", username, password })
-    });
-    const payload = await responseJson(response);
-    passwordInput.value = "";
-    if (!response.ok) {
-      setMessage(publicError(payload, "登录失败，请稍后重试"));
-      return;
-    }
-    acceptSession(payload);
-    setMessage("身份验证成功", true);
-    routeAfterLogin();
-  } catch (_) {
-    setMessage("无法连接认证服务，请确认服务端已启动");
-  } finally {
-    setLoading(false);
-  }
-});
-
-document.querySelector("#toggle-password").addEventListener("click", event => {
-  const revealing = passwordInput.type === "password";
-  passwordInput.type = revealing ? "text" : "password";
-  event.currentTarget.textContent = revealing ? "隐藏" : "显示";
-  event.currentTarget.setAttribute("aria-label", revealing ? "隐藏密码" : "显示密码");
-});
-
-document.querySelector("#logout-button").addEventListener("click", async () => {
-  stopOpsMonitor();
-  try {
-    await fetch(API.logout, {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: state.csrfToken ? { "X-CSRF-Token": state.csrfToken } : {}
-    });
-  } finally {
-    expireSession();
-  }
-});
-
-document.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
-  window.PowerCommChannelUI?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken,
-    visible: window.location.pathname === "/ops" && !!state.session && state.opsView === "alarms" && !!document.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId,
+dom.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
+  ui?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken,
+    visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId,
     onSessionExpired: expireSession});
 });
 for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control"]) {
-  document.querySelector(`#ops-tab-${view}`)?.addEventListener("click", () => {
+  dom.querySelector(`#ops-tab-${view}`)?.addEventListener("click", () => {
     state.opsView = view;
     state.opsOpenPoint = null;
     renderRoute();
   });
-  document.querySelector(`#ops-tab-${view}`)?.addEventListener("keydown", event => {
+  dom.querySelector(`#ops-tab-${view}`)?.addEventListener("keydown", event => {
     const views = ["screen", "realtime", "history", "alarms", "equipment", "control"];
     let next;
     if (event.key === "ArrowRight") next = views[(views.indexOf(view) + 1) % views.length];
@@ -2459,18 +2245,18 @@ for (const view of ["screen", "realtime", "history", "alarms", "equipment", "con
     state.opsView = next;
     state.opsOpenPoint = null;
     renderRoute();
-    document.querySelector(`#ops-tab-${next}`)?.focus();
+    dom.querySelector(`#ops-tab-${next}`)?.focus();
   });
 }
-document.querySelector("#ops-point-tools")?.addEventListener("toggle", () => {
-  if (!document.querySelector("#ops-point-tools")?.open && state.ops.active) stopOpsMonitor();
+dom.querySelector("#ops-point-tools")?.addEventListener("toggle", () => {
+  if (!dom.querySelector("#ops-point-tools")?.open && state.ops.active) stopOpsMonitor();
 });
-document.querySelector("#ops-point-form").addEventListener("submit", event => {
+dom.querySelector("#ops-point-form").addEventListener("submit", event => {
   event.preventDefault();
   const key = {
-    projectId: document.querySelector("#ops-project-id").value.trim(),
-    nodeId: document.querySelector("#ops-node-id").value.trim(),
-    pointId: document.querySelector("#ops-point-id").value.trim()
+    projectId: dom.querySelector("#ops-project-id").value.trim(),
+    nodeId: dom.querySelector("#ops-node-id").value.trim(),
+    pointId: dom.querySelector("#ops-point-id").value.trim()
   };
   if (!Object.values(key).every(value => pointIdPattern.test(value))) {
     opsMessage("ID 须以字母或数字开头，只能使用字母、数字、点、下划线、冒号和短横线，最长 64 字符。");
@@ -2479,39 +2265,39 @@ document.querySelector("#ops-point-form").addEventListener("submit", event => {
   stopOpsMonitor();
   state.ops.active = true;
   state.ops.key = key;
-  document.querySelector("#ops-trend-points").value = key.pointId;
+  dom.querySelector("#ops-trend-points").value = key.pointId;
   renderOpsHistory();
   renderOpsTrend();
   opsMessage("正在读取最新状态…");
   void syncOpsPoint(state.ops.generation);
 });
 
-document.querySelector("#ops-history-load").addEventListener("click", () => {
+dom.querySelector("#ops-history-load").addEventListener("click", () => {
   void loadOpsHistory();
 });
 
-document.querySelector("#ops-history-source").addEventListener("change", () => {
+dom.querySelector("#ops-history-source").addEventListener("change", () => {
   state.ops.historyNextAfter = null;
   state.ops.historySamples = [];
   state.ops.historyMessage = "记录来源已切换，请查询历史。";
   renderOpsHistory();
 });
 
-document.querySelector("#ops-history-next").addEventListener("click", () => {
+dom.querySelector("#ops-history-next").addEventListener("click", () => {
   void loadOpsHistory(true);
 });
 
-document.querySelector("#ops-trend-form").addEventListener("submit", event => {
+dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
   event.preventDefault();
   void loadOpsTrend();
 });
 
-document.querySelector('#engineering-nav-setup').addEventListener('click',()=>{
+dom.querySelector('#engineering-nav-setup').addEventListener('click',()=>{
   if(state.engineering.pendingEdits||simpleFlowLocked())return;
   state.engineering.view='setup';renderEngineering();
 });
 for (const id of engineeringViews) {
-  document.querySelector(`#engineering-nav-${id}`).addEventListener("click", () => {
+  dom.querySelector(`#engineering-nav-${id}`).addEventListener("click", () => {
     if(state.engineering.pendingSources.placement&&id!=='placement')return;
     if (id === 'overview') {
       if (state.engineering.pendingEdits || simpleFlowLocked()) return;
@@ -2524,15 +2310,15 @@ for (const id of engineeringViews) {
     renderEngineering();
   });
 }
-document.querySelector("#engineering-open-publication").addEventListener("click", () => {
+dom.querySelector("#engineering-open-publication").addEventListener("click", () => {
   const data = state.engineering;
   if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || simpleFlowLocked(data) || legacyPublicationBusy(data)) return;
   state.engineering.view = "publication";
   renderEngineeringView();
   void prepareSimplePublication();
 });
-document.querySelector("#engineering-start-edit").addEventListener("click", () => {state.engineering.targetView=state.engineering.openReference?.target||'';void startSimpleEditing();});
-document.querySelector("#publication-flow-prepare").addEventListener("click", () => {
+dom.querySelector("#engineering-start-edit").addEventListener("click", () => {state.engineering.targetView=state.engineering.openReference?.target||'';void startSimpleEditing();});
+dom.querySelector("#publication-flow-prepare").addEventListener("click", () => {
   const flow = state.engineering.flow;
   if (flow.legacyAwaiting) void loadPublicationTask();
   else if (flow.phase === "unknown") void reconcileSimplePublication();
@@ -2540,25 +2326,25 @@ document.querySelector("#publication-flow-prepare").addEventListener("click", ()
     stopSimplePolling(); flow.polls = 0; void pollSimplePublication();
   } else void prepareSimplePublication();
 });
-document.querySelector('#publication-flow-runtime').addEventListener('click',()=>{
+dom.querySelector('#publication-flow-runtime').addEventListener('click',()=>{
   const data=state.engineering,project=data.projects.find(p=>p.projectId===data.selectedProjectId),flow=data.flow;
   if(data.pendingEdits||flow.phase!=='completed'||flow.task?.status!=='completed'||flow.nodes.length!==1||project?.activeRevisionId!==flow.task.revisionId)return;
   state.opsProjectId=project.projectId;state.opsAutoSelectScreen=true;state.opsView='screen';void navigate('/ops');
 });
-document.querySelector("#publication-flow-confirm").addEventListener("click", () => void confirmSimplePublication());
-document.querySelector("#publication-flow-cancel").addEventListener("click", () => cancelSimpleReview());
-document.querySelector("#publication-target-select").addEventListener("change", event => {
+dom.querySelector("#publication-flow-confirm").addEventListener("click", () => void confirmSimplePublication());
+dom.querySelector("#publication-flow-cancel").addEventListener("click", () => cancelSimpleReview());
+dom.querySelector("#publication-target-select").addEventListener("change", event => {
   const data = state.engineering;
   if (simpleFlowLocked(data) || !data.flow.nodes.includes(event.currentTarget.value)) return;
   data.flow.nodeId = event.currentTarget.value;
   renderEngineering();
 });
-document.querySelector("#engineering-draft-close").addEventListener("click", () => {
-  document.querySelector("#engineering-draft-selector").open = false;
-  document.querySelector("#draft-create-title").focus({preventScroll: true});
+dom.querySelector("#engineering-draft-close").addEventListener("click", () => {
+  dom.querySelector("#engineering-draft-selector").open = false;
+  dom.querySelector("#draft-create-title").focus({preventScroll: true});
 });
-document.querySelector("#engineering-back-button").addEventListener("click", () => navigate("/workspaces"));
-document.querySelector("#project-select").addEventListener("change", event => {
+dom.querySelector("#engineering-back-button").addEventListener("click", () => navigate("/workspaces"));
+dom.querySelector("#project-select").addEventListener("change", event => {
   if (state.engineering.pendingEdits || simpleFlowLocked() || state.engineering.creatingDraft || state.engineering.discoveringDrafts) {event.currentTarget.value = state.engineering.selectedProjectId; return;}
   resetSimpleScope();state.engineering.openReference=null;state.engineering.targetView="";
   state.engineering.selectedProjectId = event.currentTarget.value;
@@ -2600,34 +2386,34 @@ document.querySelector("#project-select").addEventListener("change", event => {
     state.engineering.controlRefreshVersion++;
     state.engineering.forwardingRefreshVersion++;
   state.engineering.bindingRefreshVersion++;
-  document.querySelector("#draft-prepare-revision-version").value = "";
-  document.querySelector("#draft-prepare-artifact-version").value = "";
-  document.querySelector("#publication-create-source-version").value = "";
-  document.querySelector("#publication-create-artifact-version").value = "";
+  dom.querySelector("#draft-prepare-revision-version").value = "";
+  dom.querySelector("#draft-prepare-artifact-version").value = "";
+  dom.querySelector("#publication-create-source-version").value = "";
+  dom.querySelector("#publication-create-artifact-version").value = "";
   renderEngineering();
   void discoverEngineeringDrafts();
 });
-document.querySelector("#publication-task-form").addEventListener("submit", event => {
+dom.querySelector("#publication-task-form").addEventListener("submit", event => {
   event.preventDefault();
   void loadPublicationTask();
 });
-document.querySelector("#publication-create-form").addEventListener("submit", event => {
+dom.querySelector("#publication-create-form").addEventListener("submit", event => {
   event.preventDefault();
   void createPublicationTask();
 });
-document.querySelector("#draft-create-form").addEventListener("submit", event => {
+dom.querySelector("#draft-create-form").addEventListener("submit", event => {
   event.preventDefault();
   void createDraftRevision();
 });
-document.querySelector("#draft-find-button").addEventListener("click", () =>
+dom.querySelector("#draft-find-button").addEventListener("click", () =>
   void findDraftRevision());
-document.querySelector("#publication-source-button").addEventListener("click", () =>
+dom.querySelector("#publication-source-button").addEventListener("click", () =>
   void loadPublicationSource());
-document.querySelector("#draft-prepare-check").addEventListener("click", () =>
+dom.querySelector("#draft-prepare-check").addEventListener("click", () =>
   void loadDraftArtifactVersions());
-document.querySelector("#draft-prepare-save").addEventListener("click", () =>
+dom.querySelector("#draft-prepare-save").addEventListener("click", () =>
   void saveDraftArtifact());
-document.querySelector("#draft-runtime-model").addEventListener("change", event => {
+dom.querySelector("#draft-runtime-model").addEventListener("change", event => {
   const file = event.currentTarget.files?.[0];
   if (file && (!file.size || file.size > 8 * 1024 * 1024)) {
     clearRuntimeModelFile();
@@ -2635,69 +2421,68 @@ document.querySelector("#draft-runtime-model").addEventListener("change", event 
   } else state.engineering.runtimeModelFile = file || null;
   renderEngineering();
 });
-document.querySelector("#draft-runtime-model-clear").addEventListener("click", () => {
+dom.querySelector("#draft-runtime-model-clear").addEventListener("click", () => {
   clearRuntimeModelFile(); renderEngineering();
 });
-document.querySelector("#publication-create-revision").addEventListener("input", clearPublicationSource);
-document.querySelector("#publication-create-node").addEventListener("input", clearPublicationSource);
-document.querySelector("#publication-dispatch-button").addEventListener("click", () =>
+dom.querySelector("#publication-create-revision").addEventListener("input", clearPublicationSource);
+dom.querySelector("#publication-create-node").addEventListener("input", clearPublicationSource);
+dom.querySelector("#publication-dispatch-button").addEventListener("click", () =>
   void dispatchPublicationTask());
-document.querySelector("#load-more-projects").addEventListener("click", () =>
+dom.querySelector("#load-more-projects").addEventListener("click", () =>
   void loadProjects(Boolean(state.engineering.projectCursor)));
 
-document.querySelector("#back-to-workspaces").addEventListener("click", () => navigate("/workspaces"));
-document.querySelector("#back-from-password").addEventListener("click", () => navigate("/workspaces"));
-document.querySelector("#change-password-button").addEventListener("click", () => navigate("/password"));
-passwordForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const current = document.querySelector("#current-password");
-  const next = document.querySelector("#new-password");
-  const confirm = document.querySelector("#confirm-password");
-  const message = document.querySelector("#password-message");
-  const button = document.querySelector("#save-password-button");
-  if (next.value !== confirm.value) {
-    message.textContent = "两次输入的新密码不一致";
-    return;
-  }
-  if ([...next.value].length < minimumPasswordCharacters() || next.value === current.value) {
-    message.textContent = `新密码至少需要 ${minimumPasswordCharacters()} 个字符，且不能与旧密码相同`;
-    return;
-  }
-  button.disabled = true;
-  message.textContent = "";
-  try {
-    const response = await fetch(API.password, {
-      method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
-      body: JSON.stringify({ schemaVersion: "1", currentPassword: current.value, newPassword: next.value })
-    });
-    current.value = "";
-    next.value = "";
-    confirm.value = "";
-    const payload = await responseJson(response);
-    if (!response.ok) {
-      message.textContent = publicError(payload, "修改失败，请稍后重试");
-      if (response.status === 401) {
-        expireSession();
-      }
-      return;
-    }
-    expireSession();
-    setMessage("密码已修改，请用新密码重新登录", true);
-  } catch (_) {
-    message.textContent = "无法连接服务端，请稍后重试";
-  } finally {
-    button.disabled = false;
-  }
-});
-window.addEventListener("popstate", renderRoute);
 
-(async function boot() {
-  const restored = await restoreSession();
-  if (restored) {
-    if (window.location.pathname === "/login") routeAfterLogin();
-    else renderRoute();
-  } else {
+  function update(next) {
+    if (disposed) return;
+    const identity = `${next.session?.user?.userId || ""}:${next.context?.requestGeneration ?? ""}`;
+    const nextPath = next.visible === false ? "" : "/" + (next.workspace || "ops");
+    const changedWorkspace = nextPath !== currentPath;
+    callbacks = next;
+    const nextModules = new Set(Array.isArray(next.context?.modules) ? next.context.modules : []);
+    const changedModules = [...nextModules].sort().join(',') !== [...activeModules].sort().join(',');
+    activeModules = nextModules;
+    if (sessionIdentity !== identity) {
+      stopSimplePolling(); stopOpsMonitor(); ui.reset();
+      state.engineering = emptyEngineering(); state.opsView = "screen";
+      state.opsProjectId = ""; state.opsReturnReference = null; ++state.epoch;
+      sessionIdentity = identity;
+    } else if (changedWorkspace || changedModules) {
+      stopSimplePolling(); stopOpsMonitor(); ui.reset();
+      ++state.epoch;
+      for (const request of requests) request.abort(); requests.clear();
+      state.engineering.loadingProjects = false;
+      state.engineering.loadingPublication = false;
+      state.engineering.loadingDraftArtifact = false;
+      state.engineering.loadingPublicationSource = false;
+      state.engineering.discoveringDrafts = false;
+      // Keep saved draft/publication and source-navigation context in this controller,
+      // but every workspace remount gets new effects and subscription generations.
+    }
+    state.session = next.session;
+    state.csrfToken = typeof next.session?.csrfToken === "string" ? next.session.csrfToken : "";
+    currentPath = nextPath;
+    const opsCapabilities = {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
+    if (!activeModules.has(opsCapabilities[state.opsView]))
+      state.opsView = Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
+    for (const [view, capability] of Object.entries(opsCapabilities))
+      dom.querySelector(`#ops-tab-${view}`).hidden = !activeModules.has(capability);
     renderRoute();
   }
-})();
+  function deactivate() {
+    if (disposed) return;
+    disposed = true;
+    ++state.epoch; stopSimplePolling(); stopOpsMonitor();
+    for (const request of requests) request.abort(); requests.clear();
+    state.session = null;
+  }
+  function dispose() {
+    if (cleaned) return;
+    cleaned = true;
+    disposed = true; ++state.epoch; stopSimplePolling(); stopOpsMonitor();
+    for (const request of requests) request.abort(); requests.clear();
+    state.session = null;
+    ui.dispose();
+  }
+  update(initial);
+  return {update, canNavigate, deactivate, dispose};
+}

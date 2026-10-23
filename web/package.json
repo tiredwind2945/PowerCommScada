@@ -1,12 +1,17 @@
 {
-  "name": "powercommscada-web",
+  "name": "powercomm-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "node scripts/build-hosts.mjs",
     "test": "node --test tests/*.test.mjs",
-    "build:engineering-review": "vite build --config vite.engineering-review.config.mjs"
+    "build:engineering-review": "vite build --config vite.engineering-review.config.mjs",
+    "test:forward": "node --preserve-symlinks --test forward/tests/management-api.test.mjs forward/tests/mapping-draft.test.mjs forward/tests/channel-draft.test.mjs forward/tests/point-draft.test.mjs forward/tests/point-import.test.mjs forward/tests/storage-maintenance.test.mjs forward/tests/iec61850-draft.test.mjs forward/tests/forward-queue-management.test.mjs",
+    "test:sites": "node --test forward/tests/sites-worker.test.mjs",
+    "verify:build": "node scripts/verify-host-builds.mjs dist",
+    "dev:preview": "vite --config vite.preview.config.mjs",
+    "build:preview": "vite build --config vite.preview.config.mjs"
   },
   "dependencies": {
     "@powercomm/channel-ui": "file:shared/channel-ui",
@@ -14,7 +19,8 @@
     "react-dom": "19.2.0",
     "@powercomm/communication-inputs": "file:shared/communication-inputs",
     "@powercomm/point-ui": "file:shared/point-ui",
-    "@powercomm/binding-ui": "file:shared/binding-ui"
+    "@powercomm/binding-ui": "file:shared/binding-ui",
+    "@phosphor-icons/react": "2.1.10"
   },
   "devDependencies": {
     "vite": "6.4.2",

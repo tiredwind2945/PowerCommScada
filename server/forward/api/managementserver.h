@@ -1,5 +1,6 @@
 #pragma once
 #include "../application/managementservice.h"
+#include "../../web/WebBuildManifest.h"
 #include <QHash>
 #include <QHostAddress>
 #include <QPointer>
@@ -44,6 +45,7 @@ private:
     void broadcast(const QJsonObject &event);
     void serveStatic(QTcpSocket *socket,const QString &path,bool head);
     Options m_options;
+    PowerComm::WebDelivery::WebBuildManifest m_webBuild;
     QByteArray m_token;
     std::unique_ptr<QTcpServer> m_listener;
     QWebSocketServer m_websockets;

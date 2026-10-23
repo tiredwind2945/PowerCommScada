@@ -1,0 +1,468 @@
+/* Scoped SCADA business styles; the shared AppShell owns page layout and identity. */
+.scada-workspace {
+  color-scheme: dark;
+  --bg: #071012;
+  --surface: rgba(13, 29, 31, 0.82);
+  --surface-strong: #102123;
+  --line: rgba(171, 211, 201, 0.16);
+  --text: #eef8f4;
+  --muted: #91aaa4;
+  --accent: #57e3b5;
+  --accent-deep: #1b9f7b;
+  --danger: #ff8585;
+  --shadow: 0 28px 90px rgba(0, 0, 0, 0.48);
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.scada-workspace * { box-sizing: border-box; }
+
+.scada-workspace button, .scada-workspace input { font: inherit; }
+.scada-workspace button { color: inherit; }
+
+.scada-workspace .eyebrow, .scada-workspace .card-kicker {
+  margin: 0 0 20px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.23em;
+}
+
+.scada-workspace .card-heading h2 { margin: 0; font-size: 28px; letter-spacing: -0.025em; }
+.scada-workspace .card-heading p { margin: 9px 0 30px; color: var(--muted); font-size: 14px; }
+
+.scada-workspace form label { display: block; margin: 18px 0 9px; color: #c8d8d3; font-size: 13px; }
+.scada-workspace .input-icon { position: absolute; left: 16px; color: var(--accent); font-size: 10px; font-weight: 800; letter-spacing: 0.08em; }
+.scada-workspace .text-button { position: absolute; right: 13px; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.scada-workspace .text-button:hover { color: var(--accent); }
+
+.scada-workspace .message { min-height: 22px; margin: 14px 0 2px; color: var(--danger); font-size: 13px; line-height: 1.55; }
+.scada-workspace .message.success { color: var(--accent); }
+
+.scada-workspace .primary-button, .scada-workspace .secondary-button, .scada-workspace .back-button {
+  border: 0;
+  cursor: pointer;
+  transition: transform 150ms, opacity 150ms, border-color 150ms;
+}
+
+.scada-workspace .primary-button {
+  width: 100%;
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 0 20px;
+  color: #04110d;
+  border-radius: 12px;
+  background: linear-gradient(115deg, var(--accent), #8ef1cf);
+  font-weight: 750;
+  box-shadow: 0 12px 32px rgba(55, 190, 146, 0.2);
+}
+
+.scada-workspace .primary-button:hover { transform: translateY(-1px); }
+.scada-workspace .primary-button:disabled { cursor: wait; opacity: 0.62; transform: none; }
+.scada-workspace .primary-button b { font-size: 20px; font-weight: 400; }
+.scada-workspace code { color: #c9f9e9; font-family: "Cascadia Code", Consolas, monospace; }
+.scada-workspace .secondary-button { padding: 11px 18px; border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 28, 29, 0.72); color: #cbdad6; }
+.scada-workspace .secondary-button:hover, .scada-workspace .back-button:hover { border-color: rgba(87, 227, 181, 0.6); color: var(--accent); }
+
+.scada-workspace .workspace-panel { padding: 50px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); text-align: center; }
+.scada-workspace .workspace-panel > p:not(.eyebrow) { color: var(--muted); line-height: 1.8; }
+
+.scada-workspace .workspace-panel { text-align: left; }
+.scada-workspace .workspace-panel h2 { margin: 0 0 14px; font-size: 36px; }
+.scada-workspace .back-button { margin-bottom: 50px; padding: 8px 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--muted); }
+.scada-workspace .ops-panel > p:first-child { color: var(--muted); line-height: 1.7; }
+.scada-workspace .ops-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px; margin: 24px 0 14px; }
+.scada-workspace .ops-controls label { margin: 0; color: var(--muted); font-size: 12px; }
+.scada-workspace .ops-controls input { display: block; width: 100%; height: 43px; margin-top: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); }
+.scada-workspace .ops-controls input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scada-workspace .ops-controls button { height: 43px; white-space: nowrap; }
+.scada-workspace .ops-reading { margin-top: 22px; border: 1px solid var(--line); border-radius: 14px; background: rgba(5, 20, 21, 0.56); }
+.scada-workspace .ops-reading-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; padding: 24px; border-bottom: 1px solid var(--line); }
+.scada-workspace .ops-reading-head strong { font-size: clamp(24px, 4vw, 40px); overflow-wrap: anywhere; }
+.scada-workspace .ops-reading-head small { color: var(--muted); }
+.scada-workspace .ops-availability { padding: 5px 10px; border-radius: 999px; font-size: 12px; }
+.scada-workspace .ops-availability.current { color: var(--accent); background: rgba(87, 227, 181, 0.12); }
+.scada-workspace .ops-availability.stale { color: var(--danger); background: rgba(255, 133, 133, 0.12); }
+.scada-workspace .ops-detail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0; background: var(--line); }
+.scada-workspace .ops-detail div { min-width: 0; padding: 16px 20px; background: #0b1b1d; }
+.scada-workspace .ops-detail dt { color: var(--muted); font-size: 12px; }
+.scada-workspace .ops-detail dd { margin: 8px 0 0; overflow-wrap: anywhere; font: 13px/1.5 "Cascadia Code", Consolas, monospace; }
+.scada-workspace .ops-history { margin-top: 30px; }
+.scada-workspace .ops-history h3 { margin: 0; font-size: 20px; }
+.scada-workspace .ops-history .directory-table { min-width: 760px; }
+.scada-workspace .ops-history > button { margin-top: 14px; }
+.scada-workspace .ops-history-chart { margin: 12px 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: #0b1b1d; }
+.scada-workspace .ops-history-chart svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.scada-workspace .ops-history-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 4px 0; font-size: 12px; }
+.scada-workspace .ops-history-legend[hidden] { display: none; }
+.scada-workspace .ops-history-legend .good { color: #57e3b5; }
+.scada-workspace .ops-history-legend .suspect { color: #f0bd60; }
+.scada-workspace .ops-history-legend .bad { color: #ff8585; }
+.scada-workspace .ops-history-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.scada-workspace .ops-history .directory-controls input { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); }
+.scada-workspace .engineering-panel { max-width: 100%; }
+.scada-workspace .engineering-panel > p:first-child { color: var(--muted); line-height: 1.7; }
+.scada-workspace .directory-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 24px 0 12px; }
+.scada-workspace .directory-controls label { margin: 0 4px 12px 0; }
+.scada-workspace .directory-controls select { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); font: inherit; }
+.scada-workspace .directory-controls select:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scada-workspace .directory-message { min-height: 24px; color: var(--muted); font-size: 13px; }
+.scada-workspace .directory-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+.scada-workspace .directory-table { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 13px; }
+.scada-workspace .directory-table th, .scada-workspace .directory-table td { padding: 15px 18px; text-align: left; border-bottom: 1px solid var(--line); }
+.scada-workspace .directory-table th { color: var(--muted); font-size: 11px; letter-spacing: 0.08em; }
+.scada-workspace .directory-table tbody tr:last-child td { border-bottom: 0; }
+.scada-workspace .directory-table .muted { color: var(--muted); }
+.scada-workspace .engineering-panel > button { margin-top: 16px; }
+.scada-workspace .publication-status { margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--line); }
+.scada-workspace .publication-status h3 { margin: 0 0 8px; font-size: 18px; }
+.scada-workspace .publication-status > p { color: var(--muted); font-size: 13px; }
+.scada-workspace .publication-status .directory-controls { margin-top: 16px; }
+.scada-workspace .publication-status input:not([type=checkbox]) { min-width: min(100%, 320px); height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-strong); color: var(--text); font: inherit; }
+.scada-workspace .publication-status input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scada-workspace .publication-create-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.scada-workspace .publication-create-form label { display: grid; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+.scada-workspace .publication-create-form input { min-width: 0; width: 100%; }
+.scada-workspace .publication-create-form button { align-self: end; min-height: 43px; }
+.scada-workspace .publication-status h3:not(:first-child) { margin-top: 28px; }
+.scada-workspace .publication-task-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0 0; }
+.scada-workspace .publication-task-detail[hidden] { display: none; }
+.scada-workspace .publication-task-detail div { padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.scada-workspace .publication-task-detail dt { color: var(--muted); font-size: 12px; }
+.scada-workspace .publication-task-detail dd { margin: 6px 0 0; overflow-wrap: anywhere; }
+
+.scada-workspace [hidden] { display: none !important; }
+
+@media (max-width: 880px) {
+  .scada-workspace .ops-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scada-workspace .ops-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .scada-workspace .publication-create-form { grid-template-columns: 1fr; }
+  .scada-workspace .ops-controls, .scada-workspace .ops-detail { grid-template-columns: 1fr; }
+  .scada-workspace .workspace-panel { padding: 30px 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scada-workspace *, .scada-workspace *::before, .scada-workspace *::after { scroll-behavior: auto !important; transition: none !important; }
+}
+
+/* Shared light shell. Loaded after login.css; business layout stays intact. */
+.scada-workspace .diagnostics-panel { min-width: 0; padding: 24px 0; }
+.scada-workspace .engineering-content[data-identity-view="true"] :is(#engineering-start-edit, #engineering-draft-selector, #engineering-open-publication, #engineering-project-stage, #engineering-work-status, #engineering-draft-options, .eg-review-notice) { display: none !important; }
+.scada-workspace {
+  color-scheme: light;
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-strong: #f8fafc;
+  --line: #dce3ec;
+  --text: #142238;
+  --muted: #617087;
+  --accent: #1768e8;
+  --accent-deep: #1155c6;
+  --danger: #bd303c;
+  --shadow: 0 6px 24px rgba(25, 43, 70, 0.06);
+  font-family: "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+}
+
+/* Keep the existing login and workspace forms readable on the light shell. */
+.scada-workspace form label { color: var(--muted); }
+.scada-workspace .primary-button { color: #ffffff; border-radius: 6px; background: var(--accent); box-shadow: none; font-weight: 600; }
+.scada-workspace .primary-button:hover { background: var(--accent-deep); transform: none; }
+.scada-workspace .secondary-button { color: #34445b; border-radius: 6px; background: var(--surface); }
+.scada-workspace .secondary-button:hover { border-color: #8babd6; background: #f5f8fc; color: var(--accent-deep); }
+.scada-workspace .back-button:hover { color: var(--accent-deep); border-color: var(--accent); }
+.scada-workspace code { color: #34506e; }
+.scada-workspace .workspace-panel { border-radius: 8px; background: var(--surface); }
+.scada-workspace .workspace-panel h2 { font-size: 24px; }
+.scada-workspace .ops-reading, .scada-workspace .ops-detail div, .scada-workspace .ops-history-chart { background: var(--surface); }
+.scada-workspace .ops-availability.current { color: #187652; background: #e9f5ee; }
+.scada-workspace .ops-availability.stale { color: var(--danger); background: #fbecef; }
+.scada-workspace .ops-history-legend .good { color: #187652; }
+.scada-workspace .ops-history-legend .suspect { color: #976500; }
+.scada-workspace .ops-history-legend .bad { color: var(--danger); }
+.scada-workspace .ops-history-chart svg text { fill: var(--muted); }
+.scada-workspace .ops-history-chart svg [fill="#57e3b5"] { fill: #187652; }
+.scada-workspace .ops-history-chart svg [fill="#f0bd60"] { fill: #976500; }
+.scada-workspace .ops-history-chart svg [fill="#ff8585"] { fill: var(--danger); }
+.scada-workspace .ops-history-chart svg [stroke="#5d7778"] { stroke: #a9b7c9; }
+.scada-workspace .directory-table th { background: var(--surface-strong); }
+.scada-workspace .publication-status input:not([type="checkbox"]), .scada-workspace .directory-controls select, .scada-workspace .ops-controls input, .scada-workspace .ops-history .directory-controls input { border-color: #cbd5e1; background: var(--surface); }
+
+/* Shared React editors contain fixed dark colors; override colors, not layout. */
+.scada-workspace .workspace-panel :is(.pc-channel-table-scroll, .pc-point-table-scroll, .pc-binding-table-scroll, .pc-channel-detail, .pc-channel-editor, .pc-channel-section, .pc-point-detail, .pc-point-editor, .pc-binding-detail, .pc-binding-editor) { color: var(--text); background: var(--surface); border-color: var(--line); }
+.scada-workspace .workspace-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) th { color: var(--muted); background: var(--surface-strong); }
+.scada-workspace .workspace-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) :is(th, td) { border-color: var(--line); }
+.scada-workspace .workspace-panel :is(.pc-selected, .pc-channel-selected, .pc-point-selected, .pc-binding-selected) { background: #eef4ff; }
+.scada-workspace .workspace-panel :is(.pc-channel-link, .pc-point-link, .pc-binding-link) { color: var(--accent-deep); }
+.scada-workspace .workspace-panel :is(.pc-channel-badge, .pc-point-badge, .pc-binding-badge) { color: #53647d; border-color: #cbd5e1; }
+.scada-workspace .workspace-panel :is(.pc-enabled, .pc-point-enabled, .pc-binding-enabled) { color: #187652; border-color: #a9d0bd; }
+.scada-workspace .workspace-panel :is(.pc-channel-button, .pc-point-button, .pc-binding-button) { color: #34445b; background: var(--surface); border-color: #cbd5e1; }
+.scada-workspace .workspace-panel :is(.pc-channel-button, .pc-point-button, .pc-binding-button):hover:not(:disabled) { color: var(--accent-deep); background: #f0f5fd; border-color: #8babd6; }
+.scada-workspace .workspace-panel :is(.pc-primary, .pc-point-primary, .pc-binding-primary) { color: #ffffff; background: var(--accent); border-color: var(--accent); }
+.scada-workspace .workspace-panel :is(.pc-primary, .pc-point-primary, .pc-binding-primary):hover:not(:disabled) { color: #ffffff; background: var(--accent-deep); border-color: var(--accent-deep); }
+.scada-workspace .workspace-panel :is(.pc-channel-fields, .pc-channel-toolbar, .pc-point-fields, .pc-binding-fields) :is(input:not([type="checkbox"]), select) { color: var(--text); background: var(--surface); border-color: #cbd5e1; }
+.scada-workspace .workspace-panel :is(.pc-channel-fields, .pc-channel-toolbar, .pc-point-fields, .pc-binding-fields) :is(input:read-only, select:disabled) { color: var(--muted); background: var(--surface-strong); }
+.scada-workspace .workspace-panel :is(.pc-channel-fields, .pc-channel-toolbar, .pc-point-fields, .pc-binding-fields) label { color: var(--muted); }
+.scada-workspace .workspace-panel :is(.pc-point-binding, .pc-point-history) { border-color: var(--line); }
+.scada-workspace .workspace-panel :is(.pc-point-binding, .pc-point-history) legend { color: var(--muted); }
+.scada-workspace .workspace-panel :is(.pc-channel-hint, .pc-channel-empty, .pc-channel-status, .pc-channel-heading small, .pc-channel-detail dt, .pc-channel-section small, .pc-point-hint, .pc-point-empty, .pc-point-status, .pc-point-heading small, .pc-point-detail dt, .pc-point-check, .pc-binding-hint, .pc-binding-empty, .pc-binding-owner summary, .pc-channel-table small, .pc-point-table small, .pc-binding-table small, .pc-binding-fields label > small) { color: var(--muted); }
+.scada-workspace .workspace-panel :is(.pc-channel-error, .pc-point-error, .pc-binding-error) { color: var(--danger); }
+.scada-workspace .workspace-panel input[type="checkbox"] { accent-color: var(--accent); }
+/* Runtime views share one authorized workspace; data browsing is the normal entry. */
+.scada-workspace .ops-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.scada-workspace .ops-tabs button { border: 1px solid #d9e1eb; background: #fff; color: #334155; border-radius: 8px; padding: 10px 18px; font: inherit; cursor: pointer; }
+.scada-workspace .ops-tabs button[aria-selected="true"] { background: #1765e8; border-color: #1765e8; color: #fff; }
+.scada-workspace .ops-tabs button:focus-visible { outline: 3px solid #7ab2ff; outline-offset: 3px; }
+
+/* Formal SCADA host adapter for the approved engineering review layout.
+ * The layout, navigation, device cards and dialogs come from engineering-review.css.
+ */
+.scada-workspace .workspace-panel:not([hidden]):has(> #engineering-panel:not([hidden])) {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: hidden;
+}
+.scada-workspace #engineering-panel { min-width: 0; min-height: 0; }
+.scada-workspace #engineering-panel[hidden], .scada-workspace #engineering-panel [hidden], .scada-workspace #engineering-panel input[type="hidden"] { display: none !important; }
+.scada-workspace #engineering-panel > .eg-layout { flex: 1 1 auto; min-height: 0; }
+.scada-workspace #engineering-panel .eg-config-main {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 24px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+.scada-workspace #engineering-panel .eg-nav-item[aria-current="page"] { background: #eaf2ff; color: #1768e8; font-weight: 600; }
+.scada-workspace #engineering-back-button { border: 0; border-radius: 0; background: transparent; text-align: left; cursor: pointer; }
+.scada-workspace #engineering-panel :is(.engineering-module-view, #acquisition-management-root) { min-width: 0; }
+
+/* Keep the native project and draft controls in the prototype project bar. */
+.scada-workspace #engineering-panel .eg-project-name { min-width: 0; }
+.scada-workspace #engineering-panel .eg-project-name #project-select {
+  min-width: 0;
+  max-width: min(460px, 100%);
+  height: 34px;
+  margin: 0;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #142238;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  cursor: pointer;
+}
+.scada-workspace #engineering-panel #project-select:focus { outline: 2px solid #e0ebfc; outline-offset: 3px; }
+.scada-workspace #engineering-panel #project-select:disabled { color: #617087; cursor: default; }
+.scada-workspace #engineering-panel #project-select option { color: #142238; background: #ffffff; font-size: 14px; font-weight: 400; }
+.scada-workspace #engineering-panel .eg-project-actions { position: relative; }
+.scada-workspace #engineering-panel #engineering-draft-selector { position: relative; margin: 0; padding: 0; border: 0; }
+.scada-workspace #engineering-panel #engineering-draft-selector > summary { display: inline-flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
+.scada-workspace #engineering-panel #engineering-draft-selector > summary::-webkit-details-marker { display: none; }
+.scada-workspace #engineering-panel #engineering-draft-selector > summary.eg-button-primary { color: #ffffff; background: #1768e8; border-color: #1768e8; }
+.scada-workspace #engineering-panel .eg-draft-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 25;
+  width: min(600px, calc(100vw - 48px));
+  max-height: min(560px, calc(100dvh - 160px));
+  padding: 20px;
+  border: 1px solid #dce3ec;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #142238;
+  box-shadow: 0 6px 24px rgba(25, 43, 70, 0.12);
+  overflow: auto;
+}
+.scada-workspace #engineering-panel .eg-draft-popover > p { margin: 0 0 14px; color: #617087; font-size: 13px; line-height: 1.6; }
+.scada-workspace #engineering-panel .eg-draft-popover > h2 { margin: 0 0 14px; color: #142238; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.scada-workspace #engineering-panel .eg-draft-popover .publication-create-form { margin-top: 0; }
+.scada-workspace #engineering-panel .eg-version-strip > span { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.scada-workspace #engineering-panel .directory-message { min-height: 0; margin: 8px 0; color: #617087; font-size: 13px; line-height: 1.6; }
+.scada-workspace #engineering-panel .directory-message:empty { display: none; }
+.scada-workspace #engineering-panel .eg-review-notice .directory-message { margin: 0; }
+
+/* Native publication and directory actions use the same form and button tokens. */
+.scada-workspace #engineering-panel .engineering-page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 0 0 18px; }
+.scada-workspace #engineering-panel .engineering-page-heading h3 { margin: 0; color: #142238; font-size: 24px; font-weight: 650; line-height: 1.4; }
+.scada-workspace #engineering-panel .engineering-page-heading p { margin: 5px 0 0; color: #617087; font-size: 14px; line-height: 1.6; }
+.scada-workspace #engineering-panel .engineering-users-heading > div { flex: 1; min-width: 0; }
+.scada-workspace #engineering-panel .publication-status { margin: 18px 0 0; padding: 16px 0 0; border-top: 1px solid #e5eaf1; }
+.scada-workspace #engineering-panel .publication-status:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.scada-workspace #engineering-panel .publication-status h3 { margin: 0 0 8px; color: #142238; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.scada-workspace #engineering-panel .publication-status > p { color: #617087; font-size: 13px; line-height: 1.6; }
+.scada-workspace #engineering-panel .publication-status summary { color: #52647b; font-size: 14px; cursor: pointer; }
+.scada-workspace #engineering-panel .publication-create-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; }
+.scada-workspace #engineering-panel .publication-create-form label { display: grid; gap: 7px; min-width: 0; margin: 0; color: #34455e; font-size: 14px; line-height: 1.4; }
+.scada-workspace #engineering-panel .publication-status input:not([type="checkbox"]),
+.scada-workspace #engineering-panel .publication-create-form input,
+.scada-workspace #engineering-panel .directory-controls :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  height: 38px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #ccd7e5;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #142238;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+.scada-workspace #engineering-panel .publication-status input[type="file"] { height: auto; }
+.scada-workspace #engineering-panel .publication-create-form button { min-height: 36px; }
+.scada-workspace #engineering-panel .directory-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0 12px; }
+.scada-workspace #engineering-panel .directory-controls label { margin: 0; color: #34455e; font-size: 14px; }
+.scada-workspace #engineering-panel .directory-controls :is(input, select) { flex: 1; width: auto; min-width: 160px; }
+.scada-workspace #engineering-panel :is(.secondary-button, .pc-channel-button, .pc-point-button, .pc-binding-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid #ccd7e5;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #34455e;
+  font: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scada-workspace #engineering-panel :is(.secondary-button, .pc-channel-button, .pc-point-button, .pc-binding-button):hover:not(:disabled) { border-color: #9ebce5; background: #f4f8ff; color: #1768e8; }
+.scada-workspace #engineering-panel :is(.pc-primary, .pc-point-primary, .pc-binding-primary) { border-color: #1768e8; background: #1768e8; color: #ffffff; }
+.scada-workspace #engineering-panel :is(.pc-primary, .pc-point-primary, .pc-binding-primary):hover:not(:disabled) { border-color: #1155c6; background: #1155c6; color: #ffffff; }
+.scada-workspace #engineering-panel .secondary-button.eg-button-primary { border-color: #1768e8; background: #1768e8; color: #ffffff; }
+.scada-workspace #engineering-panel .secondary-button.eg-button-primary:hover:not(:disabled) { border-color: #1155c6; background: #1155c6; color: #ffffff; }
+.scada-workspace #engineering-panel :is(.publication-status input, .publication-create-form input, .directory-controls input, .directory-controls select):focus { border-color: #1768e8; outline: 2px solid #e0ebfc; outline-offset: 0; }
+.scada-workspace #engineering-panel input:read-only { color: #617087; background: #f8fafc; }
+.scada-workspace #engineering-panel .directory-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; border: 1px solid #dce3ec; border-radius: 6px; }
+.scada-workspace #engineering-panel .directory-table { width: 100%; min-width: 620px; border-collapse: collapse; color: #34455e; font-size: 14px; line-height: 1.45; }
+.scada-workspace #engineering-panel .directory-table :is(th, td) { padding: 10px 14px; border-color: #e5eaf1; }
+.scada-workspace #engineering-panel .directory-table th { background: #f8fafc; color: #617087; font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.scada-workspace #engineering-panel #load-more-users { margin-top: 12px; }
+
+/* Shared PC editors retain their values and validation inside the EG layout. */
+.scada-workspace #engineering-panel :is(.pc-channel-detail, .pc-channel-editor, .pc-point-detail, .pc-point-editor, .pc-binding-detail, .pc-binding-editor) { min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: #142238; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields):not(.eg-form-grid) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0 0; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields) > label { display: grid; gap: 7px; min-width: 0; margin: 0; color: #34455e; font-size: 14px; line-height: 1.4; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields) :is(input:not([type="checkbox"]), select, textarea) { min-width: 0; width: 100%; height: 38px; margin: 0; padding: 8px 10px; border: 1px solid #ccd7e5; border-radius: 4px; background: #ffffff; color: #142238; font: inherit; font-size: 14px; line-height: 20px; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields) textarea { min-height: 84px; height: auto; resize: vertical; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields) :is(input, select, textarea):focus { border-color: #1768e8; outline: 2px solid #e0ebfc; outline-offset: 0; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields) :is(input:read-only, select:disabled) { background: #f8fafc; color: #617087; }
+.scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields) > :is(.pc-channel-check, .pc-point-check, .pc-binding-check) { display: flex; align-items: center; gap: 8px; }
+.scada-workspace #engineering-panel input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px; margin: 0; padding: 0; accent-color: #1768e8; }
+.scada-workspace #engineering-panel :is(.pc-channel-heading, .pc-point-heading, .pc-point-subheading) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 0 0 14px; }
+.scada-workspace #engineering-panel :is(.pc-channel-heading, .pc-point-heading, .pc-point-subheading) :is(h3, h4) { margin: 0; color: #142238; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.scada-workspace #engineering-panel :is(.pc-channel-heading, .pc-point-heading) small { color: #617087; }
+.scada-workspace #engineering-panel :is(.pc-channel-actions, .pc-point-actions, .pc-binding-actions, .eg-channel-pagination) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
+.scada-workspace #engineering-panel :is(.pc-channel-hint, .pc-channel-status, .pc-point-hint, .pc-point-status, .pc-binding-hint) { margin: 12px 0; color: #617087; font-size: 13px; line-height: 1.6; }
+.scada-workspace #engineering-panel :is(.pc-channel-error, .pc-point-error, .pc-binding-error) { margin: 12px 0; color: #bd303c; font-size: 13px; line-height: 1.6; }
+.scada-workspace #engineering-panel :is(.pc-channel-empty, .pc-point-empty, .pc-binding-empty) { color: #617087; font-size: 13px; line-height: 1.6; }
+.scada-workspace #engineering-panel :is(.pc-channel-badge, .pc-point-badge, .pc-binding-badge) { display: inline-block; padding: 3px 8px; border: 1px solid #dce3ec; border-radius: 3px; background: #f8fafc; color: #617087; font-size: 12px; }
+.scada-workspace #engineering-panel :is(.pc-enabled, .pc-point-enabled, .pc-binding-enabled) { border-color: #cbdcf4; background: #edf4ff; color: #436792; }
+.scada-workspace #engineering-panel :is(.pc-channel-advanced, .pc-binding-owner) { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #e5eaf1; }
+.scada-workspace #engineering-panel :is(.pc-channel-advanced, .pc-binding-owner) > summary { color: #52647b; font-size: 14px; cursor: pointer; }
+.scada-workspace #engineering-panel :is(.pc-channel-table-scroll, .pc-point-table-scroll, .pc-binding-table-scroll) { min-width: 0; max-width: 100%; margin: 16px 0; overflow-x: auto; border: 1px solid #dce3ec; border-radius: 4px; background: #ffffff; color: #34455e; }
+.scada-workspace #engineering-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.45; }
+.scada-workspace #engineering-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) :is(th, td) { padding: 10px 14px; border-color: #e5eaf1; }
+.scada-workspace #engineering-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) th { height: 42px; background: #f8fafc; color: #617087; font-size: 13px; font-weight: 500; }
+.scada-workspace #engineering-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) small { color: #617087; }
+.scada-workspace #engineering-panel :is(.pc-channel-table, .pc-point-table, .pc-binding-table) :is(.pc-selected, .pc-point-selected, .pc-binding-selected) { background: #edf4ff; }
+.scada-workspace #engineering-panel :is(.pc-channel-link, .pc-point-link, .pc-binding-link) { color: #1768e8; }
+.scada-workspace #engineering-panel :is(.pc-point-binding, .pc-point-history) { margin: 16px 0; padding: 14px; border-color: #dce3ec; border-radius: 4px; }
+.scada-workspace #engineering-panel :is(.pc-point-binding, .pc-point-history) legend { color: #617087; }
+.scada-workspace #engineering-panel :is(.pc-channel-detail, .pc-point-detail) dt { color: #617087; font-size: 12px; }
+.scada-workspace #engineering-panel :is(.pc-channel-detail, .pc-point-detail) dd { color: #34455e; }
+
+@media (max-width: 1100px) {
+  .scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields):not(.eg-form-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .scada-workspace #engineering-panel .eg-project-name #project-select { max-width: 100%; }
+  .scada-workspace #engineering-panel .eg-draft-popover { right: auto; left: 0; }
+}
+@media (max-width: 600px) {
+  .scada-workspace #engineering-panel .eg-config-main { flex: 1 1 auto; padding: 16px; scrollbar-gutter: auto; }
+  .scada-workspace #engineering-panel .eg-draft-popover { position: fixed; top: 132px; right: 16px; left: 16px; width: auto; max-height: calc(100dvh - 192px); padding: 16px; }
+  .scada-workspace #engineering-panel .publication-create-form { grid-template-columns: minmax(0, 1fr); }
+  .scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields):not(.eg-form-grid) { grid-template-columns: minmax(0, 1fr); }
+  .scada-workspace #engineering-panel .directory-controls :is(input, select) { flex-basis: 100%; width: 100%; }
+}
+
+/* Draft popover stays closable when it covers its trigger on a narrow screen. */
+.scada-workspace #engineering-panel .eg-draft-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.scada-workspace #engineering-panel .eg-draft-heading h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.scada-workspace #engineering-panel .eg-point-editor-embedded .pc-point-editor > .pc-point-heading { display: none; }
+
+/* The production point host is a grid item; constrain its intrinsic table width. */
+.scada-workspace #engineering-panel .pc-device-points-host { min-width: 0; max-width: 100%; }
+.scada-workspace #engineering-panel .eg-config-workbench { grid-template-columns: minmax(0, 1fr); }
+
+/* Everyday editing and publication keep technical identifiers in advanced views. */
+.scada-workspace #engineering-panel .engineering-work-status { margin: 12px 0 0; padding: 0 0 10px; border-bottom: 1px solid #dce3ec; color: #617087; font-size: 13px; line-height: 1.5; }
+.scada-workspace #engineering-panel .engineering-draft-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; min-width: 0; }
+.scada-workspace #engineering-panel .engineering-draft-options > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+.scada-workspace #engineering-panel .engineering-draft-options > button:is(.is-selected, [aria-pressed="true"]) { border-color: #b6cef0; background: #edf4ff; color: #1768e8; }
+.scada-workspace #engineering-panel .engineering-version-details .eg-version-strip { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 12px; padding: 0; border: 0; }
+.scada-workspace #engineering-panel .publication-flow-panel > #publication-flow-status { margin: 0 0 16px; }
+.scada-workspace #engineering-panel .publication-flow-target { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.scada-workspace #engineering-panel .publication-flow-target > .eg-field { flex: 1 1 240px; max-width: 480px; min-width: 0; }
+.scada-workspace #engineering-panel .publication-flow-target > button { flex: 0 0 auto; }
+.scada-workspace #engineering-panel .publication-flow-review { margin-top: 20px; }
+.scada-workspace #engineering-panel .publication-flow-review > h2 { margin: 0 0 12px; color: #142238; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.scada-workspace #engineering-panel .publication-flow-summary { min-width: 0; padding: 12px 14px; border: 1px solid #dce3ec; border-radius: 4px; background: #f8fafc; color: #34455e; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.scada-workspace #engineering-panel .publication-flow-summary :is(p, dl, ul) { margin: 0; }
+.scada-workspace #engineering-panel .publication-flow-summary > :is(p, dl, ul) + :is(p, dl, ul) { margin-top: 10px; }
+.scada-workspace #engineering-panel .publication-flow-summary dl { display: grid; gap: 8px; }
+.scada-workspace #engineering-panel .publication-flow-summary dl > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; min-width: 0; }
+.scada-workspace #engineering-panel .publication-flow-summary dt { color: #617087; }
+.scada-workspace #engineering-panel .publication-flow-summary dd { margin: 0; color: #34455e; overflow-wrap: anywhere; }
+.scada-workspace #engineering-panel .publication-flow-actions { justify-content: flex-start; }
+.scada-workspace #engineering-panel .publication-advanced { margin: 18px 0 0; }
+.scada-workspace #engineering-panel .publication-advanced > .publication-status { margin-top: 16px; padding-top: 0; border-top: 0; }
+
+@media (max-width: 600px) {
+  .scada-workspace #engineering-panel .engineering-work-status { font-size: 12px; }
+  .scada-workspace #engineering-panel .publication-flow-target { align-items: stretch; }
+  .scada-workspace #engineering-panel .publication-flow-target > .eg-field { flex-basis: 100%; max-width: none; }
+  .scada-workspace #engineering-panel .publication-flow-target > button { margin-left: auto; }
+  .scada-workspace #engineering-panel .publication-flow-summary { padding: 10px 12px; font-size: 13px; }
+  .scada-workspace #engineering-panel .publication-flow-actions { gap: 8px; }
+}
+
+.scada-workspace {min-width:0; width:100%; color:var(--text); color-scheme:light;}
+.scada-workspace .scada-business-views {padding:0; border:0; background:transparent;}
+.scada-workspace [hidden] {display:none!important;}
+.scada-workspace:has(#engineering-panel:not([hidden])) {display:flex; min-height:0; flex:1;}
+.scada-workspace:has(#engineering-panel:not([hidden])) > .scada-business-views {display:flex; min-height:0; flex:1;}
+.scada-workspace #engineering-panel:not([hidden]) {display:flex; min-width:0; flex:1;}
+.scada-workspace #engineering-layout {min-height:calc(100dvh - 140px); width:100%;}
+.scada-workspace #engineering-setup-root {width:100%;}
+.scada-workspace .scada-native-surface {display:contents;}
+.scada-workspace:has(#engineering-panel:not([hidden])) #workspace-panel {display:flex; min-height:0; flex:1; width:100%;}

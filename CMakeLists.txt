@@ -69,6 +69,7 @@ endif()
 
 message(STATUS "PowerComm unified product: SCADA Server + Forward (independent install components)")
 
+include(web/PowerCommWeb.cmake)
 add_subdirectory(server)
 include(packaging/product/PowerCommPackaging.cmake)
 

@@ -19,6 +19,8 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> currentSession(
         const transport::HttpRequest &request);
+    static transport::HttpResponse webHost(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> webContext(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> logout(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> changePassword(
