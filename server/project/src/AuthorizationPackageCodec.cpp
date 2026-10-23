@@ -135,6 +135,7 @@ QByteArray AuthorizationPackageCodec::encode(const AuthorizationPackageRecord &r
             {QStringLiteral("projectId"), binding.projectId},
             {QStringLiteral("scopeType"), identity::scopeTypeName(binding.scopeType)},
             {QStringLiteral("scopeId"), binding.scopeId},
+            {QStringLiteral("scopeMatchPolicy"), identity::scopeMatchPolicyName(binding.scopeMatchPolicy)},
             {QStringLiteral("validFrom"), utcText(binding.validFromUtc)},
             {QStringLiteral("validUntil"), utcText(binding.validUntilUtc)},
             {QStringLiteral("enabled"), binding.enabled},
@@ -150,6 +151,19 @@ QByteArray AuthorizationPackageCodec::encode(const AuthorizationPackageRecord &r
         {QStringLiteral("roles"), roles},
         {QStringLiteral("bindings"), bindings},
     }).toJson(QJsonDocument::Compact);
+}
+
+QByteArray AuthorizationPackageCodec::encodeLegacyV2(const AuthorizationPackageRecord &record, QString *error)
+{
+    for (const auto &binding : record.bindings)
+        if (binding.scopeMatchPolicy != identity::ScopeMatchPolicy::ExactV1) {
+            fail(QStringLiteral("旧版授权包不能表示继承策略"),error); return {};
+        }
+    auto bytes=encode(record,error); if(bytes.isEmpty())return {};
+    auto object=QJsonDocument::fromJson(bytes).object();object["schemaVersion"]=2;
+    auto bindings=object["bindings"].toArray();
+    for(qsizetype i=0;i<bindings.size();++i){auto binding=bindings[i].toObject();binding.remove("scopeMatchPolicy");bindings[i]=binding;}
+    object["bindings"]=bindings;return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
 bool AuthorizationPackageCodec::decode(QByteArrayView payload,
@@ -171,6 +185,7 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
     if (object.value(QStringLiteral("recordType")).toString()
             != QStringLiteral("identityAuthorization")
         || (object.value(QStringLiteral("schemaVersion")) != QJsonValue(1)
+            && object.value(QStringLiteral("schemaVersion")) != QJsonValue(2)
             && object.value(QStringLiteral("schemaVersion")) != QJsonValue(static_cast<int>(SchemaVersion)))
         || !object.value(QStringLiteral("roles")).isArray()
         || !object.value(QStringLiteral("bindings")).isArray()) {
@@ -179,6 +194,7 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
 
     const bool rewrite = mode != AuthorizationPackageImportMode::SameIdentityDomainRestore;
     const bool legacy = object.value(QStringLiteral("schemaVersion")) == QJsonValue(1);
+    const bool current = object.value(QStringLiteral("schemaVersion")) == QJsonValue(3);
     AuthorizationPackageRecord decoded;
     QSet<QString> sourceRoleIds;
     QSet<QString> targetRoleIds;
@@ -281,6 +297,10 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
         binding.roleId = sourceRoleId;
         binding.projectId = sourceProjectId;
         binding.scopeId = sourceScopeId;
+        const auto policy = bindingObject.value(QStringLiteral("scopeMatchPolicy"));
+        if ((current && policy.isUndefined()) || (!policy.isUndefined() && (!current || !policy.isString()
+            || !identity::parseScopeMatchPolicy(policy.toString(), &binding.scopeMatchPolicy))))
+            return fail(QStringLiteral("授权包范围匹配策略无效或旧版夹带新字段"), error);
         if (!parseUtc(bindingObject.value(QStringLiteral("validFrom")), true,
                       &binding.validFromUtc)
             || !parseUtc(bindingObject.value(QStringLiteral("validUntil")), true,
@@ -330,6 +350,7 @@ bool AuthorizationPackageCodec::decode(QByteArrayView payload,
                     return fail(QStringLiteral("跨域授权缺少范围对象引用重写"), error);
             }
             binding.enabled = false;
+            binding.scopeMatchPolicy = identity::ScopeMatchPolicy::ExactV1;
             binding.rowVersion = 1;
         }
 

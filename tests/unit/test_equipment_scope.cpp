@@ -1,0 +1,104 @@
+#include "powercommscada/identity/PasswordHasher.h"
+#include "powercommscada/equipment/EquipmentScope.h"
+#include "powercommscada/identity/ScopeGraph.h"
+#include "powercommscada/project/EquipmentScopePackageCodec.h"
+#include "powercommscada/project/ProductionPackageParticipants.h"
+#include "powercommscada/project/ProductionPackagePayloadValidator.h"
+#include "powercommscada/project/PackageRecoverySourceCatalog.h"
+#include "powercommscada/project/ProjectPackageCodec.h"
+#include "powercommscada/project/ProjectRevisionPackageCodec.h"
+#include "powercommscada/project/LogicalPointPackageCodec.h"
+#include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
+#include "powercommscada/project/AuthorizationPackageCodec.h"
+#include "powercommscada/project/IdentityPackageCodec.h"
+#include <QTest>
+#include <QCryptographicHash>
+#include <algorithm>
+#include <QJsonDocument>
+using namespace powercommscada;
+namespace {
+equipment::EquipmentDirectory directory() {
+    equipment::EquipmentDirectory d;d.projectId="project";
+    equipment::Station station;station.stationId="station";station.name="站";d.stations.append(station);
+    equipment::Area area;area.areaId="area";area.stationId="station";area.name="区域";d.areas.append(area);
+    equipment::Equipment device;device.equipmentId="device";device.stationId="station";device.areaId="area";device.name="设备";device.category="sensor";d.equipment.append(device);return d;
+}
+equipment::PointAssignmentRecord assignments() {return {"project","revision",2,{{"point","equipment","device",3}}};}
+equipment::SecurityGraphRecord graph() {equipment::SecurityGraphRecord g;equipment::buildSecurityGraph(directory(),assignments(),{"point","unassigned"},{},{4,1,2,3,1},&g);return g;}
+}
+class EquipmentScopeTest:public QObject {
+ Q_OBJECT
+private slots:
+ void ownershipUsesExplicitStableReferences() {
+    auto a=assignments();QVERIFY(equipment::validatePointAssignments(a,directory(),{"point"}));
+    a.assignments[0].ownerId="missing";QVERIFY(!equipment::validatePointAssignments(a,directory(),{"point"}));
+    a=assignments();a.assignments.append(a.assignments[0]);QVERIFY(equipment::encodePointAssignments(a).isEmpty());
+    a=assignments();QVERIFY(!equipment::validatePointAssignments(a,directory(),{"other"}));
+ }
+ void graphSeparatesUnassignedAndRetiredPoints() {
+    const auto before=graph();QVERIFY(equipment::validateSecurityGraph(before));identity::ScopeGraph decoded;QVERIFY(identity::decodeScopeGraph(before.graphJson,&decoded));
+    const auto point=identity::resolveScopeGraphResource(decoded,identity::ScopeType::Point,u"point");QVERIFY(point);QVERIFY(point->trustedAncestorIds.value(identity::ScopeType::Equipment).contains("device"));
+    const auto unassigned=identity::resolveScopeGraphResource(decoded,identity::ScopeType::Point,u"unassigned");QVERIFY(unassigned);QVERIFY(unassigned->trustedAncestorIds.isEmpty());
+    auto next=assignments();next.revisionId="next";next.assignments.clear();equipment::SecurityGraphRecord retired;
+    QVERIFY(equipment::buildSecurityGraph(directory(),next,{"replacement"},before,{1,1,0,3,2},&retired));QVERIFY(identity::decodeScopeGraph(retired.graphJson,&decoded));
+    QVERIFY(!identity::scopeGraphContains(decoded,identity::ScopeType::Point,u"point"));QVERIFY(identity::scopeGraphContains(decoded,identity::ScopeType::Point,u"point",true));
+    const auto old=identity::resolveScopeGraphResource(decoded,identity::ScopeType::Point,u"point");QVERIFY(old&&old->trustedAncestorIds.value(identity::ScopeType::Equipment).contains("device"));
+ }
+ void packageCloneRewritesEveryOwnerAndPoint() {
+    const auto payload=project::PointAssignmentPackageCodec::encode(assignments());QVERIFY(!payload.isEmpty());
+    equipment::PointAssignmentRecord decoded;project::ReferenceRewriteMap rewrites;
+    QVERIFY(!project::PointAssignmentPackageCodec::decode(payload,project::ProjectPackageImportMode::Clone,rewrites,&decoded));
+    QVERIFY(rewrites.add(u"project",u"project",u"cloned"));QVERIFY(rewrites.add(u"projectRevision",u"revision",u"cloned-revision"));QVERIFY(rewrites.add(u"logicalPoint",u"point",u"cloned-point"));QVERIFY(rewrites.add(u"equipment",u"device",u"cloned-device"));
+    QVERIFY(project::PointAssignmentPackageCodec::decode(payload,project::ProjectPackageImportMode::Clone,rewrites,&decoded));QCOMPARE(decoded.projectId,QString("cloned"));QCOMPARE(decoded.assignments[0].pointId,QString("cloned-point"));QCOMPARE(decoded.assignments[0].ownerId,QString("cloned-device"));QCOMPARE(decoded.rowVersion,quint64(1));QCOMPARE(decoded.assignments[0].rowVersion,quint64(1));
+    QVERIFY(project::PointAssignmentPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,{},&decoded));QCOMPARE(decoded.rowVersion,quint64(2));QCOMPARE(decoded.assignments[0].rowVersion,quint64(3));
+    QVERIFY(project::PointAssignmentPackageCodec::encode(assignments(),project::PackageCoverage::SanitizedTemplate).isEmpty());
+ }
+ void securityArchiveCannotBecomeImportedTrust() {
+    const auto source=graph();project::EquipmentScopeSecurityArchive record{"graph","project",{{"graph",QJsonDocument::fromJson(source.graphJson).object()},{"contentSha256",QString::fromLatin1(source.sha256.toHex())},{"createdAt","2026-10-23T00:00:00.000Z"}}};
+    const auto payload=project::EquipmentScopeSecurityPackageCodec::encode(record);QVERIFY(!payload.isEmpty());std::optional<project::EquipmentScopeSecurityArchive> decoded;
+    QVERIFY(project::EquipmentScopeSecurityPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,&decoded));QVERIFY(decoded);
+    QVERIFY(project::EquipmentScopeSecurityPackageCodec::decode(payload,project::ProjectPackageImportMode::ProjectImport,&decoded));QVERIFY(!decoded);
+    auto envelope=QJsonDocument::fromJson(payload).object();envelope["activationEligible"]=true;QVERIFY(!project::EquipmentScopeSecurityPackageCodec::decode(QJsonDocument(envelope).toJson(),project::ProjectPackageImportMode::BackupRestore,&decoded));
+    record.record["contentSha256"]=QString(64,'0');QVERIFY(project::EquipmentScopeSecurityPackageCodec::encode(record).isEmpty());
+ }
+ void planAndReceiptPreserveTypedEvidence() {
+    auto g=graph();equipment::EquipmentScopePlan plan;plan.projectId="project";plan.revisionId="revision";plan.planId="plan";plan.actorUserId="engineer";plan.state="prepared";plan.versions={4,1,2,3,0};plan.graphJson=g.graphJson;plan.graphSha256=g.sha256;plan.sourceSha256=QByteArray(32,'a');plan.createdAtUtc=QDateTime::fromString("2026-10-23T00:00:00.000Z",Qt::ISODateWithMs);plan.expiresAtUtc=plan.createdAtUtc.addSecs(300);
+    plan.expansionRequired=true;plan.expandedPermissions={"point.read"};plan.expansions.append(QJsonObject{{"subjectType","human_user"},{"subjectId","operator"},{"bindingId","binding"},{"permission","point.read"},{"resourceType","point"},{"resourceId","point"}});
+    const auto payload=project::EquipmentScopePlanPackageCodec::encode({plan,{}});QVERIFY(!payload.isEmpty());std::optional<project::EquipmentScopePlanArchive> decoded;QVERIFY(project::EquipmentScopePlanPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,&decoded));QCOMPARE(decoded->plan.expansions,plan.expansions);
+    plan.expiresAtUtc=plan.createdAtUtc.addSecs(301);QVERIFY(project::EquipmentScopePlanPackageCodec::encode({plan,{}}).isEmpty());
+ }
+ void typedBackupJoinsCurrentHeadGraphAndEveryPoint() {
+    const auto now=QDateTime::fromString("2026-10-23T00:00:00.000Z",Qt::ISODateWithMs);
+    project::Project p;p.projectId="project";p.name="工程";p.status=project::ProjectStatus::Active;p.activeRevisionId="revision";p.rowVersion=1;p.createdAtUtc=now;p.updatedAtUtc=now;
+    project::ProjectRevision revision;revision.projectId="project";revision.revisionId="revision";revision.revisionNumber=1;revision.status=project::ProjectRevisionStatus::Published;revision.rowVersion=4;revision.createdAtUtc=now;revision.updatedAtUtc=now;
+    QVector<QPair<QString,QByteArray>> records{{"project.metadata",project::ProjectPackageCodec::encode(p)},{"project.revisions",project::ProjectRevisionPackageCodec::encode(revision)}};
+    for(auto id:{"point","unassigned"}) {project::LogicalPoint point;point.projectId="project";point.revisionId="revision";point.pointId=id;point.name=id;point.rowVersion=1;point.createdAtUtc=now;point.updatedAtUtc=now;records.append({"project.logicalPoints",project::LogicalPointPackageCodec::encode(point)});}
+    records.append({"equipment.directory",project::EquipmentDirectoryPackageCodec::encode({"project","revision",1,equipment::encodeEquipmentDirectory(directory()),{}})});
+    records.append({"equipment.pointAssignments",project::PointAssignmentPackageCodec::encode(assignments())});
+    const auto g=graph();const auto graphObject=QJsonDocument::fromJson(g.graphJson).object();
+    records.append({"equipment.scopeSecurity",project::EquipmentScopeSecurityPackageCodec::encode({"head","project",{{"revisionId","revision"},{"graphVersion","1"},{"iamVersion","3"},{"contentSha256",QString::fromLatin1(g.sha256.toHex())},{"pendingPublicationId",""}}})});
+    records.append({"equipment.scopeSecurity",project::EquipmentScopeSecurityPackageCodec::encode({"graph","project",{{"graph",graphObject},{"contentSha256",QString::fromLatin1(g.sha256.toHex())},{"createdAt",now.toString(Qt::ISODateWithMs)}}})});
+    for(auto value:graphObject["points"].toArray()){auto row=value.toObject();row["graphVersion"]="1";records.append({"equipment.scopeSecurity",project::EquipmentScopeSecurityPackageCodec::encode({"point","project",row})});}
+    auto verify=[&](const auto &input,QString *error){project::PackageParticipantRegistry registry;project::registerProductionPackageParticipants(&registry);project::PackageRecoveryCatalogProjector projector(registry);for(const auto &record:input){if(record.second.isEmpty()){if(error)*error=record.first+"_EMPTY";return false;}if(!projector.appendValidatedRecord(record.first,record.second,error))return false;}project::PackageRecoveryCatalog catalog;return projector.finish(37,true,&catalog,error);};
+    QString error;QVERIFY2(verify(records,&error),qPrintable(error));
+    auto identityRecords=[&](QString pointId){
+        project::IdentityPackageRecord account;account.user={"reader","scopereader","scopereader","读者",false,true,1,1,now,now};account.password=identity::StoredPasswordHash{identity::PasswordHasher::algorithmId(),identity::PasswordHasher::formatVersion(),600000,QByteArray(16,'s'),QByteArray(32,'h'),"identity.password.pepper.v1"};
+        identity::RoleDefinition role;role.roleId="role";role.name="读取";role.permissions={"point.read"};role.createdAtUtc=role.updatedAtUtc=now;
+        identity::SubjectRoleScopeBinding binding;binding.bindingId="reader-binding";binding.subjectId="reader";binding.roleId="role";binding.projectId="project";binding.scopeType=identity::ScopeType::Point;binding.scopeId=pointId;binding.createdAtUtc=binding.updatedAtUtc=now;
+        return QVector<QPair<QString,QByteArray>>{{"identity.accounts",project::IdentityPackageCodec::encode(account,project::IdentityPackageExportMode::EncryptedSensitive)},{"identity.authorization",project::AuthorizationPackageCodec::encode({{role},{binding}})}};
+    };
+    auto unavailableTombstone=records;unavailableTombstone+=identityRecords("retired");QVERIFY(!verify(unavailableTombstone,&error));QCOMPARE(error,QString("RECOVERY_REQUIRED_REFERENCE_MISSING"));
+    auto legacy=records;legacy.erase(std::remove_if(legacy.begin(),legacy.end(),[](const auto &record){return record.first=="equipment.scopeSecurity";}),legacy.end());legacy+=identityRecords("point");QVERIFY2(verify(legacy,&error),qPrintable(error));
+    auto tombstoneRecords=records;identity::ScopeGraph tombstoneGraph;QVERIFY(identity::decodeScopeGraph(g.graphJson,&tombstoneGraph));tombstoneGraph.points.append({"retired",identity::PointOwnerType::Equipment,"device",true});const auto tombstoneBytes=identity::encodeScopeGraph(tombstoneGraph);const auto tombstoneSha=QCryptographicHash::hash(tombstoneBytes,QCryptographicHash::Sha256).toHex();
+    for(auto &record:tombstoneRecords)if(record.first=="equipment.scopeSecurity"){auto envelope=QJsonDocument::fromJson(record.second).object();auto body=envelope["record"].toObject();if(envelope["kind"]=="head")body["contentSha256"]=QString::fromLatin1(tombstoneSha);if(envelope["kind"]=="graph"){body["graph"]=QJsonDocument::fromJson(tombstoneBytes).object();body["contentSha256"]=QString::fromLatin1(tombstoneSha);}envelope["record"]=body;record.second=QJsonDocument(envelope).toJson(QJsonDocument::Compact);}
+    tombstoneRecords.append({"equipment.scopeSecurity",project::EquipmentScopeSecurityPackageCodec::encode({"point","project",{{"pointId","retired"},{"graphVersion","1"},{"ownerType","equipment"},{"ownerId","device"},{"tombstone",true}}})});tombstoneRecords+=identityRecords("retired");QVERIFY2(verify(tombstoneRecords,&error),qPrintable(error));
+    auto missing=records;missing.removeLast();QVERIFY(!verify(missing,&error));QCOMPARE(error,QString("RECOVERY_SCOPE_CURRENT_POINTS_INCOMPLETE"));
+    auto wrong=records;auto envelope=QJsonDocument::fromJson(wrong.last().second).object();auto row=envelope["record"].toObject();row["ownerType"]="equipment";row["ownerId"]="device";envelope["record"]=row;wrong.last().second=QJsonDocument(envelope).toJson(QJsonDocument::Compact);QVERIFY(!verify(wrong,&error));QCOMPARE(error,QString("RECOVERY_SCOPE_POINT_GRAPH_MISMATCH"));
+ }
+ void participantsAreIndependentAndVersionGated() {
+    project::PackageParticipantRegistry registry;QVERIFY(project::registerProductionPackageParticipants(&registry));QVector<project::PackageParticipantDescriptor> ordered;QVERIFY(registry.resolveOrder(project::PackageCoverage::FullBackup,&ordered));int scope=0;for(const auto &descriptor:ordered)if(descriptor.participantId=="equipment.pointAssignments"||descriptor.participantId.startsWith("equipment.scope")){QCOMPARE(descriptor.introducedSourceSchemaVersion,quint32(37));++scope;}QCOMPARE(scope,4);
+    QVERIFY(project::validateProductionPackagePayload(u"equipment.pointAssignments",project::PointAssignmentPackageCodec::encode(assignments())));
+ }
+};
+QTEST_GUILESS_MAIN(EquipmentScopeTest)
+#include "test_equipment_scope.moc"

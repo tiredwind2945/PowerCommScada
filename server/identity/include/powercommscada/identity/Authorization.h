@@ -18,6 +18,11 @@ enum class ScopeType
     Point,
 };
 
+enum class ScopeMatchPolicy { ExactV1, DescendantReadV1 };
+QString scopeMatchPolicyName(ScopeMatchPolicy policy);
+bool parseScopeMatchPolicy(QStringView value, ScopeMatchPolicy *policy);
+bool isDescendantReadPermission(QStringView permission);
+
 /// 一条角色绑定同时携带动作集合和数据范围，禁止跨绑定拼接授权。
 struct RoleBinding
 {
@@ -32,13 +37,18 @@ struct RoleBinding
     bool enabled = true;
     /// Explicit grant authority; it never authorizes executing these actions.
     QSet<QString> delegablePermissions;
+    ScopeMatchPolicy scopeMatchPolicy = ScopeMatchPolicy::ExactV1;
 };
 
-/// 待访问资源及其祖先范围。访问设备时可同时给出所属站点/区域，供上级范围匹配。
+/// scopeIds contains exact resource identities only. Ancestors are resolved by
+/// the server from the committed trusted graph, never from a request payload.
 struct ResourceContext
 {
     QString projectId;
     QHash<ScopeType, QString> scopeIds;
+    QHash<ScopeType, QSet<QString>> trustedAncestorIds;
+    quint64 graphVersion = 0;
+    quint64 iamVersion = 0;
 };
 
 class AuthorizationEvaluator
@@ -47,6 +57,11 @@ public:
     bool allows(QStringView subjectId, const QVector<RoleBinding> &bindings,
                 QStringView permission, const ResourceContext &resource,
                 const QDateTime &nowUtc) const;
+
+    /// Explicitly opted-in runtime read endpoints only; allows() remains exact.
+    bool allowsRead(QStringView subjectId, const QVector<RoleBinding> &bindings,
+                    QStringView permission, const ResourceContext &resource,
+                    const QDateTime &nowUtc) const;
 
     bool allowsInAnyScope(QStringView subjectId, const QVector<RoleBinding> &bindings,
                           QStringView permission, const QDateTime &nowUtc) const;

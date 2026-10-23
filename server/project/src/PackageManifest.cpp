@@ -489,6 +489,10 @@ PackageValidationReport PackageManifestValidator::validate(
         moduleIds.insert(module.participantId);
         requirements.insert(module.participantId, module);
         const auto *descriptor = findDescriptor(descriptors, module.participantId);
+        if (current && module.participantId == u"identity.authorization" && manifest.sourceSchemaVersion
+            && ((manifest.sourceSchemaVersion >= 37 && module.schemaVersion != 3)
+                || (manifest.sourceSchemaVersion < 37 && module.schemaVersion > 2)))
+            report.errors.push_back(QStringLiteral("身份范围策略参与器版本与源迁移版本不匹配"));
         if (current && descriptor && descriptor->introducedSourceSchemaVersion > manifest.sourceSchemaVersion)
             report.errors.push_back(QStringLiteral("模块未存在于所声明的源迁移版本：%1").arg(module.participantId));
         const bool supported = descriptor

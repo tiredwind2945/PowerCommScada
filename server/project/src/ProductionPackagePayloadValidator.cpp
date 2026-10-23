@@ -14,6 +14,7 @@
 #include "powercommscada/project/ScreenScenePackageCodec.h"
 #include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/EquipmentOperationPackageCodec.h"
+#include "powercommscada/project/EquipmentScopePackageCodec.h"
 #include "powercommscada/project/ForwardingConfigurationPackageCodec.h"
 #include "powercommscada/project/ForwardingOperationPackageCodec.h"
 #include "powercommscada/project/ControlPackageCodec.h"
@@ -49,6 +50,10 @@ bool validateProductionPackagePayload(QStringView id,QByteArrayView bytes) {
     if(id==u"identity.administrationAudit"){std::optional<IdentityAuditPackageRecord> r;return IdentityAuditPackageCodec::decode(bytes,mode,&r);}
     if(id==u"screens.scenes"){screens::ScreenSceneRecord r;return ScreenScenePackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"equipment.directory"){equipment::EquipmentDirectoryRecord r;return EquipmentDirectoryPackageCodec::decode(bytes,mode,rewrites,&r);}
+    if(id==u"equipment.pointAssignments"){equipment::PointAssignmentRecord r;return PointAssignmentPackageCodec::decode(bytes,mode,rewrites,&r);}
+    if(id==u"equipment.scopeSecurity"){std::optional<EquipmentScopeSecurityArchive> r;return EquipmentScopeSecurityPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"equipment.scopePlans"){std::optional<EquipmentScopePlanArchive> r;return EquipmentScopePlanPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"equipment.scopeOperations"){std::optional<equipment::EquipmentScopeOperation> r;return EquipmentScopeOperationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"equipment.operations"){std::optional<equipment::EquipmentOperationRecord> r;return EquipmentOperationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.forwardingConfiguration"){ForwardingConfigurationRecord r;return ForwardingConfigurationPackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"project.forwardingOperations"){std::optional<ForwardingOperationRecord> r;return ForwardingOperationPackageCodec::decode(bytes,mode,&r);}

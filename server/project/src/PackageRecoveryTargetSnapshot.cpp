@@ -31,7 +31,7 @@ bool sealPackageRecoveryTargetSnapshot(PackageRecoveryTargetSnapshot *snapshot, 
         || snapshot->capturedAtUtc.timeZone() != QTimeZone::utc())
         return fail(error, "RECOVERY_TARGET_CAPTURE_TIME_INVALID");
     if (!validatePackageRecoveryCatalog(snapshot->catalog, error)) return false;
-    if (snapshot->catalog.sourceSchemaVersion != 31 && snapshot->catalog.sourceSchemaVersion != 32 && snapshot->catalog.sourceSchemaVersion != 33&&snapshot->catalog.sourceSchemaVersion!=34)
+    if (snapshot->catalog.sourceSchemaVersion < 31 || snapshot->catalog.sourceSchemaVersion > 37)
         return fail(error, "RECOVERY_TARGET_SCHEMA_UNSUPPORTED");
     const QJsonObject boundInventory{{"schemaVersion", 1},
         {"instanceId", snapshot->binding.instanceId},

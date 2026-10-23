@@ -102,7 +102,7 @@ PackageManifest validInstanceManifest(quint32 sourceSchemaVersion = 30)
     manifest.modules.clear(); manifest.entries.clear();
     for (const auto &descriptor : productionPackageParticipantDescriptors()) {
         if (descriptor.introducedSourceSchemaVersion > sourceSchemaVersion) continue;
-        manifest.modules.append({descriptor.participantId, descriptor.schemaVersion, true});
+        manifest.modules.append({descriptor.participantId, productionPackageParticipantSchemaVersion(descriptor,manifest.sourceSchemaVersion), true});
         const quint64 count = descriptor.participantId == u"project.metadata"
             || descriptor.participantId == u"project.revisions" || descriptor.participantId == u"identity.accounts" ? 1 : 0;
         manifest.entries.append({QStringLiteral("records/") + descriptor.participantId + QStringLiteral(".ndjson"),
@@ -137,6 +137,7 @@ private slots:
     void productionRegistryIsCompleteAndAtomic();
     void instanceManifestRoundTripsExactSnapshotsAndZeroParticipants();
     void sourceMigrationVersionGatesNewCompleteBackupParticipants();
+    void inheritedAuthorizationVersionRejectsOldConsumers();
     void instanceManifestRejectsIncompleteAndMismatchedClaims();
     void legacyManifestCannotClaimInstanceScope();
     void manifestRejectsMalformedFieldsAndCanonicalCounts();
@@ -901,10 +902,10 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     PackageParticipantRegistry registry;
     QString error;
     QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(35));
+    QCOMPARE(registry.descriptors().size(), qsizetype(40));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
-    QCOMPARE(ordered.size(), qsizetype(35));
+    QCOMPARE(ordered.size(), qsizetype(40));
     QSet<QString> seen;
     for (const auto &descriptor : ordered) {
         QVERIFY(!seen.contains(descriptor.participantId));
@@ -912,8 +913,12 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
         seen.insert(descriptor.participantId);
     }
     QVERIFY(seen.contains(QStringLiteral("event.inputStreamCheckpoints")));
+    QVERIFY(seen.contains(QStringLiteral("equipment.pointAssignments")));
+    QVERIFY(seen.contains(QStringLiteral("equipment.scopeSecurity")));
+    QVERIFY(seen.contains(QStringLiteral("equipment.scopePlans")));
+    QVERIFY(seen.contains(QStringLiteral("equipment.scopeOperations")));
     QVERIFY(!registerProductionPackageParticipants(&registry, &error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(35));
+    QCOMPARE(registry.descriptors().size(), qsizetype(40));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
     for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
 }
@@ -1074,6 +1079,23 @@ void TestPackageFoundation::watermarkIdentityIncludesNodeAndCountsMatch()
     QVERIFY(!PackageManifestValidator::validate(manifest, registry).isValid());
     manifest.watermarks.last().nodeId = "node-b"; manifest.watermarks.last().projectId = "outside";
     QVERIFY(!PackageManifestValidator::validate(manifest, registry).isValid());
+}
+
+void TestPackageFoundation::inheritedAuthorizationVersionRejectsOldConsumers()
+{
+    PackageParticipantRegistry current;QVERIFY(registerProductionPackageParticipants(&current));
+    auto modern=validInstanceManifest(37);auto old=validInstanceManifest(36);
+    auto identityVersion=[](const auto &manifest){for(const auto &module:manifest.modules)if(module.participantId==u"identity.authorization")return module.schemaVersion;return quint32(0);};
+    QCOMPARE(identityVersion(modern),quint32(3));QCOMPARE(identityVersion(old),quint32(2));
+    auto report=PackageManifestValidator::validate(modern,current);QVERIFY2(report.isValid(),qPrintable(report.errors.join(u';')));
+    QVERIFY(PackageManifestValidator::validate(old,current).isValid());
+    PackageParticipantRegistry legacy;
+    for(auto descriptor:productionPackageParticipantDescriptors()){if(descriptor.participantId==u"identity.authorization")descriptor.schemaVersion=2;QVERIFY(legacy.add(descriptor));}
+    QVERIFY(!PackageManifestValidator::validate(modern,legacy).isValid());
+    for(auto &module:modern.modules)if(module.participantId==u"identity.authorization")module.schemaVersion=2;
+    QVERIFY(!PackageManifestValidator::validate(modern,current).isValid());
+    for(auto &module:old.modules)if(module.participantId==u"identity.authorization")module.schemaVersion=3;
+    QVERIFY(!PackageManifestValidator::validate(old,current).isValid());
 }
 
 QTEST_APPLESS_MAIN(TestPackageFoundation)

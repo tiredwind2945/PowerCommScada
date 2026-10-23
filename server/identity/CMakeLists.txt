@@ -2,7 +2,9 @@ powercommscada_add_module(powercommscada_identity identity)
 
 target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/Authorization.h
+    include/powercommscada/identity/AuthorizationMutationFence.h
     include/powercommscada/identity/AuthorizationModels.h
+    include/powercommscada/identity/ScopeGraph.h
     include/powercommscada/identity/AuthenticationService.h
     include/powercommscada/identity/AuthenticationWorker.h
     include/powercommscada/identity/IdentityBackend.h
@@ -24,6 +26,7 @@ target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/ProjectDirectoryService.h
     src/Authorization.cpp
     src/AuthorizationModels.cpp
+    src/ScopeGraph.cpp
     src/AuthenticationService.cpp
     src/AuthenticationWorker.cpp
     src/IdentityAccount.cpp

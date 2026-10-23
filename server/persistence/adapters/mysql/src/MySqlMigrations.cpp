@@ -11,6 +11,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_screen_migrations);
     Q_INIT_RESOURCE(powercommscada_alarm_migrations);
     Q_INIT_RESOURCE(powercommscada_equipment_migrations);
+    Q_INIT_RESOURCE(powercommscada_equipment_scope_migrations);
     Q_INIT_RESOURCE(powercommscada_identity_administration_migrations);
     Q_INIT_RESOURCE(powercommscada_identity_audit_hardening_migrations);
     Q_INIT_RESOURCE(powercommscada_forwarding_migrations);
@@ -384,6 +385,17 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if(!pdfCapacity)return DbResult<QVector<MigrationDefinition>>::failure(pdfCapacity.error());
     migrations.push_back(MigrationDefinition{34,QStringLiteral("0034-pdf-engineering-capacity"),MigrationPhase::Expand,
         {pdfCapacity.value()},QStringLiteral("保留全部工程输入；迁移前备份，失败后核对列类型与容量约束，不截断PDF原件"),true});
+    QStringList scopeStatements;
+    for (const auto &file : {QStringLiteral("0037_01_point_assignment_sets.sql"), QStringLiteral("0037_02_point_assignments.sql"),
+        QStringLiteral("0037_03_scope_security_heads.sql"), QStringLiteral("0037_04_scope_graphs.sql"),
+        QStringLiteral("0037_05_scope_plans.sql"), QStringLiteral("0037_06_scope_operations.sql"),
+        QStringLiteral("0037_07_scope_security_points.sql"), QStringLiteral("0037_08_scope_match_policy.sql"), QStringLiteral("0037_09_scope_match_policy_check.sql")}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        scopeStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{37, QStringLiteral("0037-equipment-scope-safety"), MigrationPhase::Expand,
+        scopeStatements, QStringLiteral("保留独立点主归属、当前安全头与墓碑、计划确认和回执；旧绑定保持exact_v1，未确认或安装未知禁止开放新祖先权限"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

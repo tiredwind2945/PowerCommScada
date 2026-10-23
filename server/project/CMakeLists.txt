@@ -157,3 +157,7 @@ target_sources(powercommscada_project PRIVATE
     src/PackageRecoveryIsolation.cpp
     src/PackageRecoveryIsolationService.cpp
     src/PackageRecoveryIsolationReceipt.cpp)
+
+target_sources(powercommscada_project PRIVATE
+ src/EquipmentScopePackageCodec.cpp
+ include/powercommscada/project/EquipmentScopePackageCodec.h)

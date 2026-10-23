@@ -48,7 +48,7 @@ bool SubjectRoleScopeBinding::operator==(
            && scopeId == other.scopeId && validFromUtc == other.validFromUtc
            && validUntilUtc == other.validUntilUtc && enabled == other.enabled
            && rowVersion == other.rowVersion && createdAtUtc == other.createdAtUtc
-           && updatedAtUtc == other.updatedAtUtc;
+           && updatedAtUtc == other.updatedAtUtc && scopeMatchPolicy == other.scopeMatchPolicy;
 }
 
 QString subjectTypeName(SubjectType type)
@@ -164,6 +164,11 @@ bool validateSubjectRoleScopeBinding(const SubjectRoleScopeBinding &binding,
     }
     if (!stableId(binding.scopeId, 128))
         return fail(QStringLiteral("scopeId 必须是 1～128 位稳定 ASCII 标识"), error);
+    if (scopeMatchPolicyName(binding.scopeMatchPolicy).isEmpty()
+        || (binding.scopeMatchPolicy == ScopeMatchPolicy::DescendantReadV1
+            && binding.scopeType != ScopeType::Station && binding.scopeType != ScopeType::Area
+            && binding.scopeType != ScopeType::Equipment))
+        return fail(QStringLiteral("祖先只读策略仅适用站点、区域或设备范围"), error);
     if (binding.scopeType == ScopeType::Project
         && binding.scopeId != binding.projectId) {
         return fail(QStringLiteral("工程范围绑定的 scopeId 必须等于 projectId"), error);

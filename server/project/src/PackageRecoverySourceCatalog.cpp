@@ -70,7 +70,12 @@ public:
     QMap<QString,QByteArray> requiredRuleFingerprints;
     QSet<QString> publishedRevisionsRequired,historicalPublishedRevisions;
     QMap<QString,quint64> lastOrdinal;
+    QMap<QString,QString> scopeHeadVersions,scopeHeadRevisions;
+    QSet<QString> scopeLegacyExactPoints;
+    QMap<QString,QMap<QString,QJsonObject>> scopeCurrentPoints;
+    QMap<QString,QSet<QString>> scopeCurrentPointVersions;
     QSet<QString> nodes,secrets,checks;
+    QSet<int> authorizationPayloadVersions;
     std::map<QString,std::unique_ptr<Hash>> hashes;
     std::map<QString,std::unique_ptr<Stream>> streams;
     bool charge(quint64 bytes,QString *error){
@@ -192,6 +197,7 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         const auto k=project(p);if(!entity(k,participant,o,Class::Configuration,error))return false;
         if(!charge(256+p.size()*3,error))return false;
         catalog.projects.append({p,text(o,"status"),text(o,"activeRevisionId"),number(o,"rowVersion")});
+
         return text(o,"activeRevisionId").isEmpty()||ref(k,revision(p,text(o,"activeRevisionId")),Ref::Required,error);
     }
     if(participant==u"project.revisions"){
@@ -235,6 +241,42 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         }
         return true;
     }
+    if(participant==u"equipment.pointAssignments") {
+        const auto body=o["assignments"].toObject();const auto k=scoped(QStringLiteral("point_assignment_set"),p,r,"assignments");
+        if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
+        for(const auto &value:body["assignments"].toArray()) {
+            const auto row=value.toObject();const auto point=text(row,"pointId");const auto key=scoped(QStringLiteral("point_assignment"),p,r,point);
+            if(!entity(key,participant,row,Class::Configuration,error)||!ref(key,k,Ref::Required,error)||!ref(key,scoped(QStringLiteral("logical_point"),p,r,point),Ref::Required,error))return false;
+            const auto type=text(row,"ownerType");if(type!=u"unassigned"&&!ref(key,scoped(type,p,r,text(row,"ownerId")),Ref::Required,error))return false;
+        }
+        check("RESTORED_POINT_OWNERSHIP_REQUIRES_NEW_SCOPE_PLAN");return true;
+    }
+    if(participant==u"equipment.scopeSecurity") {
+        const auto body=o["record"].toObject();const auto kind=text(o,"kind");const auto from=archive(payload,p);
+        if(kind==u"head") {
+            const auto key=scoped(QStringLiteral("scope_security_head"),p,{},"head");
+            if(!entity(key,participant,body,Class::RuntimeBoundary,error,nullptr)||!ref(key,project(p),Ref::Required,error))return false;
+            const auto version=text(body,"graphVersion");scopeHeadVersions[p]=version;scopeHeadRevisions[p]=text(body,"revisionId");
+            if(version!=u"0"&&(!ref(key,scoped(QStringLiteral("scope_graph"),p,{},version),Ref::Required,error)||!relation({"scope.graph",p,version},text(body,"contentSha256").toLatin1(),"RECOVERY_SCOPE_HEAD_DIGEST_MISMATCH",error)))return false;
+        } else if(kind==u"graph") {
+            const auto graph=body["graph"].toObject();const auto version=text(graph,"graphVersion"),revisionId=text(graph,"revisionId");const auto key=scoped(QStringLiteral("scope_graph"),p,{},version);
+            if(!entity(key,participant,body,Class::RuntimeBoundary,error,nullptr)||!parent(key,p,revisionId,error)||!fact({"scope.graph",p,version},text(body,"contentSha256").toLatin1(),error)||!fact({"scope.points",p,version},digest(graph["points"]),error))return false;
+            for(const auto &value:graph["points"].toArray()) {const auto row=value.toObject();if(!fact({"scope.point",p,version,text(row,"pointId")},digest(row),error)||(!row["tombstone"].toBool()&&!ref(key,scoped(QStringLiteral("logical_point"),p,revisionId,text(row,"pointId")),Ref::Required,error)))return false;}
+        } else {
+            auto row=body;const auto version=row.take("graphVersion").toString();const auto point=text(row,"pointId");
+            const auto key=scoped(QStringLiteral("scope_security_point"),p,{},point);if(!entity(key,participant,body,Class::RuntimeBoundary,error,nullptr)||!ref(key,scoped(QStringLiteral("scope_graph"),p,{},version),Ref::Required,error))return false;
+            if(scopeCurrentPoints[p].contains(point)||!charge(512,error))return fail(error,"RECOVERY_SCOPE_POINT_DUPLICATE");scopeCurrentPoints[p].insert(point,row);scopeCurrentPointVersions[p].insert(version);
+            if(!relation({"scope.point",p,version,point},digest(row),"RECOVERY_SCOPE_POINT_GRAPH_MISMATCH",error))return false;
+        }
+        check("RESTORED_SECURITY_GRAPH_IS_ARCHIVE_NOT_CURRENT_TRUST");return true;
+    }
+    if(participant==u"equipment.scopePlans"||participant==u"equipment.scopeOperations") {
+        const auto body=o["record"].toObject();const auto revisionId=text(body,"revisionId");const auto from=archive(payload,p,revisionId);
+        const auto id=text(body,participant==u"equipment.scopePlans"?"planId":"operationId");
+        if(!fact({participant.toString(),p,id},digest(o),error)||!historical(from,p,revisionId,{},{},{},error)||!ref(from,global(QStringLiteral("historical_actor"),text(body,"actorUserId")),Ref::HistoricalProvenance,error))return false;
+        if(participant==u"equipment.scopePlans")for(const auto &value:body["expansions"].toArray()) {const auto expansion=value.toObject();if(!ref(from,global(QStringLiteral("historical_scope_binding"),text(expansion,"bindingId")),Ref::HistoricalProvenance,error))return false;}
+        check("RESTORED_SCOPE_CONFIRMATIONS_NEVER_AUTHORIZE_TARGET");return true;
+    }
     if(participant==u"identity.accounts"){
         const auto user=text(o,"userId");const auto k=global(QStringLiteral("human_user"),user);
         if(!entity(k,participant,o,Class::Identity,error)||!charge(512,error))return false;
@@ -254,6 +296,10 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         return true;
     }
     if(participant==u"identity.authorization"){
+        authorizationPayloadVersions.insert(o.value("schemaVersion").toInt());
+        for (const auto &value : o["bindings"].toArray())
+            if (value.toObject().value("scopeMatchPolicy") == QJsonValue("descendant_read_v1"))
+                check("INHERITED_SCOPE_TARGET_REVIEW_REQUIRED");
         for(const auto &value:o["roles"].toArray()){
             const auto role=value.toObject();const auto id=text(role,"roleId");const auto k=global(QStringLiteral("role"),id);
             if(!entity(k,participant,role,Class::Identity,error))return false;
@@ -276,7 +322,12 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
                 bindingSystemProjects[system]=bp;
             }
             const auto scope=text(b,"scopeType"),sid=text(b,"scopeId");
-            if(scope!=u"project"&&!required(k,scoped(scope==u"point"?QStringLiteral("logical_point"):scope,bp,{},sid),enabled,error))return false;
+            if(scope==u"point"&&o.value("schemaVersion").toInt()>=3) {
+                const auto target=scoped(QStringLiteral("scope_security_point"),bp,{},sid);
+                if(enabled&&text(b,"scopeMatchPolicy")==u"exact_v1")
+                    scopeLegacyExactPoints.insert(packageRecoveryEntityKeyString(target));
+                if(!required(k,target,enabled,error))return false;
+            } else if(scope!=u"project"&&!required(k,scoped(scope==u"point"?QStringLiteral("logical_point"):scope,bp,{},sid),enabled,error))return false;
         }
         return true;
     }
@@ -525,9 +576,20 @@ bool PackageRecoveryCatalogProjector::Impl::close(quint32 source,bool verify,Pac
     if(!out||!valid||failed||finished||!source)return fail(error,"RECOVERY_PROJECTOR_CLOSED");
     finished=true;
     catalog.sourceSchemaVersion=source;
+    for (const auto version : authorizationPayloadVersions)
+        if ((source >= 37 && version != 3) || (source < 37 && version > 2))
+            return fail(error,"RECOVERY_AUTHORIZATION_SOURCE_VERSION_MISMATCH");
     for(auto it=bindings.begin();it!=bindings.end();++it){
         const auto key=catalog.entities[entities.value(it.key())].key;
         it->node=channelNodes.value(packageRecoveryEntityKeyString(scoped(QStringLiteral("channel"),key.projectId,key.revisionId,it->channel)));
+    }
+    for(auto it=scopeCurrentPoints.cbegin();it!=scopeCurrentPoints.cend();++it)if(!scopeHeadVersions.contains(it.key()))return fail(error,"RECOVERY_SCOPE_POINTS_WITHOUT_HEAD");
+    for(auto it=scopeHeadVersions.cbegin();it!=scopeHeadVersions.cend();++it) {
+        if(it.value()==u"0") {if(!scopeCurrentPoints.value(it.key()).isEmpty())return fail(error,"RECOVERY_SCOPE_POINTS_WITHOUT_HEAD");continue;}
+        bool matchedActive=false;for(const auto &p:catalog.projects)if(p.projectId==it.key()){matchedActive=p.activeRevisionId==scopeHeadRevisions.value(it.key());break;}if(!matchedActive)return fail(error,"RECOVERY_SCOPE_ACTIVE_REVISION_MISMATCH");
+        if(!scopeCurrentPoints.value(it.key()).isEmpty()&&scopeCurrentPointVersions.value(it.key())!=QSet<QString>{it.value()})return fail(error,"RECOVERY_SCOPE_POINT_HEAD_VERSION_MISMATCH");
+        QJsonArray rows;for(const auto &point:scopeCurrentPoints.value(it.key()))rows.append(point);
+        if(!relation({"scope.points",it.key(),it.value()},digest(rows),"RECOVERY_SCOPE_CURRENT_POINTS_INCOMPLETE",error))return false;
     }
     if(verify){
         for(const auto &key:publishedRevisionsRequired)if(revisionStatus.value(key)!=u"published")return fail(error,"RECOVERY_RUNTIME_REVISION_NOT_PUBLISHED");
@@ -555,6 +617,9 @@ bool PackageRecoveryCatalogProjector::Impl::close(quint32 source,bool verify,Pac
                 const auto candidates=stableRevisions.value(stable(r.to));QString active;
                 for(const auto &p:catalog.projects)if(p.projectId==r.to.projectId){active=p.activeRevisionId;break;}
                 exists=active.isEmpty()?!candidates.isEmpty():candidates.contains(active);
+            }
+            if(!exists&&r.to.kind==u"scope_security_point"&&scopeLegacyExactPoints.contains(packageRecoveryEntityKeyString(r.to))&&scopeHeadVersions.value(r.to.projectId,"0")==u"0") {
+                const auto candidates=stableRevisions.value(stable(scoped(QStringLiteral("logical_point"),r.to.projectId,{},r.to.localId)));QString active;for(const auto &p:catalog.projects)if(p.projectId==r.to.projectId){active=p.activeRevisionId;break;}exists=active.isEmpty()?!candidates.isEmpty():candidates.contains(active);
             }
             if(!exists)return fail(error,"RECOVERY_REQUIRED_REFERENCE_MISSING");
         }

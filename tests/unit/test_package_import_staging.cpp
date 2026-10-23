@@ -82,7 +82,7 @@ QByteArray capture(const QString &directory, quint32 source = 31, bool invalidTy
     manifest.identitySnapshot = {includeAccount ? quint64(laterInvalidAccount ? 2 : 1) : quint64(0), 0, 0, identityHash, identityHash};
     manifest.entries = writer->entries();
     for (const auto &descriptor : participants.descriptors())
-        manifest.modules.append({descriptor.participantId, descriptor.schemaVersion, true});
+        manifest.modules.append({descriptor.participantId, productionPackageParticipantSchemaVersion(descriptor,manifest.sourceSchemaVersion), true});
     for (const auto &entry : manifest.entries)
         manifest.watermarks.append({entry.participantId, {}, {}, {}, 0, entry.recordCount, entry.sha256});
     if (!writer->finish(manifest, &error)) return {};

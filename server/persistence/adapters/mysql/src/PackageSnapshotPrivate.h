@@ -97,6 +97,7 @@ struct Context {
     }
 };
 void captureEngineering(Context &);
+void captureEquipmentScope(Context &);
 void captureIdentity(Context &);
 void captureRuntime(Context &);
 void captureData(Context &);

@@ -103,7 +103,7 @@ int main(int argc, char **argv) {
     m.exportBoundaryUtc = snapshot.value().boundaryUtc;
     m.security = {true, QStringLiteral("AES-256-GCM"), parser.value(QStringLiteral("key-reference"))};
     for (const auto &p : productionPackageParticipantDescriptors())
-        if (p.coverage.contains(PackageCoverage::FullBackup)) m.modules.push_back({p.participantId, p.schemaVersion, true});
+        if (p.coverage.contains(PackageCoverage::FullBackup)) m.modules.push_back({p.participantId, productionPackageParticipantSchemaVersion(p,snapshot.value().sourceSchemaVersion), true});
     m.projects = snapshot.value().projects; m.identitySnapshot = snapshot.value().identitySnapshot;
     m.watermarks = snapshot.value().watermarks; m.entries = writer->entries();
     // Empty tables still have explicit participant boundaries and digests.

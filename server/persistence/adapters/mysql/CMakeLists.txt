@@ -308,3 +308,20 @@ foreach(_file IN ITEMS 0033_01_engineering_setups.sql 0033_02_engineering_operat
 endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_engineering_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_engineering_migrations})
+
+# Revisioned point ownership and independent current security state.
+target_sources(powercommscada_persistence_mysql PRIVATE
+    include/powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h
+    src/MySqlEquipmentScopeRepository.cpp)
+set(_scope_migrations)
+foreach(_file IN ITEMS 0037_01_point_assignment_sets.sql 0037_02_point_assignments.sql
+    0037_03_scope_security_heads.sql 0037_04_scope_graphs.sql 0037_05_scope_plans.sql
+    0037_06_scope_operations.sql 0037_07_scope_security_points.sql
+    0037_08_scope_match_policy.sql 0037_09_scope_match_policy_check.sql)
+    set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
+    list(APPEND _scope_migrations "${_event_migrations}/${_file}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_equipment_scope_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_scope_migrations})
+
+target_sources(powercommscada_persistence_mysql PRIVATE src/PackageSnapshotEquipmentScope.cpp)

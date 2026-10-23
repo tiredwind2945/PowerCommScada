@@ -63,7 +63,7 @@ void MySqlPackageJobTest::initTestCase() {
         || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
         QSKIP("A new disposable package real MySQL database is required");
     m_config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT")); m_config.username = "root";
-    const auto catalog = loadMySqlMigrations(); QVERIFY(catalog); QCOMPARE(catalog.value().last().logicalVersion, quint64(34));
+    const auto catalog = loadMySqlMigrations(); QVERIFY(catalog); QCOMPARE(catalog.value().last().logicalVersion, quint64(37));
     MySqlMigrationOptions options; options.connection = m_config; options.actor = "package-job-test"; options.backupConfirmed = true;
     auto migration = MySqlMigrationRunner::apply(options, {}, catalog.value());
     QVERIFY2(migration, migration ? "" : qPrintable(migration.error().diagnosticCode));
@@ -212,7 +212,7 @@ void MySqlPackageJobTest::productionPreparationUsesRealSessionsAuditsAndRestartC
     manifest.projects = captured.value().projects; manifest.identitySnapshot = captured.value().identitySnapshot;
     manifest.watermarks = captured.value().watermarks; manifest.externalSecretRefs = captured.value().externalSecretRefs;
     for (const auto &descriptor : productionPackageParticipantDescriptors())
-        manifest.modules.append({descriptor.participantId, descriptor.schemaVersion, true});
+        manifest.modules.append({descriptor.participantId, productionPackageParticipantSchemaVersion(descriptor,manifest.sourceSchemaVersion), true});
     manifest.entries = writer->entries(); QVERIFY2(writer->finish(manifest, &error), qPrintable(error)); writer.reset();
     // A separate newly migrated target database demonstrates that Staged
     // writes job/audit metadata only, even when the source has active projects.

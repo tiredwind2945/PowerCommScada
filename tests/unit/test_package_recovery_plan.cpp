@@ -59,7 +59,7 @@ QByteArray roleRecord() {
     AuthorizationPackageRecord record;
     record.roles.append({QStringLiteral("source-role"), QStringLiteral("Source role"),
         {QStringLiteral("project.read")}, true, 1, Now, Now, {}});
-    return AuthorizationPackageCodec::encode(record);
+    return AuthorizationPackageCodec::encodeLegacyV2(record);
 }
 class Jobs final : public IPackageJobRepository {
 public:
@@ -152,7 +152,7 @@ struct Fixture {
             includeRole ? quint64(1) : quint64(0), 0, identity, identity};
         if (includeAccount) manifest.externalSecretRefs = {"identity.pepper.v1"};
         manifest.entries = writer->entries();
-        for (const auto &descriptor : participants.descriptors()) manifest.modules.append({descriptor.participantId, descriptor.schemaVersion, true});
+        for (const auto &descriptor : participants.descriptors()) manifest.modules.append({descriptor.participantId, productionPackageParticipantSchemaVersion(descriptor,manifest.sourceSchemaVersion), true});
         for (const auto &entry : manifest.entries) manifest.watermarks.append({entry.participantId, {}, {}, {}, 0, entry.recordCount, entry.sha256});
         if (!writer->finish(manifest, &error)) return; writer.reset();
         staging = PackageImportStaging::open(directory.filePath("private"), participants, {}, &error);

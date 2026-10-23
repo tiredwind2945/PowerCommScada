@@ -89,7 +89,7 @@ void MySqlPackageRecoveryTargetTest::trustedBindingAndNativeMetadataRoundTrip() 
     QCOMPARE(snapshot.binding.instanceId, m_binding.instanceId);
     QCOMPARE(snapshot.binding.deploymentId, m_binding.deploymentId);
     QCOMPARE(snapshot.binding.identityDomainId, m_binding.identityDomainId);
-    QCOMPARE(snapshot.catalog.sourceSchemaVersion, quint32(34));
+    QCOMPARE(snapshot.catalog.sourceSchemaVersion, quint32(37));
     QCOMPARE(snapshot.catalog.participants.size(), project::productionPackageParticipantDescriptors().size());
     QCOMPARE(snapshot.catalog.identities.size(), 5); // four humans and one system
     const auto human = std::find_if(snapshot.catalog.identities.cbegin(), snapshot.catalog.identities.cend(),
@@ -269,7 +269,7 @@ void MySqlPackageRecoveryTargetTest::authenticatedSourcePlansAgainstRealTargetAn
     manifest.projects = captured.value().projects; manifest.identitySnapshot = captured.value().identitySnapshot;
     manifest.watermarks = captured.value().watermarks; manifest.externalSecretRefs = captured.value().externalSecretRefs;
     for (const auto &descriptor : productionPackageParticipantDescriptors())
-        manifest.modules.append({descriptor.participantId, descriptor.schemaVersion, true});
+        manifest.modules.append({descriptor.participantId, productionPackageParticipantSchemaVersion(descriptor,manifest.sourceSchemaVersion), true});
     manifest.entries = encrypted->entries(); QVERIFY2(encrypted->finish(manifest, &error), qPrintable(error)); encrypted.reset();
     auto identities = MySqlIdentityRepository::connect(m_config, {}); QVERIFY(identities);
     const auto account = identities.value()->findById(u"global-user"); QVERIFY(account && account.value());

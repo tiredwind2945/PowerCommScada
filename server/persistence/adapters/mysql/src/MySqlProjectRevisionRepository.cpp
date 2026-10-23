@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
 #include "ForwardingArtifactPrivate.h"
 #include "ControlPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
@@ -384,6 +385,12 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(failure);
         }
         copyEquipment.finish();
+        const auto inheritedAssignments = MySqlEquipmentScopeRepository::inheritAssignmentsInTransaction(
+            m_impl->database, draft.basedOnRevisionId, draft.revisionId);
+        if (!inheritedAssignments) {
+            m_impl->database.rollback();
+            return DbResult<project::ProjectRevision>::failure(inheritedAssignments.error());
+        }
         QSqlQuery copyEngineering(m_impl->database);
         copyEngineering.prepare(QStringLiteral(
             "INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) "

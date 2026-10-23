@@ -82,7 +82,7 @@ QByteArray capture(const QString&directory,bool account=false,bool declarePepper
     const auto empty=QCryptographicHash::hash(QByteArray{},QCryptographicHash::Sha256).toHex();const auto h=QCryptographicHash::hash(payload+'\n',QCryptographicHash::Sha256).toHex();
     m.projects={{"project-a",{},7,{},h}};const auto ih=account?QCryptographicHash::hash(identity+'\n',QCryptographicHash::Sha256).toHex():empty;
     m.identitySnapshot={account?quint64(1):quint64(0),0,0,ih,ih};m.entries=writer->entries();
-    for(const auto &d:r.descriptors())m.modules.append({d.participantId,d.schemaVersion,true});
+    for(const auto &d:r.descriptors())m.modules.append({d.participantId,productionPackageParticipantSchemaVersion(d,m.sourceSchemaVersion),true});
     for(const auto &e:m.entries)m.watermarks.append({e.participantId,{},{},{},0,e.recordCount,e.sha256});
     if(!writer->finish(m,&error))return {};QFile file(path);if(!file.open(QIODevice::ReadOnly))return {};return file.readAll();
 }

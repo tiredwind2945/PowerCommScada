@@ -1,5 +1,11 @@
+#include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
+#include "powercommscada/project/ProductionPackagePayloadValidator.h"
+#include "powercommscada/project/ProductionPackageParticipants.h"
+#include "powercommscada/project/PackageRecoverySourceCatalog.h"
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
@@ -24,6 +30,7 @@ class MySqlEquipmentTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void scopeAssignmentsPlansInstallationAndBackup();
     void atomicDraftCasAuditReplayPublishedInheritanceAndReferences();
     void validatesReferencesAcrossBoundedPointBatches();
     void artifactGenerationRequiresCurrentEquipmentReferences();
@@ -440,5 +447,67 @@ void MySqlEquipmentTest::artifactGenerationRequiresCurrentEquipmentReferences()
     const auto revision = revisions.value()->findById(draft.revisionId); QVERIFY(revision && revision.value());
     QCOMPARE(revision.value()->rowVersion, quint64(4));
 }
+void MySqlEquipmentTest::scopeAssignmentsPlansInstallationAndBackup()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_equipment_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable real MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions migrationOptions;migrationOptions.connection=config;migrationOptions.actor="equipment-scope-test";migrationOptions.backupConfirmed=true;auto migrated=MySqlMigrationRunner::apply(migrationOptions,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);project::Project p;p.projectId="scope-project";p.name="范围安全回归";p.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(p));
+    auto revisions=MySqlProjectRevisionRepository::connect(config,{});QVERIFY(revisions);project::ProjectRevision r;r.projectId=p.projectId;r.revisionId="scope-revision";QVERIFY(revisions.value()->createDraft(r,1,0));
+    auto channels=MySqlChannelRepository::connect(config,{});QVERIFY(channels);project::Channel c;c.projectId=p.projectId;c.revisionId=r.revisionId;c.channelId="scope-channel";c.nodeId="scope-node";c.protocolId="iec104";c.enabled=true;project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";c.iec104Client=settings;QVERIFY(channels.value()->createInDraft(c,1));
+    auto points=MySqlLogicalPointRepository::connect(config,{});QVERIFY(points);project::LogicalPoint point;point.projectId=p.projectId;point.revisionId=r.revisionId;point.pointId="scope-point";point.name="安全点";point.iec104Inputs={{"scope-binding",c.channelId,100,1,true}};QVERIFY(points.value()->createInDraft(point,2));
+    equipment::EquipmentDirectory directory;directory.projectId=p.projectId;equipment::Station station;station.stationId="scope-station";station.name="站";directory.stations.append(station);equipment::Equipment device;device.equipmentId="scope-device";device.stationId=station.stationId;device.name="设备";device.category="sensor";directory.equipment.append(device);
+    auto equipmentRepository=MySqlEquipmentRepository::connect(config,{});QVERIFY(equipmentRepository);equipment::EquipmentDirectoryRecord record;record.projectId=p.projectId;record.revisionId=r.revisionId;record.directoryJson=equipment::encodeEquipmentDirectory(directory);QVERIFY(equipmentRepository.value()->saveDraft(record,0,3,u"scope-directory",u"scope-engineer",[]{return true;}));
+    const auto fixtureName=QStringLiteral("equipment-scope-fixture");
+    {
+        auto db=QSqlDatabase::addDatabase("QMYSQL",fixtureName);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);QVERIFY(db.open(config.username,{}));QSqlQuery sql(db);
+        auto exec=[&](const QString &statement){const bool ok=sql.exec(statement);if(!ok)qWarning()<<sql.lastError().nativeErrorCode();return ok;};
+        QVERIFY(exec("SET time_zone='+00:00'"));
+        QVERIFY(exec("INSERT INTO iam_users VALUES('scope-engineer','scopeengineer','scopeengineer','工程师',1,0,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        sql.prepare("INSERT INTO iam_password_credentials VALUES('scope-engineer',?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(identity::PasswordHasher::algorithmId());sql.addBindValue(identity::PasswordHasher::formatVersion());sql.addBindValue(600000);sql.addBindValue(QByteArray(16,'s'));sql.addBindValue(QByteArray(32,'h'));sql.addBindValue("identity.password.pepper.v1");QVERIFY(sql.exec());
+        QVERIFY(exec("INSERT INTO iam_project_users VALUES('scope-project','scope-engineer')"));
+        QVERIFY(exec("INSERT INTO iam_roles VALUES('scope-role','范围管理',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('scope-reader-role','范围读取',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        for(auto permission:{"project.edit","project.structure.edit","point.edit","equipment.edit","workspace.engineering.enter","project.publish","project.activate","iam.role.manage","point.read","equipment.read"}){sql.prepare("INSERT INTO iam_role_permissions VALUES('scope-role',?,UTC_TIMESTAMP(6))");sql.addBindValue(QString::fromLatin1(permission));QVERIFY(sql.exec());}
+        QVERIFY(exec("INSERT INTO iam_role_permissions VALUES('scope-reader-role','point.read',UTC_TIMESTAMP(6)),('scope-reader-role','equipment.read',UTC_TIMESTAMP(6))"));QVERIFY(exec("INSERT INTO iam_role_delegable_permissions VALUES('scope-role','point.read',UTC_TIMESTAMP(6)),('scope-role','equipment.read',UTC_TIMESTAMP(6))"));
+        QVERIFY(exec("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,enabled,row_version,created_at,updated_at,scope_match_policy) VALUES('scope-manager','human_user','scope-engineer','scope-role','scope-project','project','scope-project',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'exact_v1'),('scope-descendants','human_user','scope-engineer','scope-reader-role','scope-project','station','scope-station',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'descendant_read_v1')"));
+        QVERIFY(exec("INSERT INTO iam_sessions(session_id,user_id,token_hash,authz_version_at_issue,created_at,last_activity_at,idle_expires_at,absolute_expires_at,row_version) VALUES('429c795c-1da6-4b14-9fab-74ae6f695b11','scope-engineer',UNHEX(SHA2('scope-test-session',256)),1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 2 HOUR),1)"));
+        equipment::ScopeAuthorization actor{"scope-engineer","429c795c-1da6-4b14-9fab-74ae6f695b11",1,true,true,{"point.read","equipment.read"},true};auto authorizer=[&]{return actor;};
+        auto connected=MySqlEquipmentScopeRepository::connect(config,{});QVERIFY(connected);auto scope=connected.takeValue();
+        auto denied=actor;denied.sessionId="missing-session";auto failure=scope->saveAssignmentChanges(p.projectId,r.revisionId,{{point.pointId,"equipment",device.equipmentId,0}},4,u"scope-forged",[&]{return denied;});QVERIFY(!failure);QCOMPARE(failure.error().code,DbErrorCode::PermissionDenied);
+        QVERIFY(exec("INSERT INTO iam_roles VALUES('scope-entry-role','仅工作区入口',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(exec("INSERT INTO iam_role_permissions VALUES('scope-entry-role','workspace.engineering.enter',UTC_TIMESTAMP(6))"));
+        QVERIFY(exec("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,enabled,row_version,created_at,updated_at,scope_match_policy) VALUES('scope-entry-only','human_user','scope-engineer','scope-entry-role','scope-project','project','scope-project',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'exact_v1')"));
+        QVERIFY(exec("DELETE FROM iam_role_permissions WHERE role_id='scope-role' AND permission_key='workspace.engineering.enter'"));
+        auto splitEntry=scope->saveAssignmentChanges(p.projectId,r.revisionId,{{point.pointId,"equipment",device.equipmentId,0}},4,u"scope-split-entry-save",authorizer);QVERIFY(!splitEntry);QCOMPARE(splitEntry.error().code,DbErrorCode::PermissionDenied);
+        auto splitEntryPlan=scope->preparePlan(p.projectId,r.revisionId,u"scope-split-entry-plan",{4},authorizer);QVERIFY(!splitEntryPlan);QCOMPARE(splitEntryPlan.error().code,DbErrorCode::PermissionDenied);
+        QVERIFY(exec("INSERT INTO iam_role_permissions VALUES('scope-role','workspace.engineering.enter',UTC_TIMESTAMP(6))"));
+        auto saved=scope->saveAssignmentChanges(p.projectId,r.revisionId,{{point.pointId,"equipment",device.equipmentId,0}},4,u"scope-save",authorizer);QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));QCOMPARE(saved.value().revisionRowVersion,quint64(5));
+        auto replay=scope->saveAssignmentChanges(p.projectId,r.revisionId,{{point.pointId,"equipment",device.equipmentId,0}},4,u"scope-save",authorizer);QVERIFY(replay&&replay.value().replayed);
+        auto conflict=scope->saveAssignmentChanges(p.projectId,r.revisionId,{{point.pointId,"unassigned",{},0}},5,u"scope-cas",authorizer);QVERIFY(!conflict);QCOMPARE(conflict.error().code,DbErrorCode::Conflict);
+        auto prepared=scope->preparePlan(p.projectId,r.revisionId,u"scope-plan",{5},authorizer);QVERIFY2(prepared,prepared?"":qPrintable(prepared.error().diagnosticCode));QVERIFY(prepared.value().expansionRequired);QVERIFY(prepared.value().expansions.size()>=2);QCOMPARE(prepared.value().createdAtUtc.secsTo(prepared.value().expiresAtUtc),qint64(300));
+        QVERIFY(exec("DELETE FROM iam_role_permissions WHERE role_id='scope-role' AND permission_key='workspace.engineering.enter'"));
+        auto splitEntryConfirm=scope->confirmPlan(p.projectId,u"scope-plan",1,prepared.value().graphSha256,u"scope-split-entry-confirm",authorizer);QVERIFY(!splitEntryConfirm);QCOMPARE(splitEntryConfirm.error().code,DbErrorCode::PermissionDenied);
+        QVERIFY(exec("INSERT INTO iam_role_permissions VALUES('scope-role','workspace.engineering.enter',UTC_TIMESTAMP(6))"));
+        auto confirmed=scope->confirmPlan(p.projectId,u"scope-plan",1,prepared.value().graphSha256,u"scope-confirm",authorizer);QVERIFY2(confirmed,confirmed?"":qPrintable(confirmed.error().diagnosticCode));
+        const QByteArray model="{\"schemaVersion\":6}";const auto sha=QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex();sql.prepare("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES('scope-revision','scope-node',5,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(model);sql.addBindValue(sha);QVERIFY(sql.exec());
+        sql.prepare("INSERT INTO project_publication_tasks VALUES('scope-publication','scope-project','scope-revision','scope-node','scope-engineer','',5,1,?,1,'prepared',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(sha);QVERIFY(sql.exec());
+        QVERIFY(db.transaction());auto reserved=MySqlEquipmentScopeRepository::reserveInstallInTransaction(db,p.projectId,r.revisionId,u"scope-plan",u"scope-publication",authorizer);QVERIFY2(reserved,reserved?"":qPrintable(reserved.error().diagnosticCode));QVERIFY(db.commit());
+        QVERIFY(db.transaction());auto epoch=MySqlEquipmentScopeRepository::advanceIamVersionInTransaction(db,p.projectId);QVERIFY(epoch);QCOMPARE(epoch.value().pendingPublicationId,QString("scope-publication"));QVERIFY(db.commit());
+        QVERIFY(exec("UPDATE project_publication_tasks SET task_status='actual_unknown' WHERE publication_id='scope-publication'"));
+        QVERIFY(db.transaction());auto stale=MySqlEquipmentScopeRepository::installInTransaction(db,p.projectId,r.revisionId,{},u"scope-publication",0,authorizer);QVERIFY(!stale);QVERIFY2(stale.error().code==DbErrorCode::Conflict,qPrintable(stale.error().diagnosticCode));QVERIFY(db.rollback());
+        auto refreshed=scope->preparePlan(p.projectId,r.revisionId,u"scope-refreshed",{5},authorizer);QVERIFY2(refreshed,refreshed?"":qPrintable(refreshed.error().diagnosticCode));QVERIFY(refreshed.value().graphSha256!=prepared.value().graphSha256);QCOMPARE(refreshed.value().versions.iamVersion,quint64(2));
+        confirmed=scope->confirmPlan(p.projectId,u"scope-refreshed",1,refreshed.value().graphSha256,u"scope-confirm-refreshed",authorizer);QVERIFY2(confirmed,confirmed?"":qPrintable(confirmed.error().diagnosticCode));
+        QVERIFY(exec("UPDATE iam_subject_role_scope_bindings SET valid_until=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 SECOND) WHERE binding_id='scope-manager'"));QTest::qWait(1100);QVERIFY(db.transaction());auto expired=MySqlEquipmentScopeRepository::installInTransaction(db,p.projectId,r.revisionId,{},u"scope-publication",0,authorizer);QVERIFY(!expired);QCOMPARE(expired.error().code,DbErrorCode::PermissionDenied);QVERIFY(db.rollback());QVERIFY(exec("UPDATE iam_subject_role_scope_bindings SET valid_until=NULL WHERE binding_id='scope-manager'"));
+        QVERIFY(db.transaction());auto installed=MySqlEquipmentScopeRepository::installInTransaction(db,p.projectId,r.revisionId,{},u"scope-publication",0,authorizer);QVERIFY2(installed,installed?"":qPrintable(installed.error().diagnosticCode));QVERIFY(exec("UPDATE project_revisions SET revision_status='published',row_version=row_version+1 WHERE revision_id='scope-revision'"));QVERIFY(exec("UPDATE projects SET active_revision_id='scope-revision',project_status='active',row_version=row_version+1 WHERE project_id='scope-project'"));QVERIFY(exec("UPDATE project_publication_tasks SET task_status='completed' WHERE publication_id='scope-publication'"));auto finalAuthorization=MySqlEquipmentScopeRepository::validateInstallationAuthorizationInTransaction(db,p.projectId,r.revisionId,u"scope-publication",authorizer);QVERIFY2(finalAuthorization,finalAuthorization?"":qPrintable(finalAuthorization.error().diagnosticCode));QVERIFY(db.commit());
+        auto loaded=scope->loadCurrent(p.projectId);QVERIFY(loaded&&loaded.value());QCOMPARE(loaded.value()->graphVersion,quint64(1));QVERIFY(loaded.value()->pendingPublicationId.isEmpty());
+        auto all=scope->loadAllCurrent();QVERIFY2(all,all?"":qPrintable(all.error().diagnosticCode));
+        project::ProjectRevision next;next.projectId=p.projectId;next.revisionId="scope-inherited";next.basedOnRevisionId=r.revisionId;auto currentProject=projects.value()->findById(p.projectId);QVERIFY(currentProject&&currentProject.value());QCOMPARE(currentProject.value()->rowVersion,quint64(3));auto inheritedDraft=revisions.value()->createDraft(next,currentProject.value()->rowVersion,6);QVERIFY2(inheritedDraft,inheritedDraft?"":qPrintable(inheritedDraft.error().diagnosticCode));auto inherited=scope->assignments(p.projectId,next.revisionId);QVERIFY(inherited);QCOMPARE(inherited.value().assignments.size(),1);QCOMPARE(inherited.value().assignments[0].ownerId,device.equipmentId);QCOMPARE(inherited.value().assignments[0].rowVersion,quint64(1));
+        auto snapshot=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(snapshot);project::PackageParticipantRegistry packageRegistry;QVERIFY(project::registerProductionPackageParticipants(&packageRegistry));project::PackageRecoveryCatalogProjector projector(packageRegistry);QMap<QString,quint64> counts;auto captured=snapshot.value()->captureInstance([&](QStringView participant,QByteArrayView payload,QString *error){++counts[participant.toString()];return projector.appendValidatedRecord(participant,payload,error);});QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(37));QVERIFY(counts.value("equipment.pointAssignments")>=2);QVERIFY(counts.value("equipment.scopeSecurity")>=3);QVERIFY(counts.value("equipment.scopePlans")>=2);QVERIFY(counts.value("equipment.scopeOperations")>=5);project::PackageRecoveryCatalog packageCatalog;QString packageError;QVERIFY2(projector.finish(37,true,&packageCatalog,&packageError),qPrintable(packageError));QCOMPARE(packageCatalog.participants.size(),40);
+        sql.finish();db.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureName);
+}
+
 QTEST_GUILESS_MAIN(MySqlEquipmentTest)
 #include "test_mysql_equipment.moc"

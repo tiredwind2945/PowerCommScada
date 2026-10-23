@@ -23,7 +23,7 @@ PackageParticipantRegistry registry(quint32 schema=32){PackageParticipantRegistr
 PackageManifest manifest(const QVector<PackageEntry>&entries,quint32 schema=31){
     PackageManifest m;m.packageId="source-package";m.formatVersion=2;m.scope=PackageScope::Instance;m.packageType=PackageCoverage::FullBackup;m.producerVersion="test";m.sourceDeploymentId="source-deployment";m.sourceIdentityDomainId="source-domain";m.sourceSchemaVersion=schema;m.exportBoundaryUtc=Now;m.security={true,"AES-256-GCM","source.package.key.v1"};
     m.projects={{"project-a",{},7,{},hash(payload()+'\n')}};const auto empty=hash(QByteArrayView{});m.identitySnapshot={0,0,0,empty,empty};m.entries=entries;
-    for(const auto&d:registry(schema).descriptors())m.modules.append({d.participantId,d.schemaVersion,true});
+    for(const auto&d:registry(schema).descriptors())m.modules.append({d.participantId,productionPackageParticipantSchemaVersion(d,m.sourceSchemaVersion),true});
     for(const auto&e:entries)m.watermarks.append({e.participantId,{},{},{},0,e.recordCount,e.sha256});return m;
 }
 PackageRecoveryGeneration generation(QByteArray bytes=payload()){

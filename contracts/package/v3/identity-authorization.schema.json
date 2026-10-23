@@ -1,0 +1,340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Identity authorization package v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "roles",
+    "bindings"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "identityAuthorization"
+    },
+    "schemaVersion": {
+      "const": 3
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "roleId",
+          "name",
+          "permissions",
+          "enabled",
+          "rowVersion",
+          "createdAt",
+          "updatedAt",
+          "delegablePermissions"
+        ],
+        "properties": {
+          "roleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "permissions": {
+            "type": "array",
+            "maxItems": 63,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "workspace.ops.enter",
+                "workspace.engineering.enter",
+                "workspace.diagnostics.enter",
+                "point.read",
+                "screen.view",
+                "alarm.read",
+                "alarm.export",
+                "alarm.ack",
+                "alarm.shelve",
+                "event.read",
+                "event.export",
+                "history.read",
+                "history.export",
+                "control.request",
+                "control.read",
+                "control.edit",
+                "control.approve",
+                "control.cancel",
+                "project.read",
+                "project.edit",
+                "equipment.read",
+                "equipment.edit",
+                "project.structure.edit",
+                "channel.edit",
+                "point.edit",
+                "forwarding.read",
+                "forwarding.edit",
+                "screen.edit",
+                "rule.edit",
+                "project.validate",
+                "project.publish",
+                "project.rollback",
+                "project.export",
+                "project.import",
+                "backup.full.export",
+                "backup.full.restore",
+                "iam.user.read",
+                "identity.password.change_self",
+                "iam.user.manage",
+                "iam.user.reset_password",
+                "iam.member.manage",
+                "iam.session.read",
+                "iam.session.revoke",
+                "iam.role.read",
+                "iam.role.manage",
+                "iam.import",
+                "iam.export",
+                "iam.system.manage",
+                "iam.system.read",
+                "secret.use",
+                "secret.import",
+                "secret.export",
+                "diagnostics.read",
+                "logs.read",
+                "protocol.trace",
+                "network.test",
+                "channel.restart",
+                "protocol.interrogate",
+                "protocol.timeSync",
+                "simulation.manage",
+                "deployment.manage",
+                "project.activate",
+                "database.configure",
+                "audit.read",
+                "audit.export"
+              ]
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "rowVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delegablePermissions": {
+            "type": "array",
+            "maxItems": 63,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "workspace.ops.enter",
+                "workspace.engineering.enter",
+                "workspace.diagnostics.enter",
+                "point.read",
+                "screen.view",
+                "alarm.read",
+                "alarm.export",
+                "alarm.ack",
+                "alarm.shelve",
+                "event.read",
+                "event.export",
+                "history.read",
+                "history.export",
+                "control.request",
+                "control.read",
+                "control.edit",
+                "control.approve",
+                "control.cancel",
+                "project.read",
+                "project.edit",
+                "equipment.read",
+                "equipment.edit",
+                "project.structure.edit",
+                "channel.edit",
+                "point.edit",
+                "forwarding.read",
+                "forwarding.edit",
+                "screen.edit",
+                "rule.edit",
+                "project.validate",
+                "project.publish",
+                "project.rollback",
+                "project.export",
+                "project.import",
+                "backup.full.export",
+                "backup.full.restore",
+                "iam.user.read",
+                "identity.password.change_self",
+                "iam.user.manage",
+                "iam.user.reset_password",
+                "iam.member.manage",
+                "iam.session.read",
+                "iam.session.revoke",
+                "iam.role.read",
+                "iam.role.manage",
+                "iam.import",
+                "iam.export",
+                "iam.system.manage",
+                "iam.system.read",
+                "secret.use",
+                "secret.import",
+                "secret.export",
+                "diagnostics.read",
+                "logs.read",
+                "protocol.trace",
+                "network.test",
+                "channel.restart",
+                "protocol.interrogate",
+                "protocol.timeSync",
+                "simulation.manage",
+                "deployment.manage",
+                "project.activate",
+                "database.configure",
+                "audit.read",
+                "audit.export"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bindingId",
+          "subjectType",
+          "subjectId",
+          "roleId",
+          "projectId",
+          "scopeType",
+          "scopeId",
+          "validFrom",
+          "validUntil",
+          "enabled",
+          "rowVersion",
+          "createdAt",
+          "updatedAt",
+          "scopeMatchPolicy"
+        ],
+        "properties": {
+          "bindingId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "subjectType": {
+            "enum": [
+              "human_user",
+              "system"
+            ]
+          },
+          "subjectId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "roleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "projectId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "scopeType": {
+            "enum": [
+              "project",
+              "station",
+              "area",
+              "equipment",
+              "point"
+            ]
+          },
+          "scopeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "validFrom": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": ""
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "validUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": ""
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "rowVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scopeMatchPolicy": {
+            "type": "string",
+            "enum": [
+              "exact_v1",
+              "descendant_read_v1"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "scopeMatchPolicy": {
+                  "const": "descendant_read_v1"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "scopeType": {
+                  "enum": [
+                    "station",
+                    "area",
+                    "equipment"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

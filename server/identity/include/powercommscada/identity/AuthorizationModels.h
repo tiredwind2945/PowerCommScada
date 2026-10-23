@@ -44,6 +44,7 @@ struct SubjectRoleScopeBinding
     quint64 rowVersion = 1;
     QDateTime createdAtUtc;
     QDateTime updatedAtUtc;
+    ScopeMatchPolicy scopeMatchPolicy = ScopeMatchPolicy::ExactV1;
 
     bool operator==(const SubjectRoleScopeBinding &other) const;
 };

@@ -12,6 +12,7 @@
 #include "powercommscada/project/ControlPackageCodec.h"
 #include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/EquipmentOperationPackageCodec.h"
+#include "powercommscada/project/EquipmentScopePackageCodec.h"
 #include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
 #include "powercommscada/project/EventHistorySamplePackageCodec.h"
 #include "powercommscada/project/EventInputPackageCodec.h"
@@ -42,6 +43,8 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
         NodeRuntimeArtifactPackageCodec::descriptor(), PublicationTaskPackageCodec::descriptor(),
         ForwardingConfigurationPackageCodec::descriptor(), ForwardingOperationPackageCodec::descriptor(),
         EquipmentDirectoryPackageCodec::descriptor(), EquipmentOperationPackageCodec::descriptor(),
+        PointAssignmentPackageCodec::descriptor(), EquipmentScopeSecurityPackageCodec::descriptor(),
+        EquipmentScopePlanPackageCodec::descriptor(), EquipmentScopeOperationPackageCodec::descriptor(),
         ScreenScenePackageCodec::descriptor(), IdentityPackageCodec::descriptor(),
         AuthorizationPackageCodec::descriptor(), SystemSubjectPackageCodec::descriptor(),
         IdentityDirectoryPackageCodec::descriptor(), IdentityAuditPackageCodec::descriptor(),
@@ -70,6 +73,14 @@ bool registerProductionPackageParticipants(PackageParticipantRegistry *registry,
     if (!candidate.resolveOrder(PackageCoverage::FullBackup, &ordered, error)) return false;
     *registry = std::move(candidate);
     return true;
+}
+
+quint32 productionPackageParticipantSchemaVersion(const PackageParticipantDescriptor &descriptor,
+                                                 quint32 sourceSchemaVersion)
+{
+    if (descriptor.participantId == u"identity.authorization" && sourceSchemaVersion && sourceSchemaVersion < 37)
+        return 2;
+    return descriptor.schemaVersion;
 }
 
 } // namespace powercommscada::project
