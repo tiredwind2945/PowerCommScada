@@ -196,14 +196,41 @@ private slots:
         simulator.start(QStringLiteral(SIMULATOR_EXECUTABLE), {"--config", configuration, "--state-dir", directory->path()});
         QVERIFY(simulator.waitForFinished(15000)); QCOMPARE(simulator.exitCode(), 4); QVERIFY(!runtimeStatus().value("ready").toBool());
     }
-    void counterWireSemanticsAndExplicitExportRejection() {
+    void counterWireSemanticsAndAcquisitionExport() {
         auto object = example(); auto device = object["devices"].toArray()[0].toObject();
         auto point = device["points"].toArray()[7].toObject(); point["id"] = "104.counter";
         point["typeId"] = 15; point["value"] = 2147483647;
         device["points"] = QJsonArray{point}; object["devices"] = QJsonArray{device};
         QVERIFY(startSimulator(object)); SimulatorConfig config; QString error;
         QVERIFY(loadConfig(configuration, &config, &error));
-        QVERIFY(acquisitionProject(config, &error).isEmpty()); QVERIFY(error.contains("typeId 15"));
+        QCOMPARE(config.devices.size(), 1);
+        QCOMPARE(config.devices.front().points.size(), 1);
+        const auto &counter = config.devices.front().points.front();
+        QCOMPARE(counter.id, QString("104.counter"));
+        QVERIFY(counter.kind == PointKind::Integer);
+        QCOMPARE(counter.value.toLongLong(), qint64(2147483647));
+        const auto project = acquisitionProject(config, &error);
+        QVERIFY2(!project.isEmpty(), qPrintable(error));
+        const auto decoded = PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(project).toJson());
+        QVERIFY(decoded);
+        const auto &model = decoded.value();
+        QCOMPARE(model.points.size(), 1);
+        QCOMPARE(model.points.front().id.value, counter.id);
+        QVERIFY(model.points.front().kind == PowerComm::App::PointKind::Measurement);
+        QVERIFY(model.points.front().valueType == PowerComm::App::ValueType::Integer);
+        QCOMPARE(model.bindings.size(), 1);
+        const auto &binding = model.bindings.front();
+        QCOMPARE(binding.id.value, QString("input.104.counter"));
+        QCOMPARE(binding.pointId.value, counter.id);
+        QCOMPARE(binding.channelId.value, config.devices.front().id);
+        QVERIFY(binding.mode == PowerComm::App::BindingMode::DataInput);
+        const auto *address = std::get_if<PowerComm::App::Iec104Address>(&binding.address);
+        QVERIFY(address);
+        QCOMPARE(address->ioa, quint32(8));
+        QCOMPARE(address->typeId, quint8(15));
+        const auto validation = PowerComm::App::ProjectValidator{}.validate(model);
+        for (const auto &issue : validation.issues) qWarning() << issue.objectId << issue.fieldPath << issue.message;
+        QVERIFY(validation.isValid());
         PowerComm::Iec104::Iec104Client observer;
         bool received = false;
         connect(&observer, &PowerComm::Iec104::Iec104Client::frameReceived, this, [&](const QByteArray &bytes) {
@@ -213,6 +240,17 @@ private slots:
         });
         observer.connectTo("127.0.0.1", quint16(device["port"].toInt()));
         QVERIFY(wait([&] { return received; }));
+    }
+    void rejectsUnsupportedCounterCp24Configuration() {
+        auto object = example();
+        auto device = object["devices"].toArray()[0].toObject();
+        auto point = device["points"].toArray()[7].toObject();
+        point["id"] = "104.counter"; point["typeId"] = 16; point["value"] = 2147483647;
+        device["points"] = QJsonArray{point}; object["devices"] = QJsonArray{device};
+        QVERIFY(write(configuration, object));
+        SimulatorConfig config; QString error;
+        QVERIFY(!loadConfig(configuration, &config, &error));
+        QVERIFY2(error.contains("Unsupported typeId/kind"), qPrintable(error));
     }
     void realForwardAcquisitionAndRecovery() {
         QVERIFY(startSimulator(example())); SimulatorConfig config; QString error;

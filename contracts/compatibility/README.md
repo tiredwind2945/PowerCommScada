@@ -12,7 +12,7 @@
 - `web/shared/binding-ui/` 包声明、React 组件、字段模型与 CSS。
 
 `verify_compatibility.py` 检查统一产品/App 版本、Framework 模型声明、发布消息协议/模型、
-共享包版本、`web/forward/package.json` 的本仓 `file:../shared/…` 路径、精确 peer 版本及上述摘要。
+共享包版本、`web/package.json` 的本仓 `file:shared/…` 路径、精确 peer 版本及上述摘要。
 Forward 本地管理契约独立保存在 `contracts/forward/management/v1/`；它与纳管协议不互相替代。
 
 ```sh

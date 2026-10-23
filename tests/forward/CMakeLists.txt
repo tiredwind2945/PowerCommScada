@@ -58,12 +58,12 @@ if(UNIX)
     add_test(NAME powercommforwarder_management_api_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/management_api_test.py
             --executable $<TARGET_FILE:powercommforwarder>
-            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+            --web-root ${POWERCOMM_WEB_OUTPUT}/forward)
     set_tests_properties(powercommforwarder_management_api_tests PROPERTIES TIMEOUT 120)
     add_test(NAME powercommforwarder_point_import_api_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/point_import_api_test.py
             --executable $<TARGET_FILE:powercommforwarder>
-            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+            --web-root ${POWERCOMM_WEB_OUTPUT}/forward)
     set_tests_properties(powercommforwarder_point_import_api_tests PROPERTIES TIMEOUT 120)
     add_test(NAME powercommforwarder_forward_policy_api_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/forward_policy_api_test.py
@@ -72,17 +72,17 @@ if(UNIX)
     add_test(NAME powercommforwarder_storage_api_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/storage_api_test.py
             --executable $<TARGET_FILE:powercommforwarder>
-            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+            --web-root ${POWERCOMM_WEB_OUTPUT}/forward)
     set_tests_properties(powercommforwarder_storage_api_tests PROPERTIES TIMEOUT 120)
     add_test(NAME powercommforwarder_forward_queue_maintenance_api_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/forward_queue_maintenance_api_test.py
             --executable $<TARGET_FILE:powercommforwarder>
-            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+            --web-root ${POWERCOMM_WEB_OUTPUT}/forward)
     set_tests_properties(powercommforwarder_forward_queue_maintenance_api_tests PROPERTIES TIMEOUT 120)
     add_test(NAME powercommforwarder_iec61850_api_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/iec61850_api_test.py
             --executable $<TARGET_FILE:powercommforwarder>
-            --web-root ${PROJECT_SOURCE_DIR}/web/forward/dist/client)
+            --web-root ${POWERCOMM_WEB_OUTPUT}/forward)
     set_tests_properties(powercommforwarder_iec61850_api_tests PROPERTIES TIMEOUT 120)
     add_test(NAME powercommforwarder_config_authority_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/config_authority_test.py
@@ -99,7 +99,7 @@ set_target_properties(powercommforwarder_iec104_acceptance PROPERTIES AUTOMOC ON
 target_link_libraries(powercommforwarder_iec104_acceptance PRIVATE powercommforwarder_core Qt6::Test)
 target_compile_definitions(powercommforwarder_iec104_acceptance PRIVATE
     FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
-    FORWARDER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web/forward/dist/client")
+    FORWARDER_WEB_ROOT="${POWERCOMM_WEB_OUTPUT}/forward")
 add_dependencies(powercommforwarder_iec104_acceptance powercommforwarder)
 add_test(NAME powercommforwarder_iec104_acceptance COMMAND powercommforwarder_iec104_acceptance)
 set_tests_properties(powercommforwarder_iec104_acceptance PROPERTIES TIMEOUT 180)
@@ -136,7 +136,7 @@ set_target_properties(powercommforwarder_iec61850_acceptance PROPERTIES AUTOMOC 
 target_link_libraries(powercommforwarder_iec61850_acceptance PRIVATE powercommforwarder_core Qt6::Test)
 target_compile_definitions(powercommforwarder_iec61850_acceptance PRIVATE
     FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
-    FORWARDER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web/forward/dist/client"
+    FORWARDER_WEB_ROOT="${POWERCOMM_WEB_OUTPUT}/forward"
     FORWARDER_IEC61850_SCD="${CMAKE_CURRENT_SOURCE_DIR}/data/iec61850_minimal.scd")
 add_dependencies(powercommforwarder_iec61850_acceptance powercommforwarder)
 add_test(NAME powercommforwarder_iec61850_acceptance COMMAND powercommforwarder_iec61850_acceptance)
@@ -154,9 +154,10 @@ add_test(NAME powercommforwarder_configuration_repository_tests COMMAND powercom
 set_tests_properties(powercommforwarder_configuration_repository_tests PROPERTIES TIMEOUT 30)
 
 add_test(NAME powercommforwarder_web_management_tests
-    COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web/forward" run test:management)
+    COMMAND "${POWERCOMM_WEB_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web" run test:forward)
 add_test(NAME powercommforwarder_web_sites_tests
-    COMMAND "${POWERCOMM_FORWARD_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web/forward" run test:sites)
+    COMMAND "${CMAKE_COMMAND}" -E env "POWERCOMM_WEB_TEST_OUTPUT=${POWERCOMM_WEB_OUTPUT}/forward"
+        "${POWERCOMM_WEB_NPM_EXECUTABLE}" --prefix "${PROJECT_SOURCE_DIR}/web" run test:sites)
 set_tests_properties(powercommforwarder_web_management_tests powercommforwarder_web_sites_tests PROPERTIES TIMEOUT 60)
 
 add_executable(powercommforwarder_control_simulation_tests control_simulation_tests.cpp)

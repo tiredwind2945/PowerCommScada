@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLE = ROOT / ".build/linux/server/forward/powercomm-forwarderd"
-WEB_ROOT = ROOT / "web/forward/dist/client"
+WEB_ROOT = ROOT / ".build/linux/web/forward"
 
 
 def available_port():
@@ -628,17 +628,59 @@ class ManagementApiTests(unittest.TestCase):
         self.assertIn(b"<html", body.lower())
         self.assertEqual(headers["Cache-Control"], "no-cache")
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
-        status, headers, _ = self.service.request("/assets/brand-mark.png", authenticated=False)
-        self.assertEqual(status, 200)
-        self.assertEqual(headers["Cache-Control"], "no-cache")
-        for extension in ("js", "css"):
-            asset = next((self.web_root / "assets").glob(f"index-*.{extension}"))
-            with self.subTest(asset=asset.name):
-                status, headers, _ = self.service.request(f"/assets/{asset.name}", authenticated=False)
+        manifest = json.loads((self.web_root / "web-build.json").read_text())
+        for asset in manifest["assets"]:
+            with self.subTest(asset=asset["url"]):
+                status, headers, body = self.service.request(asset["url"], authenticated=False)
                 self.assertEqual(status, 200)
-                self.assertEqual(headers["Cache-Control"], "public, max-age=31536000, immutable")
-        status, _, _ = self.service.request("/settings", authenticated=False, headers={"Accept": "text/html"})
+                self.assertEqual(hashlib.sha256(body).hexdigest(), asset["sha256"])
+                self.assertEqual(headers["Content-Type"], asset["mimeType"])
+        for route in manifest["documentRoutes"]:
+            status, _, body = self.service.request(route, authenticated=False, headers={"Accept": "text/html"})
+            self.assertEqual(status, 200)
+            self.assertIn(b"<html", body.lower())
+        for route in ("/unregistered-document", "/ops", "/assets/unregistered", "/web-build.json"):
+            self.assertEqual(self.service.request(route, authenticated=False)[0], 404)
+
+    def test_web_host_and_context_preserve_local_identity_boundary(self):
+        status, headers, raw = self.service.request("/api/v1/web/host", authenticated=False)
         self.assertEqual(status, 200)
+        host = json.loads(raw)
+        self.assertEqual(host["schemaVersion"], "1")
+        self.assertEqual(host["hostKind"], "forwardLocal")
+        self.assertEqual(host["authKind"], "bearerToken")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("user", host)
+        self.assertNotIn("workspaces", host)
+        self.assertEqual(self.service.request("/api/v1/web/context", authenticated=False)[0], 401)
+        status, _, raw = self.service.request("/api/v1/web/context")
+        self.assertEqual(status, 200)
+        context = json.loads(raw)
+        self.assertEqual(context["configAuthority"], "localForward")
+        self.assertEqual(context["workspaces"], [{"id":"forward", "name":"采集转发", "entryPath":"/"}])
+        self.assertNotIn("authzVersion", context)
+        self.assertNotIn("history", context["modules"])
+        self.assertNotIn(self.service.token, raw.decode())
+        self.assertEqual(self.service.request("/api/v1/web/host?hostKind=scada", authenticated=False)[0], 400)
+        self.assertEqual(self.service.request("/api/v1/web/context?projectId=other")[0], 400)
+
+    def test_web_manifest_host_or_hash_mismatch_refuses_startup(self):
+        self.service.stop()
+        path = self.web_root / "web-build.json"
+        manifest = json.loads(path.read_text())
+        original = copy.deepcopy(manifest)
+        for mutation in ("host", "hash"):
+            candidate = copy.deepcopy(original)
+            if mutation == "host": candidate["hostKind"] = "scada"
+            else: candidate["assets"][0]["sha256"] = "0" * 64
+            path.write_text(json.dumps(candidate))
+            failed = OwnedService(self.directory / mutation, self.web_root)
+            failed.directory.mkdir()
+            try:
+                with self.subTest(mutation=mutation), self.assertRaisesRegex(AssertionError, "exited at startup"):
+                    failed.start()
+            finally:
+                failed.stop()
 
     def test_draft_conflict_and_validation_preserve_running_authority(self):
         original = self.api("/api/v1/config")

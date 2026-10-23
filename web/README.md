@@ -1,33 +1,27 @@
-# Web 工作区
+# 统一 Web
 
-目标是一套完整 Web 应用，包含公共采集转发配置及 SCADA 页面；`FORWARD` 构建只装配公共模块，`SCADA` 构建加入 SCADA 业务。页面、外壳和视觉规范统一，宿主适配分别遵守独立 Forward 与 SCADA 的身份及配置权威。决定与待实现范围见 [ADR-0004](../docs/architecture/ADR-0004-统一Web与产品能力裁剪.md)。下述两个现有入口是过渡实现，尚未完成统一构建和能力装配。
+一个 React AppShell、一个根依赖锁、两份静态宿主装配。Forward 用本地内存管理令牌，SCADA 用原账号会话与逐次授权；页面请求当前同源服务，不在 SCADA 浏览器中直连节点。
 
-当前 SCADA Web 采用一个应用外壳、统一登录和三个工作区。首个纵向切片使用无第三方运行时依赖的 HTML/CSS/JavaScript，并作为 Qt Resource 随服务端打包：已实现 `/login`、会话恢复、零/单/多工作区分流、工作区占位外壳和安全退出。它只消费服务端身份契约，不在浏览器硬编码角色或权限，也不把会话/CSRF 令牌写入 localStorage。
+```sh
+npm --prefix web ci
+npm --prefix web run build
+npm --prefix web run verify:build
+npm --prefix web test
+npm --prefix web run test:forward
+npm --prefix web run test:sites
+```
 
-| 路径 | 入口 | 职责 |
-| --- | --- | --- |
-| `shell/` | `/login`、`/workspaces` | 登录、零/单/多工作区分流、公共布局、工程上下文、任务中心 |
-| `workspaces/ops/` | `/ops` | 运行画面、点值、告警、SOE、趋势和受控操作 |
-| `workspaces/engineering/` | `/engineering` | 草稿、通道/点表、设备、画面、规则、发布与工程包 |
-| `workspaces/diagnostics/` | `/diagnostics` | 健康、日志、链路、受限诊断及维护任务 |
-| `features/` | 无独立入口 | 通道、点表、转发、场景等共享业务组件；不能持有数据库或设备连接 |
-| `forward/` | Forward 服务根路径 | 独立转发部署的 React/Vite 管理端，含真实连接入口和显式演示模式 |
-| `shared/` | 无独立入口 | 版本化通信输入、通道、点位及绑定组件，供本仓两个应用复用 |
+手动构建生成 `web/dist/forward` 和 `web/dist/scada`。统一 CMake 构建只调用一次根构建，生成 `.build/linux/web/{forward,scada}`；Forward 安装静态目录，SCADA 用生成清单在构建阶段嵌入 QRC。不要再在 `web/forward` 执行 npm；该目录只保留本地宿主业务模块及其回归测试。
 
-路由只影响导航，不形成授权。每个 API、任务、下载和订阅由服务端按动作与数据范围验证。工作区选择只由服务端返回的有效工作区数量决定。
+`app` 拥有登录、工作区、账号和路由；`hosts` 按服务端契约适配身份及配置权威；`features/common` 与版本化 `shared` 组件复用采集/点表/绑定/配置工作台。原生 SCADA 业务 controller 与辅控渲染器由宿主挂载/更新/销毁，不拥有第二套登录或浏览器路由。
 
-当前工程工作区已有草稿、IEC104 通道/点位和授权发布切片；运行工作区已有按名称选择的通道点表、单页批量实时订阅和独立历史入口，调试工作区仍是占位。具体范围见各目录 README，不能将切片当作完整业务能力。
+正式构建生成资源 URL/MIME/摘要清单及实际模块图。Forward 禁止 SCADA 专属模块和演示数据；不能只通过菜单隐藏裁剪。未知文档、资源和 API 不回退首页，资源与宿主/契约不匹配时停止装配。
 
-2026-10-12 新增 `features/screens/` 场景模块，工程区编辑监控图/主接线图草稿，运行区查看服务端当前已发布场景。二者共用 SVG 渲染和版本化 JSON，支持电气/基础图元、布局、分组、撤销重做、图片资源与逻辑点绑定。运行按当前画面最多 32 个不同绑定点复用授权实时查询/订阅，异常质量、断线、后台恢复及撤权显式重新同步。编辑预览不产生设备控制，静态模板不伪造真实点值。权限、CAS、资源与验收边界见 [图形场景接口](../docs/interfaces/图形场景与画面接口.md)和[实现记录](../docs/architecture/图形功能实现记录.md)。该模块仅属于 SCADA，独立 Forward 不装配画面业务。
+开发交互演示单独运行，未连接实际服务：
 
-Forward 的既有管理端已迁入 `forward/`，以后在本仓维护，依赖通过 `file:../shared/*`
-引用本仓共享包，不再依赖兄弟 Forward 仓库。独立 Forward 服务使用该管理端，SCADA
-使用统一登录与三工作区；合仓不改变服务端授权、配置归属或工作区数量分流规则。
-Forward Web 的构建与测试见 [forward/README.md](forward/README.md)，输出为
-`forward/dist/client/`，与 SCADA 原生外壳及共享组件构建分开。
+```sh
+npm --prefix web run dev:preview
+npm --prefix web run build:preview
+```
 
-长期实现路线为 TypeScript + React/Vite，收敛为同一产品应用；当前原生 JS 外壳按切片迁移。先复用 `shared/communication-inputs/` 版本化无框架包：两个宿主共享端口、公共地址和 IOA 约束，身份、事务及发布语义差异通过适配显式保留。共享包不持有身份、权限或配置写入状态。[ADR-0002](../docs/architecture/ADR-0002-跨仓兼容与Web复用.md) 记录了原跨仓复用背景；当前源码已在单仓维护。组件、图表、场景库仍须逐项锁定版本、许可证和离线资源策略，迁移保持登录契约、工作区数量分流与 CSP/同源安全边界。
-
-## 交互评审原型
-
-[辅控交互原型](prototypes/aux-control-review/README.md) 保存首页、六个辅控子模块与主题布局的演示源码，可独立本地预览；不纳入正式产品构建，也不表示相应业务已接入服务端。
+演示资源仅在 `dist/dev-preview`，不参与生产构建或安装。生产辅控渲染器复用的历史原型目录资产仍是正式业务资源，不能按目录名称整体删除。真实能力以对应专项记录为准，统一外壳不提升设备模型、控制、恢复或容量成熟度。

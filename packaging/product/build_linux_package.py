@@ -65,9 +65,12 @@ def validate_build_origin(root: Path, build: Path, release: bool = False) -> Non
 def validate_committed_sources(root: Path) -> None:
     legacy.validate_committed_product_sources(root)
     required = ["CMakeLists.txt", "CMakePresets.json", "server/CMakeLists.txt"]
-    for directory in ("packaging/product", "contracts/deployment"):
-        required.extend(path.relative_to(root).as_posix() for path in (root / directory).rglob("*")
-                        if path.is_file() and "__pycache__" not in path.parts)
+    # Every non-ignored implementation input in the unified product must belong
+    # to the reviewed commit, including host registries, workers and build tools.
+    inputs = subprocess.check_output(["git", "-C", str(root), "ls-files", "--cached",
+        "--others", "--exclude-standard", "-z", "--", "server", "web", "contracts",
+        "packaging", "install", "config"])
+    required.extend(name for name in inputs.decode().split("\0") if name)
     for name in required:
         result = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"HEAD:{name}"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -183,16 +186,15 @@ def main(argv=None) -> int:
         raise ValueError("Release requires reviewed baseline, clean sources and exact Framework lock")
     compatibility = compatibility_evidence(root, framework, allow_development=args.development_evidence)
     if args.release:
-        for web in ("web", "web/forward"):
-            subprocess.run(["npm", "--prefix", str(root / web), "ci"], check=True)
-        # Ignored, newer-than-source outputs must not survive a release rebuild.
-        subprocess.run(["npm", "--prefix", str(root / "web/forward"), "run", "build"], check=True)
-        for relative in ("server/app/web/channel-ui.js", "server/app/web/channel-ui.css",
-                         "server/app/web/assets/cad-layout-worker.js"):
-            (build / relative).unlink(missing_ok=True)
+        subprocess.run(["npm", "--prefix", str(root / "web"), "ci"], check=True)
+        # Force one complete rebuild of both hosts; ignored output cannot bypass
+        # a release rebuild merely by carrying a newer timestamp.
+        (build / "web/build.stamp").unlink(missing_ok=True)
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cmake", "--build", str(build), "--parallel", str(args.parallel)], check=True)
+    subprocess.run(["node", str(root / "web/scripts/verify-host-builds.mjs"),
+                    str(build / "web")], check=True)
     with tempfile.TemporaryDirectory(prefix="powercomm-product-", dir=output) as temporary:
         stage = Path(temporary) / "payload"
         owners, origins = stage_payload(root, build, qt, stage)
@@ -214,7 +216,7 @@ def main(argv=None) -> int:
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         required = {
             "Forward": ["bin/powercomm-forwarderd", "bin/powercomm-launch", "bin/powercomm-runtime-probe",
-                        "bin/powercomm-product-runtime-probe", "web/index.html", "plugins/sqldrivers/libqsqlite.so",
+                        "bin/powercomm-product-runtime-probe", "web/index.html", "web/web-build.json", "plugins/sqldrivers/libqsqlite.so",
                         "plugins/tls/libqopensslbackend.so"],
             "Scada": ["bin/powercommscada-server", "bin/powercomm-scada-launch", "bin/powercomm-product-runtime-probe",
                       "bin/powercommscada-migrate-mysql", "bin/powercommscada-package-capture",
@@ -222,11 +224,11 @@ def main(argv=None) -> int:
         }
         for names in required.values():
             names.extend("share/powercomm/product/" + name for name in ("deploy.py", "package.py", "runtime.py"))
-        web = json.loads((root / "web/forward/package.json").read_text())
+        web = json.loads((root / "web/package.json").read_text())
         manifest = {
             "schemaVersion": 2, "product": "PowerCommSCADA", "productVersion": versions["Scada"],
             "packageId": f"{versions['Scada']}-{sources['product']['revision'][:12]}-{timestamp}",
-            "build": {"layoutVersion": 1, "configuration": legacy.cmake_cache(build, "CMAKE_BUILD_TYPE")},
+            "build": {"layoutVersion": 1, "webHostContractVersion": "1", "configuration": legacy.cmake_cache(build, "CMAKE_BUILD_TYPE")},
             "components": list(COMPONENTS), "requiredFiles": required,
             "forwarderVersion": versions["Forward"], "scadaVersion": versions["Scada"],
             "apiVersion": lock["apiVersion"], "webVersion": web["version"],

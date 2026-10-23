@@ -93,33 +93,33 @@ def verify(scada: Path, framework: Path) -> dict:
     require_equal("shared Web package", package["name"], "@powercomm/communication-inputs")
     require_equal("shared Web version", package["version"], row["sharedWebVersion"])
     # A local versioned package is a build input; runtime never accesses the other checkout.
-    dependency = load(scada / "web/forward/package.json")["dependencies"].get(package["name"], "")
+    dependency = load(scada / "web/package.json")["dependencies"].get(package["name"], "")
     if not dependency.startswith("file:"):
         raise ValueError("Shared Web contract must select the reviewed local package")
-    if (scada / "web/forward" / dependency[5:]).resolve() != shared.resolve():
+    if (scada / "web" / dependency[5:]).resolve() != shared.resolve():
         raise ValueError("Shared Web dependency does not point to the selected SCADA checkout")
     channel_ui = scada / "web/shared/channel-ui"
     ui_package = load(channel_ui / "package.json")
     require_equal("shared channel UI package", ui_package["name"], "@powercomm/channel-ui")
     require_equal("shared channel UI version", ui_package["version"], row["sharedChannelUiVersion"])
-    ui_dependency = load(scada / "web/forward/package.json")["dependencies"].get(ui_package["name"], "")
-    if not ui_dependency.startswith("file:") or (scada / "web/forward" / ui_dependency[5:]).resolve() != channel_ui.resolve():
+    ui_dependency = load(scada / "web/package.json")["dependencies"].get(ui_package["name"], "")
+    if not ui_dependency.startswith("file:") or (scada / "web" / ui_dependency[5:]).resolve() != channel_ui.resolve():
         raise ValueError("Shared channel UI dependency does not point to the selected SCADA checkout")
     require_equal("lock shared channel UI version", selection.get("sharedChannelUiVersion"), row["sharedChannelUiVersion"])
     point_ui = scada / "web/shared/point-ui"
     point_package = load(point_ui / "package.json")
     require_equal("shared point UI package", point_package["name"], "@powercomm/point-ui")
     require_equal("shared point UI version", point_package["version"], row["sharedPointUiVersion"])
-    point_dependency = load(scada / "web/forward/package.json")["dependencies"].get(point_package["name"], "")
-    if not point_dependency.startswith("file:") or (scada / "web/forward" / point_dependency[5:]).resolve() != point_ui.resolve():
+    point_dependency = load(scada / "web/package.json")["dependencies"].get(point_package["name"], "")
+    if not point_dependency.startswith("file:") or (scada / "web" / point_dependency[5:]).resolve() != point_ui.resolve():
         raise ValueError("Shared point UI dependency does not point to the selected SCADA checkout")
     require_equal("lock shared point UI version", selection.get("sharedPointUiVersion"), row["sharedPointUiVersion"])
     binding_ui = scada / "web/shared/binding-ui"
     binding_package = load(binding_ui / "package.json")
     require_equal("shared binding UI package", binding_package["name"], "@powercomm/binding-ui")
     require_equal("shared binding UI version", binding_package["version"], row["sharedBindingUiVersion"])
-    binding_dependency = load(scada / "web/forward/package.json")["dependencies"].get(binding_package["name"], "")
-    if not binding_dependency.startswith("file:") or (scada / "web/forward" / binding_dependency[5:]).resolve() != binding_ui.resolve():
+    binding_dependency = load(scada / "web/package.json")["dependencies"].get(binding_package["name"], "")
+    if not binding_dependency.startswith("file:") or (scada / "web" / binding_dependency[5:]).resolve() != binding_ui.resolve():
         raise ValueError("Shared binding UI dependency does not point to the selected SCADA checkout")
     require_equal("lock shared binding UI version", selection.get("sharedBindingUiVersion"), row["sharedBindingUiVersion"])
     require_equal("point UI binding peer version", point_package.get("peerDependencies", {}).get("@powercomm/binding-ui"), row["sharedBindingUiVersion"])

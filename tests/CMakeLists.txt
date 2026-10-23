@@ -4,6 +4,8 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
+    add_test(NAME powercomm_web_host_contract
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_web_host.py")
     add_test(NAME powercommscada_contract_deployment
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_deployment.py")
     set_tests_properties(powercommscada_contract_deployment PROPERTIES TIMEOUT 30)
@@ -169,4 +171,9 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_identity_audit_v29.py")
     add_test(NAME powercommscada_contracts_audit_archive
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_archive.py")
+endif()
+
+if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercomm_web_host_resource_closure
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/web/scripts/verify-host-builds.mjs" "${POWERCOMM_WEB_OUTPUT}")
 endif()

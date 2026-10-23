@@ -85,7 +85,7 @@ def _development_observations(root: Path, framework: Path) -> tuple[dict, dict, 
         raise ValueError("Framework model does not match PrepareConfig model schema")
     if type(row.get("modelSchemaVersion")) is not int or row["modelSchemaVersion"] <= 0:
         raise ValueError("Invalid locked model schema declaration")
-    dependencies = _CHECKER.load(root / "web/forward/package.json").get("dependencies")
+    dependencies = _CHECKER.load(root / "web/package.json").get("dependencies")
     if not isinstance(dependencies, dict):
         raise ValueError("Missing Forward Web dependencies")
     packages = {}
@@ -99,7 +99,7 @@ def _development_observations(root: Path, framework: Path) -> tuple[dict, dict, 
         _version(selection.get(field), "locked selection " + field)
         dependency = dependencies.get(name)
         if (not isinstance(dependency, str) or not dependency.startswith("file:")
-                or (root / "web/forward" / dependency[5:]).resolve() != (root / "web/shared" / directory).resolve()):
+                or (root / "web" / dependency[5:]).resolve() != (root / "web/shared" / directory).resolve()):
             raise ValueError("Shared package must use its selected local dependency")
         packages[directory] = package
     peers = packages["point-ui"].get("peerDependencies")

@@ -42,14 +42,14 @@ jobs:
           if [ "$POWERCOMM_RELEASE_VERIFICATION" = true ]; then
             python3 packaging/forward/verify_dependencies.py --framework-dir "$POWERCOMM_FRAMEWORK_DIR"
           fi
-      - name: Verify both Web entries
+      - name: Verify unified Web and host boundaries
         run: |
           npm --prefix web ci
           npm --prefix web test
-          npm --prefix web/forward ci
-          npm --prefix web/forward run build
-          npm --prefix web/forward run test:sites
-          npm --prefix web/forward run test:management
+          npm --prefix web run build
+          npm --prefix web run verify:build
+          npm --prefix web run test:sites
+          npm --prefix web run test:forward
       - name: Verify delivery tools
         run: |
           python3 -m unittest discover -s packaging/forward/tests -v

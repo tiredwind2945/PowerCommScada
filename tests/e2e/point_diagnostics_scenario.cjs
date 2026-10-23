@@ -26,6 +26,9 @@ async function read(context, origin) {
 }
 exports.verifyPublished = async ({page, context, origin, clickApi, until}) => {
   await page.goto(`${origin}/diagnostics`);
+  await page.waitForURL(url=>url.pathname==="/workspaces");
+  await page.locator('#workspace-list a[href="/diagnostics"]').click();
+  await page.waitForURL(url=>url.pathname==="/diagnostics");
   const panel = page.locator("#point-diagnostics-root");
   await panel.getByLabel("诊断工程 ID", {exact: true}).fill("default-project");
   await panel.getByLabel("诊断逻辑点 ID", {exact: true}).fill("loop-point");
@@ -48,6 +51,9 @@ exports.verifyPublished = async ({page, context, origin, clickApi, until}) => {
   await until(() => panel.textContent(), text => !text.includes("本次连接声明版本") && text.includes("不存在"),
     "missing point clears previous diagnostic result");
   await page.goto(`${origin}/ops`);
+  await page.waitForURL(url=>url.pathname==="/workspaces");
+  await page.locator('#workspace-list a[href="/ops"]').click();
+  await page.waitForURL(url=>url.pathname==="/ops");
   console.log("PASS: shipped diagnostics page → same-origin published source/version/quality/time → no value → missing point clears old result");
 };
 exports.verifyOffline = async ({context, origin, until}) => {

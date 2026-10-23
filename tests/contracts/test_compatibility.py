@@ -24,11 +24,11 @@ class CompatibilityTests(unittest.TestCase):
         shutil.copyfile(ROOT / "CMakeLists.txt", self.scada / "CMakeLists.txt")
         self.write(self.framework / "app/CMakeLists.txt", "project(PowerCommApp VERSION 0.7.0 LANGUAGES CXX)")
         self.write(self.framework / "app/include/powercomm/app/model/projectmodel.h", "quint32 schemaVersion = 6;")
-        self.write_json(self.scada / "web/forward/package.json", {"dependencies": {
-            "@powercomm/communication-inputs": "file:../shared/communication-inputs",
-            "@powercomm/channel-ui": "file:../shared/channel-ui",
-            "@powercomm/point-ui": "file:../shared/point-ui",
-            "@powercomm/binding-ui": "file:../shared/binding-ui"}})
+        self.write_json(self.scada / "web/package.json", {"dependencies": {
+            "@powercomm/communication-inputs": "file:shared/communication-inputs",
+            "@powercomm/channel-ui": "file:shared/channel-ui",
+            "@powercomm/point-ui": "file:shared/point-ui",
+            "@powercomm/binding-ui": "file:shared/binding-ui"}})
         self.lock = {"compatibility": {"matrixId": "scada-0.1-forward-0.1-app-0.7-model6",
                      "sharedWebVersion": "1.0.0", "sharedChannelUiVersion": "1.0.0", "sharedPointUiVersion": "1.0.0", "sharedBindingUiVersion": "1.0.0", **compatibility.digests(self.scada)}}
         self.write_json(self.scada / "packaging/forward/dependencies.lock.json", self.lock)
@@ -104,7 +104,7 @@ class CompatibilityTests(unittest.TestCase):
             self.verify()
 
     def test_wrong_shared_point_ui_checkout_is_rejected(self):
-        path = self.scada / "web/forward/package.json"
+        path = self.scada / "web/package.json"
         package = json.loads(path.read_text())
         package["dependencies"]["@powercomm/point-ui"] = "file:../../../other-scada/web/shared/point-ui"
         self.write_json(path, package)
@@ -132,7 +132,7 @@ class CompatibilityTests(unittest.TestCase):
             self.verify()
 
     def test_wrong_shared_binding_ui_checkout_is_rejected(self):
-        path = self.scada / "web/forward/package.json"
+        path = self.scada / "web/package.json"
         package = json.loads(path.read_text())
         package["dependencies"]["@powercomm/binding-ui"] = "file:../../../other-scada/web/shared/binding-ui"
         self.write_json(path, package)
@@ -165,7 +165,7 @@ class CompatibilityTests(unittest.TestCase):
             self.verify()
 
     def test_wrong_shared_checkout_is_rejected(self):
-        self.write_json(self.scada / "web/forward/package.json", {"dependencies": {
+        self.write_json(self.scada / "web/package.json", {"dependencies": {
             "@powercomm/communication-inputs": "file:../../../other-scada/web/shared/communication-inputs"}})
         with self.assertRaisesRegex(ValueError, "selected SCADA checkout"):
             self.verify()

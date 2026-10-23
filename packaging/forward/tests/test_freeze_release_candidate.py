@@ -54,8 +54,8 @@ class FreezeReleaseCandidateTests(unittest.TestCase):
             'releaseBaseline': 'development-migration',
             'compatibility': {'matrixId': 'fixture-model6', **{name: '0' * 64 for name in freezer.DIGESTS}},
         }))
-        self.write(forwarder / 'web/forward/package.json', json.dumps({'dependencies': {
-            package: 'file:../shared/' + package.split('/')[-1]
+        self.write(forwarder / 'web/package.json', json.dumps({'dependencies': {
+            package: 'file:shared/' + package.split('/')[-1]
             for package in SCADA_SHARED_WEB_INPUTS}}))
         self.write(self.sources['framework'] / 'app/model.hpp', 'new uncommitted public model\n')
         scada = self.sources['product']
@@ -66,7 +66,7 @@ class FreezeReleaseCandidateTests(unittest.TestCase):
             for name in files:
                 self.write(scada / 'web/shared' / package.split('/')[-1] / name,
                            '{}\n' if name.endswith('.json') else '// actual fixture source\n')
-        for name in ('server/forward/CMakeLists.txt', 'web/forward/package-lock.json',
+        for name in ('server/forward/CMakeLists.txt', 'web/package-lock.json',
                      'contracts/forward/management/v1/openapi.json',
                      'contracts/forward/management/v1/events.schema.json'):
             self.write(scada / name, '{}\n')

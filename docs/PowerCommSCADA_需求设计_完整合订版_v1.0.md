@@ -74,6 +74,8 @@
 
 2026-10-23 构建与交付决定：统一产品构建、三场景部署，首轮不合并 Web。Linux 优先，Windows 与 systemd 实际部署单列待验证；新部署工具不自动创建/迁移数据库、初始化账号、发布工程、升级/回滚或转换场景，详见 [ADR-0005](architecture/ADR-0005-统一产品构建与场景部署.md)。历史两 profile 记录保持原语境。
 
+2026-10-23 第四阶段首轮决定：统一 React 外壳、根依赖锁及完整Web构建，静态生成Forward/SCADA两种宿主资源；Forward单采集转发工作区继续使用内存令牌，SCADA沿原账号/CSRF/工作区授权。现有业务接入与通用规则/设备模型后续切片分开，见[ADR-0006](architecture/ADR-0006-统一Web宿主与静态装配.md)。
+
 ## 2. 产品形态
 
 | 形态 | 后台组合 | Web 工作区 | 工程权威 |
@@ -140,7 +142,7 @@ PowerForward（一个或多个独立服务）
 
 建议 C++17 起步、CMake 构建；Qt6 使用 Core、Network、Sql、WebSockets 等必要模块。服务入口使用 `QCoreApplication`，不链接 Widgets、QML 或 Qt WebEngine 作为服务器运行的前提。
 
-Web 实施路线按 ADR-0002/0003 统一为 React/Vite，长期采用 TypeScript；SCADA 当前原生 JS 外壳按切片渐进迁移。完整 SCADA 保持同一应用外壳、按工作区拆路由和按需加载；独立 Forward 管理端源码位于同仓 `web/forward`，共享输入与 UI 包位于 `web/shared`。具体图表、组态渲染和组件库需做性能、许可证、离线部署验证；这些实现选择不改变用户确定的 Web 技术形态。
+Web 实施路线按 ADR-0002/0003 统一为 React/Vite，长期采用 TypeScript；现有 SCADA 原生业务控制器按切片接入共同 React 外壳。完整 SCADA 保持同一应用外壳、按工作区拆路由和按需加载；统一外壳位于 `web/app`，静态宿主适配位于 `web/hosts`；Forward 本地业务模块位于同仓 `web/forward`，共享输入与 UI 包位于 `web/shared`。具体图表、组态渲染和组件库需做性能、许可证、离线部署验证；这些实现选择不改变用户确定的 Web 技术形态。
 
 构建 Web 使用的工具链不等于现场需要 Node.js。发布包包含编译好的静态资源，不依赖外网 CDN、在线字体、云登录或在线构建服务。
 

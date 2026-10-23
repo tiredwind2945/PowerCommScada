@@ -15,7 +15,7 @@ if(POWERCOMMSCADA_BUILD_TESTS)
     target_compile_definitions(powercomm_simulator_tests PRIVATE
         SIMULATOR_EXECUTABLE="$<TARGET_FILE:powercomm_device_simulator>"
         FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
-        FORWARDER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web/forward/dist/client"
+        FORWARDER_WEB_ROOT="${POWERCOMM_WEB_OUTPUT}/forward"
         SIMULATOR_EXAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
     add_dependencies(powercomm_simulator_tests powercomm_device_simulator powercommforwarder)
     add_test(NAME powercomm_simulator_tests COMMAND powercomm_simulator_tests)

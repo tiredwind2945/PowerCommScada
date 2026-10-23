@@ -24,5 +24,5 @@ function(powercomm_install_delivery_assets)
                   "${_assets}/dependencies.lock.json"
                   "${_assets}/README.md"
             DESTINATION share/powercomm/packaging COMPONENT Forward)
-    install(CODE "if(NOT EXISTS \"${DELIVERY_WEB_DIR}/index.html\")\n  message(FATAL_ERROR \"Web bundle missing; run npm --prefix web/forward run build before installing\")\nendif()" COMPONENT Forward)
+    install(CODE "if(NOT EXISTS \"${DELIVERY_WEB_DIR}/index.html\")\n  message(FATAL_ERROR \"Web bundle missing; run cmake --build --preset linux before installing\")\nendif()" COMPONENT Forward)
 endfunction()

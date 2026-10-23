@@ -93,8 +93,8 @@ class CommittedProductSourcesTests(unittest.TestCase):
         self.scada = root / "scada"
         self.scada.mkdir()
         (self.scada / "web/forward").mkdir(parents=True)
-        (self.scada / "web/forward/package.json").write_text(json.dumps({
-            "dependencies": {name: "file:../shared/" + name.split("/")[-1]
+        (self.scada / "web/package.json").write_text(json.dumps({
+            "dependencies": {name: "file:shared/" + name.split("/")[-1]
                              for name in SCADA_SHARED_WEB_INPUTS},
         }))
         self.git("init", "-q")
@@ -112,7 +112,7 @@ class CommittedProductSourcesTests(unittest.TestCase):
 
     def add_release_inputs(self):
         names = [*SCADA_COMPATIBILITY_INPUTS, "packaging/forward/dependencies.lock.json",
-                 "server/forward/CMakeLists.txt", "web/forward/package-lock.json",
+                 "server/forward/CMakeLists.txt", "web/package-lock.json",
                  "contracts/forward/management/v1/openapi.json",
                  "contracts/forward/management/v1/events.schema.json"]
         for package, files in SCADA_SHARED_WEB_INPUTS.items():

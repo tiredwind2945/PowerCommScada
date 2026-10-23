@@ -6,7 +6,7 @@
 
 实施顺序、已核对的外部仓库能力、已实测的工具链与待决策事项，见 [`docs/architecture/实施评审与计划.md`](docs/architecture/实施评审与计划.md)，动手前先读该计划。2026-10-11 起 Forward 单源迁入本仓，旧仓不再维护；现行归属与模块以 [`ADR-0003`](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md) 为准；2026-10-23 用户采纳的统一构建与三场景部署以 [`ADR-0005`](docs/architecture/ADR-0005-统一产品构建与场景部署.md) 为准，替代旧两 profile 决定。旧验证记录保留原环境与提交语境，不表示迁移后重新验收。
 
-统一 Web 的目标以 [`ADR-0004`](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md) 为准：一套应用外壳与公共采集转发页面，完整 SCADA 装配其业务模块，独立转发版裁剪 SCADA 模块。当前两个前端入口是待整合的过渡实现，不作为长期双应用架构。
+统一 Web 的目标以 [`ADR-0004`](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md) 为准：一套应用外壳与公共采集转发页面，完整 SCADA 装配其业务模块，独立转发版裁剪 SCADA 模块。第四阶段首轮的静态宿主装配见 [`ADR-0006`](docs/architecture/ADR-0006-统一Web宿主与静态装配.md)：根 Web 构建生成两份服务宿主资源，应用外壳与依赖锁统一；实测范围以本轮验证记录为准。
 
 ## 1. 项目一句话
 
@@ -20,7 +20,7 @@
 
 - **Framework 保持外部依赖，不复制后分叉。** `PowerCommFramework/core`（协议通信库，需求文档称 `PowerCore`）、`foundation`（基础库）、`app`（采集 / 转发运行编排库）继续版本化链接。用户授权的 Forward 一次性迁移已改变旧分仓约束：产品实现只在 `server/forward/`、`web/forward/` 等本仓目录维护，不再依赖或同步维护旧 `powercommforwarder` 仓库。SCADA 侧外部适配落在 `server/integration/`，Forward 侧纳管适配落在 `server/forward/integration/scada/`；业务模块不得直接调用协议对象，禁止为配合新命名重写协议栈。
 - **一个统一构建，按场景部署。** 根构建始终包含 Forward + SCADA Server 两进程，不再提供 `POWERCOMM_PRODUCT_PROFILE` 或旧产品预设/别名。转发 `forward/standalone` 仅安装 Forward；辅控/集控 `combined` 安装两组件，`center` / `node` 分别安装 Scada / 纳管 Forward。Forward 目标的传递依赖不得包含 SCADA 身份、工程、告警、历史、画面等业务目标，仅转发运行不能要求 SCADA 业务数据库；必须保留自身鉴权、配置归属、审计和专用持久队列。统一构建不将采集嵌入 SCADA 进程，也不自动转换现有配置归属。
-- **Web 统一，按能力装配。** 采集、点表、转发和通信维护属于公共模块，不继续维护独立 Forward/SCADA 两套应用外壳。完整 SCADA 页面只能通过 SCADA 工程权威与当前授权修改纳管配置；不能将本地 Forward 管理 API 嵌入统一外壳后直连节点。产品裁剪须覆盖前端产物、路由与服务端能力，不能只隐藏菜单；统一入口尚待实现，不因确定目标提升能力声明。
+- **Web 统一，按能力装配。** 采集、点表、转发和通信维护属于公共模块，不继续维护独立 Forward/SCADA 两套应用外壳。完整 SCADA 页面只能通过 SCADA 工程权威与当前授权修改纳管配置；不能将本地 Forward 管理 API 嵌入统一外壳后直连节点。产品裁剪须覆盖前端产物、路由与服务端能力，不能只隐藏菜单；统一入口按 ADR-0006 与宿主契约实现，不因页面整合提升业务成熟度声明。
 - **不重复采集。** 同一采集来源由唯一 Forward 节点负责；SCADA 不因需要显示而再连一次设备。
 - **浏览器不直连设备、不绕过服务端执行控制、不直接访问数据库。** SCADA 路径经过 `server/transport` 与业务模块，独立 Forward 管理路径经过 `server/forward/api` 与 application；Web 不持有数据库账号，菜单隐藏不构成授权。设备控制仍收敛到下一条规定的中心授权路径。
 - **控制链路单向收敛：** `transport → control → integration/forward`。命令携带 `commandId`、`projectId`、目标绑定、类型化参数、`configRevision`、`sourceGeneration`、`deadline` 与授权上下文；客户端提交的 `approved=true` 之类字段**不构成授权**。上级平台经转发通道发来的遥控同样必须进入该路径。
@@ -64,12 +64,15 @@
 | `server/forward/infrastructure/repositories` | SQLite 管理仓储、领域返回值和事务边界 |
 | `server/forward/runtime` | Framework/app 运行装配、转发恢复、线程与 Watchdog |
 | `server/forward/integration/scada` | Forward 侧内部契约、纳管 TLS、点流与事件交接 |
-| `web/shell` | 登录、工作区选择页、公共布局、任务中心 |
+| `web/app` | 唯一 React 外壳、登录、工作区选择、账号、路由与请求代次 |
+| `web/hosts` | 静态宿主注册、身份/配置权威适配及业务模块挂载 |
+| `web/shell/assets` | 两宿主公共外壳的现有导航图片及图标授权 |
 | `web/workspaces/ops` | 运行监控工作区 |
 | `web/workspaces/engineering` | 工程配置工作区 |
 | `web/workspaces/diagnostics` | 调试维护工作区 |
 | `web/features` | 通道 / 点表 / 转发 / 图元等共享业务组件 |
-| `web/forward` | 迁入的独立管理实现，逐步收敛为统一 Web 的公共采集转发模块；当前仍保留真实连接与显式演示 |
+| `web/forward` | Forward 本地业务模块/适配与专项测试，不再拥有独立 npm 入口或应用外壳 |
+| `web/dev-preview` | 独立开发演示，排除于正式资源与安装包 |
 | `web/shared` | 统一 Web 复用的版本化输入与 UI 组件；过渡期间供现有入口共同使用 |
 | `contracts` | Web 与 Forward 契约、schema、版本、错误码 |
 | `contracts/forward/management/v1` | Forward 本地管理 OpenAPI 和事件 schema |

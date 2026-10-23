@@ -464,146 +464,86 @@ void TestApplication::servesEmbeddedWebLoginPage()
     AppConfig config;
     config.http.listenAddress = QStringLiteral("127.0.0.1");
     config.http.port = 0;
-
     Application application(config);
     QString error;
     QVERIFY2(application.start(&error), qPrintable(error));
-
-    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1")
-                                .arg(application.listeningPort());
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(application.listeningPort());
     QNetworkAccessManager client;
     int statusCode = 0;
-    QByteArray contentType;
-    QByteArray contentSecurityPolicy;
-    const QByteArray html = requestBytes(
-        &client, QUrl(baseUrl + QStringLiteral("/login")), &statusCode,
-        &contentType, &contentSecurityPolicy);
+    QByteArray contentType, csp;
+    const auto html = requestBytes(&client, QUrl(baseUrl + "/login"), &statusCode, &contentType, &csp);
     QCOMPARE(statusCode, 200);
-    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/html")));
-    QVERIFY(html.contains(QByteArrayLiteral("id=\"login-form\"")));
-    QVERIFY(html.contains(QByteArrayLiteral("id=\"engineering-panel\"")));
-    QVERIFY(html.contains(QByteArrayLiteral("id=\"ops-panel\"")));
-    QVERIFY(html.contains(QByteArrayLiteral("id=\"ops-point-form\"")));
-    QVERIFY(html.contains(QByteArrayLiteral("/assets/login.js")));
-    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("default-src 'self'")));
-    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("worker-src 'self';")));
-    QVERIFY(!contentSecurityPolicy.contains(QByteArrayLiteral("blob:")));
-    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
-    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("connect-src 'self' ws: wss:")));
-
-    const QByteArray passwordHtml = requestBytes(
-        &client, QUrl(baseUrl + QStringLiteral("/password")), &statusCode,
-        &contentType, &contentSecurityPolicy);
+    QVERIFY(contentType.startsWith("text/html"));
+    QVERIFY(html.contains("<html"));
+    QVERIFY(csp.contains("default-src 'self'"));
+    QVERIFY(csp.contains("worker-src 'self';"));
+    QVERIFY(!csp.contains("blob:"));
+    QVERIFY(csp.contains("frame-ancestors 'none'"));
+    QVERIFY(csp.contains("connect-src 'self' ws: wss:"));
+    const auto password = requestBytes(&client, QUrl(baseUrl + "/password"), &statusCode, &contentType, &csp);
+    QCOMPARE(statusCode, 200); QCOMPARE(password, html);
+    QFile manifestFile(QStringLiteral(":/powercommscada/web/web-build.json"));
+    QVERIFY(manifestFile.open(QIODevice::ReadOnly));
+    const auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
+    QCOMPARE(manifest.value("hostKind").toString(), QString("scada"));
+    QByteArray scripts;
+    for (const auto &entry : manifest.value("assets").toArray()) {
+        const auto asset = entry.toObject();
+        const auto body = requestBytes(&client, QUrl(baseUrl + asset.value("url").toString()), &statusCode, &contentType);
+        QCOMPARE(statusCode, 200);
+        QCOMPARE(QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex(), asset.value("sha256").toString().toLatin1());
+        QCOMPARE(contentType, asset.value("mimeType").toString().toUtf8());
+        if (contentType.contains("javascript")) scripts.append(body);
+    }
+    QVERIFY(scripts.contains("/api/v1/auth/login"));
+    QVERIFY(scripts.contains("/api/v1/projects"));
+    QVERIFY(scripts.contains("/api/v1/realtime/points/latest"));
+    QVERIFY(scripts.contains("/api/v1/draft-channels/list"));
+    const auto host = requestJson(&client, "GET", QUrl(baseUrl + "/api/v1/web/host"), &statusCode);
     QCOMPARE(statusCode, 200);
-    QCOMPARE(passwordHtml, html);
-    QVERIFY(contentSecurityPolicy.contains(QByteArrayLiteral("frame-ancestors 'none'")));
-
-    const QByteArray script = requestBytes(
-        &client, QUrl(baseUrl + QStringLiteral("/assets/login.js")),
-        &statusCode, &contentType);
-    QCOMPARE(statusCode, 200);
-    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
-    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/auth/login")));
-    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/projects")));
-    QVERIFY(script.contains(QByteArrayLiteral("updateIdentity")));
-    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/latest")));
-    QVERIFY(script.contains(QByteArrayLiteral("/api/v1/realtime/points/subscribe")));
-    const auto channelScript = requestBytes(&client,
-        QUrl(baseUrl + QStringLiteral("/assets/channel-ui.js")), &statusCode, &contentType);
-    QCOMPARE(statusCode, 200);
-    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
-    QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/draft-channels/list")));
-    QVERIFY(channelScript.contains(QByteArrayLiteral("/api/v1/iam/administration")));
-    QVERIFY(channelScript.contains(QByteArrayLiteral("/assets/cad-layout-worker.js")));
-    QHash<QByteArray, QByteArray> workerHeaders;
-    const auto cadWorker = requestBytes(&client,
-        QUrl(baseUrl + QStringLiteral("/assets/cad-layout-worker.js")),
-        &statusCode, &contentType, nullptr, &workerHeaders);
-    QCOMPARE(statusCode, 200);
-    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/javascript")));
-    QVERIFY(cadWorker.contains(QByteArrayLiteral("self.onmessage")));
-    QVERIFY(cadWorker.contains(QByteArrayLiteral("postMessage")));
-    QVERIFY(cadWorker.contains(QByteArrayLiteral("DXF")));
-    QCOMPARE(workerHeaders.value(QByteArrayLiteral("cache-control")), QByteArrayLiteral("no-store"));
-    QCOMPARE(workerHeaders.value(QByteArrayLiteral("x-content-type-options")), QByteArrayLiteral("nosniff"));
-    QCOMPARE(workerHeaders.value(QByteArrayLiteral("cross-origin-resource-policy")), QByteArrayLiteral("same-origin"));
-    QVERIFY(html.contains(QByteArrayLiteral("id=\"identity-management-root\"")));
-    const auto channelStyles = requestBytes(&client,
-        QUrl(baseUrl + QStringLiteral("/assets/channel-ui.css")), &statusCode, &contentType);
-    QCOMPARE(statusCode, 200);
-    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/css")));
-    QVERIFY(channelStyles.contains(QByteArrayLiteral("pc-channel-table")));
-
+    QCOMPARE(host.value("schemaVersion").toString(), QString("1"));
+    QCOMPARE(host.value("hostKind").toString(), QString("scada"));
+    QCOMPARE(host.value("authKind").toString(), QString("sessionCookie"));
+    QVERIFY(!host.contains("user")); QVERIFY(!host.contains("workspaces"));
+    requestJson(&client, "GET", QUrl(baseUrl + "/api/v1/web/context"), &statusCode);
+    QCOMPARE(statusCode, 401);
     application.stop();
 }
 
 void TestApplication::servesOnlyRegisteredWorkspaceHomeAssets()
 {
     AppConfig config;
-    config.http.listenAddress = QStringLiteral("127.0.0.1");
-    config.http.port = 0;
+    config.http.listenAddress = QStringLiteral("127.0.0.1"); config.http.port = 0;
     Application application(config);
     QString error;
     QVERIFY2(application.start(&error), qPrintable(error));
-
-    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1")
-                                .arg(application.listeningPort());
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(application.listeningPort());
     QNetworkAccessManager client;
     int statusCode = 0;
     QByteArray contentType;
     QHash<QByteArray, QByteArray> headers;
-    const QStringList names = {
-        QStringLiteral("home-brand.png"), QStringLiteral("buildings.svg"),
-        QStringLiteral("monitor.svg"), QStringLiteral("gear.svg"),
-        QStringLiteral("wrench.svg"), QStringLiteral("user.svg"),
-        QStringLiteral("arrow-right.svg"), QStringLiteral("arrow-right-white.svg"),
-        QStringLiteral("info.svg"),
-    };
-    for (const QString &name : names) {
-        const QByteArray body = requestBytes(
-            &client, QUrl(baseUrl + QStringLiteral("/assets/home/") + name),
-            &statusCode, &contentType, nullptr, &headers);
-        QCOMPARE(statusCode, 200);
-        QVERIFY(!body.isEmpty());
-        if (name.endsWith(QStringLiteral(".png"))) {
-            QCOMPARE(contentType, QByteArrayLiteral("image/png"));
-            QVERIFY(body.startsWith(QByteArray::fromHex("89504e470d0a1a0a")));
-        } else {
-            QCOMPARE(contentType, QByteArrayLiteral("image/svg+xml"));
-            QVERIFY(body.contains(QByteArrayLiteral("<svg")));
-        }
-        QCOMPARE(headers.value(QByteArrayLiteral("cache-control")), QByteArrayLiteral("no-store"));
-        QCOMPARE(headers.value(QByteArrayLiteral("x-content-type-options")), QByteArrayLiteral("nosniff"));
-        QCOMPARE(headers.value(QByteArrayLiteral("referrer-policy")), QByteArrayLiteral("no-referrer"));
-        QCOMPARE(headers.value(QByteArrayLiteral("cross-origin-resource-policy")), QByteArrayLiteral("same-origin"));
+    QFile manifestFile(QStringLiteral(":/powercommscada/web/web-build.json"));
+    QVERIFY(manifestFile.open(QIODevice::ReadOnly));
+    const auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
+    for (const auto &value : manifest.value("documentRoutes").toArray()) {
+        const auto body = requestBytes(&client, QUrl(baseUrl + value.toString()), &statusCode, &contentType);
+        QCOMPARE(statusCode, 200); QVERIFY(contentType.startsWith("text/html")); QVERIFY(body.contains("<html"));
     }
-
-    const QByteArray styles = requestBytes(
-        &client, QUrl(baseUrl + QStringLiteral("/assets/login.css")),
-        &statusCode, &contentType, nullptr, &headers);
-    QCOMPARE(statusCode, 200);
-    QVERIFY(contentType.startsWith(QByteArrayLiteral("text/css")));
-    QFile originalStyles(QStringLiteral(":/powercommscada/web/shell/login.css"));
-    QFile homeStyles(QStringLiteral(":/powercommscada/web/shell/workspace-home.css"));
-    QVERIFY(originalStyles.open(QIODevice::ReadOnly));
-    QVERIFY(homeStyles.open(QIODevice::ReadOnly));
-    const QByteArray originalStyleBytes = originalStyles.readAll();
-    const QByteArray homeStyleBytes = homeStyles.readAll();
-    QVERIFY(!originalStyleBytes.isEmpty());
-    QVERIFY(!homeStyleBytes.isEmpty());
-    QVERIFY(styles.startsWith(originalStyleBytes));
-    QVERIFY(styles.endsWith(homeStyleBytes));
-    QCOMPARE(headers.value(QByteArrayLiteral("x-content-type-options")), QByteArrayLiteral("nosniff"));
-    QCOMPARE(headers.value(QByteArrayLiteral("cross-origin-resource-policy")), QByteArrayLiteral("same-origin"));
-
-    for (const QString &path : {
-             QStringLiteral("/assets/home/unknown.svg"),
-             QStringLiteral("/assets/home/index.html"),
-             QStringLiteral("/assets/home/home-brand.png/extra"),
-             QStringLiteral("/assets/home/%2e%2e%2flogin.js"),
-             QStringLiteral("/assets/cad-layout-worker-unregistered.js"),
-             QStringLiteral("/assets/cad-layout-worker.js/extra"),
-             QStringLiteral("/assets/workspace-home.css")}) {
+    bool checkedStyle = false;
+    for (const auto &entry : manifest.value("assets").toArray()) {
+        const auto asset = entry.toObject();
+        const auto body = requestBytes(&client, QUrl(baseUrl + asset.value("url").toString()), &statusCode, &contentType, nullptr, &headers);
+        QCOMPARE(statusCode, 200);
+        QCOMPARE(QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex(), asset.value("sha256").toString().toLatin1());
+        QCOMPARE(headers.value("cache-control"), QByteArray("no-store"));
+        QCOMPARE(headers.value("x-content-type-options"), QByteArray("nosniff"));
+        QCOMPARE(headers.value("cross-origin-resource-policy"), QByteArray("same-origin"));
+        if (contentType.startsWith("text/css")) checkedStyle = true;
+    }
+    QVERIFY(checkedStyle);
+    for (const QString &path : {QStringLiteral("/unregistered-document"), QStringLiteral("/assets/home/unknown.svg"),
+             QStringLiteral("/assets/missing.js"), QStringLiteral("/assets/home/home-brand.png/extra"),
+             QStringLiteral("/assets/home/%2e%2e%2flogin.js"), QStringLiteral("/api/v1/does-not-exist")}) {
         requestBytes(&client, QUrl(baseUrl + path), &statusCode, &contentType);
         QCOMPARE(statusCode, 404);
     }

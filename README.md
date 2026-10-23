@@ -14,7 +14,7 @@
 
 2026-10-23 起按 [ADR-0005](docs/architecture/ADR-0005-统一产品构建与场景部署.md) 使用一个产品版本与完整两服务构建，按场景选择 `Forward` / `Scada` 安装组件：转发仅运行独立 Forward，辅控/集控复用同一 SCADA 内核，可同机或按中心/节点角色分机部署。旧两 profile 与产品预设直接移除；仅 Forward 的运行与依赖仍独立，不要求 SCADA 业务数据库。旧 Forward 源码于 2026-10-11 迁入本仓，来源与边界见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)。历史联调记录保留原日期与环境；本轮范围和实际结果见[验证记录](docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。
 
-Web 目标为同一应用：采集、点表、转发和通信维护是公共模块，完整 SCADA 加入运行画面、告警、历史等业务页面，独立转发版只装配公共部分。现有 Forward 与 SCADA 两个入口尚未完成整合；统一构建、能力装配和配置权威要求见 [ADR-0004](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md)。
+Web 目标为同一应用：采集、点表、转发和通信维护是公共模块，完整 SCADA 加入运行画面、告警、历史等业务页面，独立转发版只装配公共部分。第四阶段首轮采用一个 React 外壳与根依赖锁，一次生成两份静态宿主资源，见 [ADR-0006](docs/architecture/ADR-0006-统一Web宿主与静态装配.md)及 [Web 使用说明](web/README.md)。Forward 令牌与 SCADA 账号会话、草稿/应用与中心发布语义分别适配，能力提示不代替服务端授权。
 
 2026-10-13 工程包隔离写入增量：完整认证typed载荷按目标密钥域重封装到独立SQL代次，写后从SQL读回核验，任务/封存/取消/启动中断与审计使用同一事务。v32新增两表和第33个FullBackup参与器；旧source30/31保留对应31/32项范围。Isolated仅表示隔离载荷已存，正式待启用登记、live实体安装、秘密/身份恢复及激活仍未交付，见[SQL隔离接口](docs/interfaces/实例恢复隔离与完成状态.md)和[收口记录](docs/architecture/实施收口顺序与联合验收.md)。
 
@@ -34,7 +34,7 @@ Web 目标为同一应用：采集、点表、转发和通信维护是公共模�
 | `PowerCommFramework/app` | 可链接运行编排库 | Qt6 Release 构建及模拟协议回归已通过；真实设备与长期运行待验证 |
 | `PowerCommFramework/foundation` | 按需复用的基础库 | Logging 裁剪构建已通过；完整组合受本机缺少 libsodium 阻塞，不预设数据库/任务池等已交付 |
 | `server/forward` | 本仓独立 Forward 服务 | 原采集/映射/转发、本地管理、SQLite 队列与纳管代码迁入，既有能力及验收范围见 `docs/forward` |
-| `PowerCommSCADA` | 统一产品仓库 | 独立 Forward、模块化 SCADA 后端、各自 Web 入口、共享组件与统一构建/测试 |
+| `PowerCommSCADA` | 统一产品仓库 | 独立 Forward、模块化 SCADA 后端、统一 Web 外壳与宿主资源、共享组件及统一构建/测试 |
 
 完整 SCADA 组合采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。只做转发的现场从统一包中仅安装并运行 Forward；停止或升级 SCADA 不影响独立 Forward 的原始采集/转发。旧 `powercommforwarder` 仓库保留历史，后续构建不需要它。
 
@@ -117,7 +117,7 @@ flowchart TB
 | 运行诊断 | 提供日志、队列状态、通信统计和故障信息 |
 | 配置加载 | 校验并加载通道、设备、点位映射及转发规则 |
 
-表中为职责目标，实际能力按 [Forward 专项记录](docs/forward/README.md) 判定；控制默认关闭，尚未验收的功能不因源码迁移成为已交付能力。Forward 保持独立部署能力，只需要通信转发的现场不依赖 SCADA 业务后端。既有独立管理端位于 `web/forward`，复用本仓 `web/shared` 组件；纳管需显式接管，同一实现不维护两份通信内核。
+表中为职责目标，实际能力按 [Forward 专项记录](docs/forward/README.md) 判定；控制默认关闭，尚未验收的功能不因源码迁移成为已交付能力。Forward 保持独立部署能力，只需要通信转发的现场不依赖 SCADA 业务后端。本地管理业务位于 `web/forward`，由 `web/hosts/forward` 接入统一 `web/app` 外壳，复用本仓公共组件；纳管需显式接管，同一实现不维护两份通信内核。
 
 ### 3.2 PowerCommSCADA Server
 
@@ -286,9 +286,11 @@ PowerCommSCADA/
 │       ├── adapters/mysql|kingbase|dameng/
 │       └── migrations/
 ├── web/
-│   ├── shell/                  # 登录、工作区选择、公共布局、任务中心
+│   ├── app/                    # 唯一外壳、身份、工作区、账号与路由
+│   ├── hosts/forward|scada/     # 静态宿主装配与配置权威适配
 │   ├── workspaces/ops|engineering|diagnostics/
-│   ├── forward/                # 独立 Forward React/Vite 管理端
+│   ├── forward/                # Forward 本地业务模块与专项回归
+│   ├── dev-preview/            # 独立开发演示，不进入正式产物
 │   ├── shared/                 # 同仓版本化共享输入与 UI 组件
 │   └── features/               # 通道 / 点表 / 转发 / 图元等共享业务组件
 ├── config/                     # 脱敏示例配置（本仓库补充，需求文档未单列）
@@ -298,7 +300,7 @@ PowerCommSCADA/
     └── forward/                # Forward 依赖锁、打包、安装升级与恢复
 ```
 
-公共代码通过有版本的依赖或包复用接入，禁止复制 Framework 后分叉。SCADA 业务与 Forward 的协议/运行编排隔离，不直接调用其运行对象。Forward 分为 storage、configuration、runtime、scada_protocol、scada、application、transport 编译目标，根组合按 profile 选择服务依赖；共享 Web 包在本仓内复用。管理契约位于 `contracts/forward/management/v1`，SCADA/Forward 内部契约继续位于 `contracts/forward/v1`。
+公共代码通过有版本的依赖或包复用接入，禁止复制 Framework 后分叉。SCADA 业务与 Forward 的协议/运行编排隔离，不直接调用其运行对象。Forward 分为 storage、configuration、runtime、scada_protocol、scada、application、transport 编译目标，根组合统一构建两服务并按部署组件选择安装；共享 Web 包在本仓内复用。管理契约位于 `contracts/forward/management/v1`，SCADA/Forward 内部契约继续位于 `contracts/forward/v1`。
 
 Forward 管理 SQL、连接和事务在 `server/forward/infrastructure/repositories` 的 SQLite 仓储中处理，ManagementService 与自动维护层使用领域值与仓储操作；SCADA 业务仍保持 Repository/UnitOfWork 三库边界。合仓后的必要模块化不改写原 CLI、队列格式或恢复确认语义。
 

@@ -25,7 +25,7 @@ import management_api_test as management
 
 ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLE = ROOT / ".build/linux/server/forward/powercomm-forwarderd"
-WEB_ROOT = ROOT / "web/forward/dist/client"
+WEB_ROOT = ROOT / ".build/linux/web/forward"
 IMPORTS = "/api/v1/config/point-imports"
 MAPPING = {"id": 0, "name": 1, "type": 2, "inputIoa": 3, "outputIoa": 4, "unit": 5, "description": 6}
 VALIDATE_OPENAPI = False

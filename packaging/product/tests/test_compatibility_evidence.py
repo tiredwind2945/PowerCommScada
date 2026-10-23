@@ -36,9 +36,9 @@ class CompatibilityEvidenceTests(unittest.TestCase):
             filenames = ("browser.js", "index.mjs", "fields.schema.json") if directory == "communication-inputs" else ("index.jsx", "model.mjs", "style.css")
             for name in filenames:
                 self.write(self.root / "web/shared" / directory / name, "{}\n")
-            dependencies[package["name"]] = "file:../shared/" + directory
+            dependencies[package["name"]] = "file:shared/" + directory
             self.row[field] = "1.0.0"
-        self.json(self.root / "web/forward/package.json", {"dependencies": dependencies})
+        self.json(self.root / "web/package.json", {"dependencies": dependencies})
         self.json(self.root / "contracts/compatibility/matrix.json",
                   {"schemaVersion": 1, "combinations": [self.row]})
         selection = {"matrixId": "matched", **{field: "1.0.0" for field in compatibility._SHARED.values()},
@@ -103,7 +103,7 @@ class CompatibilityEvidenceTests(unittest.TestCase):
 
     def test_opt_in_does_not_bypass_wrong_local_dependency(self):
         self.framework_version("0.8.0")
-        path = self.root / "web/forward/package.json"
+        path = self.root / "web/package.json"
         value = json.loads(path.read_text())
         value["dependencies"]["@powercomm/point-ui"] = "file:../other/point-ui"
         self.json(path, value)

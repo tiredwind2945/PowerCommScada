@@ -16,6 +16,45 @@ class PackageTests(unittest.TestCase):
         self.root = Path(self.temporary.name)/'source'
         make_package(self.root)
 
+    def declare_web(self):
+        import hashlib
+        info = {'schemaVersion':'1','webContractVersion':'1','hostKind':'forwardLocal',
+                'documentRoutes':['/','/login'],'modules':['acquisition'],
+                'assets':[{'url':'/index.html','mimeType':'text/html; charset=utf-8',
+                           'sha256':hashlib.sha256((self.root/'web/index.html').read_bytes()).hexdigest()}]}
+        (self.root/'web/web-build.json').write_text(json.dumps(info))
+        (self.root/'web/web-build.json').chmod(0o644)
+        outer = package.load_json_object(self.root/'manifest.json')
+        outer['build']['webHostContractVersion']='1'
+        outer['files']['web/web-build.json']={'components':['Forward']}
+        (self.root/'manifest.json').write_text(json.dumps(outer))
+        update_manifest(self.root)
+        return info
+
+    def test_declared_installed_web_contract_is_validated_beyond_outer_hashes(self):
+        info = self.declare_web()
+        package.verify_package(self.root,False)
+        for field,value in [('hostKind','scada'),('webContractVersion','2'),('documentRoutes',['/','/ops']),('modules',['identity']),('modules',['acquisition','acquisition'])]:
+            with self.subTest(field=field):
+                changed={**info,field:value}
+                (self.root/'web/web-build.json').write_text(json.dumps(changed))
+                update_manifest(self.root)
+                with self.assertRaises(ValueError): package.verify_package(self.root,False)
+
+    def test_installed_web_entry_mime_must_match_service_startup(self):
+        info=self.declare_web()
+        info['assets'][0]['mimeType']='application/json'
+        (self.root/'web/web-build.json').write_text(json.dumps(info))
+        update_manifest(self.root)
+        with self.assertRaisesRegex(ValueError,'MIME'): package.verify_package(self.root,False)
+
+    def test_installed_web_stale_inner_digest_is_rejected(self):
+        self.declare_web()
+        (self.root/'web/index.html').write_text('changed content')
+        update_manifest(self.root)
+        with self.assertRaisesRegex(ValueError,'digest'):
+            package.verify_package(self.root,False)
+
     def test_all_source_hashes_are_checked_even_for_one_selected_component(self):
         (self.root/'lib/libscada.so').write_text('tampered')
         with self.assertRaisesRegex(ValueError,'wrong-size|checksum'):

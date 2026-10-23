@@ -15,4 +15,4 @@ if [ "$#" -gt 0 ]; then
 fi
 exec "$powercomm_daemon" --management-port 8080 \
     --data-dir "$powercomm_root/data/forward" \
-    --web-root "$powercomm_root/web/forward/dist/client"
+    --web-root "$powercomm_build/web/forward"

@@ -21,7 +21,7 @@ exports.createDraft = async ({page, context, origin, clickApi, until}) => {
   const workerResponse = page.waitForResponse(response =>
     new URL(response.url()).pathname === "/assets/cad-layout-worker.js");
   void workerResponse.catch(() => {});
-  await dialog.getByLabel("导入 ASCII DXF 或布局 JSON").setInputFiles({
+  await dialog.getByLabel("导入 ASCII DXF、DWG 或布局 JSON").setInputFiles({
     name: "acceptance.dxf", mimeType: "application/dxf", buffer: Buffer.from(dxf)
   });
   assert.equal((await workerResponse).status(), 200, "compiled CAD Worker is served by Qt");

@@ -46,10 +46,10 @@ def validate_committed_product_sources(root: Path, revision: str = "HEAD") -> No
                             capture_output=True, text=True)
     if commit.returncode or commit.stdout.strip() != "commit":
         raise ValueError(f"Product commit {revision} is unavailable")
-    dependencies = json.loads((root / "web/forward/package.json").read_text())["dependencies"]
+    dependencies = json.loads((root / "web/package.json").read_text())["dependencies"]
     required = [*SCADA_COMPATIBILITY_INPUTS, "packaging/forward/dependencies.lock.json",
-                "server/forward/CMakeLists.txt", "web/forward/package.json",
-                "web/forward/package-lock.json", "contracts/forward/management/v1/openapi.json",
+                "server/forward/CMakeLists.txt", "web/package.json",
+                "web/package-lock.json", "contracts/forward/management/v1/openapi.json",
                 "contracts/forward/management/v1/events.schema.json"]
     required.extend(path.relative_to(root).as_posix() for path in
                     (root / "contracts/forward/v1").rglob("*.json"))
@@ -189,10 +189,8 @@ def main() -> int:
     compatibility = check_product_compatibility(root, framework)
     if args.release:
         # Ignored dist files are not covered by Git cleanliness. Rebuild from the lockfile.
-        subprocess.run(["npm", "--prefix", str(root / "web/forward"), "ci"], check=True)
-        subprocess.run(["npm", "--prefix", str(root / "web/forward"), "run", "build"], check=True)
-    if not (root / "web/forward/dist/client/index.html").is_file():
-        raise ValueError("Web bundle missing; run npm --prefix web/forward run build first")
+        subprocess.run(["npm", "--prefix", str(root / "web"), "ci"], check=True)
+        subprocess.run(["npm", "--prefix", str(root / "web"), "run", "build"], check=True)
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="powercomm-package-", dir=output) as temporary:
@@ -237,7 +235,7 @@ def main() -> int:
         if f"Qt {lock['qtSeries']}." not in runtime:
             raise ValueError(f"Unexpected Qt runtime: {runtime}")
         version = command(str(stage / "bin/powercomm-launch"), "--version", env=env).split()[-1]
-        web = json.loads((root / "web/forward/package.json").read_text())
+        web = json.loads((root / "web/package.json").read_text())
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         manifest = {
             "schemaVersion": 1,

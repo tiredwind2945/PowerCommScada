@@ -17,7 +17,7 @@ ctest --preset linux --output-on-failure
 
 已有 Debug 构建可使用 `ctest --test-dir .build/linux --output-on-failure`。
 测试中的进程是当前构建的 `powercomm-forwarderd`，不是手工选择的旧二进制。
-管理 API 进程测试依赖 `web/forward/dist/client/index.html`，daemon 构建依赖会生成它。
+管理 API 进程测试依赖 `.build/linux/web/forward/index.html`，daemon 构建依赖会生成它。
 管理 Web 与 Sites 回归也已登记为 CTest 项。新增配置仓储回归覆盖草稿/校验/应用审计失败
 同事务回滚、已提交版本重开、运行中操作重启失败、归属代次重置及导入来源全或无。
 

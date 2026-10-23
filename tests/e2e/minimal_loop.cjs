@@ -94,7 +94,7 @@ async function main() {
     const context = await browser.newContext({ignoreHTTPSErrors: true});
     const page = await context.newPage();
     const pageErrors = [];
-    page.on("pageerror", error => pageErrors.push(error.message));
+    page.on("pageerror", error => {pageErrors.push(error.message); console.error("Browser page error: " + error.message);});
     const clickApi = async (selector, path, method, statuses = [200]) => {
       const waiting = page.waitForResponse(response =>
         new URL(response.url()).pathname === path && response.request().method() === method);
@@ -125,13 +125,26 @@ async function main() {
     const showDetailedEngineering = async () => {
       const detailed=page.getByRole('button',{name:'详细配置',exact:true});
       const projectSelect=page.locator('#project-select');
-      await until(async()=>{
+      try { await until(async()=>{
         const loaded=await projectSelect.locator('option[value="default-project"]').count()>0;
         if(loaded&&await projectSelect.isVisible()&&await projectSelect.isEnabled())return true;
         if(await detailed.isVisible()&&await detailed.isEnabled())await detailed.click();
         return loaded&&await projectSelect.isVisible()&&await projectSelect.isEnabled();
-      },ready=>ready,'loaded engineering setup or detailed view');
+      },ready=>ready,'loaded engineering setup or detailed view'); } catch(error) {
+        console.error('Engineering entry diagnostic: '+JSON.stringify(await page.evaluate(()=>({path:location.pathname,body:document.body.innerText.slice(0,4000),surfaceCount:document.querySelectorAll('.scada-native-surface').length,projects:[...document.querySelectorAll('#project-select option')].map(item=>({value:item.value,text:item.textContent})),layouts:[...document.querySelectorAll('#engineering-layout,#engineering-setup-root')].map(item=>({id:item.id,hidden:item.hidden,display:getComputedStyle(item).display}))}))));
+        console.error('Browser errors: '+JSON.stringify(pageErrors)); throw error;
+      }
       await projectSelect.waitFor({state:'visible'});
+    };
+    const enterRestoredWorkspace = async (targetPage, entryPath) => {
+      // A restored multi-workspace session must select again. Neither a deep
+      // link nor browser history may supply that choice for the user.
+      await targetPage.waitForURL(url => url.pathname === "/workspaces");
+      assert.equal(new URL(targetPage.url()).pathname, "/workspaces");
+      const authorizedEntry = targetPage.locator(`#workspace-list a[href="${entryPath}"]`);
+      assert.equal(await authorizedEntry.count(), 1, "restored workspace entry comes from the authorized directory");
+      await authorizedEntry.click();
+      await targetPage.waitForURL(url => url.pathname === entryPath);
     };
     const showPublication = async () => {
       await page.locator("#engineering-nav-publication").click();
@@ -187,6 +200,7 @@ async function main() {
     await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
     await page.reload();
+    await enterRestoredWorkspace(page, "/engineering");
     await showDetailedEngineering();
     if (alarmsEnabled) {
       await until(async () => (await context.cookies()).filter(cookie => cookie.name === "__Secure-PowerCommSCADA-Session"),
@@ -493,6 +507,7 @@ async function main() {
     await until(readPoint, value => value.availability === "current"
       && value.point?.value.value === initialValue, "first live snapshot");
     await page.goto(`${origin}/ops`);
+    await enterRestoredWorkspace(page, "/ops");
     if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
       await require("./point_diagnostics_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
     if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
@@ -687,6 +702,7 @@ async function main() {
 
     // A real second revision inherits the first point and adds another binding.
     await page.goto(`${origin}/engineering`);
+    await enterRestoredWorkspace(page, "/engineering");
     await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
     await page.locator("#engineering-start-edit").click();
@@ -732,6 +748,7 @@ async function main() {
     const monitor = await context.newPage();
     monitor.on("pageerror", error => pageErrors.push(error.message));
     await monitor.goto(`${origin}/ops`);
+    await enterRestoredWorkspace(monitor, "/ops");
     await monitor.locator("#ops-tab-realtime").click();
     await monitor.locator("#ops-point-tools summary").click();
     await monitor.locator("#ops-project-id").fill("default-project");
@@ -838,6 +855,7 @@ async function main() {
     assert.equal((await status()).clients, 1, "replacement must leave exactly one collector");
     await monitor.close();
     await page.goto(`${origin}/ops`);
+    await enterRestoredWorkspace(page, "/ops");
     await openDetails("#ops-point-tools");
     await page.locator("#ops-project-id").fill("default-project");
     await page.locator("#ops-node-id").fill("loop-node");

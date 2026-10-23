@@ -150,6 +150,60 @@ def verify_runtime(root: Path, manifest: dict, selected: set[str]) -> None:
             raise ValueError("Packaged binary version does not match productVersion")
 
 
+def verify_web_resources(root: Path) -> None:
+    """Use the service's resource boundary before accepting a new installation."""
+    web = root / "web"
+    if (web / "web-build.json").stat().st_size > 256 * 1024:
+        raise ValueError("Installed Web manifest is too large")
+    manifest = load_json_object(web / "web-build.json")
+    if (set(manifest) != {"schemaVersion", "webContractVersion", "hostKind", "modules", "documentRoutes", "assets"}
+            or manifest.get("schemaVersion") != "1" or manifest.get("webContractVersion") != "1"
+            or manifest.get("hostKind") != "forwardLocal"):
+        raise ValueError("Installed Web host or contract mismatch")
+    allowed_modules = {"acquisition", "points", "forwarding", "configuration", "communication",
+                       "localRuntime", "localLogs", "localQueues", "localStorage"}
+    modules = manifest["modules"]
+    if (not isinstance(modules, list) or any(not isinstance(item, str) for item in modules)
+            or len(modules) != len(set(modules)) or not set(modules).issubset(allowed_modules)):
+        raise ValueError("Invalid installed Web modules")
+    known_routes = {"/", "/login", "/workspaces", "/acquisition", "/points", "/forwarding",
+                    "/communication", "/logs", "/configuration"}
+    routes = manifest["documentRoutes"]
+    if (not isinstance(routes, list) or not 1 <= len(routes) <= 64
+            or any(not isinstance(route, str) for route in routes)
+            or len(routes) != len(set(routes)) or not set(routes).issubset(known_routes) or "/" not in routes):
+        raise ValueError("Invalid installed Web document routes")
+    assets = manifest["assets"]
+    if not isinstance(assets, list) or not 1 <= len(assets) <= 2048:
+        raise ValueError("Invalid installed Web resources")
+    seen, total = set(), 0
+    for item in assets:
+        if not isinstance(item, dict) or set(item) != {"url", "mimeType", "sha256"}:
+            raise ValueError("Invalid installed Web resource")
+        url = item["url"]
+        if (not isinstance(url, str) or not url.startswith("/") or len(url) > 512 or url in seen
+                or any(char in "\\%?#" or ord(char) <= 32 or ord(char) == 127 for char in url)
+                or any(part.startswith('.') for part in url[1:].split('/'))):
+            raise ValueError("Invalid installed Web resource URL")
+        relative = safe_relative(url[1:])
+        if str(relative) != "index.html" and not str(relative).startswith("assets/"):
+            raise ValueError("Invalid installed Web resource path")
+        mime, digest = item["mimeType"], item["sha256"]
+        if (not isinstance(mime, str) or not re.fullmatch(r"[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+(?:; charset=utf-8)?", mime)
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or (url == "/index.html" and not mime.startswith("text/html"))):
+            raise ValueError("Installed Web resource MIME or digest mismatch")
+        size = (web / relative).stat().st_size
+        total += size
+        if size > 16 * 1024 * 1024 or total > 128 * 1024 * 1024:
+            raise ValueError("Installed Web resources exceed service limits")
+        if hashlib.sha256((web / relative).read_bytes()).hexdigest() != digest:
+            raise ValueError("Installed Web resource MIME or digest mismatch")
+        seen.add(url)
+    if "/index.html" not in seen:
+        raise ValueError("Missing installed Web entry")
+
+
 def verify_package(root: Path, check_runtime: bool = True, components=None) -> dict:
     root = Path(root).absolute()
     plain_tree(root)
@@ -243,6 +297,11 @@ def verify_package(root: Path, check_runtime: bool = True, components=None) -> d
     actual = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
     if actual != set(files) | {"manifest.json"}:
         raise ValueError("Package contains files not covered by its manifest")
+    if "webHostContractVersion" in build:
+        if build["webHostContractVersion"] != "1":
+            raise ValueError("Unsupported Web host contract")
+        if "Forward" in manifest["components"]:
+            verify_web_resources(root)
     if check_runtime:
         verify_runtime(root, manifest, selected)
     return manifest

@@ -5,6 +5,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const buildRoot = path.join(root, 'web/dist/scada');
+const build = JSON.parse(await fs.readFile(path.join(buildRoot, 'web-build.json'), 'utf8'));
+const productionAssets = new Map(build.assets.map(item => [item.url,item]));
 const port = Number(process.env.POWERCOMM_HOME_PREVIEW_PORT || 18110);
 const projectSetupReview = process.env.POWERCOMM_HOME_PREVIEW_FLOW === 'project-setup';
 const entries = [
@@ -23,8 +26,6 @@ const assets = new Map([
   ['/assets/project-setup.css',['web/prototypes/project-setup-review/styles.css','text/css; charset=utf-8']],
   ['/assets/engineering-review.js',['web/dist/engineering-review/engineering-review.js','text/javascript; charset=utf-8']],
   ['/assets/engineering-review.css',['web/dist/engineering-review/engineering-review.css','text/css; charset=utf-8']],
-  ['/assets/channel-ui.js',['web/dist/channels/channel-ui.js','text/javascript; charset=utf-8']],
-  ['/assets/channel-ui.css',['web/dist/channels/channel-ui.css','text/css; charset=utf-8']],
   ...['home-brand.png','buildings.svg','monitor.svg','gear.svg','wrench.svg','user.svg','arrow-right.svg','arrow-right-white.svg','info.svg'].map(name=>
     ['/assets/home/'+name,['web/shell/assets/'+name,name.endsWith('.png')?'image/png':'image/svg+xml']]),
   ...['devices','points','forward','plus','search','chevron','down','gear','info','arrow','back','copy','trash','close','check'].map(name=>
@@ -34,7 +35,7 @@ const commonHeaders = {
   'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin'
 };
-const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const csp = "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 function send(res,status,type,body,headers={}) {
   res.writeHead(status,{...commonHeaders,'Content-Type':type,...headers});res.end(body);
 }
@@ -74,22 +75,18 @@ const server = http.createServer(async(req,res)=>{
         html=html.replace('data-review-product="SCADA"',`data-review-product="${mode==='forward'?'FORWARD':'SCADA'}"`);
         send(res,200,'text/html; charset=utf-8',html,{'Content-Security-Policy':csp,'X-Frame-Options':'DENY',...(!stored?{'Set-Cookie':cookie('full')}:{})});return;
       }
-      let html=await fs.readFile(path.join(root,'web/shell/index.html'),'utf8');
-      html=html.replace('<span id="footer-status">统一工作区入口</span>','<span id="footer-status">页面预览 · 示例会话</span>');
+      const html=await fs.readFile(path.join(buildRoot,'index.html'),'utf8');
       send(res,200,'text/html; charset=utf-8',html,{'Content-Security-Policy':csp,'X-Frame-Options':'DENY',...(!stored?{'Set-Cookie':cookie('full')}:{})});return;
     }
-    if(req.method==='GET' && url.pathname==='/assets/login.css') {
-      const css=await Promise.all(['login.css','workspace-home.css'].map(name=>fs.readFile(path.join(root,'web/shell',name),'utf8')));
-      send(res,200,'text/css; charset=utf-8',css.join('\n'));return;
+    if(req.method==='GET' && productionAssets.has(url.pathname)) {
+      const item=productionAssets.get(url.pathname);
+      send(res,200,item.mimeType,await fs.readFile(path.join(buildRoot,item.url.slice(1))));return;
     }
-    if(req.method==='GET' && url.pathname==='/assets/login.js') {
-      const js=await Promise.all(['web/shared/communication-inputs/browser.js','web/shell/login.js'].map(name=>fs.readFile(path.join(root,name),'utf8')));
-      // Review-only bridge: the production native shell keeps its real engineering route.
-      // Only this isolated fixture loads the new review workspace as a full document.
-      let script=js.join('\n').replace('function navigate(path, replace = false) {',
-        'function navigate(path, replace = false) { if (path === "/engineering") { window.location.assign(path); return; }');
-      if(projectSetupReview) script=script.replace('配置采集设备、点表和转发','创建当前工程，配置采集与业务');
-      send(res,200,'text/javascript; charset=utf-8',script);return;
+    if(req.method==='GET' && url.pathname==='/api/v1/web/host') {
+      json(res,200,{schemaVersion:'1',webContractVersion:'1',hostKind:'scada',authKind:'sessionCookie',serviceVersion:'preview'});return;
+    }
+    if(req.method==='GET' && url.pathname==='/api/v1/web/context') {
+      json(res,mode==='out'?401:200,mode==='out'?{code:'SESSION_REQUIRED'}:{schemaVersion:'1',hostKind:'scada',configAuthority:'scadaProject',authzVersion:'1',workspaces:modes[mode]||[],modules:build.modules});return;
     }
     if(req.method==='GET' && assets.has(url.pathname)) {
       const [file,type]=assets.get(url.pathname);send(res,200,type,await fs.readFile(path.join(root,file)));return;

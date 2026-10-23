@@ -26,6 +26,9 @@
 #include <QNetworkCookieJar>
 #include <QWebSocket>
 #include <QTest>
+#include <QTemporaryDir>
+#include <QFile>
+#include "../../server/web/WebBuildManifest.h"
 
 #include <memory>
 #include <atomic>
@@ -637,6 +640,8 @@ class TestAuthenticationHttpApi : public QObject
     Q_OBJECT
 
 private slots:
+    void webHostContextUsesCurrentScopedWorkspaces();
+    void webBuildManifestRestrictsExactRoutesAndVerifiedAssets();
     void rejectsUntrustedOriginAndMalformedLogin();
     void completesCookieSessionAndCsrfProtectedLogout();
     void migratesAuthenticatedLegacySessionAcrossApiVersions();
@@ -654,6 +659,99 @@ private slots:
     void historyTrendsAuthorizeEntirePointSetBeforeReading();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
+
+void TestAuthenticationHttpApi::webHostContextUsesCurrentScopedWorkspaces()
+{
+    const auto backendState = state();
+    const auto issued = identity::SessionTokenService{}.issue(backendState->user, QDateTime::currentDateTimeUtc());
+    QVERIFY(issued); backendState->issued = *issued; backendState->loggedIn = true;
+    identity::WorkspaceDefinition engineering{QStringLiteral("engineering"), QStringLiteral("工程配置"),
+        QStringLiteral("workspace.engineering.enter"), QStringLiteral("/engineering"), QStringLiteral("gear"), 20, true};
+    backendState->workspaceAccess.availableWorkspaces.append(engineering);
+    identity::RoleBinding first;
+    first.subjectId = backendState->user.userId; first.roleId = "operator"; first.projectId = "project-a";
+    first.scopeType = identity::ScopeType::Point; first.scopeId = "point-a";
+    first.permissions = {"workspace.ops.enter", "point.read"};
+    auto second = first; second.projectId = "project-b"; second.permissions = {"workspace.engineering.enter", "project.edit"};
+    backendState->authorization.bindings = {first, second};
+    identity::BoundedAuthenticationWorker worker([backendState](QString *) -> std::unique_ptr<identity::IIdentityBackend> {
+        return std::make_unique<FakeIdentityBackend>(backendState);
+    });
+    QVERIFY(worker.start());
+    app::AuthenticationHttpPolicy policy;
+    app::AuthenticationHttpApi api(worker, policy);
+    auto hostRequest = request("GET", "/api/v1/web/host");
+    auto host = app::AuthenticationHttpApi::webHost(hostRequest);
+    QCOMPARE(host.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(host.body).object().value("hostKind").toString(), QString("scada"));
+    QVERIFY(!host.body.contains("project-a"));
+    auto query = request("GET", "/api/v1/web/context");
+    QCOMPARE(waitFor(api.webContext(query)).status, 401);
+    query.headers.insert("cookie", QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName()) + '=' + issued->rawToken);
+    auto global = waitFor(api.webContext(query));
+    QCOMPARE(global.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(global.body).object().value("workspaces").toArray().size(), 2);
+    query.query = "projectId=project-a";
+    auto scoped = waitFor(api.webContext(query));
+    QCOMPARE(scoped.status, 200);
+    const auto object = QJsonDocument::fromJson(scoped.body).object();
+    QCOMPARE(object.value("authzVersion").toString(), QString("7"));
+    QCOMPARE(object.value("workspaces").toArray().size(), 1);
+    QCOMPARE(object.value("workspaces").toArray().first().toObject().value("id").toString(), QString("ops"));
+    QVERIFY(!object.value("modules").toArray().contains("acquisition"));
+    QVERIFY(!scoped.body.contains(issued->rawToken.toLatin1()));
+    query.query = "projectId=not-authorized";
+    QCOMPARE(waitFor(api.webContext(query)).status, 403);
+    query.query = "projectId=project-a&projectId=project-b";
+    QCOMPARE(waitFor(api.webContext(query)).status, 400);
+    query.query = "hostKind=forwardLocal";
+    QCOMPARE(waitFor(api.webContext(query)).status, 400);
+    query.query = "projectId=project-a";
+    backendState->authorization.bindings.clear();
+    QCOMPARE(waitFor(api.webContext(query)).status, 403);
+    query.query.clear(); backendState->workspaceAccess.availableWorkspaces.clear();
+    auto empty = waitFor(api.webContext(query));
+    QCOMPARE(empty.status, 200);
+    QVERIFY(QJsonDocument::fromJson(empty.body).object().value("workspaces").toArray().isEmpty());
+    QVERIFY(QJsonDocument::fromJson(empty.body).object().value("modules").toArray().isEmpty());
+    backendState->loggedIn = false;
+    QCOMPARE(waitFor(api.webContext(query)).status, 401);
+}
+
+void TestAuthenticationHttpApi::webBuildManifestRestrictsExactRoutesAndVerifiedAssets()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QFile index(temporary.path() + "/index.html");
+    QVERIFY(index.open(QIODevice::WriteOnly)); index.write("<!doctype html><title>verified</title>"); index.close();
+    QVERIFY(index.open(QIODevice::ReadOnly)); const auto bytes = index.readAll(); index.close();
+    QJsonObject object{{"schemaVersion", "1"}, {"webContractVersion", "1"}, {"hostKind", "forwardLocal"},
+        {"modules", QJsonArray{"acquisition", "points"}}, {"documentRoutes", QJsonArray{"/", "/configuration"}},
+        {"assets", QJsonArray{QJsonObject{{"url", "/index.html"}, {"mimeType", "text/html; charset=utf-8"},
+            {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())}}}}};
+    const auto writeManifest = [&] {
+        QFile file(temporary.path() + "/web-build.json");
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        return file.write(QJsonDocument(object).toJson()) > 0;
+    };
+    QVERIFY(writeManifest());
+    PowerComm::WebDelivery::WebBuildManifest build;
+    QString error;
+    QVERIFY(build.load(temporary.path(), "forwardLocal", &error));
+    QVERIFY(build.find("/")); QVERIFY(build.find("/configuration"));
+    for (const auto &url : {"/unknown", "/ops", "/api/v1/missing", "/../index.html", "/%2e%2e/index.html", "/assets/missing.js"})
+        QVERIFY(!build.find(url));
+    QVERIFY(!build.load(temporary.path(), "scada", &error));
+    object["documentRoutes"] = QJsonArray{"/", "/api/v1/health"};
+    QVERIFY(writeManifest()); QVERIFY(!build.load(temporary.path(), "forwardLocal", &error));
+    object["documentRoutes"] = QJsonArray{"/", "/ops"};
+    QVERIFY(writeManifest()); QVERIFY(!build.load(temporary.path(), "forwardLocal", &error));
+    object["documentRoutes"] = QJsonArray{"/"};
+    QVERIFY(writeManifest());
+    QVERIFY(index.open(QIODevice::WriteOnly | QIODevice::Append)); index.write("tampered"); index.close();
+    QVERIFY(!build.load(temporary.path(), "forwardLocal", &error));
+    QVERIFY(!build.find("/"));
+}
 
 void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscription()
 {

@@ -45,8 +45,8 @@ def commands(args):
         return [python, str(ROOT / "tests/tools" / name), "--build-dir", build, *extra]
     return [
         ("web", ["npm", "--prefix", "web", "test"], 120),
-        ("forward-web", ["npm", "--prefix", "web/forward", "run", "test:management"], 120),
-        ("forward-sites", ["npm", "--prefix", "web/forward", "run", "test:sites"], 120),
+        ("forward-web", ["npm", "--prefix", "web", "run", "test:forward"], 120),
+        ("forward-sites", ["npm", "--prefix", "web", "run", "test:sites"], 120),
         ("ctest", ["ctest", "--test-dir", build, "--parallel", "3", "--verbose"], 600),
         ("identity-audit", runner("run_identity_administration_mysql.py"), 240),
         ("equipment", runner("run_equipment_mysql.py"), 180),
