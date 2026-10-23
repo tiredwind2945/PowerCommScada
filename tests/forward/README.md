@@ -1,21 +1,21 @@
 > 2026-10-11 单源迁移：下文保留历史测试记录；本轮迁移后的结果以新的执行记录为准。
 > 当前服务源码为 `server/forward/`，测试为 `tests/forward/`，管理 Web 为 `web/forward/`。
-> 本仓使用 `cmake --preset linux-forward`、`cmake --build --preset linux-forward` 和
-> `ctest --preset linux-forward --output-on-failure`。构建会自动生成管理 Web；可选 Schema 核验使用
+> 本仓使用 `cmake --preset linux`、`cmake --build --preset linux` 和
+> `ctest --preset linux --output-on-failure`。统一构建包含 Forward 与 SCADA，Forward 目标依赖闭包仍隔离 SCADA 业务；构建会自动生成管理 Web；可选 Schema 核验使用
 > `contracts/forward/management/v1/openapi.json`。真实 systemd/Docker/长测仍须显式授权环境。
 
 # 验证范围
 
-CMake 使用 `POWERCOMMSCADA_BUILD_TESTS=ON` 开启测试；`linux-forward` preset 已默认启用。
+CMake 使用 `POWERCOMMSCADA_BUILD_TESTS=ON` 开启测试；`linux` preset 已默认启用。
 各产品 preset 按实际编译的服务登记测试；可显式关闭该选项。Linux 完整验证：
 
 ```sh
-cmake --preset linux-forward -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.0/gcc_64
-cmake --build --preset linux-forward --parallel 2
-ctest --preset linux-forward --output-on-failure
+cmake --preset linux -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.0/gcc_64
+cmake --build --preset linux --parallel 2
+ctest --preset linux --output-on-failure
 ```
 
-已有 Debug 构建可使用 `ctest --test-dir .build/linux-forward --output-on-failure`。
+已有 Debug 构建可使用 `ctest --test-dir .build/linux --output-on-failure`。
 测试中的进程是当前构建的 `powercomm-forwarderd`，不是手工选择的旧二进制。
 管理 API 进程测试依赖 `web/forward/dist/client/index.html`，daemon 构建依赖会生成它。
 管理 Web 与 Sites 回归也已登记为 CTest 项。新增配置仓储回归覆盖草稿/校验/应用审计失败
@@ -106,7 +106,7 @@ Web 管理聚合新增规则策略/存储模型，覆盖缺省与扩展字段保
 依赖 `jsonschema` 的契约模式可执行：
 
 ```sh
-python3 tests/forward/storage_api_test.py --executable .build/linux-forward/server/forward/powercomm-forwarderd --validate-openapi
+python3 tests/forward/storage_api_test.py --executable .build/linux/server/forward/powercomm-forwarderd --validate-openapi
 ```
 
 `forward_policy_api_test.py` 三个真实 IEC104 进程场景已通过：确认三条请求先落盘而不提前排空，
@@ -137,7 +137,7 @@ SIGKILL 后相同 scope 恢复，目标进入 Active 后按 10/20/30 原顺序�
 合法SCL布尔别名1生成BRCB目录；schema模式检查实际inspect及commands响应：
 
 ```sh
-python3 tests/forward/iec61850_api_test.py --executable .build/linux-forward/server/forward/powercomm-forwarderd --validate-openapi
+python3 tests/forward/iec61850_api_test.py --executable .build/linux/server/forward/powercomm-forwarderd --validate-openapi
 ```
 
 本轮该模式三个场景通过，1.237秒；它与最终CTest进程场景1.31秒是不同运行，未把其合并统计。

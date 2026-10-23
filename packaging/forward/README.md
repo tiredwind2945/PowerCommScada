@@ -1,33 +1,22 @@
-# Forward Linux 构建、安装与恢复
+# 旧 Forward v1 软件包维护与恢复
+
+> 2026-10-23：当前完整产品打包与场景部署入口迁至 [packaging/product](../product/README.md)，依据 [ADR-0005](../../docs/architecture/ADR-0005-统一产品构建与场景部署.md)。统一构建始终包含两服务，旧两产品 profile 和预设移除。下文保留 Forward 专项软件包 v1、维护工具与既有验证语境；新统一包采用 `contracts/deployment/v2`，不能用旧文档中的命令和验收结论替代新交付验证。
+
 
 Forward 交付工具已迁入 PowerCommSCADA 单仓。源码、Web、契约、测试和打包只从本仓读取，
 Framework 保持独立链接依赖，不再需要 `powercommforwarder` 检出或第二个产品修订锁。
 构建和测试不会注册或启停系统服务。目标设备不需要 Node.js、npm 或 Nginx；部署工具需要
 Python 3.10+、systemd 和 `ldd`，服务自身无需 Python。
 
-## 构建与交付边界
+## 当前构建入口与旧格式边界
 
-产品仅保留两种构建：`POWERCOMM_PRODUCT_PROFILE=FORWARD` 构建采集/转发服务和对应测试；
-`SCADA` 构建完整 SCADA 与独立 Forward 服务及对应测试。完整 SCADA 保留两个独立进程。
-下面打包工具接受这两种构建，统一只安装 CMake `Forward` 组件；完整产品中的 SCADA 组件
-按完整产品部署流程安装，转发包不包含 SCADA 模块或数据库部署。
+当前构建使用 `cmake --preset linux`、`cmake --build --preset linux` 和 `ctest --preset linux`，同时产生两服务。新包通过 `packaging/product/build_linux_package.py` 构建并按场景部署；见[当前说明](../README.md)。旧产品开关/预设不保留别名。
 
-```sh
-npm --prefix web/forward ci
-npm --prefix web/forward run build
-npm --prefix web/forward run test:sites
-npm --prefix web/forward run test:management
-cmake --preset linux-forward -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.0/gcc_64
-cmake --build --preset linux-forward --parallel 2
-ctest --preset linux-forward --output-on-failure
-python3 -m unittest discover -s packaging/forward/tests -v
-sh packaging/forward/build-linux-package.sh --build-dir .build/linux-forward --output-dir .build/delivery-artifacts
-python3 packaging/forward/deploy.py verify --package .build/delivery-artifacts/<package>.tar.gz
-```
+本目录软件包 v1 的打包器保留原格式与来源门禁，只服务旧包格式维护，不作为当前统一构建的出包入口。下列首次安装、systemd、升级/回滚及验收说明均指旧 Forward v1 包，不能用于新软件包 v2，也不构成本轮统一部署的实现或实机验收。
 
 包包含 `bin/powercomm-forwarderd`、启动包装器、运行探针、`web/` 管理资源、Qt/ZLIB/非 glibc
 动态依赖、OpenSSL TLS 后端和运行库、SQLite 驱动及 systemd/环境/部署资产。`manifest.json`
-记录统一产品和 Framework 的源码修订/脏状态/差异摘要、实际构建 profile、兼容结果、主机 ABI
+记录统一产品和 Framework 的源码修订/脏状态/差异摘要、原实际构建 profile、兼容结果、主机 ABI
 及逐文件 SHA-256。没有 Web `index.html` 则拒绝打包。
 
 打包必须使用本仓配置的构建目录，先增量构建再安装，并核对封包期间源码未变化。
@@ -88,8 +77,8 @@ sudo python3 packaging/forward/deploy.py recover --manage-service
 来源测试覆盖构建目录、提交输入、Framework 锁、开发候选禁止正式发布，以及两源候选恢复。
 
 ```sh
-python3 tests/forward/docker_acceptance.py --package <开发包> --build-dir .build/linux-forward --suite iec61850
-python3 tests/forward/docker_acceptance.py --package <待验收包> --build-dir .build/linux-forward --duration-seconds 604800 --interval-ms 1000
+python3 tests/forward/docker_acceptance.py --package <开发包> --build-dir .build/linux --suite iec61850
+python3 tests/forward/docker_acceptance.py --package <待验收包> --build-dir .build/linux --duration-seconds 604800 --interval-ms 1000
 ```
 
 Docker 工具只使用本机已有镜像，网络隔离、非 root、只读根目录、2 CPU/512MiB；仅本机需要时

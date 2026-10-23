@@ -1,0 +1,576 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/deployment/v2/manifest.schema.json",
+  "title": "PowerCommSCADA 统一软件交付清单 v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "product",
+    "productVersion",
+    "packageId",
+    "build",
+    "components",
+    "requiredFiles",
+    "files",
+    "sources",
+    "compatibility",
+    "releaseEligible"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "product": {
+      "const": "PowerCommSCADA"
+    },
+    "productVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u001f\\u007f\\u007f]+$(?![\\s\\S])"
+    },
+    "packageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layoutVersion",
+        "configuration"
+      ],
+      "properties": {
+        "layoutVersion": {
+          "const": 1
+        },
+        "configuration": {
+          "enum": [
+            "Debug",
+            "Release",
+            "RelWithDebInfo",
+            "MinSizeRel"
+          ]
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "Forward",
+          "Scada"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true
+    },
+    "requiredFiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "Forward": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^(?![A-Za-z]:)(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*\\/$)[^\\\\\\u0000-\\u001f\\u007f]+$(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "Scada": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^(?![A-Za-z]:)(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*\\/$)[^\\\\\\u0000-\\u001f\\u007f]+$(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "^(?![A-Za-z]:)(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*\\/$)[^\\\\\\u0000-\\u001f\\u007f]+$(?![\\s\\S])"
+      },
+      "properties": {
+        "bin/powercomm-launch": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "web/index.html": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "plugins/sqldrivers/libqsqlite.so": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "bin/powercomm-forwarderd": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "plugins/sqldrivers/libqsqlmysql.so": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        },
+        "bin/powercommscada-migrate-mysql": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        },
+        "bin/powercomm-scada-launch": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        },
+        "bin/powercommscada-server": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        },
+        "bin/powercomm-runtime-probe": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "bin/powercommscada-package-capture": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        },
+        "share/powercomm/product/templates/powercomm-forwarder.service.in": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "share/powercomm/product/templates/powercomm-scada.service.in": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        }
+      },
+      "patternProperties": {
+        "^web/": {
+          "properties": {
+            "components": {
+              "const": [
+                "Forward"
+              ]
+            }
+          }
+        },
+        "^lib/(?:libQt6HttpServer|libmysqlclient|libmariadb)\\.so(?:\\.[A-Za-z0-9._-]+)?$(?![\\s\\S])": {
+          "properties": {
+            "components": {
+              "const": [
+                "Scada"
+              ]
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sha256",
+              "size",
+              "executable",
+              "components"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "executable": {
+                "type": "boolean"
+              },
+              "components": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "Forward",
+                    "Scada"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 2,
+                "uniqueItems": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sources": {
+      "type": "object",
+      "required": [
+        "product",
+        "framework"
+      ],
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "revision",
+          "dirty",
+          "workingDiffSha256"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$(?![\\s\\S])"
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "workingDiffSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "required": [
+        "status",
+        "releaseCompatibilityVerified"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "verified",
+            "development-evidence"
+          ]
+        },
+        "releaseCompatibilityVerified": {
+          "type": "boolean"
+        }
+      }
+    },
+    "releaseEligible": {
+      "type": "boolean"
+    },
+    "releaseBaseline": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$(?![\\s\\S])"
+    },
+    "platform": {
+      "type": "object"
+    },
+    "runtimeProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "Forward": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Scada": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "systemLibraries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "bundledLibraries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "apiVersion": {
+      "type": "string"
+    },
+    "webVersion": {
+      "type": "string"
+    },
+    "webIndexSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "forwarderVersion": {
+      "type": "string"
+    },
+    "scadaVersion": {
+      "type": "string"
+    },
+    "sourceManifestSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "compatibility": {
+            "properties": {
+              "status": {
+                "const": "development-evidence"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "releaseEligible": {
+            "const": false
+          },
+          "compatibility": {
+            "properties": {
+              "releaseCompatibilityVerified": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "compatibility": {
+            "properties": {
+              "status": {
+                "const": "verified"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "compatibility": {
+            "properties": {
+              "releaseCompatibilityVerified": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "const": [
+              "Forward"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "sourceManifestSha256"
+        ],
+        "properties": {
+          "requiredFiles": {
+            "required": [
+              "Forward"
+            ],
+            "not": {
+              "required": [
+                "Scada"
+              ]
+            }
+          },
+          "files": {
+            "additionalProperties": {
+              "properties": {
+                "components": {
+                  "const": [
+                    "Forward"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "const": [
+              "Scada"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "sourceManifestSha256"
+        ],
+        "properties": {
+          "requiredFiles": {
+            "required": [
+              "Scada"
+            ],
+            "not": {
+              "required": [
+                "Forward"
+              ]
+            }
+          },
+          "files": {
+            "additionalProperties": {
+              "properties": {
+                "components": {
+                  "const": [
+                    "Scada"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "minItems": 2
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requiredFiles": {
+            "required": [
+              "Forward",
+              "Scada"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "releaseEligible": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "build": {
+            "properties": {
+              "configuration": {
+                "const": "Release"
+              }
+            }
+          },
+          "compatibility": {
+            "properties": {
+              "status": {
+                "const": "verified"
+              },
+              "releaseCompatibilityVerified": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

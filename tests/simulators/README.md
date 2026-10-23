@@ -5,12 +5,12 @@
 ## 构建
 
 ```bash
-cmake --preset linux-scada -DPOWERCOMM_BUILD_SIMULATORS=ON
-cmake --build --preset linux-scada --parallel 3 --target powercomm_device_simulator powercomm_simulator_tests
-ctest --preset linux-scada -R '^powercomm_simulator_' --output-on-failure
+cmake --preset linux -DPOWERCOMM_BUILD_SIMULATORS=ON
+cmake --build --preset linux --parallel 3 --target powercomm_device_simulator powercomm_simulator_tests
+ctest --preset linux -R '^powercomm_simulator_' --output-on-failure
 ```
 
-此选项默认OFF，两个产品profile都可显式启用，不引入第三种产品。测试目标依赖现有Forward可执行程序；仅运行工具不要求MySQL服务、浏览器或Node。Windows可通过windows-scada/windows-forward预设构建同一可执行目标，但本轮Windows和服务托管待验证。
+此选项默认OFF，可在统一构建中显式启用，不改变部署场景或组件选择。测试目标依赖现有Forward可执行程序；仅运行工具不要求MySQL服务、浏览器或Node。Windows通过windows配置及windows-debug/windows-release构建同一可执行目标；本轮Windows和服务托管实际待验证。
 
 Python回归同时核对配置/场景/实际状态schema，使用现有`POWERCOMMSCADA_CONTRACT_PYTHON`指定的契约测试解释器（未设置时使用CMake发现的Python），依赖已列于`tests/contracts/requirements.txt`。日常启停脚本只依赖Python标准库。
 
@@ -60,7 +60,7 @@ python3 tests/tools/device_simulator.py --state-dir runtime/auxiliary-simulator 
 修改配置后可重新导出独立模型：
 
 ```bash
-.build/linux-scada/tests/simulators/powercomm-device-simulator \
+.build/linux/tests/simulators/powercomm-device-simulator \
   --config runtime/device-simulator/config.json \
   --export-forward runtime/device-simulator/forward-project.json
 ```
@@ -68,7 +68,7 @@ python3 tests/tools/device_simulator.py --state-dir runtime/auxiliary-simulator 
 ## 前台运行与开机托管
 
 ```bash
-.build/linux-scada/tests/simulators/powercomm-device-simulator \
+.build/linux/tests/simulators/powercomm-device-simulator \
   --config runtime/device-simulator/config.json --state-dir runtime/device-simulator
 ```
 

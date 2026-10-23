@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/deployment/v1/runtime-state.schema.json",
+  "title": "用户态部署私有进程状态 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "processes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "processes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Forward": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pid",
+            "startTicks",
+            "packageId",
+            "ready"
+          ],
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "startTicks": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "packageId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"
+            },
+            "ready": {
+              "type": "boolean"
+            }
+          }
+        },
+        "Scada": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pid",
+            "startTicks",
+            "packageId",
+            "ready"
+          ],
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "startTicks": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "packageId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"
+            },
+            "ready": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  }
+}

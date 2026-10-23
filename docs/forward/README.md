@@ -20,18 +20,22 @@ Forward 的 `integration/scada` 是节点侧适配；`server/integration/forward
 
 迁入后按 storage、configuration_repository、configuration、runtime、scada_protocol、scada、application、transport 拆编译目标。管理 SQL、连接和事务收敛在 `server/forward/infrastructure/repositories`，ManagementService 与自动维护用例只依赖领域返回值和仓储操作；迁移不是所有 C++ 文件的逐字复制承诺。CLI、存储格式和线格式仍保留既有兼容边界。
 
-## 只构建转发服务
+## 统一构建，独立转发部署
+
+当前按 [ADR-0005](../architecture/ADR-0005-统一产品构建与场景部署.md) 统一构建两个独立服务，不再提供转发专属产品预设。
 
 ```sh
 export QT_ROOT=/path/to/Qt/6.10/gcc_64
-cmake --preset linux-forward
-cmake --build --preset linux-forward --parallel 2
-ctest --preset linux-forward
+cmake --preset linux
+cmake --build --preset linux --parallel 2
+ctest --preset linux --output-on-failure
 ```
 
-Windows 对应预设为 `windows-forward`；完整 SCADA 两服务为 `linux-scada` / `windows-scada`。产品只保留转发版和完整 SCADA 两种，完整构建通过 `Forward` / `Scada` 安装组件分机部署，不另设仅中心后端预设。外部 Framework 路径或已安装的 `PowerComm::App` 由根依赖装配配置。`FORWARD` 不编译 SCADA 告警、历史、画面、用户等业务模块，运行无需 SCADA 业务数据库；自身 SQLite、管理鉴权、归属审计和有界队列继续保留。
+Windows 配置为 `windows`，构建/测试为 `windows-debug` 或 `windows-release`；本轮 Windows 实际验证待登记。转发现场选择 `forward/standalone`，只安装 Forward 组件；辅控/集控 `node` 同样只安装 Forward，但使用纳管配置。两者不是新的编译产品，也不能靠改场景字段自动切换现有配置归属。Forward 目标的传递依赖排除 SCADA 告警、历史、画面、用户等业务模块，仅转发运行无需 SCADA 业务数据库；SQLite、管理鉴权、归属审计和有界队列继续保留。
 
-管理端在 `web/forward/` 执行 `npm ci`、`npm run build`、`npm run test:management` 和 `npm run test:sites`；后者在构建后执行。输出为 `web/forward/dist/client/`，共享包从本仓 `web/shared/` 引用；见 [Web 说明](../../web/forward/README.md)。交付流程见 [打包说明](../../packaging/forward/README.md)，专项测试见 [测试说明](../../tests/forward/README.md)。本次源码迁移保留 CLI、数据库和契约格式，不自动迁移或启动现场部署。
+新的软件交付入口见 [统一打包部署](../../packaging/README.md) 和 [部署契约](../../contracts/deployment/v1/README.md)。旧两 profile 与预设已移除，不保留别名；迁移验收文档中的原命令和计数保持历史语境。
+
+管理端在 `web/forward/` 执行 `npm ci`、`npm run build`、`npm run test:management` 和 `npm run test:sites`；后者在构建后执行。输出为 `web/forward/dist/client/`，共享包从本仓 `web/shared/` 引用；见 [Web 说明](../../web/forward/README.md)。当前交付流程见 [统一打包说明](../../packaging/README.md)，旧 Forward 专项流程保留在 [历史打包说明](../../packaging/forward/README.md)，专项测试见 [测试说明](../../tests/forward/README.md)。本次源码迁移保留 CLI、数据库和契约格式，不自动迁移或启动现场部署。
 
 本机单转发入口为 [install/start-forward.sh](../../install/start-forward.sh)，默认只启动 Forward，无需创建或连接 MySQL；SCADA 与 Forward 的 CMake 安装组件分别选择对应服务产物。当前实际执行结果见 [单仓迁移验证记录](../architecture/Forward单仓迁移验证记录.md)，文档中列出预设不构成全部目标平台已验证。
 

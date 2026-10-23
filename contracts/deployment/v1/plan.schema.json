@@ -1,0 +1,664 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/deployment/v1/plan.schema.json",
+  "title": "无持久副作用的场景部署计划 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "scenario",
+    "role",
+    "components",
+    "mode",
+    "directories",
+    "operations",
+    "startsServices",
+    "modifiesDatabase",
+    "upgradeSupported",
+    "requirements",
+    "serviceActions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "scenario": {
+      "enum": [
+        "forward",
+        "auxiliary",
+        "central"
+      ]
+    },
+    "role": {
+      "enum": [
+        "standalone",
+        "combined",
+        "center",
+        "node"
+      ]
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "Forward",
+          "Scada"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true
+    },
+    "mode": {
+      "enum": [
+        "user",
+        "systemd"
+      ]
+    },
+    "directories": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prefix",
+        "config",
+        "data"
+      ],
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
+        },
+        "config": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "verify-package",
+          "install-selected-components",
+          "create-private-configuration",
+          "create-private-state-directories",
+          "provision-service-accounts",
+          "install-systemd-units"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "startsServices": {
+      "const": false
+    },
+    "modifiesDatabase": {
+      "const": false
+    },
+    "upgradeSupported": {
+      "const": false
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "Forward": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "qt-tls-openssl3",
+              "sqlite-driver",
+              "private-state-directory",
+              "private-management-token",
+              "managed-tls-credentials",
+              "scada-node-registration",
+              "explicit-first-activation-or-applied-snapshot"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "Scada": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "qt-tls-openssl3",
+              "qmysql-driver",
+              "prepared-mysql-schema",
+              "private-secret-references"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "const": [
+            "qt-tls-openssl3",
+            "qmysql-driver",
+            "prepared-mysql-schema",
+            "private-secret-references"
+          ]
+        }
+      }
+    },
+    "serviceActions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "component",
+          "service",
+          "action",
+          "startsService"
+        ],
+        "properties": {
+          "component": {
+            "enum": [
+              "Forward",
+              "Scada"
+            ]
+          },
+          "service": {
+            "enum": [
+              "powercomm-forwarder.service",
+              "powercomm-forwarder-managed.service",
+              "powercomm-scada.service"
+            ]
+          },
+          "action": {
+            "enum": [
+              "install-reference",
+              "register-unit"
+            ]
+          },
+          "startsService": {
+            "const": false
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "component": {
+                  "const": "Scada"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "service": {
+                  "const": "powercomm-scada.service"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "component": {
+                  "const": "Forward"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "service": {
+                  "enum": [
+                    "powercomm-forwarder.service",
+                    "powercomm-forwarder-managed.service"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packageId",
+        "sourceManifestSha256",
+        "selectedFileCount",
+        "selectedBytes",
+        "bundledLibraries"
+      ],
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$(?![\\s\\S])"
+        },
+        "sourceManifestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+        },
+        "selectedFileCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "selectedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bundledLibraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "scenario": {
+          "const": "forward"
+        },
+        "role": {
+          "const": "standalone"
+        },
+        "components": {
+          "const": [
+            "Forward"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "scenario": {
+          "enum": [
+            "auxiliary",
+            "central"
+          ]
+        },
+        "role": {
+          "const": "combined"
+        },
+        "components": {
+          "const": [
+            "Forward",
+            "Scada"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "scenario": {
+          "enum": [
+            "auxiliary",
+            "central"
+          ]
+        },
+        "role": {
+          "const": "center"
+        },
+        "components": {
+          "const": [
+            "Scada"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "scenario": {
+          "enum": [
+            "auxiliary",
+            "central"
+          ]
+        },
+        "role": {
+          "const": "node"
+        },
+        "components": {
+          "const": [
+            "Forward"
+          ]
+        }
+      }
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "contains": {
+              "const": "Forward"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requirements": {
+            "required": [
+              "Forward"
+            ]
+          },
+          "serviceActions": {
+            "contains": {
+              "properties": {
+                "component": {
+                  "const": "Forward"
+                }
+              }
+            },
+            "minContains": 1,
+            "maxContains": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "requirements": {
+            "not": {
+              "required": [
+                "Forward"
+              ]
+            }
+          },
+          "serviceActions": {
+            "not": {
+              "contains": {
+                "properties": {
+                  "component": {
+                    "const": "Forward"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "contains": {
+              "const": "Scada"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requirements": {
+            "required": [
+              "Scada"
+            ]
+          },
+          "serviceActions": {
+            "contains": {
+              "properties": {
+                "component": {
+                  "const": "Scada"
+                }
+              }
+            },
+            "minContains": 1,
+            "maxContains": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "requirements": {
+            "not": {
+              "required": [
+                "Scada"
+              ]
+            }
+          },
+          "serviceActions": {
+            "not": {
+              "contains": {
+                "properties": {
+                  "component": {
+                    "const": "Scada"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "user"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "serviceActions": {
+            "items": {
+              "properties": {
+                "action": {
+                  "const": "install-reference"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "systemd"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "serviceActions": {
+            "items": {
+              "properties": {
+                "action": {
+                  "const": "register-unit"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "standalone"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "serviceActions": {
+            "items": {
+              "if": {
+                "properties": {
+                  "component": {
+                    "const": "Forward"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "service": {
+                    "const": "powercomm-forwarder.service"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "combined"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "serviceActions": {
+            "items": {
+              "if": {
+                "properties": {
+                  "component": {
+                    "const": "Forward"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "service": {
+                    "const": "powercomm-forwarder-managed.service"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "node"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "serviceActions": {
+            "items": {
+              "if": {
+                "properties": {
+                  "component": {
+                    "const": "Forward"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "service": {
+                    "const": "powercomm-forwarder-managed.service"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "standalone"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requirements": {
+            "properties": {
+              "Forward": {
+                "const": [
+                  "qt-tls-openssl3",
+                  "sqlite-driver",
+                  "private-state-directory",
+                  "private-management-token"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "combined"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requirements": {
+            "properties": {
+              "Forward": {
+                "const": [
+                  "qt-tls-openssl3",
+                  "sqlite-driver",
+                  "private-state-directory",
+                  "managed-tls-credentials",
+                  "scada-node-registration",
+                  "explicit-first-activation-or-applied-snapshot"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "node"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requirements": {
+            "properties": {
+              "Forward": {
+                "const": [
+                  "qt-tls-openssl3",
+                  "sqlite-driver",
+                  "private-state-directory",
+                  "managed-tls-credentials",
+                  "scada-node-registration",
+                  "explicit-first-activation-or-applied-snapshot"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

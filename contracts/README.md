@@ -2,10 +2,15 @@
 
 跨进程与前后端契约的唯一来源（需求文档 §18）。契约先冻结、再实现：任何接口载荷字段的增删都先改本目录，再改 `server/` 与 `web/`，最后同步 `docs/interfaces`。
 
+2026-10-23 软件交付新增 [统一 manifest v2](deployment/v2/README.md) 与 [场景部署 v1](deployment/v1/README.md)，依据 [ADR-0005](../docs/architecture/ADR-0005-统一产品构建与场景部署.md)。统一构建不更改现有工程包或 Forward 内部协议版本；部署记录只含配置路径，不含凭据正文；本机CLI与状态语义见[部署接口](../docs/interfaces/统一软件包与场景部署.md)。
+
 ## 目录约定
 
 ```text
 contracts/
+├── deployment/
+│   ├── v1/         场景计划、安装记录、Forward 启动引用及私有进程状态
+│   └── v2/         统一软件交付 manifest（不同于工程/备份 package 版本）
 ├── http/
 │   └── v1/         人机 API（/api/v1）的请求与响应 schema
 ├── package/

@@ -1,6 +1,6 @@
 # PowerCommSCADA
 
-面向数据采集转发、电力集控与辅控场景的模块化系统。采用 **C++17 / Qt6 服务端**，在同一仓库构建独立 Forward 或 **Forward + SCADA Server**；复用外部 `PowerCommFramework` 协议与编排库。SCADA 目标提供统一 Web 三工作区、实时监控、告警、SOE、历史及受控操作。
+面向数据采集转发、电力集控与辅控场景的模块化系统。采用 **C++17 / Qt6 服务端**，在同一仓库统一构建 **Forward + SCADA Server**，按转发、辅控、集控场景部署；复用外部 `PowerCommFramework` 协议与编排库。SCADA 目标提供统一 Web 三工作区、实时监控、告警、SOE、历史及受控操作。
 
 2026-10-13 实施收口已按用户确认的顺序开始：正式 CAD Worker 交付与输出待值导致恢复捕获失效的组合问题已修复，两产品、实库及联合浏览器开发基线通过；完整备份范围确认为整个 SCADA 实例。后续工程包/一致性备份、完整数据恢复、统一 Web 和规则/设备模型的出口及本轮验证边界见[实施收口顺序与联合验收](docs/architecture/实施收口顺序与联合验收.md)。这不表示完整 M2 或生产发布已完成。
 
@@ -12,7 +12,7 @@
 
 工程包阶段已落地全实例共同MySQL快照和认证加密捕获/校验本机工具；包含全局身份与NULL工程审计，并以并发提交和真实浏览器数据验证。v31准备增量加入持久任务、32个参与器、显式实例授权和私有密文导入预检；旧v30的31项捕获保持可验证。任务状态与审计同事务，预检成功只达到Staged，报告仍为`commitEligible=false`。SCADA使用OpenSSL3.x Crypto，工具与边界见[实例快照捕获工具](docs/interfaces/实例快照捕获工具.md)、[持久任务](docs/interfaces/持久工程包任务基础.md)和[实例授权](docs/interfaces/实例工程包操作授权.md)。认证源目录、真实MySQL目标共同快照和身份/实体冲突及秘密依赖计划已接入内部复核服务，计划始终不可执行，见[恢复计划与门禁](docs/interfaces/恢复计划与安全门禁.md)。应用屏障、HTTP/任务中心、实际秘密解析/重封装、业务恢复SQL提交和独立激活仍待接入。
 
-2026-10-11 起，旧 Forward 核心、管理端、契约、测试和打包工具迁入本仓，后续只在本仓维护。产品只保留两种：`POWERCOMM_PRODUCT_PROFILE=FORWARD` 只编译转发服务，不依赖 SCADA 告警、历史、画面或业务数据库；默认 `SCADA` 构建完整 SCADA 的两个独立服务，可通过 `Forward` / `Scada` 安装组件分机部署。决定与源码来源见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)，Forward 资料见 [模块说明](docs/forward/README.md)。以下既有联调记录保留原日期和环境，不构成迁移后重新验收。
+2026-10-23 起按 [ADR-0005](docs/architecture/ADR-0005-统一产品构建与场景部署.md) 使用一个产品版本与完整两服务构建，按场景选择 `Forward` / `Scada` 安装组件：转发仅运行独立 Forward，辅控/集控复用同一 SCADA 内核，可同机或按中心/节点角色分机部署。旧两 profile 与产品预设直接移除；仅 Forward 的运行与依赖仍独立，不要求 SCADA 业务数据库。旧 Forward 源码于 2026-10-11 迁入本仓，来源与边界见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)。历史联调记录保留原日期与环境；本轮范围和实际结果见[验证记录](docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。
 
 Web 目标为同一应用：采集、点表、转发和通信维护是公共模块，完整 SCADA 加入运行画面、告警、历史等业务页面，独立转发版只装配公共部分。现有 Forward 与 SCADA 两个入口尚未完成整合；统一构建、能力装配和配置权威要求见 [ADR-0004](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md)。
 
@@ -24,7 +24,7 @@ Web 目标为同一应用：采集、点表、转发和通信维护是公共模�
 
 ## 1. 项目定位
 
-**单仓维护，按产品组合构建，独立服务运行。**
+**单仓维护，统一构建，按场景部署，独立服务运行。**
 
 本仓维护 SCADA 与 Forward 的产品代码。Forward 负责采集、映射与原始转发，SCADA 负责监控业务；双方复用 Framework，不重新实现 IEC 104、IEC 61850、Modbus 等协议栈，不把 SCADA 业务模块链接进 Forward。
 
@@ -36,7 +36,7 @@ Web 目标为同一应用：采集、点表、转发和通信维护是公共模�
 | `server/forward` | 本仓独立 Forward 服务 | 原采集/映射/转发、本地管理、SQLite 队列与纳管代码迁入，既有能力及验收范围见 `docs/forward` |
 | `PowerCommSCADA` | 统一产品仓库 | 独立 Forward、模块化 SCADA 后端、各自 Web 入口、共享组件与统一构建/测试 |
 
-完整 SCADA 组合采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。只做转发的现场构建并运行 Forward；停止或升级 SCADA 不影响独立 Forward 的原始采集/转发。旧 `powercommforwarder` 仓库保留历史，后续构建不需要它。
+完整 SCADA 组合采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。只做转发的现场从统一包中仅安装并运行 Forward；停止或升级 SCADA 不影响独立 Forward 的原始采集/转发。旧 `powercommforwarder` 仓库保留历史，后续构建不需要它。
 
 ## 2. 总体架构
 
@@ -364,36 +364,35 @@ Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或�
 
 C++17 / Qt6 / QCoreApplication 为服务端基线；Web 路线为 React/Vite，当前 SCADA 原生 JS 外壳按切片迁移，见 ADR-0002/0003。SCADA 当前实施先闭环 MySQL；KingbaseES/DM 保留统一适配接口并延后，接口存在不代表支持。独立 Forward 保留专用 SQLite，不依赖 SCADA 业务数据库。外部库复用版本、HTTP 入口与发布许可结论仍需按实施门槛确认。
 
-产品组合与预设如下，配置/构建/测试使用同名 preset；`SCADA` 为根 CMake 默认 profile。
+统一构建与部署按 [ADR-0005](docs/architecture/ADR-0005-统一产品构建与场景部署.md)。配置预设为 `linux`、`windows`，始终生成两个独立服务；旧产品预设不保留别名。
 
-| Profile | Linux preset | Windows preset | 产物 |
+| 平台 | 配置 | 构建 / 测试 | 构建目录 |
 | --- | --- | --- | --- |
-| `FORWARD` | `linux-forward` | `windows-forward` | `powercomm-forwarderd` |
-| `SCADA` | `linux-scada` | `windows-scada` | Forward + `powercommscada-server` |
+| Linux | `linux` | `linux` | `.build/linux` |
+| Windows | `windows` | `windows-debug` / `windows-release` | `.build/windows` |
 
 ```sh
 export QT_ROOT=/path/to/Qt/6.10/gcc_64
-cmake --preset linux-forward
-cmake --build --preset linux-forward --parallel 2
-ctest --preset linux-forward
+cmake --preset linux
+cmake --build --preset linux --parallel 2
+ctest --preset linux --output-on-failure
+# 发布构建先显式重新配置为 Release：cmake --preset linux -DCMAKE_BUILD_TYPE=Release
 ```
 
-两种产品构建均要求 Qt 6.10、ZLIB 与锁定的外部 Framework/app。Forward Web 的构建见 [web/forward](web/forward/README.md)，打包部署见 [packaging/forward](packaging/forward/README.md)。本轮迁移不启动或改写现场部署；归属迁移按 [维护流程](docs/forward/configuration-authority.md) 显式执行。下列 Windows/MSVC 工具链和原预设示例保留已有实测记录，新的 Windows 产品组合需按当次实际构建确认。
+完整构建需要 Qt 6.10、ZLIB、Qt HttpServer、OpenSSL 3.x Crypto 与锁定的外部 Framework/app。仅 Forward 安装继续只带其运行依赖。部署入口见 [packaging](packaging/README.md)，软件清单及场景配置见 [deployment 契约](contracts/deployment/v1/README.md)。首轮支持 Linux 新安装及显式启停，不自动创建数据库、迁移、初始化管理员、发布工程、升级、回滚或转换场景。
 
-Linux 本机只转发入口为 [install/start-forward.sh](install/start-forward.sh)，默认只启动 Forward，不需要 MySQL。完整 SCADA 构建包含两进程，可按 `cmake --install .build/linux-scada --component Forward` 与 `--component Scada` 分别生成节点与中心安装树后分机部署，无需第三种产品预设；部署运行库继续由对应打包流程收集。本轮开发验证与未覆盖范围见 [单仓迁移验证记录](docs/architecture/Forward单仓迁移验证记录.md)。迁入的发布锁保留原精确 Framework 修订并标记 `development-migration`，本轮开发 HEAD 验证不等于新正式发布冻结。
+`forward/standalone` 安装 Forward；`auxiliary` / `central` 默认 `combined` 安装两组件，也可用 `center` / `node` 分别安装 Scada / 纳管 Forward。辅控与集控复用业务内核与工程格式，场景名称不证明容量或多节点闭环。现有两个 Web 入口仍是过渡实现，本轮不合并页面与登录。Forward 归属变化仍按[维护流程](docs/forward/configuration-authority.md)显式处理。
 
-Windows 构建要求 CMake 3.22+、MSVC 2022 与 Qt 6.10+。预设不再绑定某台机器的 Qt 安装目录，运行前通过 `QT_ROOT` 指向 `msvc2022_64` 套件。迁移前复验组合为 Windows / MSVC 19.44 / Qt 6.10.3 / CMake 3.24.2。
+Windows 同步构建与角色规则，实际构建、运行库、安装和启停仍待验证。以下为当前命令，不将旧 Windows 工具链记录当作本轮验收：
 
 ```powershell
 $env:QT_ROOT = 'C:\Qt\6.10.3\msvc2022_64' # 按本机安装位置调整
-cmake --preset windows-msvc-qt6
-cmake --build --preset windows-msvc-qt6-debug
-ctest --preset windows-msvc-qt6-debug
-$env:PATH = "$env:QT_ROOT\bin;$env:PATH"
-& '.\.build\windows-msvc-qt6\server\app\Debug\powercommscada-server.exe' -c config/server.example.json
+cmake --preset windows
+cmake --build --preset windows-debug
+ctest --preset windows-debug
 ```
 
-`SCADA` 组合默认启用 Framework/app 运行模型校验器，与 Forward 共用一次解析的外部依赖。通过 `POWERCOMMFRAMEWORK_SOURCE_DIR` 指定外部 Framework 源码，或将该路径设为空、通过 `CMAKE_PREFIX_PATH` 使用同一 Qt 6 构建的 `PowerCommApp 0.7` 安装包。校验器目前只接受 Framework/app 编码器的规范字节，并执行静态校验和无外部资源预检；显式关闭校验器时明确拒绝模型，待授权任务不能开始准备。
+统一构建默认启用 Framework/app 运行模型校验器，与 Forward 共用一次解析的外部依赖。通过 `POWERCOMMFRAMEWORK_SOURCE_DIR` 指定外部 Framework 源码，或将该路径设为空、通过 `CMAKE_PREFIX_PATH` 使用同一 Qt 6 构建的 `PowerCommApp` 安装包。校验器目前只接受 Framework/app 编码器的规范字节，并执行静态校验和无外部资源预检；显式关闭校验器时明确拒绝模型，待授权任务不能开始准备。
 
 身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。管理员引导缺省关闭；仅当显式设置 `bootstrapDefaultAdministrator=true`、配置 `bootstrapInitialPasswordSecretRef=env:...` 且库中不存在 `admin` 时，服务端以单事务创建初始管理员、待激活默认工程和工程范围绑定。初始口令须通过口令策略，首次登录只能改密，成功后撤销全部会话并要求重新登录；已有 `admin` 绝不覆盖。遗留已知弱口令不能继续启动服务，须停服后使用有审计的本机恢复命令，具体步骤见 [用户管理与审计实施记录](docs/architecture/用户管理与审计实施记录.md)。
 

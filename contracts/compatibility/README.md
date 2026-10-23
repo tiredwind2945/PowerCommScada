@@ -42,3 +42,9 @@ schema 的开发摘要。逐提交核对输入后，两产品回归、正式工�
 `requiresExplicitAuthorityMigration` 保留旧部署的显式持久配置归属迁移前置：停机、备份后按
 [Forward 配置归属维护](../../docs/forward/configuration-authority.md)执行，不自动迁移现场数据。
 `QueryConfigState` / `ConfigState` 仍通过 `configStateQuery` 协商，只提供当前认证会话的只读证据。
+
+## 2026-10-23 统一构建与开发证据
+
+[ADR-0005](../../docs/architecture/ADR-0005-统一产品构建与场景部署.md) 不更改矩阵行、内部协议、工程格式或精确 Framework 发布锁。新软件包 v2 从同一根产品版本构建两个服务；场景和安装角色由 deployment 契约表达，不新增辅控/集控兼容分叉。
+
+当前开发 Framework App 0.8 与既有 App 0.7 发布行/摘要不一致。默认打包仍通过此处严格检查器拒绝不匹配。仅显式 `--development-evidence` 允许在基础模型/协议声明、共享包本仓路径与peer关系仍合法时，记录实际 `observed`、`currentInputDigests` 和经裁剪的 `strictFailure`；仅发生可报告差异时输出 `status=development-evidence`、`releaseCompatibilityVerified=false`；如果原严格检查成功，保留真实的 verified/true 结果。但只要显式采用开发选项，`releaseEligible=false`。此模式与 `--release` 互斥，不放宽原检查器、不更新精确锁，也不宣称当前差异输入已获得正式兼容或发布资格。默认严格检查核对声明与摘要，精确 Framework Git 修订属于正式发布的额外门禁。

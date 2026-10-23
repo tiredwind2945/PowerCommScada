@@ -1,0 +1,87 @@
+# 统一产品的 Linux 软件包与场景部署
+
+当前策略见 [ADR-0005](../../docs/architecture/ADR-0005-统一产品构建与场景部署.md)。一个 PowerCommSCADA 版本、一次完整构建、一个包含两组件的归档；安装时选择转发、辅控或集控场景及本机角色。Forward 与 SCADA 保持独立进程和各自运行边界；两套现有 Web 入口本轮不合并。
+
+## 构建与校验
+
+```sh
+export QT_ROOT=/path/to/Qt/6.10/gcc_64
+cmake --preset linux -DCMAKE_BUILD_TYPE=Release
+cmake --build --preset linux --parallel 2
+ctest --preset linux --output-on-failure
+python3 packaging/product/build_linux_package.py --build-dir .build/linux \
+  --output-dir .build/delivery-artifacts --development-evidence
+python3 packaging/product/deploy.py verify --package /absolute/path/to/package.tar.gz
+```
+
+构建需要 Qt HttpServer/OpenSSL Crypto 等完整依赖，并找到 ABI 匹配的 QMYSQL 插件；可通过既有 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。节点仅安装 Forward 时不需要 SCADA 业务数据库、QMYSQL 或 SCADA 业务可执行文件。目标服务不需要 Node.js；部署工具使用 Python 3.10+ 与 Linux 运行依赖检查工具。
+
+当前 Framework App 0.8 与原发布锁/兼容矩阵 App 0.7 不一致，上例明确选择开发证据模式。`--development-evidence` 仍先执行严格版本/模型/契约摘要检查：严格成功时保留 `status=verified` 与 `releaseCompatibilityVerified=true`；仅在可报告的矩阵/版本/摘要差异时回退，记录实际结构输入、摘要及原因，标记 `status=development-evidence`、`releaseCompatibilityVerified=false`。本机当前 0.8/0.7 差异会走后者。只要传入此开发选项，`releaseEligible` 始终为 false；模型/协议声明或本仓共享包路径/peer关系等基础错误仍拒绝。不加该选项时默认严格兼容检查，该选项与 `--release` 互斥。精确 Framework Git 修订是正式 `--release` 的额外门禁，不与默认结构兼容检查混同。
+
+正式 `--release` 继续要求完整已提交、干净且稳定的产品与 Framework 源码、精确 Framework 锁、Release 构建、已评审发布基线以及实际兼容/依赖验证，并重新构建 Web 资源。只有显式 `--release` 完成这些检查且使用 Release 配置后，才可能生成 `releaseEligible=true`；普通打包始终为 false。`development-migration` / `development-candidate` 不等于正式发布。签名与可信分发属于部署环境，SHA-256 检查不独立证明发布者身份。
+
+完整归档使用 [manifest v2](../../contracts/deployment/v2/README.md)，含产品版本、实际构建配置、两个组件、按组件必需文件、逐文件归属/摘要及 provenance。安装后的选定清单仅含所选组件和实际文件，保留完整来源清单摘要；共享运行库按归属并集保留。v2 软件包不能交给旧 `packaging/forward/deploy.py` 当作 v1 Forward 包。
+
+## 只读计划与新安装
+
+`plan` 返回目录、组件依赖与准确服务名/动作，不创建目录、账号或服务，不启动进程、不修改业务数据库。可加 `--package PATH` 只读核对文件摘要并显示选定文件/库统计，不执行包内探针。`verify` 单独验证软件归档。以下目录均须替换为本机新的绝对路径，安装目录、配置目录和数据目录须互相分离。
+
+```sh
+python3 packaging/product/deploy.py plan --scenario forward \
+  --prefix /absolute/new-install --config-dir /absolute/new-config --data-dir /absolute/new-data
+python3 packaging/product/deploy.py install --package /absolute/path/to/package.tar.gz \
+  --scenario forward --prefix /absolute/new-install \
+  --config-dir /absolute/new-config --data-dir /absolute/new-data
+```
+
+| 场景 | 角色 | 安装与运行 |
+| --- | --- | --- |
+| `forward` | `standalone`（唯一选项） | Forward 本地 Web、SQLite 与独立采集/转发 |
+| `auxiliary` / `central` | `combined`（默认） | Scada + 纳管 Forward 两进程 |
+| `auxiliary` / `central` | `center` | Scada，外部 Forward 由原登记流程接入 |
+| `auxiliary` / `central` | `node` | 纳管 Forward，本地正式配置写入关闭 |
+
+例如辅控中心使用 `--scenario auxiliary --role center`；集控节点使用 `--scenario central --role node`。场景不会产生第二套辅控/集控业务内核，也不证明集控容量或多节点发布已验证。不得用修改安装记录的方式转换已有场景或配置归属。
+
+安装只接受新目录，生成 `<prefix>/deployment.json`、选定安装树和树外的组件配置/数据目录，不覆盖现有部署。`deployment.json` 仅含场景、角色、包身份、服务名和配置路径；机密正文留在受保护文件。用户态记录及运行状态受私有权限保护；systemd 模式仅路径记录可供相关服务账号读取，组件配置与机密仍限制读取。完整字段见 [部署 v1](../../contracts/deployment/v1/README.md)。
+
+## 显式启动、停止与状态
+
+```sh
+python3 packaging/product/deploy.py start --prefix /absolute/new-install
+python3 packaging/product/deploy.py status --prefix /absolute/new-install
+python3 packaging/product/deploy.py stop --prefix /absolute/new-install
+```
+
+仅转发生成回环管理配置与独立管理令牌文件，可以不准备 SCADA 数据库。浏览器连接本地 Forward 管理入口后，配置仍须保存、校验并应用才开始通信。
+
+含 Scada 的角色生成现有 AppConfig 与 `scada/secrets.env` 引用模板，安装不准备业务数据库、schema或管理员。部署者须单独完成授权的数据库/迁移/身份初始化、填写受保护机密与精确 Origin；缺少必要配置时启动拒绝。生成配置中的控制四开关及 Forward 入站入口默认关闭，场景安装不授予控制或发布资格。
+
+### SCADA 首次准备
+
+以下步骤由部署管理员在明确授权的新空目标执行，部署器不代为调用：
+
+1. 准备本机 MySQL、空库 `powercommscada` 和专用账号 `powercommscada_app`，按既有迁移/业务权限要求授权；确认数据库备份与恢复条件。不要将现有业务库当作新空目标。
+2. 在树外 `scada/secrets.env` 中填写 `POWERCOMMSCADA_MYSQL_PASSWORD` 与长期固定的 `POWERCOMMSCADA_IDENTITY_PEPPER_V1`，保持文件仅组件账号可读写。pepper 不随每次启动重新生成，已有身份不得通过任意更换 pepper“重置”。首次管理员引导另准备一次性 `POWERCOMMSCADA_BOOTSTRAP_PASSWORD`，不使用文档固定口令。
+3. 确认实际端口、账号及受保护密码环境后，显式调用包内迁移器。当前 CLI **只接受 `--port` 与 `--backup-confirmed`**；目标固定为 `127.0.0.1`、上述库和账号，密码只读环境变量 `POWERCOMMSCADA_MYSQL_PASSWORD`，不支持用此 CLI 选择远程主机或自定义库/账号。
+
+```sh
+# 先通过受保护的操作环境提供 POWERCOMMSCADA_MYSQL_PASSWORD，不在命令中写密码。
+POWERCOMM_RELEASE=/absolute/new-install/current
+LD_LIBRARY_PATH="$POWERCOMM_RELEASE/lib" QT_PLUGIN_PATH="$POWERCOMM_RELEASE/plugins" \
+  "$POWERCOMM_RELEASE/bin/powercommscada-migrate-mysql" --port 3306 --backup-confirmed
+```
+
+`--backup-confirmed` 表示操作者已核验备份条件，不由安装器自动确认。该命令不是现有部署升级/回滚流程；其他数据库定位需要现有受控迁移途径，不能假定本工具支持任意目标。
+
+4. 核对 `scada/server.json` 的实际数据库配置、受保护 SecretRef 和精确 `allowedOrigins`。新库无管理员时，部署者显式将 `identity.bootstrapDefaultAdministrator` 设为 true，并设置 `identity.bootstrapInitialPasswordSecretRef=env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD`；再执行 `start`。既有 `admin` 不覆盖，初次登录沿原流程改密；完成首次引导后关闭该引导选项并移除一次性秘密引用/值，保留数据库密码和稳定 pepper。已有账号的恢复使用原身份维护流程。
+
+纳管 Forward 初始 `allowFirstActivation=false`，TLS CA、客户端证书、私钥、中心地址、节点/归属/机器身份均须由部署者核验。缺少已应用快照时，只有明确配置允许首次受控连接后才能启动；部署器不会自动开启。中心仍须按原流程登记指纹/范围并发布工程，进程就绪不等于已纳管、已采集或已生效。
+
+`status` 分开报告 `processRunning`、`processReady` 与业务状态。用户态控制核对 PID 与启动标记，按安装记录选择组件；启动中后续组件失败会停止本次已启动组件。原始协议采集/转发是否继续，由 Forward 实际配置与服务状态判断；SCADA 停止不应自动停止独立 Forward 已运行链路。
+
+## 首轮边界
+
+默认 `--mode user`，可使用具有相应权限的私有用户目录或临时测试目录。systemd 模式保留 `ProtectHome` / `PrivateTmp` 隔离，因此安装、配置和数据目录均禁止位于 `/home`、`/root`、`/tmp`、`/var/tmp` 或 `/run/user` 下；不通过放松单元隔离绕过路径限制。`--mode systemd` 的安装需要显式 `--provision-system` 才能创建/复用服务账号与注册单元，安装不启动服务；实际主机注册、账号权限、启停与重启本轮仍单列待验证，不因单元文件生成而宣称通过。Windows 仅同步统一预设和角色规则，构建/运行库/安装与服务管理实际待验证。
+
+当前不提供升级、回滚、自动数据库准备、证书签发、场景转换、配置归属接管或工程激活。已有 Forward 的归属维护沿[原流程](../../docs/forward/configuration-authority.md)，新部署入口不自动迁移它。实际结果、失败及未覆盖范围见[验证记录](../../docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。

@@ -4,13 +4,13 @@
 
 需求背景与目标架构以 [`docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md`](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)（内容版本 v1.1，保留原文件名，含附录 A～D）为准；根目录 [`README.md`](README.md) 是概览，二者不一致时以需求文档为准。当前图见 [`docs/architecture/架构视图.md`](docs/architecture/架构视图.md)，历史 PNG 不作开发依据。本文件只补充“怎么改”的约定，不重复“是什么”。
 
-实施顺序、已核对的外部仓库能力、已实测的工具链与待决策事项，见 [`docs/architecture/实施评审与计划.md`](docs/architecture/实施评审与计划.md)，动手前先读该计划。2026-10-11 起 Forward 单源迁入本仓，旧仓不再维护；现行归属、模块和产品裁剪以 [`ADR-0003`](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md) 为准。旧验证记录保留原环境与提交语境，不表示迁移后重新验收。
+实施顺序、已核对的外部仓库能力、已实测的工具链与待决策事项，见 [`docs/architecture/实施评审与计划.md`](docs/architecture/实施评审与计划.md)，动手前先读该计划。2026-10-11 起 Forward 单源迁入本仓，旧仓不再维护；现行归属与模块以 [`ADR-0003`](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md) 为准；2026-10-23 用户采纳的统一构建与三场景部署以 [`ADR-0005`](docs/architecture/ADR-0005-统一产品构建与场景部署.md) 为准，替代旧两 profile 决定。旧验证记录保留原环境与提交语境，不表示迁移后重新验收。
 
 统一 Web 的目标以 [`ADR-0004`](docs/architecture/ADR-0004-统一Web与产品能力裁剪.md) 为准：一套应用外壳与公共采集转发页面，完整 SCADA 装配其业务模块，独立转发版裁剪 SCADA 模块。当前两个前端入口是待整合的过渡实现，不作为长期双应用架构。
 
 ## 1. 项目一句话
 
-`PowerCommSCADA` 是采集转发与电力集控 / 辅控共用的模块化产品仓库：**C++17 / Qt6 服务端**，可只构建独立 Forward，也可构建 **Forward + SCADA Server**。SCADA 提供统一 Web 三工作区（运行监控 / 工程配置 / 调试维护）、统一登录与权限、多数据库适配、完整工程包导入导出与完整备份的目标能力。
+`PowerCommSCADA` 是采集转发与电力集控 / 辅控共用的模块化产品仓库：**C++17 / Qt6 服务端**，统一构建 **Forward + SCADA Server** 两个独立服务，按转发 / 辅控 / 集控场景及部署角色选择安装和启动组件。SCADA 提供统一 Web 三工作区（运行监控 / 工程配置 / 调试维护）、统一登录与权限、多数据库适配、完整工程包导入导出与完整备份的目标能力。
 
 辅控与集控共用同一套模块、页面、数据模型和工程格式，按容量改变部署，**不维护第二套业务内核**。协议与采集编排复用外部 `PowerCommFramework/core` 和 `app`；Forward 服务源码位于 `server/forward/`，保持独立进程与独立交付能力，SCADA 经契约纳管。功能成熟度以相应验证记录为准，不因合仓提升能力声明。
 
@@ -19,7 +19,7 @@
 ## 2. 硬性边界（不要突破）
 
 - **Framework 保持外部依赖，不复制后分叉。** `PowerCommFramework/core`（协议通信库，需求文档称 `PowerCore`）、`foundation`（基础库）、`app`（采集 / 转发运行编排库）继续版本化链接。用户授权的 Forward 一次性迁移已改变旧分仓约束：产品实现只在 `server/forward/`、`web/forward/` 等本仓目录维护，不再依赖或同步维护旧 `powercommforwarder` 仓库。SCADA 侧外部适配落在 `server/integration/`，Forward 侧纳管适配落在 `server/forward/integration/scada/`；业务模块不得直接调用协议对象，禁止为配合新命名重写协议栈。
-- **只保留两种产品构建。** `POWERCOMM_PRODUCT_PROFILE=SCADA` 默认构建完整 SCADA（Forward + SCADA Server 两进程），`FORWARD` 只构建转发版。完整构建可通过 `Forward` / `Scada` 安装组件分机部署，不另设仅中心后端产品预设。Forward 目标不得链接 SCADA 身份、工程、告警、历史、画面等业务目标，不能要求 SCADA 业务数据库；必须保留自身鉴权、配置归属、审计和专用持久队列。合仓不将采集嵌入 SCADA 进程。
+- **一个统一构建，按场景部署。** 根构建始终包含 Forward + SCADA Server 两进程，不再提供 `POWERCOMM_PRODUCT_PROFILE` 或旧产品预设/别名。转发 `forward/standalone` 仅安装 Forward；辅控/集控 `combined` 安装两组件，`center` / `node` 分别安装 Scada / 纳管 Forward。Forward 目标的传递依赖不得包含 SCADA 身份、工程、告警、历史、画面等业务目标，仅转发运行不能要求 SCADA 业务数据库；必须保留自身鉴权、配置归属、审计和专用持久队列。统一构建不将采集嵌入 SCADA 进程，也不自动转换现有配置归属。
 - **Web 统一，按能力装配。** 采集、点表、转发和通信维护属于公共模块，不继续维护独立 Forward/SCADA 两套应用外壳。完整 SCADA 页面只能通过 SCADA 工程权威与当前授权修改纳管配置；不能将本地 Forward 管理 API 嵌入统一外壳后直连节点。产品裁剪须覆盖前端产物、路由与服务端能力，不能只隐藏菜单；统一入口尚待实现，不因确定目标提升能力声明。
 - **不重复采集。** 同一采集来源由唯一 Forward 节点负责；SCADA 不因需要显示而再连一次设备。
 - **浏览器不直连设备、不绕过服务端执行控制、不直接访问数据库。** SCADA 路径经过 `server/transport` 与业务模块，独立 Forward 管理路径经过 `server/forward/api` 与 application；Web 不持有数据库账号，菜单隐藏不构成授权。设备控制仍收敛到下一条规定的中心授权路径。
@@ -128,16 +128,16 @@
 
 ## 8. 构建与运行
 
-根 CMake 只提供 `SCADA` / `FORWARD` 两种 profile；Linux 使用 `linux-scada` / `linux-forward`，Windows 使用 `windows-scada` / `windows-forward`，`QT_ROOT` 指向本机 Qt 套件。两种产品均要求 Qt 6.10 与 ZLIB，Framework 仍为外部精确依赖。配置、构建、测试使用对应同名 preset；完整 SCADA 可通过 `Forward` / `Scada` 安装组件分机部署。单转发构建说明见 [`docs/forward/README.md`](docs/forward/README.md)。以下旧工具链记录保留历史语境。
+根 CMake 统一生成两服务；配置预设为 `linux` / `windows`，Linux 构建与测试为 `linux`（`.build/linux`，默认 Debug，发布显式 Release），Windows 构建与测试为 `windows-debug` / `windows-release`（`.build/windows`）。`QT_ROOT` 指向本机 Qt 套件；构建要求 Qt 6.10、ZLIB、Qt HttpServer、OpenSSL 3.x Crypto 与外部 Framework。旧两产品预设和 `POWERCOMM_PRODUCT_PROFILE` 入口移除，不保留 alias。部署选择 `Forward` / `Scada` 组件；仅 Forward 运行保留独立依赖闭包，不要求 SCADA 业务数据库。Linux 新安装及显式启停见 [`packaging/README.md`](packaging/README.md)，Windows 与 systemd 实际部署仍待验证。以下旧工具链记录保留历史语境。
 
-SCADA 的实例快照捕获新增 OpenSSL 3.x Crypto 开发依赖及匹配运行库；`FORWARD` 不配置或链接此业务工具。Linux本轮已验证，Windows和最终安装包依赖部署仍待验证，见[捕获工具](docs/interfaces/实例快照捕获工具.md)。
+SCADA 的实例快照捕获新增 OpenSSL 3.x Crypto 开发依赖及匹配运行库；统一构建包含该工具，但 Forward 目标不链接它，仅 Forward 安装不交付它。Linux本轮已验证，Windows和最终安装包依赖部署仍待验证，见[捕获工具](docs/interfaces/实例快照捕获工具.md)。
 
-已实测组合：Windows / MSVC 19.44 / Qt 6.10.0 `msvc2022_64` / CMake 4.2.1。
+历史已实测组合：Windows / MSVC 19.44 / Qt 6.10.0 `msvc2022_64` / CMake 4.2.1。下列为当前统一预设命令，Windows 本轮实际构建与部署仍待验证。
 
 ```bash
-cmake --preset windows-msvc-qt6            # 配置
-cmake --build --preset windows-msvc-qt6-debug    # 构建
-ctest --preset windows-msvc-qt6-debug      # 测试
+cmake --preset windows                    # 配置
+cmake --build --preset windows-debug       # 构建
+ctest --preset windows-debug               # 测试
 ```
 
 运行服务端前需要 Qt 的运行时库：把 `<Qt>/bin` 加入 `PATH`，或后续用 `windeployqt` 部署。

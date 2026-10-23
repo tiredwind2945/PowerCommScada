@@ -12,6 +12,8 @@
 - Authorization Repository：角色与程序权限字典校验、主体角色范围绑定、绑定与用户 `authzVersion` 同事务递增，以及单查询一致授权快照。系统主体只保留模型和表字段，专用仓储未交付前拒绝创建。
 - Session Repository：只接收令牌 SHA-256 摘要，保存空闲/绝对期限和签发时 `authzVersion`，以 `rowVersion` 保护活动续期，并支持幂等单会话撤销和按用户批量撤销。会话不参与工程包或完整备份恢复。
 
+以下为当前统一构建命令；Windows 实际复验仍需另行登记，旧本机实库结果保持原环境语境。
+
 本机 MySQL Server 8.0.46 安装包含头文件和 `libmysql`，但 Qt 6.10.3 官方套件没有预装 QMYSQL。可在工作区构建 Release 插件：
 
 ```powershell
@@ -21,8 +23,8 @@
 
 $env:POWERCOMMSCADA_QT_SQL_PLUGIN_PATH = "$PWD\.build\qsqlmysql-install\plugins"
 $env:MYSQL_ROOT = 'C:\Program Files\MySQL\MySQL Server 8.0'
-cmake --preset windows-msvc-qt6
-cmake --build --preset windows-msvc-qt6-release
+cmake --preset windows
+cmake --build --preset windows-release
 ```
 
 实库探针只从环境变量读取测试账号，不把口令写入仓库、CMake cache 或命令行：
@@ -31,7 +33,7 @@ cmake --build --preset windows-msvc-qt6-release
 Copy-Item config/mysql-test.example.ps1 config/local/mysql-test.ps1
 # 仅在被 .gitignore 排除的本地副本中填写测试库、最小权限账号和口令。
 . ./config/local/mysql-test.ps1
-ctest --test-dir .build/windows-msvc-qt6 -C Release `
+ctest --test-dir .build/windows -C Release `
   -R powercommscada_integration_mysql_probe --output-on-failure
 ```
 

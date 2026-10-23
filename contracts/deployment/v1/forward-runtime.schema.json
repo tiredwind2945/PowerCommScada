@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/deployment/v1/forward-runtime.schema.json",
+  "title": "部署器 Forward 启动引用配置 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "mode"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "mode": {
+      "enum": [
+        "standalone",
+        "managed"
+      ]
+    },
+    "managementAddress": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253
+    },
+    "managementPort": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "managementTokenFile": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+    },
+    "nodeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "authorityId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "machineId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "allowFirstActivation": {
+      "type": "boolean",
+      "default": false
+    },
+    "scada": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "port",
+        "peerName",
+        "caFile",
+        "certificateFile",
+        "privateKeyFile"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "peerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "caFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+        },
+        "certificateFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+        },
+        "privateKeyFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "mode": {
+          "const": "standalone"
+        }
+      },
+      "required": [
+        "managementAddress",
+        "managementPort",
+        "managementTokenFile"
+      ]
+    },
+    {
+      "properties": {
+        "mode": {
+          "const": "managed"
+        }
+      },
+      "required": [
+        "nodeId",
+        "authorityId",
+        "machineId",
+        "scada",
+        "allowFirstActivation"
+      ]
+    }
+  ]
+}

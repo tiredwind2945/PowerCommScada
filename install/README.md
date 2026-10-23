@@ -1,4 +1,13 @@
-# Linux 本地启动
+# 产品部署与本机开发入口
+
+## 当前产品部署
+
+统一构建的 Linux 软件包通过 [产品部署器](../packaging/product/README.md) 执行只读计划、新安装及显式启动/停止；场景为转发、辅控、集控，角色选择 `Forward` / `Scada` 组件。配置与数据留在安装树外，部署器不自动创建数据库、迁移、初始化管理员、接管节点或发布工程，也不提供升级/回滚或场景转换。Windows 与 systemd 实机部署待验证，见 [ADR-0005](../docs/architecture/ADR-0005-统一产品构建与场景部署.md)。
+
+## 旧本机开发便捷入口
+
+以下 `start-server.sh` 是原有本机开发流程，包含其自身显式数据库准备行为，不是新产品部署器的安装步骤。已有记录保持原语境；使用自己的数据库配置时核对脚本实际行为及备份条件。
+
 
 在仓库根目录执行：
 
@@ -21,11 +30,11 @@
 
 ## 独立转发启动
 
-迁移后的转发版从本仓构建，启动脚本不会创建 SCADA MySQL 库或账号：
+仅转发从本仓统一构建中运行 Forward，启动脚本不会创建 SCADA MySQL 库或账号：
 
 ```sh
-cmake --preset linux-forward -DQt6_ROOT=/path/to/Qt/6.10.0/gcc_64
-cmake --build --preset linux-forward --parallel 2
+cmake --preset linux -DQt6_ROOT=/path/to/Qt/6.10.0/gcc_64
+cmake --build --preset linux --parallel 2
 ./install/start-forward.sh
 ```
 
@@ -33,5 +42,5 @@ cmake --build --preset linux-forward --parallel 2
 管理令牌由原有服务逻辑首次生成，读取该目录的 `management.token` 后连接管理页面。
 可直接传原 Forward CLI 参数；`POWERCOMM_FORWARD_BUILD_DIR` 和
 `POWERCOMM_FORWARD_EXECUTABLE` 可选择另一统一构建或已安装服务。
-生产安装/纳管配置按 [Forward 交付说明](../packaging/forward/README.md)，
+当前新安装/纳管引用配置按 [统一交付说明](../packaging/product/README.md)，
 迁移不改变配置归属登记和旧数据的显式升级要求。
