@@ -4,6 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {scopeAuxiliaryPrototype} from './features/auxiliary/scope-prototype-css.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
+const normalizedRoot = root.replaceAll('\\', '/');
 
 // A registry is selected before Rollup traverses imports. Runtime input cannot
 // cause a Forward installation to load SCADA code or developer demo fixtures.
@@ -26,7 +27,7 @@ export function hostConfig(host, outDir) {
           assets.push(name);
           if (item.type === 'chunk') for (const id of Object.keys(item.modules)) modules.add(id.replaceAll('\\', '/'));
         }
-        const relative = [...modules].map(id => id.startsWith(root + '/') ? id.slice(root.length + 1) : id).sort();
+        const relative = [...modules].map(id => id.startsWith(normalizedRoot + '/') ? id.slice(normalizedRoot.length + 1) : id).sort();
         const forbiddenDemo = /(?:prototypeData|demo-data|demoData|(?:^|\/)dev-preview\/|\/engineering-review\/(?:main|fixtures)|\/forward\/src\/App\.jsx)/;
         for (const id of relative) {
           if (forbiddenDemo.test(id)) this.error('Developer demo included in production: ' + id);

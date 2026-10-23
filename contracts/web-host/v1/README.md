@@ -25,3 +25,5 @@ Forward 唯一工作区为 `{id:"forward",name:"采集转发",entryPath:"/"}`；
 ## 静态资源契约 v1
 
 每份资源生成 `web-build.json`：`schemaVersion: "1"`、`webContractVersion: "1"`、`hostKind`、`modules`、`documentRoutes`、`assets`（`url`、`mimeType`、`sha256`）。宿主按清单提供精确资源；未知文档/资源/API 均不作为 SPA 首页。Forward 不包含 SCADA 专属图、样式、模块或演示数据。SCADA 原生辅控渲染器是正式业务模块，不因来源目录名而当作演示删除。
+
+统一Web开发包在部署清单v2的 `build.webHostContractVersion` 声明字符串 `1`，安装器据此核验Forward内层清单。该字段是增量兼容信息，不改变部署格式或工程包版本；无此声明的旧v2开发包仍按原边界处理。

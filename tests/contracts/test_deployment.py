@@ -80,6 +80,14 @@ class DeploymentContracts(unittest.TestCase):
     def test_complete_manifest_preserves_actual_build_and_evidence(self):
         self.assert_contract("manifest.schema.json", manifest())
 
+    def test_unified_web_contract_declaration_is_additive_and_versioned(self):
+        value=manifest()
+        value['build']['webHostContractVersion']='1'
+        self.assert_contract('manifest.schema.json',value)
+        for version in (1,'2',None):
+            value['build']['webHostContractVersion']=version
+            self.assert_contract('manifest.schema.json',value,False)
+
     def test_selected_install_manifest_retains_shared_file_and_source_digest(self):
         value = manifest()
         value["components"] = ["Forward"]

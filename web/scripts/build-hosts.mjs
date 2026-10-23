@@ -2,6 +2,7 @@ import {build} from 'vite';
 import {hostConfig} from '../vite.config.mjs';
 import {readFile, writeFile, mkdir, readdir, copyFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,4 +49,5 @@ for (const host of ['forward', 'scada']) {
 const scada = path.join(output, 'scada');
 const embedded = (await files(scada)).filter(name => !name.startsWith('.vite/') && name !== 'module-graph.json');
 await writeFile(path.join(output, 'powercomm_web.qrc'), '<RCC><qresource prefix="/powercommscada/web">\n' + embedded.map(name => `<file alias="${escape(name)}">${escape(path.join(scada, name))}</file>`).join('\n') + '\n</qresource></RCC>\n');
+execFileSync(process.execPath, [path.join(root, 'scripts/verify-host-builds.mjs'), output], {stdio: 'inherit'});
 console.log('Unified Web resources: ' + output);

@@ -54,6 +54,10 @@
             "RelWithDebInfo",
             "MinSizeRel"
           ]
+        },
+        "webHostContractVersion": {
+          "const": "1",
+          "description": "Optional declaration for unified static Web host resources; distinct from deployment format."
         }
       }
     },
