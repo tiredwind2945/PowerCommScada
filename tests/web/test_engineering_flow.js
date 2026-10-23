@@ -6,9 +6,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 const {pathToFileURL} = require("node:url");
 
-const markup = fs.readFileSync(path.join(__dirname, "../../web/shell/index.html"), "utf8");
-const source = fs.readFileSync(path.join(__dirname, "../../web/shared/communication-inputs/browser.js"), "utf8")
-  + "\n" + fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
+const markup = fs.readFileSync(path.join(__dirname, "../../web/hosts/scada/workspace.html"), "utf8");
+const {controllerSource, initialController} = require("./scada_controller_harness.js");
+const source = controllerSource();
 const clone = value => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => {for (let count = 0; count < 10; ++count) await tick();};
@@ -154,7 +154,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     throw Error(`Unexpected workflow request ${options.method || "GET"} ${url}`);
   };
   const window = {
-    PowerCommChannelUI: {createEngineeringWorkflow, reset() {}, updateAcquisition(context) {acquisitionContext = context;}},
+    businessViews: {createEngineeringWorkflow, reset() {}, updateAcquisition(context) {acquisitionContext = context;}},
     location: {pathname: "/engineering", href: "http://127.0.0.1:8080/engineering"},
     history: {replaceState(_, __, route) {window.location.pathname = route;}, pushState(_, __, route) {window.location.pathname = route;}},
     crypto: {randomUUID() {return `00000000-0000-4000-8000-${String(nextUuid++).padStart(12, "0")}`;}},
@@ -163,10 +163,13 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     setTimeout(callback, milliseconds) {const id = nextTimer++; timers.set(id, {callback, milliseconds}); return id;},
     clearTimeout(id) {timers.delete(id);}
   };
-  const context = vm.createContext({window, URL, URLSearchParams, AbortController, structuredClone,Event,
+  const context = vm.createContext({window, URL, URLSearchParams, AbortController, AbortSignal, structuredClone,Event,
     crypto: window.crypto, fetch: fetchImpl, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
     document: {querySelector: element, createElement: tag => new Element(tag), createTextNode: text => String(text)}});
+  const session = {csrfToken:"test-csrf", user:{displayName:"工程师", ...(restoredTask?{userId:"engineer-1"}:{})}, availableWorkspaces:[{id:"engineering",name:"工程配置",entryPath:"/engineering"}]};
+  context.controllerInitial = initialController({element, session, window, views:window.businessViews});
   vm.runInContext(source, context); await flush();
+  context.controllerInitial.update = value => {context.nextControllerProps=value;vm.runInContext("update(nextControllerProps)",context);};
   // Publication tests arrange an explicit editing action; initial browsing does not adopt a draft.
   if (autoStartEditing && drafts.length === 1) {element('#engineering-start-edit').trigger('click');await flush();}
   return {element, requests, project, window, timers, releaseArtifact: artifactWait.resolve,

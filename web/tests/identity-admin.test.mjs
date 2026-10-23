@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import vm from 'node:vm';
 import {createIdentityClient} from '../features/identity/client.mjs';
 import {validVersion, validScopeId, validatePassword, canAction, readActions, validatePage, validateMutation, freshEntity, entityPayload, auditCsv, auditQuery, fromUtc, toUtc} from '../features/identity/model.mjs';
 import {groupedPermissions, permissionLabel, auditActionLabel} from '../features/identity/labels.mjs';
@@ -131,20 +129,25 @@ test('audit CSV includes all query columns, escapes quotes and prevents spreadsh
 });
 
 test('first-login restricted sessions are forced to password change across login, history and deep links', async () => {
-  const source = await readFile(new URL('../shell/login.js', import.meta.url), 'utf8');
-  const elements = new Map(), events = new Map();
-  function element(id) {if (!elements.has(id)) elements.set(id, {value: '', hidden: false, textContent: '', disabled: false, classList: {toggle() {}}, querySelector: key => element(id + key), setAttribute() {}, addEventListener() {}, replaceChildren() {}, append() {}, focus() {}}); return elements.get(id);}
-  const location = {pathname: '/engineering'};
-  const window = {location, history: {replaceState(a, b, path) {location.pathname = path;}, pushState(a, b, path) {location.pathname = path;}}, addEventListener(key, callback) {events.set(key, callback);}, setTimeout() {}};
-  const context = vm.createContext({window, document: {querySelector: element, createElement: element}, fetch: async () => response({schemaVersion: '1', user: {userId: 'user-1', passwordChangeRequired: true}, csrfToken: 'csrf', minimumPasswordCharacters: 18, availableWorkspaces: []}), URLSearchParams, setTimeout() {}, clearTimeout() {}, structuredClone, console});
-  vm.runInContext(source, context); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(location.pathname, '/password'); assert.equal(element('#back-from-password').hidden, true);
-  assert.equal(vm.runInContext('minimumPasswordCharacters()', context), 18); assert.match(element('#password-policy-copy').textContent, /18/);
-  vm.runInContext('state.session.minimumPasswordCharacters = 0', context); assert.equal(vm.runInContext('minimumPasswordCharacters()', context), 15);
-  assert.match(element('#welcome-copy').textContent, /首次登录/);
-  vm.runInContext('routeAfterLogin()', context); assert.equal(location.pathname, '/password');
-  location.pathname = '/ops'; events.get('popstate')(); assert.equal(location.pathname, '/password');
-  vm.runInContext('navigate("/workspaces")', context); assert.equal(location.pathname, '/password');
+  const {resolveRoute, createNativeRouter} = await import('../app/router.mjs');
+  const {minimumPasswordCharacters} = await import('../app/host-client.mjs');
+  const registry = {hostKind:'scada', authKind:'sessionCookie', documentRoutes:['/login','/password','/workspaces','/ops','/engineering'], workspacePaths:['/ops','/engineering']};
+  const session = {user:{userId:'user-1',passwordChangeRequired:true},minimumPasswordCharacters:18};
+  const context = {workspaces:[],modules:[]};
+  for (const path of ['/login','/engineering','/ops','/workspaces','/password']) {
+    const resolved=resolveRoute({registry,session,context,path,selectedWorkspaceId:'engineering'});
+    assert.equal(resolved.page,'password'); assert.equal(resolved.path,'/password');
+  }
+  assert.equal(minimumPasswordCharacters(session),18);
+  for(const minimumPasswordCharacters of [0,14,129,NaN,'18',null])
+    assert.equal((await import('../app/host-client.mjs')).minimumPasswordCharacters({minimumPasswordCharacters}),15);
+  const events=new Map(),location={pathname:'/engineering'};
+  const browser={location,history:{replaceState(a,b,path){location.pathname=path;},pushState(a,b,path){location.pathname=path;}},addEventListener(key,callback){events.set(key,callback);},removeEventListener(key){events.delete(key);}};
+  const apply=path=>{const next=resolveRoute({registry,session,context,path});browser.history.replaceState({},'',next.path);};
+  const router=createNativeRouter({browser,onChange:apply});
+  router.navigate('/workspaces');assert.equal(location.pathname,'/password');
+  location.pathname='/ops';events.get('popstate')();assert.equal(location.pathname,'/password');
+  router.close();assert.equal(events.size,0);
 });
 
 test('capabilities discovery is fail-closed, directory-free and distinguishes reads from writes', async () => {

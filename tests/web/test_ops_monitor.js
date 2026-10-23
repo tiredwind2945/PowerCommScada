@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../../web/shared/communication-inputs/browser.js"), "utf8")
-  + "\n" + fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
+const {controllerSource, initialController} = require("./scada_controller_harness.js");
+const source = controllerSource();
 const elements = new Map();
 function element(selector) {
   if (!elements.has(selector)) {
@@ -60,12 +60,12 @@ const window = {
   history: {replaceState(_, __, location) { window.location.pathname = location; },
     pushState(_, __, location) { window.location.pathname = location; }},
   addEventListener() {},
-  setTimeout(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+  setTimeout(fn) { const id = nextTimer++; timers.set(id, () => {timers.delete(id); fn();}); return id; },
   clearTimeout(id) { timers.delete(id); }
 };
 
 const context = vm.createContext({
-  window, document: {querySelector: element, createElement: element,
+  AbortController, AbortSignal, window, document: {querySelector: element, createElement: element,
     createElementNS: (_, name) => element(`svg:${name}`)},
   URL, URLSearchParams, WebSocket: FakeWebSocket,
   fetch: async url => {
@@ -142,7 +142,10 @@ const context = vm.createContext({
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 (async () => {
+  context.controllerInitial = initialController({element, session, window, workspace:"ops"});
   vm.runInContext(source, context);
+  context.controllerInitial.update = value => {context.nextControllerProps=value;vm.runInContext("update(nextControllerProps)",context);};
+  element("#ops-tab-realtime").trigger("click");
   await tick();
   assert.equal(element("#ops-panel").hidden, false);
   element("#ops-project-id").value = "project-1";
@@ -351,5 +354,23 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await tick();
   assert.equal(sockets.length, 2);
   assert.match(element("#ops-message").textContent, /没有此点的读取权限/);
+  latestStatus = 200;
+  element("#ops-point-form").trigger("submit"); await tick();
+  assert.equal(sockets.length, 3);
+  const previousRequests = fetchCount;
+  context.controllerInitial.visible = false;
+  context.controllerInitial.update(context.controllerInitial);
+  assert.equal(sockets[2].closed, true, "hidden shared-shell pages dispose the current point subscription");
+  assert.equal(vm.runInContext("state.ops.active", context), false);
+  assert.equal(timers.size, 0, "hiding a workspace cancels retry and publication timers");
+  context.controllerInitial.visible = true;
+  context.controllerInitial.context = {...context.controllerInitial.context, modules: []};
+  context.controllerInitial.update(context.controllerInitial);
+  assert.equal(element("#workspace-panel").hidden, true, "unknown or absent capability assembly stays closed");
+  assert.equal(element("#scada-capability-unavailable").hidden, false);
+  assert.equal(fetchCount, previousRequests, "capability removal does not perform another point read");
+  vm.runInContext("deactivate(); dispose()", context);
+  context.controllerInitial.update(context.controllerInitial);
+  assert.equal(fetchCount, previousRequests, "a disposed controller cannot resume requests");
   console.log("ops monitor: OK");
 })().catch(error => { console.error(error); process.exitCode = 1; });

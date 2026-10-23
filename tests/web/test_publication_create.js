@@ -5,9 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../../web/shared/communication-inputs/browser.js"), "utf8")
-  + "\n" + fs.readFileSync(path.join(__dirname, "../../web/shell/login.js"), "utf8");
-const markup = fs.readFileSync(path.join(__dirname, "../../web/shell/index.html"), "utf8");
+const {controllerSource, initialController} = require("./scada_controller_harness.js");
+const source = controllerSource();
+const markup = fs.readFileSync(path.join(__dirname, "../../web/hosts/scada/workspace.html"), "utf8");
 for (const id of ["draft-create-form", "draft-find-button",
   "acquisition-management-root",
   "engineering-nav-acquisition", "engineering-nav-forwarding",
@@ -55,13 +55,13 @@ let pointContext;
 let bindingContext;
 let acquisitionContext;
 const window = {
-  PowerCommChannelUI: {updateAcquisition(context) {acquisitionContext = context; channelContext = context.channel; pointContext = context.point; bindingContext = context.binding;}, reset() {}},
+  businessViews: {updateAcquisition(context) {acquisitionContext = context; channelContext = context.channel; pointContext = context.point; bindingContext = context.binding;}, reset() {}},
   location: {pathname: "/engineering", href: "http://127.0.0.1:8080/engineering"},
   history: {replaceState(_, __, location) { window.location.pathname = location; },
     pushState(_, __, location) { window.location.pathname = location; }},
   addEventListener() {}, setTimeout() {}
 };
-const context = vm.createContext({window,
+const context = vm.createContext({window, AbortController, AbortSignal,
   document: {querySelector: element, createElement: element}, URL, URLSearchParams,
   fetch: async (url, options = {}) => {
     if (url === "/api/v1/auth/me")
@@ -156,7 +156,9 @@ const context = vm.createContext({window,
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 (async () => {
+  context.controllerInitial = initialController({element, session, window, views:window.businessViews});
   vm.runInContext(source, context);
+  context.controllerInitial.update = value => {context.nextControllerProps=value;vm.runInContext("update(nextControllerProps)",context);};
   await tick();
   await tick();
   assert.equal(element("#publication-source-button").disabled, false);

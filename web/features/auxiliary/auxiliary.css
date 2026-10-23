@@ -130,11 +130,11 @@
 .aux-native .aux-monitor-switch button[aria-pressed=true]{color:var(--blue);background:var(--blue-soft)}
 /* A mounted native page uses its own original topbar. Other workspaces retain
    the same shell and all its actions remain reachable through native callbacks. */
-body:has(.aux-monitor .aux-prototype-host[data-preview=false])>.brand-bar{display:none}
-body:has(.aux-monitor .aux-prototype-host[data-preview=false]) .aux-monitor{position:fixed;inset:0;z-index:80;background:#f4f6f9}
-body:has(.aux-monitor .aux-prototype-host[data-preview=false]) .ops-tabs,
-body:has(.aux-monitor .aux-prototype-host[data-preview=false]) #back-to-workspaces,
-body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:none}
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-embedded=true]))>.brand-bar{display:none}
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-embedded=true])) .aux-monitor{position:fixed;inset:0;z-index:80;background:#f4f6f9}
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-embedded=true])) .ops-tabs,
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-embedded=true])) #back-to-workspaces,
+body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-embedded=true]))>footer{display:none}
 
 .aux-prototype-host{display:block;height:100dvh;min-width:0;background:#f4f6f9}
 .aux-prototype-host[data-preview=true]{height:760px;max-height:90dvh;overflow:hidden}
@@ -318,3 +318,5 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false])>footer{display:no
 .aux-linked-roles dd{margin:0}
 .aux-linked-roles small{display:block;color:var(--muted);overflow-wrap:anywhere}
 .aux-linked-pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+
+.aux-prototype-host[data-shell-embedded=true] {height:calc(100dvh - 160px); min-height:420px;}

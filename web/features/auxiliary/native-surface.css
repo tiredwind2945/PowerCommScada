@@ -1,0 +1,11 @@
+@import './prototype.css';
+@import './auxiliary.css';
+@import '../../prototypes/aux-device-cards-review/card-styles.css';
+@import '../../prototypes/aux-device-cards-review/device-visuals.css';
+/* The shared shell owns brand, account and workspace navigation. */
+.aux-app[data-shell-embedded="true"] .topbar.embedded-business-toolbar {position:static; min-height:44px; height:auto; padding:8px 16px; justify-content:flex-end; gap:12px;}
+.aux-app[data-shell-embedded="true"] .main {margin-top:0;}
+
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) {height:100%;}
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) > #app {height:100%;}
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) .main {height:calc(100% - 44px - var(--bottom-nav-height,78px)); min-height:0;}
