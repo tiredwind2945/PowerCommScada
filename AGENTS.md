@@ -153,6 +153,8 @@ powercommscada-server -c config/server.example.json   # 默认读 <可执行文�
 
 ## 9. 当前状态
 
+2026-10-23 统一Web首轮：生产入口收敛到web/app共同React外壳、web/hosts静态宿主及根依赖锁，一次完整构建两宿主资源；旧登录/工作区外壳与Forward独立npm入口移除。Forward内存令牌/单工作区，SCADA原会话/工作区/双CAS及中心发布语义保持。辅控固定页继续复用已发布设备/点服务，账号导航委托共同外壳；演示独立预览不入包。实测和明确待验范围见[本轮记录](docs/architecture/统一Web首轮实施与验证-2026-10-23.md)，不关闭规则/设备模型后续或整体第四阶段。
+
 2026-10-16 DWG 增量：工程输入原件格式新增 dwg，授权无持久副作用转换接口接独立 ODA 进程与既有 DXF Worker/底图/真实设备定位/发布。仅 Linux 装配 bubblewrap 隔离宿主，默认关闭，部署配置显式指定工具路径；不捆绑第三方二进制，不改 Forward/Framework 或控制链路。2000/2007/2018 自建二维样例实际转换、原件包往返及 MySQL 已验证，任意 DWG 实体、现场和其他平台仍待验证。详见 [DWG 契约](contracts/project/engineering/v1/DWG转换.md) 与 [工程配置记录](docs/architecture/工程配置落地验证记录.md)。
 
 2026-10-16 DXF 衔接增量：正式工程预览可直接读取工程原件到有界 Worker，筛选图层/范围、确认单位、生成嵌入式底图并从同工程设备目录定位。scene v1 可选 cadBackground/equipmentId 随场景持久化，克隆与完整备份保留并重写目录引用；画面事务核对关联与提交前当前授权，目录变更不得留下悬空定位引用。原图替换保留 fileId、图元/设备/点身份与人工位置，运行页共用已发布底图和实际点流。仅 ASCII DXF 已适配实体；工程原件单份2MiB/合计8MiB，不承诺任意DXF/DWG、自动设备身份识别、自动定位或完整工程包恢复。当前证据见[落地验证](docs/architecture/工程配置落地验证记录.md)。
