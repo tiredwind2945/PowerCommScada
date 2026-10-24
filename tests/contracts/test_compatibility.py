@@ -53,6 +53,17 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(result["sharedBindingUiSha256"], compatibility.digests(self.scada)["sharedBindingUiSha256"])
         self.assertTrue(result["requiresExplicitAuthorityMigration"])
 
+    def test_counter_combination_requires_the_declared_core_version(self):
+        matrix = json.loads((self.scada / "contracts/compatibility/matrix.json").read_text())
+        row = next(row for row in matrix["combinations"] if row["id"] == self.lock["compatibility"]["matrixId"])
+        row["frameworkCoreVersion"] = "1.5.0"
+        self.write_json(self.scada / "contracts/compatibility/matrix.json", matrix)
+        self.write(self.framework / "core/CMakeLists.txt", "project(PowerCommCore VERSION 1.5.0 LANGUAGES CXX)")
+        self.verify()
+        self.write(self.framework / "core/CMakeLists.txt", "project(PowerCommCore VERSION 1.4.0 LANGUAGES CXX)")
+        with self.assertRaisesRegex(ValueError, "frameworkCoreVersion mismatch"):
+            self.verify()
+
     def test_model_upgrade_requires_explicit_matrix_change(self):
         self.write(self.framework / "app/include/powercomm/app/model/projectmodel.h", "quint32 schemaVersion = 7;")
         with self.assertRaisesRegex(ValueError, "Framework model schema mismatch"):

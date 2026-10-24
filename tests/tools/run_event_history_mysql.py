@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run event-history persistence regression in a new, disposable real MySQL 8 instance."""
 import argparse
+import json
+from mysql_commit_proxy import ScopeCommitProxy
 import os
 from pathlib import Path
 import shutil
@@ -28,13 +30,15 @@ def run(args):
         data.mkdir()
         with (root / "initialize.log").open("w") as log:
             subprocess.run([args.mysqld, "--no-defaults", "--initialize-insecure", f"--datadir={data}"],
-                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=60)
+                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=180)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
         client = [args.mysql, "--no-defaults", f"--socket={root}/mysql.sock", "-uroot"]
+        # Disposable loopback-only fault fixture: keep SQL packets visible to the
+        # COMMIT-loss proxy. Production Forward/SCADA TLS is unchanged.
         server = subprocess.Popen([args.mysqld, "--no-defaults", f"--datadir={data}",
-            "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0", f"--socket={root}/mysql.sock",
+            "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0", "--skip-ssl", f"--socket={root}/mysql.sock",
             f"--pid-file={root}/mysql.pid", f"--log-error={root}/mysql.log"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -53,12 +57,29 @@ def run(args):
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                        POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
-            subprocess.run([str(binary)], env=env, check=True, timeout=60)
+            subprocess.run([str(binary)], env=env, check=True, timeout=180)
+            evidence_dir = Path(args.evidence_dir).resolve() if args.evidence_dir else root / "commit-evidence"
+            evidence_dir.mkdir(parents=True, exist_ok=True)
+            for mode in ("before_commit", "after_commit"):
+                evidence = evidence_dir / ("retention_" + mode + ".json")
+                if evidence.exists():
+                    raise RuntimeError("Use a fresh retention COMMIT evidence directory")
+                proxy = ScopeCommitProxy(port, mode, evidence, installation=1, selection="retention_chunks")
+                try:
+                    fault_env = dict(env, POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT=str(proxy.port), POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE=mode)
+                    subprocess.run([str(binary), "realMySqlRetentionCommitUnknownUsesOriginalChunk"], env=fault_env, check=True, timeout=90)
+                    proof = json.loads(evidence.read_text())
+                    if not proof.get("faultFired") or proof.get("acknowledgementDelivered") or proof.get("serverCommitAcknowledged") != (mode == "after_commit"):
+                        raise RuntimeError("Retention COMMIT outcome was not proved")
+                    print(json.dumps({"phase": "retention_" + mode, "proof": proof}), flush=True)
+                finally:
+                    proxy.close()
+
         finally:
             subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=10)
             try:
-                server.wait(timeout=20)
+                server.wait(timeout=90)
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=10)
@@ -72,6 +93,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--evidence-dir", help="Fresh directory for retained COMMIT fault proof JSON")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
     try:

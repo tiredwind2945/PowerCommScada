@@ -6,7 +6,7 @@ import {createRule,integerKind,numericKind,ruleSchemaVersion} from './model.mjs'
 
 // The production clients validate authorization responses, ordering and cursors.
 // Stop after 40 pages (2,000 records), never infer a source from a partial scan.
-async function findRecord(read,collection,cursorKey,id,version,signal){
+export async function findRecord(read,collection,cursorKey,id,version,signal,allowMissing=false){
   let cursor='';
   for(let page=0;page<40;page++){
     signal?.throwIfAborted();
@@ -16,7 +16,7 @@ async function findRecord(read,collection,cursorKey,id,version,signal){
     const found=body[collection].find(item=>item.id===id);
     if(found)return found;
     const next=body[cursorKey];
-    if(next===null)throw new Error('未找到获授权的点位或通道，请检查目录绑定与读取权限。');
+    if(next===null){if(allowMissing)return null;throw new Error('未找到获授权的点位或通道，请检查目录绑定与读取权限。');}
     if(typeof next!=='string'||next<=cursor)throw new Error('来源分页异常，已停止读取。');
     cursor=next;
   }

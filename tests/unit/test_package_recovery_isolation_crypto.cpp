@@ -26,12 +26,13 @@ PackageManifest manifest(const QVector<PackageEntry>&entries,quint32 schema=31){
     for(const auto&d:registry(schema).descriptors())m.modules.append({d.participantId,productionPackageParticipantSchemaVersion(d,m.sourceSchemaVersion),true});
     for(const auto&e:entries)m.watermarks.append({e.participantId,{},{},{},0,e.recordCount,e.sha256});return m;
 }
-PackageRecoveryGeneration generation(QByteArray bytes=payload()){
-    QVector<PackageEntry> entries;for(const auto&d:registry(31).descriptors()){const bool actual=d.participantId==u"project.metadata";entries.append({QStringLiteral("records/")+d.participantId+QStringLiteral(".ndjson"),d.participantId,actual?quint64(1):quint64(0),actual?quint64(bytes.size()+1):quint64(0),actual?hash(bytes+'\n'):hash(QByteArrayView{})});}
+PackageRecoveryGeneration generationForRecord(quint64 recordBytes,const QByteArray &framedHash){
+    QVector<PackageEntry> entries;for(const auto&d:registry(31).descriptors()){const bool actual=d.participantId==u"project.metadata";entries.append({QStringLiteral("records/")+d.participantId+QStringLiteral(".ndjson"),d.participantId,actual?quint64(1):quint64(0),actual?recordBytes+1:quint64(0),actual?framedHash:hash(QByteArrayView{})});}
     PackageRecoveryGeneration g;g.generationId="generation-a";g.jobId="job-a";g.ownerActorId="human-a";g.sourceManifest=PackageManifestCodec::encode(manifest(entries));const auto h=QByteArray(64,'a');
     g.source={"source-package","source-deployment","source-domain",31,h,hash(g.sourceManifest),h,h,h};g.target={{"target-instance","target-deployment","target-domain"},32,h,h,h,h};g.targetKeyReference="target.storage.key.v1";g.targetKeyVersion="key-version-1";g.planSha256=h;
-    g.blockers={"RECOVERY_SQL_COMMIT_UNIMPLEMENTED","TARGET_IDENTITY_REVIEW_UNRESOLVED"};g.expectedRecords=1;g.expectedPayloadBytes=bytes.size();g.state=PackageRecoveryGenerationState::Writing;g.rowVersion=1;g.createdAtUtc=g.updatedAtUtc=Now;return g;
+    g.blockers={"RECOVERY_SQL_COMMIT_UNIMPLEMENTED","TARGET_IDENTITY_REVIEW_UNRESOLVED"};g.expectedRecords=1;g.expectedPayloadBytes=recordBytes;g.state=PackageRecoveryGenerationState::Writing;g.rowVersion=1;g.createdAtUtc=g.updatedAtUtc=Now;return g;
 }
+PackageRecoveryGeneration generation(QByteArray bytes=payload()){return generationForRecord(bytes.size(),hash(bytes+'\n'));}
 PackageRecoveryGeneration sealed(PackageRecoveryGeneration g,const PackageRecoveryEncryptedChunk&c){g.state=PackageRecoveryGenerationState::Sealed;g.rowVersion=2;g.writtenRecords=1;g.writtenPayloadBytes=c.recordBytes;g.writtenChunks=c.chunkCount;g.storedCiphertextBytes=c.recordBytes+28*c.chunkCount;g.encryptedChunksSha256=hash(PackageRecoveryGenerationPackageCodec::encodeChunk(c)+'\n');return g;}
 PackageCaptureControl allowed(){PackageCaptureControl c;c.authorize=[](QString*){return true;};return c;}
 QByteArray capture(const QString&path,quint32 schema,const PackageRecoveryGeneration*g=nullptr,const PackageRecoveryEncryptedChunk*c=nullptr,bool declare=true){
@@ -94,8 +95,25 @@ void TestPackageRecoveryIsolationCrypto::packetAndGenerationQuotasAreExplicit(){
     QVERIFY(PackageRecoveryChunkCipher::encrypt(g,1,u"project.metadata",p.size(),hash(p),1,2,QByteArrayView(p).first(RecoveryChunkMaximumBytes),Key,&a));QVERIFY(PackageRecoveryChunkCipher::encrypt(g,1,u"project.metadata",p.size(),hash(p),2,2,QByteArrayView(p).last(1),Key,&b));
     QVERIFY(PackageRecoveryChunkCipher::decrypt(g,a,Key,&out));QCOMPARE(out,p.first(RecoveryChunkMaximumBytes));QVERIFY(PackageRecoveryChunkCipher::decrypt(g,b,Key,&out));QCOMPARE(out,p.last(1));
     auto broken=b;broken.chunkIndex=1;QVERIFY(!validatePackageRecoveryEncryptedChunk(broken));broken=b;broken.recordBytes=RecoveryRecordMaximumBytes+1;QVERIFY(!validatePackageRecoveryEncryptedChunk(broken));
-    const QByteArray maximum(RecoveryRecordMaximumBytes,'m');const auto large=generation(maximum);QByteArray assembled;
-    for(quint32 index=1;index<=16;++index){PackageRecoveryEncryptedChunk packet;QVERIFY(PackageRecoveryChunkCipher::encrypt(large,1,u"project.metadata",maximum.size(),hash(maximum),index,16,QByteArrayView(maximum).sliced((index-1)*RecoveryChunkMaximumBytes,RecoveryChunkMaximumBytes),Key,&packet));QByteArray part;QVERIFY(PackageRecoveryChunkCipher::decrypt(large,packet,Key,&part));assembled+=part;}QCOMPARE(hash(assembled),hash(maximum));QCOMPARE(assembled.size(),qsizetype(RecoveryRecordMaximumBytes));
+    // Exercise all 192 MiB through real AEAD while retaining only one 1 MiB
+    // plaintext packet. This also covers the former 16 -> 17 packet boundary.
+    QCOMPARE(RecoveryRecordMaximumBytes,quint64(PackageCaptureLimits{}.maximumRecordBytes));
+    const QByteArray piece(RecoveryChunkMaximumBytes,'m');QCryptographicHash original(QCryptographicHash::Sha256);
+    for(quint32 index=0;index<RecoveryRecordMaximumChunks;++index)original.addData(piece);
+    const auto recordHash=original.result().toHex();original.addData(QByteArrayView("\n",1));
+    const auto large=generationForRecord(RecoveryRecordMaximumBytes,original.result().toHex());
+    QCryptographicHash restored(QCryptographicHash::Sha256);quint64 restoredBytes=0;
+    for(quint32 index=1;index<=RecoveryRecordMaximumChunks;++index){
+        PackageRecoveryEncryptedChunk packet;QVERIFY(PackageRecoveryChunkCipher::encrypt(large,1,u"project.metadata",RecoveryRecordMaximumBytes,recordHash,index,RecoveryRecordMaximumChunks,piece,Key,&packet));
+        const auto encoded=PackageRecoveryGenerationPackageCodec::encodeChunk(packet);PackageRecoveryEncryptedChunk decoded;
+        QVERIFY(!encoded.isEmpty());QVERIFY(PackageRecoveryGenerationPackageCodec::decodeChunk(encoded,&decoded));
+        QByteArray part;QVERIFY(PackageRecoveryChunkCipher::decrypt(large,decoded,Key,&part));QCOMPARE(part,piece);restored.addData(part);restoredBytes+=part.size();
+        if(index==RecoveryRecordMaximumChunks){auto changed=decoded;changed.chunkIndex--;QVERIFY(!PackageRecoveryChunkCipher::decrypt(large,changed,Key,&part));QVERIFY(part.isEmpty());}
+    }
+    QCOMPARE(restored.result().toHex(),recordHash);QCOMPARE(restoredBytes,RecoveryRecordMaximumBytes);
+    PackageRecoveryEncryptedChunk excess;QVERIFY(!PackageRecoveryChunkCipher::encrypt(large,1,u"project.metadata",RecoveryRecordMaximumBytes+1,recordHash,RecoveryRecordMaximumChunks+1,RecoveryRecordMaximumChunks+1,QByteArrayView("x",1),Key,&excess));
+    auto complete=large;complete.writtenRecords=1;complete.writtenPayloadBytes=RecoveryRecordMaximumBytes;complete.writtenChunks=RecoveryRecordMaximumChunks;complete.storedCiphertextBytes=RecoveryRecordMaximumBytes+28ULL*RecoveryRecordMaximumChunks;
+    QVERIFY(validatePackageRecoveryGeneration(complete));++complete.writtenChunks;complete.storedCiphertextBytes+=28;QVERIFY(!validatePackageRecoveryGeneration(complete));
     PackageRecoveryIsolationLimits l;QVERIFY(validatePackageRecoveryIsolationLimits(l));l.maximumChunks=0;QVERIFY(!validatePackageRecoveryIsolationLimits(l));l={};l.maximumStoredCiphertextBytes=20ULL*1024*1024*1024+1;QVERIFY(!validatePackageRecoveryIsolationLimits(l));
     auto progress=g;progress.writtenChunks=1;progress.writtenPayloadBytes=100;progress.storedCiphertextBytes=128;QVERIFY(validatePackageRecoveryGeneration(progress));progress.storedCiphertextBytes++;QVERIFY(!validatePackageRecoveryGeneration(progress));
 }
@@ -107,12 +125,17 @@ void TestPackageRecoveryIsolationCrypto::keyAndPacketViewsCanAliasClearedOutputs
 }
 void TestPackageRecoveryIsolationCrypto::authenticatedSource32AndOld31VisitOriginalRecordsWithoutEffects(){
     QTemporaryDir dir;QVERIFY(dir.isValid());const auto p=payload();auto g=generation(p);PackageRecoveryEncryptedChunk c;QVERIFY(PackageRecoveryChunkCipher::encrypt(g,1,u"project.metadata",p.size(),hash(p),1,1,p,Key,&c));g=sealed(g,c);
-    auto bytes=capture(dir.filePath("source32"),32,&g,&c);QVERIFY(!bytes.isEmpty());QString error;auto store=PackageImportStaging::open(dir.filePath("owned"),registry(),{},&error);QVERIFY2(store,qPrintable(error));QBuffer source(&bytes);source.open(QIODevice::ReadOnly);OwnedPackageArtifactRef ref;QVERIFY(store->upload(u"human-a",source,allowed(),&ref,&error));
+    auto bytes=capture(dir.filePath("source32"),32,&g,&c);QVERIFY(!bytes.isEmpty());QString error;auto store=PackageImportStaging::open(dir.filePath("owned"),registry(36),{},&error);QVERIFY2(store,qPrintable(error));QBuffer source(&bytes);source.open(QIODevice::ReadOnly);OwnedPackageArtifactRef ref;QVERIFY2(store->upload(u"human-a",source,allowed(),&ref,&error),qPrintable(error));
     int records=0;QVERIFY2(store->visitRecoveryRecords(ref,Key,allowed(),[&](QStringView id,QByteArrayView raw,QString*){++records;if(id==u"project.metadata")return raw==QByteArrayView(p);return validateProductionPackagePayload(id,raw);},&error),qPrintable(error));QCOMPARE(records,3);
     PackageRecoverySourceAnalysis analysis;QVERIFY2(store->analyseRecoverySource(ref,Key,allowed(),{},&analysis,&error),qPrintable(error));QCOMPARE(analysis.catalog.participants.size(),qsizetype(33));QVERIFY(analysis.catalog.externalSecretRefs.contains(g.targetKeyReference));QVERIFY(analysis.catalog.unresolvedChecks.contains("OPAQUE_ISOLATION_ARCHIVE_KEY_AND_TYPED_REVIEW_REQUIRED"));QCOMPARE(analysis.catalog.identities.size(),qsizetype(0));
     records=0;QVERIFY(!store->visitRecoveryRecords(ref,QByteArray(32,'w'),allowed(),[&](QStringView,QByteArrayView,QString*){++records;return true;},&error));QCOMPARE(records,0);
-    for(quint32 version:{quint32(30),quint32(31)}){const auto old=capture(dir.filePath(QStringLiteral("source%1").arg(version)),version);QVERIFY(!old.isEmpty());QBuffer older;older.setData(old);older.open(QIODevice::ReadOnly);OwnedPackageArtifactRef oldRef;QVERIFY(store->upload(u"human-a",older,allowed(),&oldRef));records=0;QVERIFY(store->visitRecoveryRecords(oldRef,Key,allowed(),[&](QStringView,QByteArrayView,QString*){++records;return true;}));QCOMPARE(records,1);}
-    const auto missing=capture(dir.filePath("missing-key-ref"),32,&g,&c,false);QVERIFY(!missing.isEmpty());QBuffer missingSource;missingSource.setData(missing);missingSource.open(QIODevice::ReadOnly);OwnedPackageArtifactRef missingRef;QVERIFY(store->upload(u"human-a",missingSource,allowed(),&missingRef));
+    for(quint32 version:{quint32(30),quint32(31),quint32(33),quint32(34),quint32(35),quint32(36)}){
+        const auto original=capture(dir.filePath(QStringLiteral("source%1").arg(version)),version);QVERIFY(!original.isEmpty());QBuffer source;source.setData(original);source.open(QIODevice::ReadOnly);OwnedPackageArtifactRef ref;
+        QVERIFY2(store->upload(u"human-a",source,allowed(),&ref,&error),qPrintable(error));records=0;
+        QVERIFY2(store->visitRecoveryRecords(ref,Key,allowed(),[&](QStringView,QByteArrayView,QString*){++records;return true;},&error),qPrintable(QStringLiteral("source%1: %2").arg(version).arg(error)));QCOMPARE(records,1);
+        if(version>=33){PackageRecoverySourceAnalysis complete;QVERIFY2(store->analyseRecoverySource(ref,Key,allowed(),{},&complete,&error),qPrintable(error));QCOMPARE(complete.catalog.sourceSchemaVersion,version);QCOMPARE(complete.catalog.participants.size(),qsizetype(version>=36?36:35));}
+    }
+    const auto missing=capture(dir.filePath("missing-key-ref"),32,&g,&c,false);QVERIFY(!missing.isEmpty());QBuffer missingSource;missingSource.setData(missing);missingSource.open(QIODevice::ReadOnly);OwnedPackageArtifactRef missingRef;QVERIFY2(store->upload(u"human-a",missingSource,allowed(),&missingRef,&error),qPrintable(error));
     QVERIFY(!store->analyseRecoverySource(missingRef,Key,allowed(),{},&analysis,&error));QCOMPARE(error,QStringLiteral("STAGING_SECRET_REFERENCE_UNDECLARED"));QVERIFY(analysis.catalog.entities.isEmpty());
 }
 QTEST_MAIN(TestPackageRecoveryIsolationCrypto)

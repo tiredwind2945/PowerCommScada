@@ -4,6 +4,7 @@
 #include "powercommscada/identity/AuthorizationLeaseProof.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "MySqlDriverRegistration.h"
+#include "InstanceStoragePrivate.h"
 #include <QCryptographicHash>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -56,7 +57,7 @@ DbResult<std::unique_ptr<MySqlIdentityMaintenance>> MySqlIdentityMaintenance::ac
     QSqlQuery identity(impl->database);
     if (!identity.exec(QStringLiteral("SELECT CONCAT(@@server_uuid,':',DATABASE())")) || !identity.next() || identity.value(0).toString().isEmpty())
         return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::failure(failure("IAM_MAINTENANCE_INSTANCE_FAILED"));
-    impl->lockName=QStringLiteral("powercomm.iam.")+QString::fromLatin1(QCryptographicHash::hash(identity.value(0).toString().toUtf8(),QCryptographicHash::Sha256).toHex().left(40));
+    impl->lockName=instanceIdentityLockName(identity.value(0).toString());
     QSqlQuery lease(impl->database);lease.prepare(QStringLiteral("SELECT GET_LOCK(?,0)"));lease.addBindValue(impl->lockName);
     if (!lease.exec() || !lease.next() || lease.value(0).toInt()!=1)
         return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::failure(failure("IAM_SERVICE_OR_RECOVERY_ALREADY_ACTIVE"));

@@ -35,6 +35,8 @@ struct RuntimeCatalogPoint {
     QSet<QString> historySources;
     // Internal filter keys include former published sources for history browsing.
     QSet<QString> channelKeys;
+    QStringList calculationDependencies; // internal current/historical authorization closure
+    bool calculated = false;
 };
 struct RuntimeCatalogSnapshot {
     Project project;

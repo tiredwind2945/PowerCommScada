@@ -112,4 +112,11 @@ bool buildPackageRecoveryPlan(const PackageJob &, const PackageRecoverySourceEvi
     const PackageRecoveryDependencyEvidence &, const PackageOperationActor &, const PackageOperationAuthorizationReceipt &,
     const QDateTime &now, PackageRecoveryPlan *, QString *error = nullptr);
 
+// Same non-executable decisions, but only for a current Isolated job. The
+// controlled caller must authenticate and bind its Sealed SQL generation.
+bool buildIsolatedPackageRecoveryPlan(const PackageJob &, const PackageRecoverySourceEvidence &,
+    const PackageRecoveryCatalog &, const PackageRecoveryTargetSnapshot &,
+    const PackageRecoveryDependencyEvidence &, const PackageOperationActor &, const PackageOperationAuthorizationReceipt &,
+    const QDateTime &now, PackageRecoveryPlan *, QString *error = nullptr);
+
 } // namespace powercommscada::project

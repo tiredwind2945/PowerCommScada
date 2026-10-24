@@ -89,7 +89,7 @@ void MySqlPackageRecoveryTargetTest::trustedBindingAndNativeMetadataRoundTrip() 
     QCOMPARE(snapshot.binding.instanceId, m_binding.instanceId);
     QCOMPARE(snapshot.binding.deploymentId, m_binding.deploymentId);
     QCOMPARE(snapshot.binding.identityDomainId, m_binding.identityDomainId);
-    QCOMPARE(snapshot.catalog.sourceSchemaVersion, quint32(37));
+    QCOMPARE(snapshot.catalog.sourceSchemaVersion, quint32(45));
     QCOMPARE(snapshot.catalog.participants.size(), project::productionPackageParticipantDescriptors().size());
     QCOMPARE(snapshot.catalog.identities.size(), 5); // four humans and one system
     const auto human = std::find_if(snapshot.catalog.identities.cbegin(), snapshot.catalog.identities.cend(),

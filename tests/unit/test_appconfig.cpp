@@ -42,6 +42,7 @@ class TestAppConfig : public QObject
 
 private slots:
     void protocolControlFailsClosed();
+    void protocolControlExtensionsFailClosed();
     void defaultsListenOnLoopback();
     void missingFileIsReported();
     void invalidJsonIsReported();
@@ -526,6 +527,41 @@ void TestAppConfig::protocolControlFailsClosed(){
         QJsonObject{{"enabled",false},{"protocolEnabled","true"}},QJsonObject{{"enabled",false},{"protocolEnabled",false},{"unknown",false}}}){
         auto result=load(invalid);QVERIFY(!result.ok());QVERIFY(!result.config.controlEnabled);QVERIFY(!result.config.protocolControlEnabled);
     }
+}
+
+void TestAppConfig::protocolControlExtensionsFailClosed(){
+    QTemporaryDir dir;QVERIFY(dir.isValid());
+    const AppConfig initial;
+    QVERIFY(!initial.controlEnabled);QVERIFY(!initial.protocolControlEnabled);
+    QVERIFY(!initial.automaticProtocolControlEnabled);QVERIFY(!initial.protocolControlReleaseEnabled);
+    auto baseline=loadAppConfig(writeConfigFile(dir,R"({"schemaVersion":1})"));QVERIFY(baseline.ok());
+    QVERIFY(!baseline.config.automaticProtocolControlEnabled);QVERIFY(!baseline.config.protocolControlReleaseEnabled);
+    const QJsonObject base{{"schemaVersion",1},
+        {"identity",QJsonObject{{"enabled",true},{"allowedOrigins",QJsonArray{"https://scada.example.com"}},
+            {"mysql",QJsonObject{{"host","127.0.0.1"},{"port",3306},{"databaseName","powercommscada"},{"username","scada"},{"passwordSecretRef","env:MYSQL_PASSWORD"}}},
+            {"passwordPepperSecretRefs",QJsonObject{{"identity.password.pepper.v1","env:IAM_PEPPER"}}}}},
+        {"forwardIngress",QJsonObject{{"enabled",true},{"listenAddress","127.0.0.1"},{"port",9443},
+            {"serverCertificatePath","server.crt"},{"serverPrivateKeyPath","server.key"},{"caCertificatePath","ca.crt"},
+            {"registrations",QJsonArray{QJsonObject{{"certificateSha256",QString(64,'a')},{"nodeId","node-1"},{"machineIdentityId","machine-1"},{"projectIds",QJsonArray{"project-a"}}}}}}}};
+    auto load=[&](const QJsonObject &control){auto root=base;root["control"]=control;return loadAppConfig(writeConfigFile(dir,QJsonDocument(root).toJson()));};
+    const auto old=load({{"enabled",true},{"protocolEnabled",true}});QVERIFY2(old.ok(),qPrintable(old.errors.join(u'\n')));
+    QVERIFY(!old.config.automaticProtocolControlEnabled);QVERIFY(!old.config.protocolControlReleaseEnabled);
+    for(bool automatic:{false,true})for(bool release:{false,true}){
+        const auto result=load({{"enabled",true},{"protocolEnabled",true},{"automaticProtocolEnabled",automatic},{"protocolReleaseEnabled",release}});
+        QVERIFY2(result.ok(),qPrintable(result.errors.join(u'\n')));QCOMPARE(result.config.automaticProtocolControlEnabled,automatic);QCOMPARE(result.config.protocolControlReleaseEnabled,release);
+    }
+    for(const auto &key:{QStringLiteral("automaticProtocolEnabled"),QStringLiteral("protocolReleaseEnabled")}){
+        for(const auto &parents:{QJsonObject{{"enabled",false},{"protocolEnabled",false}},QJsonObject{{"enabled",true},{"protocolEnabled",false}},QJsonObject{{"enabled",false},{"protocolEnabled",true}}}){
+            auto invalid=parents;invalid[key]=true;const auto result=load(invalid);QVERIFY(!result.ok());
+            QVERIFY(!result.config.controlEnabled);QVERIFY(!result.config.protocolControlEnabled);QVERIFY(!result.config.automaticProtocolControlEnabled);QVERIFY(!result.config.protocolControlReleaseEnabled);
+        }
+        for(const auto &value:QVector<QJsonValue>{QJsonValue("true"),QJsonValue(1),QJsonValue(QJsonValue::Null),QJsonValue(QJsonArray{}),QJsonValue(QJsonObject{})}){
+            QJsonObject invalid{{"enabled",true},{"protocolEnabled",true}};invalid[key]=value;const auto result=load(invalid);QVERIFY(!result.ok());
+            QVERIFY(!result.config.controlEnabled);QVERIFY(!result.config.protocolControlEnabled);QVERIFY(!result.config.automaticProtocolControlEnabled);QVERIFY(!result.config.protocolControlReleaseEnabled);
+        }
+    }
+    auto extra=QJsonObject{{"enabled",true},{"protocolEnabled",true},{"automaticProtocolEnabled",true},{"protocolReleaseEnabled",true},{"releaseApproved",true}};
+    const auto unknown=load(extra);QVERIFY(!unknown.ok());QVERIFY(!unknown.config.automaticProtocolControlEnabled);QVERIFY(!unknown.config.protocolControlReleaseEnabled);
 }
 
 QTEST_APPLESS_MAIN(TestAppConfig)

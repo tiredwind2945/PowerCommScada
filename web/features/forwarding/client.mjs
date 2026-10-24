@@ -29,19 +29,20 @@ export function createForwardingClient(context, fetcher = globalThis.fetch) {
     const pointTypes = ['single_point', 'double_point', 'analog', 'counter', 'enumeration', 'text'];
     const statuses = ['active', 'disabled', 'unbound', 'ambiguous', 'unsupported'];
     for (const point of body.points) {
-      if (!exact(point, ['pointId', 'name', 'type', 'unit', 'sourceStatus', 'sources']) || !validId(point.pointId) || point.pointId <= previous || typeof point.name !== 'string' || !point.name.trim() || point.name.length > 200 || typeof point.unit !== 'string' || point.unit.length > 32 || !pointTypes.includes(point.type) || !statuses.includes(point.sourceStatus) || !Array.isArray(point.sources) || point.sources.length > 16) fail('转发源点字段、语义或分页顺序无效。');
+      if (!exact(point, ['pointId', 'name', 'type', 'unit', 'sourceStatus', 'sources',...(point.sourceKind==='calculated'?['sourceKind','valueType']:[])]) || !validId(point.pointId) || point.pointId <= previous || typeof point.name !== 'string' || !point.name.trim() || point.name.length > 200 || typeof point.unit !== 'string' || point.unit.length > 32 || !pointTypes.includes(point.type) || !statuses.includes(point.sourceStatus) || !Array.isArray(point.sources) || point.sources.length > 16) fail('转发源点字段、语义或分页顺序无效。');
       const bindingIds = new Set();
       for (const source of point.sources) {
         if (!exact(source, ['bindingId', 'channelId', 'nodeId', 'enabled', 'ioa', 'typeId']) || !validId(source.bindingId) || !validId(source.channelId) || typeof source.nodeId !== 'string' || source.nodeId !== '' && !validId(source.nodeId) || typeof source.enabled !== 'boolean' || !Number.isInteger(source.ioa) || source.ioa < 0 || source.ioa > 16777215 || !Number.isInteger(source.typeId) || source.typeId < 0 || source.typeId > 255 || bindingIds.has(source.bindingId)) fail('转发源绑定的身份、节点或协议地址无效。');
         bindingIds.add(source.bindingId);
       }
+      const calculated=point.sourceKind==='calculated';if(calculated&&(!['boolean','int64','float64'].includes(point.valueType)||point.sources.length||point.sourceStatus!=='active'||(point.valueType==='boolean'?point.type!=='single_point':point.type!=='analog')))fail('计算来源类型或快照无效。');
       const writers = point.sources.filter(source => source.enabled);
-      if (point.sourceStatus === 'active' && (writers.length !== 1 || !nodeIds.has(writers[0].nodeId))) fail('启用转发源点没有唯一已核验的节点来源。');
-      if (nodeId && !point.sources.some(source => source.nodeId === nodeId)) fail('返回的源点超出所选执行节点。');
+      if (!calculated&&point.sourceStatus === 'active' && (writers.length !== 1 || !nodeIds.has(writers[0].nodeId))) fail('启用转发源点没有唯一已核验的节点来源。');
+      if (!calculated&&nodeId && !point.sources.some(source => source.nodeId === nodeId)) fail('返回的源点超出所选执行节点。');
       previous = point.pointId;
     }
     if (body.nextAfterPointId !== '' && (!body.points.length || body.nextAfterPointId !== previous)) fail('转发源点分页游标无效。');
-    return {...body, points: body.points.map(point => ({id: point.pointId, name: point.name, type: point.type, unit: point.unit, sourceStatus: point.sourceStatus, inputs: point.sources}))};
+    return {...body, points: body.points.map(point => ({id: point.pointId, name: point.name, type: point.type, unit: point.unit, sourceStatus: point.sourceStatus, inputs: point.sources,...(point.sourceKind==='calculated'?{sourceKind:point.sourceKind,valueType:point.valueType}:{})}))};
   }
   return {
     async draft(signal) { scope(true); return configuration(await request(`/api/v1/forwarding/draft?${query({revisionId: context.revisionId})}`, {signal}), true); },

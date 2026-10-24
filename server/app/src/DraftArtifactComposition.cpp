@@ -340,7 +340,7 @@ public:
                 const auto draft=points.constFind(point.value("id").toString());
                 const int type=point.value("valueType").toInt(-1),kind=point.value("kind").toInt(-1);
                 if (draft==points.cend() || (draft->type==project::LogicalPointType::SinglePoint ? (type!=0 || kind!=0)
-                    : draft->type==project::LogicalPointType::Analog ? (type!=2 || kind!=1) : true))
+                    : draft->type==project::LogicalPointType::Analog ? ((type!=1 && type!=2) || kind!=1) : true))
                     return Result::failure({persistence::DbErrorCode::InvalidData,"模型点位未定义或种类不符合草稿","NODE_MODEL_POINT_SCOPE_INVALID",false});
                 for (const auto &input:draft->iec104Inputs) if (input.enabled)
                     return Result::failure({persistence::DbErrorCode::InvalidData,"逻辑点已有104来源","NODE_MODEL_DUPLICATE_SOURCE",false});

@@ -902,10 +902,10 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     PackageParticipantRegistry registry;
     QString error;
     QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(40));
+    QCOMPARE(registry.descriptors().size(), qsizetype(55));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
-    QCOMPARE(ordered.size(), qsizetype(40));
+    QCOMPARE(ordered.size(), qsizetype(55));
     QSet<QString> seen;
     for (const auto &descriptor : ordered) {
         QVERIFY(!seen.contains(descriptor.participantId));
@@ -917,8 +917,14 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     QVERIFY(seen.contains(QStringLiteral("equipment.scopeSecurity")));
     QVERIFY(seen.contains(QStringLiteral("equipment.scopePlans")));
     QVERIFY(seen.contains(QStringLiteral("equipment.scopeOperations")));
+    for(const auto &id:{"project.calculationConfiguration","project.calculationOperations","alarm.recoveryObservationStreams",
+        "alarm.recoveryObservations","alarm.recoveryObservationBoundaries","alarm.recoveryObservationOperations",
+        "alarm.recoveryObservationInstallations","history.retention","history.calculatedSamples",
+        "project.publicationBatches","project.publicationBatchNodes","project.publicationBatchOperations",
+        "alarm.observationMonoHeads","alarm.observationMonoBoundaries","history.retentionTasks"})
+        QVERIFY2(seen.contains(QString::fromLatin1(id)),id);
     QVERIFY(!registerProductionPackageParticipants(&registry, &error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(40));
+    QCOMPARE(registry.descriptors().size(), qsizetype(55));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
     for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
 }
@@ -971,6 +977,11 @@ void TestPackageFoundation::sourceMigrationVersionGatesNewCompleteBackupParticip
     QVERIFY(PackageManifestValidator::validate(withIsolation, registry).isValid());
     withIsolation.sourceSchemaVersion = 31;
     QVERIFY(!PackageManifestValidator::validate(withIsolation, registry).isValid());
+    auto withControlRecovery=validInstanceManifest(36);
+    QCOMPARE(withControlRecovery.modules.size(),qsizetype(36));
+    QVERIFY(PackageManifestValidator::validate(withControlRecovery,registry).isValid());
+    auto incomplete36=validInstanceManifest(35);incomplete36.sourceSchemaVersion=36;
+    QVERIFY(!PackageManifestValidator::validate(incomplete36,registry).isValid());
 }
 
 void TestPackageFoundation::instanceManifestRejectsIncompleteAndMismatchedClaims()

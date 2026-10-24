@@ -7,6 +7,7 @@
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonParseError>
 #include <QMutexLocker>
 #include <QPromise>
@@ -24,6 +25,8 @@ struct Query {
     QString projectId, revisionId, operationId;
     quint64 expectedRevision = 0, expectedDirectory = 0;
     equipment::EquipmentDirectory directory;
+    QStringList additionalPermissions;
+    QJsonArray templateApplications;
 };
 bool version(const QJsonValue &value, quint64 *out) {
     static const QRegularExpression pattern(QStringLiteral("\\A(0|[1-9][0-9]*)\\z"));
@@ -42,8 +45,9 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool save, boo
         auto body = document.object();
         const QSet<QString> fields{"schemaVersion", "projectId", "revisionId", "operationId",
             "expectedRevisionRowVersion", "expectedDirectoryRowVersion", "directory"};
-        if (body.size() != fields.size() || body.value("schemaVersion") != QJsonValue(1)) return {};
-        for (auto it = body.begin(); it != body.end(); ++it) if (!fields.contains(it.key())) return {};
+        if (body.size() != fields.size() + (body.contains("templateApplications") ? 1 : 0) || body.value("schemaVersion") != QJsonValue(1)) return {};
+        for (auto it = body.begin(); it != body.end(); ++it) if (!fields.contains(it.key()) && it.key()!=u"templateApplications") return {};
+        if(body.contains("templateApplications")){if(!body["templateApplications"].isArray()||body["templateApplications"].toArray().size()>16)return {};query.templateApplications=body["templateApplications"].toArray();}
         query.projectId = body.value("projectId").toString();
         query.revisionId = body.value("revisionId").toString();
         query.operationId = body.value("operationId").toString();
@@ -79,10 +83,11 @@ bool sessionValid(const identity::CurrentSessionResult &result) {
 }
 bool allows(const identity::CurrentSessionResult &session, const Query &query, bool save, bool published, bool operation) {
     if (!sessionValid(session)) return false;
-    const QStringList required = save || operation
+    QStringList required = save || operation
         ? QStringList{"equipment.edit", "project.edit", "project.structure.edit", "point.edit"}
         : published ? QStringList{"equipment.read", "point.read"}
                     : QStringList{"equipment.read", "project.edit", "point.edit"};
+    required.append(query.additionalPermissions);
     identity::ResourceContext resource; resource.projectId = query.projectId;
     // Evaluate the complete set on each binding separately. A project-only
     // resource cannot match a station/area/equipment/point-scoped binding.
@@ -213,7 +218,21 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpR
                 authorization=current();if(!sessionValid(authorization))return authError(authorization);
                 if(!allows(authorization,query,false,false,true)||authorization.success->user.userId!=r.actorUserId)return denied(context);
                 return transport::HttpResponse::json(receipt({r.projectId,r.revisionId,r.operationId,r.directoryRowVersion,r.revisionRowVersion,r.contentSha256,true}));}
-            if(save){equipment::EquipmentDirectoryRecord record;record.projectId=query.projectId;record.revisionId=query.revisionId;
+            if(save){
+                auto existing=backend->find(query.projectId,query.revisionId);
+                if(!existing)return storageError(context,existing.error());
+                equipment::EquipmentDirectory previous;
+                if(existing.value()&&!equipment::decodeEquipmentDirectory(existing.value()->directoryJson,&previous))return unavailableResponse(context,false);
+                if(previous.projectTemplates!=query.directory.projectTemplates)query.additionalPermissions={"equipment.template.edit"};
+                if(query.directory.projectTemplates&&!(*query.directory.projectTemplates)["versions"].toArray().isEmpty())query.additionalPermissions.append("equipment.template.read");
+                if(!query.templateApplications.isEmpty()) {
+                    query.additionalPermissions.append("equipment.template.read");
+                    for(const auto&v:query.templateApplications)if(v.toObject()["mode"]=="alarm"){query.additionalPermissions.append("rule.edit");break;}
+                }
+                if(!allows(authorization,query,true,false,false))return denied(context);
+                equipment::EquipmentDirectoryRecord record;record.projectId=query.projectId;record.revisionId=query.revisionId;
+                record.templateApplications=query.templateApplications;
+                record.templateLibraryBaseSha256=QCryptographicHash::hash(QJsonDocument(previous.projectTemplates.value_or(QJsonObject{})).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256);
                 record.rowVersion=query.expectedDirectory+1;record.directoryJson=equipment::encodeEquipmentDirectory(query.directory);
                 record.sha256=QCryptographicHash::hash(record.directoryJson,QCryptographicHash::Sha256);
                 record.auditContext.requestId=context.requestId;record.auditContext.sourceId=auditSource;
@@ -255,8 +274,10 @@ QFuture<transport::HttpResponse> EquipmentHttpApi::handle(const transport::HttpR
             if(!latestProject.value()||!latestRevision.value()||latestProject.value()->activeRevisionId!=project.value()->activeRevisionId
                 ||latestProject.value()->rowVersion!=project.value()->rowVersion||latestRevision.value()->rowVersion!=revision.value()->rowVersion
                 ||latestRevision.value()->status!=revision.value()->status)return publicError(context,409,"EQUIPMENT_VERSION_CONFLICT",QStringLiteral("工程版本已变化"));
+            if(!published&&directory.projectTemplates&&!(*directory.projectTemplates)["versions"].toArray().isEmpty())query.additionalPermissions={"equipment.template.read"};
             authorization=current();if(!sessionValid(authorization))return authError(authorization);
             if(!allows(authorization,query,false,published,false)||deadline.hasExpired())return denied(context);
+            if(published){directory.projectTemplates.reset();for(auto&device:directory.equipment)device.projectTemplate.reset();}
             QJsonObject body{{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},
                 {"revisionRowVersion",QString::number(revision.value()->rowVersion)},{"rowVersion",QString::number(row)},
                 {"directory",equipment::equipmentDirectoryToJson(directory)}};

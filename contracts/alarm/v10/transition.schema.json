@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v10/transition.schema.json",
+  "title": "Center-calculated alarm transition with original calculation provenance",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sourceKind",
+    "transitionId",
+    "occurrenceId",
+    "projectId",
+    "ruleId",
+    "ruleVersion",
+    "configRevision",
+    "pointId",
+    "inputId",
+    "operatorId",
+    "kind",
+    "sequence",
+    "processedTime",
+    "calculationEvidence"
+  ],
+  "properties": {
+    "sourceKind": {
+      "const": "calculated"
+    },
+    "transitionId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "occurrenceId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "ruleVersion": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "inputId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "operatorId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "kind": {
+      "enum": [
+        "activated",
+        "recovered",
+        "acknowledged"
+      ]
+    },
+    "sequence": {
+      "$ref": "https://powercommscada.local/contracts/http/v1/realtime-point-response.schema.json#/$defs/unsigned64"
+    },
+    "processedTime": {
+      "$ref": "https://powercommscada.local/contracts/http/v1/realtime-point-response.schema.json#/$defs/time"
+    },
+    "calculationEvidence": {
+      "$ref": "https://powercommscada.local/contracts/http/v1/calculated-history.schema.json"
+    }
+  }
+}

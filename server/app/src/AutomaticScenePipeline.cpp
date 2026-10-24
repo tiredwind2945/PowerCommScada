@@ -5,16 +5,23 @@
 #include <QMutexLocker>
 #include <algorithm>
 #include <QThread>
+#include <limits>
 namespace powercommscada::app {
 using namespace control;
+namespace {
+QString sourceKey(const realtime::PointPartitionIdentity &id,QStringView point){return id.projectId+QChar(0x1f)+id.nodeId+QChar(0x1f)+point;}
+bool sameSource(const realtime::PointPartitionIdentity &a,const realtime::PointPartitionIdentity &b){
+    return a.projectId==b.projectId&&a.nodeId==b.nodeId&&a.instanceId==b.instanceId&&a.configRevision==b.configRevision&&a.streamId==b.streamId;
+}
+}
 AutomaticScenePipeline::AutomaticScenePipeline(ControlHttpBackendFactory backend,ControlHttpApi::RuntimeProvider runtime,
-    ControlHttpApi::Dispatch dispatch,bool enabled,AlarmPermit permit):m_backend(std::move(backend)),m_runtime(std::move(runtime)),m_dispatch(std::move(dispatch)),m_enabled(enabled),m_alarmPermit(std::move(permit)) {
+    ControlHttpApi::Dispatch dispatch,bool enabled,AlarmPermit permit,bool protocolEnabled):m_backend(std::move(backend)),m_runtime(std::move(runtime)),m_dispatch(std::move(dispatch)),m_enabled(enabled),m_protocolEnabled(protocolEnabled),m_alarmPermit(std::move(permit)) {
     m_pool.setMaxThreadCount(1);m_pool.setExpiryTimeout(-1);
 }
 AutomaticScenePipeline::~AutomaticScenePipeline(){stop();}
-void AutomaticScenePipeline::resume(){QMutexLocker lock(&m_mutex);if(!m_running){m_stopping=false;++m_generation;}}
-void AutomaticScenePipeline::invalidate(){++m_generation;}
-void AutomaticScenePipeline::stop(){ {QMutexLocker lock(&m_mutex);m_stopping=true;++m_generation;m_pending.clear();m_updates=m_bytes=0;} m_pool.waitForDone(); }
+void AutomaticScenePipeline::resume(){QMutexLocker lock(&m_mutex);if(!m_running){m_stopping=false;++m_generation;m_latestSources.clear();m_activeRun.reset();}}
+void AutomaticScenePipeline::invalidate(){QMutexLocker lock(&m_mutex);++m_generation;m_latestSources.clear();if(m_activeRun)m_activeRun->valid=false;}
+void AutomaticScenePipeline::stop(){ {QMutexLocker lock(&m_mutex);m_stopping=true;++m_generation;m_pending.clear();m_latestSources.clear();if(m_activeRun)m_activeRun->valid=false;m_updates=m_bytes=0;} m_pool.waitForDone(); }
 bool AutomaticScenePipeline::live(realtime::PointPartitionBatch batch){return submit({std::move(batch),{},0,0});}
 bool AutomaticScenePipeline::alarm(const alarm::AlarmTransition &transition,quint64 epoch){
     if(transition.kind!=alarm::AlarmTransitionKind::Activated)return true;
@@ -30,11 +37,46 @@ bool AutomaticScenePipeline::submit(Work work){
         if(const auto *s=std::get_if<QString>(&u.point.value))work.bytes+=s->size()*2;
         if(const auto *s=std::get_if<realtime::EnumerationValue>(&u.point.value))work.bytes+=s->code.size()*2;}
     QMutexLocker lock(&m_mutex);
+    if(!work.transition)observeLocked(work.batch);
     if(m_stopping||work.batch.updates.isEmpty()||work.batch.updates.size()>1024||m_pending.size()>=MaximumJobs
-       ||m_updates+work.batch.updates.size()>MaximumUpdates||m_bytes+work.bytes>MaximumBytes){++m_rejected;++m_generation;return false;}
+       ||m_updates+work.batch.updates.size()>MaximumUpdates||m_bytes+work.bytes>MaximumBytes){++m_rejected;++m_generation;m_latestSources.clear();if(m_activeRun)m_activeRun->valid=false;return false;}
     work.generation=m_generation.load();m_updates+=work.batch.updates.size();m_bytes+=work.bytes;m_pending.push_back(std::move(work));
     if(!m_running){m_running=true;m_pool.start([this]{drain();});}return true;
 }
+void AutomaticScenePipeline::observeLocked(const realtime::PointPartitionBatch &batch){
+    // Called synchronously at accepted input admission, including while the sole
+    // drain worker waits for a prior action's independent feedback.
+    if(m_activeRun&&m_activeRun->valid&&batch.identity.projectId==m_activeRun->source.identity.projectId
+        &&batch.identity.nodeId==m_activeRun->source.identity.nodeId
+        &&(!sameSource(batch.identity,m_activeRun->source.identity)||batch.sessionEpoch!=m_activeRun->source.epoch))m_activeRun->valid=false;
+    for(const auto &update:batch.updates){
+        if(m_activeRun&&m_activeRun->valid&&batch.identity.projectId==m_activeRun->source.identity.projectId
+            &&batch.identity.nodeId==m_activeRun->source.identity.nodeId&&update.point.pointId==m_activeRun->trigger.pointId){
+            if(update.point.sourceGeneration!=m_activeRun->source.sourceGeneration
+                ||rules::AutomaticScenes::condition(m_activeRun->trigger,update.point)!=std::optional<bool>(true))m_activeRun->valid=false;
+            else m_activeRun->source.sequence=std::max(m_activeRun->source.sequence,update.sequence);
+        }
+        const auto key=sourceKey(batch.identity,update.point.pointId);
+        if(!m_latestSources.contains(key)&&m_latestSources.size()>=MaximumTrackedSources){
+            ++m_rejected;++m_generation;m_latestSources.clear();if(m_activeRun)m_activeRun->valid=false;
+        }
+        const SourceStamp next{batch.identity,batch.sessionEpoch,update.point.sourceGeneration,update.sequence,update.point.bindingId};
+        const auto old=m_latestSources.constFind(key);
+        if(old==m_latestSources.cend()||!sameSource(old->identity,batch.identity)||old->epoch!=batch.sessionEpoch||update.sequence>old->sequence)m_latestSources.insert(key,next);
+    }
+}
+quint64 AutomaticScenePipeline::beginPointRun(const ControlSceneTrigger &trigger,const Work &work,const realtime::PointPartitionUpdate &update){
+    QMutexLocker lock(&m_mutex);
+    const auto latest=m_latestSources.constFind(sourceKey(work.batch.identity,update.point.pointId));
+    if(m_stopping||work.generation!=m_generation.load()||latest==m_latestSources.cend()
+        ||!sameSource(latest->identity,work.batch.identity)||latest->epoch!=work.batch.sessionEpoch
+        ||latest->sourceGeneration!=update.point.sourceGeneration||latest->bindingId!=update.point.bindingId
+        ||latest->sequence!=update.sequence||rules::AutomaticScenes::condition(trigger,update.point)!=std::optional<bool>(true)
+        ||m_runSerial==std::numeric_limits<quint64>::max())return 0;
+    m_activeRun=ActiveRun{trigger,*latest,++m_runSerial,true};return m_runSerial;
+}
+bool AutomaticScenePipeline::pointRunValid(quint64 serial){QMutexLocker lock(&m_mutex);return m_activeRun&&m_activeRun->serial==serial&&m_activeRun->valid;}
+void AutomaticScenePipeline::endPointRun(quint64 serial){QMutexLocker lock(&m_mutex);if(m_activeRun&&m_activeRun->serial==serial)m_activeRun.reset();}
 void AutomaticScenePipeline::drain(){
     for(;;){Work work;{QMutexLocker lock(&m_mutex);if(m_pending.empty()||m_stopping){m_running=false;return;}
         work=std::move(m_pending.front());m_pending.pop_front();m_updates-=work.batch.updates.size();m_bytes-=work.bytes;}
@@ -60,13 +102,17 @@ void AutomaticScenePipeline::drain(){
 void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlTargetSet &set,const ControlScene &scene,
     const Work &work,const realtime::PointPartitionUpdate &update){
     const auto &trigger=*scene.trigger;
+    const auto continuity=work.transition?quint64(0):beginPointRun(trigger,work,update);
+    struct EndRun{std::function<void()> end;~EndRun(){if(end)end();}} guard{[&]{if(continuity)endPointRun(continuity);}};
     const auto actor=backend.systemActor(trigger.systemId,set.projectId);
     const auto reject=[&](QString reason){++m_rejected;backend.recordRejected(actor.value_or(ControlActor{trigger.systemId,{},0,true}),set.projectId,{}, {},u"control.request",reason,scene.sceneId);};
     if(!actor){reject("CONTROL_AUTOMATIC_SUBJECT_DENIED");return;}
+    if(!work.transition&&!continuity){reject("CONTROL_AUTOMATIC_SOURCE_SUPERSEDED");return;}
     ControlTarget source;source.nodeId=trigger.nodeId;source.pointId=trigger.pointId;source.targetBindingId=trigger.bindingId;
     source.configRevision=set.revisionId;source.sourceGeneration=QString::number(update.point.sourceGeneration);
     const auto valid=[&](){
         if(work.generation!=m_generation.load())return false;
+        if(!work.transition&&!pointRunValid(continuity))return false;
         if(work.transition&&m_alarmPermit&&(work.alarmPermit.isEmpty()||m_alarmPermit(*work.transition)!=work.alarmPermit))return false;
         auto state=m_runtime?m_runtime(set.projectId,source):std::nullopt;
         if(!state||!state->nodeOnline||!state->current||!state->goodQuality||state->configRevision!=set.revisionId
@@ -101,7 +147,7 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
             receipt=m_dispatch?m_dispatch(command,finalAuthorize):QJsonObject{};
             if(receipt.value("notSent").toBool())return ControlDispatchOutcome::NotSent;
             return receipt.isEmpty()||receipt.value("state")==QJsonValue("result_unknown")?ControlDispatchOutcome::ResultUnknown:ControlDispatchOutcome::Sent;
-        },m_enabled);
+        },m_enabled,{},m_protocolEnabled?ProtocolExecutionPolicy::AutomaticScenes:ProtocolExecutionPolicy::Disabled);
         auto result=service.requestSceneStep(set.projectId,set.revisionId,scene.sceneId,run,i,deadline,*actor,QDateTime::currentDateTimeUtc());
         if(result.succeeded()&&result.command->status==ControlStatus::Ready){result=service.dispatch(set.projectId,result.command->commandId,result.command->rowVersion,QDateTime::currentDateTimeUtc());
             if(result.succeeded()&&result.command->status==ControlStatus::Sent){ControlStatus status;

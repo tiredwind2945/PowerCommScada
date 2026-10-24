@@ -1,0 +1,1 @@
+CREATE INDEX idx_retention_fixed_target ON history_retention_fixed_pins(target_key,pin_state)

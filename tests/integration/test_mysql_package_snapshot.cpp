@@ -6,6 +6,11 @@
 #include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistoryRetentionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h"
+#include "powercommscada/alarm/AlarmEventRecovery.h"
+#include "../../server/persistence/adapters/mysql/src/HistoryRetentionPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -26,6 +31,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTest>
+#include <QElapsedTimer>
 
 #include <algorithm>
 
@@ -71,6 +77,7 @@ private slots:
     void sinkTimeoutClosesCapture();
     void brokenRawStreamAndConsumerWatermarkAreRefused();
     void nonTransactionalTableIsRefused();
+    void selectOnlyCaptureProtectsBothCleanupTransactionsAndReleasesOnDisconnect();
     void cleanupTestCase();
 private:
     bool execute(const QString &sql, const QVariantList &values = {});
@@ -114,7 +121,7 @@ void MySqlPackageSnapshotTest::initTestCase()
     for (const auto suffix : {"a", "b"}) {
         const auto project = QStringLiteral("snapshot-%1").arg(suffix);
         const auto revision = QStringLiteral("revision-%1").arg(suffix);
-        QVERIFY2(execute("INSERT INTO projects VALUES(?,?,'pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+        QVERIFY2(execute("INSERT INTO projects(project_id,name,project_status,active_revision_id,row_version,created_at,updated_at) VALUES(?,?,'pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
             {project, QStringLiteral("Project %1 old").arg(suffix)}), qPrintable(m_error));
         QVERIFY2(execute("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES(?,?,NULL,1,'published','snapshot fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
             {revision, project}), qPrintable(m_error));
@@ -131,20 +138,20 @@ void MySqlPackageSnapshotTest::initTestCase()
         QVERIFY(accounts.value()->create(record));
     }
     for (const auto role : {"global-role", "shared-role"}) {
-        QVERIFY(execute("INSERT INTO iam_roles VALUES(?,'Old role',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", {role}));
-        QVERIFY(execute("INSERT INTO iam_role_permissions VALUES(?,'point.read',UTC_TIMESTAMP(6))", {role}));
+        QVERIFY(execute("INSERT INTO iam_roles(role_id,role_name,enabled,row_version,created_at,updated_at) VALUES(?,'Old role',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", {role}));
+        QVERIFY(execute("INSERT INTO iam_role_permissions(role_id,permission_key,created_at) VALUES(?,'point.read',UTC_TIMESTAMP(6))", {role}));
     }
     for (const auto suffix : {"a", "b"}) {
         const auto project = QStringLiteral("snapshot-%1").arg(suffix), user = QStringLiteral("user-%1").arg(suffix);
-        QVERIFY(execute("INSERT INTO iam_project_users VALUES(?,?)", {project, user}));
-        QVERIFY(execute("INSERT INTO iam_project_roles VALUES(?,'shared-role')", {project}));
-        QVERIFY(execute("INSERT INTO iam_subject_role_scope_bindings VALUES(?,'human_user',?,'shared-role',?,'project',?,NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+        QVERIFY(execute("INSERT INTO iam_project_users(project_id,user_id) VALUES(?,?)", {project, user}));
+        QVERIFY(execute("INSERT INTO iam_project_roles(project_id,role_id) VALUES(?,'shared-role')", {project}));
+        QVERIFY(execute("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at,scope_match_policy) VALUES(?,'human_user',?,'shared-role',?,'project',?,NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'exact_v1')",
             {QStringLiteral("binding-%1").arg(suffix), user, project, project}));
     }
     auto audit = MySqlAuditRepository::connect(m_config, {}); QVERIFY(audit);
     QVERIFY(audit.value()->append(auditEvent({}, "identity.global_fixture")));
     QVERIFY(audit.value()->append(auditEvent("snapshot-a", "identity.project_fixture")));
-    QVERIFY(execute("INSERT INTO iam_sessions VALUES('72ac6b3f-cd21-443d-b17f-010ea2861272','global-user',?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 8 HOUR),NULL,NULL,1)", {QByteArray(32, 'x')}));
+    QVERIFY(execute("INSERT INTO iam_sessions(session_id,user_id,token_hash,authz_version_at_issue,created_at,last_activity_at,idle_expires_at,absolute_expires_at,revoked_at,revoke_reason,row_version) VALUES('72ac6b3f-cd21-443d-b17f-010ea2861272','global-user',?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 8 HOUR),NULL,NULL,1)", {QByteArray(32, 'x')}));
     identity::SystemSubject system;
     system.systemId = "system-a"; system.projectId = "snapshot-a";
     system.displayName = "Disabled unverified upstream"; system.nodeId = "node-a"; system.channelId = "channel-a";
@@ -209,8 +216,8 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
         const bool updated = execute("UPDATE iam_users SET display_name='New display',authz_version=2,row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE user_id='global-user'")
             && execute("UPDATE projects SET name='Project a new',row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE project_id='snapshot-a'")
             && execute("UPDATE iam_roles SET role_name='New role',row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE role_id='global-role'")
-            && execute("INSERT INTO iam_users SELECT 'late-user','late-user','late-user','Late display',enabled,password_change_required,1,1,created_at,updated_at FROM iam_users WHERE user_id='user-a'")
-            && execute("INSERT INTO iam_password_credentials SELECT 'late-user',algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at FROM iam_password_credentials WHERE user_id='user-a'")
+            && execute("INSERT INTO iam_users(user_id,username,username_normalized,display_name,enabled,password_change_required,authz_version,row_version,created_at,updated_at) SELECT 'late-user','late-user','late-user','Late display',enabled,password_change_required,1,1,created_at,updated_at FROM iam_users WHERE user_id='user-a'")
+            && execute("INSERT INTO iam_password_credentials(user_id,algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at) SELECT 'late-user',algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at FROM iam_password_credentials WHERE user_id='user-a'")
             && bool(appendAuditWithinTransaction(m_writer, auditEvent({}, "identity.after_snapshot")));
         if (!updated) { m_writer.rollback(); return false; }
         return m_writer.commit();
@@ -221,7 +228,7 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QCOMPARE(result.value().identitySnapshot.roleCount, quint64(2));
     QCOMPARE(result.value().identitySnapshot.bindingCount, quint64(2));
     QVERIFY(result.value().recordCount > 0); QVERIFY(result.value().totalBytes > 0);
-    QCOMPARE(result.value().sourceSchemaVersion, quint64(37));
+    QCOMPARE(result.value().sourceSchemaVersion, quint64(45));
     const auto packageJobs = payloads.value("project.packageJobs");
     for (const auto &payload : packageJobs) {
         std::optional<project::PackageJobArchive> archive;
@@ -281,6 +288,8 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QVERIFY(streamBoundary);
     for (const auto &table : result.value().tableCounts) {
         if (table.tableName == "iam_sessions") { QCOMPARE(table.recordCount, quint64(1)); QVERIFY(!table.payloadIncluded); }
+        if (table.tableName == "control_resource_guards") QVERIFY(!table.payloadIncluded);
+        if (table.tableName == "control_recovery_records") QVERIFY(table.payloadIncluded);
         if (table.tableName == "iam_administration_audit") QCOMPARE(table.recordCount, quint64(2));
     }
     QVERIFY(!payloads.contains("identity.sessions"));
@@ -382,7 +391,7 @@ void MySqlPackageSnapshotTest::brokenRawStreamAndConsumerWatermarkAreRefused()
     QVERIFY(execute("DELETE FROM event_inputs WHERE project_id='snapshot-a' AND node_id='node-a' AND stream_id='event-stream-a' AND sequence=1"));
     auto broken = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(broken);
     const auto gap = broken.value()->captureInstance([](QStringView, QByteArrayView, QString *) { return true; });
-    const auto restored = execute("INSERT INTO event_inputs VALUES('snapshot-a','node-a','event-stream-a',1,'source-event-1',?)",
+    const auto restored = execute("INSERT INTO event_inputs(project_id,node_id,stream_id,sequence,event_id,event_bytes,retention_received_at) VALUES('snapshot-a','node-a','event-stream-a',1,'source-event-1',?,UTC_TIMESTAMP(6))",
         {QJsonDocument(sourceEvent(1)).toJson(QJsonDocument::Compact)});
     QVERIFY2(restored, qPrintable(m_error)); QVERIFY(!gap);
     QCOMPARE(gap.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_EVENT_INPUT_INVALID"));
@@ -402,6 +411,62 @@ void MySqlPackageSnapshotTest::nonTransactionalTableIsRefused()
     const bool restored = execute("ALTER TABLE powercommscada_schema_migration_runs ENGINE=InnoDB");
     QVERIFY2(restored, qPrintable(m_error)); QVERIFY(!refused);
     QCOMPARE(refused.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_NON_TRANSACTIONAL_TABLE"));
+}
+
+void MySqlPackageSnapshotTest::selectOnlyCaptureProtectsBothCleanupTransactionsAndReleasesOnDisconnect()
+{
+    if(!m_available||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_CAPTURE_RETENTION_LEASE")!=1)
+        QSKIP("Explicit disposable snapshot/retention lease regression required");
+    const event::EventStreamId input{"snapshot-a","node-a","event-stream-a"};
+    auto consumers=MySqlEventConsumerRepository::connect(m_config,{});auto alarms=MySqlAlarmRecoveryRepository::connect(m_config,{});
+    auto legacy=MySqlHistoryRetentionRepository::connect(m_config,{});auto tasks=MySqlRetentionTaskRepository::connect(m_config,{});
+    auto history=MySqlHistorySampleRepository::connect(m_config,{});QVERIFY(consumers&&alarms&&legacy&&tasks&&history);
+    auto page=consumers.value()->loadPage(u"alarm-events-v1",input,100);QVERIFY(page);
+    auto recovery=alarm::AlarmEventRecovery::prepare(page.value(),[](QStringView,QStringView,QStringView){return persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>::success(QVector<alarm::AlarmRule>{});},{1700000001,0});QVERIFY(recovery);QVERIFY(alarms.value()->commit(recovery.value()));
+    const history::HistoryRetentionAuthorizer authorize=[]{return history::HistoryRetentionAuthorization{"global-user","10000000-0000-4000-8000-000000000048",1,true};};
+    const history::HistoryRetentionKey legacyKey{"snapshot-a","point-event","soe"};
+    QVERIFY(legacy.value()->configure(legacyKey,0,true,1,authorize));auto plan=legacy.value()->prepare(legacyKey,"capture-legacy-cleanup",1,authorize);QVERIFY(plan);
+    QVERIFY(execute("UPDATE event_inputs SET retention_received_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE project_id='snapshot-a' AND stream_id='event-stream-a'"));
+    const history::RetentionTarget target{"eventInputs","snapshot-a",{},"node-a","event-stream-a"};
+    QVERIFY(tasks.value()->configure(target,1,true,1,1000,authorize,"capture-raw-policy"));QVERIFY(tasks.value()->create("capture-raw-task",target,2,authorize));
+    auto running=tasks.value()->transition(u"snapshot-a",u"capture-raw-task",u"start",1,authorize,"capture-raw-start");QVERIFY(running);
+    auto prepared=tasks.value()->prepareChunk(u"snapshot-a",u"capture-raw-task",running.value()["record"].toObject()["rowVersion"].toString().toULongLong(),authorize);QVERIFY(prepared);
+    const auto chunk=prepared.value()["activeChunk"].toObject()["recordId"].toString();QVERIFY(!chunk.isEmpty());
+    QVERIFY(execute("CREATE USER 'capture_lease_reader'@'127.0.0.1' IDENTIFIED BY ''"));
+    QVERIFY(execute("GRANT SELECT ON `"+m_config.databaseName+"`.* TO 'capture_lease_reader'@'127.0.0.1'"));
+    auto readerConfig=m_config;readerConfig.username="capture_lease_reader";
+    {
+        auto selected=QSqlDatabase::addDatabase("QMYSQL","capture-select-only-check");selected.setHostName(readerConfig.host);selected.setPort(readerConfig.port);selected.setDatabaseName(readerConfig.databaseName);QVERIFY(selected.open(readerConfig.username,{}));
+        QSqlQuery denied(selected);QVERIFY(!denied.exec("UPDATE history_retention_heads SET row_version=row_version WHERE 1=0"));denied.finish();selected.close();
+    }QSqlDatabase::removeDatabase("capture-select-only-check");
+    const auto pins=[&](){QSqlQuery q(m_writer);return q.exec("SELECT COUNT(*) FROM history_retention_pins")&&q.next()?q.value(0).toLongLong():qint64(-1);};
+    const auto before=pins();QVERIFY(before>=0);
+    auto original=history.value()->query(u"snapshot-a",u"point-realtime",{0,0},{2000000000,0},1);QVERIFY(original&&!original.value().isEmpty());auto appended=original.value().first();appended.sequence=3;appended.point.receivedTime={QDateTime::currentSecsSinceEpoch(),0};
+    auto repository=MySqlPackageSnapshotRepository::connect(readerConfig,{});QVERIFY(repository);
+    bool exercised=false,blocked40=false,blocked45=false,inspected=false,appendContinued=false,concurrentBlocked=false;
+    const auto captured=repository.value()->captureInstance([&](QStringView,QByteArrayView,QString*){
+        if(exercised)return true;exercised=true;
+        const auto old=legacy.value()->execute(u"snapshot-a",u"capture-legacy-cleanup",authorize);blocked40=!old&&old.error().diagnosticCode==u"RETENTION_CAPTURE_LOCK_BUSY";
+        const auto raw=tasks.value()->commitChunk(u"snapshot-a",u"capture-raw-task",chunk,authorize);blocked45=!raw&&raw.error().diagnosticCode==u"RETENTION_CAPTURE_LOCK_BUSY";
+        const auto state=tasks.value()->inspect(target);inspected=state&&state.value()["blockers"].toArray().contains("RETENTION_BACKUP_CAPTURE_ACTIVE");
+        appendContinued=bool(history.value()->appendBatch({appended}));
+        auto other=MySqlPackageSnapshotRepository::connect(readerConfig,{});if(other){const auto result=other.value()->captureInstance([](QStringView,QByteArrayView,QString*){return true;});concurrentBlocked=!result&&result.error().diagnosticCode==u"RETENTION_CAPTURE_LOCK_BUSY";}
+        return blocked40&&blocked45&&inspected&&appendContinued&&concurrentBlocked;
+    });
+    QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QVERIFY(exercised&&blocked40&&blocked45&&inspected&&appendContinued&&concurrentBlocked);QCOMPARE(pins(),before);
+    const auto noCapture=persistence::mysql::history_retention::backupCaptureActive(m_writer);QVERIFY(noCapture&&!noCapture.value());
+    auto cleaned40=legacy.value()->execute(u"snapshot-a",u"capture-legacy-cleanup",authorize);QVERIFY2(cleaned40,cleaned40?"":qPrintable(cleaned40.error().diagnosticCode));QCOMPARE(cleaned40.value()["payload"].toObject()["deletedCount"],QJsonValue("2"));
+    auto cleaned45=tasks.value()->commitChunk(u"snapshot-a",u"capture-raw-task",chunk,authorize);QVERIFY2(cleaned45,cleaned45?"":qPrintable(cleaned45.error().diagnosticCode));QCOMPARE(cleaned45.value()["record"].toObject()["payload"].toObject()["committedRows"],QJsonValue("2"));
+    // Terminate only this disposable reader's SQL connection, proving the
+    // server releases protection without an account that can delete pin rows.
+    auto interrupted=MySqlPackageSnapshotRepository::connect(readerConfig,{});QVERIFY(interrupted);bool killed=false;QElapsedTimer elapsed;elapsed.start();
+    const auto stopped=interrupted.value()->captureInstance([&](QStringView,QByteArrayView,QString*){
+        if(killed)return true;auto names=persistence::mysql::history_retention::captureLockNames(m_writer);if(!names)return false;QSqlQuery q(m_writer);q.prepare("SELECT IS_USED_LOCK(?)");q.addBindValue(names.value()[1]);if(!q.exec()||!q.next()||q.value(0).isNull())return false;const auto id=q.value(0).toULongLong();q.finish();killed=execute(QStringLiteral("KILL CONNECTION %1").arg(id));return killed;
+    });
+    QVERIFY(killed);QVERIFY(!stopped);QVERIFY(elapsed.elapsed()<10000);QCOMPARE(pins(),before);
+    const auto released=persistence::mysql::history_retention::backupCaptureActive(m_writer);QVERIFY(released&&!released.value());
+    auto fresh=MySqlPackageSnapshotRepository::connect(readerConfig,{});QVERIFY(fresh);const auto restored=fresh.value()->captureInstance([](QStringView,QByteArrayView,QString*){return true;});QVERIFY2(restored,restored?"":qPrintable(restored.error().diagnosticCode));
+    QVERIFY(execute("DROP USER 'capture_lease_reader'@'127.0.0.1'"));
 }
 
 void MySqlPackageSnapshotTest::cleanupTestCase()

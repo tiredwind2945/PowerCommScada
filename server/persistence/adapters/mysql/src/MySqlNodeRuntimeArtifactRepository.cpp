@@ -2,6 +2,7 @@
 #include "AlarmMmsSourcePrivate.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
+#include "PublicationNodeOwnershipPrivate.h"
 #include "ControlPersistencePrivate.h"
 #include "EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
@@ -173,20 +174,12 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
     if (!forwardingArtifact) return fail(forwardingArtifact.error());
     const auto controlReferences = validateControlReferences(m_impl->database,model.projectId,model.revisionId);
     if (!controlReferences) return fail(controlReferences.error());
-    QSqlQuery owner(m_impl->database);
-    owner.prepare(QStringLiteral(
-        "SELECT 1 FROM project_channels WHERE revision_id=? AND node_id=? "
-        "AND enabled=1 LIMIT 1"));
-    owner.addBindValue(model.revisionId);
-    owner.addBindValue(model.nodeId);
-    if (!owner.exec())
-        return fail(sqlError(QStringLiteral("无法核验节点通道"), owner.lastError(),
-            QStringLiteral("NODE_ARTIFACT_OWNER_READ_FAILED")));
-    if (!owner.next())
+    const auto owners = authoritativePublicationNodes(m_impl->database, model.projectId, model.revisionId);
+    if (!owners) return fail(owners.error());
+    if (!owners.value().contains(model.nodeId))
         return fail(error(DbErrorCode::InvalidData,
-            QStringLiteral("节点在该草稿中没有启用通道"),
+            QStringLiteral("节点在该草稿中没有启用通道或显式派生输出"),
             QStringLiteral("NODE_ARTIFACT_NODE_UNASSIGNED")));
-    owner.finish();
     QHash<QString,integration::forward_::PublishedInputBinding> candidateInputs;
     integration::forward_::FrameworkAppRuntimeModelValidator adapter;
     if (!adapter.inputBindings(model.modelJson,&candidateInputs))

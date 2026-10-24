@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v2/recovery-observation-batch.schema.json",
+  "title": "RecoveryObservationBatch v1 with observation monotonic evidence v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "configRevision",
+    "sessionEpoch",
+    "streamId",
+    "records"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 2
+    },
+    "messageType": {
+      "const": "RecoveryObservationBatch"
+    },
+    "projectId": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "streamId": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+    },
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "recovery-observation.schema.json"
+      }
+    }
+  }
+}

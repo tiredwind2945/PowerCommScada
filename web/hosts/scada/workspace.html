@@ -157,7 +157,7 @@
                 <div class="eg-page-heading">
                   <div><h1 id="publication-flow-title">发布配置</h1><p>检查已保存的配置，确认后发布到目标节点。</p></div>
                 </div>
-                <section class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
+                <section id="publication-flow-panel" class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
                   <p id="publication-flow-status" class="eg-note" role="status" aria-live="polite">选择已保存的配置后，检查发布目标。</p>
                   <div class="publication-flow-target">
                     <label class="eg-field" for="publication-target-select"><span>发布目标节点</span><select id="publication-target-select" aria-label="发布目标节点"></select></label>
@@ -173,6 +173,7 @@
                     <button id="publication-flow-cancel" class="eg-button eg-button-secondary" type="button">返回编辑</button>
                   </div>
                 </section>
+                <div id="publication-batch-root"></div>
                 <details id="publication-advanced" class="eg-advanced publication-advanced">
                   <summary>高级详情</summary>
                 <section class="publication-status" aria-labelledby="publication-status-title">

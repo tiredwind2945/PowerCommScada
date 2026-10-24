@@ -27,7 +27,7 @@ bool valid(const event::EventInputStreamCheckpoint &checkpoint)
 {
     return id(checkpoint.projectId) && id(checkpoint.nodeId)
         && id(checkpoint.streamId) && id(checkpoint.checkpointId)
-        && checkpoint.nextSequence > 0;
+        && checkpoint.nextSequence > 0 && checkpoint.retainedFrom > 0 && checkpoint.retainedFrom<=checkpoint.nextSequence;
 }
 
 } // namespace
@@ -43,15 +43,15 @@ QByteArray EventInputStreamPackageCodec::encode(
     const event::EventInputStreamCheckpoint &checkpoint)
 {
     if (!valid(checkpoint)) return {};
-    return QJsonDocument(QJsonObject{
+    QJsonObject encoded{
         {QStringLiteral("recordType"), QStringLiteral("eventInputStreamCheckpoint")},
-        {QStringLiteral("schemaVersion"), static_cast<int>(SchemaVersion)},
+        {QStringLiteral("schemaVersion"),checkpoint.retainedFrom>1?2:1},
         {QStringLiteral("projectId"), checkpoint.projectId},
         {QStringLiteral("nodeId"), checkpoint.nodeId},
         {QStringLiteral("streamId"), checkpoint.streamId},
         {QStringLiteral("nextSequence"), QString::number(checkpoint.nextSequence)},
         {QStringLiteral("checkpointId"), checkpoint.checkpointId},
-    }).toJson(QJsonDocument::Compact);
+    };if(checkpoint.retainedFrom>1)encoded["retainedFrom"]=QString::number(checkpoint.retainedFrom);return QJsonDocument(encoded).toJson(QJsonDocument::Compact);
 }
 
 bool EventInputStreamPackageCodec::decode(
@@ -77,14 +77,15 @@ bool EventInputStreamPackageCodec::decode(
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return fail(u"事件输入流包记录不是有效 JSON 对象", error);
     const auto object = document.object();
-    static const QSet<QString> keys{
+    const bool retained=object["schemaVersion"]==QJsonValue(2);QSet<QString> keys{
         QStringLiteral("recordType"), QStringLiteral("schemaVersion"),
         QStringLiteral("projectId"), QStringLiteral("nodeId"),
         QStringLiteral("streamId"), QStringLiteral("nextSequence"),
         QStringLiteral("checkpointId")};
+    if(retained)keys.insert("retainedFrom");
     if (object.size() != keys.size()
         || object.value(QStringLiteral("recordType")) != QStringLiteral("eventInputStreamCheckpoint")
-        || object.value(QStringLiteral("schemaVersion")) != static_cast<int>(SchemaVersion))
+        || (object.value(QStringLiteral("schemaVersion")) !=1&&!retained))
         return fail(u"事件输入流包记录字段或版本无效", error);
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!keys.contains(it.key()) || (it.key() != QStringLiteral("schemaVersion")
@@ -98,6 +99,7 @@ bool EventInputStreamPackageCodec::decode(
     const auto sequence = object.value(QStringLiteral("nextSequence")).toString();
     bool numeric = false;
     result.nextSequence = sequence.toULongLong(&numeric);
+    if(retained){bool ok=false;result.retainedFrom=object["retainedFrom"].toString().toULongLong(&ok);if(!ok||QString::number(result.retainedFrom)!=object["retainedFrom"].toString()||result.retainedFrom<=1)return fail(u"事件输入保留起点无效",error);}
     if (!numeric || QString::number(result.nextSequence) != sequence || !valid(result))
         return fail(u"事件输入流包记录身份或连续水位无效", error);
     if (mode == ProjectPackageImportMode::BackupRestore) {

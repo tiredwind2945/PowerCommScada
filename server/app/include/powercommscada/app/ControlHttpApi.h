@@ -24,8 +24,9 @@ public:
     static constexpr qsizetype MaximumInFlight=16;
     using RuntimeProvider=control::ControlService::RuntimeProvider;
     using Dispatch=std::function<QJsonObject(const control::ControlCommand &,std::function<bool()>)>;
+    using RecoveryExchange=std::function<QJsonObject(const control::ControlCommand &,const QJsonObject &,std::function<bool()>)>;
     ControlHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,
-        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false, bool protocolEnabled=false);
+        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false, bool protocolEnabled=false, bool automaticProtocolEnabled=false, bool releaseEnabled=false, RecoveryExchange recovery={});
     ~ControlHttpApi();
     QFuture<transport::HttpResponse> targets(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> saveTargets(const transport::HttpRequest &);
@@ -36,17 +37,23 @@ public:
     QFuture<transport::HttpResponse> sceneStep(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> approve(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> cancel(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> investigation(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> releaseRequest(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> releaseApprove(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> releaseOperation(const transport::HttpRequest &);
     bool reconcile(QString *error);
     void resume(); void stop();
     qsizetype inFlight()const; quint64 rejectedCount()const;
 private:
-    enum class Mode{Targets,Save,Operation,Published,Commands,Request,SceneStep,Approve,Cancel};
+    enum class Mode{Targets,Save,Operation,Published,Commands,Request,SceneStep,Approve,Cancel,Investigation,ReleaseRequest,ReleaseApprove,ReleaseOperation};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     ControlHttpBackendFactory m_backend;
     RuntimeProvider m_runtime;
     Dispatch m_dispatch;
+    RecoveryExchange m_recovery;
+    bool m_automaticProtocolEnabled=false,m_releaseEnabled=false;
     bool m_enabled=false, m_stopping=false, m_protocolEnabled=false;
     QThreadPool m_pool;
     mutable QMutex m_mutex;

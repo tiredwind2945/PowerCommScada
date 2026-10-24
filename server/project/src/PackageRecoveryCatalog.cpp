@@ -8,6 +8,9 @@
 #include <algorithm>
 
 namespace powercommscada::project {
+QByteArray packageRecoveryEntityContentSha256(QStringView kind,const QJsonObject &record){
+    return QCryptographicHash::hash(QJsonDocument(QJsonObject{{"kind",kind.toString()},{"record",record}}).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
+}
 namespace {
 bool fail(QString *error, const char *code) { if (error) *error = QString::fromLatin1(code); return false; }
 bool id(QStringView value, bool optional = false, int maximum = 64) {

@@ -3,6 +3,8 @@
 #include <powercomm/app/powercommapp.h>
 #include "forwardreplay.h"
 #include <QTemporaryDir>
+#include <QElapsedTimer>
+#include <QSet>
 
 namespace PowerCommForwarder {
 
@@ -18,6 +20,9 @@ public:
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_queue = std::move(queue); }
     QJsonObject forwardQueueStatus() const;
     DurableForwardQueue::Protection forwardQueueProtection() const;
+    static bool externalInputsAvailable();
+    QJsonObject acceptDerivedInput(const QJsonObject &input);
+    void invalidateDerivedInputs(bool resetSession=false);
     PowerComm::App::AppStatus start();
     PowerComm::App::AppStatus stop();
     PowerComm::App::ProjectRuntime &runtime() noexcept { return m_runtime; }
@@ -29,6 +34,15 @@ private:
     std::shared_ptr<DurableForwardQueue> m_queue;
     std::unique_ptr<ForwardReplay> m_replay;
     bool m_validationOnly = false;
+    struct DerivedLease {
+        QString pointId, definitionSha256, executionId;
+        quint64 generation=0, sequence=0;
+        qint64 expiresAt=-1;
+        bool open=false;
+        QSet<QString> usedExecutions;
+    };
+    QHash<QString,DerivedLease> m_derivedLeases;
+    QElapsedTimer m_derivedClock;
 };
 
 } // namespace PowerCommForwarder

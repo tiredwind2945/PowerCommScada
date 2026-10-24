@@ -32,6 +32,10 @@ QString alarmRecoveryCheckpointId(const integration::forward_::AlarmRecoveryAnch
 }
 bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &record) {
     const auto &runtime=record.runtime;const auto &state=runtime.state;const auto &anchor=record.anchor;
+    if(observationMono(runtime.rule)){
+        if(!record.anchorOrdinal||record.capturedTime.nanos>=1000000000||!AnchorCodec::validate(anchor)||!anchor.observationCursor||!validateAlarmRuntimeRecord(runtime)||!state.synchronized||!state.rowVersion||!state.lastPoint)return false;
+        const auto c=*anchor.observationCursor,ctx=c["context"].toObject();return state.identity.projectId==anchor.identity.projectId&&state.identity.nodeId==anchor.identity.nodeId&&state.identity.configRevision==anchor.identity.configRevision&&state.identity.instanceId==ctx["captureId"].toString()&&state.identity.streamId==c["streamId"].toString()&&state.lastSequence+1==c["nextSequence"].toString().toULongLong()&&runtime.rule.projectId==anchor.identity.projectId&&runtime.rule.nodeId==anchor.identity.nodeId&&runtime.rule.configRevision==anchor.identity.configRevision&&state.lastPoint->pointId==runtime.rule.pointId&&state.lastPoint->bindingId==runtime.rule.bindingId&&state.lastPoint->channelId==runtime.rule.channelId&&!encodeAlarmAnchorPoint(anchor,*state.lastPoint).isEmpty()&&record.checkpointId==alarmRecoveryCheckpointId(anchor,runtime);
+    }
     return record.anchorOrdinal>0&&record.capturedTime.nanos<1000000000&&AnchorCodec::validate(anchor)
         &&validateAlarmRuntimeRecord(runtime)&&state.synchronized&&state.rowVersion>0&&state.lastPoint
         &&sameIdentity(state.identity,anchor.identity)&&state.lastSequence==anchor.pointNextSequence-1

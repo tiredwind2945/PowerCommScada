@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v8/evidence.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "triggerRuleId",
+    "inputs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "triggerRuleId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule",
+          "checkpointBase64"
+        ],
+        "properties": {
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "../v1/rule.schema.json"
+              },
+              {
+                "$ref": "../v2/rule.schema.json"
+              },
+              {
+                "$ref": "../v3/rule.schema.json"
+              },
+              {
+                "$ref": "../v5/rule.schema.json"
+              }
+            ]
+          },
+          "checkpointBase64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 54616
+          }
+        }
+      }
+    }
+  }
+}

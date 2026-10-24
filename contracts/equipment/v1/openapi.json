@@ -3,7 +3,7 @@
   "info": {
     "title": "PowerCommSCADA equipment directory API",
     "version": "1.0.0",
-    "description": "Bounded revision-level manual directory. Project-scoped authorization only. Point-slot references never assign point ownership or grant ancestor access. Writes remain drafts and use both CAS values plus durable per-project operation ID. No templates, control, extra acquisition or automatic active revision change."
+    "description": "Bounded revision-level manual directory. Project-scoped authorization only. Point-slot references never assign point ownership or grant ancestor access. Writes remain drafts and use both CAS values plus durable per-project operation ID. Optional pinned built-in card templates use the same draft directory, CAS and authorization. No editable template repository, control, extra acquisition or automatic active revision change."
   },
   "security": [
     {
@@ -70,7 +70,8 @@
           "503": {
             "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
           }
-        }
+        },
+        "description": "含工程模板库时，同一绑定另需equipment.template.read。旧无库目录不增加权限。"
       },
       "put": {
         "operationId": "saveEquipmentDraft",
@@ -132,7 +133,8 @@
           "503": {
             "description": "Queue/storage unavailable, task budget exhausted, or EQUIPMENT_SAVE_RESULT_UNKNOWN; query the original operation ID"
           }
-        }
+        },
+        "description": "模板库变化同一绑定另需equipment.template.edit。可选templateApplications最多16项且仅一台设备，由服务端从固定模板建议与真实点重建普通告警/历史，同目录、CAS、回执及审计一次事务提交；告警另需rule.edit并默认停用，历史默认保持。"
       }
     },
     "/api/v1/equipment/published": {

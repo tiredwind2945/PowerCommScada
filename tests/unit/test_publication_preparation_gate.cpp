@@ -2,6 +2,8 @@
 
 #include <QCryptographicHash>
 #include <QTest>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 using namespace powercommscada;
 
@@ -139,11 +141,19 @@ class TestPublicationPreparationGate : public QObject
     Q_OBJECT
 private slots:
     void acceptsCurrentSourceAndSession();
+    void derivedModelRequiresBothDeclaredAndNegotiatedCapability();
     void reconciliationRequiresCurrentPermissionAndCapability();
     void requiresReplacementCapabilityAtEveryPhase();
     void rejectsChangedSessionAndPermissions();
     void rejectsNodeAndSourceChanges();
 };
+
+void TestPublicationPreparationGate::derivedModelRequiresBothDeclaredAndNegotiatedCapability()
+{
+    FakeTasks tasks;auto json=QJsonDocument::fromJson(tasks.current.artifact.modelJson).object();json["scadaDerivedInputs"]=QJsonObject{{"schemaVersion",1}};tasks.current.artifact.modelJson=QJsonDocument(json).toJson(QJsonDocument::Compact);tasks.current.artifact.modelSha256=QCryptographicHash::hash(tasks.current.artifact.modelJson,QCryptographicHash::Sha256).toHex();tasks.current.task.modelSha256=tasks.current.artifact.modelSha256;
+    project::PublicationPreparationGate gate(tasks);auto node=nodeSession();auto declared=capabilities;declared.insert("derivedPointInputV1");
+    auto result=gate.authorize(QStringLiteral("publication-1"),session(),node,declared,now);QVERIFY(!result);QCOMPARE(result.error().diagnosticCode,QStringLiteral("PUBLICATION_NODE_DERIVED_CAPABILITY_MISMATCH"));node.negotiatedCapabilities.insert("derivedPointInputV1");QVERIFY(!gate.authorize(QStringLiteral("publication-1"),session(),node,capabilities,now));result=gate.authorize(QStringLiteral("publication-1"),session(),node,declared,now);QVERIFY(result);QVERIFY(result.value().publication.requiredCapabilities.contains("derivedPointInputV1"));
+}
 
 void TestPublicationPreparationGate::acceptsCurrentSourceAndSession()
 {

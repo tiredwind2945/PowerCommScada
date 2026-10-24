@@ -1,0 +1,9 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {resolveCalculatedAlarmSources} from './calculated-source.mjs';
+export function CalculatedAlarmSourcePicker({context,version,locked,onSelect,onError,currentPointId}){
+ const [sources,setSources]=useState([]),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),serial=useRef(0),controller=useRef(null),current=useRef({context,version,locked});current.current={context,version,locked};
+ useEffect(()=>()=>{++serial.current;controller.current?.abort();},[]);
+ useEffect(()=>{++serial.current;controller.current?.abort();setSources([]);setBusy(false);setMessage('');},[context.projectId,context.revisionId,version]);
+ async function load(){if(locked||!version)return;const n=++serial.current;controller.current?.abort();controller.current=new AbortController();setBusy(true);setSources([]);try{const result=await resolveCalculatedAlarmSources(context,version,controller.current.signal);if(n!==serial.current||current.current.version!==version||current.current.locked)return;setSources(result);setMessage(result.length?'请选择已保存定义的计算点。':'当前草稿没有计算定义。');}catch(error){if(n===serial.current){setMessage(error.message);onError?.(error);}}finally{if(n===serial.current)setBusy(false);}}
+ return <details className="pc-alarm-calculated" aria-label="从计算点创建普通告警"><summary>计算点普通告警</summary><p>读取已保存定义与服务端核验摘要，明确选择结果点。仅布尔、整数或浮点普通条件，无延时；新规则默认停用，发布后启用。未知和坏质量不制造恢复，不授予控制。</p><button type="button" disabled={locked||busy||!version} onClick={()=>void load()}>读取当前计算定义</button>{message&&<p role="status">{message}</p>}{sources.map(source=><div key={source.pointId}><strong>{source.label}</strong><small>固定摘要 {source.definitionSha256} · 依赖 {source.dependencies.length} 点</small><button type="button" disabled={locked||busy} onClick={()=>onSelect(source)}>{source.pointId===currentPointId?'重新绑定所选规则到当前计算定义':`从计算点 ${source.pointId} 新建告警`}</button></div>)}</details>;
+}

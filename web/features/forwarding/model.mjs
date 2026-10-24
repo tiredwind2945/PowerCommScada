@@ -25,11 +25,12 @@ export function createDestination(protocol = 'iec104Server', nodeId = '') {
 }
 
 export function createMapping(destination, point, index = 0) {
-  const integerAnalog = point.type === 'analog' && [11, 12, 35].includes(point.inputs?.find(input => input.enabled)?.typeId);
+  const integerAnalog = point.type === 'analog' && (point.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point.inputs?.find(input => input.enabled)?.typeId));
   const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? 30 : point.type === 'double_point' ? 31 : integerAnalog ? 35 : 36}} :
     destination.protocol === 'modbusTcpServer' ? {modbusAddress: {unitId: destination.modbusTcpServer.defaultUnitId, table: point.type === 'single_point' ? 'discreteInput' : 'inputRegister', offset: index * 4, valueEncoding: point.type === 'single_point' ? 'boolean' : point.type === 'double_point' ? 'uint16' : integerAnalog ? 'int16' : 'float64', registerCount: point.type === 'single_point' || point.type === 'double_point' || integerAnalog ? 1 : 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}} :
       {udpAddress: {key: point.id}};
   const mapping = {mappingId: newStableId('mapping'), destinationId: destination.destinationId, sourcePointId: point.id, expectedPointType: point.type, enabled: true, operation: 'direct', scale: 1, offset: 0, ...address};
+  if(point.sourceKind==='calculated')mapping.sourceKind='calculated';
   if (!mappingCanRun(mapping, destination)) mapping.enabled = false;
   return mapping;
 }
@@ -51,6 +52,7 @@ export function sourceEligibility(point, nodeId = '') {
   if (!pointLabels[point.type]) return {eligible: false, reason: '当前转发切片不支持该源类型'};
   const reasons = {disabled: '采集来源已停用', unbound: '没有已登记来源', ambiguous: '存在多个启用来源', unsupported: '当前采集协议或源语义尚不支持转发'};
   if (point.sourceStatus !== 'active') return {eligible: false, reason: reasons[point.sourceStatus] || '来源状态尚未核验'};
+  if(point.sourceKind==='calculated'){if(!['boolean','int64','float64'].includes(point.valueType)||point.inputs?.length||!validId(nodeId))return {eligible:false,reason:'计算来源需冻结定义与明确执行节点'};return {eligible:true,nodeId,sourceKind:'calculated'};}
   const writers = point.inputs?.filter(input => input.enabled) || [];
   if (writers.length !== 1) return {eligible: false, reason: writers.length ? '存在多个启用来源' : '没有启用来源'};
   const supportedTypes = point.type === 'single_point' ? [1, 2, 30] : point.type === 'double_point' ? [3, 4, 31] : [9, 10, 11, 12, 13, 14, 21, 34, 35, 36];
@@ -92,7 +94,7 @@ export function validateConfiguration(value) {
   const counts = new Map();
   for (const mapping of value.mappings) {
     const destination = destinations.get(mapping?.destinationId), addressKey = destination?.protocol === 'iec104Server' ? 'iec104Address' : destination?.protocol === 'modbusTcpServer' ? 'modbusAddress' : 'udpAddress';
-    if (!destination || !exact(mapping, ['mappingId', 'destinationId', 'sourcePointId', 'expectedPointType', 'enabled', 'operation', 'scale', 'offset', addressKey]) || !validId(mapping.mappingId) || !validId(mapping.sourcePointId) || !Object.hasOwn(pointLabels, mapping.expectedPointType) || typeof mapping.enabled !== 'boolean' || !['direct', 'scaleOffset', 'boolInvert'].includes(mapping.operation) || !finite(mapping.scale) || !finite(mapping.offset)) { errors.push('映射的身份、目标、源类型或转换无效。'); continue; }
+    if (!destination || !exact(mapping, ['mappingId', 'destinationId', 'sourcePointId', 'expectedPointType', 'enabled', 'operation', 'scale', 'offset', addressKey,...(Object.hasOwn(mapping,'sourceKind')?['sourceKind']:[])]) || (Object.hasOwn(mapping,'sourceKind')&&!['acquired','calculated'].includes(mapping.sourceKind)) || !validId(mapping.mappingId) || !validId(mapping.sourcePointId) || !Object.hasOwn(pointLabels, mapping.expectedPointType) || typeof mapping.enabled !== 'boolean' || !['direct', 'scaleOffset', 'boolInvert'].includes(mapping.operation) || !finite(mapping.scale) || !finite(mapping.offset)) { errors.push('映射的身份、目标、源类型或转换无效。'); continue; }
     if (mappings.has(mapping.mappingId)) errors.push('映射稳定身份重复。');
     mappings.add(mapping.mappingId);
     counts.set(destination.destinationId, (counts.get(destination.destinationId) || 0) + 1);

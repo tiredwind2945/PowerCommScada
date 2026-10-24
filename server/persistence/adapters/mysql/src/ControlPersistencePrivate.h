@@ -106,9 +106,10 @@ inline DbResult<void> validateControlReferences(QSqlDatabase &database,
         subject.addBindValue(t.systemId);subject.addBindValue(set.projectId);
         if(!subject.exec()||!subject.next())return invalid(QStringLiteral("CONTROL_SCENE_SYSTEM_INVALID"));
         if(t.kind=="alarmActivated"){
-            QSqlQuery rule(database);rule.prepare(QStringLiteral("SELECT node_id,point_id,binding_id FROM project_alarm_rules WHERE revision_id=? AND rule_id=? AND enabled=1"));
+            QSqlQuery rule(database);rule.prepare(QStringLiteral("SELECT node_id,point_id,binding_id,conditions_json FROM project_alarm_rules WHERE revision_id=? AND rule_id=? AND enabled=1"));
             rule.addBindValue(set.revisionId);rule.addBindValue(t.ruleId);
             if(!rule.exec()||!rule.next())return invalid(QStringLiteral("CONTROL_SCENE_ALARM_MISSING"));
+            if(QStringList{"crossPoint","nodeConnectionLost","channelConnectionLost"}.contains(QJsonDocument::fromJson(rule.value(3).toByteArray()).object()["kind"].toString()))return invalid(QStringLiteral("CONTROL_SCENE_ALARM_KIND_UNSUPPORTED"));
             if(rule.value(0).toString()!=t.nodeId||rule.value(1).toString()!=t.pointId||rule.value(2).toString()!=t.bindingId)
                 return invalid(QStringLiteral("CONTROL_SCENE_ALARM_MISMATCH"));
         }

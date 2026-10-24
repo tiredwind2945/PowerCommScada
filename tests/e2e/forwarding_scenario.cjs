@@ -22,7 +22,7 @@ async function createDraft({page, context, origin, clickApi, until, forwardingUd
   const before = await context.request.get(`${origin}/api/v1/forwarding/draft?projectId=${projectId}&revisionId=${revisionId}`);
   assert.equal(before.status(), 200); evidence.draftBefore = await before.json();
   await panel.getByRole("button", {name: "读取实际采集点表", exact: true}).click();
-  await until(() => panel.getByRole("status").textContent(), value => value.includes("已读取实际采集点表"), "actual same-revision source points and channels are loaded");
+  await until(() => panel.getByRole("status").textContent(), value => value.includes("已读取冻结草稿来源"), "actual same-revision source points and channels are loaded");
   await panel.getByLabel("新目标协议", {exact: true}).selectOption("udpSender");
   await panel.getByRole("button", {name: "新建转发目标", exact: true}).click();
   await panel.getByLabel("目标名称", {exact: true}).fill(destinationName);

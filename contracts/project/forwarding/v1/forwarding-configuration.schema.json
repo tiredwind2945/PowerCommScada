@@ -573,6 +573,14 @@
             },
             "iec104Address": {
               "$ref": "#/$defs/iec104Address"
+            },
+            "sourceKind": {
+              "type": "string",
+              "enum": [
+                "acquired",
+                "calculated"
+              ],
+              "default": "acquired"
             }
           }
         },
@@ -627,6 +635,14 @@
             },
             "modbusAddress": {
               "$ref": "#/$defs/modbusAddress"
+            },
+            "sourceKind": {
+              "type": "string",
+              "enum": [
+                "acquired",
+                "calculated"
+              ],
+              "default": "acquired"
             }
           }
         },
@@ -681,6 +697,14 @@
             },
             "udpAddress": {
               "$ref": "#/$defs/udpAddress"
+            },
+            "sourceKind": {
+              "type": "string",
+              "enum": [
+                "acquired",
+                "calculated"
+              ],
+              "default": "acquired"
             }
           }
         }

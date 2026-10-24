@@ -5,6 +5,7 @@
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
+#include "powercommscada/project/CalculationConfiguration.h"
 
 #include <optional>
 #include <QList>
@@ -17,6 +18,7 @@ struct DraftRuntimeModelSource
     QVector<Channel> channels;
     QVector<LogicalPoint> points;
     std::optional<ForwardingConfiguration> forwarding;
+    std::optional<CalculationConfiguration> calculations;
 };
 
 // Read-only discovery metadata; runtime model bytes and database handles are

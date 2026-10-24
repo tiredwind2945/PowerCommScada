@@ -56,3 +56,22 @@ test('new MMS point signals advanced binding ownership while an ordinary detache
   assert.equal(sent.inputProtocol,'iec61850');assert.deepEqual(sent.iec104Inputs,[]);assert.deepEqual(sent.historyPolicy,policy);
   await client.save('draft-1',page.revisionRowVersion,value,true);assert.equal(Object.hasOwn(sent,'inputProtocol'),false);assert.equal(sent.expectedPointRowVersion,point.rowVersion);
 });
+
+test('new unbound point has explicit non-protocol intent and keeps the ordinary update shape',async()=>{
+  let sent;const reply={...point,iec104Inputs:[],schemaVersion:'1',projectId:'project-1',revisionId:'draft-1'};
+  const client=createScadaPointClient({projectId:'project-1',csrfToken:'csrf'},async(_url,options)=>{sent=JSON.parse(options.body);return json(reply)});
+  const value={id:point.pointId,type:'single_point',name:point.name,unit:'',inputs:[],historyPolicy:policy,sourceKind:'unbound',rowVersion:point.rowVersion};
+  await client.save('draft-1',page.revisionRowVersion,value,false);assert.equal(sent.sourceKind,'unbound');assert.equal(Object.hasOwn(sent,'inputProtocol'),false);assert.deepEqual(sent.iec104Inputs,[]);assert.deepEqual(sent.historyPolicy,policy);
+  await client.save('draft-1',page.revisionRowVersion,value,true);assert.equal(Object.hasOwn(sent,'sourceKind'),false);assert.equal(sent.expectedPointRowVersion,point.rowVersion);
+  for(const invalid of [{...value,sourceKind:'calculated'},{...value,inputProtocol:'iec61850'},{...value,inputs:[input]},{...value,type:'double_point'}])await assert.rejects(client.save('draft-1','1',invalid,false),{status:400});
+});
+
+test('unknown unbound creation is checked by the original point ID without replaying POST',async()=>{
+  const calls=[];const reply={...point,iec104Inputs:[],historyPolicy:null,schemaVersion:'1',projectId:'project-1',revisionId:'draft-1'};
+  const client=createScadaPointClient({projectId:'project-1'},async(url,options)=>{calls.push({url,method:options.method||'GET'});if(options.method==='POST')throw new Error('lost response');return json(reply);});
+  const value={id:point.pointId,type:'single_point',name:point.name,unit:'',inputs:[],historyPolicy:null,sourceKind:'unbound'};
+  await assert.rejects(client.save('draft-1','1',value,false),{status:0});assert.equal(calls.length,1);
+  const actual=await client.get('draft-1',value.id);assert.equal(actual.id,value.id);assert.deepEqual(calls.map(call=>call.method),['POST','GET']);
+  const query=new URL(calls[1].url,'http://localhost').searchParams;assert.equal(query.get('projectId'),'project-1');assert.equal(query.get('revisionId'),'draft-1');assert.equal(query.get('pointId'),value.id);
+  const wrong=createScadaPointClient({projectId:'project-1'},async()=>json({...reply,pointId:'other'}));await assert.rejects(wrong.get('draft-1',value.id),{status:502});
+});

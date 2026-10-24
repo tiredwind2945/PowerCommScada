@@ -19,15 +19,21 @@ bool guardedEnqueue(const transport::OutboundGuard &guard,const std::function<bo
 }
 QJsonObject dispatchProtocolControl(QObject *host,
     std::function<QPointer<integration::forward_::ForwardTlsSession>()> resolve,
-    std::function<bool()> current,const control::ControlCommand &command,std::function<bool()> authorize){
+    std::function<bool()> current,const control::ControlCommand &command,std::function<bool()> authorize,
+    ProtocolControlBeforeSend beforeSend,transport::OutboundGuard outboundGuard){
     using namespace PowerComm::ControlWire;
     using Session=integration::forward_::ForwardTlsSession;
     const QJsonObject notSent{{"notSent",true}};
     if(!host||QThread::currentThread()==host->thread()||!resolve||!current||!authorize
         ||!control::validateControlCommand(command)||command.archived||command.status!=control::ControlStatus::Dispatching
-        ||command.target.executionMode!="protocol"||!command.target.protocolControl||command.actor.system
-        ||command.target.feedback||command.feedbackEvidence||command.target.action==control::ControlAction::Setpoint
+        ||command.target.executionMode!="protocol"||!command.target.protocolControl
+        ||(command.actor.system&&!command.idempotencyKey.startsWith("s."))||command.target.action==control::ControlAction::Setpoint
         ||command.target.parameterType!=control::ControlParameterType::None)return notSent;
+    const bool scene=command.idempotencyKey.startsWith("s.");
+    if(scene){const auto parts=command.idempotencyKey.split('.');
+        if(parts.size()!=4||command.commandId!=command.idempotencyKey
+            ||control::controlSceneCommandId(parts[1],parts[2],parts[3].toInt())!=command.commandId
+            ||parts[3].toInt()>1||!command.target.feedback)return notSent;}
     auto checkedAuthorize=[&]{try{return authorize();}catch(...){return false;}};
     if(!checkedAuthorize())return notSent;
     auto response=std::make_shared<QPromise<QJsonObject>>();response->start();auto future=response->future();
@@ -39,7 +45,10 @@ QJsonObject dispatchProtocolControl(QObject *host,
         auto session=resolve();
         if(*cancelled||!session||!session->welcome()||!current()
             ||session->welcome()->sessionEpoch!=command.executionGeneration
-            ||!session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")){
+            ||!session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")
+            ||(command.target.feedback&&!session->welcome()->negotiatedCapabilities.contains("controlProtocolFeedbackV1"))
+            ||(scene&&!session->welcome()->negotiatedCapabilities.contains("controlProtocolSceneV1"))
+            ||(command.actor.system&&!session->welcome()->negotiatedCapabilities.contains("controlAutomaticProtocolV1"))){
             context->addResult({});context->finish();response->addResult(notSent);response->finish();return;}
         auto scope=new QObject(host);auto done=std::make_shared<bool>(false),contextDone=std::make_shared<bool>(false);
         auto finish=[=](QJsonObject result){if(*done)return;*done=true;*cancelled=true;
@@ -78,6 +87,9 @@ QJsonObject dispatchProtocolControl(QObject *host,
     QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",command.projectId},{"commandId",command.commandId},
         {"nodeId",command.target.nodeId},{"instanceId",runtime["instanceId"]},{"sessionEpoch",runtime["sessionEpoch"]},{"channelGeneration",runtime["channelGeneration"]},
         {"executionSha256",QString::fromLatin1(phases.executionDigest().toHex())},{"command",control::controlCommandToJson(command)}};
+    bool persisted=!beforeSend;
+    try{if(beforeSend)persisted=beforeSend(command,request);}catch(...){persisted=false;}
+    if(!persisted||(beforeSend&&!checkedAuthorize())||*cancelled||deadline.hasExpired()){abort();return notSent;}
     QMetaObject::invokeMethod(host,[=]{auto session=resolve();
         if(*cancelled)return;
         if(!session||!session->welcome()||session->welcome()->sessionEpoch!=command.executionGeneration

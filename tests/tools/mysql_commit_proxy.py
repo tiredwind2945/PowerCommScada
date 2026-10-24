@@ -39,11 +39,12 @@ def _packet(stream):
 
 
 class ScopeCommitProxy:
-    def __init__(self, target_port: int, mode: str, evidence: Path, installation=2):
-        if mode not in ("before_commit", "after_commit") or installation < 1:
+    def __init__(self, target_port: int, mode: str, evidence: Path, installation=2, selection="scope"):
+        if mode not in ("before_commit", "after_commit") or installation < 1 or selection not in ("scope", "observations", "observation_installations", "retention_chunks"):
             raise ValueError("Invalid test COMMIT fault")
         self.target_port, self.mode = target_port, mode
         self.evidence, self.installation = Path(evidence), installation
+        self.selection = selection
         self.lock = threading.Lock()
         self.sockets = set()
         self.connections = 0
@@ -183,8 +184,16 @@ class ScopeCommitProxy:
                         with self.lock:
                             if statement.rstrip(b";\0 ") in (b"commit", b"commit work"): self.commit_commands += 1
                             if b"project_scope_security_heads" in statement: self.scope_head_statements += 1
-                        if (compact.startswith(b"updateproject_scope_security_headssetrevision_id=")
-                                and b"pending_publication_id=null" in compact):
+                        selected_statement = ((self.selection == "scope"
+                            and compact.startswith(b"updateproject_scope_security_headssetrevision_id=")
+                            and b"pending_publication_id=null" in compact)
+                            or (self.selection == "observations"
+                                and compact.startswith(b"updaterecovery_observation_streamssetnext_sequence="))
+                            or (self.selection == "observation_installations"
+                                and compact.startswith(b"insertintorecovery_observation_installations("))
+                            or (self.selection == "retention_chunks"
+                                and compact.startswith(b"deletefromevent_inputswhereproject_id=")))
+                        if selected_statement:
                             with self.lock:
                                 self.installations += 1
                                 state["selected"] = self.installations == self.installation

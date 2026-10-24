@@ -31,3 +31,8 @@ test('configured severity and plain guidance survive projection while stale stat
  const stale=project({alarms:[{...record,state:{...record.state,synchronized:false}}]}).alarms[0];assert.equal(stale.severity,'neutral');assert.equal(stale.level,'紧急');
  const info=project({alarms:[{...record,rule:{...record.rule,severity:'information'}}]}).alarms[0];assert.equal(info.level,'提示');assert.notEqual(info.severity,'neutral');
 });
+
+test('node connection evidence never changes the anchor equipment into a value alarm',()=>{
+ const record={rule:{ruleId:'node-alarm',pointId:'p1',kind:'nodeConnectionLost'},state:{active:true,synchronized:true,indeterminate:false,acknowledged:false,occurrenceId:'node-occurrence'}};
+ for(const kind of ['nodeConnectionLost','crossPoint']){const snapshot=project({alarms:[{...record,rule:{...record.rule,kind}}]});assert.equal(snapshot.devices[0].activeAlarm,false);assert.equal(snapshot.devices[0].statusLabel,'当前有效');assert.deepEqual(snapshot.alarms,[]);assert.match(snapshot.alarmMessage,/告警中心/);}
+});

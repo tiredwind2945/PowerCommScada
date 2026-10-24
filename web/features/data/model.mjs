@@ -51,6 +51,12 @@ export function pageReferences(points) {
   return points.filter(point => point.canReadRealtime && uniqueSource(point)).map(point => ({nodeId: uniqueSource(point).nodeId, pointId: point.pointId}));
 }
 export function readingStatus(point, reading) {
+  if (point.sourceStatus === 'calculated') {
+    if(!reading?.confirmed||!reading.state)return '计算待同步';
+    if(reading.state.sourceKind!=='calculated'||reading.state.configRevision!==point.metadataRevisionId)return '旧计算版本 / 待同步';
+    if(reading.state.availability!=='current'||reading.state.point.value===null)return '计算无效';
+    const quality=reading.state.point.quality;return quality.validity==='good'&&quality.freshness==='fresh'&&!quality.test&&!quality.substituted?'当前有效':'计算质量异常';
+  }
   if (point.sourceStatus !== 'active') return ({disabled: '已停用', unbound: '未绑定', ambiguous: '来源冲突', archived: '历史点'})[point.sourceStatus] || '待同步';
   if (!reading?.confirmed) return reading?.state ? '陈旧 / 待同步' : '待同步';
   if (!reading.state) return '尚无采集值';
@@ -78,20 +84,38 @@ export function rangeFields(range) {
   return {fromSeconds: range.from.seconds, fromNanos: String(range.from.nanos), throughSeconds: range.through.seconds, throughNanos: String(range.through.nanos)};
 }
 export function plotSamples(samples, sharedRange) {
-  const points = samples.filter(sample => sample.point?.value?.kind === 'float64' && Number.isFinite(sample.point.value.value) && validTime(sample.point.receivedTime));
+  const points = samples.filter(sample => ['float64', 'int64', 'uint64', 'decimal'].includes(sample.point?.value?.kind) && validValue(sample.point.value) && validTime(sample.point.receivedTime));
   if (!points.length) return null;
   const stamp = time => BigInt(time.seconds) * 1000000000n + BigInt(time.nanos);
   const stamps = points.map(sample => stamp(sample.point.receivedTime));
   const minimumTime = sharedRange ? stamp(sharedRange.from) : stamps.reduce((a, b) => a < b ? a : b);
   const maximumTime = sharedRange ? stamp(sharedRange.through) : stamps.reduce((a, b) => a > b ? a : b);
-  const minimum = Math.min(...points.map(sample => sample.point.value.value));
-  const maximum = Math.max(...points.map(sample => sample.point.value.value));
-  const scale = Math.max(Math.abs(minimum), Math.abs(maximum), 1);
-  const low = minimum / scale, high = maximum / scale;
+  // Keep integers exact until subtraction/scaling, including adjacent int64s.
+  const decimal = value => {
+    if (value.kind === 'decimal') return {coefficient: BigInt(value.coefficient), exponent: -value.scale};
+    if (value.kind !== 'float64') return {coefficient: BigInt(value.value), exponent: 0};
+    const [, sign, integer, fraction = '', exponent = '0'] = String(value.value).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
+    return {coefficient: BigInt(sign + integer + fraction), exponent: Number(exponent) - fraction.length};
+  };
+  const values = points.map(sample => decimal(sample.point.value)), exponent = Math.min(...values.map(value => value.exponent));
+  const scaled = values.map(value => value.coefficient * 10n ** BigInt(value.exponent - exponent));
+  const minimum = scaled.reduce((a, b) => a < b ? a : b), maximum = scaled.reduce((a, b) => a > b ? a : b);
+  const ratio = (a, b) => Number(a * 1000000n / b) / 1000000;
+  const label = index => points[index].point.value.kind === 'float64' ? points[index].point.value.value : valueLabel(points[index].point.value);
   const span = maximumTime - minimumTime;
-  return {minimum, maximum, points: points.map((sample, index) => ({
-    x: span === 0n ? 320 : 48 + Number(stamps[index] - minimumTime) / Number(span) * 544,
-    y: high === low ? 100 : 16 + (high - sample.point.value.value / scale) / (high - low) * 160,
+  return {minimum: label(scaled.indexOf(minimum)), maximum: label(scaled.indexOf(maximum)), points: points.map((sample, index) => ({
+    x: span === 0n ? 320 : 48 + ratio(stamps[index] - minimumTime, span) * 544,
+    y: maximum === minimum ? 100 : 16 + ratio(maximum - scaled[index], maximum - minimum) * 160,
     tone: qualityTone(sample.point.quality), label: `${formatPointTime(sample.point.receivedTime)} · ${valueLabel(sample.point.value)} · ${qualityLabel(sample.point.quality)}`
   }))};
 }
+
+export function validCalculatedHistory(sample, pointId) {
+  const fields = ['schemaVersion','sourceKind','projectId','configRevision','pointId','definitionSha256','executionId','sequence','availability','value','quality','sourceTime','calculatedAt','dependencies','evidence','errorCode'];
+  if (!sample || Object.keys(sample).length !== fields.length || fields.some(key => !(key in sample)) || sample.schemaVersion !== 1 || sample.sourceKind !== 'calculated' || sample.pointId !== pointId || !validId(sample.projectId) || !validId(sample.configRevision) || !validId(sample.executionId) || !validUnsigned(sample.sequence) || sample.sequence === '0' || !/^[a-f0-9]{64}$/.test(sample.definitionSha256) || !validQuality(sample.quality) || sample.sourceTime !== null || !validTime(sample.calculatedAt) || typeof sample.errorCode !== 'string' || sample.errorCode.length > 64) return false;
+  if (sample.availability === 'current' ? !validValue(sample.value) || sample.errorCode !== '' : sample.availability !== 'unavailable' || sample.value !== null || !sample.errorCode || sample.quality.validity !== 'bad') return false;
+  if (!Array.isArray(sample.dependencies) || !sample.dependencies.length || sample.dependencies.length > 64 || new Set(sample.dependencies).size !== sample.dependencies.length || sample.dependencies.some(id => !validId(id) || id === pointId) || !Array.isArray(sample.evidence) || sample.evidence.length > 64 || new Set(sample.evidence.map(item => item.pointId)).size !== sample.evidence.length) return false;
+  return sample.evidence.every(item => sample.dependencies.includes(item.pointId) && validId(item.nodeId) && validId(item.streamId) && validUnsigned(item.sourceGeneration) && item.sourceGeneration !== '0' && ['snapshotBoundary','increment'].includes(item.evidenceKind) && validUnsigned(item[item.evidenceKind === 'snapshotBoundary' ? 'nextSequence' : 'sequence']) && validValue(item.value) && validQuality(item.quality) && (item.sourceTime === null || validTime(item.sourceTime, true)) && validTime(item.receivedTime));
+}
+export const historyProjection = sample => sample.sourceKind === 'calculated' ? {pointId: sample.pointId, value: sample.value, quality: sample.quality, sourceTime: null, receivedTime: sample.calculatedAt} : sample.point;
+export const normalizeHistorySample = sample => sample.sourceKind === 'calculated' ? {...sample, point: historyProjection(sample), inputSource: 'calculated'} : {...sample, inputSource: 'realtime'};

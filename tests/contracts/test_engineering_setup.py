@@ -48,7 +48,9 @@ class EngineeringContracts(unittest.TestCase):
         value=setup();mapping=dict(equipmentId='e-1',slotId='s-1',pointId='p-1',inputBindingId='i-1',equipmentBindingId='b-1',channelId='channel-1',fileId='file-1',sourceKey='row-1',sourceSheet='遥信',sourceRow=2,ioa=10000,typeId=30,unit='')
         value['auxiliaryDraft']=dict(schemaVersion=1,identitySeed='seed-1',stationName='Site',acquisitionMode='collect',forwardingTargets=[],runtime=dict(schemaVersion=1,purpose='simulation',confirmed=True,mappings=[mapping]))
         v=validator('engineering-input','persisted');v.validate(value)
-        for change in [dict(typeId=45),dict(ioa=16777216),dict(sourceRow=0),dict(pointId=''),dict(approved=True)]:
+        for type_id in (15,37):
+            counter=deepcopy(value);counter['auxiliaryDraft']['runtime']['mappings'][0]['typeId']=type_id;v.validate(counter)
+        for change in [dict(typeId=16),dict(typeId=45),dict(ioa=16777216),dict(sourceRow=0),dict(pointId=''),dict(approved=True)]:
             changed=deepcopy(value);changed['auxiliaryDraft']['runtime']['mappings'][0].update(change);self.assertFalse(v.is_valid(changed))
         changed=deepcopy(value);changed['auxiliaryDraft']['runtime']['activeRevisionId']='r';self.assertFalse(v.is_valid(changed))
     def test_published_configuration_is_read_only_and_does_not_claim_node_application(self):

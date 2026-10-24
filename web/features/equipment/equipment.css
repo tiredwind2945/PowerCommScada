@@ -7,3 +7,16 @@
 .pc-monitoring-checks table,.pc-card-checks table[aria-label="专用监视角色核验"]{min-width:700px}.pc-monitoring-checks small,.pc-monitoring-checks code,.pc-card-checks table[aria-label="专用监视角色核验"] small,.pc-card-checks table[aria-label="专用监视角色核验"] code{display:block;overflow-wrap:anywhere;margin-top:6px;font-size:12px}.pc-monitoring-checks td,.pc-card-checks table[aria-label="专用监视角色核验"] td{vertical-align:top}.pc-monitoring-checks td:first-child{min-width:150px}.pc-monitoring-check-filters{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin:16px 0}.pc-monitoring-check-filters>label:first-child{display:grid;gap:6px;min-width:220px}.pc-monitoring-findings{padding:12px 12px 12px 32px;background:#fff6e5;border-radius:6px}.pc-equipment-details:focus{outline:2px solid #1778c8;outline-offset:4px}.pc-card-checks tr[data-check-status="missing"] td:last-child{color:#a33028}.pc-card-checks tr[data-check-status="unverified"] td:last-child{color:#77531a}
 
 .pc-monitoring-import-input{display:grid;gap:8px;margin:16px 0}.pc-monitoring-import-input textarea,.pc-monitoring-import pre{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.pc-monitoring-import small,.pc-monitoring-import code{display:block;overflow-wrap:anywhere;margin-top:6px}.pc-monitoring-import td{vertical-align:top}.pc-monitoring-import td:last-child{width:45%}.pc-monitoring-import table{min-width:720px}.pc-monitoring-import-diff{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.pc-monitoring-import-diff pre{max-height:360px;overflow:auto;padding:12px;background:#fff;border:1px solid #d9e1eb;border-radius:6px}.pc-monitoring-import [aria-label="接入清单差异预览"]>button{margin-top:16px}@media(max-width:860px){.pc-monitoring-import-diff{grid-template-columns:1fr}}
+.pc-template-editor>label,.pc-template-editor fieldset>label{display:grid;gap:6px;margin:12px 0}.pc-template-editor fieldset>small{display:block;margin-top:10px}.pc-template-editor .pc-equipment-check{display:flex;margin:12px 0}.pc-template-editor button{margin:4px 8px 4px 0}
+
+.pc-template-policies label{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.6rem 0}
+.pc-template-policies pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem;max-height:24rem;overflow:auto}
+.pc-template-policy-diff{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.pc-template-policy-diff>div{min-width:0;border:1px solid var(--border,#cbd5e1);border-radius:.5rem;padding:.75rem}
+@media(max-width:800px){.pc-template-policy-diff{grid-template-columns:1fr}}
+.pc-template-policies{overflow-wrap:anywhere}
+.pc-policy-summary{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.5rem .75rem}
+.pc-policy-summary dt{font-weight:600}.pc-policy-summary dd{margin:0}
+
+.pc-policy-distribution [aria-label="整批策略固定预览"]>details{color:var(--text-primary,#172b4d);font-size:14px}
+.pc-policy-distribution table{width:100%;border-collapse:collapse}.pc-policy-distribution th,.pc-policy-distribution td{padding:10px;border-bottom:1px solid #dce4ee;text-align:left;vertical-align:top}

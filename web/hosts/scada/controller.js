@@ -10,7 +10,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
   let sessionIdentity;
   let activeModules = new Set();
   const rawViews = ui;
-  const viewModules = {updateEquipmentPlacement:'equipment', updatePublishedConfiguration:'configuration',
+  const viewModules = {updatePublicationBatch:'configuration', updateEquipmentPlacement:'equipment', updatePublishedConfiguration:'configuration',
     updateProjectSetup:'configuration', updatePointDiagnostics:'pointDiagnostics', updateIdentity:'identity',
     updateIdentityAudit:'identity', updateForwarding:'forwarding', updateEquipment:'equipment',
     updateEquipmentRuntime:'equipment', updateDataBrowser:'monitoring', updateAlarms:'alarms',
@@ -143,7 +143,10 @@ function renderEngineeringView() {
   const published = state.engineering.browsingPublished;
   dom.querySelector('#engineering-main').setAttribute('data-published-view', String(published));
   for (const id of ['forwarding', 'control', 'alarms', 'screens', 'publication'])
-    dom.querySelector(`#engineering-nav-${id}`).hidden = published && (id !== 'publication' || !state.engineering.flow.task);
+    dom.querySelector(`#engineering-nav-${id}`).hidden = published && id !== 'publication';
+  dom.querySelector('#engineering-nav-publication').querySelector('span').textContent = published ? '发布状态核查' : '检查与发布';
+  dom.querySelector('#publication-flow-panel').hidden = published && !state.engineering.flow.task;
+  dom.querySelector('#publication-flow-title').textContent = published && !state.engineering.flow.task ? '发布状态核查' : '发布配置';
   dom.querySelector('#engineering-nav-setup').hidden = published;dom.querySelector('#engineering-nav-setup').disabled=state.engineering.pendingEdits||simpleFlowLocked();
   if (published && ['overview', 'acquisition', 'equipment'].includes(view)) {
     dom.querySelector('#engineering-overview-view').hidden = false;
@@ -162,7 +165,12 @@ function engineeringPendingChanged(pending, source = "acquisition") {
   const data = state.engineering;
   data.pendingSources[source] = pending;
   const anyPending = Object.values(data.pendingSources).some(Boolean);
-  if (data.pendingEdits === anyPending) return;
+  // A restored equipment operation can mount while the simple setup view is
+  // visible. Show its existing verification controls before pending edits lock
+  // the setup's detailed-entry button. This navigation issues no mutation.
+  const revealOriginal = pending && ["equipment", "publication"].includes(source) && data.view === "setup";
+  if (revealOriginal) data.view = source;
+  if (data.pendingEdits === anyPending && !revealOriginal) return;
   data.pendingEdits = anyPending;
   if (!anyPending) retirePublishedDraft();
   renderEngineering();
@@ -270,10 +278,15 @@ function renderEngineering() {
     onRuntime:()=>{if(current()){state.opsProjectId=projectId;state.opsAutoSelectScreen=true;state.opsView='screen';void navigate('/ops');}}
   });
   function commonExpired(){if(current())expireSession();}
-  const commonContext = {projectId,
+  const commonContext = {projectId, actorUserId:state.session?.user?.userId,
     csrfToken: state.csrfToken, epoch: state.epoch, editable: !!canEditProject && !data.browsingPublished && !data.creatingDraft && !data.sealedRevisionId && !flowLocked && !data.discoveringDrafts,
     activeRevisionId: selectedProject?.activeRevisionId,
     onSessionExpired: () => {if (current()) expireSession();}};
+  ui?.updatePublicationBatch?.({...commonContext,revisionId:data.channelRevisionId,
+    visible:data.view==='publication'&&currentPath==='/engineering',
+    locked:Object.entries(data.pendingSources).some(([source,pending])=>source!=='publication'&&pending)||data.creatingDraft||data.discoveringDrafts,
+    onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'publication');},
+    onCommitted:value=>{if(current()&&value.status==='ready')void loadProjects(false);}});
   ui?.updateAcquisition({
     channel: {...commonContext, revisionId: data.channelRevisionId,
       refreshVersion: data.channelRefreshVersion, onChanged: revisionId => changed('channel', revisionId)},
@@ -2161,6 +2174,7 @@ function renderOpsViews() {
   if (advanced) advanced.hidden = state.opsView !== "realtime";
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
   ui?.updateDataBrowser?.({epoch: state.epoch, visible: visible && !data?.hidden,
+    actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken,
     mode: state.opsView === "history" ? "history" : "realtime", openPoint: state.opsOpenPoint,
     projectId: state.opsProjectId,onReturn:reference=>returnToAuxiliaryDevice(reference), onProjectChanged: selectOpsProject, onSessionExpired: expireSession});
 }
@@ -2204,7 +2218,7 @@ function renderRoute() {
   ui?.updateEquipmentRuntime?.({epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
-  ui?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
+  ui?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
   ui?.updateScreenRuntime?.({embeddedShell:true,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
@@ -2223,7 +2237,7 @@ function renderRoute() {
   }
 }
 dom.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
-  ui?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, csrfToken: state.csrfToken,
+  ui?.updateAlarmRuntime?.({workspaceReminder:true,onProjectChanged:selectOpsProject,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken,
     visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId,
     onSessionExpired: expireSession});
 });

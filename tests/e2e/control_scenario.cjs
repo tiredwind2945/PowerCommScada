@@ -7,6 +7,7 @@ const path=require("node:path");
 const {randomBytes}=require("node:crypto");
 const projectId="default-project",revisionId="loop-revision",pointId="loop-point";
 const protocol=process.env.POWERCOMMSCADA_CONTROL_PROTOCOL==="1";
+const protocolFeedback=process.env.POWERCOMMSCADA_CONTROL_PROTOCOL_FEEDBACK==="1";
 const mode=protocol?"protocol":"simulation";
 const evidence={mode};
 const artifactDir=()=>process.env.POWERCOMMSCADA_CONTROL_ARTIFACT_DIR || "/tmp/powercommscada-control-browser";
@@ -14,6 +15,8 @@ function saveEvidence(){const filename=process.env.POWERCOMMSCADA_CONTROL_ARTIFA
 function assertSafeView(command){assert.equal(Object.hasOwn(command.actor,"sessionId"),false);assert.equal(Object.hasOwn(command.approver,"sessionId"),false);assert.equal(command.target.executionMode,mode);assert.ok(Array.isArray(command.availableActions));}
 
 async function createDraft({page,context,origin,clickApi,until}){
+  if(process.env.POWERCOMMSCADA_CONTROL_BATCH2==="1")return require("./batch2_scenario.cjs").createDraft({page,context,origin,clickApi,until});
+  if(protocolFeedback)return require("./protocol_feedback_scenario.cjs").createDraft({page,context,origin,clickApi,until});
   if(protocol || process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")await require("./equipment_scenario.cjs").createDraft({page,context,origin,clickApi,until});
   await page.locator("#engineering-nav-control").click();const panel=page.locator("#control-management-root");
   await until(()=>panel.getByRole("button",{name:"新增目标",exact:true}).isEnabled(),value=>value,"control target draft loads with current authorization");
@@ -50,6 +53,8 @@ async function createDraft({page,context,origin,clickApi,until}){
 }
 
 async function verifyPublished({page,context,origin,clickApi,until,control}){
+  if(process.env.POWERCOMMSCADA_CONTROL_BATCH2==="1")return require("./batch2_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
+  if(protocolFeedback)return require("./protocol_feedback_scenario.cjs").verifyPublished({page,context,origin,clickApi,until,control});
   if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")return require("./automatic_scene_scenario.cjs").verify({page,context,origin,until,control});
   const initialCommands=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}`);
   assert.equal(initialCommands.status(),200,"the published security graph permits actual command inventory before any request");
@@ -178,6 +183,8 @@ async function verifyPublished({page,context,origin,clickApi,until,control}){
   }finally{await reviewerContext.close();}
 }
 async function verifyRetained({context,origin,control}){
+  if(process.env.POWERCOMMSCADA_CONTROL_BATCH2==="1")return require("./batch2_scenario.cjs").verifyRetained({context,origin,control});
+  if(protocolFeedback)return require("./protocol_feedback_scenario.cjs").verifyRetained({context,origin,control});
   if(!protocol)return;
   evidence.afterRestart=[];
   for(const previous of [evidence.completed,evidence.dualCompleted,evidence.cancelled]){
@@ -190,5 +197,5 @@ async function verifyRetained({context,origin,control}){
   assert.deepEqual((await control("status")).commandFrames,evidence.wire,"process restart must not replay commands");
   saveEvidence();console.log("PASS: protocol command completion/cancellation survives both service restarts without wire replay");
 }
-async function guarded(name,scenario,args){try{return await scenario(args);}catch(error){fs.mkdirSync(artifactDir(),{recursive:true});try{await args.page.screenshot({path:path.join(artifactDir(),`${name}-failure.png`),fullPage:true});}catch{}saveEvidence();throw error;}}
+async function guarded(name,scenario,args){if(protocolFeedback)return scenario(args);try{return await scenario(args);}catch(error){fs.mkdirSync(artifactDir(),{recursive:true});try{await args.page.screenshot({path:path.join(artifactDir(),`${name}-failure.png`),fullPage:true});}catch{}saveEvidence();throw error;}}
 module.exports={verifyRetained,createDraft:args=>guarded("editor",createDraft,args),verifyPublished:args=>guarded("runtime",verifyPublished,args)};

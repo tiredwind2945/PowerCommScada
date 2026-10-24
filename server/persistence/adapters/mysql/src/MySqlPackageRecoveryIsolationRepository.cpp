@@ -117,9 +117,51 @@ bool generationRow(const QSqlQuery&q,project::PackageRecoveryGeneration*out) {
 }
 bool chunkRow(const QSqlQuery&q,project::PackageRecoveryEncryptedChunk*out) {
     try { PackageRecoveryEncryptedChunk c;c.generationId=q.value(0).toString();c.recordOrdinal=number(q.value(1));c.participantId=q.value(2).toString();c.recordBytes=number(q.value(3));c.recordSha256=q.value(4).toByteArray();
-        const auto index=number(q.value(5)),count=number(q.value(6));if(index>16||count>16)return false;c.chunkIndex=quint32(index);c.chunkCount=quint32(count);c.nonce=q.value(7).toByteArray();c.ciphertext=q.value(8).toByteArray();c.tag=q.value(9).toByteArray();
+        const auto index=number(q.value(5)),count=number(q.value(6));if(index>RecoveryRecordMaximumChunks||count>RecoveryRecordMaximumChunks)return false;c.chunkIndex=quint32(index);c.chunkCount=quint32(count);c.nonce=q.value(7).toByteArray();c.ciphertext=q.value(8).toByteArray();c.tag=q.value(9).toByteArray();
         if(!validatePackageRecoveryEncryptedChunk(c))return false;*out=std::move(c);return true;
     } catch(const Failure&){return false;}
+}
+DbResult<std::optional<PackageRecoveryIsolationMutation>> readByJobWithinTransaction(
+    QSqlDatabase &db,QStringView jobId,QStringView actor){
+    using R=DbResult<std::optional<PackageRecoveryIsolationMutation>>;
+    try{
+        require(!jobId.isEmpty()&&jobId.size()<=64&&!actor.isEmpty()&&actor.size()<=64,"ISOLATION_QUERY_INVALID");
+        auto q=prepared(db,QStringLiteral("SELECT generation_id FROM recovery_generations WHERE job_id=? AND owner_actor_id=?"),{jobId.toString(),actor.toString()});
+        if(!q.next()){if(q.lastError().isValid())throw Failure{sqlError(q.lastError())};return R::success({});}
+        const auto id=q.value(0).toString();require(!q.next(),"ISOLATION_DUPLICATE_GENERATION");q.finish();
+        auto j=loadJob(db,jobId.toString(),actor.toString(),false);auto g=loadGeneration(db,id,false);
+        require(sourceMatches(g,j),"ISOLATION_SOURCE_JOB_MISMATCH");
+        return R::success(PackageRecoveryIsolationMutation{std::move(g),std::move(j)});
+    }catch(const Failure &f){return R::failure(f.value);}
+}
+DbResult<quint64> visitChunksWithinTransaction(QSqlDatabase &db,QStringView id,QStringView actor,
+    quint64 version,const PackageRecoveryTargetBinding &binding,const PackageCaptureControl &control,
+    const PackageRecoveryChunkVisitor &visitor){
+    using R=DbResult<quint64>;
+    try{
+        require(!id.isEmpty()&&id.size()<=64&&!actor.isEmpty()&&actor.size()<=64&&version&&bool(visitor),"ISOLATION_READBACK_INVALID");
+        gate(&control);auto g=loadGeneration(db,id.toString(),false);
+        require(g.ownerActorId==actor&&g.rowVersion==version&&sameBinding(g.target.binding,binding),"ISOLATION_READBACK_CAS_CONFLICT",DbErrorCode::Conflict);
+        precheckChunks(db,g.generationId,PackageRecoveryIsolationLimits{}.maximumChunks);gate(&control);
+        quint64 count=0;std::optional<PackageRecoveryEncryptedChunk> last;
+        for(;;){
+            gate(&control);std::optional<PackageRecoveryEncryptedChunk> packet;
+            {
+                // Keyset query keeps at most one encrypted 1 MiB packet alive
+                // and releases the streaming cursor before SQL authorization.
+                auto q=prepared(db,QStringLiteral("SELECT ")+chunkColumns()+QStringLiteral(" FROM recovery_chunks WHERE generation_id=? AND (record_ordinal>? OR (record_ordinal=? AND chunk_index>?)) ORDER BY record_ordinal,chunk_index LIMIT 1"),
+                    {g.generationId,QVariant::fromValue(last?last->recordOrdinal:0),QVariant::fromValue(last?last->recordOrdinal:0),last?last->chunkIndex:0});
+                if(q.next()){PackageRecoveryEncryptedChunk c;require(chunkRow(q,&c),"ISOLATION_READBACK_CHUNK_INVALID");packet=std::move(c);}
+                else if(q.lastError().isValid())throw Failure{sqlError(q.lastError())};
+                q.finish();
+            }
+            gate(&control);if(!packet)break;
+            require(count<g.writtenChunks,"ISOLATION_READBACK_COUNT_MISMATCH");orderedPacket(*packet,last);
+            QString reason;if(!visitor(*packet,&reason))throw Failure{error(reason.isEmpty()?QStringLiteral("ISOLATION_READBACK_VISITOR_REJECTED"):reason)};
+            gate(&control);last=std::move(packet);++count;
+        }
+        require(count==g.writtenChunks,"ISOLATION_READBACK_COUNT_MISMATCH");return R::success(count);
+    }catch(const Failure &f){return R::failure(f.value);}
 }
 DbResult<void> interruptForJobWithinTransaction(QSqlDatabase&db,const project::PackageJob&job) {
     try {if(job.state!=PackageJobState::Isolating)return DbResult<void>::success();
@@ -138,7 +180,7 @@ public:
     void rollbackIfOwned(){ if(owner.verifyAccess(u"mysql-package-recovery-isolation")) db.rollback(); }
     void finish(const PackageCaptureControl*c=nullptr){gate(c);if(!db.commit())fail("ISOLATION_COMMIT_RESULT_UNKNOWN",DbErrorCode::CommitResultUnknown);}
     quint64 quota(bool inserting=false){auto q=prepared(db,QStringLiteral("SELECT generation_id,stored_ciphertext_bytes FROM recovery_generations ORDER BY generation_id FOR UPDATE"));quint64 total=0;quint32 count=0;while(q.next()){require(++count<=limits.maximumGenerations,"ISOLATION_GENERATION_QUOTA_EXCEEDED",DbErrorCode::CapacityExceeded);auto n=number(q.value(1));require(n<=limits.maximumStoredCiphertextBytes-total,"ISOLATION_CIPHERTEXT_QUOTA_EXCEEDED",DbErrorCode::CapacityExceeded);total+=n;}if(q.lastError().isValid())throw Failure{sqlError(q.lastError())};if(inserting)require(count<limits.maximumGenerations,"ISOLATION_GENERATION_QUOTA_EXCEEDED",DbErrorCode::CapacityExceeded);return total;}
-    void verify(const PackageRecoveryGeneration&g,const PackageJob&j){require(sameBinding(g.target.binding,binding)&&g.target.schemaVersion>=32&&g.target.schemaVersion<=34&&sourceMatches(g,j),"ISOLATION_TARGET_OR_SOURCE_MISMATCH");}
+    void verify(const PackageRecoveryGeneration&g,const PackageJob&j){require(sameBinding(g.target.binding,binding)&&g.target.schemaVersion>=32&&g.target.schemaVersion<=36&&sourceMatches(g,j),"ISOLATION_TARGET_OR_SOURCE_MISMATCH");}
 };
 MySqlPackageRecoveryIsolationRepository::MySqlPackageRecoveryIsolationRepository(std::unique_ptr<Impl>p):m_impl(std::move(p)){}
 MySqlPackageRecoveryIsolationRepository::~MySqlPackageRecoveryIsolationRepository()=default;

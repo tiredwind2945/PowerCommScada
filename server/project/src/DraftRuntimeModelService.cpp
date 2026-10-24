@@ -21,6 +21,7 @@ integration::forward_::RuntimePointType runtimeType(LogicalPointType type)
     case LogicalPointType::SinglePoint: return Type::SinglePoint;
     case LogicalPointType::DoublePoint: return Type::DoublePoint;
     case LogicalPointType::Analog: return Type::Analog;
+    case LogicalPointType::Counter: return Type::Counter;
     default: return Type::Unsupported;
     }
 }
@@ -32,6 +33,7 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
     source.projectId = snapshot.revision.projectId;
     if (snapshot.forwarding)
         source.forwardingConfigurationJson = encodeForwardingConfiguration(*snapshot.forwarding);
+    if(snapshot.calculations)source.calculationJson=encodeCalculationConfiguration(*snapshot.calculations);
     source.channels.reserve(snapshot.channels.size());
     source.points.reserve(snapshot.points.size());
     for (const auto &channel : snapshot.channels) {

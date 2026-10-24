@@ -1,3 +1,4 @@
+#include "InstanceStoragePrivate.h"
 #include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 
@@ -119,14 +120,6 @@ DbResult<bool> versionJournalExists(QSqlDatabase &database)
             QStringLiteral("MYSQL_MIGRATION_VERSION_TABLE_CHECK_FAILED")));
     }
     return DbResult<bool>::success(query.value(0).toInt() == 1);
-}
-
-QString lockName(const QString &databaseName)
-{
-    const QByteArray digest =
-        QCryptographicHash::hash(databaseName.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return QStringLiteral("powercommscada:migrate:%1")
-        .arg(QString::fromLatin1(digest.first(24)));
 }
 
 DbResult<void> acquireLock(QSqlDatabase &database, const QString &name, int timeoutSeconds)
@@ -293,7 +286,7 @@ DbResult<MySqlMigrationReport> MySqlMigrationRunner::apply(
             QStringLiteral("MYSQL_MIGRATION_CONNECT_FAILED")));
     }
 
-    const QString migrationLock = lockName(options.connection.databaseName);
+    const QString migrationLock = instanceMigrationLockName(options.connection.databaseName);
     const auto locked = acquireLock(database, migrationLock, options.lockTimeoutSeconds);
     if (!locked)
         return DbResult<MySqlMigrationReport>::failure(locked.error());

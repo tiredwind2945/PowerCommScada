@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX uq_retention_chunk_ordinal ON history_retention_chunks(task_id,ordinal)

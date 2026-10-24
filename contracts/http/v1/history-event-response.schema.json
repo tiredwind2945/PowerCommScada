@@ -107,6 +107,16 @@
           }
         }
       }
+    },
+    "retainedFrom": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "realtime-point-response.schema.json#/$defs/time"
+        }
+      ]
     }
   }
 }

@@ -7,6 +7,39 @@ add_executable(powercommscada_integration_dwg_conversion test_dwg_conversion.cpp
 target_link_libraries(powercommscada_integration_dwg_conversion PRIVATE powercommscada_integration_cad Qt6::Test Qt6::Concurrent)
 add_test(NAME powercommscada_integration_dwg_conversion COMMAND powercommscada_integration_dwg_conversion)
 set_tests_properties(powercommscada_integration_dwg_conversion PROPERTIES TIMEOUT 60 LABELS "integration;cad")
+add_executable(powercommscada_integration_mysql_package_recovery_transaction test_mysql_package_recovery_transaction.cpp)
+add_executable(powercommscada_integration_mysql_recovery_observations test_mysql_recovery_observations.cpp)
+target_link_libraries(powercommscada_integration_mysql_recovery_observations PRIVATE powercommscada_persistence_mysql powercommscada_project Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_integration_mysql_recovery_observations COMMAND powercommscada_integration_mysql_recovery_observations)
+set_tests_properties(powercommscada_integration_mysql_recovery_observations PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;recovery-observations")
+add_executable(powercommscada_integration_mysql_package_recovery_installation test_mysql_package_recovery_installation.cpp)
+target_link_libraries(powercommscada_integration_mysql_package_recovery_installation PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+set(recovery_case_file "${CMAKE_CURRENT_SOURCE_DIR}/package_recovery_installation_cases.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${recovery_case_file}")
+file(READ "${recovery_case_file}" recovery_cases)
+string(JSON recovery_case_version GET "${recovery_cases}" schemaVersion)
+if(NOT recovery_case_version EQUAL 4)
+    message(FATAL_ERROR "Unsupported recovery installation case manifest")
+endif()
+foreach(recovery_group IN ITEMS core configuration configuration_sources alarm alarm_sources control control_sources control_history control_history_late control_history_conflicts control_history_existing)
+    string(JSON recovery_case_count LENGTH "${recovery_cases}" "${recovery_group}")
+    math(EXPR recovery_last_case "${recovery_case_count}-1")
+    set(recovery_case_args)
+    foreach(recovery_index RANGE 0 ${recovery_last_case})
+        string(JSON recovery_case GET "${recovery_cases}" "${recovery_group}" ${recovery_index})
+        list(APPEND recovery_case_args "${recovery_case}")
+    endforeach()
+    if(recovery_group STREQUAL "core")
+        set(recovery_test powercommscada_integration_mysql_package_recovery_installation)
+    else()
+        set(recovery_test powercommscada_integration_mysql_package_recovery_${recovery_group}_installation)
+    endif()
+    add_test(NAME ${recovery_test} COMMAND powercommscada_integration_mysql_package_recovery_installation ${recovery_case_args})
+    set_tests_properties(${recovery_test} PROPERTIES TIMEOUT 300 LABELS "integration;mysql;database;package-recovery-installation")
+endforeach()
+target_link_libraries(powercommscada_integration_mysql_package_recovery_transaction PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_package_recovery_transaction COMMAND powercommscada_integration_mysql_package_recovery_transaction)
+set_tests_properties(powercommscada_integration_mysql_package_recovery_transaction PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;package-recovery-transaction")
 add_executable(powercommscada_integration_mysql_package_recovery_isolation test_mysql_package_recovery_isolation.cpp)
 target_link_libraries(powercommscada_integration_mysql_package_recovery_isolation PRIVATE
     powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
@@ -62,6 +95,8 @@ add_test(
 
 get_target_property(_qt_core_location Qt6::Core LOCATION)
 get_filename_component(QT_BIN_DIR "${_qt_core_location}" DIRECTORY)
+set_tests_properties(powercommscada_integration_mysql_package_recovery_transaction PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 set_tests_properties(powercommscada_integration_mysql_package_recovery_target PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 set_tests_properties(powercommscada_integration_mysql_package_job PROPERTIES
@@ -176,7 +211,7 @@ set_tests_properties(powercommscada_integration_mysql_probe PROPERTIES
 
 add_executable(powercommscada_integration_mysql_event_history test_mysql_event_history.cpp)
 target_link_libraries(powercommscada_integration_mysql_event_history PRIVATE
-    powercommscada_persistence_mysql powercommscada_project powercommscada_integration_forward Qt6::Test)
+    powercommscada_persistence_mysql powercommscada_project powercommscada_integration_forward Qt6::Test Qt6::Sql)
 add_test(NAME powercommscada_integration_mysql_event_history COMMAND powercommscada_integration_mysql_event_history)
 set_tests_properties(powercommscada_integration_mysql_event_history PROPERTIES TIMEOUT 60 LABELS "integration;mysql;database;event-history")
 
@@ -197,7 +232,7 @@ target_link_libraries(powercommscada_integration_mysql_alarm_pipeline PRIVATE
     powercommscada_app powercommscada_persistence_mysql Qt6::Test Qt6::Sql)
 add_test(NAME powercommscada_integration_mysql_alarm_pipeline COMMAND powercommscada_integration_mysql_alarm_pipeline)
 set_tests_properties(powercommscada_integration_mysql_alarm_pipeline PROPERTIES
-    TIMEOUT 60 LABELS "integration;mysql;database;alarm")
+    TIMEOUT 120 LABELS "integration;mysql;database;alarm")
 add_executable(powercommscada_integration_mysql_event_recovery_workers test_mysql_event_recovery_workers.cpp)
 target_link_libraries(powercommscada_integration_mysql_event_recovery_workers PRIVATE
     powercommscada_app powercommscada_persistence_mysql Qt6::Test Qt6::Sql)
@@ -245,7 +280,7 @@ add_test(NAME powercommscada_integration_mysql_identity_administration COMMAND p
 set_tests_properties(powercommscada_integration_mysql_identity_administration PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;identity")
 
 add_executable(powercommscada_integration_mysql_shared_audit test_mysql_shared_audit.cpp)
-target_link_libraries(powercommscada_integration_mysql_shared_audit PRIVATE powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+target_link_libraries(powercommscada_integration_mysql_shared_audit PRIVATE powercommscada_app powercommscada_integration_forward powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_shared_audit COMMAND powercommscada_integration_mysql_shared_audit)
 set_tests_properties(powercommscada_integration_mysql_shared_audit PROPERTIES TIMEOUT 60 LABELS "integration;mysql;database;audit" ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 
@@ -261,3 +296,8 @@ add_executable(powercommscada_integration_mysql_control test_mysql_control.cpp p
 target_link_libraries(powercommscada_integration_mysql_control PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_control powercommforwarder_scada Qt6::Test Qt6::Sql)
 add_test(NAME powercommscada_integration_mysql_control COMMAND powercommscada_integration_mysql_control)
 set_tests_properties(powercommscada_integration_mysql_control PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;control")
+
+add_executable(powercommscada_integration_mysql_calculation test_mysql_calculation.cpp)
+target_link_libraries(powercommscada_integration_mysql_calculation PRIVATE powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_calculation COMMAND powercommscada_integration_mysql_calculation)
+set_tests_properties(powercommscada_integration_mysql_calculation PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;calculation")

@@ -8,5 +8,10 @@ namespace powercommscada::app {
 std::optional<control::ControlRuntimeState> readControlRuntime(
     ForwardIngress *ingress,QStringView project,const control::ControlTarget &target);
 QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlCommand &command,
-                            std::function<bool()> authorize);
+                            std::function<bool()> authorize,
+                            std::function<bool(const control::ControlCommand &,const QJsonObject &)> beforeSend = {},
+                            transport::OutboundGuard outboundGuard = {});
+QJsonObject exchangeControlRecovery(ForwardIngress *,const control::ControlCommand &,
+    const QJsonObject &releaseFields,std::function<bool()> authorize,
+    transport::OutboundGuard outboundGuard = {});
 }

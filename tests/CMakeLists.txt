@@ -9,13 +9,35 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME powercommscada_scope_commit_proxy
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_mysql_commit_proxy.py")
     set_tests_properties(powercommscada_scope_commit_proxy PROPERTIES TIMEOUT 15 LABELS "scope;fault;tcp")
+    add_test(NAME powercommscada_contract_unbound_point
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_unbound_point.py")
+    add_test(NAME powercommscada_contract_calculated_alarm
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_calculated_alarm.py")
+    add_test(NAME powercommscada_contract_history_extensions
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_history_extensions.py")
+    add_test(NAME powercommscada_contract_retention_tasks
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_retention_tasks.py")
     add_test(NAME powercomm_web_host_contract
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_web_host.py")
     add_test(NAME powercommscada_contract_deployment
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_deployment.py")
     set_tests_properties(powercommscada_contract_deployment PROPERTIES TIMEOUT 30)
+    add_test(NAME powercommscada_contract_card_templates
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_card_templates.py")
+    add_test(NAME powercommscada_contract_channel_connection_alarm
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_channel_connection_alarm.py")
+    add_test(NAME powercommscada_contract_channel_state
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_channel_state.py")
+    add_test(NAME powercommscada_contract_alarm_cross_point
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_alarm_cross_point.py")
+    add_test(NAME powercommscada_contract_alarm_inhibition
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_alarm_inhibition.py")
+    add_test(NAME powercommscada_contract_node_connection_alarm
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_node_connection_alarm.py")
     add_test(NAME powercommscada_contract_control_capabilities
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_control_capabilities.py")
+    add_test(NAME powercommscada_contract_protocol_recovery
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_forward_protocol_recovery.py")
     add_test(NAME powercommscada_contract_monitoring_import
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_monitoring_import.py")
     add_test(NAME powercommscada_contract_engineering_setup

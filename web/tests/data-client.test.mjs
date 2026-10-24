@@ -109,3 +109,69 @@ test('old history channel filter does not replace the latest metadata source pro
   body.points[0].historySources = ['realtime', 'realtime'];
   await assert.rejects(client.points({projectId: 'project'}), /目录/);
 });
+test('snapshot export requests one original window and preserves exact samples', async () => {
+  const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
+  const sample = {nodeId: 'node', instanceId: 'instance', configRevision: 'revision', streamId: 'stream', sessionEpoch: '1', sequence: '7', point};
+  const body = {schemaVersion: 1, kind: 'history', projectId: 'project', pointId: 'point', ...range, timeZone: 'UTC', timeBasis: 'received', generatedAt: '2026-10-24T00:00:00.000Z', producerVersion: 'development', complete: true, snapshotConsistency: 'repeatableRead', pageCount: 1, sampleCount: 1, samples: [sample]};
+  let requested;
+  const client = createDataClient({projectId: 'project'}, async url => {requested = url;return response(body);});
+  const result = await client.snapshotExport('point', 'realtime', range);
+  assert.equal(result.samples[0].point.value.value, '18446744073709551615');
+  assert.match(requested, /points-export\?/);assert.match(requested, /limit=500/);assert.doesNotMatch(requested, /after/);
+  for (const mutate of [b => {b.complete = false;}, b => {b.sampleCount = 2;}, b => {b.samples.push(sample);b.sampleCount = 2;}, b => {b.timeZone = 'local';}, b => {b.kind = 'soe';}]) {
+    const bad = structuredClone(body);mutate(bad);
+    const broken = createDataClient({projectId: 'project'}, async () => response(bad));
+    await assert.rejects(broken.snapshotExport('point', 'realtime', range), /快照|样本/);
+  }
+});
+test('aggregate validates complete contiguous buckets, segment counts and raw typed witnesses', async () => {
+  const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
+  const sample = {nodeId: 'node', instanceId: 'instance', configRevision: 'revision', streamId: 'stream', sessionEpoch: '1', sequence: '7', point};
+  const body = {schemaVersion: 1, projectId: 'project', pointId: 'point', ...range, timeBasis: 'received', snapshotConsistency: 'repeatableRead', complete: true, bucketSeconds: 1, maximumGapSeconds: 10, scannedCount: '9', buckets: [{from: range.from, through: {seconds: '1', nanos: 0}, count: '0', missing: true, segments: []}, {from: {seconds: '1', nanos: 0}, through: range.through, count: '9', missing: false, segments: [{count: '9', numeric: true, minimum: sample, maximum: sample, representatives: [sample]}]}]};
+  const client = createDataClient({projectId: 'project'}, async () => response(body));
+  const result = await client.aggregate('point', range, 1, 10);
+  assert.equal(result.samples[0].point.value.value, '18446744073709551615');assert.equal(result.aggregationBuckets[0].missing, true);
+  for (const mutate of [b => {b.buckets[1].count = '8';}, b => {b.scannedCount = '10';}, b => {b.buckets[0].through.seconds = '2';}, b => {b.buckets[1].segments[0].representatives[0].point.pointId = 'other';}]) {
+    const bad = structuredClone(body);mutate(bad);
+    const broken = createDataClient({projectId: 'project'}, async () => response(bad));
+    await assert.rejects(broken.aggregate('point', range, 1, 10), /聚合/);
+  }
+});
+test('retention shows actual watermarks and keeps management separate from one explicit execute request', async () => {
+  const inspection = {enabled: false, rowVersion: '0', retentionDays: 1095, retainedFrom: null, retainedRows: '18446744073709551615', retainedPayloadBytes: '9007199254740993', baselinePresent: false, consumerWatermarks: [{nodeId: 'node', streamId: 'stream', sourceNext: '8', historyNext: '7', alarmNext: '8'}], blockers: ['retentionDisabled', 'unfinishedEventConsumer'], cleanupEligible: false};
+  const calls = [];
+  const client = createDataClient({projectId: 'project', csrfToken: 'csrf'}, async (url, options) => {
+    calls.push({url, options});
+    return response({schemaVersion: 1, projectId: 'project', pointId: 'point', kind: 'history', result: inspection});
+  });
+  assert.equal((await client.retention('point', 'history')).retainedRows, '18446744073709551615');
+  inspection.cleanupEligible = true;
+  await assert.rejects(client.retention('point', 'history'), /水位/);
+  let requests = 0;
+  const uncertain = createDataClient({projectId: 'project', csrfToken: 'csrf'}, async (url, options) => {
+    ++requests;assert.equal(url, '/api/v1/history/retention');
+    assert.deepEqual(JSON.parse(options.body), {schemaVersion: 1, projectId: 'project', pointId: 'point', kind: 'history', action: 'execute', operationId: 'original-operation'});
+    assert.equal(options.headers['X-CSRF-Token'], 'csrf');
+    return {ok: false, status: 503, json: async () => ({message: '请查原操作'})};
+  });
+  await assert.rejects(uncertain.retentionAction('point', 'history', 'execute', {operationId: 'original-operation'}), reason => reason.status === 503);
+  assert.equal(requests, 1);
+});
+test('calculated history uses its own cursor and keeps null outcomes without acquisition identifiers', async () => {
+  const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
+  const calculated = {schemaVersion: 1, sourceKind: 'calculated', projectId: 'project', configRevision: 'revision', pointId: 'point', definitionSha256: 'a'.repeat(64), executionId: 'execution', sequence: '9007199254740993', availability: 'unavailable', value: null, quality: {...point.quality, validity: 'bad', freshness: 'unknown'}, sourceTime: null, calculatedAt: {seconds: '1', nanos: 2}, dependencies: ['input'], evidence: [], errorCode: 'CALCULATION_INPUT_MISSING'};
+  const next = {seconds: '1', nanos: 2, sourceKind: 'calculated', executionId: 'execution', sequence: calculated.sequence};
+  let url;
+  const body = {schemaVersion: 1, projectId: 'project', pointId: 'point', ...range, samples: [calculated], truncated: true, nextAfter: next};
+  const client = createDataClient({projectId: 'project'}, async path => {url = path;return response(body);});
+  const result = await client.history('point', 'realtime', range, {...next, sequence: '9007199254740992'});
+  assert.equal(result.samples[0].point.value, null);assert.equal(result.samples[0].inputSource, 'calculated');assert.equal('bindingId' in result.samples[0].point, false);
+  assert.match(url, /afterSourceKind=calculated/);assert.match(url, /afterExecutionId=execution/);assert.doesNotMatch(url, /afterNodeId|afterStreamId/);
+  calculated.nodeId = 'fake-center';
+  await assert.rejects(client.history('point', 'realtime', range, null), /来源/);
+});
+test('calculated points appear in the history directory without an acquisition source', async () => {
+  const calculated = {...metadata, sourceStatus: 'calculated', sources: [], canReadRealtime: true, canReadHistory: true, historySources: ['realtime']};
+  const client = createDataClient({projectId: 'project', purpose: 'history'}, async () => response({schemaVersion: 1, projectId: 'project', purpose: 'history', activeRevisionId: 'revision', points: [calculated], nextAfterPointId: null}));
+  assert.equal((await client.points({projectId: 'project'})).points[0].sourceStatus, 'calculated');
+});

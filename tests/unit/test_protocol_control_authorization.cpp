@@ -2,6 +2,7 @@
 #include "integration/scada/protocolauthorizationexchange.h"
 #include <QtTest>
 #include <powercomm/controlwire/ProtocolContext.h>
+#include <powercomm/controlwire/ProtocolCommand.h>
 using namespace powercommscada::control;
 using namespace PowerComm::ControlWire;
 using PowerCommForwarder::Scada::ProtocolAuthorizationExchange;
@@ -22,6 +23,32 @@ QJsonObject check(const ControlCommand&c,QString phase="select"){return challeng
 class ProtocolAuthorizationTest:public QObject {
  Q_OBJECT
 private slots:
+ void protocolFeedbackBaselineAndDigest(){
+    auto c=command();c.target.feedback=ControlFeedback{"feedback-1","feedback-binding-1","3",true,5000};
+    ControlFeedbackEvidence evidence;evidence.armedAtUtc=start;evidence.deadlineUtc=start.addSecs(5);
+    evidence.streamId="point-stream";evidence.baselineReceived={start.toSecsSinceEpoch(),0};c.feedbackEvidence=evidence;
+    c.requestSha256=controlCommandDigest(c);QVERIFY(validateControlCommand(c));
+    const auto original=controlCommandToJson(c);QVERIFY(pendingProtocolFeedback(original));
+    auto makeRequest=[&](const QJsonObject &command){auto e=execution(c);e.command=command;
+        return QJsonObject{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",c.projectId},
+            {"commandId",c.commandId},{"nodeId",c.target.nodeId},{"instanceId","instance-1"},{"sessionEpoch","9"},
+            {"channelGeneration","7"},{"executionSha256",QString::fromLatin1(e.digest().toHex())},{"command",command}};};
+    const auto request=makeRequest(original);QVERIFY(requestExecution(request));
+    for(int mode=0;mode<9;++mode){auto changed=original;auto e=changed["feedbackEvidence"].toObject();
+        switch(mode){case 0:changed.remove("feedbackEvidence");break;
+        case 1:e["protocolCompletedAt"]=start.toString(Qt::ISODateWithMs);break;
+        case 2:e["sample"]=QJsonObject{{"value",true}};break;
+        case 3:e["deadline"]=start.addSecs(6).toString(Qt::ISODateWithMs);break;
+        case 4:e["baselineNanos"]="0";break;case 5:e["baselineSeconds"]="01";break;
+        case 6:e["streamId"]="";break;case 7:e["extra"]=true;break;
+        case 8:{auto t=changed["target"].toObject();t.remove("feedback");changed["target"]=t;break;}}
+        if(mode!=0)changed["feedbackEvidence"]=e;
+        QVERIFY(!pendingProtocolFeedback(changed));QVERIFY(!requestExecution(makeRequest(changed)));
+    }
+    auto changed=c;changed.feedbackEvidence->baselineReceived.nanos=1;
+    QCOMPARE(controlCommandDigest(changed),c.requestSha256);
+    QVERIFY(execution(changed).digest()!=execution(c).digest());
+ }
  void contextWireRejectsCoercionAndUnknownFields(){
     QJsonObject q{{"protocolVersion",1},{"messageType","ProtocolControlContextQuery"},{"requestId",QUuid::createUuid().toString(QUuid::WithoutBraces)},
         {"projectId","project-1"},{"nodeId","node-1"},{"instanceId","instance-1"},{"sessionEpoch","7"},{"configRevision","revision-1"},

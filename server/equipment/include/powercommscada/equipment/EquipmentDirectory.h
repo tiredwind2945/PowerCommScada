@@ -5,6 +5,7 @@
 #include <QByteArrayView>
 #include <QDateTime>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QJsonValue>
 #include <QString>
 #include <QStringView>
@@ -96,6 +97,21 @@ struct AuxiliaryMonitoring
     QVector<AuxiliarySignal> signalBindings;
 };
 
+struct CardTemplateRole
+{
+    QString roleId;
+    QString slotId;
+    std::optional<bool> activeValue;
+};
+
+/// Pinned built-in definition; local slot identities survive renames/upgrades.
+struct CardTemplateInstance
+{
+    QString templateId;
+    int version = 1;
+    QVector<CardTemplateRole> roles;
+};
+
 struct Equipment
 {
     QString equipmentId;
@@ -111,6 +127,8 @@ struct Equipment
     QVector<PointSlot> pointSlots;
     QVector<PointBinding> pointBindings;
     std::optional<AuxiliaryMonitoring> auxiliaryMonitoring;
+    std::optional<CardTemplateInstance> cardTemplate;
+    std::optional<QJsonObject> projectTemplate;
 };
 
 struct EquipmentDirectory
@@ -121,6 +139,7 @@ struct EquipmentDirectory
     QVector<Equipment> equipment;
     /// Missing retains legacy category-derived presentation; empty hides module pages.
     std::optional<QStringList> auxiliaryModules;
+    std::optional<QJsonObject> projectTemplates;
 };
 
 /// The JSON document excludes revisionId; the enclosing record owns revision/CAS.
@@ -134,6 +153,10 @@ struct EquipmentDirectoryRecord
     QByteArray sha256;
     /// Server-derived transient context; not part of editable directory JSON.
     identity::audit::AuditContext auditContext;
+    /// Explicit fixed-template suggestions applied in the same directory transaction. Never serialized as library content.
+    QJsonArray templateApplications;
+    /// Server-observed template library digest, rechecked under the repository lock.
+    QByteArray templateLibraryBaseSha256;
 };
 
 struct EquipmentSaveResult
@@ -186,6 +209,13 @@ QJsonObject auxiliaryMonitoringToJson(const AuxiliaryMonitoring &value);
 bool decodeAuxiliaryMonitoring(const QJsonObject &object, AuxiliaryMonitoring *value,
                               QString *error = nullptr);
 bool validateAuxiliaryMonitoring(const EquipmentDirectory &directory, QString *error = nullptr);
+QJsonObject cardTemplateToJson(const CardTemplateInstance &value);
+bool decodeCardTemplate(const QJsonObject &object, CardTemplateInstance *value,
+                        QString *error = nullptr);
+bool validateCardTemplate(const Equipment &value, QString *error = nullptr);
+QString projectTemplateDefinitionDigest(const QJsonObject &definition);
+bool validateProjectTemplateTransition(const EquipmentDirectory &before, const EquipmentDirectory &after, QString *error = nullptr);
+bool validateProjectTemplates(const EquipmentDirectory &directory, QString *error = nullptr);
 bool validateEquipmentDirectoryRecord(const EquipmentDirectoryRecord &record,
                                       QString *error = nullptr);
 bool validateEquipmentOperationRecord(const EquipmentOperationRecord &record,

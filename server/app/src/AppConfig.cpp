@@ -569,14 +569,17 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     const auto control = root.value(QStringLiteral("control"));
     if (!control.isUndefined()) {
         const auto fields=control.toObject();
-        if(!control.isObject()||!fields.value("enabled").isBool()
-            ||(fields.contains("protocolEnabled")&&!fields.value("protocolEnabled").isBool())
-            ||fields.size()!=(fields.contains("protocolEnabled")?2:1))
-            result.errors.append(QStringLiteral("control 仅接受 enabled 与可选 protocolEnabled 布尔字段"));
-        else {result.config.controlEnabled=fields.value("enabled").toBool();result.config.protocolControlEnabled=fields.value("protocolEnabled").toBool();}
+        const QSet<QString> allowed{"enabled","protocolEnabled","automaticProtocolEnabled","protocolReleaseEnabled"};
+        bool valid=control.isObject()&&fields.value("enabled").isBool();
+        for(auto it=fields.begin();it!=fields.end();++it)valid=valid&&allowed.contains(it.key())&&it.value().isBool();
+        if(!valid)result.errors.append(QStringLiteral("control仅接受enabled/protocolEnabled/automaticProtocolEnabled/protocolReleaseEnabled布尔字段"));
+        else {result.config.controlEnabled=fields.value("enabled").toBool();result.config.protocolControlEnabled=fields.value("protocolEnabled").toBool();
+            result.config.automaticProtocolControlEnabled=fields.value("automaticProtocolEnabled").toBool();result.config.protocolControlReleaseEnabled=fields.value("protocolReleaseEnabled").toBool();}
     }
     if(result.config.protocolControlEnabled&&!result.config.controlEnabled)
         result.errors.append(QStringLiteral("协议控制要求同时启用 control.enabled"));
+    if((result.config.automaticProtocolControlEnabled||result.config.protocolControlReleaseEnabled)&&!result.config.protocolControlEnabled)
+        result.errors.append(QStringLiteral("自动协议或解除要求显式启用协议控制"));
     if (result.config.controlEnabled && (!result.config.identity.enabled || !result.config.forwardIngress.enabled))
         result.errors.append(QStringLiteral("启用控制需要身份服务和受管 Forward 入口"));
 

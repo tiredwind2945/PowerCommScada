@@ -1,6 +1,6 @@
 // Ongoing current-state reminder, never a historical event/notification replay.
 export function currentReminderCandidates(records){
- return (records||[]).filter(({state})=>state.active&&!state.acknowledged&&state.occurrenceId&&state.synchronized&&!state.indeterminate&&state.shelvingActive!==true);
+ return (records||[]).filter(({state,rule,inhibitionStatus})=>(!rule?.inhibition||inhibitionStatus==='allowed')&&state.active&&!state.acknowledged&&state.occurrenceId&&state.synchronized&&!state.indeterminate&&state.shelvingActive!==true);
 }
 export function createCurrentReminder({intervalMillis=30000}={}){
  let previous=new Set(),lastSound=null;

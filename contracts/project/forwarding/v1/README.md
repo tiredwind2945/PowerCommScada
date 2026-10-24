@@ -23,3 +23,5 @@ UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 vali
 发送策略为 onChange/everyUpdate/periodic/changeOrPeriodic，周期 100～86400000 ms，死区有限非负。onChange 依据数据质量和值/死区判定；同值、同数据质量只有源时标变化时不触发输出，需选择 everyUpdate、periodic 或 changeOrPeriodic 的周期触发。状态类点死区固定为 0，目标死区只作用于模拟量。首切片 `durable` 固定 false；原生 Forward 的持久队列能力需通过中心逐目标恢复验收后再装配，不以此开关宣称持久送达。普通数据输出策略不提供完整 SOE 逐事件送达保证，SOE、控制回执和审计仍经各自专用交接边界处理。完整运行模型原有点数及字节预算包括派生输出点，不能借转发配置绕过容量上限。
 
 工程包记录编解码为当前切片的一部分；并不代表完整工程包导入/导出任务已交付。操作回执只作完整备份证据，不在普通工程导入/克隆后安装为新的成功执行结果。SanitizedTemplate 当前不支持。
+
+派生增量：mapping可选sourceKind=acquired|calculated；缺省与旧包为acquired，canonical省略默认。calculated仅引用同工程冻结计算定义与无协议输入的逻辑点，沿scadaDerivedInputs/derivedPointInputV1短租约接纳，禁止durable。引用修改、包导出与克隆必须同时闭合计算定义。

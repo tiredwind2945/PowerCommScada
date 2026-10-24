@@ -1,5 +1,6 @@
 #include "MySqlDriverRegistration.h"
 #include "ForwardingPersistencePrivate.h"
+#include "CalculationPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -228,6 +229,8 @@ DbResult<project::Channel> MySqlChannelRepository::createInDraft(
             QStringLiteral("MYSQL_CHANNEL_BEGIN_FAILED")));
     const auto locked = lockDraft(channel, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::Channel>::failure(locked.error()); }
+    const auto calculationReferences=validateCalculationReferences(m_impl->database,channel.projectId,channel.revisionId,nullptr,&channel);
+    if(!calculationReferences){m_impl->database.rollback();return DbResult<project::Channel>::failure(calculationReferences.error());}
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,
         channel.projectId, channel.revisionId, nullptr, &channel);
     if (!forwardingReferences) {
@@ -336,6 +339,8 @@ DbResult<project::Channel> MySqlChannelRepository::updateInDraft(
             QStringLiteral("MYSQL_CHANNEL_UPDATE_BEGIN_FAILED")));
     const auto locked = lockDraft(candidate, expectedRevisionRowVersion);
     if (!locked) { m_impl->database.rollback(); return DbResult<project::Channel>::failure(locked.error()); }
+    const auto calculationReferences=validateCalculationReferences(m_impl->database,candidate.projectId,candidate.revisionId,nullptr,&candidate);
+    if(!calculationReferences){m_impl->database.rollback();return DbResult<project::Channel>::failure(calculationReferences.error());}
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,
         candidate.projectId, candidate.revisionId, nullptr, &candidate);
     if (!forwardingReferences) {
@@ -462,6 +467,8 @@ DbResult<quint64> MySqlChannelRepository::deleteInDraft(
     // Point writes take this same revision lock before validating their channel references.
     const auto locked = lockDraft(identity, expectedRevisionRowVersion);
     if (!locked) return failed(locked.error());
+    const auto calculationReferences=validateCalculationReferences(m_impl->database,projectId,revisionId,nullptr,nullptr,channelId);
+    if(!calculationReferences)return failed(calculationReferences.error());
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,
         projectId, revisionId, nullptr, nullptr, {}, channelId);
     if (!forwardingReferences) return failed(forwardingReferences.error());

@@ -6,6 +6,7 @@
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/PackageRecoverySourceCatalog.h"
+#include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
@@ -17,6 +18,8 @@
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 
 #include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -30,11 +33,48 @@ class MySqlEquipmentTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void customTemplateApplicationCommitsDirectoryAndPoliciesAtomically();
     void scopeAssignmentsPlansInstallationAndBackup();
+    void policyDistributionStopsOnExternalRevisionAndKeepsCommittedTargets();
+    void rolePolicyReuseKeepsIndependentSourceAndTarget();
+    void pinnedTemplateUpgradeUsesOriginalCasAuditAndRepository();
     void atomicDraftCasAuditReplayPublishedInheritanceAndReferences();
     void validatesReferencesAcrossBoundedPointBatches();
     void artifactGenerationRequiresCurrentEquipmentReferences();
 };
+void MySqlEquipmentTest::customTemplateApplicationCommitsDirectoryAndPoliciesAtomically()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_equipment_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("A disposable equipment MySQL database is required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";options.actor="atomic-template-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);project::Project p;p.projectId="custom-template-atomic";p.name="模板原子回归";p.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(p));
+    auto revisions=MySqlProjectRevisionRepository::connect(config,{});QVERIFY(revisions);project::ProjectRevision revision;revision.projectId=p.projectId;revision.revisionId="custom-template-draft";QVERIFY(revisions.value()->createDraft(revision,1,0));
+    auto channels=MySqlChannelRepository::connect(config,{});QVERIFY(channels);project::Channel channel;channel.projectId=p.projectId;channel.revisionId=revision.revisionId;channel.channelId="custom-template-input";channel.nodeId="node-1";channel.protocolId="iec104";channel.enabled=true;project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";channel.iec104Client=settings;QVERIFY(channels.value()->createInDraft(channel,1));
+    auto points=MySqlLogicalPointRepository::connect(config,{});QVERIFY(points);project::LogicalPoint point;point.projectId=p.projectId;point.revisionId=revision.revisionId;point.pointId="custom-template-point";point.name="反馈";point.iec104Inputs={{"custom-template-binding",channel.channelId,200,1,true}};QVERIFY(points.value()->createInDraft(point,2));
+    equipment::EquipmentDirectory d;d.projectId=p.projectId;d.stations.append({"custom-station","站","",""});equipment::Equipment device;device.equipmentId="custom-fan";device.stationId="custom-station";device.name="风机";device.category="environment";device.pointSlots.append({"feedback","反馈",{equipment::PointSemantic::SinglePoint},"",true});device.pointBindings.append({"custom-reference","feedback",point.pointId});d.equipment.append(device);
+    QJsonObject alarmHint{{"kind","booleanEquals"},{"booleanValue",false},{"severity","major"},{"guidance","核查风机"},{"activationDelayMillis",0},{"recoveryDelayMillis",0}};
+    QJsonObject historyHint{{"schemaVersion",1},{"onValueChange",true},{"onQualityChange",true},{"periodicMillis",QJsonValue::Null},{"maximumGapMillis",QJsonValue::Null},{"floatDeadband",0},{"inputSource","events"}};
+    QJsonObject definition{{"schemaVersion",1},{"name","工程风机"},{"category","environment"},{"attributeDefinitions",QJsonArray{}},{"slots",equipment::equipmentDirectoryToJson(d)["equipment"].toArray()[0].toObject()["slots"]},{"roles",QJsonArray{QJsonObject{{"roleId","running"},{"slotId","feedback"},{"activeValue",false}}}},{"suggestions",QJsonArray{QJsonObject{{"slotId","feedback"},{"alarm",alarmHint},{"history",historyHint}}}}};
+    const auto hash=equipment::projectTemplateDefinitionDigest(definition);
+    d.projectTemplates=QJsonObject{{"schemaVersion",1},{"versions",QJsonArray{QJsonObject{{"templateId","custom-template"},{"versionId",hash},{"disabled",false},{"definition",definition}}}}};
+    d.equipment[0].projectTemplate=QJsonObject{{"schemaVersion",1},{"templateId","custom-template"},{"versionId",hash},{"slots",QJsonArray{QJsonObject{{"definitionId","feedback"},{"slotId","feedback"}}}},{"attributes",QJsonArray{}}};
+    equipment::EquipmentDirectoryRecord record;record.projectId=p.projectId;record.revisionId=revision.revisionId;record.directoryJson=equipment::encodeEquipmentDirectory(d);QVERIFY(!record.directoryJson.isEmpty());
+    QJsonObject historyApplication{{"equipmentId","custom-fan"},{"slotId","feedback"},{"mode","history"},{"targetId",point.pointId},{"expectedPointRowVersion","1"},{"replaceHistory",false}};
+    QJsonObject alarmApplication{{"equipmentId","custom-fan"},{"slotId","feedback"},{"mode","alarm"},{"targetId","custom-generated-alarm"},{"expectedPointRowVersion","1"},{"replaceHistory",false}};
+    auto repository=MySqlEquipmentRepository::connect(config,{});QVERIFY(repository);auto alarms=MySqlAlarmRuleRepository::connect(config,{});QVERIFY(alarms);
+    auto bad=alarmApplication;bad["slotId"]="missing-slot";record.templateApplications={historyApplication,bad};
+    auto saved=repository.value()->saveDraft(record,0,3,u"custom-atomic-rejected",u"engineer",[]{return true;});QVERIFY(!saved);
+    auto unchanged=points.value()->find(revision.revisionId,point.pointId);QVERIFY(unchanged&&unchanged.value());QVERIFY(!unchanged.value()->historyPolicy);QCOMPARE(unchanged.value()->rowVersion,quint64(1));QVERIFY(!repository.value()->find(p.projectId,revision.revisionId).value());QVERIFY(!repository.value()->findOperation(p.projectId,u"custom-atomic-rejected").value());
+    record.templateApplications={historyApplication,alarmApplication};saved=repository.value()->saveDraft(record,0,3,u"custom-atomic-revoked",u"engineer",[]{return false;});QVERIFY(!saved);unchanged=points.value()->find(revision.revisionId,point.pointId);QVERIFY(unchanged&&!unchanged.value()->historyPolicy);QVERIFY(!alarms.value()->find(p.projectId,revision.revisionId,u"custom-generated-alarm").value());
+    saved=repository.value()->saveDraft(record,0,3,u"custom-atomic-success",u"engineer",[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));QCOMPARE(saved.value().revisionRowVersion,quint64(4));QCOMPARE(saved.value().directoryRowVersion,quint64(1));
+    const auto stored=points.value()->find(revision.revisionId,point.pointId);QVERIFY(stored&&stored.value()->historyPolicy);QCOMPARE(stored.value()->rowVersion,quint64(2));QCOMPARE(stored.value()->iec104Inputs,point.iec104Inputs);
+    const auto rule=alarms.value()->find(p.projectId,revision.revisionId,u"custom-generated-alarm");QVERIFY(rule&&rule.value());QVERIFY(!rule.value()->enabled);QVERIFY(!rule.value()->rule.booleanValue);QCOMPARE(rule.value()->rule.pointId,point.pointId);
+    auto replay=repository.value()->saveDraft(record,0,3,u"custom-atomic-success",u"engineer",[]{return true;});QVERIFY(replay&&replay.value().replayed);QCOMPARE(alarms.value()->list(p.projectId,revision.revisionId).value().size(),1);
+    auto changed=record;auto apps=changed.templateApplications;auto v=apps[1].toObject();v["targetId"]="other-id";apps[1]=v;changed.templateApplications=apps;QVERIFY(!repository.value()->saveDraft(changed,0,3,u"custom-atomic-success",u"engineer",[]{return true;}));
+    QVERIFY(!repository.value()->findPublished(p.projectId).value());
+}
+
 void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferences()
 {
     const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
@@ -45,7 +85,7 @@ void MySqlEquipmentTest::atomicDraftCasAuditReplayPublishedInheritanceAndReferen
     config.host = "127.0.0.1"; config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName = database; config.username = "root";
     const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
-    MySqlMigrationOptions options; options.connection = config;
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";
     options.actor = "equipment-test"; options.backupConfirmed = true;
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
@@ -299,7 +339,7 @@ void MySqlEquipmentTest::validatesReferencesAcrossBoundedPointBatches()
     config.host = "127.0.0.1"; config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName = database; config.username = "root";
     const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
-    MySqlMigrationOptions options; options.connection = config;
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";
     options.actor = "equipment-batch-test"; options.backupConfirmed = true;
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
@@ -360,7 +400,7 @@ void MySqlEquipmentTest::artifactGenerationRequiresCurrentEquipmentReferences()
     config.host = "127.0.0.1"; config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName = database; config.username = "root";
     const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
-    MySqlMigrationOptions options; options.connection = config;
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";
     options.actor = "equipment-artifact-test"; options.backupConfirmed = true;
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
@@ -447,12 +487,264 @@ void MySqlEquipmentTest::artifactGenerationRequiresCurrentEquipmentReferences()
     const auto revision = revisions.value()->findById(draft.revisionId); QVERIFY(revision && revision.value());
     QCOMPARE(revision.value()->rowVersion, quint64(4));
 }
+
+void MySqlEquipmentTest::pinnedTemplateUpgradeUsesOriginalCasAuditAndRepository()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_equipment_") || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable equipment MySQL database is required");
+    MySqlProbeConfig config; config.host = "127.0.0.1";
+    config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT")); config.databaseName = database; config.username = "root";
+    const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5"; options.actor = "template-test"; options.backupConfirmed = true;
+    QVERIFY(MySqlMigrationRunner::apply(options, {}, migrations.value()));
+    auto projects = MySqlProjectRepository::connect(config, {}); QVERIFY(projects);
+    project::Project p; p.projectId = "template-project"; p.name = "设备模板回归"; p.status = project::ProjectStatus::PendingActivation;
+    QVERIFY(projects.value()->create(p));
+    auto revisions = MySqlProjectRevisionRepository::connect(config, {}); QVERIFY(revisions);
+    project::ProjectRevision draft; draft.projectId = p.projectId; draft.revisionId = "template-draft";
+    QVERIFY(revisions.value()->createDraft(draft, 1, 0));
+    auto channels = MySqlChannelRepository::connect(config, {}); QVERIFY(channels);
+    project::Channel c; c.projectId = p.projectId; c.revisionId = draft.revisionId; c.channelId = "template-input";
+    c.nodeId = "node-1"; c.protocolId = "iec104"; c.enabled = true;
+    project::Iec104ClientSettings settings; settings.remoteAddress = "127.0.0.1"; c.iec104Client = settings;
+    QVERIFY(channels.value()->createInDraft(c, 1));
+    auto points = MySqlLogicalPointRepository::connect(config, {}); QVERIFY(points);
+    project::LogicalPoint point; point.projectId = p.projectId; point.revisionId = draft.revisionId;
+    point.pointId = "template-point"; point.name = "真实类型单点"; point.iec104Inputs = {{"template-binding", c.channelId, 200, 1, true}};
+    QVERIFY(points.value()->createInDraft(point, 2));
+    equipment::EquipmentDirectory d; d.projectId = p.projectId; d.stations.append({"template-station", "模板回归站", "", ""});
+    equipment::Equipment e; e.equipmentId = "template-equipment"; e.stationId = "template-station";
+    e.name = "水浸"; e.category = "aux.water.v1"; e.configurationStatus = equipment::ConfigurationStatus::Ready;
+    e.pointSlots.append({"stable-alarm", "可人工改名", {equipment::PointSemantic::SinglePoint}, "", true});
+    e.pointBindings.append({"stable-binding", "stable-alarm", point.pointId});
+    e.cardTemplate = equipment::CardTemplateInstance{"water", 1, {{"alarm", "stable-alarm", false}}};
+    d.equipment.append(e);
+    equipment::EquipmentDirectoryRecord record; record.projectId = p.projectId; record.revisionId = draft.revisionId;
+    record.directoryJson = equipment::encodeEquipmentDirectory(d);
+    auto repository = MySqlEquipmentRepository::connect(config, {}); QVERIFY(repository);
+    auto saved = repository.value()->saveDraft(record, 0, 3, u"template-adopt", u"engineer");
+    QVERIFY2(saved, saved ? "" : qPrintable(saved.error().diagnosticCode));
+    QCOMPARE(saved.value().directoryRowVersion, quint64(1)); QCOMPARE(saved.value().revisionRowVersion, quint64(4));
+    d.equipment[0].category = "aux.water.v2"; d.equipment[0].cardTemplate->version = 2;
+    d.equipment[0].configurationStatus = equipment::ConfigurationStatus::Pending;
+    record.directoryJson = equipment::encodeEquipmentDirectory(d);
+    auto rejected = repository.value()->saveDraft(record, 1, 4, u"template-revoked", u"engineer", [] { return false; });
+    QVERIFY(!rejected); QCOMPARE(rejected.error().code, DbErrorCode::PermissionDenied);
+    auto operation = repository.value()->findOperation(p.projectId, u"template-revoked"); QVERIFY(operation && !operation.value());
+    saved = repository.value()->saveDraft(record, 1, 4, u"template-upgrade", u"engineer"); QVERIFY(saved);
+    QCOMPARE(saved.value().directoryRowVersion, quint64(2)); QCOMPARE(saved.value().revisionRowVersion, quint64(5));
+    rejected = repository.value()->saveDraft(record, 1, 4, u"template-stale", u"engineer"); QVERIFY(!rejected);
+    const auto read = repository.value()->find(p.projectId, draft.revisionId); QVERIFY(read && read.value());
+    equipment::EquipmentDirectory decoded; QVERIFY(equipment::decodeEquipmentDirectory(read.value()->directoryJson, &decoded));
+    const auto &restored = decoded.equipment[0]; QCOMPARE(restored.cardTemplate->version, 2);
+    QCOMPARE(restored.cardTemplate->roles[0].slotId, QString("stable-alarm")); QCOMPARE(*restored.cardTemplate->roles[0].activeValue, false);
+    QCOMPARE(restored.pointBindings[0].bindingId, QString("stable-binding")); QCOMPARE(restored.pointBindings[0].pointId, point.pointId);
+    const auto live = repository.value()->findPublished(p.projectId); QVERIFY(live && !live.value());
+    const auto unchanged = points.value()->find(draft.revisionId, point.pointId); QVERIFY(unchanged && unchanged.value());
+    QCOMPARE(unchanged.value()->rowVersion, quint64(1));
+    operation = repository.value()->findOperation(p.projectId, u"template-upgrade"); QVERIFY(operation && operation.value());
+    QCOMPARE(operation.value()->contentSha256, saved.value().contentSha256);
+
+    // The role assistant composes the existing individual policy transactions.
+    // Template/slot and protocol-source binding IDs intentionally differ.
+    auto alarms = MySqlAlarmRuleRepository::connect(config, {}); QVERIFY(alarms);
+    alarm::AlarmRuleRecord policy;
+    auto &rule = policy.rule;
+    rule.projectId = p.projectId; rule.configRevision = draft.revisionId;
+    rule.nodeId = c.nodeId; rule.ruleId = "template-role-alarm"; rule.ruleVersion = "v1";
+    rule.pointId = point.pointId; rule.channelId = c.channelId;
+    rule.bindingId = point.iec104Inputs[0].bindingId;
+    rule.booleanValue = *restored.cardTemplate->roles[0].activeValue;
+    rule.severity = "major"; rule.guidance = "核对水浸现场";
+    const auto alarmSaved = alarms.value()->saveDraft(policy, 0, 5);
+    QVERIFY2(alarmSaved, alarmSaved ? "" : qPrintable(alarmSaved.error().diagnosticCode));
+    QCOMPARE(alarmSaved.value().record.rowVersion, quint64(1));
+    QCOMPARE(alarmSaved.value().revisionRowVersion, quint64(6));
+    QVERIFY(!alarms.value()->saveDraft(policy, 0, 5));
+    auto withHistory = *unchanged.value();
+    withHistory.historyPolicy = history::HistoryRecordPolicy{};
+    withHistory.historyPolicy->periodicMillis = 1000;
+    const auto historySaved = points.value()->updateInDraft(withHistory, 6, 1);
+    QVERIFY2(historySaved, historySaved ? "" : qPrintable(historySaved.error().diagnosticCode));
+    QCOMPARE(historySaved.value().rowVersion, quint64(2));
+    QCOMPARE(historySaved.value().iec104Inputs, point.iec104Inputs);
+    QCOMPARE(historySaved.value().pointId, point.pointId);
+    QCOMPARE(historySaved.value().type, point.type);
+    QCOMPARE(historySaved.value().name, point.name);
+    QVERIFY(!points.value()->updateInDraft(withHistory, 6, 1));
+    const auto alarmRead = alarms.value()->find(p.projectId, draft.revisionId, rule.ruleId);
+    QVERIFY(alarmRead && alarmRead.value()); QVERIFY(!alarmRead.value()->rule.booleanValue);
+    QCOMPARE(alarm::alarmRuleFingerprint(alarmRead.value()->rule), alarm::alarmRuleFingerprint(rule));
+    const auto directoryAfterPolicies = repository.value()->find(p.projectId, draft.revisionId);
+    QVERIFY(directoryAfterPolicies && directoryAfterPolicies.value());
+    QCOMPARE(directoryAfterPolicies.value()->directoryJson, read.value()->directoryJson);
+    QCOMPARE(directoryAfterPolicies.value()->rowVersion, quint64(2));
+    const auto revisionAfterPolicies = revisions.value()->findById(draft.revisionId);
+    QVERIFY(revisionAfterPolicies && revisionAfterPolicies.value());
+    QCOMPARE(revisionAfterPolicies.value()->rowVersion, quint64(7));
+    const auto stillUnpublished = repository.value()->findPublished(p.projectId);
+    QVERIFY(stillUnpublished && !stillUnpublished.value());
+}
+
+void MySqlEquipmentTest::rolePolicyReuseKeepsIndependentSourceAndTarget()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_equipment_") || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable equipment MySQL database is required");
+    MySqlProbeConfig config; config.host = "127.0.0.1";
+    config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT")); config.databaseName = database; config.username = "root";
+    const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5"; options.actor = "policy-reuse-test"; options.backupConfirmed = true;
+    QVERIFY(MySqlMigrationRunner::apply(options, {}, migrations.value()));
+    auto projects = MySqlProjectRepository::connect(config, {}); QVERIFY(projects);
+    project::Project p; p.projectId = "reuse-project"; p.name = "同模板策略复用"; p.status = project::ProjectStatus::PendingActivation;
+    QVERIFY(projects.value()->create(p));
+    auto revisions = MySqlProjectRevisionRepository::connect(config, {}); QVERIFY(revisions);
+    project::ProjectRevision draft; draft.projectId = p.projectId; draft.revisionId = "reuse-draft";
+    QVERIFY(revisions.value()->createDraft(draft, 1, 0));
+    auto channels = MySqlChannelRepository::connect(config, {}); QVERIFY(channels);
+    project::Channel c; c.projectId = p.projectId; c.revisionId = draft.revisionId; c.channelId = "reuse-input";
+    c.nodeId = "reuse-node"; c.protocolId = "iec104"; c.enabled = true;
+    project::Iec104ClientSettings settings; settings.remoteAddress = "127.0.0.1"; c.iec104Client = settings;
+    QVERIFY(channels.value()->createInDraft(c, 1));
+    auto points = MySqlLogicalPointRepository::connect(config, {}); QVERIFY(points);
+    project::LogicalPoint source; source.projectId = p.projectId; source.revisionId = draft.revisionId;
+    source.pointId = "reuse-source-point"; source.name = "来源点"; source.iec104Inputs = {{"reuse-source-input", c.channelId, 201, 1, true}};
+    QVERIFY(points.value()->createInDraft(source, 2));
+    auto target = source; target.pointId = "reuse-target-point"; target.name = "目标保留点名";
+    target.iec104Inputs = {{"reuse-target-input", c.channelId, 202, 1, true}};
+    QVERIFY(points.value()->createInDraft(target, 3));
+    equipment::EquipmentDirectory d; d.projectId = p.projectId; d.stations.append({"reuse-station", "复用站", "", ""});
+    for (bool isSource : {true, false}) {
+        equipment::Equipment e; e.equipmentId = isSource ? "reuse-source-device" : "reuse-target-device";
+        e.stationId = "reuse-station"; e.name = isSource ? "来源设备" : "目标设备";
+        e.category = "aux.water.v2"; e.configurationStatus = equipment::ConfigurationStatus::Ready;
+        const QString slot = isSource ? "reuse-source-slot" : "reuse-target-slot";
+        e.pointSlots.append({slot, "人工槽名", {equipment::PointSemantic::SinglePoint}, "", true});
+        e.pointBindings.append({isSource ? "reuse-source-link" : "reuse-target-link", slot, isSource ? source.pointId : target.pointId});
+        e.cardTemplate = equipment::CardTemplateInstance{"water", 2, {{"alarm", slot, isSource}}}; d.equipment.append(e);
+    }
+    auto equipmentRepository = MySqlEquipmentRepository::connect(config, {}); QVERIFY(equipmentRepository);
+    equipment::EquipmentDirectoryRecord directory; directory.projectId = p.projectId; directory.revisionId = draft.revisionId;
+    directory.directoryJson = equipment::encodeEquipmentDirectory(d);
+    QVERIFY(equipmentRepository.value()->saveDraft(directory, 0, 4, u"reuse-directory", u"engineer"));
+    auto alarms = MySqlAlarmRuleRepository::connect(config, {}); QVERIFY(alarms);
+    alarm::AlarmRuleRecord sourceRule; auto &r = sourceRule.rule;
+    r.projectId = p.projectId; r.configRevision = draft.revisionId; r.nodeId = c.nodeId; r.channelId = c.channelId;
+    r.pointId = source.pointId; r.bindingId = source.iec104Inputs[0].bindingId; r.ruleId = "reuse-source-alarm"; r.ruleVersion = "source-v3";
+    r.severity = "major"; r.guidance = "核对设备状态"; r.activationDelayMillis = 500;
+    QVERIFY(alarms.value()->saveDraft(sourceRule, 0, 5));
+    source.historyPolicy = history::HistoryRecordPolicy{}; source.historyPolicy->periodicMillis = 1000;
+    source.historyPolicy->inputSource = history::HistoryInputSource::Events;
+    const auto sourceSaved = points.value()->updateInDraft(source, 6, 1); QVERIFY(sourceSaved);
+    auto copied = sourceRule; copied.rule.ruleId = "reuse-target-alarm"; copied.rule.ruleVersion = "v1";
+    copied.rule.pointId = target.pointId; copied.rule.bindingId = target.iec104Inputs[0].bindingId;
+    copied.rule.booleanValue = *d.equipment[1].cardTemplate->roles[0].activeValue;
+    const auto copiedSaved = alarms.value()->saveDraft(copied, 0, 7);
+    QVERIFY2(copiedSaved, copiedSaved ? "" : qPrintable(copiedSaved.error().diagnosticCode));
+    QCOMPARE(copiedSaved.value().revisionRowVersion, quint64(8)); QVERIFY(!copiedSaved.value().record.rule.booleanValue);
+    QVERIFY(!alarms.value()->saveDraft(copied, 0, 7));
+    target.historyPolicy = sourceSaved.value().historyPolicy;
+    const auto targetSaved = points.value()->updateInDraft(target, 8, 1); QVERIFY(targetSaved);
+    QCOMPARE(targetSaved.value().rowVersion, quint64(2)); QCOMPARE(targetSaved.value().iec104Inputs, target.iec104Inputs);
+    QCOMPARE(targetSaved.value().name, target.name); QCOMPARE(targetSaved.value().pointId, target.pointId);
+    QVERIFY(*targetSaved.value().historyPolicy == *sourceSaved.value().historyPolicy);
+    const auto originalRule = alarms.value()->find(p.projectId, draft.revisionId, r.ruleId); QVERIFY(originalRule && originalRule.value());
+    QVERIFY(originalRule.value()->rule.booleanValue); QCOMPARE(originalRule.value()->rowVersion, quint64(1));
+    QCOMPARE(alarm::alarmRuleFingerprint(originalRule.value()->rule), alarm::alarmRuleFingerprint(r));
+    const auto originalPoint = points.value()->find(draft.revisionId, source.pointId); QVERIFY(originalPoint && originalPoint.value());
+    QCOMPARE(originalPoint.value()->rowVersion, quint64(2)); QCOMPARE(originalPoint.value()->iec104Inputs, source.iec104Inputs);
+    QVERIFY(*originalPoint.value()->historyPolicy == *sourceSaved.value().historyPolicy);
+    const auto directoryAfter = equipmentRepository.value()->find(p.projectId, draft.revisionId); QVERIFY(directoryAfter && directoryAfter.value());
+    QCOMPARE(directoryAfter.value()->directoryJson, directory.directoryJson); QCOMPARE(directoryAfter.value()->rowVersion, quint64(1));
+    const auto revisionAfter = revisions.value()->findById(draft.revisionId); QVERIFY(revisionAfter && revisionAfter.value());
+    QCOMPARE(revisionAfter.value()->rowVersion, quint64(9));
+    const auto published = equipmentRepository.value()->findPublished(p.projectId); QVERIFY(published && !published.value());
+}
+
+void MySqlEquipmentTest::policyDistributionStopsOnExternalRevisionAndKeepsCommittedTargets()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_equipment_") || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable equipment MySQL database is required");
+    MySqlProbeConfig config; config.host = "127.0.0.1";
+    config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT")); config.databaseName = database; config.username = "root";
+    const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5"; options.actor = "distribution-test"; options.backupConfirmed = true;
+    QVERIFY(MySqlMigrationRunner::apply(options, {}, migrations.value()));
+    auto projects = MySqlProjectRepository::connect(config, {}); QVERIFY(projects);
+    project::Project p; p.projectId = "distribution-project"; p.name = "批量分发部分成功"; p.status = project::ProjectStatus::PendingActivation;
+    QVERIFY(projects.value()->create(p));
+    auto revisions = MySqlProjectRevisionRepository::connect(config, {}); QVERIFY(revisions);
+    project::ProjectRevision draft; draft.projectId = p.projectId; draft.revisionId = "distribution-draft";
+    QVERIFY(revisions.value()->createDraft(draft, 1, 0));
+    auto channels = MySqlChannelRepository::connect(config, {}); QVERIFY(channels);
+    project::Channel c; c.projectId = p.projectId; c.revisionId = draft.revisionId; c.channelId = "distribution-input";
+    c.nodeId = "distribution-node"; c.protocolId = "iec104"; c.enabled = true;
+    project::Iec104ClientSettings settings; settings.remoteAddress = "127.0.0.1"; c.iec104Client = settings;
+    QVERIFY(channels.value()->createInDraft(c, 1));
+    auto points = MySqlLogicalPointRepository::connect(config, {}); QVERIFY(points);
+    QVector<project::LogicalPoint> definitions;
+    equipment::EquipmentDirectory directory; directory.projectId = p.projectId;
+    directory.stations.append({"distribution-station", "分发站", "", ""});
+    for (int i = 0; i < 4; ++i) {
+        const QString suffix = QString::number(i);
+        project::LogicalPoint point; point.projectId = p.projectId; point.revisionId = draft.revisionId;
+        point.pointId = "distribution-point-" + suffix; point.name = "保留点名" + suffix;
+        point.iec104Inputs = {{"distribution-binding-" + suffix, c.channelId, quint32(300 + i), 1, true}};
+        QVERIFY(points.value()->createInDraft(point, quint64(2 + i))); definitions.append(point);
+        equipment::Equipment e; e.equipmentId = "distribution-device-" + suffix; e.stationId = "distribution-station";
+        e.name = "设备" + suffix; e.category = "aux.water.v2"; e.configurationStatus = equipment::ConfigurationStatus::Ready;
+        e.pointSlots.append({"slot-" + suffix, "人工槽名", {equipment::PointSemantic::SinglePoint}, "", true});
+        e.pointBindings.append({"link-" + suffix, "slot-" + suffix, point.pointId});
+        e.cardTemplate = equipment::CardTemplateInstance{"water", 2, {{"alarm", "slot-" + suffix, i == 0}}}; directory.equipment.append(e);
+    }
+    auto equipmentRepository = MySqlEquipmentRepository::connect(config, {}); QVERIFY(equipmentRepository);
+    equipment::EquipmentDirectoryRecord record; record.projectId = p.projectId; record.revisionId = draft.revisionId;
+    record.directoryJson = equipment::encodeEquipmentDirectory(directory);
+    QVERIFY(equipmentRepository.value()->saveDraft(record, 0, 6, u"distribution-directory", u"engineer"));
+    auto alarms = MySqlAlarmRuleRepository::connect(config, {}); QVERIFY(alarms);
+    alarm::AlarmRuleRecord source; auto &r = source.rule;
+    r.projectId = p.projectId; r.configRevision = draft.revisionId; r.nodeId = c.nodeId; r.channelId = c.channelId;
+    r.ruleId = "distribution-source"; r.ruleVersion = "v1"; r.pointId = definitions[0].pointId;
+    r.bindingId = definitions[0].iec104Inputs[0].bindingId; r.severity = "major"; r.guidance = "核对水浸";
+    QVERIFY(alarms.value()->saveDraft(source, 0, 7));
+    quint64 expected = 8; int confirmed = 0;
+    for (int i = 1; i < 4; ++i) {
+        if (i == 2) {
+            auto external = definitions[i]; external.historyPolicy = history::HistoryRecordPolicy{};
+            QVERIFY(points.value()->updateInDraft(external, expected, 1));
+        }
+        auto candidate = source; candidate.rule.ruleId = "distributed-" + QString::number(i);
+        candidate.rule.pointId = definitions[i].pointId; candidate.rule.bindingId = definitions[i].iec104Inputs[0].bindingId;
+        candidate.rule.booleanValue = *directory.equipment[i].cardTemplate->roles[0].activeValue;
+        const auto saved = alarms.value()->saveDraft(candidate, 0, expected);
+        if (!saved) { QCOMPARE(saved.error().code, DbErrorCode::Conflict); break; }
+        expected = saved.value().revisionRowVersion; ++confirmed;
+    }
+    QCOMPARE(confirmed, 1); QCOMPARE(expected, quint64(9));
+    const auto first = alarms.value()->find(p.projectId, draft.revisionId, u"distributed-1");
+    QVERIFY(first && first.value()); QVERIFY(!first.value()->rule.booleanValue);
+    QCOMPARE(first.value()->rule.pointId, definitions[1].pointId);
+    for (QStringView id : {QStringView(u"distributed-2"), QStringView(u"distributed-3")}) {
+        const auto absent = alarms.value()->find(p.projectId, draft.revisionId, id); QVERIFY(absent && !absent.value());
+    }
+    const auto original = alarms.value()->find(p.projectId, draft.revisionId, r.ruleId); QVERIFY(original && original.value());
+    QCOMPARE(alarm::alarmRuleFingerprint(original.value()->rule), alarm::alarmRuleFingerprint(r));
+    const auto revision = revisions.value()->findById(draft.revisionId); QVERIFY(revision && revision.value());
+    QCOMPARE(revision.value()->rowVersion, quint64(10));
+    const auto unchanged = equipmentRepository.value()->find(p.projectId, draft.revisionId); QVERIFY(unchanged && unchanged.value());
+    QCOMPARE(unchanged.value()->directoryJson, record.directoryJson); QCOMPARE(unchanged.value()->rowVersion, quint64(1));
+    const auto live = equipmentRepository.value()->findPublished(p.projectId); QVERIFY(live && !live.value());
+}
+
 void MySqlEquipmentTest::scopeAssignmentsPlansInstallationAndBackup()
 {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
     if(!database.startsWith("powercommscada_equipment_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable real MySQL required");
     MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
-    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions migrationOptions;migrationOptions.connection=config;migrationOptions.actor="equipment-scope-test";migrationOptions.backupConfirmed=true;auto migrated=MySqlMigrationRunner::apply(migrationOptions,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions migrationOptions;migrationOptions.connection=config;migrationOptions.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";migrationOptions.actor="equipment-scope-test";migrationOptions.backupConfirmed=true;auto migrated=MySqlMigrationRunner::apply(migrationOptions,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
     auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);project::Project p;p.projectId="scope-project";p.name="范围安全回归";p.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(p));
     auto revisions=MySqlProjectRevisionRepository::connect(config,{});QVERIFY(revisions);project::ProjectRevision r;r.projectId=p.projectId;r.revisionId="scope-revision";QVERIFY(revisions.value()->createDraft(r,1,0));
     auto channels=MySqlChannelRepository::connect(config,{});QVERIFY(channels);project::Channel c;c.projectId=p.projectId;c.revisionId=r.revisionId;c.channelId="scope-channel";c.nodeId="scope-node";c.protocolId="iec104";c.enabled=true;project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";c.iec104Client=settings;QVERIFY(channels.value()->createInDraft(c,1));
@@ -505,7 +797,7 @@ void MySqlEquipmentTest::scopeAssignmentsPlansInstallationAndBackup()
         auto loaded=scope->loadCurrent(p.projectId);QVERIFY(loaded&&loaded.value());QCOMPARE(loaded.value()->graphVersion,quint64(1));QVERIFY(loaded.value()->pendingPublicationId.isEmpty());
         auto all=scope->loadAllCurrent();QVERIFY2(all,all?"":qPrintable(all.error().diagnosticCode));
         project::ProjectRevision next;next.projectId=p.projectId;next.revisionId="scope-inherited";next.basedOnRevisionId=r.revisionId;auto currentProject=projects.value()->findById(p.projectId);QVERIFY(currentProject&&currentProject.value());QCOMPARE(currentProject.value()->rowVersion,quint64(3));auto inheritedDraft=revisions.value()->createDraft(next,currentProject.value()->rowVersion,6);QVERIFY2(inheritedDraft,inheritedDraft?"":qPrintable(inheritedDraft.error().diagnosticCode));auto inherited=scope->assignments(p.projectId,next.revisionId);QVERIFY(inherited);QCOMPARE(inherited.value().assignments.size(),1);QCOMPARE(inherited.value().assignments[0].ownerId,device.equipmentId);QCOMPARE(inherited.value().assignments[0].rowVersion,quint64(1));
-        auto snapshot=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(snapshot);project::PackageParticipantRegistry packageRegistry;QVERIFY(project::registerProductionPackageParticipants(&packageRegistry));project::PackageRecoveryCatalogProjector projector(packageRegistry);QMap<QString,quint64> counts;auto captured=snapshot.value()->captureInstance([&](QStringView participant,QByteArrayView payload,QString *error){++counts[participant.toString()];return projector.appendValidatedRecord(participant,payload,error);});QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(37));QVERIFY(counts.value("equipment.pointAssignments")>=2);QVERIFY(counts.value("equipment.scopeSecurity")>=3);QVERIFY(counts.value("equipment.scopePlans")>=2);QVERIFY(counts.value("equipment.scopeOperations")>=5);project::PackageRecoveryCatalog packageCatalog;QString packageError;QVERIFY2(projector.finish(37,true,&packageCatalog,&packageError),qPrintable(packageError));QCOMPARE(packageCatalog.participants.size(),40);
+        auto snapshot=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(snapshot);project::PackageParticipantRegistry packageRegistry;QVERIFY(project::registerProductionPackageParticipants(&packageRegistry));project::PackageRecoveryCatalogProjector projector(packageRegistry);QMap<QString,quint64> counts;auto captured=snapshot.value()->captureInstance([&](QStringView participant,QByteArrayView payload,QString *error){++counts[participant.toString()];return projector.appendValidatedRecord(participant,payload,error);});QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(45));QVERIFY(counts.value("equipment.pointAssignments")>=2);QVERIFY(counts.value("equipment.scopeSecurity")>=3);QVERIFY(counts.value("equipment.scopePlans")>=2);QVERIFY(counts.value("equipment.scopeOperations")>=5);project::PackageRecoveryCatalog packageCatalog;QString packageError;QVERIFY2(projector.finish(45,true,&packageCatalog,&packageError),qPrintable(packageError));QCOMPARE(packageCatalog.participants.size(),project::productionPackageParticipantDescriptors().size());
         sql.finish();db.close();
     }
     QSqlDatabase::removeDatabase(fixtureName);

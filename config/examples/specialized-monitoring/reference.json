@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "scenarioProfile": "specialized-monitoring",
+  "purpose": "simulation",
+  "readOnly": true,
+  "sourceTimeOffsetMillis": 2000,
+  "name": "安防与专业监视只读 IEC104 联合验证（本机模拟）",
+  "projectId": "default-project",
+  "nodeId": "specialized-monitor-node",
+  "source": {"kind": "synthetic", "description": "第三批隔离验收自建数据，地址、极性、阈值均为测试配置，不代表现场参数"},
+  "simulation": {"commonAddress": 1, "booleanTypeId": 30, "analogTypeId": 36, "thresholdsAreTestParameters": true},
+  "channels": [
+    {"module": "security", "channelId": "spec-security", "ioaBase": 1000},
+    {"module": "monitoring", "channelId": "spec-monitoring", "ioaBase": 2000},
+    {"module": "power", "channelId": "spec-power", "ioaBase": 3000}
+  ],
+  "zones": [
+    {"areaId": "security-perimeter", "name": "模拟周界防区", "code": "SIM-PERIMETER"},
+    {"areaId": "security-entrance", "name": "模拟入口防区", "code": "SIM-ENTRANCE"}
+  ],
+  "devices": [
+    {"id": "intrusion", "profileId": "intrusion", "module": "security", "name": "模拟周界入侵探测器", "zoneAreaId": "security-perimeter", "signals": [
+      {"role": "intrusion", "value": false, "activeValue": true},
+      {"role": "armed", "value": true, "activeValue": true},
+      {"role": "tamper", "value": false, "activeValue": true},
+      {"role": "fault", "value": true, "activeValue": false}
+    ]},
+    {"id": "access", "profileId": "access", "module": "security", "name": "模拟入口门禁只读监视", "zoneAreaId": "security-entrance", "signals": [
+      {"role": "open", "value": false, "activeValue": true},
+      {"role": "locked", "value": true, "activeValue": true},
+      {"role": "timeout", "value": false, "activeValue": true},
+      {"role": "tamper", "value": true, "activeValue": false},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "transformer", "profileId": "transformer", "module": "monitoring", "name": "模拟主变监测", "signals": [
+      {"role": "oilTemperature", "unit": "C", "value": 46.5, "alternateValue": 85, "alarm": {"kind": "analogHigh", "threshold": 80, "hysteresis": 2}},
+      {"role": "hydrogen", "unit": "ppm", "value": 30, "alternateValue": 45},
+      {"role": "acetylene", "unit": "ppm", "value": 0.5, "alternateValue": 1.25},
+      {"role": "ironCurrent", "unit": "mA", "value": 12.5, "alternateValue": 18.75},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "gis", "profileId": "gis", "module": "monitoring", "name": "模拟 GIS 气室", "signals": [
+      {"role": "pressure", "unit": "MPa", "value": 0.5, "alternateValue": 0.625},
+      {"role": "density", "unit": "kg/m3", "value": 30, "alternateValue": 32.5},
+      {"role": "temperature", "unit": "C", "value": 25, "alternateValue": 31.25},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "arrester", "profileId": "arrester", "module": "monitoring", "name": "模拟避雷器监测", "unconfiguredRoles": ["dischargeCount"], "signals": [
+      {"role": "leakageCurrent", "unit": "mA", "value": 0.25, "alternateValue": 0.5},
+      {"role": "resistiveCurrent", "unit": "mA", "value": 0.125, "alternateValue": 0.375},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "breaker", "profileId": "breaker", "module": "monitoring", "name": "模拟断路器监测", "unconfiguredRoles": ["operationCount"], "signals": [
+      {"role": "pressure", "unit": "MPa", "value": 0.5, "alternateValue": 0.75},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "dcPower", "profileId": "dcPower", "module": "power", "name": "模拟直流电源", "signals": [
+      {"role": "voltage", "unit": "V", "value": 220, "alternateValue": 190, "alarm": {"kind": "analogLow", "threshold": 198, "hysteresis": 2}},
+      {"role": "current", "unit": "A", "value": 12.5, "alternateValue": 16.25},
+      {"role": "batteryVoltage", "unit": "V", "value": 216, "alternateValue": 212},
+      {"role": "groundFault", "value": false, "activeValue": true},
+      {"role": "acLoss", "value": true, "activeValue": false},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "acPower", "profileId": "acPower", "module": "power", "name": "模拟交流电源", "signals": [
+      {"role": "voltage", "unit": "V", "value": 220, "alternateValue": 225},
+      {"role": "current", "unit": "A", "value": 8.5, "alternateValue": 12.75},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]},
+    {"id": "ups", "profileId": "ups", "module": "power", "name": "模拟 UPS 专业监视", "signals": [
+      {"role": "outputVoltage", "unit": "V", "value": 220, "alternateValue": 224},
+      {"role": "inputVoltage", "unit": "V", "value": 222, "alternateValue": 226},
+      {"role": "batteryVoltage", "unit": "V", "value": 216, "alternateValue": 212},
+      {"role": "load", "unit": "%", "value": 35, "alternateValue": 42.5},
+      {"role": "bypass", "value": false, "activeValue": true},
+      {"role": "fault", "value": false, "activeValue": true}
+    ]}
+  ]
+}

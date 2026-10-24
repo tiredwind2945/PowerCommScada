@@ -1,0 +1,829 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/history-extensions.schema.json",
+  "title": "History consistent export, typed aggregates and protected retention v1",
+  "$comment": "Cross-field order, count sums, same-point provenance, exact uint64 range and runtime byte/time budgets are additionally checked by the implementation. See contracts/history/v1.",
+  "$defs": {
+    "exportQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "pointId",
+        "fromSeconds",
+        "fromNanos",
+        "throughSeconds",
+        "throughNanos",
+        "limit"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "fromSeconds": {
+          "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+        },
+        "fromNanos": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})$"
+        },
+        "throughSeconds": {
+          "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+        },
+        "throughNanos": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})$"
+        },
+        "limit": {
+          "const": "500"
+        }
+      }
+    },
+    "aggregateQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "pointId",
+        "fromSeconds",
+        "fromNanos",
+        "throughSeconds",
+        "throughNanos",
+        "limit",
+        "bucketSeconds",
+        "gapSeconds"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "fromSeconds": {
+          "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+        },
+        "fromNanos": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})$"
+        },
+        "throughSeconds": {
+          "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+        },
+        "throughNanos": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})$"
+        },
+        "limit": {
+          "const": "500"
+        },
+        "bucketSeconds": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,6}$",
+          "description": "1..2678400 seconds (31 days), additionally bounded to 512 buckets."
+        },
+        "gapSeconds": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,8}$",
+          "description": "1..315360000 seconds (3650 days)."
+        }
+      }
+    },
+    "exportResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "projectId",
+        "pointId",
+        "from",
+        "through",
+        "timeZone",
+        "timeBasis",
+        "generatedAt",
+        "producerVersion",
+        "complete",
+        "snapshotConsistency",
+        "pageCount",
+        "sampleCount",
+        "samples",
+        "retainedFrom"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "history",
+            "soe"
+          ]
+        },
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "from": {
+          "$ref": "realtime-point-response.schema.json#/$defs/time"
+        },
+        "through": {
+          "$ref": "realtime-point-response.schema.json#/$defs/time"
+        },
+        "timeZone": {
+          "const": "UTC"
+        },
+        "timeBasis": {
+          "enum": [
+            "received",
+            "receivedOrCalculated"
+          ]
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "producerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "complete": {
+          "const": true
+        },
+        "snapshotConsistency": {
+          "const": "repeatableRead"
+        },
+        "pageCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32000
+        },
+        "samples": {
+          "type": "array",
+          "maxItems": 32000
+        },
+        "retainedFrom": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "realtime-point-response.schema.json#/$defs/time"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "history"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "samples": {
+                "items": {
+                  "$ref": "history-point-response.schema.json#/properties/samples/items"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "samples": {
+                "items": {
+                  "$ref": "history-event-response.schema.json#/properties/samples/items"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "aggregateResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "pointId",
+        "from",
+        "through",
+        "complete",
+        "snapshotConsistency",
+        "timeBasis",
+        "bucketSeconds",
+        "maximumGapSeconds",
+        "scannedCount",
+        "buckets",
+        "retainedFrom"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "from": {
+          "$ref": "realtime-point-response.schema.json#/$defs/time"
+        },
+        "through": {
+          "$ref": "realtime-point-response.schema.json#/$defs/time"
+        },
+        "complete": {
+          "const": true
+        },
+        "snapshotConsistency": {
+          "const": "repeatableRead"
+        },
+        "timeBasis": {
+          "enum": [
+            "received",
+            "receivedOrCalculated"
+          ]
+        },
+        "bucketSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2678400
+        },
+        "maximumGapSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 315360000
+        },
+        "scannedCount": {
+          "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+        },
+        "buckets": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "through",
+              "count",
+              "missing",
+              "segments"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "realtime-point-response.schema.json#/$defs/time"
+              },
+              "through": {
+                "$ref": "realtime-point-response.schema.json#/$defs/time"
+              },
+              "count": {
+                "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+              },
+              "missing": {
+                "type": "boolean"
+              },
+              "segments": {
+                "type": "array",
+                "maxItems": 1024,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "count",
+                    "numeric",
+                    "minimum",
+                    "maximum",
+                    "representatives"
+                  ],
+                  "properties": {
+                    "count": {
+                      "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+                    },
+                    "numeric": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "history-point-response.schema.json#/properties/samples/items"
+                        }
+                      ]
+                    },
+                    "maximum": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "history-point-response.schema.json#/properties/samples/items"
+                        }
+                      ]
+                    },
+                    "representatives": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 4,
+                      "items": {
+                        "$ref": "history-point-response.schema.json#/properties/samples/items"
+                      }
+                    }
+                  },
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "numeric": {
+                            "const": true
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "minimum": {
+                            "$ref": "history-point-response.schema.json#/properties/samples/items"
+                          },
+                          "maximum": {
+                            "$ref": "history-point-response.schema.json#/properties/samples/items"
+                          }
+                        }
+                      },
+                      "else": {
+                        "properties": {
+                          "minimum": {
+                            "type": "null"
+                          },
+                          "maximum": {
+                            "type": "null"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "retainedFrom": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "realtime-point-response.schema.json#/$defs/time"
+            }
+          ]
+        }
+      }
+    },
+    "retentionQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "pointId",
+        "kind"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "history",
+            "soe"
+          ]
+        },
+        "operationId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        }
+      }
+    },
+    "retentionAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "projectId",
+            "pointId",
+            "kind",
+            "action",
+            "expectedRowVersion",
+            "enabled",
+            "retentionDays"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "pointId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "kind": {
+              "enum": [
+                "history",
+                "soe"
+              ]
+            },
+            "action": {
+              "const": "configure"
+            },
+            "expectedRowVersion": {
+              "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "retentionDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "projectId",
+            "pointId",
+            "kind",
+            "action",
+            "expectedRowVersion",
+            "operationId"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "pointId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "kind": {
+              "enum": [
+                "history",
+                "soe"
+              ]
+            },
+            "action": {
+              "const": "prepare"
+            },
+            "expectedRowVersion": {
+              "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+            },
+            "operationId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "projectId",
+            "pointId",
+            "kind",
+            "action",
+            "operationId"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "pointId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "kind": {
+              "enum": [
+                "history",
+                "soe"
+              ]
+            },
+            "action": {
+              "const": "execute"
+            },
+            "operationId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            }
+          }
+        }
+      ]
+    },
+    "retentionHead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "retentionDays",
+        "rowVersion",
+        "retainedFrom"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "retentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500
+        },
+        "rowVersion": {
+          "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+        },
+        "retainedFrom": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "realtime-point-response.schema.json#/$defs/time"
+            }
+          ]
+        }
+      }
+    },
+    "retentionInspection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "retentionDays",
+        "rowVersion",
+        "retainedFrom",
+        "projectId",
+        "pointId",
+        "kind",
+        "blockers",
+        "cleanupEligible",
+        "consumerWatermarks",
+        "retainedRows",
+        "retainedPayloadBytes",
+        "baselinePresent"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "retentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500
+        },
+        "rowVersion": {
+          "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+        },
+        "retainedFrom": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "realtime-point-response.schema.json#/$defs/time"
+            }
+          ]
+        },
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "history",
+            "soe"
+          ]
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "retentionDisabled",
+              "persistentPin",
+              "unfinishedEventConsumer",
+              "unfinishedPackageOrRecovery"
+            ]
+          }
+        },
+        "cleanupEligible": {
+          "type": "boolean"
+        },
+        "consumerWatermarks": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nodeId",
+              "streamId",
+              "sourceNext",
+              "historyNext",
+              "alarmNext"
+            ],
+            "properties": {
+              "nodeId": {
+                "$ref": "realtime-point-response.schema.json#/$defs/id"
+              },
+              "streamId": {
+                "$ref": "realtime-point-response.schema.json#/$defs/id"
+              },
+              "sourceNext": {
+                "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+              },
+              "historyNext": {
+                "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+              },
+              "alarmNext": {
+                "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+              }
+            }
+          }
+        },
+        "retainedRows": {
+          "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+        },
+        "retainedPayloadBytes": {
+          "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+        },
+        "baselinePresent": {
+          "type": "boolean"
+        },
+        "baselineSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "retentionOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordType",
+        "schemaVersion",
+        "tableKind",
+        "projectId",
+        "pointId",
+        "kind",
+        "recordId",
+        "payload"
+      ],
+      "properties": {
+        "recordType": {
+          "const": "historyRetention"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "tableKind": {
+          "const": "operation"
+        },
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "history",
+            "soe"
+          ]
+        },
+        "recordId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "actorId",
+            "headVersion",
+            "cutoff",
+            "candidateCount",
+            "candidateSha256",
+            "state",
+            "createdAt",
+            "expiresAt",
+            "deletedCount"
+          ],
+          "properties": {
+            "actorId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "headVersion": {
+              "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+            },
+            "cutoff": {
+              "$ref": "realtime-point-response.schema.json#/$defs/time"
+            },
+            "candidateCount": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,2}|1000)$"
+            },
+            "candidateSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "state": {
+              "enum": [
+                "planned",
+                "completed",
+                "archived"
+              ]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "deletedCount": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,2}|1000)$"
+            }
+          }
+        }
+      }
+    },
+    "retentionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "pointId",
+        "kind",
+        "result"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "realtime-point-response.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "history",
+            "soe"
+          ]
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/retentionHead"
+            },
+            {
+              "$ref": "#/$defs/retentionInspection"
+            },
+            {
+              "$ref": "#/$defs/retentionOperation"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

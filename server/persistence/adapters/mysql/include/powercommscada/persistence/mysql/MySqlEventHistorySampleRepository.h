@@ -7,6 +7,8 @@ class MySqlEventHistorySampleRepository final : public history::IEventHistorySam
 public:
     ~MySqlEventHistorySampleRepository() override;
     static DbResult<std::unique_ptr<MySqlEventHistorySampleRepository>> connect(const MySqlProbeConfig &, QStringView password);
+    // Owner-thread read-only RR transaction; rolled back when this repository is destroyed.
+    DbResult<void> beginReadSnapshot();
     DbResult<void> appendBatch(const QVector<history::EventHistorySample> &) override;
     DbResult<QVector<history::EventHistorySample>> query(QStringView projectId, QStringView pointId,
         realtime::UtcInstant from, realtime::UtcInstant through, int limit,

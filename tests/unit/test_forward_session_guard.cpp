@@ -295,6 +295,10 @@ void TestForwardSessionGuard::optionalCapabilitiesUseTheHostAndPeerIntersection_
     QTest::addColumn<QStringList>("supported");
     QTest::addColumn<QStringList>("expected");
     QTest::addColumn<bool>("admitted");
+    QTest::newRow("explicit-derived-point-input")
+        << QStringList{"capabilityNegotiationV1", "derivedPointInputV1"}
+        << QStringList{"derivedPointInputV1"}
+        << QStringList{"capabilityNegotiationV1", "derivedPointInputV1"} << true;
     QTest::newRow("host-does-not-enable-control")
         << QStringList{"capabilityNegotiationV1", "alarmRecoveryAnchorV1", "controlSimulationV1"}
         << QStringList{"alarmRecoveryAnchorV1"}
@@ -362,7 +366,7 @@ void TestForwardSessionGuard::requiredOptionalCapabilitiesMustBeNegotiated_data(
     QTest::addColumn<bool>("declaresExtension");
     QTest::addColumn<bool>("hostSupportsExtension");
     QTest::addColumn<bool>("admitted");
-    for (const auto &capability : {QStringLiteral("iec61850ResourcesV1"),
+    for (const auto &capability : {QStringLiteral("derivedPointInputV1"),QStringLiteral("iec61850ResourcesV1"),
         QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),
         QStringLiteral("controlSimulationV1")}) {
         QTest::newRow(qPrintable(capability + "-host-unsupported"))

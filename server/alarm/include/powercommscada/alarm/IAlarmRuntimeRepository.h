@@ -36,6 +36,13 @@ public:
             persistence::DbErrorCode::Unavailable, QStringLiteral("告警快照导出仓储未装配"),
             QStringLiteral("ALARM_EXPORT_UNAVAILABLE"), false});
     }
+    virtual persistence::DbResult<void> replaceStateGuarded(const AlarmRuntimeRecord &candidate,quint64 expected,
+        const std::optional<AlarmTransition> &transition,const std::function<bool()> &current)
+    {
+        if(current && !current())return persistence::DbResult<void>::failure({
+            persistence::DbErrorCode::Conflict,QStringLiteral("告警输入证据已失效"),QStringLiteral("ALARM_EVIDENCE_EXPIRED"),false});
+        return replaceState(candidate,expected,transition);
+    }
     // Compare-and-swap state and append optional immutable transition in one
     // transaction. Identical retries are idempotent; altered retries conflict.
     virtual persistence::DbResult<void> replaceState(

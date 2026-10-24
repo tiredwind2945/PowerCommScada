@@ -112,10 +112,49 @@ class TestForwardPointApply : public QObject
     Q_OBJECT
 private slots:
     void appliesQualityChangeAndFiltersDuplicate();
+    void counterSnapshotsAndUpdatesRequireTrustedTypeAndBcr();
     void marksGapAndOwnershipFailureForResync();
     void rejectsOldSessionBeforeChangingValues();
     void keepsGateBehindWhenPartitionRejectsWrite();
 };
+
+void TestForwardPointApply::counterSnapshotsAndUpdatesRequireTrustedTypeAndBcr()
+{
+    ForwardSessionGuard session;QVERIFY(open(&session));
+    auto trusted=ownership();auto snapshot=image();
+    for(const auto &id:{QString("point-1"),QString("point-2")}){
+        trusted[id].sourceProtocol="iec104";trusted[id].valueKind="int64";trusted[id].typeId=id=="point-1"?15:37;
+        snapshot.points[id].value=qint64(16777217);
+        snapshot.points[id].quality={Validity::Good,Freshness::Fresh,false,false,RawQuality{"iec104-bcr",127}};
+    }
+    snapshot.points["point-2"].sourceTime=SourceInstant{{98,123000000},TimePrecision::Millisecond,true};
+    powercommscada::realtime::PointPartitionStore partition;PointBatchSequenceGate gate;
+    QVERIFY(PointSnapshotInstaller::install(snapshot,*session.welcome(),trusted,&partition,&gate));
+    auto next=update("point-1","binding-1","18","good");
+    next["value"]=QJsonObject{{"kind","int64"},{"value","2147483647"}};
+    auto quality=next["quality"].toObject();quality["raw"]=QJsonObject{{"protocol","iec104-bcr"},{"bits","63"}};next["quality"]=quality;
+    QCOMPARE(PointBatchApplier::apply(batch({next}),session,trusted,&partition,&gate),PointBatchApplyOutcome::Applied);
+    QCOMPARE(std::get<qint64>(partition.readSnapshot()->points["point-1"].value),qint64(2147483647));
+    for(int failure=0;failure<11;++failure){
+        auto changed=snapshot;auto bindings=trusted;
+        switch(failure){
+        case 0:changed.points["point-1"].value=16777217.0;break;
+        case 1:changed.points["point-1"].value=qint64(2147483648LL);break;
+        case 2:changed.points["point-1"].quality.raw->protocol="iec104";break;
+        case 3:changed.points["point-1"].quality.substituted=true;break;
+        case 4:changed.points["point-1"].quality.raw->bits=256;break;
+        case 5:changed.points["point-1"].quality.validity=Validity::Bad;break;
+        case 6:bindings["point-1"].typeId=35;break;
+        case 7:changed.points["point-1"].sourceTime=changed.points["point-2"].sourceTime;break;
+        case 8:changed.points["point-2"].sourceTime.reset();break;
+        case 9:changed.points["point-2"].sourceTime->precision=TimePrecision::Unknown;break;
+        case 10:changed.points["point-2"].sourceTime->instant.nanos=123000001;break;
+        }
+        powercommscada::realtime::PointPartitionStore empty;PointBatchSequenceGate emptyGate;
+        QVERIFY(!PointSnapshotInstaller::install(changed,*session.welcome(),bindings,&empty,&emptyGate));
+        QVERIFY(!empty.readSnapshot());
+    }
+}
 
 void TestForwardPointApply::appliesQualityChangeAndFiltersDuplicate()
 {

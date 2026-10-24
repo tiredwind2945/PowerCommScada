@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 4,
+  "core": [
+    "pendingRowsRoundTripThenRollback",
+    "identicalActiveRowsKeptAndContentOrGlobalIdConflictsBlock",
+    "revisionInsertPermissionDeniedRollsBackProjectInsert",
+    "acquisitionConflictsAndExistingRevisionAdditionsAreRejected",
+    "acquisitionInsertPermissionsRollBackAllEarlierRows",
+    "lateFailuresAfterActualInsertRollBack",
+    "lateAcquisitionFailuresRollBackTheWholeRehearsal",
+    "enabledBindingToAnOutputChannelCannotBeInstalled",
+    "cyclicRevisionSourceIsAuthenticatedButCannotBeInstalled"
+  ],
+  "configuration": [
+    "configurationConflictsAndExistingRevisionAdditionsAreRejected",
+    "configurationInsertPermissionsRollBackAllEarlierRows",
+    "configurationLateFailures"
+  ],
+  "alarm": [
+    "alarmRuleConflictsAndExistingRevisionAdditionsAreRejected",
+    "alarmRuleInsertPermissionRollsBackAllEarlierRows",
+    "alarmRuleUnexpectedTriggerIsRejectedBeforeInsert",
+    "alarmRuleLateFailures"
+  ],
+  "alarm_sources": [
+    "incompatibleAlarmSources",
+    "alarmRuleCapacityIsCheckedBeforeAnyInsert"
+  ],
+  "configuration_sources": [
+    "incompatibleConfigurationReferences"
+  ],
+  "control": [
+    "controlTargetConflictsAndExistingRevisionAdditionsAreRejected",
+    "controlSubjectContentConflictCannotBeRestoredThroughScene",
+    "controlTargetInsertPermissionRollsBackAllEarlierRows",
+    "controlTargetLateFailures",
+    "controlPreflightRejectsForgedParentAndMixedChildActionsWithoutSql"
+  ],
+  "control_sources": [
+    "incompatibleControlConfiguration"
+  ],
+  "control_history": [
+    "controlHistoryRoundTripThenRollback",
+    "controlHistoryInsertPermissionsRollBackEarlierParticipants",
+    "controlHistoryRejectsDuplicateSourceKeysAndChangedDatasetBeforeSql",
+    "controlRecoveryArchivesPreserveEvidenceWithoutLiveClaims",
+    "controlRecoveryTamperedSourceRejectsBeforeTargetSql"
+  ],
+  "control_history_conflicts": [
+    "controlHistoryIdentityConflicts"
+  ],
+  "control_history_late": [
+    "controlHistoryLateFailures"
+  ],
+  "control_history_existing": [
+    "controlHistoryExistingProjectConflicts"
+  ]
+}

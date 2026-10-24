@@ -10,10 +10,12 @@
 #include <QRegularExpression>
 #include <QXmlStreamReader>
 #include <functional>
+#include <powercomm/forwardwire/DerivedPoint.h>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/app/validation/projectvalidator.h>
+#include <powercomm/app/runtime/projectruntime.h>
 #endif
 
 namespace powercommscada::integration::forward_ {
@@ -166,15 +168,23 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
     if (modelJson.isEmpty() || modelJson.size()>ForwardConfigCodec::MaximumModelBytes) return {false,"MODEL_SIZE_INVALID"};
     const auto bytes=modelJson.toByteArray();
     if (QJsonDocument::fromJson(bytes).toJson(QJsonDocument::Compact)!=bytes) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
-    const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(bytes);
+    auto nativeObject=QJsonDocument::fromJson(bytes).object();
+    const auto extension=nativeObject.take("scadaDerivedInputs");
+    if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))return {false,"MODEL_DERIVED_EXTENSION_INVALID"};
+    const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(nativeObject).toJson(QJsonDocument::Compact));
     if (!decoded || decoded.value().schemaVersion!=6) return {false,"FRAMEWORK_MODEL_DECODE_FAILED"};
     const auto canonical=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
-    auto object=QJsonDocument::fromJson(bytes).object();
+    auto object=nativeObject;
     object.remove("iec61850Resources");
     if (!canonical || canonical.value()!=QJsonDocument(object).toJson(QJsonDocument::Compact)) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
     const PowerComm::App::ProjectValidator validator;
     if (!validator.validate(decoded.value()).isValid()) return {false,"FRAMEWORK_MODEL_STATIC_INVALID"};
     for (const auto &binding:decoded.value().bindings) {
+        // CP24 has no date/hour. The center cannot preserve partial timestamps
+        // yet; do not silently turn TI16 into an untimed cumulative value.
+        if (const auto *address=std::get_if<PowerComm::App::Iec104Address>(&binding.address);
+            address && address->typeId==16 && binding.mode==PowerComm::App::BindingMode::DataInput)
+            return {false,"IEC104_COUNTER_PARTIAL_TIME_UNSUPPORTED"};
         if (!binding.enabled) continue;
         const auto *address=std::get_if<PowerComm::App::Iec61850Address>(&binding.address);
         if (!address) continue;
@@ -187,6 +197,24 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
     PowerComm::App::ResolvedProjectResources resources;
     if (!resolve(QJsonDocument::fromJson(bytes).object(),&directory,&resources)) return {false,"FRAMEWORK_MODEL_RESOURCE_INVALID"};
     if (!PowerComm::App::ProjectPreflightValidator{}.validate(decoded.value(),resources).isValid()) return {false,"FRAMEWORK_MODEL_RESOURCE_UNRESOLVED"};
+    if(!extension.isUndefined()){
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+        QVector<PowerComm::App::ExternalInputRoute> routes;
+        for(const auto &v:extension.toObject()["routes"].toArray()){
+            const auto route=v.toObject();auto json=nativeObject;json.remove("iec61850Resources");json["forwardRules"]=route["outputs"];
+            const auto parsed=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(json).toJson(QJsonDocument::Compact));
+            if(!parsed)return {false,"MODEL_DERIVED_RULE_INVALID"};
+            const auto encoded=PowerComm::App::ProjectModelJsonCodec::encode(parsed.value());
+            if(!encoded||QJsonDocument::fromJson(encoded.value()).object()["forwardRules"]!=route["outputs"])return {false,"MODEL_DERIVED_RULE_NOT_CANONICAL"};
+            routes.append({route["routeId"].toString(),{route["pointId"].toString()},parsed.value().forwardRules});
+        }
+        PowerComm::App::ProjectRuntime runtime;
+        runtime.setOutputDispatcher([](const PowerComm::App::ChannelId &,const PowerComm::App::PublishRequest &){return PowerComm::App::AppStatus::failure({PowerComm::App::AppErrorCode::InvalidState,"Validation only",{}, {}});});
+        if(!runtime.load(decoded.value(),resources)||!runtime.configureExternalInputRoutes(routes))return {false,"MODEL_DERIVED_ROUTE_INVALID"};
+#else
+        return {false,"FRAMEWORK_EXTERNAL_INPUT_UNAVAILABLE"};
+#endif
+    }
     return {true,{}};
 #else
     Q_UNUSED(modelJson)
@@ -198,16 +226,17 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     if (!output || input.isEmpty() || input.size()>ForwardConfigCodec::MaximumModelBytes) return false;
     const auto original=QJsonDocument::fromJson(input.toByteArray()).object();
-    static const QSet<QString> keys{"schemaVersion","forwardConflictPolicy","channelFailurePolicy","points","channels","bindings","mappings","mappingGroups","forwardRules","iec61850Resources"};
+    static const QSet<QString> keys{"schemaVersion","forwardConflictPolicy","channelFailurePolicy","points","channels","bindings","mappings","mappingGroups","forwardRules","iec61850Resources","scadaDerivedInputs"};
     for (auto it=original.constBegin();it!=original.constEnd();++it) if (!keys.contains(it.key())) return false;
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
     if (!decoded || decoded.value().schemaVersion!=6) return false;
     const auto encoded=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
     if (!encoded) return false;
     auto object=QJsonDocument::fromJson(encoded.value()).object();
-    auto inputModel=original;inputModel.remove("iec61850Resources");
+    auto inputModel=original;inputModel.remove("iec61850Resources");inputModel.remove("scadaDerivedInputs");
     if (!onlyKnownFields(inputModel,object)) return false;
     if (original.contains("iec61850Resources")) object.insert("iec61850Resources",original.value("iec61850Resources"));
+    if(original.contains("scadaDerivedInputs"))object["scadaDerivedInputs"]=original["scadaDerivedInputs"];
     const auto bytes=QJsonDocument(object).toJson(QJsonDocument::Compact);
     const auto result=validate(bytes);
     if (!result.valid) {if (error) *error=result.diagnosticCode;return false;}
@@ -248,7 +277,14 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
         } else return false;
         result.insert(binding.pointId.value,source);
     }
-    if (result.isEmpty() || result.size()>4096) return false;
+    if (result.size()>4096) return false;
+    if (result.isEmpty()) {
+        // A source-less model is usable only when a real, nonempty derived
+        // route set survives full native/load/configure validation. An empty
+        // project or a client-supplied empty extension is never a source proof.
+        const auto extension = QJsonDocument::fromJson(input.toByteArray()).object().value("scadaDerivedInputs");
+        if (!PowerComm::ForwardWire::derivedModelEnvelope(extension) || !validate(input).valid) return false;
+    }
     *output=std::move(result);if(error)error->clear();return true;
 #else
     Q_UNUSED(input) Q_UNUSED(output)

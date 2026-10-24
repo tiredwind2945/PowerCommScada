@@ -1,3 +1,5 @@
+#include <powercomm/controlwire/ProtocolRecovery.h>
+#include "powercommscada/control/ControlRecoveryEvidence.h"
 #include "MySqlDriverRegistration.h"
 #include "ControlPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlControlRepository.h"
@@ -11,7 +13,10 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QHostAddress>
+#include <QMap>
 #include <limits>
+#include <algorithm>
 
 namespace powercommscada::persistence::mysql {
 namespace {
@@ -92,6 +97,8 @@ bool approvalSame(const ControlCommand &a, const ControlCommand &b)
         && a.approver.authzVersion == b.approver.authzVersion && a.approvedAtUtc == b.approvedAtUtc;
 }
 } // namespace
+
+#include "ControlRecoveryPersistencePrivate.h"
 
 class MySqlControlRepository::Impl {
 public:
@@ -393,8 +400,10 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
     if (!validateControlCommand(next) || next.archived || !expectedRowVersion
         || expectedRowVersion == std::numeric_limits<quint64>::max() || next.rowVersion != expectedRowVersion + 1)
         return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("CONTROL_TRANSITION_INVALID")));
+    auto resources=commandResources(m_impl->database,next,true);if(!resources)return Result::failure(resources.error());
     if (!m_impl->database.transaction()) return Result::failure(sqlFailure(m_impl->database.lastError(), QStringLiteral("CONTROL_BEGIN_FAILED")));
     const auto fail = [this](DbError error) { m_impl->database.rollback(); return Result::failure(std::move(error)); };
+    const auto resourceLock=lockResources(m_impl->database,resources.value(),next.target.executionMode=="protocol");if(!resourceLock)return fail(resourceLock.error());
     const auto locked = m_impl->lockProject(next.projectId); if (!locked) return fail(locked.error());
     const auto previous = findCommand(next.projectId, next.commandId); if (!previous) return fail(previous.error());
     if (!previous.value()) return fail(failure(DbErrorCode::NotFound, QStringLiteral("CONTROL_COMMAND_NOT_FOUND")));
@@ -413,20 +422,7 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
         if (next.deadlineUtc <= QDateTime::currentDateTimeUtc() || !next.executionGeneration
             || (next.target.approvalRequired && next.approver.actorId.isEmpty()))
             return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_DISPATCH_PRECONDITION_FAILED")));
-        // Project lock serializes all send-intent writers. Different action or
-        // target IDs still share the same physical source binding. An unresolved
-        // result remains locked until an explicit future investigation workflow.
-        QSqlQuery busy(m_impl->database);
-        busy.prepare(selectCommands + QStringLiteral("WHERE project_id=? AND node_id=? AND target_binding_id=? "
-            "AND command_id<>? AND archived=FALSE AND command_status IN ('dispatching','sent','result_unknown') LIMIT 17"));
-        busy.addBindValue(next.projectId); busy.addBindValue(next.target.nodeId);
-        busy.addBindValue(next.target.targetBindingId); busy.addBindValue(next.commandId);
-        if (!busy.exec()) return fail(sqlFailure(busy.lastError(),QStringLiteral("CONTROL_TARGET_BUSY_READ_FAILED")));
-        if (busy.next()) {
-            const auto other = readCommand(busy); if (!other) return fail(other.error());
-            return fail(failure(DbErrorCode::Conflict,QStringLiteral("CONTROL_TARGET_BUSY")));
-        }
-        busy.finish();
+        const auto claims=claimResources(m_impl->database,next,resources.value());if(!claims)return fail(claims.error());
         const auto published = findPublishedTargets(next.projectId); if (!published) return fail(published.error());
         bool exact = false;
         if (published.value()) for (const auto &target : published.value()->targets)
@@ -435,6 +431,10 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
         const auto references = validateControlReferences(m_impl->database,*published.value()); if (!references) return fail(references.error());
     } else if (next.executionGeneration != old.executionGeneration)
         return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_EXECUTION_GENERATION_IMMUTABLE")));
+    if(next.status!=ControlStatus::Dispatching&&next.status!=ControlStatus::Sent&&next.status!=ControlStatus::ResultUnknown){
+        auto records=recoveryRecords(next.projectId,next.commandId);if(!records)return fail(records.error());
+        auto released=releaseResources(m_impl->database,records.value());if(!released)return fail(released.error());
+    }
     if (authorize && !authorize()) return fail(failure(DbErrorCode::PermissionDenied, QStringLiteral("CONTROL_AUTHORIZATION_REVOKED")));
     QSqlQuery write(m_impl->database);
     write.prepare(QStringLiteral("UPDATE control_commands SET row_version=?,command_status=?,updated_at=?,command_json=? "
@@ -464,6 +464,8 @@ DbResult<QVector<ControlCommand>> MySqlControlRepository::pendingFeedback(QStrin
     QVector<ControlCommand> result;while(query.next()){auto value=readCommand(query);if(!value)return Result::failure(value.error());result.append(value.takeValue());}return Result::success(result);
 }
 
+#include "ControlRecoveryRepositoryMethods.inc"
+
 DbResult<quint64> MySqlControlRepository::reconcileInterrupted(const QDateTime &nowUtc)
 {
     using Result = DbResult<quint64>;
@@ -473,6 +475,28 @@ DbResult<quint64> MySqlControlRepository::reconcileInterrupted(const QDateTime &
     // Bounded pages are only reconciled by the startup worker, before HTTP dispatch
     // is made available. Each command still uses its transaction and CAS guard.
     quint64 count = 0;
+    // Expand old unresolved commands into all resource claims. Multiple old
+    // owners are preserved; the guard serializes migration with every sender.
+    for(;;){
+        QSqlQuery missing(m_impl->database);
+        missing.prepare(selectCommands+"WHERE archived=FALSE AND command_status IN ('dispatching','sent','result_unknown') AND NOT EXISTS(SELECT 1 FROM control_recovery_records r WHERE r.project_id=control_commands.project_id AND r.command_id=control_commands.command_id AND r.record_kind='occupancy') ORDER BY project_id,command_id LIMIT 100");
+        if(!missing.exec())return Result::failure(sqlFailure(missing.lastError(),"CONTROL_RESOURCE_BACKFILL_READ_FAILED"));
+        QVector<ControlCommand> page;while(missing.next()){auto c=readCommand(missing);if(!c)return Result::failure(c.error());page.append(c.takeValue());}missing.finish();if(page.isEmpty())break;
+        for(const auto &c:page){auto resources=commandResources(m_impl->database,c,true);if(!resources)return Result::failure(resources.error());
+            if(!m_impl->database.transaction())return Result::failure(sqlFailure(m_impl->database.lastError(),"CONTROL_BEGIN_FAILED"));
+            auto rollback=[&](DbError e){m_impl->database.rollback();return Result::failure(std::move(e));};
+            auto locked=lockResources(m_impl->database,resources.value(),c.target.executionMode=="protocol");if(!locked)return rollback(locked.error());
+            locked=m_impl->lockProject(c.projectId);if(!locked)return rollback(locked.error());
+            auto old=recoveryRecords(c.projectId,c.commandId);if(!old)return rollback(old.error());
+            for(auto it=resources.value().cbegin();it!=resources.value().cend();++it){
+                ControlRecoveryRecord r;r.projectId=c.projectId;r.commandId=c.commandId;r.kind="occupancy";r.resourceKey=it.key();r.recordId=recoveryRecordId(u"occupancy",c.commandId,it.key());r.payload={{"resource",it.value()}};r.occupied=true;
+                const bool exists=std::any_of(old.value().cbegin(),old.value().cend(),[&](const auto &v){return v.kind==r.kind&&v.recordId==r.recordId;});
+                if(!exists){auto w=writeRecovery(m_impl->database,r,0);if(!w)return rollback(w.error());}
+            }
+            auto event=commandAudit(c,"control.resource.migration",c.status,"control-service");event.occurredAtUtc=nowUtc;event.context.reasonCode="CONTROL_RESOURCE_OCCUPANCY_REBUILT";
+            auto audit=appendAuditWithinTransaction(m_impl->database,event);if(!audit)return rollback(audit.error());auto committed=m_impl->commit();if(!committed)return Result::failure(committed.error());
+        }
+    }
     for (;;) {
         QVector<ControlCommand> page;
         QSqlQuery query(m_impl->database);

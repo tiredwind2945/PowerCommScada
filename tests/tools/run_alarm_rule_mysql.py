@@ -14,13 +14,13 @@ def run(args):
     binary = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_alarm_rule"
     if not args.only_anchor_test and not binary.is_file():
         raise RuntimeError("Build powercommscada_integration_mysql_alarm_rule first")
-    tests = [] if args.only_anchor_test else [(binary, "powercommscada_alarm_rule_acceptance")]
-    if args.runtime_test and not args.only_anchor_test:
+    tests = [] if args.only_anchor_test or args.only_pipeline_test else [(binary, "powercommscada_alarm_rule_acceptance")]
+    if args.runtime_test and not args.only_anchor_test and not args.only_pipeline_test:
         runtime_binary = binary.with_name("powercommscada_integration_mysql_alarm_runtime")
         if not runtime_binary.is_file():
             raise RuntimeError("Build powercommscada_integration_mysql_alarm_runtime first")
         tests.append((runtime_binary, "powercommscada_alarm_runtime_acceptance"))
-    if args.pipeline_test and not args.only_anchor_test:
+    if (args.pipeline_test or args.only_pipeline_test) and not args.only_anchor_test:
         pipeline_binary = binary.with_name("powercommscada_integration_mysql_alarm_pipeline")
         if not pipeline_binary.is_file():
             raise RuntimeError("Build powercommscada_integration_mysql_alarm_pipeline first")
@@ -54,7 +54,7 @@ def run(args):
         data.mkdir()
         with (root / "initialize.log").open("w") as log:
             subprocess.run([args.mysqld, "--no-defaults", "--initialize-insecure", f"--datadir={data}"],
-                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=60)
+                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=180)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -79,12 +79,13 @@ def run(args):
                 env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
                 env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                            POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
-                subprocess.run([str(test_binary)], env=env, check=True, timeout=60)
+                subprocess.run([str(test_binary)], env=env, check=True,
+                               timeout=120 if test_binary.name.endswith("mysql_alarm_pipeline") else 60)
         finally:
             subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=10)
             try:
-                server.wait(timeout=20)
+                server.wait(timeout=90)
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=10)
@@ -101,6 +102,7 @@ if __name__ == "__main__":
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
     parser.add_argument("--runtime-test", action="store_true", help="Also run the alarm runtime transaction regression in a separate disposable database")
+    parser.add_argument("--only-pipeline-test", action="store_true", help="Run only the worker pipeline regression in a disposable database")
     parser.add_argument("--pipeline-test", action="store_true", help="Also verify worker connection reuse, publication checks and failure recovery in a separate disposable database")
     parser.add_argument("--event-workers-test", action="store_true", help="Also verify event recovery connection reuse and reconnection in a separate disposable database")
     parser.add_argument("--recovery-test", action="store_true", help="Also verify isolated alarm recovery atomicity in a separate disposable database")

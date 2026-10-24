@@ -2,6 +2,7 @@
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "EventPersistencePrivate.h"
+#include "RetentionTaskPrivate.h"
 
 #include <QDeadlineTimer>
 #include <QJsonDocument>
@@ -80,6 +81,7 @@ DbResult<std::optional<QVector<alarm::AlarmRule>>> loadRules(QSqlDatabase &db,
         object["bindingId"] = q.value(5).toString(); object["channelId"] = q.value(6).toString();
         alarm::AlarmRule rule;
         if (!alarm::decodeAlarmRule(QJsonDocument(object).toJson(QJsonDocument::Compact), &rule)) return R::failure(error(DbErrorCode::InvalidData));
+        if(rule.kind==alarm::AlarmConditionKind::CrossPoint||alarm::connectionAlarm(rule))continue;
         rules.push_back(std::move(rule));
     }
     return R::success(std::move(rules));
@@ -102,17 +104,19 @@ DbResult<QVector<alarm::AlarmRecoveryStoredRecord>> MySqlAlarmRecoveryRepository
     if (!access) return R::failure(access.error());
     if (!id(projectId) || !id(pointId) || limit < 1 || limit > 100
         || afterOrdinal == std::numeric_limits<quint64>::max()) return R::failure(error(DbErrorCode::InvalidData));
-    QSqlQuery q(m_impl->db);
+    auto &db=m_impl->db;if(!db.transaction())return R::failure(error());const auto fail=[&](DbError e){db.rollback();return R::failure(e);};auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    QSqlQuery q(db);
     q.prepare(selection + QStringLiteral("WHERE project_id=? AND point_id=? AND ordinal>? ORDER BY ordinal LIMIT ?"));
     q.addBindValue(projectId.toString()); q.addBindValue(pointId.toString());
     q.addBindValue(QString::number(afterOrdinal)); q.addBindValue(int(limit));
-    if (!q.exec()) return R::failure(sqlError(q.lastError()));
+    if (!q.exec()) return fail(sqlError(q.lastError()));
     QVector<alarm::AlarmRecoveryStoredRecord> rows;
     while (q.next()) {
-        auto row = readRecord(q); if (!row) return R::failure(row.error());
+        auto row = readRecord(q); if (!row) return fail(row.error());
+        const auto &r=row.value().record;auto source=retention_task::matchesRetainedEventSource(db,{"eventInputs",r.stream.projectId,{},r.stream.nodeId,r.stream.streamId},r.sequence,r.event);if(!source)return fail(source.error());
         rows.push_back(row.takeValue());
     }
-    return R::success(std::move(rows));
+    db.rollback();return R::success(std::move(rows));
 }
 DbResult<event::EventConsumerCheckpoint> MySqlAlarmRecoveryRepository::commit(const alarm::AlarmRecoveryCandidate &candidate) {
     using R = DbResult<event::EventConsumerCheckpoint>;
@@ -143,6 +147,7 @@ DbResult<event::EventConsumerCheckpoint> MySqlAlarmRecoveryRepository::commit(co
     auto &db = m_impl->db;
     if (!db.transaction()) return R::failure(error());
     auto fail = [&](DbError e) { db.rollback(); return R::failure(std::move(e)); };
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());const auto &s=expected.stream;auto retained=retention_task::rawHead(db,{"eventInputs",s.projectId,{},s.nodeId,s.streamId});if(!retained)return fail(retained.error());if(expected.nextSequence<retained.value().payload["retainedFrom"].toString().toULongLong())return fail(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));
     // Match ingress lock order. Historical processing must never get ahead of
     // the durable, contiguous raw-input high water.
     QSqlQuery input(db);

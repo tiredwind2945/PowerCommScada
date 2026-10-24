@@ -1,9 +1,16 @@
+#include "powercommscada/project/HistoryRetentionPackageCodec.h"
+#include "powercommscada/project/PublicationBatchPackageCodec.h"
+#include "powercommscada/project/RetentionTaskPackageCodec.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
+#include "powercommscada/project/CalculationConfigurationPackageCodec.h"
+#include "powercommscada/project/CalculationOperationPackageCodec.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/PackageRecoveryIsolation.h"
 
 #include "powercommscada/project/AlarmRecoveryAnchorPackageCodec.h"
 #include "powercommscada/project/AlarmRecoveryCheckpointPackageCodec.h"
+#include "powercommscada/project/RecoveryObservationPackageCodec.h"
+#include "powercommscada/project/ObservationMonoPackageCodec.h"
 #include "powercommscada/project/AlarmRecoveryPackageCodec.h"
 #include "powercommscada/project/AlarmRulePackageCodec.h"
 #include "powercommscada/project/AlarmRuntimePackageCodec.h"
@@ -41,21 +48,28 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
         EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(),
         ChannelPackageCodec::descriptor(), LogicalPointPackageCodec::descriptor(),
         NodeRuntimeArtifactPackageCodec::descriptor(), PublicationTaskPackageCodec::descriptor(),
+        PublicationBatchPackageCodec::descriptor(u"batch"),PublicationBatchPackageCodec::descriptor(u"node"),PublicationBatchPackageCodec::descriptor(u"operation"),
         ForwardingConfigurationPackageCodec::descriptor(), ForwardingOperationPackageCodec::descriptor(),
+        CalculationConfigurationPackageCodec::descriptor(), CalculationOperationPackageCodec::descriptor(),
         EquipmentDirectoryPackageCodec::descriptor(), EquipmentOperationPackageCodec::descriptor(),
         PointAssignmentPackageCodec::descriptor(), EquipmentScopeSecurityPackageCodec::descriptor(),
         EquipmentScopePlanPackageCodec::descriptor(), EquipmentScopeOperationPackageCodec::descriptor(),
         ScreenScenePackageCodec::descriptor(), IdentityPackageCodec::descriptor(),
         AuthorizationPackageCodec::descriptor(), SystemSubjectPackageCodec::descriptor(),
         IdentityDirectoryPackageCodec::descriptor(), IdentityAuditPackageCodec::descriptor(),
-        PointCheckpointPackageCodec::descriptor(), HistorySamplePackageCodec::descriptor(),
+        PointCheckpointPackageCodec::descriptor(), HistorySamplePackageCodec::descriptor(), HistorySamplePackageCodec::calculatedDescriptor(),
+        HistoryRetentionPackageCodec::descriptor(),
+        RetentionTaskPackageCodec::descriptor(),
         EventInputStreamPackageCodec::descriptor(),
         inputs, EventConsumerCheckpointPackageCodec::descriptor(), EventHistorySamplePackageCodec::descriptor(),
         AlarmRulePackageCodec::descriptor(), AlarmRuntimePackageCodec::stateDescriptor(),
         AlarmRuntimePackageCodec::transitionDescriptor(), AlarmRecoveryPackageCodec::descriptor(),
         AlarmRecoveryAnchorPackageCodec::descriptor(), AlarmRecoveryCheckpointPackageCodec::descriptor(),
+        RecoveryObservationStreamPackageCodec::descriptor(),RecoveryObservationPackageCodec::descriptor(),
+        RecoveryObservationBoundaryPackageCodec::descriptor(),RecoveryObservationOperationPackageCodec::descriptor(),RecoveryObservationInstallationPackageCodec::descriptor(),
+        ObservationMonoHeadPackageCodec::descriptor(),ObservationMonoBoundaryPackageCodec::descriptor(),
         ControlTargetPackageCodec::descriptor(), ControlCommandPackageCodec::descriptor(),
-        ControlTargetOperationPackageCodec::descriptor(),
+        ControlTargetOperationPackageCodec::descriptor(),ControlRecoveryPackageCodec::descriptor(),
         PackageJobPackageCodec::descriptor(), PackageRecoveryGenerationPackageCodec::descriptor(),
     };
 }

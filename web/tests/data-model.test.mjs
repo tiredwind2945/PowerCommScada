@@ -26,7 +26,7 @@ test('subscriptions exclude disabled, ambiguous, unbound and history-only points
   assert.deepEqual(pageReferences(list), [{nodeId: 'node', pointId: 'point'}]);
   assert.notEqual(referenceKey({nodeId: 'a:b', pointId: 'c'}), referenceKey({nodeId: 'a', pointId: 'b:c'}));
 });
-test('scatter uses relative nanoseconds and keeps all nonfloat rows out of the plot', () => {
+test('scatter uses relative nanoseconds and excludes invalid or discrete rows', () => {
   const sample = (nanos, value) => ({point: {receivedTime: {seconds: '9223372036854775807', nanos}, value: {kind: 'float64', value}, quality}});
   const plot = plotSamples([sample(1, -Number.MAX_VALUE), sample(2, Number.MAX_VALUE), {point: {value: {kind: 'uint64', value: '18446744073709551615'}}}]);
   assert.equal(plot.points.length, 2);assert.equal(plot.points[0].x, 48);assert.equal(plot.points[1].x, 592);
@@ -37,4 +37,13 @@ test('custom history range rejects invalid dates and keeps negative fractional s
   assert.throws(() => historyRange('bad', 'bad'), /起始/);
   assert.throws(() => historyRange('2026-10-12T12:00:00Z', '2026-10-12T11:00:00Z'), /起始/);
   assert.deepEqual(historyRange('1969-12-31T23:59:59.999Z', '1970-01-01T00:00:00.001Z'), {from: {seconds: '-1', nanos: 999000000}, through: {seconds: '0', nanos: 1000000}});
+});
+
+test('integer plots preserve adjacent large counts and signed limits before scaling', () => {
+  const sample=(value,nanos)=>({point:{value:{kind:'int64',value},receivedTime:{seconds:'100',nanos},quality}});
+  const plot=plotSamples([sample('9007199254740993',1),sample('9007199254740994',2)]);
+  assert.equal(plot.minimum,'9007199254740993');assert.equal(plot.maximum,'9007199254740994');
+  assert.deepEqual(plot.points.map(p=>p.y),[176,16]);assert.ok(plot.points[0].label.includes('9007199254740993'));
+  const signed=plotSamples([sample('-2147483648',1),sample('2147483647',2)]);
+  assert.deepEqual(signed.points.map(p=>p.y),[176,16]);
 });

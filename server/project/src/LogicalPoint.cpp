@@ -227,7 +227,9 @@ bool validateLogicalPoint(const LogicalPoint &point, QString *error)
     if (point.historyPolicy
         && (!history::validateHistoryRecordPolicy(*point.historyPolicy)
             || (point.type != LogicalPointType::Analog
-                && point.historyPolicy->floatDeadband != 0.0))) {
+                && point.historyPolicy->floatDeadband != 0.0)
+            || (point.type == LogicalPointType::Counter
+                && point.historyPolicy->inputSource != history::HistoryInputSource::Realtime))) {
         if (error) *error = QStringLiteral("逻辑点历史记录策略无效");
         return false;
     }
@@ -238,6 +240,7 @@ bool validateLogicalPoint(const LogicalPoint &point, QString *error)
         const int typeId = binding.typeId;
         const bool single = typeId == 1 || typeId == 2 || typeId == 30;
         const bool doublePoint = typeId == 3 || typeId == 4 || typeId == 31;
+        const bool counter = typeId == 15 || typeId == 37;
         const bool analogInteger = typeId == 11 || typeId == 12 || typeId == 35;
         const bool analogReal = typeId == 9 || typeId == 10 || typeId == 13
             || typeId == 14 || typeId == 21 || typeId == 34 || typeId == 36;
@@ -252,12 +255,14 @@ bool validateLogicalPoint(const LogicalPoint &point, QString *error)
             || addresses.contains(address)
             || (point.type == LogicalPointType::SinglePoint && !single)
             || (point.type == LogicalPointType::DoublePoint && !doublePoint)
+            || (point.type == LogicalPointType::Counter && !counter)
             || (point.type == LogicalPointType::Analog
                 && (currentAnalogClass == 0
                     || (analogClass != 0 && analogClass != currentAnalogClass)))
             || (point.type != LogicalPointType::SinglePoint
                 && point.type != LogicalPointType::DoublePoint
-                && point.type != LogicalPointType::Analog)) {
+                && point.type != LogicalPointType::Analog
+                && point.type != LogicalPointType::Counter)) {
             if (error) *error = QStringLiteral("IEC 104 输入绑定 ID、地址或点类型无效");
             return false;
         }

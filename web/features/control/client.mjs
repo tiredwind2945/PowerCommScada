@@ -1,5 +1,6 @@
 import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
-import {validId,validVersion,exactKeys,validateTargetSet,validateCommand,validParameter,validActions,sceneCommandId} from './model.mjs';
+import {validId,validVersion,exactKeys,validateTargetSet,validateCommand,validParameter,validActions,validControlEnvelope,sceneCommandId} from './model.mjs';
+import {validateInvestigation,validateReleaseOperation,validateReleaseRequest,validateReleaseApproval} from './release-model.mjs';
 import {validPoint} from '../data/model.mjs';
 const fail=message=>{throw new ScadaApiError(502,message);};
 export function createControlClient(context,fetcher=globalThis.fetch){
@@ -7,7 +8,7 @@ export function createControlClient(context,fetcher=globalThis.fetch){
   const query=values=>new URLSearchParams({projectId:context.projectId,...values}).toString();
   const write=(body,signal)=>({method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify(body)});
   function targets(body,revisionId=context.revisionId){
-    if(!exactKeys(body,['schemaVersion','targetSet'],['enabled','simulationOnly','runtime']) || ![1,2].includes(body.schemaVersion) || body.schemaVersion===2 && (typeof body.enabled!=='boolean'||typeof body.simulationOnly!=='boolean') || Object.hasOwn(body,'enabled') && typeof body.enabled!=='boolean' || Object.hasOwn(body,'simulationOnly') && (typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true) || Object.hasOwn(body,'runtime') && (!Array.isArray(body.runtime) || body.runtime.length!==0) || !validateTargetSet(body.targetSet,context.projectId,revisionId))fail('控制目标返回的工程、版本或内容不匹配。');
+    if(!exactKeys(body,['schemaVersion','targetSet'],['enabled','simulationOnly','runtime','capabilities']) || !validControlEnvelope(body) || body.schemaVersion!==1 && (typeof body.enabled!=='boolean'||typeof body.simulationOnly!=='boolean') || Object.hasOwn(body,'enabled') && typeof body.enabled!=='boolean' || Object.hasOwn(body,'simulationOnly') && (typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true || body.schemaVersion===3 && body.simulationOnly!==false) || Object.hasOwn(body,'runtime') && (!Array.isArray(body.runtime) || body.runtime.length!==0) || !validateTargetSet(body.targetSet,context.projectId,revisionId))fail('控制目标返回的工程、版本或内容不匹配。');
     return body.targetSet;
   }
   function command(body,commandId){
@@ -27,7 +28,7 @@ export function createControlClient(context,fetcher=globalThis.fetch){
     },
     async published(signal){
       const body=await request(`/api/v1/control/published-targets?${query({})}`,{signal});
-      if(!exactKeys(body,['schemaVersion','enabled','simulationOnly','targetSet','runtime']) || ![1,2].includes(body.schemaVersion) || typeof body.enabled!=='boolean' || typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true || !validateTargetSet(body.targetSet,context.projectId) || !Array.isArray(body.runtime) || body.runtime.length!==body.targetSet.targets.length)fail('控制能力或已发布目标返回不匹配。');
+      if(!exactKeys(body,['schemaVersion','enabled','simulationOnly','targetSet','runtime'],['capabilities']) || !validControlEnvelope(body) || typeof body.enabled!=='boolean' || typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true || body.schemaVersion===3 && body.simulationOnly!==false || !validateTargetSet(body.targetSet,context.projectId) || !Array.isArray(body.runtime) || body.runtime.length!==body.targetSet.targets.length)fail('控制能力或已发布目标返回不匹配。');
       const remaining=new Set(body.targetSet.targets.map(target=>target.targetId));
       if(body.runtime.some(item=>!exactKeys(item,['targetId','current','configRevision','sourceGeneration','executionGeneration','reasonCode','availableActions']) || !remaining.delete(item.targetId) || typeof item.current!=='boolean' || !(item.configRevision==='' || validId(item.configRevision)) || !(item.sourceGeneration==='' && !item.current || validVersion(item.sourceGeneration) && (!item.current || item.sourceGeneration!=='0')) || !validVersion(item.executionGeneration) || typeof item.reasonCode!=='string' || item.reasonCode.length>128 || !validActions(item.availableActions)))fail('控制目标运行观测范围或代次无效。');
       return body;
@@ -51,6 +52,30 @@ export function createControlClient(context,fetcher=globalThis.fetch){
     async action(action,commandId,expectedRowVersion,signal){
       if(!['approve','cancel'].includes(action) || !validId(commandId) || !validVersion(expectedRowVersion) || expectedRowVersion==='0')throw new ScadaApiError(400,'命令动作或并发版本无效。');
       return command(await request(`/api/v1/control/${action}`,write({schemaVersion:1,projectId:context.projectId,commandId,expectedRowVersion},signal)),commandId);
+    },
+    async investigation(commandId,signal){
+      if(!validId(commandId))throw new ScadaApiError(400,'原命令 ID 无效。');
+      const body=await request(`/api/v1/control/investigation?${query({commandId})}`,{signal});
+      if(!validateInvestigation(body,commandId))fail('原命令查证返回的范围或证据无效。');
+      return body;
+    },
+    async releaseOperation(operationId,signal){
+      if(!validId(operationId))throw new ScadaApiError(400,'解除申请 ID 无效。');
+      const body=await request(`/api/v1/control/release-operation?${query({operationId})}`,{signal});
+      if(!exactKeys(body,['schemaVersion','operation'])||body.schemaVersion!==1||!validateReleaseOperation(body.operation,context.projectId,operationId))fail('解除申请返回的范围、版本或身份无效。');
+      return body.operation;
+    },
+    async releaseRequest(input,signal){
+      if(!validateReleaseRequest(input,context.projectId))throw new ScadaApiError(400,'解除复核申请内容、命令版本或证据无效。');
+      const body=await request('/api/v1/control/release-request',write(input,signal));
+      if(!exactKeys(body,['schemaVersion','operation'])||body.schemaVersion!==1||!validateReleaseOperation(body.operation,context.projectId,input.operationId)||body.operation.commandId!==input.commandId)fail('解除申请受理结果不匹配，请查询原申请。');
+      return body.operation;
+    },
+    async releaseApprove(input,signal){
+      if(!validateReleaseApproval(input,context.projectId))throw new ScadaApiError(400,'解除审批的申请范围或复核版本无效。');
+      const body=await request('/api/v1/control/release-approve',write(input,signal));
+      if(!exactKeys(body,['schemaVersion','operation'])||body.schemaVersion!==1||!validateReleaseOperation(body.operation,context.projectId,input.operationId))fail('解除审批结果不匹配，请查询原申请。');
+      return body.operation;
     },
     async latest(target,signal){
       const body=await request(`/api/v1/realtime/points/latest?${query({nodeId:target.nodeId,pointId:target.pointId})}`,{signal});

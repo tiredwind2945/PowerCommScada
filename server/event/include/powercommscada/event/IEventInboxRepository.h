@@ -10,6 +10,7 @@ struct EventInputStreamCheckpoint {
     QString projectId, nodeId, streamId;
     quint64 nextSequence = 1;
     QString checkpointId;
+    quint64 retainedFrom = 1;
 };
 // Stores recoverable raw input and deduplication atomically. No alarm, history,
 // notification or control consumer is claimed by a local persistence receipt.

@@ -5,6 +5,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <QJsonObject>
 
 namespace powercommscada::project {
 
@@ -93,6 +94,8 @@ struct PackageRecoveryCatalog {
 QString packageRecoveryEntityClassName(PackageRecoveryEntityClass);
 QString packageRecoveryReferenceKindName(PackageRecoveryReferenceKind);
 QString packageRecoveryEntityKeyString(const PackageRecoveryEntityKey &);
+// Shared existing digest vocabulary: entity kind + canonical typed record.
+QByteArray packageRecoveryEntityContentSha256(QStringView kind,const QJsonObject &record);
 bool validatePackageRecoveryEntityKey(const PackageRecoveryEntityKey &);
 bool validatePackageRecoveryCatalogLimits(const PackageRecoveryCatalogLimits &);
 quint64 packageRecoveryCatalogMetadataSizeEstimate(const PackageRecoveryCatalog &);

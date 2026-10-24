@@ -102,6 +102,7 @@ struct ForwardingMapping {
     std::optional<ForwardingIec104Address> iec104Address;
     std::optional<ForwardingModbusAddress> modbusAddress;
     std::optional<ForwardingUdpAddress> udpAddress;
+    QString sourceKind = QStringLiteral("acquired");
 };
 
 struct ForwardingConfiguration {
@@ -147,6 +148,7 @@ struct ForwardingSourceReference {
     QString sourcePointId;
     LogicalPointType expectedPointType = LogicalPointType::SinglePoint;
     bool active = false; // both mapping and destination enabled
+    QString sourceKind = QStringLiteral("acquired");
 };
 
 bool isForwardingIdentifier(QStringView value);

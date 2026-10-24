@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v11/observation-evidence.schema.json",
+  "title": "Public observation evidence; internal checkpoints are never exposed",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "streamId",
+    "captureId",
+    "monotonicEpoch",
+    "rawSequence",
+    "monotonicNanos",
+    "recordSha256",
+    "recordKind",
+    "continuous",
+    "validity",
+    "condition",
+    "lastObservation",
+    "continuityOrigin",
+    "pending",
+    "lastFence",
+    "operands",
+    "channel",
+    "completedOrigin"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "streamId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "captureId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "monotonicEpoch": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "rawSequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "monotonicNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "recordSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "recordKind": {
+      "enum": [
+        "observation",
+        "clockFence",
+        "sourceValidity"
+      ]
+    },
+    "continuous": {
+      "type": "boolean"
+    },
+    "validity": {
+      "enum": [
+        "valid",
+        "invalid",
+        "unknown"
+      ]
+    },
+    "condition": {
+      "enum": [
+        "normal",
+        "abnormal",
+        "indeterminate"
+      ]
+    },
+    "lastObservation": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sequence",
+            "monotonicNanos"
+          ],
+          "properties": {
+            "sequence": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "monotonicNanos": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            }
+          }
+        }
+      ]
+    },
+    "continuityOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "monotonicNanos"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "monotonicNanos": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        }
+      }
+    },
+    "pending": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sequence",
+            "monotonicNanos",
+            "target"
+          ],
+          "properties": {
+            "sequence": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "monotonicNanos": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "target": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "lastFence": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sequence",
+            "monotonicNanos",
+            "sha256"
+          ],
+          "properties": {
+            "sequence": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "monotonicNanos": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    },
+    "operands": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ruleId",
+          "ruleFingerprint"
+        ],
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "ruleFingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "channel": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "channelId",
+            "generation",
+            "state"
+          ],
+          "properties": {
+            "channelId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            "generation": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "state": {
+              "enum": [
+                "stopped",
+                "starting",
+                "connecting",
+                "initializing",
+                "running",
+                "disconnected",
+                "stopping",
+                "error",
+                "unavailable"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "generation": {
+                    "const": "0"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "generation": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,19}$"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "completedOrigin": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sequence",
+            "monotonicNanos"
+          ],
+          "properties": {
+            "sequence": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "monotonicNanos": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -16,7 +16,7 @@ struct ControlResult {
 };
 enum class ControlDispatchOutcome { NotSent, Sent, ResultUnknown };
 // Internal host policy, never accepted from an HTTP payload.
-enum class ProtocolExecutionPolicy { Disabled, HumanDiscrete };
+enum class ProtocolExecutionPolicy { Disabled, HumanDiscrete, HumanDiscreteAndScenes, AutomaticScenes };
 
 class ControlService final {
 public:
@@ -44,7 +44,7 @@ public:
     ControlResult dispatch(QStringView projectId, QStringView commandId,
         quint64 expectedRowVersion, const QDateTime &nowUtc);
     // Caller must authenticate the Forward node and match this exact TLS epoch.
-    // No simulation receipt can produce FeedbackVerified.
+    // A receipt never produces FeedbackVerified; independent feedback remains ProtocolCompleted.
     ControlResult receipt(QStringView projectId, QStringView commandId,
         quint64 executionGeneration, ControlStatus result, QString reasonCode,
         const QDateTime &nowUtc);
@@ -70,6 +70,8 @@ private:
         QString reason, const QDateTime &nowUtc, std::function<bool()> authorize = {});
     QString eligibility(const ControlCommand &command, const QDateTime &nowUtc,
                         bool requireApproval, ControlRuntimeState *runtime = nullptr);
+    QString scenePrefixBlockReason(const ControlTargetSet &, const ControlScene &,
+        const ControlCommand &, QStringView runId, int stepIndex);
     bool allowed(const ControlActor &actor, QStringView permission,
                  const ControlCommand &command, const QDateTime &nowUtc);
     QDateTime effectiveNow(const QDateTime &supplied) const;

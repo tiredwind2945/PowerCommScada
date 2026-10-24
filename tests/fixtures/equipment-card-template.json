@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "projectId": "template-project",
+  "stations": [{"stationId":"station","name":"模板回归站","code":"","description":""}],
+  "areas": [],
+  "equipment": [{
+    "equipmentId":"water","stationId":"station","areaId":"","name":"水浸设备","category":"aux.water.v2","code":"","description":"",
+    "configurationStatus":"ready",
+    "attributeDefinitions":[{"attributeId":"serial","name":"原整数","type":"int64","unit":"","required":false}],
+    "attributeValues":[{"attributeId":"serial","value":"9007199254740993"}],
+    "slots":[{"slotId":"alarm-slot","name":"人工改名槽","allowedPointTypes":["single_point"],"unit":"","required":true}],
+    "pointBindings":[{"bindingId":"alarm-binding","slotId":"alarm-slot","pointId":"alarm-point"}],
+    "cardTemplate":{"schemaVersion":1,"templateId":"water","version":2,"roles":[{"roleId":"alarm","slotId":"alarm-slot","activeValue":false}]}
+  }]
+}

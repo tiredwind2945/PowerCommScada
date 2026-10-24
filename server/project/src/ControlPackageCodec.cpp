@@ -2,6 +2,7 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QSet>
+#include <powercomm/controlwire/ProtocolRecovery.h>
 
 namespace powercommscada::project {
 namespace {
@@ -39,6 +40,22 @@ bool validOperation(const ControlTargetOperationRecord &record) {
         && QByteArray::fromHex(record.requestSha256).toHex() == record.requestSha256
         && record.result.projectId == record.projectId && record.result.rowVersion && record.result.revisionRowVersion
         && control::validateControlTargetSet(record.result) && record.createdAtUtc.isValid() && record.createdAtUtc.timeSpec() == Qt::UTC;
+}
+bool validRecovery(const control::ControlRecoveryRecord &record){
+    if(!control::validateControlRecoveryRecord(record))return false;
+    if(record.kind!="execution")return true;
+    if(record.payload["legacyCorrelated"]==QJsonValue(true)){
+        const auto journal=record.payload["journal"].toObject();const auto old=PowerComm::ControlWire::journalRecordExecution(journal);
+        control::ControlCommand command;
+        return PowerComm::ControlWire::validJournalRecord(journal)&&old&&old->projectId==record.projectId&&old->commandId==record.commandId
+            &&record.payload["executionSha256"]==QString::fromLatin1(old->digest().toHex())
+            &&control::decodeControlCommand(canonical(old->command),&command);
+    }
+    const auto request=record.payload["request"].toObject();
+    control::ControlCommand command;
+    return PowerComm::ControlWire::requestExecution(request).has_value()
+        &&request["executionSha256"]==record.payload["executionSha256"]
+        &&control::decodeControlCommand(canonical(request["command"].toObject()),&command);
 }
 } // namespace
 PackageParticipantDescriptor ControlTargetPackageCodec::descriptor() {
@@ -105,6 +122,23 @@ bool ControlCommandPackageCodec::decode(QByteArrayView payload,ProjectPackageImp
 PackageParticipantDescriptor ControlTargetOperationPackageCodec::descriptor() {
     return {QStringLiteral("control.targetOperations"),QStringLiteral("control"),SchemaVersion,
         {QStringLiteral("control.targets"),QStringLiteral("identity.accounts")},{PackageCoverage::FullBackup}};
+}
+PackageParticipantDescriptor ControlRecoveryPackageCodec::descriptor(){
+    return {QStringLiteral("control.recovery"),QStringLiteral("control"),SchemaVersion,
+        {QStringLiteral("control.commands"),QStringLiteral("identity.accounts")},{PackageCoverage::FullBackup},36};
+}
+QByteArray ControlRecoveryPackageCodec::encode(const control::ControlRecoveryRecord &record){
+    if(!validRecovery(record))return {};
+    return encodeEnvelope(u"controlRecovery",control::controlRecoveryRecordToJson(record));
+}
+bool ControlRecoveryPackageCodec::decode(QByteArrayView payload,ProjectPackageImportMode mode,
+    std::optional<control::ControlRecoveryRecord> *record,QString *error){
+    QJsonObject value;control::ControlRecoveryRecord result;
+    if(!record||!envelope(payload,u"controlRecovery",control::MaximumControlRecoveryBytes+4096,&value)
+        ||!control::decodeControlRecoveryRecord(value,&result)||!validRecovery(result))return fail(error);
+    if(mode==ProjectPackageImportMode::BackupRestore){result.archived=true;result.occupied=false;*record=std::move(result);}
+    else record->reset();
+    if(error)error->clear();return true;
 }
 QByteArray ControlTargetOperationPackageCodec::encode(const ControlTargetOperationRecord &operation) {
     if (!validOperation(operation)) return {};

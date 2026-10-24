@@ -1,6 +1,7 @@
 #include "powercommscada/project/ControlPackageCodec.h"
 #include <QJsonDocument>
 #include <QTest>
+#include <powercomm/controlwire/ProtocolRecovery.h>
 
 using namespace powercommscada;
 namespace {
@@ -29,7 +30,9 @@ private slots:
     void targetBackupAndSafeImport();
     void cloneAndCorruptionAreAtomic();
     void commandBackupPreservesApprovalButCannotExecute();
+    void protocolFeedbackBackupAndSafeClone();
     void targetOperationEvidenceCoverageAndDiscard();
+    void recoveryEvidenceArchivesWithoutOccupancyOrApprovalReuse();
 };
 void ControlPackageTest::automaticReferenceRewrites(){
  auto set=sourceSet();set.targets[0].approvalRequired=false;set.scenes[0].trigger=control::ControlSceneTrigger{"alarmActivated","rules","node-1","point-1","binding-1","alarm",""};
@@ -88,6 +91,58 @@ void ControlPackageTest::commandBackupPreservesApprovalButCannotExecute() {
     }
     QCOMPARE(project::ControlCommandPackageCodec::descriptor().coverage,QVector<project::PackageCoverage>{project::PackageCoverage::FullBackup});
 }
+void ControlPackageTest::protocolFeedbackBackupAndSafeClone(){
+    auto set=sourceSet();auto &target=set.targets[0];
+    target.executionMode="protocol";target.protocolControl=control::ControlProtocol{"command-channel",1,500,true};
+    target.feedback=control::ControlFeedback{"running-point","running-binding","9007199254740993",true,5000};
+    const auto targetBytes=project::ControlTargetPackageCodec::encode(set);QVERIFY(!targetBytes.isEmpty());
+    control::ControlTargetSet restoredSet;
+    QVERIFY(project::ControlTargetPackageCodec::decode(targetBytes,project::ProjectPackageImportMode::BackupRestore,{},&restoredSet));
+    QCOMPARE(control::encodeControlTargetSet(restoredSet),control::encodeControlTargetSet(set));
+
+    auto command=approved();command.target=target;command.status=control::ControlStatus::ProtocolCompleted;
+    command.executionGeneration=9007199254740995ULL;command.rowVersion=6;
+    command.updatedAtUtc=command.createdAtUtc.addMSecs(4500);command.reasonCode="CONTROL_PROTOCOL_FEEDBACK_MATCHED";
+    control::ControlFeedbackEvidence evidence;evidence.armedAtUtc=command.createdAtUtc.addSecs(2);
+    evidence.protocolCompletedAtUtc=command.createdAtUtc.addSecs(3);evidence.deadlineUtc=command.createdAtUtc.addSecs(7);
+    evidence.streamId="protocol-feedback-stream";evidence.baselineReceived={command.createdAtUtc.toSecsSinceEpoch(),123456789};
+    evidence.sample=QJsonObject{{"sequence","9007199254740997"},{"value",true},
+        {"receivedSeconds",QString::number(command.createdAtUtc.addSecs(4).toSecsSinceEpoch())},{"receivedNanos",123456789},
+        {"sourceTime",QJsonObject{{"seconds",QString::number(command.createdAtUtc.addSecs(4).toSecsSinceEpoch())},{"nanos",100000000},{"precision",3},{"trusted",true}}},
+        {"quality",QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},
+            {"raw",QJsonObject{{"protocol","iec104"},{"bits","0"}}}}}};
+    command.feedbackEvidence=evidence;command.requestSha256=control::controlCommandDigest(command);
+    QString error;QVERIFY2(control::validateControlCommand(command,&error),qPrintable(error));
+    const auto commandBytes=project::ControlCommandPackageCodec::encode(command);QVERIFY(!commandBytes.isEmpty());
+    std::optional<control::ControlCommand> restored;
+    QVERIFY2(project::ControlCommandPackageCodec::decode(commandBytes,project::ProjectPackageImportMode::BackupRestore,&restored,&error),qPrintable(error));
+    QVERIFY(restored);QVERIFY(restored->archived);QCOMPARE(restored->status,control::ControlStatus::ProtocolCompleted);
+    auto archived=command;archived.archived=true;
+    QCOMPARE(control::encodeControlCommand(*restored),control::encodeControlCommand(archived));
+    QCOMPARE(restored->requestSha256,command.requestSha256);QCOMPARE(restored->reasonCode,QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
+    QCOMPARE(restored->feedbackEvidence->sample,evidence.sample);QCOMPARE(restored->feedbackEvidence->baselineReceived.nanos,quint32(123456789));
+    for(auto mode:{project::ProjectPackageImportMode::ProjectImport,project::ProjectPackageImportMode::Clone}){
+        QVERIFY(project::ControlCommandPackageCodec::decode(commandBytes,mode,&restored));QVERIFY(!restored);
+    }
+
+    project::ReferenceRewriteMap map;map.add(u"project",u"project-1",u"copy-project");map.add(u"projectRevision",u"revision-1",u"copy-revision");
+    map.add(u"controlTarget",u"open-1",u"copy-target");map.add(u"equipment",u"breaker-1",u"copy-equipment");
+    map.add(u"logicalPoint",u"point-1",u"copy-command-point");map.add(u"sourceBinding",u"binding-1",u"copy-command-binding");
+    map.add(u"logicalPoint",u"running-point",u"copy-running-point");map.add(u"sourceBinding",u"running-binding",u"copy-running-binding");
+    const auto before=control::encodeControlTargetSet(restoredSet);
+    QVERIFY(!project::ControlTargetPackageCodec::decode(targetBytes,project::ProjectPackageImportMode::Clone,map,&restoredSet));
+    QCOMPARE(control::encodeControlTargetSet(restoredSet),before);
+    map.add(u"channel",u"command-channel",u"copy-command-channel");
+    QVERIFY(project::ControlTargetPackageCodec::decode(targetBytes,project::ProjectPackageImportMode::Clone,map,&restoredSet));
+    const auto &cloned=restoredSet.targets[0];QVERIFY(!cloned.enabled);QVERIFY(cloned.nodeId.isEmpty());
+    QCOMPARE(cloned.configRevision,QStringLiteral("copy-revision"));QCOMPARE(cloned.executionMode,QStringLiteral("protocol"));
+    QCOMPARE(cloned.protocolControl->channelId,QStringLiteral("copy-command-channel"));
+    QCOMPARE(cloned.feedback->pointId,QStringLiteral("copy-running-point"));QCOMPARE(cloned.feedback->bindingId,QStringLiteral("copy-running-binding"));
+    QCOMPARE(cloned.feedback->sourceGeneration,QStringLiteral("9007199254740993"));QCOMPARE(cloned.feedback->timeoutMillis,5000);
+    QVERIFY(!restoredSet.scenes[0].enabled);QCOMPARE(restoredSet.scenes[0].steps[0].targetId,QStringLiteral("copy-target"));
+    QVERIFY(project::ControlTargetPackageCodec::decode(targetBytes,project::ProjectPackageImportMode::ProjectImport,{},&restoredSet));
+    QVERIFY(!restoredSet.targets[0].enabled);QVERIFY(restoredSet.targets[0].nodeId.isEmpty());QVERIFY(!restoredSet.scenes[0].enabled);
+}
 void ControlPackageTest::targetOperationEvidenceCoverageAndDiscard() {
     project::ControlTargetOperationRecord source;source.projectId="project-1";source.operationId="operation-1";source.actorId="operator-1";
     source.requestSha256=QByteArray(64,'a');source.result=sourceSet();source.createdAtUtc=approved().createdAtUtc;
@@ -98,6 +153,38 @@ void ControlPackageTest::targetOperationEvidenceCoverageAndDiscard() {
     QVERIFY(project::ControlTargetOperationPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,&result));QVERIFY(!result);
     QCOMPARE(project::ControlTargetOperationPackageCodec::descriptor().coverage,QVector<project::PackageCoverage>{project::PackageCoverage::FullBackup});
     QCOMPARE(project::ControlTargetPackageCodec::descriptor().coverage.size(),2);
+}
+void ControlPackageTest::recoveryEvidenceArchivesWithoutOccupancyOrApprovalReuse(){
+    auto command=approved();command.target.executionMode="protocol";command.target.protocolControl=control::ControlProtocol{"channel-1",1,500,true};
+    command.status=control::ControlStatus::Dispatching;command.executionGeneration=9;command.requestSha256=control::controlCommandDigest(command);QVERIFY(control::validateControlCommand(command));
+    const auto &target=command.target;const auto &p=*target.protocolControl;
+    PowerComm::ControlWire::Execution execution{command.projectId,command.commandId,target.nodeId,p.channelId,target.configRevision,target.targetBindingId,
+        target.sourceGeneration,9,7,p.commonAddress,p.ioa,p.close,command.deadlineUtc,control::controlCommandToJson(command)};
+    const QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",command.projectId},{"commandId",command.commandId},
+        {"nodeId",target.nodeId},{"instanceId","instance-1"},{"sessionEpoch","9"},{"channelGeneration","7"},{"executionSha256",QString::fromLatin1(execution.digest().toHex())},{"command",control::controlCommandToJson(command)}};
+    const QJsonObject intent{{"schemaVersion",1},{"projectId",command.projectId},{"commandId",command.commandId},{"targetKey",execution.targetKey()},{"deadline",command.deadlineUtc.toString(Qt::ISODateWithMs)},{"command",execution.routedCommand()}};
+    const auto intentBytes=QJsonDocument(intent).toJson(QJsonDocument::Compact);
+    const QJsonObject journal{{"schemaVersion",2},{"projectId",command.projectId},{"commandId",command.commandId},{"targetKey",execution.targetKey()},{"deadline",command.deadlineUtc.toString(Qt::ISODateWithMs)},
+        {"command",execution.routedCommand()},{"payloadBase64",QString::fromLatin1(intentBytes.toBase64())},{"payloadSha256",QString::fromLatin1(QCryptographicHash::hash(intentBytes,QCryptographicHash::Sha256).toHex())},
+        {"state","result_unknown"},{"version","2"},{"selectionRequestId","1"},{"reasonCode","COMMAND_RESULT_UNKNOWN"},{"endpointKey",PowerComm::ControlWire::protocolEndpointKey("127.0.0.1",2404,1,500)},
+        {"equipmentKey",PowerComm::ControlWire::protocolEquipmentKey(command.projectId,target.equipmentId)},{"legacyUnmapped",false},{"released",false},{"releaseId",""},{"releaseSha256",""},{"releaseReviewVersion","0"},{"releasedAt",""},
+        {"journalId","56bb69e5-a23f-4152-af76-54fe7fa7c1a7"}};
+    QVERIFY(PowerComm::ControlWire::validJournalRecord(journal));
+    for(const QString kind:{QStringLiteral("execution"),QStringLiteral("legacy"),QStringLiteral("release"),QStringLiteral("occupancy")}){
+        control::ControlRecoveryRecord original;original.projectId=command.projectId;original.commandId=command.commandId;original.kind=kind=="legacy"?QStringLiteral("execution"):kind;original.recordId=control::recoveryRecordId(original.kind,command.commandId);
+        if(kind=="execution")original.payload={{"request",request},{"executionSha256",request["executionSha256"]}};
+        if(kind=="legacy")original.payload={{"request",QJsonObject{{"projectId",command.projectId},{"commandId",command.commandId}}},{"executionSha256",request["executionSha256"]},{"legacyCorrelated",true},{"journal",journal}};
+        if(kind=="release")original.payload={{"schemaVersion",1},{"projectId",original.projectId},{"commandId",original.commandId},{"operationId",original.recordId},{"rowVersion","1"},{"reviewVersion","1"},
+            {"status","completed"},{"requestedActor",QJsonObject{{"actorId","operator-1"}}},{"approvedActor",QJsonObject{{"actorId","operator-2"}}},{"evidence",QJsonObject{{"confirmed",true}}},{"reviews",QJsonArray{}}};
+        if(kind=="occupancy"){const QJsonArray resource{"equipment",original.projectId,"breaker-1"};original.payload={{"resource",resource}};original.resourceKey=control::recoveryDigest(original.payload);original.occupied=true;}
+        const auto bytes=project::ControlRecoveryPackageCodec::encode(original);QVERIFY2(!bytes.isEmpty(),qPrintable(kind));
+        std::optional<control::ControlRecoveryRecord> archived;QVERIFY(project::ControlRecoveryPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,&archived));QVERIFY(archived);
+        QVERIFY(archived->archived);QVERIFY(!archived->occupied);QCOMPARE(archived->payload,original.payload);QCOMPARE(archived->recordId,original.recordId);QCOMPARE(archived->rowVersion,original.rowVersion);
+        for(const auto mode:{project::ProjectPackageImportMode::Clone,project::ProjectPackageImportMode::ProjectImport}){QVERIFY(project::ControlRecoveryPackageCodec::decode(bytes,mode,&archived));QVERIFY(!archived);}
+        auto corrupted=QJsonDocument::fromJson(bytes).object();corrupted["contentSha256"]=QString(64,'0');QVERIFY(!project::ControlRecoveryPackageCodec::decode(QJsonDocument(corrupted).toJson(),project::ProjectPackageImportMode::BackupRestore,&archived));
+        if(kind=="execution"||kind=="legacy"){original.payload["executionSha256"]=QString(64,'0');QVERIFY(project::ControlRecoveryPackageCodec::encode(original).isEmpty());}
+    }
+    const auto descriptor=project::ControlRecoveryPackageCodec::descriptor();QCOMPARE(descriptor.introducedSourceSchemaVersion,quint32(36));QCOMPARE(descriptor.coverage,QVector<project::PackageCoverage>{project::PackageCoverage::FullBackup});
 }
 void ControlPackageTest::permissiveReferenceRewrite(){
     auto set=sourceSet();set.targets[0].permissives={{"remote","remote-point","remote-binding","1",true}};

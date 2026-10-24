@@ -1,4 +1,6 @@
 #include "powercommscada/equipment/EquipmentScope.h"
+#include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/project/Channel.h"
 #include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -99,14 +101,83 @@ bool matchesPointType(const equipment::EquipmentPointReference &reference, QStri
 QByteArray requestDigest(const equipment::EquipmentDirectoryRecord &record, quint64 directoryVersion,
                         quint64 revisionVersion, QStringView operationId, QStringView actorUserId)
 {
-    const QJsonObject request{
+    QJsonObject request{
         {"projectId", record.projectId}, {"revisionId", record.revisionId},
         {"operationId", operationId.toString()}, {"actorUserId", actorUserId.toString()},
         {"contentSha256", QString::fromLatin1(record.sha256.toHex())},
         {"expectedDirectoryRowVersion", QString::number(directoryVersion)},
         {"expectedRevisionRowVersion", QString::number(revisionVersion)}};
+    if(!record.templateApplications.isEmpty())request.insert("templateApplications",record.templateApplications);
     return digest(QJsonDocument(request).toJson(QJsonDocument::Compact));
 }
+DbResult<bool> applyFixedTemplateSuggestions(QSqlDatabase &db,const equipment::EquipmentDirectoryRecord &candidate,const equipment::EquipmentDirectory &directory)
+{
+    using Result=DbResult<bool>;
+    const auto reject=[](DbErrorCode code,const QString&message){return Result::failure(error(code,message,QStringLiteral("EQUIPMENT_TEMPLATE_APPLICATION_INVALID")));};
+    if(candidate.templateApplications.size()>16)return reject(DbErrorCode::CapacityExceeded,QStringLiteral("单设备模板应用最多16条建议"));
+    QSet<QString> devices,keys,targets;QHash<QString,QVariantList> pointRows;
+    for(const auto&value:candidate.templateApplications) {
+        if(!value.isObject())return reject(DbErrorCode::InvalidData,QStringLiteral("模板应用项格式无效"));
+        const auto a=value.toObject();const QStringList fields{"equipmentId","slotId","mode","targetId","expectedPointRowVersion","replaceHistory"};
+        if(a.size()!=fields.size())return reject(DbErrorCode::InvalidData,QStringLiteral("模板应用项字段无效"));
+        for(auto i=a.begin();i!=a.end();++i)if(!fields.contains(i.key()))return reject(DbErrorCode::InvalidData,QStringLiteral("模板应用包含未知字段"));
+        const auto equipmentId=a["equipmentId"].toString(),slotId=a["slotId"].toString(),mode=a["mode"].toString(),targetId=a["targetId"].toString();
+        bool ok=false;const auto expected=a["expectedPointRowVersion"].toString().toULongLong(&ok);
+        if(!ok||!expected||a["expectedPointRowVersion"]!=QString::number(expected)||!id(equipmentId)||!id(slotId)||!id(targetId)||!a["replaceHistory"].isBool()||(mode!=u"alarm"&&mode!=u"history"))return reject(DbErrorCode::InvalidData,QStringLiteral("模板应用身份或并发版本无效"));
+        devices.insert(equipmentId);if(devices.size()>1)return reject(DbErrorCode::CapacityExceeded,QStringLiteral("原子策略应用仅允许一台设备，批量请逐台确认"));
+        const equipment::Equipment*device=nullptr;for(const auto&d:directory.equipment)if(d.equipmentId==equipmentId)device=&d;
+        if(!device||!device->projectTemplate)return reject(DbErrorCode::InvalidData,QStringLiteral("模板应用设备缺少固定版本"));
+        const auto pin=*device->projectTemplate;QString definitionSlot;
+        for(const auto&m:pin["slots"].toArray())if(m.toObject()["slotId"]==slotId)definitionSlot=m.toObject()["definitionId"].toString();
+        QJsonObject definition;
+        if(directory.projectTemplates)for(const auto&v:(*directory.projectTemplates)["versions"].toArray()){const auto version=v.toObject();if(version["templateId"]==pin["templateId"]&&version["versionId"]==pin["versionId"])definition=version["definition"].toObject();}
+        QJsonObject hint;for(const auto&v:definition["suggestions"].toArray())if(v.toObject()["slotId"]==definitionSlot)hint=v.toObject()[mode].toObject();
+        QString pointId;for(const auto&b:device->pointBindings)if(b.slotId==slotId)pointId=b.pointId;
+        if(hint.isEmpty()||pointId.isEmpty())return reject(DbErrorCode::InvalidData,QStringLiteral("模板建议不存在或目标槽尚未绑定"));
+        const auto key=pointId+u'/'+mode;if(keys.contains(key)||targets.contains(mode+u'/'+targetId))return reject(DbErrorCode::InvalidData,QStringLiteral("同点同类建议或目标重复"));keys.insert(key);targets.insert(mode+u'/'+targetId);
+        if(!pointRows.contains(pointId)) {
+            QSqlQuery q(db);q.prepare(QStringLiteral("SELECT point_type,row_version,iec104_inputs,history_policy,unit FROM logical_points WHERE revision_id=? AND point_id=? FOR UPDATE"));q.addBindValue(candidate.revisionId);q.addBindValue(pointId);
+            if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法核对模板策略点位"),q.lastError(),QStringLiteral("MYSQL_TEMPLATE_POINT_READ_FAILED")));
+            if(!q.next())return reject(DbErrorCode::InvalidData,QStringLiteral("模板策略点位不存在"));QVariantList row;for(int i=0;i<5;++i)row.append(q.value(i));pointRows.insert(pointId,row);
+        }
+        const auto row=pointRows[pointId];if(row[1].toULongLong()!=expected)return reject(DbErrorCode::Conflict,QStringLiteral("模板策略点位已变化，请重做预览"));
+        if(mode==u"history") {
+            if(targetId!=pointId||(!row[3].isNull()&&!a["replaceHistory"].toBool()))return reject(DbErrorCode::Conflict,QStringLiteral("已有历史默认保持，替换必须明确确认"));
+            history::HistoryRecordPolicy policy;
+            if(!project::decodeHistoryRecordPolicy(QJsonDocument(hint).toJson(QJsonDocument::Compact),&policy)
+                ||(row[0].toString()!=u"analog"&&hint["floatDeadband"]!=0)
+                ||(row[0].toString()==u"counter"&&hint["inputSource"]=="events"))return reject(DbErrorCode::InvalidData,QStringLiteral("模板历史策略与点类型不符"));
+            QSqlQuery write(db);write.prepare(QStringLiteral("UPDATE logical_points SET history_policy=?,row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE revision_id=? AND point_id=? AND row_version=?"));write.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(policy)));write.addBindValue(candidate.revisionId);write.addBindValue(pointId);write.addBindValue(QVariant::fromValue(expected));
+            if(!write.exec())return Result::failure(sqlError(QStringLiteral("无法保存模板历史策略"),write.lastError(),QStringLiteral("MYSQL_TEMPLATE_HISTORY_WRITE_FAILED")));
+            if(write.numRowsAffected()!=1)return reject(DbErrorCode::Conflict,QStringLiteral("模板历史策略并发冲突"));
+        } else {
+            if(a["replaceHistory"].toBool())return reject(DbErrorCode::InvalidData,QStringLiteral("告警建议不接受历史替换选项"));
+            QVector<project::Iec104InputBinding> inputs;
+            if(!project::decodeIec104InputBindings(row[2].toByteArray(),&inputs))return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警来源格式无效"));
+            QVector<project::Iec104InputBinding> enabled;for(const auto&i:inputs)if(i.enabled)enabled.append(i);
+            if(enabled.size()!=1)return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警需唯一启用IEC104来源"));const auto input=enabled[0];
+            QSqlQuery channel(db);channel.prepare(QStringLiteral("SELECT node_id,enabled,channel_role,protocol_id,protocol_config FROM project_channels WHERE revision_id=? AND channel_id=?"));channel.addBindValue(candidate.revisionId);channel.addBindValue(input.channelId);
+            if(!channel.exec())return Result::failure(sqlError(QStringLiteral("无法核对模板告警通道"),channel.lastError(),QStringLiteral("MYSQL_TEMPLATE_CHANNEL_READ_FAILED")));
+            project::Iec104ClientSettings settings;
+            if(!channel.next()||channel.value(1).toInt()!=1||(channel.value(2).toString()!=u"acquisition"&&channel.value(2).toString()!=u"bidirectional")||channel.value(3).toString()!=u"iec104"||!project::decodeIec104ClientSettings(channel.value(4).toByteArray(),&settings))return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警需有效已分配IEC104采集通道"));
+            const auto node=channel.value(0).toString();if(!id(node)||node==u"unassigned")return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警节点未分配"));
+            QJsonObject rule=hint;rule["schemaVersion"]=3;rule["projectId"]=candidate.projectId;rule["configRevision"]=candidate.revisionId;rule["ruleId"]=targetId;rule["ruleVersion"]="v1";rule["pointId"]=pointId;rule["bindingId"]=input.bindingId;rule["channelId"]=input.channelId;rule["nodeId"]=node;
+            if(!rule.contains("booleanValue"))rule["booleanValue"]=true;if(!rule.contains("doublePointValue"))rule["doublePointValue"]="on";if(!rule.contains("threshold"))rule["threshold"]=0;if(!rule.contains("hysteresis"))rule["hysteresis"]=0;
+            alarm::AlarmRule typed;
+            if(!alarm::decodeAlarmRule(QJsonDocument(rule).toJson(QJsonDocument::Compact),&typed)||!alarm::validateAlarmRule(typed))return reject(DbErrorCode::InvalidData,QStringLiteral("模板普通告警参数无效"));
+            const auto kind=hint["kind"].toString(),type=row[0].toString();const bool integerSource=input.typeId==11||input.typeId==12||input.typeId==35;
+            if((kind==u"booleanEquals"&&type!=u"single_point")||(kind==u"doublePointEquals"&&type!=u"double_point")||(kind.startsWith(u"analog")&&(type!=u"analog"||integerSource))||(kind.startsWith(u"integer")&&(type!=u"analog"||!integerSource)))return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警类型与真实输入不符"));
+            if(kind==u"booleanEquals") {bool matched=false;for(const auto&r:definition["roles"].toArray())if(r.toObject()["slotId"]==definitionSlot&&r.toObject()["activeValue"]==hint["booleanValue"])matched=true;if(!matched)return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警有效原值与显式角色极性不符"));}
+            auto conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(typed)).object();for(const auto&key:{"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})conditions.remove(key);const auto payload=QJsonDocument(conditions).toJson(QJsonDocument::Compact);
+            QSqlQuery count(db);count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_alarm_rules WHERE revision_id=?"));count.addBindValue(candidate.revisionId);if(!count.exec()||!count.next())return Result::failure(sqlError(QStringLiteral("无法核对模板告警容量"),count.lastError(),QStringLiteral("MYSQL_TEMPLATE_ALARM_COUNT_FAILED")));if(count.value(0).toULongLong()>=quint64(alarm::MaximumRevisionAlarmRules))return reject(DbErrorCode::CapacityExceeded,QStringLiteral("模板告警超出256条预算"));
+            QSqlQuery duplicate(db);duplicate.prepare(QStringLiteral("SELECT rule_id FROM project_alarm_rules WHERE revision_id=? AND point_id=? AND binding_id=? AND channel_id=? AND conditions_json=? LIMIT 1"));duplicate.addBindValue(candidate.revisionId);duplicate.addBindValue(pointId);duplicate.addBindValue(input.bindingId);duplicate.addBindValue(input.channelId);duplicate.addBindValue(QString::fromUtf8(payload));if(!duplicate.exec())return Result::failure(sqlError(QStringLiteral("无法核对模板重复策略"),duplicate.lastError(),QStringLiteral("MYSQL_TEMPLATE_ALARM_DUPLICATE_FAILED")));if(duplicate.next())return reject(DbErrorCode::Conflict,QStringLiteral("该点已有相同告警建议，请核对原规则"));
+            QSqlQuery write(db);write.prepare(QStringLiteral("INSERT INTO project_alarm_rules (node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,revision_id,rule_id,row_version) VALUES (?,?,?,?,?,0,?,?,?,1)"));write.addBindValue(node);write.addBindValue(QStringLiteral("v1"));write.addBindValue(pointId);write.addBindValue(input.bindingId);write.addBindValue(input.channelId);write.addBindValue(QString::fromUtf8(payload));write.addBindValue(candidate.revisionId);write.addBindValue(targetId);
+            if(!write.exec())return Result::failure(sqlError(QStringLiteral("无法保存模板告警建议"),write.lastError(),QStringLiteral("MYSQL_TEMPLATE_ALARM_WRITE_FAILED")));
+        }
+    }
+    return Result::success(true);
+}
+
 } // namespace
 
 class MySqlEquipmentRepository::Impl
@@ -257,6 +328,10 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     current.finish();
     if (actualDirectoryVersion != expectedDirectoryRowVersion)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("设备目录已被修改，请重新读取"), QStringLiteral("EQUIPMENT_DIRECTORY_CONFLICT")));
+    if(!candidate.templateLibraryBaseSha256.isEmpty()&&candidate.templateLibraryBaseSha256!=digest(QJsonDocument(previous.projectTemplates.value_or(QJsonObject{})).toJson(QJsonDocument::Compact)))
+        return fail(error(DbErrorCode::Conflict,QStringLiteral("模板库在授权核对后已变化，请重新读取"),QStringLiteral("EQUIPMENT_TEMPLATE_AUTHORIZATION_BASE_CHANGED")));
+    if (!equipment::validateProjectTemplateTransition(previous, directory))
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("模板版本不可删除、改写或采用停用版本"), QStringLiteral("EQUIPMENT_TEMPLATE_TRANSITION_INVALID")));
     // Deleting a container cannot silently cascade through hidden children.
     // Engineers first move or delete leaves in a separate, versioned operation.
     QSet<QString> stationIds;
@@ -376,6 +451,8 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     }
     if (budget.hasExpired())
         return fail(error(DbErrorCode::Timeout, QStringLiteral("设备保存超过任务预算，配置已回滚"), QStringLiteral("EQUIPMENT_SAVE_TIMEOUT")));
+    const auto templateSaved=applyFixedTemplateSuggestions(m_impl->database,candidate,directory);
+    if(!templateSaved)return fail(templateSaved.error());
     QSqlQuery write(m_impl->database);
     if (!expectedDirectoryRowVersion)
         write.prepare(QStringLiteral("INSERT INTO project_equipment_directories (directory_json,revision_id,row_version) VALUES (?,?,1)"));
@@ -428,6 +505,7 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         {"expectedRowVersion",QString::number(expectedDirectoryRowVersion)},
         {"rowVersion",QString::number(receipt.value()->directoryRowVersion)},
         {"changedFields",QJsonArray{QStringLiteral("directory")}}};
+    if(!candidate.templateApplications.isEmpty()){sharedAudit.details["count"]=candidate.templateApplications.size();sharedAudit.details["changesDigest"]=QString::fromLatin1(digest(QJsonDocument(candidate.templateApplications).toJson(QJsonDocument::Compact)).toHex());sharedAudit.details["changedFields"]=QJsonArray{QStringLiteral("directory"),QStringLiteral("rules")};}
     const auto sharedSaved=appendAuditWithinTransaction(m_impl->database,sharedAudit);
     if(!sharedSaved)return fail(sharedSaved.error());
     if (budget.hasExpired() || (authorize && !authorize()))

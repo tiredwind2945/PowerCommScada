@@ -39,8 +39,9 @@ QFuture<PublicationDispatchStartResult> PublicationDispatchService::reconcile(
 {
     return enqueue(std::move(task), std::move(rawSessionToken), true);
 }
+QFuture<PublicationDispatchStartResult> PublicationDispatchService::startBatchMember(project::PublicationTask task,QString token){return enqueue(std::move(task),std::move(token),false,true);}
 QFuture<PublicationDispatchStartResult> PublicationDispatchService::enqueue(
-    project::PublicationTask task, QString rawSessionToken, bool reconcile)
+    project::PublicationTask task, QString rawSessionToken, bool reconcile,bool deferCommit)
 {
     auto promise = std::make_shared<QPromise<PublicationDispatchStartResult>>();
     promise->start();
@@ -66,12 +67,12 @@ QFuture<PublicationDispatchStartResult> PublicationDispatchService::enqueue(
     }
     const bool queued = QMetaObject::invokeMethod(this,
         [this, task = std::move(task), token = std::move(rawSessionToken),
-         promise, requestId, reconcile]() mutable {
+         promise, requestId, reconcile,deferCommit]() mutable {
             {
                 QMutexLocker lock(&m_pendingMutex);
                 if (!m_pending.remove(requestId)) return;
             }
-            promise->addResult(startOnThread(task, std::move(token), reconcile));
+            promise->addResult(startOnThread(task, std::move(token), reconcile,deferCommit));
             promise->finish();
         }, Qt::QueuedConnection);
     if (!queued) {
@@ -89,7 +90,7 @@ QFuture<PublicationDispatchStartResult> PublicationDispatchService::enqueue(
 }
 
 PublicationDispatchStartResult PublicationDispatchService::startOnThread(
-    const project::PublicationTask &task, QString rawSessionToken, bool reconcile)
+    const project::PublicationTask &task, QString rawSessionToken, bool reconcile,bool deferCommit)
 {
     if (QThread::currentThread() != thread() || m_stopped
         || !project::validatePublicationTask(task) || rawSessionToken.isEmpty())
@@ -146,7 +147,12 @@ PublicationDispatchStartResult PublicationDispatchService::startOnThread(
         ++m_accepted; return PublicationDispatchStartResult::Accepted;
     }
     auto *coordinator = new ForwardPublicationCoordinator(
-        m_identity, m_publications, m_validator, &m_ingress, this);
+        m_identity, m_publications, m_validator, &m_ingress, this,deferCommit);
+    if(deferCommit){
+        connect(coordinator,&ForwardPublicationCoordinator::batchMemberApplied,this,&PublicationDispatchService::batchMemberApplied);
+        connect(coordinator,&ForwardPublicationCoordinator::blocked,this,[this,id=task.publicationId](const QString &code){emit batchMemberBlocked(id,code);});
+        connect(coordinator,&ForwardPublicationCoordinator::terminal,this,[this](const project::PublicationTask &t){if(t.status!=project::PublicationTaskStatus::NodeAppliedPendingCommit)emit batchMemberBlocked(t.publicationId,project::publicationTaskStatusName(t.status));});
+    }
     connect(coordinator,&ForwardPublicationCoordinator::aboutToActivate,this,&PublicationDispatchService::aboutToActivate);
     const QString nodeId = task.nodeId;
     connect(coordinator, &ForwardPublicationCoordinator::terminal,

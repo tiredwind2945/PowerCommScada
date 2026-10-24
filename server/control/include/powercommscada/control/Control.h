@@ -153,6 +153,9 @@ struct ControlRuntimeState {
     QString streamId;
     bool feedbackMonitoring = true; // Host overrides false when observation pipeline is unavailable.
     bool supportsProtocol = false; // Both protocol execution and context capabilities negotiated.
+    bool supportsProtocolFeedback = false; // Explicit protocol-feedback capability, never inferred from simulation.
+    bool supportsProtocolScenes = false;
+    bool supportsAutomaticProtocol = false;
 };
 
 QString controlActionName(ControlAction value);
@@ -171,6 +174,8 @@ bool validateControlParameter(const ControlParameter &parameter, const ControlTa
 // Exact finite decimal comparison; input <=64 characters, exponent in [-308,308].
 bool compareControlDecimals(QStringView left, QStringView right, int *comparison);
 bool validateControlTargetSet(const ControlTargetSet &set, QString *error = nullptr);
+// Execution subset only; unsupported/legacy scene configurations remain readable.
+bool supportedProtocolControlScene(const ControlTargetSet &, const ControlScene &);
 QString controlSceneCommandId(QStringView sceneId, QStringView runId, int stepIndex);
 bool validateControlCommand(const ControlCommand &command, QString *error = nullptr);
 QJsonObject controlTargetToJson(const ControlTarget &target);

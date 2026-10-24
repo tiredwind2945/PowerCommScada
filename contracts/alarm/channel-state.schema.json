@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/channel-state.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "reason",
+    "evidence",
+    "receivedTime",
+    "validForMillis"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "enum": [
+        "unknown",
+        "current",
+        "stale"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "",
+        "not_observed",
+        "expired",
+        "session_unavailable",
+        "configuration_changed"
+      ]
+    },
+    "receivedTime": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/instant"
+        }
+      ]
+    },
+    "evidence": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/evidence"
+        }
+      ]
+    },
+    "validForMillis": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 6000
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unknown"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "const": "not_observed"
+          },
+          "evidence": {
+            "type": "null"
+          },
+          "receivedTime": {
+            "type": "null"
+          },
+          "validForMillis": {
+            "const": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "evidence": {
+            "type": "object"
+          },
+          "receivedTime": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "current"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "const": ""
+          },
+          "validForMillis": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6000
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "stale"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "enum": [
+              "expired",
+              "session_unavailable",
+              "configuration_changed"
+            ]
+          },
+          "validForMillis": {
+            "const": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "sessionEpoch",
+        "configRevision",
+        "sequence",
+        "sampledTime",
+        "channel",
+        "requestId"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/id"
+        },
+        "instanceId": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/id"
+        },
+        "sessionEpoch": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/nonzero"
+        },
+        "configRevision": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/id"
+        },
+        "sequence": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/nonzero"
+        },
+        "sampledTime": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/instant"
+        },
+        "channel": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/channel"
+        },
+        "requestId": {
+          "$ref": "../forward/v1/channel-state.schema.json#/$defs/requestId"
+        }
+      }
+    }
+  }
+}

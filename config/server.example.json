@@ -9,7 +9,9 @@
   },
   "control": {
     "enabled": false,
-    "protocolEnabled": false
+    "protocolEnabled": false,
+    "automaticProtocolEnabled": false,
+    "protocolReleaseEnabled": false
   },
   "cadConversion": {
     "enabled": false

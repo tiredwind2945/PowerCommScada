@@ -1,6 +1,9 @@
 powercommscada_add_module(powercommscada_alarm alarm)
 
 target_sources(powercommscada_alarm PRIVATE
+    src/AlarmCompositeEvidence.cpp
+    src/AlarmInhibition.cpp
+    src/AlarmConnectionEvidence.cpp
     include/powercommscada/alarm/AlarmRule.h
     include/powercommscada/alarm/AlarmStateMachine.h
     src/AlarmRule.cpp
@@ -29,3 +32,9 @@ target_sources(powercommscada_alarm PRIVATE
     src/AlarmTransitionQuery.cpp
 )
 target_link_libraries(powercommscada_alarm PUBLIC powercommscada_realtime powercommscada_event powercommscada_integration_forward powercommscada_identity)
+
+target_sources(powercommscada_alarm PRIVATE src/ObservationRecovery.cpp)
+target_link_libraries(powercommscada_alarm PRIVATE powercomm_forwardwire)
+
+target_sources(powercommscada_alarm PRIVATE src/CalculatedAlarmEvidence.cpp)
+target_sources(powercommscada_alarm PRIVATE src/ObservationMonoEvidence.cpp src/ObservationMonoCheckpoint.cpp src/ObservationMonoMachine.cpp)

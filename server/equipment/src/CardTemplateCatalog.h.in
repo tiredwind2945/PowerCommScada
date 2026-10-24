@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char CardTemplateCatalog[] = R"pccard(@CARD_TEMPLATE_CATALOG@)pccard";

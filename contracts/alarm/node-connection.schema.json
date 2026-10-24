@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Forward node connection observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "sessionEpoch",
+    "observedTime"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "enum": [
+        "unknown",
+        "connected",
+        "disconnected"
+      ]
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "observedTime": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "seconds",
+            "nanos"
+          ],
+          "properties": {
+            "seconds": {
+              "type": "string",
+              "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999
+            }
+          }
+        }
+      ]
+    },
+    "disconnectReason": {
+      "enum": [
+        "transport_disconnected",
+        "protocol_rejected",
+        "session_timeout",
+        "center_revoked",
+        "configuration_changed",
+        "session_replaced",
+        "service_stopped",
+        "center_processing_failed"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unknown"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sessionEpoch": {
+            "const": "0"
+          },
+          "observedTime": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "sessionEpoch": {
+            "not": {
+              "const": "0"
+            }
+          },
+          "observedTime": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "disconnectReason"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "disconnected"
+          }
+        }
+      }
+    }
+  ]
+}

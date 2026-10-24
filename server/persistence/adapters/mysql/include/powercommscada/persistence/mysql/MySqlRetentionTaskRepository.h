@@ -1,0 +1,35 @@
+#pragma once
+#include "powercommscada/history/RetentionTask.h"
+#include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include <memory>
+namespace powercommscada::persistence::mysql {
+class MySqlRetentionTaskRepository final:public history::IRetentionTaskRepository {
+public:
+    ~MySqlRetentionTaskRepository() override;
+    static DbResult<std::unique_ptr<MySqlRetentionTaskRepository>> connect(const MySqlProbeConfig &,QStringView password);
+    DbResult<QJsonObject> inspect(const history::RetentionTarget &) override;
+    DbResult<QJsonObject> configure(const history::RetentionTarget &,quint64,bool,quint32,quint32,const history::HistoryRetentionAuthorizer &,QString operationId={}) override;
+    DbResult<QJsonObject> create(QString,const history::RetentionTarget &,quint64,const history::HistoryRetentionAuthorizer &) override;
+    DbResult<QJsonObject> task(QStringView,QStringView) override;
+    DbResult<QJsonObject> prepareChunk(QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &) override;
+    DbResult<QJsonObject> commitChunk(QStringView,QStringView,QStringView,const history::HistoryRetentionAuthorizer &) override;
+    DbResult<QJsonObject> transition(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString operationId={}) override;
+    DbResult<history::RetentionCommandResult> transitionCommand(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString operationId={}) override;
+    DbResult<QJsonObject> command(QStringView,QStringView) override;
+    DbResult<QJsonObject> producerBegin(QString runId);
+    DbResult<QJsonObject> producerEnqueue(QStringView runId,const QJsonObject &sample);
+    DbResult<QVector<QJsonObject>> producerPending(int limit=256);
+    DbResult<void> producerRetire(QStringView runId,QStringView inputId,QStringView disposition,QString errorCode={});
+    // Admission barrier comes from the ordered QObject thread, never a worker wall clock.
+    DbResult<void> producerBarrier(QStringView runId,realtime::UtcInstant minimumAcceptedAt);
+    DbResult<void> producerAdvance(QStringView runId,realtime::UtcInstant minimumAcceptedAt,bool seal=false);
+    DbResult<void> producerFault(QStringView runId,QString code);
+    DbResult<void> pin(QString pinId,const history::RetentionTarget &,QString ownerKind,QString ownerId,QJsonValue from,QJsonValue through);
+    DbResult<void> releasePin(QStringView pinId,QStringView ownerId);
+private:
+    DbResult<QJsonObject> transitionImpl(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString,bool *replayed);
+    class Impl;
+    explicit MySqlRetentionTaskRepository(std::unique_ptr<Impl>);
+    std::unique_ptr<Impl> m_impl;
+};
+}

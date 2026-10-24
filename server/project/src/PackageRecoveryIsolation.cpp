@@ -46,12 +46,12 @@ QByteArray aad(const PackageRecoveryGeneration &g,const PackageRecoveryEncrypted
         {"recordSha256",hex(c.recordSha256)},{"chunkIndex",QString::number(c.chunkIndex)},{"chunkCount",QString::number(c.chunkCount)},{"plaintextBytes",QString::number(c.ciphertext.size())}}}});}
 bool parseSource(const QJsonObject&o,PackageRecoveryIsolationSource*s){
     if(!fields(o,{"packageId","deploymentId","identityDomainId","schemaVersion","encryptedSha256","manifestSha256","validationReportSha256","stagingReportSha256","catalogSha256"})||!o["schemaVersion"].isDouble())return false;
-    const auto v=o["schemaVersion"].toDouble();if(v!=30&&v!=31&&v!=32&&v!=33&&v!=34&&v!=35&&v!=36&&v!=37)return false;s->schemaVersion=quint32(v);
+    const auto v=o["schemaVersion"].toDouble();if(v!=30&&v!=31&&v!=32&&v!=33&&v!=34&&v!=35&&v!=36&&v!=37&&v!=38&&v!=39&&v!=40&&v!=41&&v!=42&&v!=43&&v!=44&&v!=45)return false;s->schemaVersion=quint32(v);
     return string(o,"packageId",&s->packageId)&&string(o,"deploymentId",&s->deploymentId)&&string(o,"identityDomainId",&s->identityDomainId)&&digest(o,"encryptedSha256",&s->encryptedSha256)&&digest(o,"manifestSha256",&s->manifestSha256)&&digest(o,"validationReportSha256",&s->validationReportSha256)&&digest(o,"stagingReportSha256",&s->stagingReportSha256)&&digest(o,"catalogSha256",&s->catalogSha256);
 }
 bool parseTarget(const QJsonObject&o,PackageRecoveryTargetEvidence*t){
     if(!fields(o,{"instanceId","deploymentId","identityDomainId","schemaVersion","inventorySha256","configurationSha256","identitySha256","authzVectorSha256"})||!o["schemaVersion"].isDouble())return false;
-    const auto v=o["schemaVersion"].toDouble();if(v!=31&&v!=32&&v!=33&&v!=34&&v!=35&&v!=36&&v!=37)return false;t->schemaVersion=quint32(v);
+    const auto v=o["schemaVersion"].toDouble();if(v!=31&&v!=32&&v!=33&&v!=34&&v!=35&&v!=36&&v!=37&&v!=38&&v!=39&&v!=40&&v!=41&&v!=42&&v!=43&&v!=44&&v!=45)return false;t->schemaVersion=quint32(v);
     return string(o,"instanceId",&t->binding.instanceId)&&string(o,"deploymentId",&t->binding.deploymentId)&&string(o,"identityDomainId",&t->binding.identityDomainId)&&digest(o,"inventorySha256",&t->inventorySha256)&&digest(o,"configurationSha256",&t->configurationSha256)&&digest(o,"identitySha256",&t->identitySha256)&&digest(o,"authzVectorSha256",&t->authzVectorSha256);
 }
 bool duplicateKeys(QByteArrayView bytes){
@@ -83,15 +83,15 @@ bool parsePackageRecoveryGenerationState(QStringView s,PackageRecoveryGeneration
 bool validatePackageRecoveryIsolationLimits(const PackageRecoveryIsolationLimits &l){return l.maximumGenerations>0&&l.maximumGenerations<=10000&&l.maximumGenerationPayloadBytes>0&&l.maximumGenerationPayloadBytes<=10ULL*1024*1024*1024&&l.maximumStoredCiphertextBytes>0&&l.maximumStoredCiphertextBytes<=20ULL*1024*1024*1024&&l.maximumChunks>0&&l.maximumChunks<=100000000;}
 bool validatePackageRecoveryGeneration(const PackageRecoveryGeneration &g,QString*error){
     const auto &s=g.source;const auto &t=g.target;
-    if(!id(g.generationId)||!id(g.jobId)||!id(g.ownerActorId)||!id(s.packageId,128)||!id(s.deploymentId,128)||!id(s.identityDomainId,128)||s.schemaVersion<30||s.schemaVersion>37
-        ||!hash(s.encryptedSha256)||!hash(s.manifestSha256)||!hash(s.validationReportSha256)||!hash(s.stagingReportSha256)||!hash(s.catalogSha256)||!validatePackageRecoveryTargetBinding(t.binding)||t.schemaVersion<31||t.schemaVersion>37
+    if(!id(g.generationId)||!id(g.jobId)||!id(g.ownerActorId)||!id(s.packageId,128)||!id(s.deploymentId,128)||!id(s.identityDomainId,128)||s.schemaVersion<30||s.schemaVersion>45
+        ||!hash(s.encryptedSha256)||!hash(s.manifestSha256)||!hash(s.validationReportSha256)||!hash(s.stagingReportSha256)||!hash(s.catalogSha256)||!validatePackageRecoveryTargetBinding(t.binding)||t.schemaVersion<31||t.schemaVersion>45
         ||!hash(t.inventorySha256)||!hash(t.configurationSha256)||!hash(t.identitySha256)||!hash(t.authzVectorSha256)||!id(g.targetKeyReference,256)||!id(g.targetKeyVersion,128)||!hash(g.planSha256)
         ||g.sourceManifest.isEmpty()||quint64(g.sourceManifest.size())>RecoveryManifestMaximumBytes||g.blockers.size()>128||!g.blockers.contains("RECOVERY_SQL_COMMIT_UNIMPLEMENTED")||packageRecoveryGenerationStateName(g.state).isEmpty()
         ||!g.createdAtUtc.isValid()||!g.updatedAtUtc.isValid()||g.createdAtUtc.timeSpec()!=Qt::UTC||g.updatedAtUtc.timeSpec()!=Qt::UTC||g.updatedAtUtc<g.createdAtUtc)
         return fail(error,"RECOVERY_GENERATION_INVALID");
     QSet<QString> blockers;for(const auto &b:g.blockers){if(!code(b)||blockers.contains(b))return fail(error,"RECOVERY_GENERATION_BLOCKERS_INVALID");blockers.insert(b);}
     if(g.expectedRecords>100000000||g.expectedPayloadBytes>10ULL*1024*1024*1024||g.writtenRecords>g.expectedRecords||g.writtenPayloadBytes>g.expectedPayloadBytes||g.writtenChunks>100000000
-        ||g.writtenChunks>16*g.expectedRecords||g.writtenRecords>g.writtenChunks||g.storedCiphertextBytes>20ULL*1024*1024*1024||g.storedCiphertextBytes!=g.writtenPayloadBytes+28*g.writtenChunks
+        ||g.writtenChunks>RecoveryRecordMaximumChunks*g.expectedRecords||g.writtenRecords>g.writtenChunks||g.storedCiphertextBytes>20ULL*1024*1024*1024||g.storedCiphertextBytes!=g.writtenPayloadBytes+28*g.writtenChunks
         ||(!g.expectedRecords&&g.expectedPayloadBytes)||(g.expectedRecords&&!g.expectedPayloadBytes)||(!g.rowVersion&&(g.state!=PackageRecoveryGenerationState::Writing||g.writtenChunks||g.writtenRecords||g.writtenPayloadBytes)))
         return fail(error,"RECOVERY_GENERATION_PROGRESS_INVALID");
     if(g.state==PackageRecoveryGenerationState::Writing){if(!g.encryptedChunksSha256.isEmpty()||!g.rejectionCode.isEmpty())return fail(error,"RECOVERY_GENERATION_STATE_INVALID");}
@@ -111,7 +111,7 @@ bool validatePackageRecoveryGeneration(const PackageRecoveryGeneration &g,QStrin
     if(count!=g.expectedRecords||bytes!=g.expectedPayloadBytes)return fail(error,"RECOVERY_GENERATION_SOURCE_COUNTS_INVALID");return true;
 }
 bool validatePackageRecoveryEncryptedChunk(const PackageRecoveryEncryptedChunk &c,QString*error){
-    if(!id(c.generationId)||!c.recordOrdinal||c.recordOrdinal>100000000||!id(c.participantId,128)||!c.recordBytes||c.recordBytes>RecoveryRecordMaximumBytes||!hash(c.recordSha256)||!c.chunkCount||c.chunkCount>16||!c.chunkIndex||c.chunkIndex>c.chunkCount
+    if(!id(c.generationId)||!c.recordOrdinal||c.recordOrdinal>100000000||!id(c.participantId,128)||!c.recordBytes||c.recordBytes>RecoveryRecordMaximumBytes||!hash(c.recordSha256)||!c.chunkCount||c.chunkCount>RecoveryRecordMaximumChunks||!c.chunkIndex||c.chunkIndex>c.chunkCount
         ||c.chunkCount!=(c.recordBytes+RecoveryChunkMaximumBytes-1)/RecoveryChunkMaximumBytes||c.nonce.size()!=12||c.tag.size()!=16||c.ciphertext.isEmpty()||c.ciphertext.size()>RecoveryChunkMaximumBytes)
         return fail(error,"RECOVERY_CHUNK_INVALID");
     const auto expected=c.chunkIndex==c.chunkCount?c.recordBytes-quint64(c.chunkIndex-1)*RecoveryChunkMaximumBytes:RecoveryChunkMaximumBytes;
@@ -138,7 +138,7 @@ bool PackageRecoveryGenerationPackageCodec::decodeChunk(QByteArrayView bytes,Pac
     if(!out||!envelope(frozen,u"chunk",&o,2*1024*1024)||!fields(o,{"generationId","recordOrdinal","participantId","recordBytes","recordSha256","chunkIndex","chunkCount","nonce","ciphertext","tag"}))return fail(error,"RECOVERY_CHUNK_ARCHIVE_INVALID");
     PackageRecoveryEncryptedChunk c;quint64 index=0,count=0;
     if(!string(o,"generationId",&c.generationId)||!number(o,"recordOrdinal",&c.recordOrdinal)||!string(o,"participantId",&c.participantId)||!number(o,"recordBytes",&c.recordBytes)||!digest(o,"recordSha256",&c.recordSha256)
-        ||!number(o,"chunkIndex",&index)||!number(o,"chunkCount",&count)||index>16||count>16||!binary(o,"nonce",&c.nonce,12)||!binary(o,"ciphertext",&c.ciphertext,RecoveryChunkMaximumBytes)||!binary(o,"tag",&c.tag,16))return fail(error,"RECOVERY_CHUNK_ARCHIVE_INVALID");
+        ||!number(o,"chunkIndex",&index)||!number(o,"chunkCount",&count)||index>RecoveryRecordMaximumChunks||count>RecoveryRecordMaximumChunks||!binary(o,"nonce",&c.nonce,12)||!binary(o,"ciphertext",&c.ciphertext,RecoveryChunkMaximumBytes)||!binary(o,"tag",&c.tag,16))return fail(error,"RECOVERY_CHUNK_ARCHIVE_INVALID");
     c.chunkIndex=quint32(index);c.chunkCount=quint32(count);if(!validatePackageRecoveryEncryptedChunk(c,error))return false;*out=std::move(c);return true;
 }
 bool PackageRecoveryGenerationPackageCodec::validateArchive(QByteArrayView b,QString*error){if(b.isEmpty()||b.size()>16*1024*1024)return fail(error,"RECOVERY_GENERATION_ARCHIVE_INVALID");const auto type=QJsonDocument::fromJson(b.toByteArray()).object()["recordType"].toString();if(type==u"generation"){PackageRecoveryGenerationArchive g;return decodeGeneration(b,&g,error);}if(type==u"chunk"){PackageRecoveryEncryptedChunk c;return decodeChunk(b,&c,error);}return fail(error,"RECOVERY_GENERATION_ARCHIVE_INVALID");}

@@ -1,12 +1,65 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Alarm rule engineering package record v1",
-  "type": "object", "additionalProperties": false,
-  "required": ["recordType", "schemaVersion", "rowVersion", "enabled", "rule"],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "rowVersion",
+    "enabled",
+    "rule"
+  ],
   "properties": {
-    "recordType": {"const": "alarmRule"}, "schemaVersion": {"const": 1},
-    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
-    "enabled": {"type": "boolean"},
-    "rule": {"oneOf": [{"$ref": "../../alarm/v1/rule.schema.json"}, {"$ref": "../../alarm/v2/rule.schema.json"}, {"$ref": "../../alarm/v3/rule.schema.json"}]}
+    "recordType": {
+      "const": "alarmRule"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "rule": {
+      "oneOf": [
+        {
+          "$ref": "../../alarm/v1/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v2/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v3/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v4/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v5/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v7/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v6/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v8/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v9/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v10/rule.schema.json"
+        },
+        {
+          "$ref": "../../alarm/v11/rule.schema.json"
+        }
+      ]
+    }
   }
 }

@@ -106,7 +106,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
                 if(!fields(m,{"equipmentId","slotId","pointId","inputBindingId","equipmentBindingId","channelId","fileId","sourceKey","sourceSheet","sourceRow","ioa","typeId","unit"}))return fail(QStringLiteral("采集映射字段无效"),error);
                 for(const auto &key:{"equipmentId","slotId","pointId","inputBindingId","equipmentBindingId","channelId","fileId"})if(!identifier(m.value(key)))return fail(QStringLiteral("采集映射身份无效"),error);
                 if(!text(m.value("sourceKey"),256,false)||!text(m.value("sourceSheet"),128)||!number(m.value("sourceRow"),11000,1)
-                    ||!number(m.value("ioa"),0xffffff)||!number(m.value("typeId"),255,1)||!QSet<int>{1,3,13,30,31,36}.contains(m.value("typeId").toInt())||!text(m.value("unit"),64)
+                    ||!number(m.value("ioa"),0xffffff)||!number(m.value("typeId"),255,1)||!QSet<int>{1,3,13,15,30,31,36,37}.contains(m.value("typeId").toInt())||!text(m.value("unit"),64)
                     ||mappedSlots.contains(m.value("slotId").toString())||points.contains(m.value("pointId").toString())||inputs.contains(m.value("inputBindingId").toString())||bindings.contains(m.value("equipmentBindingId").toString()))return fail(QStringLiteral("采集映射地址、类型、证据或身份重复"),error);
                 mappedSlots.insert(m.value("slotId").toString());points.insert(m.value("pointId").toString());inputs.insert(m.value("inputBindingId").toString());bindings.insert(m.value("equipmentBindingId").toString());
             }

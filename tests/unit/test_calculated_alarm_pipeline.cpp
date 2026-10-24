@@ -1,0 +1,108 @@
+#include "powercommscada/app/CalculatedAlarmPipeline.h"
+#include "powercommscada/alarm/CalculatedAlarmEvidence.h"
+#include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/project/AlarmRulePackageCodec.h"
+#include "powercommscada/project/AlarmRuntimePackageCodec.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutexLocker>
+#include <QSemaphore>
+#include <QTest>
+#include <QThread>
+#include <atomic>
+using namespace powercommscada;
+namespace {
+alarm::AlarmRule rule(){alarm::AlarmRule r;r.projectId="project";r.configRevision="revision";r.ruleId="alarm";r.ruleVersion="version";r.pointId="calculated";r.severity="warning";r.guidance=QStringLiteral("");r.calculation=alarm::AlarmRule::CalculationSource{QString(64,'a'),{"input"}};return r;}
+QJsonObject evidence(quint64 sequence,bool value,QString execution="execution"){
+    const QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+    return {{"schemaVersion",1},{"sourceKind","calculated"},{"projectId","project"},{"configRevision","revision"},{"pointId","calculated"},{"definitionSha256",QString(64,'a')},{"executionId",execution},{"sequence",QString::number(sequence)},{"availability","current"},{"value",QJsonObject{{"kind","singlePoint"},{"value",value}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(10+sequence)},{"nanos",123}}},{"dependencies",QJsonArray{"input"}},{"evidence",QJsonArray{QJsonObject{{"pointId","input"},{"nodeId","actual-node"},{"streamId","actual-stream"},{"sourceGeneration","1"},{"evidenceKind","snapshotBoundary"},{"nextSequence","1"},{"value",QJsonObject{{"kind","singlePoint"},{"value",false}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","10"},{"nanos",0}}}}}},{"errorCode",""}};
+}
+template<class T> persistence::DbResult<T> okay(T v){return persistence::DbResult<T>::success(std::move(v));}
+struct State {QMutex mutex;std::optional<alarm::AlarmRuntimeRecord> record;QVector<alarm::AlarmTransition> transitions;std::atomic<int> writes{0};std::atomic<bool> failWrite{false},holdWrite{false},wrongThread{false};QSemaphore entered,release;QThread *main=QThread::currentThread();};
+class Runtime final:public alarm::IAlarmRuntimeRepository {
+public:
+    explicit Runtime(std::shared_ptr<State> state):s(std::move(state)){}
+    persistence::DbResult<std::optional<alarm::AlarmRuntimeRecord>> findState(const alarm::AlarmRule &)override{QMutexLocker lock(&s->mutex);return okay(s->record);}
+    persistence::DbResult<QVector<alarm::AlarmRuntimeRecord>> listStates(QStringView,QStringView,qsizetype,QStringView)override{return okay(QVector<alarm::AlarmRuntimeRecord>{});}
+    persistence::DbResult<QVector<alarm::AlarmTransitionRecord>> listTransitions(QStringView,QStringView,QStringView,qsizetype,quint64)override{return okay(QVector<alarm::AlarmTransitionRecord>{});}
+    persistence::DbResult<void> replaceState(const alarm::AlarmRuntimeRecord &record,quint64 expected,const std::optional<alarm::AlarmTransition> &transition)override{return replaceStateGuarded(record,expected,transition,[] {return true;});}
+    persistence::DbResult<void> replaceStateGuarded(const alarm::AlarmRuntimeRecord &record,quint64 expected,const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard)override{
+        ++s->writes;if(s->holdWrite.exchange(false)){s->entered.release();if(!s->release.tryAcquire(1,5000))return denied();}
+        QMutexLocker lock(&s->mutex);if(s->failWrite||!guard()||!alarm::validateAlarmRuntimeRecord(record)||record.state.rowVersion!=expected+1||(s->record?s->record->state.rowVersion:0)!=expected||(transition&&!alarm::validateAlarmTransition(record.rule,*transition)))return denied();s->record=record;if(transition)s->transitions.append(*transition);return persistence::DbResult<void>::success();
+    }
+private:
+    static persistence::DbResult<void> denied(){return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"TEST_GUARD_REJECTED",false});}
+    std::shared_ptr<State>s;
+};
+class Backend final:public app::ICalculatedAlarmBackend {
+public:
+    explicit Backend(std::shared_ptr<State> state):s(std::move(state)),repo(s),thread(QThread::currentThread()){if(thread==s->main)s->wrongThread=true;}
+    ~Backend()override{if(thread!=QThread::currentThread())s->wrongThread=true;}
+    persistence::DbResult<QVector<alarm::AlarmRule>> rules(QStringView,QStringView)override{return okay(QVector<alarm::AlarmRule>{rule()});}
+    alarm::IAlarmRuntimeRepository &runtime()override{return repo;}
+private:std::shared_ptr<State>s;Runtime repo;QThread *thread;
+};
+app::CalculatedAlarmPipeline::BackendFactory factory(std::shared_ptr<State>s){return [s]{return persistence::DbResult<std::unique_ptr<app::ICalculatedAlarmBackend>>::success(std::make_unique<Backend>(s));};}
+}
+class CalculatedAlarmTest final:public QObject {
+    Q_OBJECT
+private slots:
+    void stateMachineSeparatesBaselineLiveFailureAndAcknowledgement();
+    void sourceCodecAndBackupNeverInventAcquisitionIdentity();
+    void orderedPipelineCommitsAndGuardFailureClosesCurrent();
+    void boundedOverflowRequiresResumeAndDoesNotDropIntoCurrent();
+    void executionFenceImmediatelyClosesCurrentAndAcknowledgement();
+};
+void CalculatedAlarmTest::stateMachineSeparatesBaselineLiveFailureAndAcknowledgement(){
+    auto r=rule();QVERIFY(alarm::validateAlarmRule(r));alarm::AlarmStateMachine machine(r);
+    QCOMPARE(machine.prepareCalculated(evidence(1,false),{100,0}).decision,alarm::AlarmDecision::NotSynchronized);
+    auto prepared=machine.prepareCalculated(evidence(1,false),{100,0},true);QCOMPARE(prepared.decision,alarm::AlarmDecision::Prepared);QVERIFY(!prepared.transition);QVERIFY(machine.commit(prepared));QVERIFY(machine.state().synchronized);
+    prepared=machine.prepareCalculated(evidence(2,true),{100,0});QVERIFY(prepared.transition);QCOMPARE(prepared.transition->kind,alarm::AlarmTransitionKind::Activated);QVERIFY(alarm::validateAlarmTransition(r,*prepared.transition));QVERIFY(machine.commit(prepared));
+    alarm::AlarmAcknowledgement ack{machine.state().occurrenceId,"operator","acknowledgement",{101,0}};prepared=machine.prepareAcknowledgement(ack);QVERIFY(prepared.transition);QVERIFY(machine.commit(prepared));QVERIFY(machine.state().acknowledged);
+    prepared=machine.prepareCalculated(evidence(3,false),{102,0});QVERIFY(prepared.transition);QCOMPARE(prepared.transition->kind,alarm::AlarmTransitionKind::Recovered);QVERIFY(prepared.state.acknowledged);QVERIFY(machine.commit(prepared));
+    auto bad=evidence(4,false);bad["availability"]="unavailable";bad["value"]=QJsonValue::Null;bad["errorCode"]="CALCULATION_INPUT_EXPIRED";auto quality=bad["quality"].toObject();quality["validity"]="bad";quality["freshness"]="unknown";bad["quality"]=quality;
+    prepared=machine.prepareCalculated(bad,{103,0});QVERIFY(!prepared.transition);QVERIFY(machine.commit(prepared));QVERIFY(!machine.state().synchronized);
+    QCOMPARE(machine.prepareCalculated(evidence(5,true),{104,0}).decision,alarm::AlarmDecision::NotSynchronized);
+    prepared=machine.prepareCalculated(evidence(5,true),{104,0},true);QVERIFY(!prepared.transition);QVERIFY(machine.commit(prepared));QVERIFY(machine.state().active);
+    prepared=machine.prepareCalculated(evidence(7,false),{105,0});QCOMPARE(prepared.decision,alarm::AlarmDecision::ResyncRequired);QVERIFY(!prepared.transition);QVERIFY(machine.commit(prepared));
+    auto bytes=machine.checkpoint();QVERIFY(!bytes.isEmpty());alarm::AlarmState state;QVERIFY(alarm::AlarmStateMachine::decodeCheckpoint(r,bytes,&state));QVERIFY(state.calculationEvidence);QVERIFY(state.identity.nodeId.isEmpty());
+    alarm::AlarmStateMachine restarted(r);QVERIFY(restarted.restoreStale(bytes));QVERIFY(!restarted.state().synchronized);
+    QCOMPARE(restarted.prepareCalculated(evidence(1,true,"new-execution"),{106,0}).decision,alarm::AlarmDecision::ContextMismatch);
+    prepared=restarted.prepareCalculated(evidence(1,true,"new-execution"),{106,0},true);QVERIFY(!prepared.transition);QVERIFY(restarted.commit(prepared));
+}
+void CalculatedAlarmTest::sourceCodecAndBackupNeverInventAcquisitionIdentity(){
+    auto r=rule();auto bytes=alarm::encodeAlarmRule(r);auto json=QJsonDocument::fromJson(bytes).object();QCOMPARE(json["schemaVersion"].toInt(),10);QVERIFY(!json.contains("nodeId"));QVERIFY(!json.contains("bindingId"));alarm::AlarmRule decoded;QVERIFY(alarm::decodeAlarmRule(bytes,&decoded));QCOMPARE(alarm::alarmRuleFingerprint(decoded),alarm::alarmRuleFingerprint(r));
+    auto forged=r;forged.nodeId="fake-center";QVERIFY(!alarm::validateAlarmRule(forged));forged=r;forged.activationDelayMillis=1;QVERIFY(!alarm::validateAlarmRule(forged));
+    alarm::AlarmStateMachine machine(r);auto prepared=machine.prepareCalculated(evidence(1,false),{100,0},true);QVERIFY(machine.commit(prepared));prepared=machine.prepareCalculated(evidence(2,true),{100,0});QVERIFY(prepared.transition);alarm::AlarmRuntimeRecord record{r,prepared.state,machine.checkpoint(prepared)};QVERIFY(alarm::validateAlarmRuntimeRecord(record));
+    const auto publicState=alarm::encodeAlarmStateJson(record)["state"].toObject();QVERIFY(publicState.contains("calculationEvidence"));QVERIFY(!publicState.contains("identity"));QVERIFY(!publicState.contains("lastPoint"));
+    std::optional<alarm::AlarmRuntimeRecord> restored;const auto package=project::AlarmRuntimePackageCodec::encodeState(record);QVERIFY(project::AlarmRuntimePackageCodec::decodeState(package,project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);QCOMPARE(restored->checkpointBytes,record.checkpointBytes);
+    QVERIFY(project::AlarmRuntimePackageCodec::decodeState(package,project::ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);
+    alarm::AlarmTransitionRecord transition{1,r,*prepared.transition};const auto wire=alarm::encodeAlarmTransitionRecord(transition);QVERIFY(!wire.isEmpty());alarm::AlarmTransitionRecord original;QVERIFY(alarm::decodeAlarmTransitionRecord(wire,&original));QVERIFY(original.transition.identity.nodeId.isEmpty());QVERIFY(!alarm::encodeAlarmTransitionJson(original)["transition"].toObject().contains("point"));
+    auto tampered=QJsonDocument::fromJson(wire).object();auto event=tampered["transition"].toObject();event["nodeId"]="fake";tampered["transition"]=event;QVERIFY(!alarm::decodeAlarmTransitionRecord(QJsonDocument(tampered).toJson(QJsonDocument::Compact),&original));
+}
+void CalculatedAlarmTest::orderedPipelineCommitsAndGuardFailureClosesCurrent(){
+    auto state=std::make_shared<State>();app::CalculatedAlarmPipeline pipeline(factory(state));const auto allow=[] {return true;};
+    QVERIFY(pipeline.observe(evidence(1,false),allow,true));QTRY_VERIFY(pipeline.current(rule()));
+    // Evidence can retain one static snapshot input; only trusted boundary context suppresses transitions.
+    QVERIFY(pipeline.observe(evidence(2,true),allow,false));QTRY_VERIFY(pipeline.current(rule()));{QMutexLocker lock(&state->mutex);QCOMPARE(state->transitions.size(),1);}
+    quint64 version=0;QString occurrence;{QMutexLocker lock(&state->mutex);version=state->record->state.rowVersion;occurrence=state->record->state.occurrenceId;}
+    auto acknowledgement=pipeline.acknowledge(rule(),{occurrence,"operator","ack",{100,0}},version,allow);QTRY_VERIFY(acknowledgement.isFinished());QVERIFY(acknowledgement.result());
+    state->failWrite=true;QVERIFY(pipeline.observe(evidence(3,false),allow));QTRY_VERIFY(pipeline.failureCount()>0);QVERIFY(!pipeline.current(rule()));{QMutexLocker lock(&state->mutex);QCOMPARE(state->transitions.size(),2);QVERIFY(state->record->state.active);}
+    pipeline.stop();state->failWrite=false;pipeline.resume();QVERIFY(pipeline.observe(evidence(1,false,"restart"),allow,true));QTRY_VERIFY(pipeline.current(rule()));QVERIFY(!state->wrongThread);pipeline.stop();
+}
+void CalculatedAlarmTest::executionFenceImmediatelyClosesCurrentAndAcknowledgement(){
+    auto state=std::make_shared<State>();std::atomic<bool> live{true};app::CalculatedAlarmPipeline pipeline(factory(state));const auto proof=[&]{return live.load();};
+    QVERIFY(pipeline.observe(evidence(1,false),proof,true));QTRY_VERIFY(pipeline.current(rule()));QVERIFY(pipeline.observe(evidence(2,true),proof));QTRY_VERIFY(pipeline.current(rule()));
+    const auto writes=state->writes.load();quint64 version=0;QString occurrence;{QMutexLocker lock(&state->mutex);version=state->record->state.rowVersion;occurrence=state->record->state.occurrenceId;}
+    // A harmless duplicate keeps the last committed live state, without another write.
+    QVERIFY(pipeline.observe(evidence(2,true),proof));QTRY_VERIFY(pipeline.current(rule()));QCOMPARE(state->writes.load(),writes);
+    live=false;QVERIFY(!pipeline.current(rule()));auto denied=pipeline.acknowledge(rule(),{occurrence,"operator","expired-execution-ack",{100,0}},version,[]{return true;});QTRY_VERIFY(denied.isFinished());QVERIFY(!denied.result());QCOMPARE(state->writes.load(),writes);pipeline.stop();
+}
+void CalculatedAlarmTest::boundedOverflowRequiresResumeAndDoesNotDropIntoCurrent(){
+    auto state=std::make_shared<State>();state->holdWrite=true;app::CalculatedAlarmPipeline pipeline(factory(state));QVERIFY(pipeline.observe(evidence(1,false),[] {return true;},true));QVERIFY(state->entered.tryAcquire(1,3000));
+    for(quint64 i=2;i<quint64(app::CalculatedAlarmPipeline::MaximumPendingJobs)+2;++i)QVERIFY(pipeline.observe(evidence(i,bool(i%2)),[] {return true;}));
+    QVERIFY(!pipeline.observe(evidence(999,true),[] {return true;}));QVERIFY(pipeline.rejectedCount()>0);QVERIFY(!pipeline.current(rule()));state->release.release();pipeline.stop();QVERIFY(!pipeline.current(rule()));
+    pipeline.resume();QVERIFY(pipeline.observe(evidence(1,false,"new"),[] {return true;},true));QTRY_VERIFY(pipeline.current(rule()));pipeline.stop();
+}
+QTEST_GUILESS_MAIN(CalculatedAlarmTest)
+#include "test_calculated_alarm_pipeline.moc"

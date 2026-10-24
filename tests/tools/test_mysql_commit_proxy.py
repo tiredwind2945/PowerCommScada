@@ -30,7 +30,15 @@ class ProxyTest(unittest.TestCase):
     def test_rollback_cannot_select_an_unrelated_later_commit(self):
         self.exercise("before_commit", 2, False, True, True)
 
-    def exercise(self, mode, expected_commits, acknowledged, attributes=False, rollback=False):
+    def test_observation_input_commit_selection(self):
+        self.exercise("before_commit", 1, False, selection="observations")
+        self.exercise("after_commit", 2, True, selection="observations")
+
+    def test_observation_install_commit_selection(self):
+        self.exercise("before_commit", 1, False, selection="observation_installations")
+        self.exercise("after_commit", 2, True, selection="observation_installations")
+
+    def exercise(self, mode, expected_commits, acknowledged, attributes=False, rollback=False, selection="scope"):
         with tempfile.TemporaryDirectory(prefix="mysql-commit-proxy-") as temp:
             listener = socket.socket()
             listener.bind(("127.0.0.1", 0))
@@ -50,13 +58,18 @@ class ProxyTest(unittest.TestCase):
             server = threading.Thread(target=serve, daemon=True)
             server.start()
             evidence = Path(temp) / "fault.json"
-            proxy = ScopeCommitProxy(listener.getsockname()[1], mode, evidence)
+            proxy = ScopeCommitProxy(listener.getsockname()[1], mode, evidence, selection=selection)
             try:
                 with socket.create_connection(("127.0.0.1", proxy.port), timeout=3) as client:
                     if attributes:
                         client.sendall(frame((1 << 27).to_bytes(4, "little") + bytes(29)))
                         self.assertEqual(_packet(client)[4], 0)
-                    marker = frame(b"\x16UPDATE project_scope_security_heads SET revision_id=?,graph_version=?,pending_publication_id=NULL WHERE project_id=?")
+                    sql = b"UPDATE project_scope_security_heads SET revision_id=?,graph_version=?,pending_publication_id=NULL WHERE project_id=?"
+                    if selection == "observations":
+                        sql = b"UPDATE recovery_observation_streams SET next_sequence=?,row_version=? WHERE stream_id=?"
+                    elif selection == "observation_installations":
+                        sql = b"INSERT INTO recovery_observation_installations(installation_id,operation_id) VALUES(?,?)"
+                    marker = frame(b"\x16" + sql)
                     for index in range(2):
                         client.sendall(marker)
                         self.assertEqual(_packet(client)[4], 0)

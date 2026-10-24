@@ -14,7 +14,7 @@ export function projectAuxiliarySnapshot({directory,revisionId,projectName='',po
     // by equipment names; point identity and raw typed-value formatting stay intact.
     const temperature=values.find(row=>row.analog&&['C','℃','°C'].includes(row.unit)),humidity=values.find(row=>row.analog&&row.unit==='%');
     const type=temperature&&humidity?'sensor':values.some(row=>row.analog)?'quantity':'status';
-    const module=moduleFor(device),related=(alarms||[]).filter(record=>device.pointBindings.some(binding=>binding.pointId===record.rule.pointId));
+    const module=moduleFor(device),related=(alarms||[]).filter(record=>!['nodeConnectionLost','channelConnectionLost','crossPoint'].includes(record.rule.kind)&&device.pointBindings.some(binding=>binding.pointId===record.rule.pointId));
     const uncertain=related.some(record=>!record.state.synchronized||record.state.indeterminate),current=values.length>0&&values.every(row=>row.current)&&!uncertain;
     const active=related.some(record=>record.state.active&&record.state.synchronized&&!record.state.indeterminate);
     const specialized=projectMonitoring(device,values,directory,{preview});
@@ -34,5 +34,5 @@ export function projectAuxiliarySnapshot({directory,revisionId,projectName='',po
   const sites=Object.fromEntries(directory.stations.map(station=>[station.stationId,{name:station.name,code:station.code,modules:auxiliaryModules.filter(module=>enabled.includes(module.id)&&(directory.auxiliaryPresentation||devices.some(device=>device.stationId===station.stationId&&device.module===module.id))).map(module=>module.id)}]));
   if(!Object.keys(sites).length)sites.empty={name:projectName||'工程',code:'',modules:[]};
   const visible=scopedAlarms(alarms||[],directory.equipment).map(record=>({id:record.rule.ruleId,device:devices.find(device=>device.readings.some(row=>row.pointId===record.rule.pointId))?.id,title:conditionNames[record.rule.kind]||record.rule.ruleId,severity:record.state.synchronized&&!record.state.indeterminate?(['major','critical'].includes(record.rule.severity)?'danger':'warning'):'neutral',shelvingActive:record.state.shelvingActive===true,level:severityLabel(record.rule),guidance:record.rule.guidance||'',time:'时间见记录',state:record.state.active?'active':'recovered',ack:record.state.acknowledged,record})).filter(record=>record.device);
-  return {projectId:directory.projectId,projectName,revisionId,preview,sites,devices,alarms:visible,alarmReady:!preview&&alarms!==null,alarmUncertain:(alarms||[]).some(record=>!record.state.synchronized||record.state.indeterminate),alarmMessage:preview?'草稿预览不读取运行告警':alarmMessage,message};
+  return {projectId:directory.projectId,projectName,revisionId,preview,sites,devices,alarms:visible,alarmReady:!preview&&alarms!==null,alarmUncertain:(alarms||[]).some(record=>!record.state.synchronized||record.state.indeterminate),alarmMessage:preview?'草稿预览不读取运行告警':alarmMessage||((alarms||[]).some(record=>['nodeConnectionLost','channelConnectionLost','crossPoint'].includes(record.rule.kind)&&(record.state.active||record.state.occurrenceId&&!record.state.acknowledged))?'节点、通道连接及跨点组合告警需在告警中心核查，不等同设备单点告警。':''),message};
 }

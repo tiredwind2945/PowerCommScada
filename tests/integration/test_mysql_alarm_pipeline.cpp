@@ -3,6 +3,9 @@
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 
 #include <QElapsedTimer>
+#include <atomic>
+#include "powercommscada/app/ForwardChannelStateMonitor.h"
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "powercommscada/alarm/AlarmRuleRecord.h"
@@ -206,12 +209,234 @@ void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision
         maintenance.shelving->operationId="release-maintenance";maintenance.shelving->until=maintenance.shelving->time;
         operation=pipeline.acknowledge(compound,maintenance,saved.value()->state.rowVersion,[]{return true;});operation.waitForFinished();QVERIFY(operation.result());
         QTRY_VERIFY(!pipeline.automationPermit(trigger).isEmpty());QVERIFY(pipeline.automationPermit(trigger)!=permit);
+        // Node connection evidence runs independently from point availability.
+        auto nodeRule=delayed;nodeRule.ruleId="node-connection";nodeRule.kind=alarm::AlarmConditionKind::NodeConnectionLost;
+        nodeRule.severity="warning";nodeRule.recoveryDelayMillis=0;nodeRule.activationDelayMillis=500;
+        conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(nodeRule)).object();
+        for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})conditions.remove(key);
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES('revision-2','node-connection','node-1','v1','point-1','binding-1','channel-1',1,?,1)");
+        sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        const auto observed=[&](quint64 epoch,bool connected,integration::forward_::ForwardSessionCloseReason reason=integration::forward_::ForwardSessionCloseReason::TransportDisconnected){
+            app::ForwardNodeConnectionObservation o;o.sessionEpoch=epoch;o.observedTime=QDateTime::currentDateTimeUtc();
+            o.status=connected?app::ForwardNodeConnectionObservation::Status::Connected:app::ForwardNodeConnectionObservation::Status::Disconnected;
+            o.disconnectReason=connected?integration::forward_::ForwardSessionCloseReason::None:reason;
+            return pipeline.observeConnection("pipeline-project","revision-2","node-1",o);
+        };
+        const auto nodeActive=[&]{auto r=reader->findState(nodeRule);return r&&r.value()&&r.value()->state.active;};
+        QVERIFY(observed(100,true));QTRY_COMPARE(pipeline.pendingJobs(),0);QVERIFY(pipeline.current(nodeRule));
+        QVERIFY(observed(100,false));QTRY_COMPARE(pipeline.pendingJobs(),0);
+        QVERIFY(pipeline.stale("pipeline-project","node-1"));QTRY_COMPARE(pipeline.pendingJobs(),0);
+        QTRY_VERIFY_WITH_TIMEOUT(nodeActive(),4000);QVERIFY(pipeline.current(nodeRule));
+        auto nodeState=reader->findState(nodeRule);QVERIFY(nodeState&&nodeState.value());QVERIFY(!nodeState.value()->state.lastPoint);
+        alarm::AlarmAcknowledgement nodeAck{nodeState.value()->state.occurrenceId,"operator","node-ack",{QDateTime::currentSecsSinceEpoch(),0}};
+        auto nodeOperation=pipeline.acknowledge(nodeRule,nodeAck,nodeState.value()->state.rowVersion,[]{return true;});nodeOperation.waitForFinished();QVERIFY(nodeOperation.result());
+        QVERIFY(observed(101,true));QTRY_VERIFY_WITH_TIMEOUT(!nodeActive(),4000);QTRY_COMPARE(pipeline.pendingJobs(),0);
+        nodeState=reader->findState(nodeRule);QVERIFY(nodeState&&nodeState.value());QVERIFY(nodeState.value()->state.acknowledged);
+        auto nodeEvents=reader->listTransitions(u"pipeline-project",u"revision-2",u"node-connection",100);QVERIFY(nodeEvents);QCOMPARE(nodeEvents.value().size(),3);
+        for(const auto &event:nodeEvents.value())QVERIFY(event.transition.connection);
+        QVERIFY(observed(101,false,integration::forward_::ForwardSessionCloseReason::ConfigurationChanged));QTRY_COMPARE(pipeline.pendingJobs(),0);QTest::qWait(700);QVERIFY(!nodeActive());
+        nodeState=reader->findState(nodeRule);QVERIFY(nodeState&&nodeState.value());QVERIFY(nodeState.value()->state.indeterminate);
+        QVERIFY(observed(102,true));QTRY_COMPARE(pipeline.pendingJobs(),0);
+        QVERIFY(observed(102,false));QTRY_COMPARE(pipeline.pendingJobs(),0);
+        QVERIFY(observed(103,true));QTRY_COMPARE(pipeline.pendingJobs(),0);QTest::qWait(700);QVERIFY(!nodeActive());
+        // Audit failure rolls back both the node activation and immutable transition.
+        const auto failuresBefore=pipeline.failureCount();
+        QVERIFY(sql.exec("CREATE TRIGGER node_alarm_audit_fault BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='node alarm injected audit fault'"));
+        QVERIFY(observed(103,false));QTRY_COMPARE(pipeline.pendingJobs(),0);
+        QTRY_VERIFY_WITH_TIMEOUT(pipeline.failureCount()>failuresBefore,4000);QVERIFY(!nodeActive());
+        nodeState=reader->findState(nodeRule);QVERIFY(nodeState&&nodeState.value());QVERIFY(nodeState.value()->state.pendingActive);
+        nodeEvents=reader->listTransitions(u"pipeline-project",u"revision-2",u"node-connection",100);QVERIFY(nodeEvents);QCOMPARE(nodeEvents.value().size(),3);
+        QVERIFY(sql.exec("DROP TRIGGER node_alarm_audit_fault"));
+        QVERIFY(observed(104,true));QTRY_COMPARE(pipeline.pendingJobs(),0);QVERIFY(!nodeActive());QVERIFY(pipeline.current(nodeRule));
         reader.reset();
         QElapsedTimer stopping; stopping.start();
         pipeline.stop();
         QVERIFY(stopping.elapsed() < 2000);
         QCOMPARE(connections(), 1);
+        // New published revision: two actual points, one conditional gate.
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('revision-3','pipeline-project','revision-2',3,'published','inhibition',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='revision-3' WHERE project_id='pipeline-project'"));
+        auto target=delayed;target.ruleId="gated";target.configRevision="revision-3";target.activationDelayMillis=0;target.recoveryDelayMillis=0;target.severity="warning";
+        auto condition=target;condition.ruleId="condition";condition.pointId="condition-point";condition.bindingId="condition-binding";
+        target.inhibition=alarm::AlarmInhibition{condition.ruleId,condition.pointId,condition.bindingId,condition.channelId};
+        for(const auto &rule:{condition,target}){
+            auto payload=QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();
+            for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})payload.remove(key);
+            sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES(?,?,?,?,?,?,?,1,?,1)");
+            for(const auto &value:{rule.configRevision,rule.ruleId,rule.nodeId,rule.ruleVersion,rule.pointId,rule.bindingId,rule.channelId})sql.addBindValue(value);
+            sql.addBindValue(QJsonDocument(payload).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        }
+        QVector<QString> permits;QVector<alarm::AlarmTransition> dispatched;std::atomic_int notified{0};app::AlarmPipeline *running=nullptr;
+        app::AlarmPipeline conditional(settings,std::make_shared<app::EnvironmentSecretProvider>(),{},nullptr,
+            [&](const auto &event,quint64){if(event.kind==alarm::AlarmTransitionKind::Activated&&event.ruleId==target.ruleId){dispatched.append(event);permits.append(running->automationPermit(event));++notified;}});
+        running=&conditional;
+        auto complete=snapshot("revision-3");auto second=complete.points["point-1"];second.pointId=condition.pointId;second.bindingId=condition.bindingId;
+        complete.points.insert(second.pointId,second);complete.sourceGenerations.insert(second.bindingId,1);
+        QVERIFY(conditional.boundary(std::make_shared<realtime::PointPartitionSnapshot>(complete)));QTRY_COMPARE(conditional.pendingJobs(),0);
+        QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Allowed);QCOMPARE(notified.load(),0);
+        quint64 seq=0;
+        const auto sample=[&](bool source,bool value,bool bad=false){
+            auto b=batch(++seq,"revision-3");auto &p=b.updates[0].point;if(source){p.pointId=condition.pointId;p.bindingId=condition.bindingId;}
+            p.value=value;p.receivedTime={100+qint64(seq),0};if(bad)p.quality.validity=realtime::Validity::Bad;return b;
+        };
+        // Target activates before condition in the same job: retain its event,
+        // but never publish a candidate using the pre-batch allowed gate.
+        auto together=sample(false,true),blocked=sample(true,true);together.updates+=blocked.updates;
+        QVERIFY(conditional.live(together));QTRY_COMPARE(conditional.pendingJobs(),0);
+        QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Suppressed);QCOMPARE(notified.load(),0);
+        auto actual=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(actual);auto read=actual.takeValue();
+        auto retained=read->listTransitions(u"pipeline-project",u"revision-3",u"gated",100);QVERIFY(retained);QCOMPARE(retained.value().size(),1);
+        QVERIFY(conditional.live(sample(false,false)));QTRY_COMPARE(conditional.pendingJobs(),0);
+        auto suppressedTarget=sample(false,true),releasedLater=sample(true,false);suppressedTarget.updates+=releasedLater.updates;
+        QVERIFY(conditional.live(suppressedTarget));QTRY_COMPARE(conditional.pendingJobs(),0);
+        // It activated while suppression was still true. A later release in
+        // this same batch cannot turn that historical activation into work.
+        QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Allowed);QCOMPARE(notified.load(),0); // No replay.
+        QVERIFY(conditional.live(sample(false,false)));QTRY_COMPARE(conditional.pendingJobs(),0);
+        QVERIFY(conditional.live(sample(false,true)));QTRY_COMPARE(conditional.pendingJobs(),0);QTRY_COMPARE(notified.load(),1);QVERIFY(!permits[0].isEmpty());
+        const auto oldPermit=permits[0];const auto event=dispatched[0];
+        QVERIFY(conditional.live(sample(true,true)));QTRY_COMPARE(conditional.pendingJobs(),0);QVERIFY(conditional.automationPermit(event).isEmpty());
+        QVERIFY(conditional.live(sample(true,false)));QTRY_COMPARE(conditional.pendingJobs(),0);
+        QVERIFY(!conditional.automationPermit(event).isEmpty());QVERIFY(conditional.automationPermit(event)!=oldPermit);QCOMPARE(notified.load(),1);
+        QVERIFY(conditional.live(sample(true,false,true)));QTRY_COMPARE(conditional.pendingJobs(),0);
+        QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Unknown);QVERIFY(conditional.automationPermit(event).isEmpty());
+        QVERIFY(conditional.stale("pipeline-project","node-1"));QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Unknown);
+        QTRY_COMPARE(conditional.pendingJobs(),0);conditional.stop();read.reset();
+        // A two-point combination is independently durable, with actual
+        // source checkpoints and no composite automatic-action callback.
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('revision-4','pipeline-project','revision-3',4,'published','cross-point',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='revision-4' WHERE project_id='pipeline-project'"));
+        auto a=target;a.inhibition.reset();a.configRevision="revision-4";a.ruleId="cross-a";
+        auto b=a;b.ruleId="cross-b";b.pointId="cross-point-b";b.bindingId="cross-binding-b";b.kind=alarm::AlarmConditionKind::IntegerHigh;b.threshold=10;b.hysteresis=2;b.activationDelayMillis=300;
+        auto combined=a;combined.ruleId="cross-all";combined.kind=alarm::AlarmConditionKind::CrossPoint;
+        combined.inputs={{a.ruleId,a.pointId,a.bindingId,a.channelId},{b.ruleId,b.pointId,b.bindingId,b.channelId}};
+        for(const auto &rule:{a,b,combined}){
+            auto payload=QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();
+            for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})payload.remove(key);
+            sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES(?,?,?,?,?,?,?,1,?,1)");
+            for(const auto &value:{rule.configRevision,rule.ruleId,rule.nodeId,rule.ruleVersion,rule.pointId,rule.bindingId,rule.channelId})sql.addBindValue(value);
+            sql.addBindValue(QJsonDocument(payload).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        }
+        std::atomic_int compositeCallbacks{0};app::AlarmPipeline cross(settings,std::make_shared<app::EnvironmentSecretProvider>(),{},nullptr,[&](const auto &event,quint64){if(event.ruleId==combined.ruleId)++compositeCallbacks;});
+        auto crossSnapshot=snapshot("revision-4");auto analog=crossSnapshot.points["point-1"];analog.pointId=b.pointId;analog.bindingId=b.bindingId;analog.value=qint64(0);
+        crossSnapshot.points[b.pointId]=analog;crossSnapshot.sourceGenerations[b.bindingId]=1;
+        QVERIFY(cross.boundary(std::make_shared<realtime::PointPartitionSnapshot>(crossSnapshot)));QTRY_COMPARE(cross.pendingJobs(),0);QVERIFY(cross.current(combined));
+        auto crossReaderResult=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(crossReaderResult);auto crossReader=crossReaderResult.takeValue();
+        quint64 crossSequence=0;const auto crossSample=[&](bool integer,qint64 value,bool bad=false){auto sample=batch(++crossSequence,"revision-4");auto &p=sample.updates[0].point;
+            if(integer){p.pointId=b.pointId;p.bindingId=b.bindingId;p.value=value;}else p.value=bool(value);p.receivedTime={100+qint64(crossSequence),0};if(bad)p.quality.validity=realtime::Validity::Bad;return sample;};
+        const auto crossState=[&]{auto result=crossReader->findState(combined);return result&&result.value()?result.value():std::optional<alarm::AlarmRuntimeRecord>{};};
+        QVERIFY(cross.live(crossSample(false,1)));QTRY_COMPARE(cross.pendingJobs(),0);QVERIFY(crossState()&&!crossState()->state.active);
+        QVERIFY(cross.live(crossSample(true,12)));QTRY_COMPARE(cross.pendingJobs(),0);
+        QTRY_VERIFY_WITH_TIMEOUT(crossState()&&crossState()->state.active,4000);QCOMPARE(compositeCallbacks.load(),0);QVERIFY(crossState()->state.composite);
+        auto crossEvents=crossReader->listTransitions(u"pipeline-project",u"revision-4",u"cross-all",100);QVERIFY(crossEvents);QCOMPARE(crossEvents.value().size(),1);
+        QCOMPARE(crossEvents.value()[0].transition.inputId,QString("cross-point-elapsed"));QCOMPARE(crossEvents.value()[0].transition.point.receivedTime.seconds,qint64(101));
+        auto beforeAck=*crossState();auto acknowledged=cross.acknowledge(combined,{beforeAck.state.occurrenceId,"operator","cross-ack",{200,0}},beforeAck.state.rowVersion,[]{return true;});
+        QTRY_VERIFY(acknowledged.isFinished());QVERIFY(acknowledged.result());QVERIFY(crossState()->state.acknowledged);
+        QVERIFY(cross.live(crossSample(true,9)));QTRY_COMPARE(cross.pendingJobs(),0);QVERIFY(crossState()->state.active);
+        QVERIFY(cross.live(crossSample(false,1,true)));QTRY_COMPARE(cross.pendingJobs(),0);QVERIFY(crossState()->state.active&&crossState()->state.indeterminate);
+        QVERIFY(cross.live(crossSample(false,0)));QTRY_COMPARE(cross.pendingJobs(),0);QVERIFY(!crossState()->state.active&&crossState()->state.acknowledged);
+        crossEvents=crossReader->listTransitions(u"pipeline-project",u"revision-4",u"cross-all",100);QVERIFY(crossEvents);QCOMPARE(crossEvents.value().size(),3);
+        const auto originalVersion=crossState()->state.rowVersion;
+        QVERIFY(sql.exec("CREATE TRIGGER cross_commit_fault BEFORE UPDATE ON alarm_runtime_states FOR EACH ROW BEGIN IF NEW.rule_id='cross-all' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cross-point injected commit fault'; END IF; END"));
+        QVERIFY(cross.live(crossSample(false,1)));QTRY_COMPARE(cross.pendingJobs(),0);QTRY_VERIFY(cross.failureCount()>0);
+        QVERIFY(!crossState()->state.active);QCOMPARE(crossState()->state.rowVersion,originalVersion);
+        crossEvents=crossReader->listTransitions(u"pipeline-project",u"revision-4",u"cross-all",100);QVERIFY(crossEvents);QCOMPARE(crossEvents.value().size(),3);
+        QVERIFY(sql.exec("DROP TRIGGER cross_commit_fault"));QVERIFY(!cross.current(combined));cross.stop();
+        app::AlarmPipeline restarted(settings,std::make_shared<app::EnvironmentSecretProvider>(),{});
+        crossSnapshot.nextSequence=crossSequence+1;crossSnapshot.points["point-1"].value=true;crossSnapshot.points["point-1"].receivedTime={100+qint64(crossSequence),0};crossSnapshot.points[b.pointId].value=qint64(9);crossSnapshot.points[b.pointId].receivedTime={103,0};
+        QVERIFY(restarted.boundary(std::make_shared<realtime::PointPartitionSnapshot>(crossSnapshot)));QTRY_COMPARE(restarted.pendingJobs(),0);QVERIFY(restarted.current(combined));
+        QVERIFY(crossState()->state.active);crossEvents=crossReader->listTransitions(u"pipeline-project",u"revision-4",u"cross-all",100);QVERIFY(crossEvents);QCOMPARE(crossEvents.value().size(),3);
+        restarted.stop();crossReader.reset();QCOMPARE(compositeCallbacks.load(),0);
         QVERIFY(!pipeline.live(batch(2, "revision-2")));
+
+        // Channel proof -> production worker -> native SQL state/transition/audit.
+        qInfo("Channel alarm SQL lifecycle regression");
+        QVERIFY(sql.exec("INSERT INTO projects VALUES ('channel-project','通道回归','active','channel-revision',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('channel-revision','channel-project',NULL,1,'published','channel',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        alarm::AlarmRule channelRule;channelRule.projectId="channel-project";channelRule.configRevision="channel-revision";
+        channelRule.nodeId="channel-node";channelRule.pointId="anchor";channelRule.bindingId="anchor-binding";channelRule.channelId="channel";
+        channelRule.ruleId="channel-loss";channelRule.ruleVersion="v1";channelRule.kind=alarm::AlarmConditionKind::ChannelConnectionLost;
+        channelRule.severity="warning";channelRule.activationDelayMillis=500;
+        auto channelConditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(channelRule)).object();
+        for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})channelConditions.remove(key);
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES('channel-revision','channel-loss','channel-node','v1','anchor','anchor-binding','channel',1,?,1)");
+        sql.addBindValue(QJsonDocument(channelConditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        auto channelConnected=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(channelConnected);auto channelReader=channelConnected.takeValue();
+        std::atomic<qint64> channelClock{0};app::ForwardChannelStateMonitor channelMonitor([&]{return channelClock.load();});
+        QVERIFY(channelMonitor.reset({"channel-node"}));QVERIFY(channelMonitor.begin("channel-node",7));
+        quint64 channelSequence=0;
+        const auto channelSample=[&](const QString &state,quint64 generation=1){
+            QJsonObject value{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ChannelStateBatch"},
+                {"projectId",channelRule.projectId},{"nodeId",channelRule.nodeId},{"instanceId","channel-forward"},
+                {"configRevision",channelRule.configRevision},{"sessionEpoch","7"},{"sequence",QString::number(++channelSequence)},
+                {"requestId","50eb1fd8-1334-442f-a228-897852c0898d"},{"sampledTime",QJsonObject{{"seconds","100"},{"nanos",123456789}}},
+                {"channels",QJsonArray{QJsonObject{{"channelId","channel"},{"generation",QString::number(generation)},{"state",state}}}}};
+            return channelMonitor.accept(value);
+        };
+        std::atomic_int channelValidityCap{6000};
+        const auto channelRead=[&](const alarm::AlarmRule &r){
+            auto result=channelMonitor.read(r.nodeId,r.projectId,r.configRevision,r.channelId);
+            if(result["status"]=="current")result["validForMillis"]=qMin(result["validForMillis"].toInt(),channelValidityCap.load());
+            return result;
+        };
+        app::AlarmPipeline channels(settings,std::make_shared<app::EnvironmentSecretProvider>(),{},nullptr,{},channelRead);
+        const auto channelState=[&]{auto r=channelReader->findState(channelRule);return r&&r.value()?r.value():std::optional<alarm::AlarmRuntimeRecord>{};};
+        const auto channelEvents=[&]{auto r=channelReader->listTransitions(u"channel-project",u"channel-revision",u"channel-loss",100);return r?r.value():QVector<alarm::AlarmTransitionRecord>{};};
+        const auto channelObserve=[&]{return channels.observeChannels(channelRule.projectId,channelRule.configRevision,channelRule.nodeId);};
+        QVERIFY(channelSample("disconnected"));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        QVERIFY(channelState());QVERIFY(channelState()->state.indeterminate);QVERIFY(channelEvents().isEmpty());
+        QVERIFY(channelSample("running"));QVERIFY(channelObserve());QTRY_VERIFY(channels.current(channelRule));
+        QVERIFY(channelSample("disconnected"));QVERIFY(channelObserve());QTRY_VERIFY_WITH_TIMEOUT(channelState()&&channelState()->state.active,3000);
+        QTRY_COMPARE(channels.pendingJobs(),0);QCOMPARE(channelEvents().size(),1);QVERIFY(channelState()->state.connection->channel);
+        QVERIFY(channels.automationPermit(channelEvents()[0].transition).isEmpty());
+        auto currentChannel=channelState();alarm::AlarmAcknowledgement channelAck{currentChannel->state.occurrenceId,"operator","channel-ack",{QDateTime::currentSecsSinceEpoch()+1,0}};
+        auto channelOperation=channels.acknowledge(channelRule,channelAck,currentChannel->state.rowVersion,[]{return true;});channelOperation.waitForFinished();QVERIFY(channelOperation.result());
+        QVERIFY(channelSample("running"));QVERIFY(channelObserve());QTRY_VERIFY(channelState()&&!channelState()->state.active);QVERIFY(channelState()->state.acknowledged);QCOMPARE(channelEvents().size(),3);
+        QVERIFY(channelSample("disconnected"));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        QVERIFY(channelSample("stopped"));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);QTest::qWait(700);
+        QVERIFY(channelState()->state.indeterminate);QVERIFY(!channelState()->state.active);QCOMPARE(channelEvents().size(),3);
+        QVERIFY(channelSample("running",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        channelClock=6001;QTRY_VERIFY(!channelState()->state.synchronized);QTest::qWait(700);QCOMPARE(channelEvents().size(),3);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);QVERIFY(channelState()->state.indeterminate);
+        // A new probe must not bridge an expired prior window between timer polls.
+        channelValidityCap=400;
+        QVERIFY(channelSample("running",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);QVERIFY(channelState()->state.pendingActive);
+        QTest::qWait(450);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        QVERIFY(channelState()->state.indeterminate);QVERIFY(!channelState()->state.pendingActive);QTest::qWait(600);QCOMPARE(channelEvents().size(),3);
+        // Multiple fresh windows extend evidence validity without restarting the phase delay.
+        QVERIFY(channelSample("running",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);
+        for(int probe=0;probe<4;++probe){QTest::qWait(150);QVERIFY(channelSample("disconnected",2));QVERIFY(channelObserve());QTRY_COMPARE(channels.pendingJobs(),0);}
+        QTRY_VERIFY_WITH_TIMEOUT(channelState()->state.active,3000);
+        QTRY_COMPARE(channels.pendingJobs(),0);QCOMPARE(channelEvents().size(),4);
+        channelValidityCap=6000;
+        QCOMPARE(channels.failureCount(),quint64(0));
+        channels.stop();
+        app::AlarmPipeline channelRestart(settings,std::make_shared<app::EnvironmentSecretProvider>(),{},nullptr,{},channelRead);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelRestart.observeChannels(channelRule.projectId,channelRule.configRevision,channelRule.nodeId));
+        QTRY_COMPARE(channelRestart.pendingJobs(),0);QVERIFY(channelState()->state.active);QVERIFY(channelState()->state.indeterminate);QCOMPARE(channelEvents().size(),4);
+        QVERIFY(channelSample("running",2));QVERIFY(channelRestart.observeChannels(channelRule.projectId,channelRule.configRevision,channelRule.nodeId));
+        QTRY_VERIFY(!channelState()->state.active);QCOMPARE(channelEvents().size(),5);
+        // The native adapter must discard SQL writes and audit together if proof expires at commit.
+        alarm::AlarmStateMachine direct(channelRule);QVERIFY(direct.restoreStale(channelState()->checkpointBytes));
+        auto original=*channelState();auto copyEvidence=*original.state.connection;
+        (*copyEvidence.channel)["sequence"]=QString::number(channelSequence+1);copyEvidence.observedTime={QDateTime::currentSecsSinceEpoch(),0};
+        auto candidate=direct.prepareConnection(copyEvidence,copyEvidence.observedTime);QCOMPARE(candidate.decision,alarm::AlarmDecision::Prepared);
+        const alarm::AlarmRuntimeRecord proposed{channelRule,candidate.state,direct.checkpoint(candidate)};
+        bool checked=false;const auto denied=channelReader->replaceStateGuarded(proposed,original.state.rowVersion,{},[&]{checked=true;return false;});
+        QVERIFY(checked);QVERIFY(!denied);QCOMPARE(denied.error().diagnosticCode,QString("ALARM_EVIDENCE_EXPIRED"));QCOMPARE(channelState()->state.rowVersion,original.state.rowVersion);QCOMPARE(channelEvents().size(),5);
+        // Audit failure cannot leave an active state or immutable occurrence.
+        QVERIFY(sql.exec("CREATE TRIGGER channel_audit_fault BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='channel audit injected fault'"));
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelRestart.observeChannels(channelRule.projectId,channelRule.configRevision,channelRule.nodeId));
+        QTRY_VERIFY_WITH_TIMEOUT(channelRestart.failureCount()>0,3000);QVERIFY(!channelState()->state.active);QCOMPARE(channelEvents().size(),5);
+        QVERIFY(sql.exec("DROP TRIGGER channel_audit_fault"));QTest::qWait(700);QCOMPARE(channelEvents().size(),5);
+        QVERIFY(channelSample("disconnected",2));QVERIFY(channelRestart.observeChannels(channelRule.projectId,channelRule.configRevision,channelRule.nodeId));
+        QTRY_COMPARE(channelRestart.pendingJobs(),0);QVERIFY(channelState()->state.indeterminate);QVERIFY(!channelState()->state.active);QCOMPARE(channelEvents().size(),5);
+        channelRestart.stop();channelReader.reset();
+
         fixture.close();
     }
     QSqlDatabase::removeDatabase(connectionName);

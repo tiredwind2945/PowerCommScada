@@ -26,7 +26,7 @@ public:
         project::BoundedPublicationPreparationWorker &publications,
         const integration::forward_::IRuntimeModelValidator &validator,
         ForwardIngress *ingress = nullptr,
-        QObject *parent = nullptr);
+        QObject *parent = nullptr,bool deferCommit=false);
     ~ForwardPublicationCoordinator() override;
 
     bool begin(QString publicationId, QString rawSessionToken,
@@ -36,6 +36,7 @@ signals:
     void aboutToActivate(const QString &projectId);
     void terminal(const project::PublicationTask &task);
     void blocked(QString diagnosticCode);
+    void batchMemberApplied(const project::PublicationTask &,const QJsonObject &proof);
 
 private:
     enum class Phase {
@@ -69,6 +70,7 @@ private:
     QString m_publicationId;
     QString m_rawSessionToken;
     Phase m_phase = Phase::Idle;
+    bool m_deferCommit=false;
 };
 
 } // namespace powercommscada::app

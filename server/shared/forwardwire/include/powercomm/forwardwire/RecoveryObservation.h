@@ -1,0 +1,143 @@
+#pragma once
+#include "ChannelState.h"
+#include <QCryptographicHash>
+#include <cmath>
+#include <limits>
+
+namespace PowerComm::ForwardWire::Recovery {
+inline constexpr qsizetype MaximumRecordBytes=64*1024;
+inline constexpr qsizetype MaximumBatchBytes=1024*1024;
+inline constexpr qsizetype MaximumBatchRecords=100;
+inline bool keys(const QJsonObject &o,std::initializer_list<const char*> names) {
+    if(o.size()!=qsizetype(names.size()))return false;
+    for(const auto name:names)if(!o.contains(QLatin1StringView(name)))return false;
+    return true;
+}
+inline bool signed64(const QJsonValue &v) {
+    if(!v.isString())return false;bool ok=false;const auto n=v.toString().toLongLong(&ok);
+    return ok&&QString::number(n)==v.toString();
+}
+inline bool quality(const QJsonValue &v) {
+    if(!v.isObject())return false;const auto o=v.toObject();
+    if(!keys(o,{"validity","freshness","test","substituted","raw"})
+        ||!QSet<QString>{"good","suspect","bad"}.contains(o["validity"].toString())
+        ||!QSet<QString>{"fresh","stale","unknown"}.contains(o["freshness"].toString())
+        ||!o["test"].isBool()||!o["substituted"].isBool())return false;
+    if(o["raw"].isNull())return true;
+    const auto raw=o["raw"].toObject();return o["raw"].isObject()&&keys(raw,{"protocol","bits"})
+        &&identifier(raw["protocol"].toString())&&uint64(raw["bits"],false);
+}
+inline bool typedValue(const QJsonValue &v) {
+    if(!v.isObject())return false;const auto o=v.toObject();const auto kind=o["kind"].toString();
+    if(kind=="decimal")return keys(o,{"kind","coefficient","scale"})&&signed64(o["coefficient"])
+        &&o["scale"].isDouble()&&o["scale"].toDouble()==o["scale"].toInt(-1)&&o["scale"].toInt(-1)>=0&&o["scale"].toInt(-1)<=18;
+    if(kind=="enumeration")return keys(o,{"kind","code"})&&o["code"].isString()&&!o["code"].toString().isEmpty()&&o["code"].toString().size()<=128;
+    if(!keys(o,{"kind","value"}))return false;
+    if(kind=="singlePoint")return o["value"].isBool();
+    if(kind=="doublePoint")return QSet<QString>{"intermediate","off","on","indeterminate"}.contains(o["value"].toString());
+    if(kind=="int64")return signed64(o["value"]);
+    if(kind=="uint64")return uint64(o["value"],false);
+    if(kind=="float64")return o["value"].isDouble()&&std::isfinite(o["value"].toDouble());
+    return kind=="text"&&o["value"].isString()&&o["value"].toString().size()<=4096;
+}
+inline bool sourceTime(const QJsonValue &v) {
+    if(v.isNull())return true;if(!v.isObject())return false;auto o=v.toObject();
+    if(!keys(o,{"seconds","nanos","precision","trust"}))return false;
+    const auto precision=o.take("precision").toString(),trust=o.take("trust").toString();
+    if(!instant(o)||!QSet<QString>{"trusted","untrusted"}.contains(trust)
+        ||!QSet<QString>{"second","millisecond","microsecond","nanosecond","unknown"}.contains(precision))return false;
+    const auto n=o["nanos"].toInt();return (precision!="second"||n==0)
+        &&(precision!="millisecond"||n%1000000==0)&&(precision!="microsecond"||n%1000==0);
+}
+inline bool point(const QJsonValue &v) {
+    if(!v.isObject())return false;const auto o=v.toObject();
+    if(!keys(o,{"pointId","bindingId","channelId","sourceGeneration","sequence","value","quality","sourceTime","receivedTime"}))return false;
+    for(const auto k:{"pointId","bindingId","channelId"})if(!identifier(o[k].toString()))return false;
+    return uint64(o["sourceGeneration"])&&uint64(o["sequence"])&&typedValue(o["value"])
+        &&quality(o["quality"])&&sourceTime(o["sourceTime"])&&instant(o["receivedTime"]);
+}
+inline bool context(const QJsonObject &o) {
+    if(!keys(o,{"projectId","nodeId","configRevision","captureId","monotonicEpoch"}))return false;
+    for(const auto k:{"projectId","nodeId","configRevision","captureId","monotonicEpoch"})
+        if(!identifier(o[k].toString()))return false;
+    return true;
+}
+inline bool recordV1(const QJsonObject &o) {
+    if(!keys(o,{"schemaVersion","streamId","sequence","context","kind","storeSequence","monotonicNanos","point","reason"})
+        ||o["schemaVersion"]!=QJsonValue(1)||!identifier(o["streamId"].toString())
+        ||!uint64(o["sequence"])||!o["context"].isObject()||!context(o["context"].toObject())
+        ||!uint64(o["storeSequence"],false)||!uint64(o["monotonicNanos"],false)
+        ||QJsonDocument(o).toJson(QJsonDocument::Compact).size()>MaximumRecordBytes)return false;
+    if(o["kind"]==QJsonValue("observation"))return point(o["point"])&&o["reason"]==QJsonValue("");
+    if(o["kind"]!=QJsonValue("gap")||!o["point"].isNull()
+        ||!QSet<QString>{"captureStarted","processInterrupted","capacityExceeded","storageFailure","sourceDiscontinuity","captureStopped"}.contains(o["reason"].toString()))return false;
+    return o["reason"]!=QJsonValue("captureStarted")||(o["sequence"]==QJsonValue("1")&&o["storeSequence"]==QJsonValue("0")&&o["monotonicNanos"]==QJsonValue("0"));
+}
+inline bool fence(const QJsonObject &o) {
+    if(!keys(o,{"schemaVersion","observedTime","previousSequence","previousMonotonicNanos","nodeState","sources","channels"})
+        ||o["schemaVersion"]!=QJsonValue(1)||!instant(o["observedTime"])||!uint64(o["previousSequence"],false)||!uint64(o["previousMonotonicNanos"],false)
+        ||!QSet<QString>{"running","unknown"}.contains(o["nodeState"].toString())||!o["sources"].isArray()||!o["channels"].isArray())return false;
+    if(o["previousSequence"]==QJsonValue("0")&&o["previousMonotonicNanos"]!=QJsonValue("0"))return false;
+    const auto sources=o["sources"].toArray(),channels=o["channels"].toArray();if(sources.isEmpty()||sources.size()>128||channels.isEmpty()||channels.size()>128)return false;
+    QSet<QString> channelIds,bindingIds;QString prior;
+    for(const auto &v:channels){if(!channel(v))return false;const auto id=v.toObject()["channelId"].toString();if(!prior.isEmpty()&&id<=prior)return false;prior=id;channelIds.insert(id);}
+    prior.clear();for(const auto &v:sources){if(!v.isObject())return false;const auto s=v.toObject();
+        if(!keys(s,{"pointId","bindingId","channelId","sourceGeneration","lastRawSequence","lastStoreSequence","lastMonotonicNanos","validity"})
+            ||!identifier(s["pointId"].toString())||!identifier(s["bindingId"].toString())||!channelIds.contains(s["channelId"].toString())
+            ||!uint64(s["sourceGeneration"],false)||!uint64(s["lastRawSequence"],false)||!uint64(s["lastStoreSequence"],false)||!uint64(s["lastMonotonicNanos"],false)
+            ||!QSet<QString>{"valid","invalid","unknown","baseline"}.contains(s["validity"].toString())||(!prior.isEmpty()&&s["pointId"].toString()<=prior)
+            ||bindingIds.contains(s["bindingId"].toString()))return false;
+        if(s["validity"]==QJsonValue("valid")&&(!s["sourceGeneration"].toString().toULongLong()||!s["lastStoreSequence"].toString().toULongLong()||!s["lastRawSequence"].toString().toULongLong()))return false;
+        if(s["validity"]==QJsonValue("baseline")&&(!s["sourceGeneration"].toString().toULongLong()||s["lastRawSequence"]!=QJsonValue("0")||s["lastStoreSequence"]!=QJsonValue("0")||s["lastMonotonicNanos"]!=QJsonValue("0")))return false;
+        prior=s["pointId"].toString();bindingIds.insert(s["bindingId"].toString());
+    }
+    return true;
+}
+inline bool sourcePositions(const QJsonObject &positions,quint64 next,quint64 store,quint64 mono) {
+    if(positions.size()>128)return false;QSet<QString> bindings;
+    for(auto it=positions.constBegin();it!=positions.constEnd();++it){const auto o=it.value().toObject();if(!it.value().isObject()||!keys(o,{"pointId","bindingId","channelId","sourceGeneration","lastRawSequence","lastStoreSequence","lastMonotonicNanos"})||o["pointId"]!=QJsonValue(it.key())||!identifier(it.key())||!identifier(o["bindingId"].toString())||!identifier(o["channelId"].toString())||bindings.contains(o["bindingId"].toString()))return false;
+        for(const auto key:{"sourceGeneration","lastRawSequence","lastStoreSequence"})if(!uint64(o[key]))return false;
+        if(!uint64(o["lastMonotonicNanos"],false)||o["lastRawSequence"].toString().toULongLong()>=next||o["lastStoreSequence"].toString().toULongLong()>store||o["lastMonotonicNanos"].toString().toULongLong()>mono)return false;bindings.insert(o["bindingId"].toString());
+    }return true;
+}
+inline bool record(const QJsonObject &o) {
+    if(o["schemaVersion"]==QJsonValue(1))return recordV1(o);
+    if(o["schemaVersion"]!=QJsonValue(2)||!o.contains("fence"))return false;
+    auto original=o;original.remove("fence");original["schemaVersion"]=1;
+    if(o["kind"]==QJsonValue("observation")||o["kind"]==QJsonValue("gap"))return o["fence"].isNull()&&recordV1(original);
+    if(!keys(o,{"schemaVersion","streamId","sequence","context","kind","storeSequence","monotonicNanos","point","reason","fence"})
+        ||(o["kind"]!=QJsonValue("clockFence")&&o["kind"]!=QJsonValue("sourceValidity"))||!identifier(o["streamId"].toString())||!uint64(o["sequence"])
+        ||!context(o["context"].toObject())||!uint64(o["storeSequence"],false)||!uint64(o["monotonicNanos"],false)||!o["point"].isNull()||o["reason"]!=QJsonValue("")
+        ||!o["fence"].isObject()||!fence(o["fence"].toObject())||QJsonDocument(o).toJson(QJsonDocument::Compact).size()>MaximumRecordBytes)return false;
+    const auto f=o["fence"].toObject();if(f["previousSequence"].toString().toULongLong()>=o["sequence"].toString().toULongLong()||f["previousMonotonicNanos"].toString().toULongLong()>o["monotonicNanos"].toString().toULongLong())return false;
+    for(const auto &v:f["sources"].toArray()){const auto s=v.toObject();if(s["lastRawSequence"].toString().toULongLong()>=o["sequence"].toString().toULongLong()||s["lastStoreSequence"].toString().toULongLong()>o["storeSequence"].toString().toULongLong()||s["lastMonotonicNanos"].toString().toULongLong()>o["monotonicNanos"].toString().toULongLong())return false;}
+    return true;
+}
+inline QByteArray encode(const QJsonObject &o){return QJsonDocument(o).toJson(QJsonDocument::Compact);}
+inline QByteArray digest(const QJsonObject &o){return QCryptographicHash::hash(encode(o),QCryptographicHash::Sha256).toHex();}
+inline bool batch(const QJsonObject &o){
+    if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","records"})
+        ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationBatch")||!uint64(o["sessionEpoch"])||!o["records"].isArray())return false;
+    for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId"})if(!identifier(o[k].toString()))return false;
+    const auto rows=o["records"].toArray();if(rows.isEmpty()||rows.size()>MaximumBatchRecords||encode(o).size()>MaximumBatchBytes)return false;quint64 next=0;
+    for(const auto &v:rows){if(!v.isObject()||!record(v.toObject()))return false;const auto r=v.toObject(),c=r["context"].toObject();const auto n=r["sequence"].toString().toULongLong();
+        if(r["schemaVersion"]!=o["schemaVersion"]||r["streamId"]!=o["streamId"]||c["projectId"]!=o["projectId"]||c["nodeId"]!=o["nodeId"]||n==std::numeric_limits<quint64>::max()||(next&&n!=next))return false;next=n+1;}
+    return true;
+}
+inline QJsonObject receipt(const QJsonObject &batch,const QString &checkpoint,quint64 next){auto o=batch;o.remove("records");o["messageType"]="RecoveryObservationAck";o["nextSequence"]=QString::number(next);o["checkpointId"]=checkpoint;o["level"]="locallyPersisted";return o;}
+inline bool ack(const QJsonObject &o){if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","nextSequence","checkpointId","level"})
+    ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationAck")||o["level"]!=QJsonValue("locallyPersisted")||!uint64(o["sessionEpoch"])||!uint64(o["nextSequence"]))return false;
+    for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId","checkpointId"})if(!identifier(o[k].toString()))return false;return true;}
+inline bool cursor(const QJsonObject &c){return keys(c,{"streamId","context","nextSequence","lastStoreSequence","storeThroughSequence","monotonicNanos"})&&identifier(c["streamId"].toString())&&context(c["context"].toObject())&&uint64(c["nextSequence"])&&uint64(c["lastStoreSequence"],false)&&uint64(c["storeThroughSequence"],false)&&uint64(c["monotonicNanos"],false)&&c["storeThroughSequence"].toString().toULongLong()>=c["lastStoreSequence"].toString().toULongLong();}
+inline bool boundary(const QJsonObject &o){
+    if(!keys(o,{"protocolVersion","schemaVersion","messageType","boundaryId","anchorId","projectId","nodeId","instanceId","configRevision","sessionEpoch","pointStreamId","snapshotId","snapshotChunksSha256","cursor"})
+        ||o["protocolVersion"]!=QJsonValue("1")||o["schemaVersion"]!=QJsonValue(1)||o["messageType"]!=QJsonValue("RecoveryObservationBoundary")||!uint64(o["sessionEpoch"]))return false;
+    for(const auto k:{"boundaryId","anchorId","projectId","nodeId","instanceId","configRevision","pointStreamId","snapshotId"})if(!identifier(o[k].toString()))return false;
+    const auto sha=o["snapshotChunksSha256"].toString().toLatin1();if(sha.size()!=64||QByteArray::fromHex(sha).toHex()!=sha)return false;
+    const auto c=o["cursor"].toObject();if(!o["cursor"].isObject()||!keys(c,{"streamId","context","nextSequence","lastStoreSequence","storeThroughSequence","monotonicNanos"})
+        ||!identifier(c["streamId"].toString())||!context(c["context"].toObject())||!uint64(c["nextSequence"])||!uint64(c["lastStoreSequence"],false)||!uint64(c["storeThroughSequence"],false)||!uint64(c["monotonicNanos"],false)
+        ||c["storeThroughSequence"].toString().toULongLong()<c["lastStoreSequence"].toString().toULongLong())return false;
+    const auto ctx=c["context"].toObject();for(const auto k:{"projectId","nodeId","configRevision"})if(ctx[k]!=o[k])return false;
+    return encode(o).size()<=16*1024;
+}
+} // namespace PowerComm::ForwardWire::Recovery

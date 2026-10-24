@@ -1,0 +1,1 @@
+CREATE INDEX ix_control_recovery_resource ON control_recovery_records(resource_key,occupied,archived)

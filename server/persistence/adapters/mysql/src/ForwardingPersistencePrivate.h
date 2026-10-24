@@ -3,6 +3,7 @@
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/persistence/DbContracts.h"
 
 #include <QDeadlineTimer>
@@ -38,7 +39,8 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
     QStringView projectId, QStringView revisionId, const project::ForwardingConfiguration &configuration,
     const project::LogicalPoint *replacement = nullptr,
     const project::Channel *replacementChannel = nullptr,
-    QStringView deletedPointId = {}, QStringView deletedChannelId = {})
+    QStringView deletedPointId = {}, QStringView deletedChannelId = {},
+    const project::CalculationConfiguration *replacementCalculations = nullptr)
 {
     using namespace forwarding_private;
     QDeadlineTimer deadline(20000);
@@ -48,6 +50,16 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
         || (replacementChannel && (replacementChannel->projectId != projectId || replacementChannel->revisionId != revisionId)))
         return invalid(QStringLiteral("FORWARDING_PROJECT_MISMATCH"));
     const auto references = project::forwardingSourceReferences(configuration);
+    project::CalculationConfiguration calculations;
+    bool needsCalculations=false;for(const auto &reference:references)needsCalculations|=reference.sourceKind==u"calculated";
+    if(needsCalculations){
+        if(replacementCalculations)calculations=*replacementCalculations;
+        else{
+            QSqlQuery query(database);query.prepare(QStringLiteral("SELECT configuration_json FROM project_calculation_configs WHERE revision_id=? FOR UPDATE"));query.addBindValue(revisionId.toString());
+            if(!query.exec()||!query.next()||!project::decodeCalculationConfiguration(query.value(0).toByteArray(),&calculations))return invalid(QStringLiteral("FORWARDING_CALCULATION_MISSING"));
+        }
+        if(calculations.projectId!=projectId||calculations.revisionId!=revisionId||!rules::Calculations::validate(calculations))return invalid(QStringLiteral("FORWARDING_CALCULATION_INVALID"));
+    }
     QSet<QString> distinctPoints;
     for (const auto &reference : references) {
         if (reference.sourcePointId == deletedPointId)
@@ -89,7 +101,7 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
     if (replacement && points.contains(replacement->pointId)) points[replacement->pointId] = *replacement;
     QSet<QString> distinctChannels;
     for (const auto &reference : references) {
-        if (!reference.active) continue;
+        if (!reference.active||reference.sourceKind==u"calculated") continue;
         const auto &point = points[reference.sourcePointId];
         for (const auto &binding : point.iec104Inputs)
             if (binding.enabled && binding.channelId != deletedChannelId) distinctChannels.insert(binding.channelId);
@@ -134,6 +146,17 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
         const auto &point = points[reference.sourcePointId];
         if (!project::validateForwardingSourcePoint(*mappings.value(reference.mappingId), point))
             return invalid(QStringLiteral("DRAFT_POINT_FORWARDING_REFERENCED"));
+        if(reference.sourceKind==u"calculated"){
+            const auto definition=std::find_if(calculations.definitions.cbegin(),calculations.definitions.cend(),[&](const auto &d){return d.pointId==reference.sourcePointId;});
+            if(definition==calculations.definitions.cend()||!point.iec104Inputs.isEmpty()||definition->unit!=point.unit
+                ||(definition->valueType==rules::CalculationValueType::Boolean?point.type!=project::LogicalPointType::SinglePoint:point.type!=project::LogicalPointType::Analog))return invalid(QStringLiteral("FORWARDING_CALCULATION_INVALID"));
+            const auto *mapping=mappings.value(reference.mappingId);
+            const bool real=definition->valueType==rules::CalculationValueType::Float64,integer=definition->valueType==rules::CalculationValueType::Int64;
+            if((mapping->operation==project::ForwardingOperation::ScaleOffset&&!real)
+                ||(mapping->iec104Address&&((mapping->iec104Address->typeId==36&&!real)||(mapping->iec104Address->typeId==35&&!integer)))
+                ||(mapping->modbusAddress&&((mapping->modbusAddress->valueEncoding==project::ForwardingModbusEncoding::Float64&&!real)||(mapping->modbusAddress->valueEncoding!=project::ForwardingModbusEncoding::Float64&&mapping->modbusAddress->valueEncoding!=project::ForwardingModbusEncoding::Boolean&&!integer))))return invalid(QStringLiteral("FORWARDING_CALCULATION_TYPE_INVALID"));
+            continue;
+        }
         if (!reference.active) continue;
         int activeInputs = 0;
         QString inputNode;
@@ -155,7 +178,8 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
 inline DbResult<void> validateForwardingReferences(QSqlDatabase &database,
     QStringView projectId, QStringView revisionId, const project::LogicalPoint *replacement = nullptr,
     const project::Channel *replacementChannel = nullptr,
-    QStringView deletedPointId = {}, QStringView deletedChannelId = {})
+    QStringView deletedPointId = {}, QStringView deletedChannelId = {},
+    const project::CalculationConfiguration *replacementCalculations = nullptr)
 {
     QSqlQuery query(database);
     query.prepare(QStringLiteral("SELECT configuration_json FROM project_forwarding_configs WHERE revision_id=? FOR UPDATE"));
@@ -167,6 +191,6 @@ inline DbResult<void> validateForwardingReferences(QSqlDatabase &database,
         return forwarding_private::invalid(QStringLiteral("FORWARDING_CONFIGURATION_INVALID"));
     query.finish();
     return validateForwardingConfigurationReferences(database, projectId, revisionId, configuration,
-        replacement, replacementChannel, deletedPointId, deletedChannelId);
+        replacement, replacementChannel, deletedPointId, deletedChannelId,replacementCalculations);
 }
 } // namespace powercommscada::persistence::mysql

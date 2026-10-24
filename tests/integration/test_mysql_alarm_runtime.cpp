@@ -1,5 +1,8 @@
 #include "powercommscada/alarm/AlarmRuntimeProcessor.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
+#include "powercommscada/project/CalculationConfiguration.h"
+#include <QJsonArray>
 #include "powercommscada/persistence/mysql/MySqlAlarmRuntimeRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -45,6 +48,7 @@ class MySqlAlarmRuntimeTest final : public QObject {
 private slots:
     void atomicStateTransitionCasAuditRestoreAndPublishedGuard();
     void retainedPointHistoryAcrossRevisionsAndBoundedScan();
+    void calculatedSourcesHaveNullAcquisitionIdentityAndAtomicTransitions();
 };
 void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuard()
 {
@@ -56,7 +60,7 @@ void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuar
     config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName=database; config.username="root";
     const auto migrations=loadMySqlMigrations(); QVERIFY(migrations);
-    MySqlMigrationOptions options; options.connection=config; options.actor="alarm-runtime-test"; options.backupConfirmed=true;
+    MySqlMigrationOptions options; options.connection=config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5"; options.actor="alarm-runtime-test"; options.backupConfirmed=true;
     const auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());
     QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode)); QCOMPARE(applied.value().versionAfter,migrations.value().constLast().logicalVersion);
     QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
@@ -189,7 +193,7 @@ void MySqlAlarmRuntimeTest::retainedPointHistoryAcrossRevisionsAndBoundedScan()
     config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName=database; config.username="root";
     const auto migrations=loadMySqlMigrations(); QVERIFY(migrations);
-    MySqlMigrationOptions options; options.connection=config; options.actor="alarm-history-test"; options.backupConfirmed=true;
+    MySqlMigrationOptions options; options.connection=config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5"; options.actor="alarm-history-test"; options.backupConfirmed=true;
     const auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());
     QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode)); QCOMPARE(applied.value().versionAfter,migrations.value().constLast().logicalVersion);
     const auto connectionName=QStringLiteral("alarm-history-fixture");
@@ -349,6 +353,44 @@ void MySqlAlarmRuntimeTest::retainedPointHistoryAcrossRevisionsAndBoundedScan()
         repository.reset(); fixture.close();
     }
     QSqlDatabase::removeDatabase(connectionName);
+}
+void MySqlAlarmRuntimeTest::calculatedSourcesHaveNullAcquisitionIdentityAndAtomicTransitions()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_alarm_runtime_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("A disposable alarm-runtime MySQL database is required");
+    MySqlProbeConfig db;db.host="127.0.0.1";db.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));db.databaseName=database;db.username="root";
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=db;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";options.actor="calculated-alarm-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    const QString connectionName="calculated-alarm-fixture";
+    {auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName);fixture.setHostName(db.host);fixture.setPort(db.port);fixture.setDatabaseName(database);QVERIFY(fixture.open("root",{}));QSqlQuery sql(fixture);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES ('calculated-project','center alarms','pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES ('calculated-revision','calculated-project',NULL,1,'draft','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        project::CalculationConfiguration config;config.projectId="calculated-project";config.revisionId="calculated-revision";
+        for(int i=0;i<3;++i){rules::CalculationDefinition d;d.pointId=QStringLiteral("central-%1").arg(i);d.valueType=i==0?rules::CalculationValueType::Boolean:i==1?rules::CalculationValueType::Int64:rules::CalculationValueType::Float64;d.maxSkewMillis=100;const auto input=QStringLiteral("input-%1").arg(i);d.inputs.append({input,"real-node",d.valueType,"",1000});d.expression={{"op","ref"},{"pointId",input}};config.definitions.append(d);
+            for(const auto &point:{d.pointId,input}){sql.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES ('calculated-revision',?,?,?,'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(point);sql.addBindValue(i==0?"single_point":"analog");sql.addBindValue(point);QVERIFY(sql.exec());}}
+        sql.prepare("INSERT INTO project_calculation_configs(revision_id,row_version,configuration_json) VALUES ('calculated-revision',1,?)");sql.addBindValue(project::encodeCalculationConfiguration(config));QVERIFY(sql.exec());
+        const auto metadata=rules::Calculations::evaluate(config,{},0,{});auto ruleRepo=MySqlAlarmRuleRepository::connect(db,{});QVERIFY(ruleRepo);QVector<alarm::AlarmRule> rules;
+        quint64 revisionVersion=1;
+        for(int i=0;i<3;++i){alarm::AlarmRule r;r.projectId=config.projectId;r.configRevision=config.revisionId;r.ruleId=QStringLiteral("calculated-rule-%1").arg(i);r.ruleVersion="v1";r.pointId=config.definitions[i].pointId;r.severity="warning";r.guidance=QStringLiteral("");r.kind=i==0?alarm::AlarmConditionKind::BooleanEquals:i==1?alarm::AlarmConditionKind::IntegerHigh:alarm::AlarmConditionKind::AnalogHigh;r.threshold=i==1?9007199254740992.0:i==2?10.0:0.0;r.calculation=alarm::AlarmRule::CalculationSource{metadata[r.pointId].definitionSha256,{QStringLiteral("input-%1").arg(i)}};
+            alarm::AlarmRuleRecord record{r,true,1};auto saved=ruleRepo.value()->saveDraft(record,0,revisionVersion);QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));revisionVersion=saved.value().revisionRowVersion;rules.append(r);
+            auto invalid=record;invalid.rule.calculation->definitionSha256=QString(64,'0');auto rejected=ruleRepo.value()->saveDraft(invalid,1,revisionVersion);QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("CALCULATED_ALARM_DEFINITION_CHANGED"));}
+        QVERIFY(sql.exec("SELECT COUNT(*) FROM project_alarm_rules WHERE revision_id='calculated-revision' AND node_id IS NULL AND binding_id IS NULL AND channel_id IS NULL"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),3);sql.finish();
+        QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='calculated-revision'"));QVERIFY(sql.exec("UPDATE projects SET project_status='active',active_revision_id='calculated-revision' WHERE project_id='calculated-project'"));
+        auto runtime=MySqlAlarmRuntimeRepository::connect(db,{});QVERIFY(runtime);
+        const QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+        for(int i=0;i<rules.size();++i){const auto &r=rules[i];alarm::AlarmStateMachine machine(r);
+            const auto observation=[&](quint64 sequence,bool active){QJsonObject value;if(i==0)value={{"kind","singlePoint"},{"value",active}};else if(i==1)value={{"kind","int64"},{"value",active?"9007199254740993":"9007199254740991"}};else value={{"kind","float64"},{"value",active?11.0:9.0}};
+                return QJsonObject{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",r.projectId},{"configRevision",r.configRevision},{"pointId",r.pointId},{"definitionSha256",r.calculation->definitionSha256},{"executionId","center-execution"},{"sequence",QString::number(sequence)},{"availability","current"},{"value",value},{"quality",quality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(100+sequence)},{"nanos",99}}},{"dependencies",QJsonArray{r.calculation->dependencies[0]}},{"evidence",QJsonArray{}},{"errorCode",""}};};
+            auto prepared=machine.prepareCalculated(observation(1,false),{200,0},true);alarm::AlarmRuntimeRecord candidate{r,prepared.state,machine.checkpoint(prepared)};QVERIFY(runtime.value()->replaceState(candidate,0,{}));QVERIFY(machine.commit(prepared));
+            prepared=machine.prepareCalculated(observation(2,true),{201,0});QVERIFY(prepared.transition);candidate={r,prepared.state,machine.checkpoint(prepared)};
+            auto refused=runtime.value()->replaceStateGuarded(candidate,1,prepared.transition,[]{return false;});QVERIFY(!refused);auto before=runtime.value()->findState(r);QVERIFY(before&&before.value());QCOMPARE(before.value()->state.rowVersion,quint64(1));QVERIFY(!before.value()->state.active);
+            QVERIFY(runtime.value()->replaceStateGuarded(candidate,1,prepared.transition,[]{return true;}));QVERIFY(runtime.value()->replaceState(candidate,1,prepared.transition));QVERIFY(machine.commit(prepared));
+            alarm::AlarmAcknowledgement ack{machine.state().occurrenceId,"operator","calculated-ack-"+QString::number(i),{202,0}};prepared=machine.prepareAcknowledgement(ack);candidate={r,prepared.state,machine.checkpoint(prepared)};QVERIFY(runtime.value()->replaceState(candidate,2,prepared.transition));QVERIFY(machine.commit(prepared));
+            prepared=machine.prepareCalculated(observation(3,false),{203,0});QVERIFY(prepared.transition);candidate={r,prepared.state,machine.checkpoint(prepared)};QVERIFY(runtime.value()->replaceState(candidate,3,prepared.transition));QVERIFY(machine.commit(prepared));QVERIFY(machine.state().acknowledged);
+            auto rows=runtime.value()->listTransitions(r.projectId,r.configRevision,r.ruleId,100);QVERIFY(rows);QCOMPARE(rows.value().size(),3);QVERIFY(rows.value()[0].transition.calculationEvidence);QVERIFY(rows.value()[0].transition.identity.nodeId.isEmpty());
+            alarm::AlarmTransitionQuery query;query.projectId=r.projectId;query.pointId=r.pointId;query.from={100,0};query.through={300,0};query.limit=100;auto historical=runtime.value()->queryTransitions(query);QVERIFY2(historical,historical?"":qPrintable(historical.error().diagnosticCode));QCOMPARE(historical.value().records.size(),3);QVERIFY(runtime.value()->exportTransitions(query,[]{return true;}));
+            auto stored=runtime.value()->findState(r);QVERIFY(stored&&stored.value());alarm::AlarmStateMachine restarted(r);QVERIFY(restarted.restoreStale(stored.value()->checkpointBytes));QVERIFY(!restarted.state().synchronized);
+        }
+        fixture.close();
+    }QSqlDatabase::removeDatabase(connectionName);
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRuntimeTest)
 #include "test_mysql_alarm_runtime.moc"

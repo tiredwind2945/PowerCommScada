@@ -1,17 +1,18 @@
 export const pointTypeOptions = Object.freeze([
   {value: 'single_point', label: '单点'},
   {value: 'double_point', label: '双点'},
-  {value: 'analog', label: '模拟量'}
+  {value: 'analog', label: '模拟量'},
+  {value: 'counter', label: '累计量'}
 ]);
 
 const labels = Object.freeze({single_point: '单点', double_point: '双点', analog: '模拟量', counter: '累计量', enumeration: '枚举', text: '文本'});
-const types = Object.freeze({single_point: [1, 2, 30], double_point: [3, 4, 31], analog: [9, 10, 11, 12, 13, 14, 21, 34, 35, 36]});
+const types = Object.freeze({counter: [15, 37], single_point: [1, 2, 30], double_point: [3, 4, 31], analog: [9, 10, 11, 12, 13, 14, 21, 34, 35, 36]});
 const integerAnalogTypes = new Set([11, 12, 35]);
 const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const maximumInterval = 2592000000;
 
 export const pointTypeLabel = type => labels[type] || type || '—';
-export const defaultInput = (type = 'single_point') => ({bindingId: '', channelId: '', ioa: 0, typeId: type === 'double_point' ? 3 : type === 'analog' ? 13 : 1, enabled: true});
+export const defaultInput = (type = 'single_point') => ({bindingId: '', channelId: '', ioa: 0, typeId: type === 'double_point' ? 3 : type === 'analog' ? 13 : type === 'counter' ? 15 : 1, enabled: true});
 export const defaultPoint = (type = 'single_point') => ({id: '', name: '', type, unit: '', inputs: [defaultInput(type)], historyPolicy: null});
 export const defaultHistoryPolicy = () => ({schemaVersion: 1, onValueChange: true, onQualityChange: true, periodicMillis: null, maximumGapMillis: null, floatDeadband: 0, inputSource: 'realtime'});
 
@@ -33,6 +34,7 @@ export function validateHistoryPolicy(policy, type) {
   if (!policy.onValueChange && !policy.onQualityChange && policy.periodicMillis === null && policy.maximumGapMillis === null) return '历史记录策略至少启用一种记录条件。';
   if (!Number.isFinite(policy.floatDeadband) || policy.floatDeadband < 0 || (type !== 'analog' && policy.floatDeadband !== 0)) return '历史死区须为非负数，非模拟量点须为 0。';
   if (policy.inputSource !== undefined && !['realtime', 'events'].includes(policy.inputSource)) return '历史来源须为实时增量或持久事件。';
+  if (type === 'counter' && policy.inputSource === 'events') return '累计量历史来源须为实时增量。';
   return '';
 }
 

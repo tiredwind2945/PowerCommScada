@@ -13,7 +13,7 @@ class ControlSimulationTest:public QObject {
     QJsonObject request(QString id="command-1") {
         return {{"protocolVersion",1},{"messageType","ControlRequest"},{"projectId","project-1"},{"commandId",id},
             {"nodeId","node-1"},{"instanceId","instance-1"},{"sessionEpoch","1"},
-            {"grantUntil",QDateTime::currentDateTimeUtc().addSecs(2).toString(Qt::ISODateWithMs)},
+            {"grantUntil",QDateTime::currentDateTimeUtc().addSecs(30).toString(Qt::ISODateWithMs)},
             {"command",QJsonObject{{"requestSha256",QString(64,'a')},{"target",QJsonObject{{"targetId","target-1"},{"action","open"}}},{"parameter",QJsonObject{{"type","none"},{"value",""}}}}}};
     }
     void sql(const QString&p,const QString &statement){auto db=QSqlDatabase::addDatabase("QSQLITE","test-control");db.setDatabaseName(p);QVERIFY(db.open());{QSqlQuery q(db);QVERIFY(q.exec(statement));}db.close();db=QSqlDatabase{};QSqlDatabase::removeDatabase("test-control");}

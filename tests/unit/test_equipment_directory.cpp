@@ -48,6 +48,8 @@ class EquipmentDirectoryTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void projectTemplateVersionsKeepTypedClosureAndRejectTampering();
+    void pinnedTemplatesValidateStableRolesAndExactPolarity();
     void auxiliaryMonitoringChecksTopologyPolarityAndReadiness();
     void fireReadOnlyAllowsProvidedRolesWithoutFabricatedSummary();
     void auxiliaryMonitoringRejectsMalformedAndPreservesOutput();
@@ -66,6 +68,24 @@ private slots:
     void enforcesAllBudgets();
     void validatesRecordOwnershipDigestAndReceipt();
 };
+
+void EquipmentDirectoryTest::projectTemplateVersionsKeepTypedClosureAndRejectTampering() {
+    QCOMPARE(projectTemplateDefinitionDigest(QJsonObject{{"small",1e-6},{"large",1e20},{"name",QString::fromUtf8("中文😀")}}),QStringLiteral("ea4999eb09cc851bd61322538a1d787dd569e318baae7b7e3d5fce0b248c6981"));
+    auto d=sample();auto device=equipmentDirectoryToJson(d)["equipment"].toArray()[0].toObject();
+    QJsonObject definition{{"schemaVersion",1},{"name","工程模板"},{"category","breaker"},
+        {"attributeDefinitions",device["attributeDefinitions"]},{"slots",device["slots"]},
+        {"roles",QJsonArray{QJsonObject{{"roleId","position"},{"slotId","position"}}}},{"suggestions",QJsonArray{}}};
+    const auto hash=projectTemplateDefinitionDigest(definition);
+    d.projectTemplates=QJsonObject{{"schemaVersion",1},{"versions",QJsonArray{QJsonObject{{"templateId","custom-breaker"},{"versionId",hash},{"disabled",false},{"definition",definition}}}}};
+    d.equipment[0].projectTemplate=QJsonObject{{"schemaVersion",1},{"templateId","custom-breaker"},{"versionId",hash},{"slots",QJsonArray{QJsonObject{{"definitionId","position"},{"slotId","position"}}}},{"attributes",QJsonArray{}}};
+    QString reason;QVERIFY2(validateEquipmentDirectory(d,&reason),qPrintable(reason));
+    EquipmentDirectory restored;QVERIFY(decodeEquipmentDirectory(encodeEquipmentDirectory(d),&restored));QCOMPARE(restored.projectTemplates,d.projectTemplates);QCOMPARE(restored.equipment[0].pointBindings[0].pointId,QStringLiteral("point-1"));
+    auto corrupt=d;auto library=*corrupt.projectTemplates;auto versions=library["versions"].toArray();auto v=versions[0].toObject();auto changed=definition;changed["name"]="偷偷改写";v["definition"]=changed;versions[0]=v;library["versions"]=versions;corrupt.projectTemplates=library;QVERIFY(!validateEquipmentDirectory(corrupt));
+    auto removed=d;removed.projectTemplates.reset();removed.equipment[0].projectTemplate.reset();QVERIFY(!validateProjectTemplateTransition(d,removed));
+    auto disabled=d;library=*disabled.projectTemplates;versions=library["versions"].toArray();v=versions[0].toObject();v["disabled"]=true;versions[0]=v;library["versions"]=versions;disabled.projectTemplates=library;QVERIFY(validateProjectTemplateTransition(d,disabled));
+    auto adopting=disabled;adopting.equipment[0].equipmentId="new-instance";adopting.equipment[0].code="102";QVERIFY(!validateProjectTemplateTransition(disabled,adopting));
+    auto missing=d;auto pin=*missing.equipment[0].projectTemplate;pin["slots"]=QJsonArray{};missing.equipment[0].projectTemplate=pin;QVERIFY(!validateEquipmentDirectory(missing));
+}
 
 namespace {
 EquipmentDirectory monitoredDirectory() {
@@ -519,6 +539,46 @@ void EquipmentDirectoryTest::validatesRecordOwnershipDigestAndReceipt()
     QVERIFY(validateEquipmentOperationRecord(operation));
     operation.directoryRowVersion = 0;
     QVERIFY(!validateEquipmentOperationRecord(operation));
+}
+
+
+void EquipmentDirectoryTest::pinnedTemplatesValidateStableRolesAndExactPolarity()
+{
+    auto d = sample(); auto &e = d.equipment[0]; e.category = "aux.water.v2";
+    e.pointSlots[0].allowedPointTypes = {PointSemantic::SinglePoint};
+    e.cardTemplate = CardTemplateInstance{"water", 2, {{"alarm", "position", false}}};
+    e.configurationStatus = ConfigurationStatus::Ready;
+    QString error; QVERIFY2(validateEquipmentDirectory(d, &error), qPrintable(error));
+    const auto bytes = encodeEquipmentDirectory(d); EquipmentDirectory restored;
+    QVERIFY(decodeEquipmentDirectory(bytes, &restored));
+    QCOMPARE(*restored.equipment[0].cardTemplate->roles[0].activeValue, false);
+    QCOMPARE(restored.equipment[0].cardTemplate->version, 2);
+    restored.equipment[0].pointSlots[0].name = "renamed-local-slot";
+    QVERIFY(validateEquipmentDirectory(restored));
+    const auto rejects = [&](auto change) { auto invalid = d; change(invalid.equipment[0]); return !validateEquipmentDirectory(invalid); };
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->version = 3; }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->templateId = "fan"; }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->roles[0].roleId = "unknown"; }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->roles[0].slotId = "missing"; }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->roles[0].activeValue.reset(); }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->roles.append(x.cardTemplate->roles[0]); }));
+    QVERIFY(rejects([](auto &x) { x.pointSlots[0].allowedPointTypes.append(PointSemantic::Text); }));
+    QVERIFY(rejects([](auto &x) { x.pointSlots[0].unit = "V"; }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate->roles.clear(); }));
+    QVERIFY(rejects([](auto &x) { x.pointSlots[0].required = false; x.pointBindings.clear(); }));
+    QVERIFY(rejects([](auto &x) { x.cardTemplate.reset(); }));
+    e.configurationStatus = ConfigurationStatus::Pending; e.cardTemplate->roles.clear();
+    QVERIFY(validateEquipmentDirectory(d));
+    e.category = "aux.water.v1"; e.cardTemplate.reset(); QVERIFY(validateEquipmentDirectory(d));
+    const QJsonArray invalidRoles{QJsonObject{{"roleId", "alarm"}, {"slotId", "position"}, {"activeValue", 0}}};
+    for (const auto &change : {QJsonObject{{"version", 3}}, QJsonObject{{"extra", true}}, QJsonObject{{"roles", invalidRoles}}}) {
+        auto object = QJsonDocument::fromJson(bytes).object(); auto equipment = object["equipment"].toArray();
+        auto instance = equipment[0].toObject(), pin = instance["cardTemplate"].toObject();
+        for (auto it = change.begin(); it != change.end(); ++it) pin[it.key()] = it.value();
+        instance["cardTemplate"] = pin; equipment[0] = instance; object["equipment"] = equipment;
+        const auto before = encodeEquipmentDirectory(restored);
+        QVERIFY(!decodeEquipmentDirectory(json(object), &restored)); QCOMPARE(encodeEquipmentDirectory(restored), before);
+    }
 }
 
 QTEST_APPLESS_MAIN(EquipmentDirectoryTest)

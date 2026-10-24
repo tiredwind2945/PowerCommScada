@@ -9,9 +9,9 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require=createRequire(import.meta.url);
-const result=await build({entryPoints:['ControlEditor','ControlRuntime','ControlUI','PermissiveEditor','ProtocolEditor'].map(name=>new URL(`../features/control/${name}.jsx`,import.meta.url).pathname),outdir:'unused-control-render',bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
-const temporary=await mkdtemp(join(tmpdir(),'powercomm-control-render-'));let ControlEditor,ControlRuntime,UnknownCommand,ControlConfirmation,PermissiveEditor,ProtocolEditor;
-try{for(const output of result.outputFiles.filter(file=>file.path.endsWith('.js')))await writeFile(join(temporary,basename(output.path).replace(/\.js$/,'.mjs')),output.text);({ProtocolEditor}=await import(pathToFileURL(join(temporary,'ProtocolEditor.mjs')).href));({PermissiveEditor}=await import(pathToFileURL(join(temporary,'PermissiveEditor.mjs')).href));({ControlEditor}=await import(pathToFileURL(join(temporary,'ControlEditor.mjs')).href));({ControlRuntime}=await import(pathToFileURL(join(temporary,'ControlRuntime.mjs')).href));({UnknownCommand,ControlConfirmation}=await import(pathToFileURL(join(temporary,'ControlUI.mjs')).href));}finally{await rm(temporary,{recursive:true,force:true});}
+const result=await build({entryPoints:['ControlEditor','ControlRuntime','ControlUI','PermissiveEditor','ProtocolEditor','FeedbackEditor','ControlInvestigation'].map(name=>new URL(`../features/control/${name}.jsx`,import.meta.url).pathname),outdir:'unused-control-render',bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
+const temporary=await mkdtemp(join(tmpdir(),'powercomm-control-render-'));let ControlEditor,ControlRuntime,UnknownCommand,ControlConfirmation,ControlNotice,PermissiveEditor,ProtocolEditor,FeedbackEditor,ControlInvestigation,ReleaseReviewForm;
+try{for(const output of result.outputFiles.filter(file=>file.path.endsWith('.js')))await writeFile(join(temporary,basename(output.path).replace(/\.js$/,'.mjs')),output.text);({ControlInvestigation,ReleaseReviewForm}=await import(pathToFileURL(join(temporary,'ControlInvestigation.mjs')).href));({FeedbackEditor}=await import(pathToFileURL(join(temporary,'FeedbackEditor.mjs')).href));({ProtocolEditor}=await import(pathToFileURL(join(temporary,'ProtocolEditor.mjs')).href));({PermissiveEditor}=await import(pathToFileURL(join(temporary,'PermissiveEditor.mjs')).href));({ControlEditor}=await import(pathToFileURL(join(temporary,'ControlEditor.mjs')).href));({ControlRuntime}=await import(pathToFileURL(join(temporary,'ControlRuntime.mjs')).href));({UnknownCommand,ControlConfirmation,ControlNotice}=await import(pathToFileURL(join(temporary,'ControlUI.mjs')).href));}finally{await rm(temporary,{recursive:true,force:true});}
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
 test('runtime defaults to closed control capability and shows only independently authorized entry points',()=>{
   const markup=render(ControlRuntime,{context:{visible:true,projectId:'project-1',actorUserId:'actor-1'}});
@@ -47,4 +47,34 @@ test('permissive editor shows explicit polarity and disables changes for readonl
 test('protocol editor distinguishes command IOA from telemetry and honors readonly context',()=>{
  const markup=render(ProtocolEditor,{target:{executionMode:'protocol',protocolControl:{channelId:'input-1',commonAddress:1,ioa:500,close:false}},editable:false,onChange:()=>{}});
  assert.match(markup,/<fieldset[^>]*disabled=""/);assert.match(markup,/命令 IOA/);assert.match(markup,/value="500"/);assert.match(markup,/协议控制默认关闭/);assert.match(markup,/不会从遥信地址推断/);
+});
+
+test('enabled protocol notice identifies its execution mode and separates feedback conditions',()=>{
+ const markup=render(ControlNotice,{enabled:true,simulationOnly:false,preview:false});
+ assert.match(markup,/隔离环境协议控制验证/);assert.match(markup,/协议回执与独立反馈分别显示/);assert.match(markup,/反馈匹配仅表示点状态满足预期/);assert.doesNotMatch(markup,/模拟设备控制验证|设备动作成功/);
+ assert.match(render(ControlNotice,{enabled:true,simulationOnly:true,preview:false}),/模拟设备控制验证/);
+});
+
+test('feedback editor names independent point and unknown outcomes without implying physical causation',()=>{
+ const markup=render(FeedbackEditor,{target:{equipmentId:'fan',feedback:{pointId:'fan-running',bindingId:'running-binding',sourceGeneration:'1',expectedValue:true,timeoutMillis:5000}},editable:false,onChange:()=>{}});
+ assert.match(markup,/<fieldset[^>]*disabled=""/);assert.match(markup,/协议回执完成后等待新的实时增量/);assert.match(markup,/超时或断线按结果未知查证/);assert.match(markup,/不证明命令与设备动作的因果/);assert.match(markup,/value="fan-running"/);
+});
+
+test('linkage runtime reuses central command lookup without a second project selector or individual-action editor',()=>{
+ const markup=render(ControlRuntime,{context:{visible:true,projectId:'project-1',actorUserId:'actor-1'},linkage:true});
+ assert.match(markup,/联动方案与执行记录/);assert.match(markup,/查询命令/);assert.doesNotMatch(markup,/aria-label="控制工程 ID"|type="submit"[^>]*>读取工程/);
+});
+test('unknown-release view offers evidence review and original lookup, never a separate execute-release action',()=>{
+ const markup=render(ControlInvestigation,{context:{visible:true,projectId:'project-1',actorUserId:'actor-1'},command:{commandId:'unknown-1',rowVersion:'2',status:'result_unknown',archived:false},capabilities:{investigation:true,release:true}});
+ assert.match(markup,/只读核查节点原命令/);assert.match(markup,/核对并申请解除复核/);assert.match(markup,/查询原解除申请/);assert.match(markup,/原命令结果保持未知/);assert.doesNotMatch(markup,/>执行解除<|>设备动作成功<|>重新发送</);
+ const disabled=render(ControlInvestigation,{context:{visible:true,projectId:'project-1',actorUserId:'actor-1',preview:true},command:{commandId:'unknown-1',rowVersion:'2',status:'result_unknown'},capabilities:{investigation:true,release:true}});
+ assert.match(disabled,/disabled="">只读核查节点原命令/);
+});
+
+test('release review form labels a new review on its original operation and stops applications after completion',()=>{
+ const form={verificationMethod:'on_site_check',observedState:'现场已核对停止',evidenceReference:'check:24',reason:'复核过期后重新核查'},operation={operationId:'original-operation',reviewVersion:'9007199254740993',status:'reconciliation_required'};
+ const markup=render(ReleaseReviewForm,{form,operation,disabled:true,onSubmit:()=>{},onChange:()=>{}});
+ assert.match(markup,/重新核查并申请新轮次/);assert.match(markup,/original-operation/);assert.match(markup,/9007199254740993/);assert.match(markup,/disabled="">重新核查并申请新轮次/);assert.match(markup,/现场已核对停止/);
+ const completed=render(ReleaseReviewForm,{form,operation:{...operation,status:'completed'},disabled:false,onSubmit:()=>{},onChange:()=>{}});
+ assert.match(completed,/新的设备动作必须创建新命令/);assert.doesNotMatch(completed,/<form|<button|申请新轮次/);
 });

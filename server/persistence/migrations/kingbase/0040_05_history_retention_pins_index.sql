@@ -1,0 +1,1 @@
+CREATE INDEX idx_hist_retention_pins ON history_retention_pins(project_id,pin_state)

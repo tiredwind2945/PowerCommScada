@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v1/release-request.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "commandId",
+    "operationId",
+    "expectedCommandRowVersion",
+    "verificationMethod",
+    "observedState",
+    "evidenceReference",
+    "reason"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "commandId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "operationId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "expectedCommandRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+    },
+    "verificationMethod": {
+      "enum": [
+        "on_site_check",
+        "independent_readback"
+      ]
+    },
+    "observedState": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "evidenceReference": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "expectedReviewVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+    }
+  }
+}

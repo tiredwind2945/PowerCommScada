@@ -417,6 +417,29 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(failure);
         }
         copyForwarding.finish();
+        QSqlQuery calculation(m_impl->database);
+        calculation.prepare(QStringLiteral("SELECT configuration_json FROM project_calculation_configs WHERE revision_id=?"));
+        calculation.addBindValue(draft.basedOnRevisionId);
+        if (!calculation.exec()) {
+            const auto failure=sqlError(QStringLiteral("无法继承中心计算配置"),calculation.lastError(),QStringLiteral("MYSQL_CALCULATION_INHERIT_FAILED"));
+            m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(failure);
+        }
+        if (calculation.next()) {
+            project::CalculationConfiguration config;
+            if (!project::decodeCalculationConfiguration(calculation.value(0).toByteArray(),&config)
+                || config.projectId!=draft.projectId || config.revisionId!=draft.basedOnRevisionId) {
+                m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(simpleError(
+                    DbErrorCode::InvalidData,QStringLiteral("基线计算配置已损坏"),QStringLiteral("CALCULATION_INHERIT_INVALID")));
+            }
+            config.revisionId=draft.revisionId;calculation.finish();
+            calculation.prepare(QStringLiteral("INSERT INTO project_calculation_configs(revision_id,row_version,configuration_json) VALUES(?,1,?)"));
+            calculation.addBindValue(draft.revisionId);calculation.addBindValue(project::encodeCalculationConfiguration(config));
+            if (!calculation.exec()) {
+                const auto failure=sqlError(QStringLiteral("无法复制中心计算配置"),calculation.lastError(),QStringLiteral("MYSQL_CALCULATION_INHERIT_FAILED"));
+                m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(failure);
+            }
+        }
+        calculation.finish();
         QSqlQuery controlTargets(m_impl->database);
         controlTargets.prepare(QStringLiteral("SELECT targets_json FROM project_control_targets WHERE revision_id=?"));
         controlTargets.addBindValue(draft.basedOnRevisionId);
@@ -767,6 +790,19 @@ MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revision
                 || configuration.projectId!=source.revision.projectId)
                 return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("中心转发配置无效"),QStringLiteral("MODEL_SOURCE_FORWARDING_INVALID")));
             source.forwarding=std::move(configuration);
+        }
+    }
+    {
+        QSqlQuery calculation(m_impl->database);
+        calculation.prepare(QStringLiteral("SELECT configuration_json FROM project_calculation_configs WHERE revision_id=?"));
+        calculation.addBindValue(revisionId.toString());
+        if (!calculation.exec()) return fail(sqlError(QStringLiteral("无法读取中心计算配置"),calculation.lastError(),QStringLiteral("MODEL_CALCULATION_READ_FAILED")));
+        if (calculation.next()) {
+            project::CalculationConfiguration configuration;
+            if (!project::decodeCalculationConfiguration(calculation.value(0).toByteArray(),&configuration)
+                || configuration.projectId!=source.revision.projectId || configuration.revisionId!=source.revision.revisionId)
+                return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("中心计算配置无效"),QStringLiteral("MODEL_CALCULATION_INVALID")));
+            source.calculations=std::move(configuration);
         }
     }
     if (!m_impl->database.commit()) {

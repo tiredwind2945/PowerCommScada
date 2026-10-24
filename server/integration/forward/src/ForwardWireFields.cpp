@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 
 #include <cmath>
+#include <limits>
 
 namespace powercommscada::integration::forward_::wire {
 
@@ -147,8 +148,25 @@ bool quality(const QJsonObject &input, Quality *output)
     return true;
 }
 
-bool sourceValue(QStringView protocol, QStringView kind, const TypedValue &value, const Quality &quality)
+bool sourceValue(QStringView protocol, QStringView kind, const TypedValue &value,
+                 const Quality &quality, quint8 typeId,
+                 const std::optional<SourceInstant> &sourceTime)
 {
+    if (protocol == u"iec104" && (typeId == 15 || typeId == 37)) {
+        const auto *integer = std::get_if<qint64>(&value);
+        return kind == u"int64" && integer
+            && *integer >= std::numeric_limits<qint32>::min()
+            && *integer <= std::numeric_limits<qint32>::max()
+            && quality.raw && quality.raw->protocol == u"iec104-bcr"
+            && quality.raw->bits <= 255
+            && quality.validity == ((quality.raw->bits & 0x80) ? Validity::Bad : Validity::Good)
+            && quality.freshness == Freshness::Fresh && !quality.substituted
+            && (typeId == 15 ? !sourceTime : sourceTime
+                && sourceTime->precision == TimePrecision::Millisecond
+                && sourceTime->instant.nanos % 1000000 == 0);
+    }
+    // BCR is meaningful only for an authoritative counter binding.
+    if (quality.raw && quality.raw->protocol == u"iec104-bcr") return false;
     if (protocol.isEmpty()) return true;
     if (quality.raw && quality.raw->protocol!=protocol) return false;
     if (protocol==u"iec61850" && ((quality.raw && quality.raw->bits>8191)

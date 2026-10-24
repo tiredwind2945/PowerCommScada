@@ -1,22 +1,24 @@
 import {invalidateAuthorityViews} from '../../app/authority-events.mjs';
 import {createDataClient, validatePointSet} from './client.mjs';
-import {referenceKey, pageReferences} from './model.mjs';
+import {referenceKey, pageReferences, validCalculatedHistory, historyProjection} from './model.mjs';
 // A visible page owns one authenticated socket, with a hard 32-reference bound.
 export function subscribePage({projectId, activeRevisionId, points}, onUpdate, onError, environment = {}) {
   const references = pageReferences(points);
+  const calculated=points.filter(point=>point.sourceStatus==='calculated'&&point.canReadRealtime);
+  const calculatedReadings={},calculatedSockets=[];
   const Socket = environment.WebSocket || globalThis.WebSocket;
   const timers = environment.timers || globalThis;
   const client = createDataClient({projectId}, environment.fetch || globalThis.fetch);
   let stopped = false, socket = null, timer = null, retries = 0;
   const abort = new AbortController();
   let readings = Object.fromEntries(references.map(ref => [referenceKey(ref), {state: null, confirmed: false}]));
-  const emit = () => {if (!stopped) onUpdate({...readings});};
-  function clear() {readings = Object.fromEntries(references.map(ref => [referenceKey(ref), {state: null, confirmed: false}]));emit();}
+  const emit = () => {if (!stopped) onUpdate({...readings,...calculatedReadings});};
+  function clear() {for(const point of calculated)calculatedReadings[referenceKey({pointId:point.pointId})]={state:null,confirmed:false};readings = Object.fromEntries(references.map(ref => [referenceKey(ref), {state: null, confirmed: false}]));emit();}
   function apply(body, confirmed) {
     readings = Object.fromEntries(body.points.map(item => [referenceKey(item), {state: item.state, confirmed}]));
     emit();
   }
-  function stop() {stopped = true;abort.abort();if (timer !== null) timers.clearTimeout(timer);socket?.close();socket = null;}
+  function stop() {stopped = true;abort.abort();if (timer !== null) timers.clearTimeout(timer);socket?.close();socket = null;for(const connection of calculatedSockets)connection.close();}
   function fail(reason, fatal = false) {
     clear();
     if (!fatal && ++retries >= 5) {
@@ -59,7 +61,23 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
       if (!stopped) fail(reason, [401, 403, 409, 413, 502].includes(reason.status) || reason.code === 'REALTIME_RESPONSE_LIMIT');
     }
   }
-  if (references.length > 32 || new Set(references.map(referenceKey)).size !== references.length) {onError(new Error('实时页面最多订阅 32 个不同点位。'));return stop;}
+  if (references.length+calculated.length > 32 || new Set(references.map(referenceKey)).size !== references.length) {onError(new Error('实时页面最多订阅 32 个不同点位。'));return stop;}
+  for(const point of calculated){
+    const id=referenceKey({pointId:point.pointId});calculatedReadings[id]={state:null,confirmed:false};
+    const query=new URLSearchParams({projectId,pointId:point.pointId});
+    const url=new URL(`/api/v1/calculations/subscribe?${query}`,environment.baseUrl||globalThis.location.href);url.protocol=url.protocol==='https:'?'wss:':'ws:';
+    const connection=new Socket(url.href);calculatedSockets.push(connection);
+    connection.addEventListener('message',event=>{
+      if(stopped)return;try{
+        if(typeof event.data!=='string'||event.data.length>65536)throw new Error('计算响应超过页面预算。');
+        const envelope=JSON.parse(event.data),value=envelope.point;
+        if(envelope.schemaVersion!==1||envelope.messageType!=='CalculatedPoint'||!validCalculatedHistory(value,point.pointId)||value.projectId!==projectId||value.configRevision!==activeRevisionId)throw new Error('计算来源、修订或证据无法核验。');
+        calculatedReadings[id]={confirmed:true,state:{sourceKind:'calculated',projectId,configRevision:value.configRevision,availability:value.availability,point:historyProjection(value),calculation:value}};emit();
+      }catch(reason){fail(reason,true);}
+    });
+    connection.addEventListener('close',()=>{if(!stopped)fail(Object.assign(new Error('计算订阅已关闭，请重新核验当前权限。'),{status:403}),true);});
+    connection.addEventListener('error',()=>connection.close());
+  }
   emit();if (references.length) void sync();
   return stop;
 }

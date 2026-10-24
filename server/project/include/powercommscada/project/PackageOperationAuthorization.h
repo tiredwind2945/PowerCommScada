@@ -9,7 +9,7 @@
 #include <atomic>
 #include <functional>
 
-namespace powercommscada::identity { class IIdentityRepository; class ISessionRepository; }
+namespace powercommscada::identity { class IIdentityRepository; class ISessionRepository; struct LoginIdentityRecord; struct SessionRecord; }
 
 namespace powercommscada::project {
 
@@ -73,6 +73,11 @@ public:
     // human account, issued session/version and password-change restriction.
     static SubjectReader humanSessionReader(identity::IIdentityRepository &,
         identity::ISessionRepository &, std::function<QDateTime()> clock = {});
+    // Same pure current-human/session policy for transaction-bound adapters;
+    // this neither reads a grant nor produces a reusable authorization permit.
+    static persistence::DbResult<CurrentPackageSubject> humanSessionSubject(
+        const PackageOperationActor &,const identity::LoginIdentityRecord &,
+        const identity::SessionRecord &,const QDateTime &nowUtc);
     persistence::DbResult<CurrentInstancePackageAuthorization> readCurrent(
         QStringView instanceId, const PackageOperationActor &) override;
 private:

@@ -27,19 +27,19 @@ generationId 由服务端生成，jobId、ownerActorId、源与目标证据、�
 FullBackup 参与器 `project.recoveryGenerations` 从 source schema 32 引入，schemaVersion=1，包含 [generation-archive.schema.json](generation-archive.schema.json) 的两种严格 frame：
 
 - `recordType=generation`：所有 generation 元数据、原认证 sourceManifest 的 canonical base64 和原 blocker；仅导出已持久化 rowVersion≥1 的 header。
-- `recordType=chunk`：generationId、全局 recordOrdinal、participantId、完整 recordBytes/recordSha256、chunkIndex/chunkCount 及 nonce/ciphertext/tag 的 canonical base64。recordOrdinal、recordBytes、chunkIndex、chunkCount 均为 canonical 十进制字符串；chunkIndex/chunkCount 严格为 `"1"` 至 `"16"`，不接受 JSON 数字、前导零或符号。
+- `recordType=chunk`：generationId、全局 recordOrdinal、participantId、完整 recordBytes/recordSha256、chunkIndex/chunkCount 及 nonce/ciphertext/tag 的 canonical base64。recordOrdinal、recordBytes、chunkIndex、chunkCount 均为 canonical 十进制字符串；chunkIndex/chunkCount 严格为 `"1"` 至 `"192"`，不接受 JSON 数字、前导零或符号。
 
 它们只有来源证据，不产生当前 owner、密钥访问、活跃 job 或激活资格。源部署/身份域、原 ID 和原状态保留在来源命名空间；已有目标审计不被替换，隔离操作产生新的目标审计。普通工程导入/克隆不把档案变成活跃工作流。
 
-原 record 最多 16 MiB，块 ciphertext 最多 1 MiB；chunkCount 必须为 ceil(recordBytes/1MiB)，1～16，末块精确为剩余字节。独立块 frame 避免把整个 16 MiB ciphertext 再 base64 后突破捕获的 16 MiB record 上限。sourceManifest decoded 最多 8 MiB，encoded 最多 11184812 字符；base64 不是加密，档案仍置于经独立权限保护的认证外层容器。
+原 record 最多 192 MiB，与现有 typed 捕获单记录预算一致，包含 PDF 原件 base64 后的工程输入记录；不是把 PDF 原始文件上限提高到 192 MiB。块 ciphertext 仍最多 1 MiB；chunkCount 必须为 ceil(recordBytes/1MiB)，1～192，末块精确为剩余字节。独立块 frame 避免把整个 ciphertext 再 base64 到一个大记录中。sourceManifest decoded 最多 8 MiB，encoded 最多 11184812 字符；base64 不是加密，档案仍置于经独立权限保护的认证外层容器。此次只扩展原有尺寸预算，字段、AAD、1 MiB 单块和旧档案保持兼容；旧版本读取器会拒绝超过其 16 MiB 限制的新档案，须升级后读取。
 
-expected/writtenRecords 最高 100000000，payload bytes 最高 10 GiB，writtenChunks 最高 100000000，并不得超过 16×expectedRecords；storedCiphertextBytes 最高 20 GiB，等于 writtenPayloadBytes+28×writtenChunks。部署默认最多 64 generation、1000000 chunks，仍受载荷/密文预算约束；这些是配额，不是吞吐或容量验收。
+expected/writtenRecords 最高 100000000，payload bytes 最高 10 GiB，writtenChunks 最高 100000000，并不得超过 192×expectedRecords；storedCiphertextBytes 最高 20 GiB，等于 writtenPayloadBytes+28×writtenChunks。部署默认最多 64 generation、1000000 chunks，仍受载荷/密文预算约束；这些是配额，不是吞吐或容量验收。
 
 expectedRecords/expectedPayloadBytes 必须与 sourceManifest.entries 的 sum(recordCount) / sum(uncompressedBytes)-sum(recordCount) 一致。partial record 的 bytes 可以进入 writtenPayloadBytes，但 writtenRecords 只计完整记录；进度不得超出预期。Sealed 要求全部记录和 payload 完整，encryptedChunksSha256 为按原 SQL 块顺序 canonical chunk archive+LF 的 SHA-256；空记录 generation 使用 SHA256(empty)。Writing 摘要为空；cancelled/interrupted 可保留原完整封存摘要，非空时计数必须完整。writing/sealed rejectionCode 为空，cancelled/interrupted 使用固定非空理由码。只读 metadata 查询须重新授权，不要求当前 key 可解密；查询成功不能证明 payload 可安装。
 
 来源清单的 participantId 不得重复；每块的 participantId 必须已声明。逐参与器核对原记录数与 payload 字节数，开始一条记录时其完整长度及已完成记录数必须仍在该参与器边界内。部分 generation 不得超出任一参与器边界；保留完整封存摘要时，每个参与器的计数与字节数都须精确匹配，不能只依赖全局合计。
 
-Source 30 保留原 31 个参与器，source 31 保留 32 个，source 32 增至 33 个并完整声明 generation header/chunk 及零条目。当前生产目标为 schema 32；历史报告/纯 fixture 的 target 31 兼容不表示旧库能写隔离数据，也不代表 Kingbase/DM 或九种跨库组合通过实库验收。新增持久实体同步三库迁移、包参与器和往返检查，不以路径迁移或状态枚举提升能力声明。
+Source 30 保留原 31 个参与器，source 31 保留 32 个，source 32 增至 33 个并完整声明 generation header/chunk 及零条目；source 33～35 均为 35 个参与器，35 只扩大既有 SQL CHECK，没有新增实体或参与器。source 36 增加只保留历史证据的 `control.recovery`，共 36 个参与器；资源 guard 不作为可恢复占用载荷。当前生产目标为 schema 36，v35 以新迁移扩充原记录/块数约束，v32 原脚本及其摘要保留。历史报告/纯 fixture 的 target 31 兼容不表示旧库能写隔离数据，也不代表 Kingbase/DM 或九种跨库组合通过实库验收。source30～35 的旧包继续按原参与器范围读取；source36 的原清单与封存 AAD 保持版本绑定，未知 source37 及以上仍拒绝。新增持久实体同步三库迁移、包参与器和往返检查，不以路径迁移或状态枚举提升能力声明。
 
 ## 独立检查
 

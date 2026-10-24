@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v2/recovery-observation.schema.json",
+  "title": "Durable recovery observation v1 with observation monotonic evidence v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "streamId",
+    "sequence",
+    "context",
+    "kind",
+    "storeSequence",
+    "monotonicNanos",
+    "point",
+    "reason",
+    "fence"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "streamId": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "nodeId",
+        "configRevision",
+        "captureId",
+        "monotonicEpoch"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "captureId": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "monotonicEpoch": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        }
+      }
+    },
+    "kind": {
+      "enum": [
+        "observation",
+        "gap",
+        "clockFence",
+        "sourceValidity"
+      ]
+    },
+    "storeSequence": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/unsigned64"
+    },
+    "monotonicNanos": {
+      "$ref": "../v1/point-update-batch.schema.json#/$defs/unsigned64"
+    },
+    "point": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/update"
+        }
+      ]
+    },
+    "reason": {
+      "enum": [
+        "",
+        "captureStarted",
+        "processInterrupted",
+        "capacityExceeded",
+        "storageFailure",
+        "sourceDiscontinuity",
+        "captureStopped"
+      ]
+    },
+    "fence": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "clock-fence.schema.json"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "point": {
+            "$ref": "../v1/point-update-batch.schema.json#/$defs/update"
+          },
+          "reason": {
+            "const": ""
+          },
+          "fence": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "gap"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "point": {
+            "type": "null"
+          },
+          "reason": {
+            "minLength": 1
+          },
+          "fence": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "clockFence",
+              "sourceValidity"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "point": {
+            "type": "null"
+          },
+          "reason": {
+            "const": ""
+          },
+          "fence": {
+            "$ref": "clock-fence.schema.json"
+          }
+        }
+      }
+    }
+  ]
+}

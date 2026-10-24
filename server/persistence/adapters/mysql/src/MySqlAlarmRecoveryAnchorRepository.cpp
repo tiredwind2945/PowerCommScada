@@ -109,6 +109,7 @@ DbResult<QMap<QString,QByteArray>> loadRules(QSqlDatabase &db,const alarm::Alarm
         o["nodeId"]=q.value(1).toString(); o["ruleVersion"]=q.value(2).toString(); o["pointId"]=q.value(3).toString();
         o["bindingId"]=q.value(4).toString(); o["channelId"]=q.value(5).toString(); alarm::AlarmRule r;
         if(!alarm::decodeAlarmRule(QJsonDocument(o).toJson(QJsonDocument::Compact),&r)) return R::failure(failure(DbErrorCode::InvalidData));
+        if(r.kind==alarm::AlarmConditionKind::CrossPoint||alarm::connectionAlarm(r))continue;
         catalog.insert(r.ruleId,alarm::alarmRuleFingerprint(r));
     }
     return R::success(std::move(catalog));

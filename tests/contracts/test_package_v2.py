@@ -30,8 +30,10 @@ JOB_ARCHIVE_PATH = ROOT / "contracts/package/v2/package-job-archive.schema.json"
 INSTANCE_GRANT_PATH = ROOT / "contracts/package/operations/v1/instance-grants.schema.json"
 UINT64_MAX = 2**64 - 1
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
-CAPTURE_EVIDENCE_LIMIT = 64 * 1024 * 1024
-RECORD_LIMIT = 16 * 1024 * 1024
+# This in-memory evidence verifier can hold one maximum typed PDF record plus
+# metadata. It remains below the product's streaming 10 GiB aggregate budget.
+CAPTURE_EVIDENCE_LIMIT = 256 * 1024 * 1024
+RECORD_LIMIT = 192 * 1024 * 1024
 MANIFEST_LIMIT = 1024 * 1024
 FORMATS = FormatChecker()
 
@@ -311,6 +313,21 @@ class PackageV2SchemaTests(unittest.TestCase):
             example = stream_fixture()
             example[field] = "untrusted"
             self.assertFalse(STREAM_VALIDATOR.is_valid(example))
+
+    def test_retained_stream_v2_requires_explicit_proven_baseline_position(self):
+        example = stream_fixture()
+        example.update(schemaVersion=2, retainedFrom="2", nextSequence="4")
+        self.assertTrue(STREAM_VALIDATOR.is_valid(example))
+        for value in ("0", "1", "01", str(UINT64_MAX + 1), 2, None):
+            changed = deepcopy(example)
+            changed["retainedFrom"] = value
+            self.assertFalse(STREAM_VALIDATOR.is_valid(changed))
+        for version in (1, 3, "2"):
+            changed = deepcopy(example)
+            changed["schemaVersion"] = version
+            self.assertFalse(STREAM_VALIDATOR.is_valid(changed))
+        del example["retainedFrom"]
+        self.assertFalse(STREAM_VALIDATOR.is_valid(example))
 
     def test_required_fields_cannot_be_omitted(self):
         for field in MANIFEST_SCHEMA["required"]:

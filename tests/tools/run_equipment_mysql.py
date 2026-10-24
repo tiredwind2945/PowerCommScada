@@ -32,7 +32,7 @@ def run(args):
         data.mkdir()
         with (root / "initialize.log").open("w") as log:
             subprocess.run([args.mysqld, "--no-defaults", "--initialize-insecure", f"--datadir={data}"],
-                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=60)
+                           check=True, stdout=log, stderr=subprocess.STDOUT, timeout=180)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -64,7 +64,7 @@ def run(args):
                 subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=10)
             try:
-                server.wait(timeout=20)
+                server.wait(timeout=90)
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=10)

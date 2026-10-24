@@ -66,6 +66,16 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 999
+          },
+          "retainedFrom": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "realtime-point-response.schema.json#/$defs/time"
+              }
+            ]
           }
         }
       }

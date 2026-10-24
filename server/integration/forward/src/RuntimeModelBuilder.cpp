@@ -78,8 +78,7 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         model.channels.append(std::move(channel));
         ++selectedChannels;
     }
-    if (!targetNodeId.isEmpty() && selectedChannels == 0)
-        return {{}, QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
+
     for (const auto &sourcePoint : source.points) {
         if (sourcePoint.pointId.isEmpty() || pointIds.contains(sourcePoint.pointId))
             return {{}, QStringLiteral("MODEL_POINT_ID_INVALID")};
@@ -100,9 +99,10 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
             if (input.bindingId.isEmpty() || bindingIds.contains(input.bindingId))
                 return {{}, QStringLiteral("MODEL_BINDING_ID_INVALID")};
             bindingIds.insert(input.bindingId);
+            const bool counter = input.typeId == 15 || input.typeId == 37;
             const auto inputKind = pointKindForIec104(input.typeId);
             const auto inputValue = valueTypeForIec104(input.typeId);
-            if (!inputKind || !inputValue || input.ioa > 0xffffff
+            if (!inputKind || !inputValue || input.ioa > 0xffffff || input.typeId == 16
                 || (sourcePoint.type == RuntimePointType::SinglePoint
                     && (*inputKind != PointKind::Status
                         || *inputValue != ValueType::Boolean))
@@ -110,7 +110,10 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
                     && (*inputKind != PointKind::Status
                         || *inputValue != ValueType::Integer))
                 || (sourcePoint.type == RuntimePointType::Analog
-                    && *inputKind != PointKind::Measurement)
+                    && (*inputKind != PointKind::Measurement || counter))
+                || (sourcePoint.type == RuntimePointType::Counter
+                    && (!counter || *inputKind != PointKind::Measurement
+                        || *inputValue != ValueType::Integer))
                 || sourcePoint.type == RuntimePointType::Unsupported)
                 return {{}, QStringLiteral("MODEL_INPUT_TYPE_INVALID")};
             const QString address = QStringLiteral("%1/%2/%3/%4")
@@ -144,11 +147,17 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         point.unit = sourcePoint.unit;
         model.points.append(std::move(point));
     }
-    const auto forwardingFailure=appendForwardingProjection(source,targetNodeId,&model);
+    QJsonObject extension;
+    const auto forwardingFailure=appendForwardingProjection(source,targetNodeId,&model,&extension);
     if(!forwardingFailure.isEmpty())return {{},forwardingFailure};
-    const auto encoded = ProjectModelJsonCodec::encode(model);
+    if(!targetNodeId.isEmpty()&&model.channels.isEmpty())return {{},QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
+    auto encoded = ProjectModelJsonCodec::encode(model);
     if (!encoded || encoded.value().size() > 8 * 1024 * 1024)
         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
+    if(!extension.isEmpty()){
+        auto json=QJsonDocument::fromJson(encoded.value()).object();json["scadaDerivedInputs"]=extension;
+        encoded=AppResult<QByteArray>::success(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    }
     const FrameworkAppRuntimeModelValidator validator;
     const auto validation = validator.validate(encoded.value());
     if (!validation.valid) return {{}, validation.diagnosticCode};

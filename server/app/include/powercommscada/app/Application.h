@@ -5,6 +5,7 @@
 #include "powercommscada/app/ModuleRegistry.h"
 
 #include <QObject>
+#include <QDeadlineTimer>
 #include <QString>
 
 #include <memory>
@@ -18,6 +19,7 @@ class BoundedAuthenticationWorker;
 namespace powercommscada::project {
 class BoundedPublicationPreparationWorker;
 class BoundedDraftArtifactWorker;
+class IPackageRecoveryRuntimeGuard;
 }
 namespace powercommscada::app {
 class ISecretProvider;
@@ -33,12 +35,23 @@ class ControlHttpApi;
 class AutomaticScenePipeline;
 class ControlFeedbackPipeline;
 class ForwardingHttpApi;
+class CalculationHttpApi;
+class CalculationRuntime;
+class CalculatedPointWebSocketApi;
+class CalculationHistoryWriter;
+class DerivedOutputCoordinator;
+class ObservationRecoveryHttpApi;
+class CalculatedAlarmPipeline;
 class AlarmHttpApi;
 class AlarmPipeline;
 class WebShellHttpApi;
 class ForwardIngress;
+class ForwardConnectionJournal;
+struct RecoveryRuntimeState;
 class PointCheckpointService;
 class PublicationDispatchService;
+class PublicationBatchService;
+class PublicationBatchHttpApi;
 class RealtimePointHttpApi;
 class RealtimePointSetHttpApi;
 class RealtimePointSetWebSocketApi;
@@ -70,6 +83,11 @@ public:
     /// 优雅停止（REQ-REL-01）：先停止接受新的外部请求，再释放业务模块资源。
     /// 可重复调用；停止后需重新 start() 才能恢复服务。
     void stop();
+
+    // Owning thread only, on a running instance. Permanently fences this
+    // Application, even on failure; no automatic resume or activation.
+    std::shared_ptr<project::IPackageRecoveryRuntimeGuard> stopForRecovery(
+        QDeadlineTimer deadline,QString *error);
 
     /// 实际监听端口；未运行时为 0。
     quint16 listeningPort() const;
@@ -104,15 +122,25 @@ private:
     std::unique_ptr<EquipmentHttpApi> m_equipmentHttpApi;
     std::unique_ptr<EngineeringHttpApi> m_engineeringHttpApi;
     std::unique_ptr<ForwardingHttpApi> m_forwardingHttpApi;
+    std::unique_ptr<CalculationHttpApi> m_calculationHttpApi;
+    std::unique_ptr<CalculationRuntime> m_calculationRuntime;
+    std::unique_ptr<CalculatedPointWebSocketApi> m_calculatedPointWebSocketApi;
+    std::unique_ptr<CalculationHistoryWriter> m_calculationHistoryWriter;
+    std::unique_ptr<DerivedOutputCoordinator> m_derivedOutputs;
+    std::unique_ptr<ObservationRecoveryHttpApi> m_observationRecoveryHttpApi;
+    std::unique_ptr<CalculatedAlarmPipeline> m_calculatedAlarms;
     std::unique_ptr<AlarmHttpApi> m_alarmHttpApi;
     std::unique_ptr<AlarmPipeline> m_alarmPipeline;
     QMetaObject::Connection m_alarmBoundaryConnection, m_alarmBatchConnection, m_alarmStateConnection;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
+    std::unique_ptr<ForwardConnectionJournal> m_connectionJournal;
     std::unique_ptr<ForwardIngress> m_forwardIngress;
     std::unique_ptr<PointCheckpointService> m_pointCheckpointService;
     std::unique_ptr<history::HistoryBatchQueue> m_historyBatchQueue;
     QMetaObject::Connection m_historyBatchConnection;
     std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
+    std::unique_ptr<PublicationBatchService> m_publicationBatches;
+    std::unique_ptr<PublicationBatchHttpApi> m_publicationBatchHttpApi;
     std::unique_ptr<RealtimePointHttpApi> m_realtimePointHttpApi;
     std::unique_ptr<RealtimePointSetHttpApi> m_realtimePointSetHttpApi;
     std::unique_ptr<RealtimePointSetWebSocketApi> m_realtimePointSetWebSocketApi;
@@ -125,6 +153,8 @@ private:
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
     bool m_started = false;
+    std::shared_ptr<RecoveryRuntimeState> m_recoveryRuntime;
+    QStringList m_stopIssues;
 };
 
 }  // namespace powercommscada::app

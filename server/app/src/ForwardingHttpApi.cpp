@@ -262,6 +262,8 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                 for(const auto &channel:snapshot.channels){channels.insert(channel.channelId,channel);
                     if(channel.enabled&&channel.role!=project::ChannelRole::Forward&&channel.protocolId==u"iec104"&&channel.iec104Client
                         &&project::isForwardingIdentifier(channel.nodeId)&&channel.nodeId!=u"unassigned")nodes.insert(channel.nodeId);}
+                if(snapshot.forwarding)for(const auto &destination:snapshot.forwarding->destinations)if(project::isForwardingIdentifier(destination.nodeId)&&destination.nodeId!=u"unassigned")nodes.insert(destination.nodeId);
+                QHash<QString,rules::CalculationDefinition> calculations;if(snapshot.calculations)for(const auto &d:snapshot.calculations->definitions)calculations.insert(d.pointId,d);
                 auto nodeIds=nodes.values();std::sort(nodeIds.begin(),nodeIds.end());QJsonArray nodeRows;
                 for(const auto &node:nodeIds)nodeRows.append(QJsonObject{{"nodeId",node}});
                 std::sort(snapshot.points.begin(),snapshot.points.end(),[](const auto &a,const auto &b){return a.pointId<b.pointId;});
@@ -274,11 +276,16 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                         if(input.enabled){++enabled;if(channel!=channels.cend()&&channel->enabled&&channel->role!=project::ChannelRole::Forward
                             &&channel->protocolId==u"iec104"&&channel->iec104Client&&nodes.contains(node))++usable;}
                         bindings.append(QJsonObject{{"bindingId",input.bindingId},{"channelId",input.channelId},{"nodeId",node},{"enabled",input.enabled},{"ioa",int(input.ioa)},{"typeId",int(input.typeId)}});}
+                    if(calculations.contains(point.pointId)&&point.iec104Inputs.isEmpty())nodeMatches=query.nodeId.isEmpty()||nodes.contains(query.nodeId);
                     if(!nodeMatches)continue;
                     QString status=point.iec104Inputs.isEmpty()?QStringLiteral("unbound"):enabled>1?QStringLiteral("ambiguous"):(enabled==1&&usable==1)?QStringLiteral("active"):QStringLiteral("disabled");
                     if(point.type!=project::LogicalPointType::SinglePoint&&point.type!=project::LogicalPointType::DoublePoint&&point.type!=project::LogicalPointType::Analog)status=QStringLiteral("unsupported");
-                    rows.append(QJsonObject{{"pointId",point.pointId},{"name",point.name},{"type",project::logicalPointTypeName(point.type)},
-                        {"unit",point.unit},{"sourceStatus",status},{"sources",bindings}});
+                    QJsonObject row{{"pointId",point.pointId},{"name",point.name},{"type",project::logicalPointTypeName(point.type)},
+                        {"unit",point.unit},{"sourceStatus",status},{"sources",bindings}};
+                    if(calculations.contains(point.pointId)&&point.iec104Inputs.isEmpty()){
+                        const auto &d=calculations[point.pointId];row["sourceKind"]="calculated";row["valueType"]=d.valueType==rules::CalculationValueType::Boolean?"boolean":d.valueType==rules::CalculationValueType::Int64?"int64":"float64";row["sourceStatus"]="active";
+                    }
+                    rows.append(row);
                     if(rows.size()>query.limit)break;
                 }
                 QString after;if(rows.size()>query.limit){rows.removeLast();after=rows.last().toObject().value("pointId").toString();}

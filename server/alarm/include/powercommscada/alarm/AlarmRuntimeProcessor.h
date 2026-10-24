@@ -7,6 +7,9 @@
 #include <memory>
 
 namespace powercommscada::alarm {
+struct ObservationRecoveryInstallation;
+struct ObservationMonoCheckpoint;
+struct ObservationMonoCommit;
 
 // Called only on the pipeline's one bounded worker. Repository ownership is
 // local to each job; State contains domain values only and survives jobs.
@@ -20,6 +23,8 @@ public:
     using LiveObserver = std::function<void(const AlarmTransition &, quint64)>;
     AlarmRuntimeProcessor(IAlarmRuntimeRepository &repository, State &state, LiveObserver observer = {})
         : m_repository(repository), m_state(state), m_observer(std::move(observer)) {}
+    persistence::DbResult<void> staleConnection(const AlarmRule &);
+    persistence::DbResult<qsizetype> processConnection(const QVector<AlarmRule> &, const AlarmConnectionEvidence &, realtime::UtcInstant,const Authorize & = {});
     persistence::DbResult<qsizetype> processBoundary(
         const realtime::PointPartitionSnapshot &snapshot,
         const QVector<AlarmRule> &trustedRules);
@@ -28,6 +33,12 @@ public:
     persistence::DbResult<QVector<AlarmRuntimeRecord>> captureBoundary(
         const realtime::PointPartitionSnapshot &snapshot,
         const QVector<AlarmRule> &trustedRules) const;
+    // Called only by the FIFO recovery job after a known SQL COMMIT or a fresh
+    // receipt lookup. Exact SQL readback is mandatory and no observer is called.
+    persistence::DbResult<void> adoptObservationMono(const ObservationMonoCheckpoint &,const Authorize &,const QVector<AlarmTransitionRecord> &events={},quint64 sessionEpoch=0);
+    persistence::DbResult<void> adoptCommittedInstallationCurrent(const ObservationRecoveryInstallation &,const Authorize &);
+    persistence::DbResult<void> adoptRecoveryInstallation(const ObservationRecoveryInstallation &,
+        const Authorize &stillAuthorized);
     persistence::DbResult<qsizetype> processBatch(
         const realtime::PointPartitionBatch &batch,
         const QVector<AlarmRule> &trustedRules,
@@ -43,9 +54,11 @@ public:
         quint64 expectedRowVersion, const Authorize &authorize);
 
 private:
+    persistence::DbResult<qsizetype> processComposites(const QVector<AlarmRule> &,QStringView point,
+        realtime::UtcInstant,bool boundary=false,bool elapsed=false,QStringView triggerRule={});
     persistence::DbResult<AlarmStateMachine *> machine(const AlarmRule &rule);
     persistence::DbResult<void> persist(AlarmStateMachine &, const PreparedAlarmChange &,
-                                      const Authorize &authorize = {});
+                                      const Authorize &authorize = {},bool evidenceGuard = false);
     IAlarmRuntimeRepository &m_repository;
     State &m_state;
     LiveObserver m_observer;

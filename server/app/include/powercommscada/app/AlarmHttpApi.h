@@ -1,7 +1,9 @@
 #pragma once
 #include "powercommscada/app/ScopeReadAccess.h"
+#include "powercommscada/alarm/AlarmInhibition.h"
 
 #include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/ForwardNodeConnectionMonitor.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
@@ -55,6 +57,9 @@ AlarmHttpBackendFactory createMySqlAlarmHttpBackendFactory(AppConfig::IdentitySe
 
 using AlarmAcknowledgementDispatcher = std::function<QFuture<persistence::DbResult<alarm::AlarmRuntimeRecord>>(
     alarm::AlarmRule, alarm::AlarmAcknowledgement, quint64, std::function<bool()>)>;
+using AlarmNodeConnection = std::function<ForwardNodeConnectionObservation(const alarm::AlarmRule &)>;
+using AlarmInhibitionProvider = std::function<alarm::AlarmInhibitionStatus(const alarm::AlarmRule &)>;
+using AlarmChannelState = std::function<QJsonObject(const alarm::AlarmRule &)>;
 using AlarmRuntimeAvailability = std::function<bool(const alarm::AlarmRule &)>;
 
 class AlarmHttpApi final
@@ -65,7 +70,7 @@ public:
     static constexpr qsizetype MaximumBodyBytes = 16 * 1024;
     AlarmHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
         AlarmHttpBackendFactory backend, AlarmAcknowledgementDispatcher acknowledge = {},
-        AlarmRuntimeAvailability available = {});
+        AlarmRuntimeAvailability available = {}, AlarmNodeConnection nodeConnection = {}, AlarmInhibitionProvider inhibition = {}, AlarmChannelState channelState = {});
     ~AlarmHttpApi();
     QFuture<transport::HttpResponse> draft(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &);
@@ -94,6 +99,9 @@ private:
     AlarmHttpBackendFactory m_backend;
     AlarmAcknowledgementDispatcher m_acknowledge;
     AlarmRuntimeAvailability m_available;
+    AlarmNodeConnection m_nodeConnection;
+    AlarmInhibitionProvider m_inhibition;
+    AlarmChannelState m_channelState;
     mutable QMutex m_mutex;
     QThreadPool m_pool;
     qsizetype m_inFlight = 0;

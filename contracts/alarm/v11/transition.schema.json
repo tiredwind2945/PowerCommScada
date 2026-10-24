@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v11/transition.schema.json",
+  "title": "Public observation monotonic transition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "transitionId",
+    "occurrenceId",
+    "projectId",
+    "ruleId",
+    "ruleVersion",
+    "configRevision",
+    "pointId",
+    "inputId",
+    "operatorId",
+    "kind",
+    "sequence",
+    "identity",
+    "point",
+    "processedTime",
+    "observationEvidence"
+  ],
+  "properties": {
+    "transitionId": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "occurrenceId": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "ruleVersion": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "inputId": {
+      "$ref": "../v1/rule.schema.json#/$defs/id"
+    },
+    "operatorId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "kind": {
+      "enum": [
+        "activated",
+        "recovered",
+        "acknowledged"
+      ]
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "configRevision",
+        "streamId"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "../v1/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "../v1/rule.schema.json#/$defs/id"
+        },
+        "instanceId": {
+          "$ref": "../v1/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "../v1/rule.schema.json#/$defs/id"
+        },
+        "streamId": {
+          "$ref": "../v1/rule.schema.json#/$defs/id"
+        }
+      }
+    },
+    "point": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pointId",
+            "bindingId",
+            "channelId",
+            "sourceGeneration",
+            "value",
+            "quality",
+            "sourceTime",
+            "receivedTime"
+          ],
+          "properties": {
+            "pointId": {
+              "$ref": "../v1/rule.schema.json#/$defs/id"
+            },
+            "bindingId": {
+              "$ref": "../v1/rule.schema.json#/$defs/id"
+            },
+            "channelId": {
+              "$ref": "../v1/rule.schema.json#/$defs/id"
+            },
+            "sourceGeneration": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "value": {
+              "$ref": "../v1/../../forward/v1/event-batch.schema.json#/$defs/value"
+            },
+            "quality": {
+              "$ref": "../v1/../../forward/v1/event-batch.schema.json#/$defs/quality"
+            },
+            "sourceTime": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../v1/../../forward/v1/event-batch.schema.json#/$defs/sourceTime"
+                }
+              ]
+            },
+            "receivedTime": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "seconds",
+                "nanos"
+              ],
+              "properties": {
+                "seconds": {
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9][0-9]*)$"
+                },
+                "nanos": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999999999
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "processedTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]*)$"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "observationEvidence": {
+      "$ref": "observation-evidence.schema.json"
+    }
+  }
+}

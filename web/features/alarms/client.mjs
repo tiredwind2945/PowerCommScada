@@ -1,5 +1,7 @@
+import {validNodeConnection} from './node-connection.mjs';
+import {validChannelState,markChannelStateReceived} from './channel-state.mjs';
 import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
-import {validVersion, validateRule, sameAlarmRule, validateState, validateRecoveryRecord, validateRecoveryAnchor, validateAnchorReplayReport, validateCheckpointReplayReport, normalizeAlarmHistoryQuery,validateAlarmHistoryPage,validateAlarmHistorySnapshot,validId} from './model.mjs';
+import {validVersion, validateRule, sameAlarmRule, validateState, validateRecoveryRecord, validateRecoveryAnchor, validateAnchorReplayReport, validateCheckpointReplayReport, normalizeAlarmHistoryQuery,validateAlarmHistoryPage,validateAlarmHistorySnapshot,validId,validInhibitionRecord,validCalculatedAlarmTransition,validateRuleDependencies,validObservationMonoTransition} from './model.mjs';
 export function createAlarmClient(context, fetcher=globalThis.fetch) {
   const request=createScadaRequester(fetcher);
   function check(body, draft=false) {
@@ -23,6 +25,7 @@ export function createAlarmClient(context, fetcher=globalThis.fetch) {
     async draft(signal) {
       const body=check(await request(`/api/v1/alarms/draft?${query({revisionId:context.revisionId})}`,{signal}),true);
       if (!Array.isArray(body.rules) || body.rules.length>256 || body.rules.some(item=>!record(item,context.revisionId)) || new Set(body.rules.map(item=>item.rule.ruleId)).size!==body.rules.length) throw new ScadaApiError(502,'告警草稿列表未通过校验。');
+      if(body.rules.some(item=>validateRuleDependencies(item.rule,body.rules).length))throw new ScadaApiError(502,'告警组合或抑制来源的节点、修订或计时策略不匹配。');
       return body;
     },
     async save(rule,enabled,expectedRuleRowVersion,expectedRevisionRowVersion,signal) {
@@ -32,13 +35,15 @@ export function createAlarmClient(context, fetcher=globalThis.fetch) {
       return body;
     },
     async states(signal) {
+      const started=performance.now();
       const body=check(await request(`/api/v1/alarms/states?${query({})}`,{signal}));
-      if (!Array.isArray(body.states) || body.states.length>256 || body.states.some(item=>validateRule(item.rule).length || item.rule.projectId!==context.projectId || item.rule.configRevision!==body.configRevision || !validateState(item.state))) throw new ScadaApiError(502,'告警状态未通过校验。');
+      if (!Array.isArray(body.states) || body.states.length>256 || body.states.some(item=>validateRule(item.rule).length || item.rule.projectId!==context.projectId || item.rule.configRevision!==body.configRevision || !validateState(item.state,item.rule) || !validInhibitionRecord(item) || item.rule.sourceKind==='calculated'&&(Object.hasOwn(item,'nodeConnection')||Object.hasOwn(item,'channelState')) || Object.hasOwn(item,'nodeConnection')&&!validNodeConnection(item.nodeConnection) || Object.hasOwn(item,'channelState')&&!validChannelState(item.channelState,item.rule))) throw new ScadaApiError(502,'告警状态未通过校验。');
+      for(const item of body.states)if(item.channelState)markChannelStateReceived(item.channelState,started);
       return body;
     },
     async events(ruleId,afterOrdinal='0',signal) {
       const body=check(await request(`/api/v1/alarms/events?${query({ruleId,afterOrdinal,limit:'100'})}`,{signal}));
-      if (!Array.isArray(body.events) || body.events.length>100 || body.events.some(item=>!validVersion(item.ordinal) || !item.transition || item.transition.projectId!==context.projectId || item.transition.ruleId!==ruleId || item.transition.configRevision!==body.configRevision) || body.nextAfterOrdinal!==null && !validVersion(body.nextAfterOrdinal)) throw new ScadaApiError(502,'告警事件页未通过校验。');
+      if (!Array.isArray(body.events) || body.events.length>100 || body.events.some(item=>!validVersion(item.ordinal) || !item.transition || item.transition.projectId!==context.projectId || item.transition.ruleId!==ruleId || item.transition.configRevision!==body.configRevision||item.transition.sourceKind==='calculated'&&!validCalculatedAlarmTransition(item.transition)||Object.hasOwn(item.transition,'observationEvidence')&&!validObservationMonoTransition(item.transition)) || body.nextAfterOrdinal!==null && !validVersion(body.nextAfterOrdinal)) throw new ScadaApiError(502,'告警事件页未通过校验。');
       return body;
     },
     history: (input,signal) => historyPage(input,signal),
@@ -85,12 +90,12 @@ export function createAlarmClient(context, fetcher=globalThis.fetch) {
       if(!['occurrence','rule'].includes(scope)||(scope==='rule'&&occurrenceId!==ruleId)||![ruleId,occurrenceId,acknowledgementId].every(validId)||!validVersion(expectedRowVersion)||!Number.isInteger(durationSeconds)||durationSeconds<0||durationSeconds>86400||typeof reason!=='string'||!reason.trim()||reason.length>512||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(reason))throw new ScadaApiError(400,'搁置参数或原因无效。');
       const body=check(await request(`/api/${scope==='rule'?'v2':'v1'}/alarms/shelve`,{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:scope==='rule'?2:1,...(scope==='rule'?{scope:'rule'}:{}),projectId:context.projectId,ruleId,occurrenceId,acknowledgementId,expectedRowVersion,durationSeconds,reason})}));
       const item=body.record,shelf=item?.state?.shelving;
-      if(!item||validateRule(item.rule).length||item.rule.projectId!==context.projectId||item.rule.ruleId!==ruleId||item.rule.configRevision!==body.configRevision||!validateState(item.state)||!shelf||(scope==='rule'?shelf.scope!=='rule':item.state.occurrenceId!==occurrenceId||shelf.scope!==undefined)||shelf.occurrenceId!==occurrenceId||shelf.operationId!==acknowledgementId||shelf.reason!==reason||BigInt(shelf.until.seconds)-BigInt(shelf.time.seconds)!==BigInt(durationSeconds))throw new ScadaApiError(502,'搁置结果不匹配，请刷新核验。');
+      if(!item||validateRule(item.rule).length||item.rule.projectId!==context.projectId||item.rule.ruleId!==ruleId||item.rule.configRevision!==body.configRevision||!validateState(item.state,item.rule)||!validInhibitionRecord(item)||!shelf||(scope==='rule'?shelf.scope!=='rule':item.state.occurrenceId!==occurrenceId||shelf.scope!==undefined)||shelf.occurrenceId!==occurrenceId||shelf.operationId!==acknowledgementId||shelf.reason!==reason||BigInt(shelf.until.seconds)-BigInt(shelf.time.seconds)!==BigInt(durationSeconds))throw new ScadaApiError(502,'搁置结果不匹配，请刷新核验。');
       return body;
     },
     async acknowledge(ruleId,occurrenceId,acknowledgementId,expectedRowVersion,signal) {
       const body=check(await request('/api/v1/alarms/ack',{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:1,projectId:context.projectId,ruleId,occurrenceId,acknowledgementId,expectedRowVersion})}));
-      if (!body.record || validateRule(body.record.rule).length || body.record.rule.projectId!==context.projectId || body.record.rule.ruleId!==ruleId || body.record.rule.configRevision!==body.configRevision || !validateState(body.record.state) || body.record.state.occurrenceId!==occurrenceId || !body.record.state.acknowledged) throw new ScadaApiError(502,'确认返回内容不匹配，请重新查询状态。');
+      if (!body.record || validateRule(body.record.rule).length || body.record.rule.projectId!==context.projectId || body.record.rule.ruleId!==ruleId || body.record.rule.configRevision!==body.configRevision || !validateState(body.record.state,body.record.rule) || !validInhibitionRecord(body.record) || body.record.state.occurrenceId!==occurrenceId || !body.record.state.acknowledged) throw new ScadaApiError(502,'确认返回内容不匹配，请重新查询状态。');
       return body;
     }
   };

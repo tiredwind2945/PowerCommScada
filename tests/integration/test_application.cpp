@@ -1,4 +1,5 @@
 #include "powercommscada/app/Application.h"
+#include "powercommscada/project/IPackageRecoveryRuntimeGuard.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/transport/QtHttpTransport.h"
 
@@ -29,6 +30,7 @@
 
 #include <memory>
 #include <algorithm>
+#include <thread>
 
 using powercommscada::app::AppConfig;
 using powercommscada::app::Application;
@@ -180,6 +182,7 @@ class TestApplication : public QObject
     Q_OBJECT
 
 private slots:
+    void recoveryStopFencesRestartAndExpiresWithOwner();
     void servesHealthAndStopsCleanly();
     void servesEmbeddedWebLoginPage();
     void servesOnlyRegisteredWorkspaceHomeAssets();
@@ -290,8 +293,17 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
     QVERIFY(resultFile.open(QIODevice::ReadOnly));
     duplicate.write(frame(resultFile.readAll()));
     QTRY_COMPARE_WITH_TIMEOUT(duplicate.state(), QAbstractSocket::UnconnectedState, 5000);
-    application.stop();
+    QSslSocket maintenanceClient;
+    maintenanceClient.setSslConfiguration(clientTls(directory.path(),QStringLiteral("client")));
+    maintenanceClient.connectToHostEncrypted(QStringLiteral("127.0.0.1"),application.forwardListeningPort(),QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(maintenanceClient.isEncrypted(),5000);
+    maintenanceClient.write(frame(hello));QVERIFY(!takeFrame(&maintenanceClient).isEmpty());
+    QCOMPARE(maintenanceClient.state(),QAbstractSocket::ConnectedState);
+    const auto runtime=application.stopForRecovery(QDeadlineTimer(30000),&error);
+    QVERIFY2(runtime,qPrintable(error));QVERIFY(runtime->check({}));
     QCOMPARE(application.forwardListeningPort(), quint16(0));
+    QCOMPARE(application.listeningPort(), quint16(0));QVERIFY(!application.start(&error));
+    QTRY_COMPARE_WITH_TIMEOUT(maintenanceClient.state(),QAbstractSocket::UnconnectedState,5000);
 
     powercommscada::realtime::PointPartitionSnapshot stored;
     stored.identity = {QStringLiteral("project-a"), QStringLiteral("node-1"),
@@ -423,6 +435,29 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
         }));
     QVERIFY(error.contains(QStringLiteral("绑定")));
     invalidIngress.stop();
+}
+
+void TestApplication::recoveryStopFencesRestartAndExpiresWithOwner()
+{
+    AppConfig config;config.http.port=0;QString error;
+    auto application=std::make_unique<Application>(config);
+    QVERIFY(!application->stopForRecovery(QDeadlineTimer(30000),&error));
+    QVERIFY(application->start(&error));
+    QVERIFY(!application->stopForRecovery(QDeadlineTimer(QDeadlineTimer::Forever),&error));
+    QVERIFY(application->listeningPort());
+    std::shared_ptr<powercommscada::project::IPackageRecoveryRuntimeGuard> wrongThread;
+    std::thread worker([&]{QString why;wrongThread=application->stopForRecovery(QDeadlineTimer(30000),&why);});worker.join();
+    QVERIFY(!wrongThread);QVERIFY(application->listeningPort());
+    auto runtime=application->stopForRecovery(QDeadlineTimer(30000),&error);
+    QVERIFY2(runtime,qPrintable(error));QVERIFY(runtime->check({}));
+    QVERIFY(!runtime->check(QByteArrayView("different-storage")));
+    QCOMPARE(application->listeningPort(),quint16(0));QVERIFY(!application->start(&error));
+    application.reset();QVERIFY(!runtime->check({}));
+
+    Application expiring(config);QVERIFY(expiring.start(&error));
+    auto shortRuntime=expiring.stopForRecovery(QDeadlineTimer(200),&error);QVERIFY2(shortRuntime,qPrintable(error));
+    QTest::qSleep(250);QVERIFY(!shortRuntime->check({}));shortRuntime.reset();
+    QVERIFY(!expiring.start(&error)); // Expiry/release never resumes old caches.
 }
 
 void TestApplication::servesHealthAndStopsCleanly()

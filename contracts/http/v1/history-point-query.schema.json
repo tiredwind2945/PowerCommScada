@@ -4,31 +4,178 @@
   "title": "GET /api/v1/history/points query",
   "type": "object",
   "additionalProperties": false,
-  "required": ["projectId", "pointId", "fromSeconds", "fromNanos", "throughSeconds", "throughNanos", "limit"],
+  "required": [
+    "projectId",
+    "pointId",
+    "fromSeconds",
+    "fromNanos",
+    "throughSeconds",
+    "throughNanos",
+    "limit"
+  ],
   "properties": {
-    "projectId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "pointId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "fromSeconds": {"$ref": "realtime-point-response.schema.json#/$defs/signed64"},
-    "fromNanos": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})$"},
-    "throughSeconds": {"$ref": "realtime-point-response.schema.json#/$defs/signed64"},
-    "throughNanos": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})$"},
-    "limit": {"type": "string", "pattern": "^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$"},
-    "afterSeconds": {"$ref": "realtime-point-response.schema.json#/$defs/signed64"},
-    "afterNanos": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})$"},
-    "afterNodeId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "afterInstanceId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "afterStreamId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "afterSessionEpoch": {"$ref": "realtime-point-response.schema.json#/$defs/unsigned64"},
-    "afterSequence": {"$ref": "realtime-point-response.schema.json#/$defs/unsigned64"}
+    "projectId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "fromSeconds": {
+      "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+    },
+    "fromNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "throughSeconds": {
+      "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+    },
+    "throughNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$"
+    },
+    "afterSeconds": {
+      "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+    },
+    "afterNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})$"
+    },
+    "afterNodeId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "afterInstanceId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "afterStreamId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "afterSessionEpoch": {
+      "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+    },
+    "afterSequence": {
+      "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+    },
+    "afterSourceKind": {
+      "const": "calculated"
+    },
+    "afterExecutionId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    }
   },
   "oneOf": [
-    {"not": {"anyOf": [
-      {"required": ["afterSeconds"]}, {"required": ["afterNanos"]},
-      {"required": ["afterNodeId"]}, {"required": ["afterInstanceId"]},
-      {"required": ["afterStreamId"]}, {"required": ["afterSessionEpoch"]},
-      {"required": ["afterSequence"]}
-    ]}},
-    {"required": ["afterSeconds", "afterNanos", "afterNodeId", "afterInstanceId",
-                   "afterStreamId", "afterSessionEpoch", "afterSequence"]}
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "afterSourceKind"
+            ]
+          },
+          {
+            "required": [
+              "afterNanos"
+            ]
+          },
+          {
+            "required": [
+              "afterSessionEpoch"
+            ]
+          },
+          {
+            "required": [
+              "afterSequence"
+            ]
+          },
+          {
+            "required": [
+              "afterStreamId"
+            ]
+          },
+          {
+            "required": [
+              "afterNodeId"
+            ]
+          },
+          {
+            "required": [
+              "afterExecutionId"
+            ]
+          },
+          {
+            "required": [
+              "afterInstanceId"
+            ]
+          },
+          {
+            "required": [
+              "afterSeconds"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "afterSeconds",
+        "afterNanos",
+        "afterNodeId",
+        "afterInstanceId",
+        "afterStreamId",
+        "afterSessionEpoch",
+        "afterSequence"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "afterSourceKind"
+            ]
+          },
+          {
+            "required": [
+              "afterExecutionId"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "afterSeconds",
+        "afterNanos",
+        "afterSourceKind",
+        "afterExecutionId",
+        "afterSequence"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "afterNodeId"
+            ]
+          },
+          {
+            "required": [
+              "afterInstanceId"
+            ]
+          },
+          {
+            "required": [
+              "afterStreamId"
+            ]
+          },
+          {
+            "required": [
+              "afterSessionEpoch"
+            ]
+          }
+        ]
+      }
+    }
   ]
 }

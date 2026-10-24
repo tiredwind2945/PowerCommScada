@@ -58,6 +58,41 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void counterInputGenerationAndPackageRemainTyped(){
+        auto s=snapshot();
+        replaceFiles(s,{upload(QStringLiteral("sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\n"
+            "c1,Discharge,counter,101,15,次,arr,Arrester,monitoring\n"
+            "c2,Operations,累计量,102,37,次,brk,Breaker,monitoring\n").toUtf8())});
+        const auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.points.size(),2);
+        for(auto point:plan.projection.points){
+            QCOMPARE(point.type,LogicalPointType::Counter);
+            point.historyPolicy=history::HistoryRecordPolicy{};
+            QVERIFY(validateLogicalPoint(point));
+            point.createdAtUtc=QDateTime::currentDateTimeUtc();point.updatedAtUtc=point.createdAtUtc;
+            const auto payload=LogicalPointPackageCodec::encode(point,PackageCoverage::FullBackup);
+            QVERIFY(!payload.isEmpty());LogicalPoint restored;
+            QVERIFY(LogicalPointPackageCodec::decode(payload,ProjectPackageImportMode::BackupRestore,{},&restored));
+            QCOMPARE(restored.type,LogicalPointType::Counter);QCOMPARE(restored.unit,point.unit);
+            QCOMPARE(restored.iec104Inputs.first().typeId,point.iec104Inputs.first().typeId);
+            QCOMPARE(restored.historyPolicy->inputSource,history::HistoryInputSource::Realtime);
+            ReferenceRewriteMap rewrites;
+            QVERIFY(rewrites.add(u"project",point.projectId,u"cloned-project"));
+            QVERIFY(rewrites.add(u"projectRevision",point.revisionId,u"cloned-revision"));
+            QVERIFY(rewrites.add(u"logicalPoint",point.pointId,u"cloned-counter"));
+            QVERIFY(rewrites.add(u"sourceBinding",point.iec104Inputs.first().bindingId,u"cloned-input"));
+            QVERIFY(rewrites.add(u"channel",point.iec104Inputs.first().channelId,u"cloned-channel"));
+            QVERIFY(LogicalPointPackageCodec::decode(payload,ProjectPackageImportMode::Clone,rewrites,&restored));
+            QCOMPARE(restored.type,LogicalPointType::Counter);QCOMPARE(restored.pointId,QString("cloned-counter"));
+            QCOMPARE(restored.iec104Inputs.first().channelId,QString("cloned-channel"));
+            QVERIFY(!restored.iec104Inputs.first().enabled);
+
+            point.historyPolicy->inputSource=history::HistoryInputSource::Events;QVERIFY(!validateLogicalPoint(point));
+            point.historyPolicy->inputSource=history::HistoryInputSource::Realtime;
+            for(quint8 typeId:{13,16,35,36}){point.iec104Inputs[0].typeId=typeId;QVERIFY(!validateLogicalPoint(point));}
+        }
+    }
     void generatedOverviewSplitsAtSourceBudget_data(){
         QTest::addColumn<int>("count");
         for(int count:{31,32,33,117})QTest::newRow(qPrintable(QString::number(count)))<<count;
@@ -400,7 +435,7 @@ private slots:
     void unknownFormatsUnsupportedSemanticsAndCorruptBytesFailClosed() {
         auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["approved"]=true;QJsonObject decoded;QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
         auto f=upload(goodCsv);f["sha256"]=QString(64,'0');replaceFiles(s,{f});QVERIFY(!validateEngineeringSetupRecord(s.setup));
-        s=snapshot();auto csv=goodCsv;csv.replace("analog,100,13","counter,100,15");replaceFiles(s,{upload(csv)});
+        s=snapshot();auto csv=goodCsv;csv.replace("analog,100,13","enumeration,100,13");replaceFiles(s,{upload(csv)});
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(!plan.ready);QVERIFY(has(plan,"POINT_TYPE_UNSUPPORTED"));
         s=snapshot();input=QJsonDocument::fromJson(s.setup.setupJson).object();auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["remoteAddress"]="";sources[0]=source;input["sources"]=sources;s.setup.setupJson=encoded(input);
         QVERIFY(!planEngineeringSetup(s,{"node-1"}).ready);

@@ -1,0 +1,51 @@
+# 统一保留水位与持久清理任务 v1（schema45）
+
+本增量与既有固定导出/聚合和逐批保留入口并存。H1的31天/64页/16MiB/10秒、H2的3650天/512桶/1024段、精确同条授权保持。保留策略默认关闭，配置/启用策略不执行删除。
+
+## 对象与权限
+
+RetentionTarget由kind、projectId、pointId、nodeId、streamId组成。kind=history|soe按真实pointId，nodeId/streamId为空；kind=eventInputs|recoveryObservations按真实nodeId/streamId，pointId为空。不得给原始流水制造逻辑点身份。所有字段与来源当前SQL索引一致。
+
+水位/任务查询和策略管理需要同一当前工程范围绑定同时覆盖history.read和history.retention.manage；启动/推进/恢复清理另需同条history.retention.execute。取消需要同条history.read+manage；同工程管理员可取消他人任务，任务owner保持原值，命令和审计记录实际取消人。start/resume仍仅原owner具备当前execute时允许。写入要求精确Origin/JSON/CSRF。任务owner、策略版本及工程不得被客户端替换；每个chunk冻结与提交前重新读取当前账号/会话及同条授权。浏览器不提交actor、cutoff、消费者位置、候选、摘要、approved或SQL。
+
+## 水位与固定依赖
+
+每个原始stream有独立保留头retainedFrom（闭区间起点，初始1）和来源nextSequence（开区间终点）。注册消费者集合显式列明，不通过“没找到消费者行”推断无人消费。每项包含consumerId、nextSequence、rowVersion、checkpoint字节摘要与完整可校验检查点；未知、落后、超前、缺少原规则/时钟/来源证明一律阻断。固定恢复区间为[fromSequence,throughSequence)，其owner与状态有持久证据，候选前缀与任一未完成固定区间相交时阻断。必要anchor/checkpoint位置保留在基线，不能删完raw后跳过跨记录验证。
+
+导出、聚合、完整备份和恢复读取使用原持久pin或精确固定区间pin；pin只由原owner确认释放，不因墙钟超时或进程重启消失。pin/消费者/producer/任务与删除共用事务屏障。计算历史生产者另保存持久pending inbox及保守生产水位；尚未封存的崩溃范围、未完成写入和永久拒绝证据均保持可见，不以日志或计数宣称无损。
+
+## 策略与年龄
+
+策略包含enabled（默认false）、retentionDays（1..36500，默认1095）、rowsPerSecond（1..1000，默认100）和rowVersion。显式启用/修改采用CAS，旧任务绑定旧版本，变更不扩大既有任务范围。
+
+原始event_inputs/recovery_observation_inputs的年龄依据中心SQL持久接纳UTC retention_received_at。schema45迁移给已有行设置迁移时点，不能据源时间或Forward接收时间推断其已保留多久。只删除按sequence连续且每行接纳时间均早于任务固定cutoff的前缀；遇年轻行停止，墙钟回退不允许跳过前缀中间行。派生历史仍按原接收/计算时间策略及同纳秒整组边界。
+
+## 持久任务、预算与取消
+
+POST /api/v1/history/retention/tasks 创建固定目标任务，携带schemaVersion=1、action=create、taskId、target、expectedPolicyRowVersion。任务固定服务器cutoff、目标、策略版本、owner和预算。GET同路径按projectId/taskId查原任务。POST action=start|resume|cancel只接受原taskId/projectId及expectedRowVersion；未知字段拒绝。
+
+任务状态prepared → running → completed；running可转blocked或cancelling → cancelled。取消发生在chunk边界，已提交删除保留，未提交chunk回滚。blocked需原任务显式resume并再次授权，不自动扩大cutoff或预算。恢复/克隆导入的任务一律archived，没有执行资格。服务重启不自动继续原人类会话任务。
+
+开发保护预算：每chunk最多min(1000,rowsPerSecond)行/8MiB原样本、SQL5秒；任务最多4096 chunks、1,000,000行、1GiB输入和24小时；同时最多2个运行任务。每个任务两次实际删除块之间至少完整1秒，使用持久nextEligibleAt及生产驱动异步提交完成后的单调1秒栅栏；精确定时器不得早发。字节预算截短的较小块不积累下一块的突发额度；派生历史同纳秒整组不能容纳于当前行帽时阻断，不拆时标也不提高额度。提交时复核当前行帽，旧版已冻结的超额块返回RETENTION_CHUNK_RATE_BUDGET而不修改原块。每次prepare冻结原prefix起止/行数/字节/摘要/保留头版本/消费者和固定依赖摘要，候选查不全或超过预算不执行。
+
+显式resume在锁内核对原任务后，将nextEligibleAt保留为旧边界与当前时刻加1秒的较晚值；已有prepared原块的commit也须等待该边界。服务重启仍须显式resume。仓储在原事务内区分新命令和原回执回放：回放只返回原响应，不更新驱动、凭证、busy或时间栅栏；真正新start/resume使用新驱动代次，旧异步完成、未知清理和取消只影响其冻结的原代次，没有原代次不授权删除后来的驱动。
+
+SQL已保存start/resume及原command后，若进程内两个驱动名额均被占用，HTTP明确返回503 RETENTION_DRIVER_CAPACITY；此响应不表示SQL回滚。只能GET原operationId/taskId查证，名额释放后使用新operationId显式resume原taskId，不能另建任务或扩大前缀。原command回放仍只读返回原SQL回执，不暗中重新接纳驱动。
+
+每chunk具有由taskId+ordinal确定的稳定chunkId，状态prepared|committed|cancelled。删除原始/派生数据、完整可校验保留基线、retainedFrom、chunk原回执、任务进度/nextEligibleAt和共享审计必须同一事务。COMMIT未知时停止推进，关闭该连接，客户端和重启恢复只读原taskId/chunkId；不得生成新chunk重发删除，也不得把未查证结果当完成。取消未知同样查原任务。
+
+## 保留基线、恢复与工程包
+
+原始基线包含原stream上下文、旧/新保留起点、来源next、最后删除原记录及摘要、已删连续前缀链摘要、全部消费者完整检查点及摘要、必要固定anchor/checkpoint位置证明。基线只描述已保留证据，不创造Forward当前性、授权、告警/通知/控制动作。不能证明消费者已完成前缀时不产生可删计划。
+
+读取早于retainedFrom返回明确RETAINED_INPUT_GAP；重传已删除的原输入不能在无法比对原字节时假装幂等成功。原始消费者仅从已验证的保留基线或更新的已提交检查点启动。完整备份同时捕获raw尾部、保留头/基线、检查点、固定依赖、producer inbox/故障和任务/chunk，检验从retainedFrom到next完整连续及所有anchor/checkpoint/consumer关联。旧包仍按旧起点1和原校验解释；不得通过放松旧校验让尾部包“通过”。配置克隆/工程导入丢弃运行任务、raw、生产inbox及保留证据；完整恢复关闭删除策略、归档任务和pin，producer未完成状态保持阻断并经原证据恢复。
+
+## 稳定管理命令
+
+configure/start/resume/cancel必须提供operationId。服务端同事务保存规范requestSha256、actorId与原result；同ID不同内容或actor拒绝。GET同路径query projectId+operationId读取原commandRecord。CommitUnknown必须只查该原命令/任务，不生成新ID或自动重发。任务创建以taskId本身幂等。
+
+rawBaseline同时保存不可变rawBaselineArchive（recordId=chunkId），完整前缀leaf仅作payloadDeleted归档位置/SHA证明。保存全consumer checkpoint和baselineEvidence，单record32MiB，超过预算拒绝删除。保留主键不伪造采集来源。
+
+进程内最多2个驱动器按1秒tick处理持久running任务，最新会话逐批重验；不持久化人类token。服务端重启需显式resume；unknown、撤权或故障停止驱动。策略/取消与每批删除均可用原command/task查询。
+
+计算历史持久inbox固定待写4096条/64MiB（计完整record规范字节），完整sample只在pending保存。retire同事务去掉sample，保留原身份、SHA、calculatedAt及处置回执，回执最多4096条/32MiB；包含回执的队列总量最多8192条/96MiB。dispatch只在QObject主线程冻结FIFO头calculatedAt作为入队下界，空队列才可使用当前UTC时刻。该下界与删除低于下界的退役回执同事务持久化，pending永不被此回收删除，protectedFrom仍由全部写完后的独立证明推进。原退役收据在窗口内重复返回相同结果；回收后查询原ID明确RETENTION_PRODUCER_RECEIPT_EXPIRED，不构造成功回执。旧样本低于持久下界即拒绝，不能重新生成已删除历史。inbox容量不足先背压并继续尝试处置既有pending；无可安全回收的退役收据达到上限时保守停止，保持pending及保护范围；RAM或不可恢复载荷损失仍持久闭锁，不声称无损。

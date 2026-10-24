@@ -32,6 +32,8 @@ class TestHistoryTrendReducer : public QObject
 {
     Q_OBJECT
 private slots:
+    void aggregatesExactIntegersDecimalsAndDiscontinuities();
+    void aggregateRejectsExcessiveBoundariesWithoutPartialOutput();
     void preservesExtremaAndQualityBreaks();
     void rejectsInsufficientBudgetWithoutPartialOutput();
     void preservesDiscreteTransitionsAndPrecision();
@@ -136,6 +138,30 @@ void TestHistoryTrendReducer::rejectsInvalidInput()
     samples[1].point.pointId = QStringLiteral("point-2");
     QCOMPARE(history::HistoryTrendReducer::select(samples, 2, &selected),
              history::TrendReductionOutcome::InvalidInput);
+}
+
+void TestHistoryTrendReducer::aggregatesExactIntegersDecimalsAndDiscontinuities()
+{
+    QVector<history::HistorySample> rows{sample(0,quint64{9007199254740995ULL}),sample(1,quint64{9007199254740993ULL}),
+        sample(2,quint64{9007199254740997ULL}),sample(3,quint64{9007199254740994ULL}),
+        sample(4,realtime::DecimalValue{101,2}),sample(5,realtime::DecimalValue{1009,3}),sample(6,realtime::DecimalValue{1011,3})};
+    rows[3].point.quality.validity=realtime::Validity::Bad;
+    QVector<history::HistoryAggregateBucket> buckets;
+    QCOMPARE(history::HistoryTrendReducer::aggregate(rows,{0,0},{20,0},10,5,&buckets),history::TrendReductionOutcome::Reduced);
+    QCOMPARE(buckets.size(),2);QCOMPARE(buckets[1].count,quint64{0});
+    QCOMPARE(buckets[0].segments.size(),3);QCOMPARE(buckets[0].segments[0].count,quint64{3});
+    const auto &integers=buckets[0].segments[0].representatives;
+    QCOMPARE(std::get<quint64>(integers[1].point.value),quint64{9007199254740993ULL});
+    const auto &decimals=buckets[0].segments[2].representatives;QCOMPARE(decimals.size(),3);
+    QCOMPARE(std::get<realtime::DecimalValue>(decimals[1].point.value).coefficient,qint64{1009});
+}
+void TestHistoryTrendReducer::aggregateRejectsExcessiveBoundariesWithoutPartialOutput()
+{
+    QVector<history::HistorySample> rows;
+    for(qint64 i=0;i<1025;++i)rows.append(sample(i,bool(i%2)));
+    QVector<history::HistoryAggregateBucket> buckets;
+    QCOMPARE(history::HistoryTrendReducer::aggregate(rows,{0,0},{2000,0},2000,10,&buckets),history::TrendReductionOutcome::InsufficientBudget);
+    QVERIFY(buckets.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestHistoryTrendReducer)

@@ -18,6 +18,8 @@ struct HistorySampleCursor
     QString streamId;
     quint64 sessionEpoch = 0;
     quint64 sequence = 0;
+    QString sourceKind; // empty/acquired for legacy cursors; calculated has no node identity
+    QString executionId;
 };
 
 class IHistorySampleRepository

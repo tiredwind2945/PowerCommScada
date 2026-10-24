@@ -22,10 +22,26 @@ PackageParticipantDescriptor HistorySamplePackageCodec::descriptor()
             {PackageCoverage::FullBackup}};
 }
 
+PackageParticipantDescriptor HistorySamplePackageCodec::calculatedDescriptor() {
+    auto result=descriptor();result.participantId=QStringLiteral("history.calculatedSamples");
+    result.dependencies.append(QStringLiteral("project.calculationConfiguration"));result.introducedSourceSchemaVersion=41;return result;
+}
+QByteArray HistorySamplePackageCodec::encodeCalculated(const history::HistorySample &sample) {
+    QByteArray bytes;if(!sample.calculated||!history::HistorySampleCodec::encode(sample,&bytes))return {};
+    return QJsonDocument(QJsonObject{{"recordType","calculatedHistorySample"},{"schemaVersion",1},{"sample",*sample.calculated}}).toJson(QJsonDocument::Compact);
+}
+bool HistorySamplePackageCodec::decodeCalculated(QByteArrayView payload,ProjectPackageImportMode mode,std::optional<history::HistorySample> *sample,QString *error) {
+    if(!sample||payload.isEmpty()||payload.size()>100*1024)return fail(u"计算历史包大小或输出无效",error);
+    const auto doc=QJsonDocument::fromJson(payload.toByteArray());if(!doc.isObject())return fail(u"计算历史包不是对象",error);
+    const auto o=doc.object();history::HistorySample result;
+    if(o.size()!=3||o["recordType"]!=QJsonValue("calculatedHistorySample")||o["schemaVersion"]!=QJsonValue(1)||!o["sample"].isObject()||!history::HistorySampleCodec::fromCalculated(o["sample"].toObject(),&result,error))return fail(u"计算历史包内容无效",error);
+    if(mode==ProjectPackageImportMode::BackupRestore)*sample=std::move(result);else sample->reset();if(error)error->clear();return true;
+}
+
 QByteArray HistorySamplePackageCodec::encode(const history::HistorySample &sample)
 {
     QByteArray bytes;
-    if (!history::HistorySampleCodec::encode(sample, &bytes)) return {};
+    if (sample.calculated || !history::HistorySampleCodec::encode(sample, &bytes)) return {};
     return QJsonDocument(QJsonObject{
         {QStringLiteral("recordType"), QStringLiteral("historySample")},
         {QStringLiteral("schemaVersion"), static_cast<int>(SchemaVersion)},
@@ -79,7 +95,7 @@ bool HistorySamplePackageCodec::decode(QByteArrayView payload,
     const quint64 sequence = object.value(QStringLiteral("sequence"))
         .toString().toULongLong(&sequenceOk);
     if (bytes.toBase64() != encoded || !epochOk || !sequenceOk
-        || !history::HistorySampleCodec::decode(bytes, &result)
+        || !history::HistorySampleCodec::decode(bytes, &result) || result.calculated
         || result.identity.projectId != object.value(QStringLiteral("projectId")).toString()
         || result.point.pointId != object.value(QStringLiteral("pointId")).toString()
         || result.identity.nodeId != object.value(QStringLiteral("nodeId")).toString()

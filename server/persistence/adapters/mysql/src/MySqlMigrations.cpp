@@ -19,6 +19,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_package_job_migrations);
     Q_INIT_RESOURCE(powercommscada_recovery_isolation_migrations);
     Q_INIT_RESOURCE(powercommscada_engineering_migrations);
+    Q_INIT_RESOURCE(powercommscada_auxiliary_increment_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -385,6 +386,18 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if(!pdfCapacity)return DbResult<QVector<MigrationDefinition>>::failure(pdfCapacity.error());
     migrations.push_back(MigrationDefinition{34,QStringLiteral("0034-pdf-engineering-capacity"),MigrationPhase::Expand,
         {pdfCapacity.value()},QStringLiteral("保留全部工程输入；迁移前备份，失败后核对列类型与容量约束，不截断PDF原件"),true});
+    const auto recoveryCapacity=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0035_01_recovery_record_capacity.sql"));
+    if(!recoveryCapacity)return DbResult<QVector<MigrationDefinition>>::failure(recoveryCapacity.error());
+    migrations.push_back(MigrationDefinition{35,QStringLiteral("0035-recovery-record-capacity"),MigrationPhase::Expand,
+        {recoveryCapacity.value()},QStringLiteral("保留全部隔离代与密文块；迁移前备份，失败后核对record_bytes和chunk_count约束，不改旧迁移摘要、不截断原载荷、不重放任务"),true});
+    QStringList controlRecovery;
+    for(const auto &file:{QStringLiteral("0036_01_control_resource_guards.sql"),QStringLiteral("0036_02_control_recovery_records.sql"),QStringLiteral("0036_03_control_recovery_resource_index.sql")}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+file);
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        controlRecovery.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{36,QStringLiteral("0036-control-recovery"),MigrationPhase::Expand,controlRecovery,
+        QStringLiteral("保留原控制命令与未知占用；资源占用启动时核对重建，证据不足保持协议控制隔离，不自动解除或重发"),true});
     QStringList scopeStatements;
     for (const auto &file : {QStringLiteral("0037_01_point_assignment_sets.sql"), QStringLiteral("0037_02_point_assignments.sql"),
         QStringLiteral("0037_03_scope_security_heads.sql"), QStringLiteral("0037_04_scope_graphs.sql"),
@@ -396,6 +409,47 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{37, QStringLiteral("0037-equipment-scope-safety"), MigrationPhase::Expand,
         scopeStatements, QStringLiteral("保留独立点主归属、当前安全头与墓碑、计划确认和回执；旧绑定保持exact_v1，未确认或安装未知禁止开放新祖先权限"), true});
+    for (const auto version : {38, 39, 40}) {
+        const QStringList files = version == 38
+            ? QStringList{"0038_01_calculation_configs.sql", "0038_02_calculation_operations.sql"}
+            : version == 39 ? QStringList{"0039_recovery_observation_streams.sql", "0039_recovery_observation_inputs.sql", "0039_recovery_observation_boundaries.sql", "0039_recovery_observation_operations.sql", "0039_recovery_observation_installations.sql"}
+            : QStringList{"0040_01_history_retention_heads.sql", "0040_02_history_retention_pins.sql",
+                "0040_03_history_retention_operations.sql", "0040_04_history_retention_baselines.sql"};
+        QStringList statements;
+        for (const auto &file : files) {
+            const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
+            if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+            statements.append(statement.value());
+        }
+        migrations.push_back(MigrationDefinition{quint32(version),
+            version == 38 ? QStringLiteral("0038-calculation-configurations") : version == 39
+                ? QStringLiteral("0039-recovery-observations") : QStringLiteral("0040-history-retention"),
+            MigrationPhase::Expand, statements,
+            QStringLiteral("保留计算配置、观测流和操作证据；核对迁移审计后重试，不自动计算投运或安装恢复状态"), true});
+    }
+    const auto calculatedHistory = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0041_calculated_history_samples.sql"));
+    if(!calculatedHistory)return DbResult<QVector<MigrationDefinition>>::failure(calculatedHistory.error());
+    migrations.push_back(MigrationDefinition{41,QStringLiteral("0041-calculated-history"),MigrationPhase::Expand,
+        {calculatedHistory.value()},QStringLiteral("保留计算历史原始证据和旧采集历史；不得通过伪造节点身份转换数据"),true});
+    const auto calculatedAlarm = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0042_calculated_alarm_rule_sources.sql"));
+    if(!calculatedAlarm)return DbResult<QVector<MigrationDefinition>>::failure(calculatedAlarm.error());
+    migrations.push_back(MigrationDefinition{42,QStringLiteral("0042-calculated-alarm-source"),MigrationPhase::Expand,
+        {calculatedAlarm.value()},QStringLiteral("旧采集告警保留来源；计算规则使用显式中心来源，不生成设备绑定"),true});
+    QStringList batchStatements;
+    for(const auto &file:{"0043_01_publication_batch_batches.sql","0043_02_publication_batch_nodes.sql","0043_03_publication_batch_operations.sql"}){
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());batchStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{43,QStringLiteral("0043-publication-batches"),MigrationPhase::Expand,batchStatements,
+        QStringLiteral("保留批次及逐节点回执；未知只查原任务，SQL已完成不得重发激活，运行证明须重新取得"),true});
+    for(const auto version:{44,45}){
+        const QStringList files=version==44?QStringList{"0044_observation_record_versions.sql","0044_observation_mono_heads.sql","0044_observation_mono_boundaries.sql"}
+            :QStringList{"0045_01_history_retention_policies.sql","0045_02_history_retention_raw_heads.sql","0045_03_history_retention_raw_baselines.sql","0045_04_history_retention_tasks.sql","0045_05_history_retention_chunks.sql","0045_06_history_retention_producers.sql","0045_07_history_retention_producer_inputs.sql","0045_08_history_retention_fixed_pins.sql","0045_09_event_inputs_ingestion.sql","0045_10_recovery_observation_inputs_ingestion.sql","0045_11_history_retention_evidence.sql","0045_12_history_retention_tasks_index.sql","0045_13_history_retention_chunks_index.sql","0045_14_history_retention_producer_inputs_index.sql","0045_15_history_retention_fixed_pins_index.sql","0045_16_history_retention_commands.sql","0045_17_alarm_recovery_retained_source.sql"};
+        QStringList statements;for(const auto &file:files){const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+file);
+            if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());statements.append(statement.value());}
+        migrations.push_back(MigrationDefinition{quint32(version),version==44?QStringLiteral("0044-observation-mono-clock"):QStringLiteral("0045-protected-retention-tasks"),MigrationPhase::Expand,statements,
+            QStringLiteral("保留原始流时钟与水位证据；默认不删除，不因迁移获得恢复安装或任务执行资格"),true});
+    }
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

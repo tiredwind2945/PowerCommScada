@@ -190,6 +190,14 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(single.acquisition.channel.editable, false);
   assert.equal(single.requests.some(request => request.route === '/api/v1/draft-revisions'), false);
   assert.equal(single.writes('/api/v1/draft-revisions').length, 0);
+  assert.equal(single.element('#engineering-nav-publication').hidden, false, 'published browsing retains the original publication query entry after a workspace reload');
+  await single.click('#engineering-nav-publication');
+  assert.equal(single.evaluate('state.engineering.browsingPublished'), true);
+  assert.equal(single.element('#engineering-publication-view').hidden, false);
+  assert.equal(single.element('#publication-flow-panel').hidden, true, 'without an original simple task the draft preparation flow stays closed');
+  assert.equal(single.acquisition.channel.editable, false);
+  assert.equal(single.writes('/api/v1/draft-revisions').length, 0, 'querying original publication status cannot mint an editing draft');
+  assert.equal(single.requests.some(request=>['/api/v1/publication-sources','/api/v1/publication-tasks','/api/v1/activation-tasks','/api/v1/publication-tasks/dispatch'].includes(request.route)), false, 'opening the status entry neither prepares nor dispatches a publication');
   await single.click('#engineering-nav-acquisition');
   assert.equal(single.evaluate('state.engineering.browsingPublished'), true);
   assert.equal(single.acquisition.channel.editable, false);

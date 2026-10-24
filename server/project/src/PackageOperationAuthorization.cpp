@@ -181,17 +181,27 @@ DeploymentInstanceGrantProvider::SubjectReader DeploymentInstanceGrantProvider::
             return R::failure(failure(QStringLiteral("INSTANCE_GRANT_SESSION_CONTEXT_INVALID")));
         const auto user=identities.findById(actor.subjectId);const auto session=sessions.findById(actor.sessionId);
         if(!user||!session)return R::failure(failure(QStringLiteral("INSTANCE_GRANT_SESSION_REPOSITORY_UNAVAILABLE"),DbErrorCode::Unavailable));
-        if(!user.value()||!session.value()||user.value()->user.userId!=actor.subjectId||session.value()->userId!=actor.subjectId
-            ||user.value()->user.authzVersion!=actor.authzVersion||session.value()->sessionId!=actor.sessionId
-            ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)
+        if(!user.value()||!session.value())
             return R::failure(failure(QStringLiteral("INSTANCE_GRANT_SESSION_INACTIVE")));
-        CurrentPackageSubject result;result.actor=actor;result.kind=PackageSubjectKind::HumanUser;
-        result.enabled=user.value()->user.enabled;result.sessionValid=true;
-        result.passwordChangeRequired=user.value()->user.passwordChangeRequired;
-        result.sensitiveActionsAllowed=!result.passwordChangeRequired;
-        result.sessionExpiresAtUtc=std::min(session.value()->idleExpiresAtUtc,session.value()->absoluteExpiresAtUtc);
-        return R::success(std::move(result));
+        return humanSessionSubject(actor,*user.value(),*session.value(),now);
     };
+}
+persistence::DbResult<CurrentPackageSubject> DeploymentInstanceGrantProvider::humanSessionSubject(
+    const PackageOperationActor &actor,const identity::LoginIdentityRecord &account,
+    const identity::SessionRecord &session,const QDateTime &now){
+    using R=persistence::DbResult<CurrentPackageSubject>;
+    if(!now.isValid()||!id(actor.subjectId)||!id(actor.sessionId)||!actor.authzVersion)
+        return R::failure(failure(QStringLiteral("INSTANCE_GRANT_SESSION_CONTEXT_INVALID")));
+    if(!identity::validateLoginIdentityRecord(account)||!identity::validateSessionRecord(session)
+        ||account.user.userId!=actor.subjectId||session.userId!=actor.subjectId
+        ||account.user.authzVersion!=actor.authzVersion||session.sessionId!=actor.sessionId
+        ||identity::SessionTokenService{}.evaluate(session,account.user,now)!=identity::SessionState::Active)
+        return R::failure(failure(QStringLiteral("INSTANCE_GRANT_SESSION_INACTIVE")));
+    CurrentPackageSubject result;result.actor=actor;result.kind=PackageSubjectKind::HumanUser;
+    result.enabled=account.user.enabled;result.sessionValid=true;result.passwordChangeRequired=account.user.passwordChangeRequired;
+    result.sensitiveActionsAllowed=!result.passwordChangeRequired;
+    result.sessionExpiresAtUtc=std::min(session.idleExpiresAtUtc,session.absoluteExpiresAtUtc);
+    return R::success(std::move(result));
 }
 persistence::DbResult<CurrentInstancePackageAuthorization> DeploymentInstanceGrantProvider::readCurrent(QStringView instanceId,const PackageOperationActor &actor) {
     using R=persistence::DbResult<CurrentInstancePackageAuthorization>;

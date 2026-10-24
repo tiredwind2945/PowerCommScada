@@ -66,3 +66,12 @@ test('history intervals, conditions and deadband match the existing policy const
   assert.match(validateHistoryPolicy({...defaultHistoryPolicy(), floatDeadband: Infinity}, 'analog'), /死区/);
   assert.match(validateHistoryPolicy({...defaultHistoryPolicy(), inputSource: 'both'}, 'analog'), /来源/);
 });
+
+test('counter entries accept only TI15/TI37 and realtime zero-deadband histories', () => {
+  assert.equal(defaultInput('counter').typeId, 15);
+  for (const typeId of [15,37]) assert.equal(validatePoint(point({type:'counter',inputs:[input({typeId})],historyPolicy:defaultHistoryPolicy()})), '');
+  for (const typeId of [13,16,35,36]) assert.match(validatePoint(point({type:'counter',inputs:[input({typeId})]})), /不匹配/);
+  assert.match(validateHistoryPolicy({...defaultHistoryPolicy(),inputSource:'events'},'counter'), /实时增量/);
+  assert.match(validateHistoryPolicy({...defaultHistoryPolicy(),floatDeadband:1},'counter'), /死区/);
+  assert.match(validateInput(input({typeId:15}),'analog'), /不匹配/);
+});

@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/calculated-history.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sourceKind",
+    "projectId",
+    "configRevision",
+    "pointId",
+    "definitionSha256",
+    "executionId",
+    "sequence",
+    "availability",
+    "value",
+    "quality",
+    "sourceTime",
+    "calculatedAt",
+    "dependencies",
+    "evidence",
+    "errorCode"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "sourceKind": {
+      "const": "calculated"
+    },
+    "projectId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "definitionSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "executionId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "sequence": {
+      "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+    },
+    "availability": {
+      "enum": [
+        "current",
+        "unavailable"
+      ]
+    },
+    "value": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "realtime-point-response.schema.json#/$defs/value"
+        }
+      ]
+    },
+    "quality": {
+      "$ref": "realtime-point-response.schema.json#/$defs/quality"
+    },
+    "sourceTime": {
+      "type": "null"
+    },
+    "calculatedAt": {
+      "$ref": "realtime-point-response.schema.json#/$defs/time"
+    },
+    "dependencies": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "realtime-point-response.schema.json#/$defs/id"
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pointId",
+          "nodeId",
+          "streamId",
+          "sourceGeneration",
+          "evidenceKind",
+          "value",
+          "quality",
+          "sourceTime",
+          "receivedTime"
+        ],
+        "properties": {
+          "pointId": {
+            "$ref": "realtime-point-response.schema.json#/$defs/id"
+          },
+          "nodeId": {
+            "$ref": "realtime-point-response.schema.json#/$defs/id"
+          },
+          "streamId": {
+            "$ref": "realtime-point-response.schema.json#/$defs/id"
+          },
+          "sourceGeneration": {
+            "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+          },
+          "evidenceKind": {
+            "enum": [
+              "snapshotBoundary",
+              "increment"
+            ]
+          },
+          "sequence": {
+            "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+          },
+          "nextSequence": {
+            "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+          },
+          "value": {
+            "$ref": "realtime-point-response.schema.json#/$defs/value"
+          },
+          "quality": {
+            "$ref": "realtime-point-response.schema.json#/$defs/quality"
+          },
+          "sourceTime": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "realtime-point-response.schema.json#/$defs/sourceTime"
+              }
+            ]
+          },
+          "receivedTime": {
+            "$ref": "realtime-point-response.schema.json#/$defs/time"
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "evidenceKind": {
+                "const": "increment"
+              }
+            },
+            "required": [
+              "sequence"
+            ],
+            "not": {
+              "required": [
+                "nextSequence"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "evidenceKind": {
+                "const": "snapshotBoundary"
+              }
+            },
+            "required": [
+              "nextSequence"
+            ],
+            "not": {
+              "required": [
+                "sequence"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "errorCode": {
+      "type": "string",
+      "maxLength": 64
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "availability": {
+            "const": "current"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "value": {
+            "$ref": "realtime-point-response.schema.json#/$defs/value"
+          },
+          "errorCode": {
+            "const": ""
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": {
+            "type": "null"
+          },
+          "errorCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "quality": {
+            "properties": {
+              "validity": {
+                "const": "bad"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

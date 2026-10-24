@@ -14,9 +14,10 @@ inline bool matches(const alarm::AlarmRule &rule, const integration::forward_::P
     if (!input.enabled || input.sourceProtocol != u"iec61850" || input.bindingId != rule.bindingId
         || input.channelId != rule.channelId) return false;
     const auto kind = alarm::alarmRuleSourceKind(rule);
-    return (kind == Kind::QualityAbnormal && (input.valueKind == u"singlePoint" || input.valueKind == u"float64"))
+    return kind == Kind::CrossPoint || kind == Kind::ChannelConnectionLost || kind == Kind::NodeConnectionLost || (kind == Kind::QualityAbnormal && (input.valueKind == u"singlePoint" || input.valueKind == u"float64" || input.valueKind == u"int64"))
         || (kind == Kind::BooleanEquals && input.valueKind == u"singlePoint")
-        || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow) && input.valueKind == u"float64");
+        || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow) && input.valueKind == u"float64")
+        || ((kind == Kind::IntegerHigh || kind == Kind::IntegerLow) && input.valueKind == u"int64");
 }
 inline bool currentSource(QSqlDatabase &db, const alarm::AlarmRule &rule, quint64 revisionVersion)
 {

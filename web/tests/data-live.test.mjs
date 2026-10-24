@@ -91,3 +91,16 @@ test('one live confirmation resets the consecutive failure budget', async () => 
   runtime.sockets[4].emit('message', {data: JSON.stringify({schemaVersion: 1, messageType: 'PointStates', states: body})});
   runtime.sockets[4].emit('close', {code: 1000});assert.equal(runtime.scheduled.length, 5);assert.doesNotMatch(error.message, /5 次/);stop();
 });
+test('calculated subscriptions keep their explicit origin and null invalid value, then revoke the page', async () => {
+  let state,error,calls=0;
+  const runtime=setup(async()=>{calls++;throw new Error('A calculation has no acquisition endpoint');});
+  const point={pointId:'calculated',sourceStatus:'calculated',canReadRealtime:true,sources:[],metadataRevisionId:'revision'};
+  const stop=subscribePage({...context,points:[point]},next=>state=next,reason=>error=reason,runtime.environment);
+  assert.equal(calls,0);assert.equal(runtime.sockets.length,1);assert.match(runtime.sockets[0].url,/calculations\/subscribe/);
+  const result={schemaVersion:1,sourceKind:'calculated',projectId:'project',configRevision:'revision',pointId:'calculated',definitionSha256:'a'.repeat(64),executionId:'execution',sequence:'1',availability:'current',value:{kind:'int64',value:'9007199254740993'},quality:{validity:'good',freshness:'fresh',test:false,substituted:false,raw:null},sourceTime:null,calculatedAt:{seconds:'1',nanos:0},dependencies:['input'],evidence:[],errorCode:''};
+  runtime.sockets[0].emit('message',{data:JSON.stringify({schemaVersion:1,messageType:'CalculatedPoint',point:result})});
+  const reading=Object.values(state)[0];assert.equal(reading.state.point.value.value,'9007199254740993');assert.equal(reading.state.sourceKind,'calculated');assert.equal(Object.hasOwn(reading.state,'nodeId'),false);
+  result.sequence='2';result.value=null;result.availability='unavailable';result.errorCode='CALCULATION_INPUT_EXPIRED';result.quality.validity='bad';result.quality.freshness='unknown';
+  runtime.sockets[0].emit('message',{data:JSON.stringify({schemaVersion:1,messageType:'CalculatedPoint',point:result})});assert.equal(Object.values(state)[0].state.point.value,null);
+  runtime.sockets[0].emit('close',{code:1008});assert.equal(error.status,403);assert.ok(Object.values(state).every(item=>item.state===null));assert.equal(runtime.scheduled.length,0);stop();
+});

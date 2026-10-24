@@ -1,0 +1,1 @@
+CREATE INDEX ix_calculated_history_point_time ON calculated_history_samples(project_id,point_id,calculated_seconds,calculated_nanos)

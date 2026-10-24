@@ -103,8 +103,8 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
         }
         if(!usedChannels.contains(channelId))continue;
         const auto typeId=m.value("typeId").toInt();LogicalPoint point;point.projectId=snapshot.project.projectId;point.revisionId=snapshot.revision.revisionId;point.pointId=pointId;point.name=slot->name;point.unit=m.value("unit").toString();
-        point.type=(typeId==1||typeId==30)?LogicalPointType::SinglePoint:(typeId==3||typeId==31)?LogicalPointType::DoublePoint:LogicalPointType::Analog;
-        const auto semantic=point.type==LogicalPointType::SinglePoint?equipment::PointSemantic::SinglePoint:point.type==LogicalPointType::DoublePoint?equipment::PointSemantic::DoublePoint:equipment::PointSemantic::Analog;
+        point.type=(typeId==1||typeId==30)?LogicalPointType::SinglePoint:(typeId==3||typeId==31)?LogicalPointType::DoublePoint:(typeId==15||typeId==37)?LogicalPointType::Counter:LogicalPointType::Analog;
+        const auto semantic=point.type==LogicalPointType::SinglePoint?equipment::PointSemantic::SinglePoint:point.type==LogicalPointType::DoublePoint?equipment::PointSemantic::DoublePoint:point.type==LogicalPointType::Counter?equipment::PointSemantic::Counter:equipment::PointSemantic::Analog;
         point.iec104Inputs.append({m.value("inputBindingId").toString(),channelId,quint32(m.value("ioa").toInt()),quint8(typeId),true});
         QString error;
         if(!slot->allowedPointTypes.contains(semantic)||(!slot->unit.isEmpty()&&slot->unit!=point.unit)||!validateLogicalPoint(point,&error)){

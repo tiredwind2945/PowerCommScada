@@ -4,7 +4,9 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QTest>
+#include <limits>
 
 using namespace powercommscada;
 
@@ -36,10 +38,30 @@ class TestHistorySample : public QObject
 {
     Q_OBJECT
 private slots:
+    void calculatedSourceRoundTripsWithoutAcquisitionIdentity();
     void rawSampleRoundTripsWithoutTypeTimeOrQualityLoss();
+    void counterHistoryBackupPreservesSignedValueBcrAndMissingSourceTime();
     void rejectsInvalidAndTamperedSamples();
     void backupRoundTripsAndImportDropsState();
 };
+
+void TestHistorySample::calculatedSourceRoundTripsWithoutAcquisitionIdentity()
+{
+    const QJsonObject good{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+    QJsonObject input{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId","project-1"},{"configRevision","revision-1"},{"pointId","calculated-1"},{"definitionSha256",QString(64,'a')},{"executionId","execution-1"},{"sequence","9007199254740993"},{"availability","current"},
+        {"value",QJsonObject{{"kind","int64"},{"value","9223372036854775807"}}},{"quality",good},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds","124"},{"nanos",789123456}}},{"dependencies",QJsonArray{"point-1"}},{"evidence",QJsonArray{}},{"errorCode",""}};
+    history::HistorySample source,restored;QVERIFY(history::HistorySampleCodec::fromCalculated(input,&source));
+    QVERIFY(source.identity.nodeId.isEmpty());QVERIFY(source.point.bindingId.isEmpty());QVERIFY(source.sessionEpoch==0);
+    QByteArray bytes;QVERIFY(history::HistorySampleCodec::encode(source,&bytes));QVERIFY(bytes.startsWith("PCSHc001"));QVERIFY(history::HistorySampleCodec::decode(bytes,&restored));QCOMPARE(*restored.calculated,input);QCOMPARE(std::get<qint64>(restored.point.value),std::numeric_limits<qint64>::max());
+    QVERIFY(project::HistorySamplePackageCodec::encode(source).isEmpty());const auto payload=project::HistorySamplePackageCodec::encodeCalculated(source);QVERIFY(!payload.isEmpty());
+    std::optional<history::HistorySample> archived;QVERIFY(project::HistorySamplePackageCodec::decodeCalculated(payload,project::ProjectPackageImportMode::BackupRestore,&archived));QVERIFY(archived);QCOMPARE(*archived->calculated,input);
+    QVERIFY(project::HistorySamplePackageCodec::decodeCalculated(payload,project::ProjectPackageImportMode::Clone,&archived));QVERIFY(!archived);
+    source.identity.nodeId="fake-center";QVERIFY(!history::HistorySampleCodec::encode(source,&bytes));
+    input["nodeId"]="fake-center";QVERIFY(!history::HistorySampleCodec::fromCalculated(input,&source));input.remove("nodeId");
+    input["value"]=QJsonValue::Null;input["availability"]="unavailable";input["errorCode"]="CALCULATION_INPUT_MISSING";auto bad=good;bad["validity"]="bad";bad["freshness"]="unknown";input["quality"]=bad;
+    QVERIFY(history::HistorySampleCodec::fromCalculated(input,&source));QVERIFY(history::HistorySampleCodec::encode(source,&bytes));QVERIFY(history::HistorySampleCodec::decode(bytes,&restored));QVERIFY((*restored.calculated)["value"].isNull());
+    bytes[bytes.size()-2]^=1;QVERIFY(!history::HistorySampleCodec::decode(bytes,&restored));
+}
 
 void TestHistorySample::rawSampleRoundTripsWithoutTypeTimeOrQualityLoss()
 {
@@ -60,6 +82,25 @@ void TestHistorySample::rawSampleRoundTripsWithoutTypeTimeOrQualityLoss()
     QCOMPARE(restored.point.sourceTime->instant.nanos, quint32{456000000});
     QVERIFY(!restored.point.sourceTime->trusted);
     QCOMPARE(restored.point.receivedTime.nanos, quint32{789123456});
+}
+
+void TestHistorySample::counterHistoryBackupPreservesSignedValueBcrAndMissingSourceTime()
+{
+    for (qint64 value : {qint64(-2147483648LL),qint64(16777217),qint64(2147483647)}) {
+        for (int bits : {0,31,63,127,255}) {
+            auto source=sample();source.point.value=value;
+            source.point.quality={bits&128?realtime::Validity::Bad:realtime::Validity::Good,
+                realtime::Freshness::Fresh,false,false,realtime::RawQuality{"iec104-bcr",quint64(bits)}};
+            source.point.sourceTime.reset();
+            const auto payload=project::HistorySamplePackageCodec::encode(source);QVERIFY(!payload.isEmpty());
+            std::optional<history::HistorySample> restored;
+            QVERIFY(project::HistorySamplePackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,&restored));
+            QVERIFY(restored);QCOMPARE(std::get<qint64>(restored->point.value),value);
+            QCOMPARE(restored->point.quality.raw->protocol,QString("iec104-bcr"));
+            QCOMPARE(restored->point.quality.raw->bits,quint64(bits));
+            QVERIFY(!restored->point.sourceTime);QCOMPARE(restored->point.receivedTime.nanos,source.point.receivedTime.nanos);
+        }
+    }
 }
 
 void TestHistorySample::rejectsInvalidAndTamperedSamples()

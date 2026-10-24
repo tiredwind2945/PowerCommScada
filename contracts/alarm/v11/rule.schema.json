@@ -1,0 +1,1160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v11/rule.schema.json",
+  "title": "Explicit durable observation monotonic timing policy; original condition schema1..9",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v1/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "booleanEquals",
+            "doublePointEquals",
+            "analogHigh",
+            "analogLow",
+            "qualityAbnormal"
+          ]
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "hysteresis": {
+          "type": "number",
+          "minimum": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "conditionSchemaVersion": {
+          "const": 1
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v2/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "integerHigh",
+            "integerLow"
+          ]
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "hysteresis": {
+          "type": "number",
+          "minimum": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "conditionSchemaVersion": {
+          "const": 2
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v3/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "booleanEquals",
+            "doublePointEquals",
+            "analogHigh",
+            "analogLow",
+            "qualityAbnormal",
+            "integerHigh",
+            "integerLow"
+          ]
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "hysteresis": {
+          "type": "number",
+          "minimum": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "conditionSchemaVersion": {
+          "const": 3
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v4/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "const": "heartbeatTimeout"
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "const": 0
+        },
+        "hysteresis": {
+          "const": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "const": 0
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "conditionSchemaVersion": {
+          "const": 4
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "combination",
+        "conditions",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v5/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "const": "compound"
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "const": 0
+        },
+        "hysteresis": {
+          "const": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "combination": {
+          "enum": [
+            "all",
+            "any"
+          ]
+        },
+        "conditions": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "threshold",
+              "hysteresis"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "analogHigh",
+                  "analogLow",
+                  "integerHigh",
+                  "integerLow"
+                ]
+              },
+              "threshold": {
+                "type": "number"
+              },
+              "hysteresis": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "conditionSchemaVersion": {
+          "const": 5
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v6/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "const": "nodeConnectionLost"
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "const": 0
+        },
+        "hysteresis": {
+          "const": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "const": 0
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "conditionSchemaVersion": {
+          "const": 6
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "inhibition",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "booleanEquals",
+            "doublePointEquals",
+            "analogHigh",
+            "analogLow",
+            "qualityAbnormal",
+            "integerHigh",
+            "integerLow",
+            "compound"
+          ]
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "hysteresis": {
+          "type": "number",
+          "minimum": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "inhibition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ruleId",
+            "pointId",
+            "bindingId",
+            "channelId"
+          ],
+          "properties": {
+            "ruleId": {
+              "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+            },
+            "pointId": {
+              "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+            },
+            "bindingId": {
+              "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+            },
+            "channelId": {
+              "$ref": "https://powercomm.local/contracts/alarm/v7/rule.schema.json#/$defs/id"
+            }
+          }
+        },
+        "combination": {
+          "enum": [
+            "all",
+            "any"
+          ]
+        },
+        "conditions": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "threshold",
+              "hysteresis"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "analogHigh",
+                  "analogLow",
+                  "integerHigh",
+                  "integerLow"
+                ]
+              },
+              "threshold": {
+                "type": "number"
+              },
+              "hysteresis": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "conditionSchemaVersion": {
+          "const": 7
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "compound"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "combination",
+              "conditions"
+            ],
+            "properties": {
+              "threshold": {
+                "const": 0
+              },
+              "hysteresis": {
+                "const": 0
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "combination"
+                  ]
+                },
+                {
+                  "required": [
+                    "conditions"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "combination",
+        "inputs",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "const": "crossPoint"
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "const": 0
+        },
+        "hysteresis": {
+          "const": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "combination": {
+          "enum": [
+            "all",
+            "any"
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ruleId",
+              "pointId",
+              "bindingId",
+              "channelId"
+            ],
+            "properties": {
+              "ruleId": {
+                "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+              },
+              "pointId": {
+                "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+              },
+              "bindingId": {
+                "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+              },
+              "channelId": {
+                "$ref": "https://powercomm.local/contracts/alarm/v8/rule.schema.json#/$defs/id"
+              }
+            }
+          }
+        },
+        "conditionSchemaVersion": {
+          "const": 8
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "ruleId",
+        "ruleVersion",
+        "configRevision",
+        "pointId",
+        "bindingId",
+        "channelId",
+        "kind",
+        "booleanValue",
+        "doublePointValue",
+        "threshold",
+        "hysteresis",
+        "activationDelayMillis",
+        "recoveryDelayMillis",
+        "severity",
+        "guidance",
+        "conditionSchemaVersion",
+        "timingPolicy"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 11
+        },
+        "projectId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "ruleId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "ruleVersion": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "https://powercomm.local/contracts/alarm/v9/rule.schema.json#/$defs/id"
+        },
+        "kind": {
+          "const": "channelConnectionLost"
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "off",
+            "on"
+          ]
+        },
+        "threshold": {
+          "const": 0
+        },
+        "hysteresis": {
+          "const": 0
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "const": 0
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+          "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+        },
+        "conditionSchemaVersion": {
+          "const": 9
+        },
+        "timingPolicy": {
+          "const": "observationMonoV1"
+        }
+      },
+      "$defs": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    }
+  ],
+  "description": "Dependencies must be complete, enabled, same node and same explicit timing policy; schema10 calculated origins are excluded. Old rules retain their wire bytes and clock contract."
+}

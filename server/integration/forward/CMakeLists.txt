@@ -1,6 +1,7 @@
 powercommscada_add_module(powercommscada_integration_forward integration/forward)
 
 target_sources(powercommscada_integration_forward PRIVATE
+    include/powercommscada/integration/forward/ForwardSessionCloseReason.h
     src/ConfigState.cpp
     include/powercommscada/integration/forward/ConfigState.h
     include/powercommscada/integration/forward/PointUpdateBatch.h
@@ -37,6 +38,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/RuntimeModelValidator.cpp
     src/RuntimeModelBuilder.cpp
     src/ForwardTlsSession.cpp
+    src/ChannelStateReceiver.cpp
     src/PointResume.cpp
     src/EventHistorySampleCodec.cpp
     src/EventBatch.cpp
@@ -48,7 +50,7 @@ target_sources(powercommscada_integration_forward PRIVATE
 
 
 target_link_libraries(powercommscada_integration_forward PUBLIC
-    powercommscada_realtime powercommscada_history powercomm_controlwire
+    powercommscada_realtime powercommscada_history powercomm_controlwire powercomm_forwardwire
     powercommscada_transport_qttlsframe)
 
 if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)

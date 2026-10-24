@@ -17,6 +17,8 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTest>
+#include <future>
+#include <powercomm/controlwire/ProtocolRecovery.h>
 
 using namespace powercommscada;
 using namespace persistence;
@@ -36,9 +38,12 @@ private slots:
     void feedbackLifecycleAndAuditAtomicity();
     void protocolDurableAuthorization();
     void protocolWireLoop();
+    void resourceClaimsKeepUnknownAndSerializePhysicalAliases();
+    void executionEvidenceAndReleaseRecordsStayAtomic();
     void cleanupTestCase();
 private:
     ControlCommand command(QString id,QString key,QString actor="operator-1");
+    void resourceFixture(QString projectId,QString revisionId,QString nodeId,QString channelId,quint16 port,ControlTargetSet *result);
     MySqlProbeConfig m_config;
     std::unique_ptr<MySqlControlRepository> m_repository;
     QSqlDatabase m_fixture;
@@ -247,6 +252,7 @@ void MySqlControlTest::feedbackLifecycleAndAuditAtomicity(){
  QVERIFY(q.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='control-next'"));
  QVERIFY(q.exec("UPDATE projects SET active_revision_id='control-next',row_version=row_version+1 WHERE project_id='control-project'"));
  // Earlier test receipts are removed only in this disposable fixture to isolate its binding lock.
+ QVERIFY(q.exec("DELETE FROM control_recovery_records"));
  QVERIFY(q.exec("DELETE FROM control_commands"));
  const auto start=QDateTime::currentDateTimeUtc();auto clock=start;
  ControlRuntimeState state{"control-next","1",9,true,true,true,true};state.streamId="feedback-stream";
@@ -315,7 +321,8 @@ void MySqlControlTest::protocolDurableAuthorization(){
 void MySqlControlTest::protocolWireLoop(){
     if(!m_available)QSKIP("Disposable fixture unavailable");
     auto loaded=m_repository->findPublishedTargets(m_targets.projectId);QVERIFY(loaded&&loaded.value());
-    QSqlQuery q(m_fixture);QVERIFY(q.exec("DELETE FROM control_commands"));
+    QSqlQuery q(m_fixture);QVERIFY(q.exec("DELETE FROM control_recovery_records"));
+ QVERIFY(q.exec("DELETE FROM control_commands"));
     auto accounts=MySqlIdentityRepository::connect(m_config,{});QVERIFY(accounts);
     for(const auto user:{"operator-1","operator-2"}){
         identity::LoginIdentityRecord record;record.user.userId=user;record.user.username=user;record.user.normalizedUsername=user;record.user.displayName=user;
@@ -335,11 +342,122 @@ void MySqlControlTest::protocolWireLoop(){
         q.addBindValue(i==1?"11111111-1111-4111-8111-111111111111":"22222222-2222-4222-8222-222222222222");q.addBindValue(user);q.addBindValue(QByteArray(32,char('a'+i)));QVERIFY(q.exec());
     }
     QVERIFY(q.exec("INSERT INTO iam_project_roles VALUES ('control-project','wire-role')"));
-    verifyProtocolControlLoop(m_config,*loaded.value(),[&]{return q.exec("DELETE FROM control_commands");},
+    verifyProtocolControlLoop(m_config,*loaded.value(),[&]{return q.exec("DELETE FROM control_recovery_records")&&q.exec("DELETE FROM control_commands");},
         [&]{return q.exec("UPDATE iam_users SET authz_version=authz_version+1,row_version=row_version+1 WHERE user_id='operator-2'");});
     for(int i=0;i<3;++i){q.prepare("SELECT COUNT(*) FROM iam_administration_audit WHERE module_id='control' AND command_id=?");
         q.addBindValue(QString("wire-command-%1").arg(i));QVERIFY(q.exec());QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),i==0?5:4);q.finish();}
 
+}
+
+
+void MySqlControlTest::resourceFixture(QString projectId,QString revisionId,QString nodeId,QString channelId,quint16 port,ControlTargetSet *result) {
+    auto projects=MySqlProjectRepository::connect(m_config,{});QVERIFY(projects);
+    project::Project project;project.projectId=projectId;project.name="资源互斥隔离工程";project.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(project));
+    auto revisions=MySqlProjectRevisionRepository::connect(m_config,{});QVERIFY(revisions);
+    project::ProjectRevision revision;revision.projectId=projectId;revision.revisionId=revisionId;QVERIFY(revisions.value()->createDraft(revision,1,0));
+    auto channels=MySqlChannelRepository::connect(m_config,{});QVERIFY(channels);
+    project::Channel channel;channel.projectId=projectId;channel.revisionId=revisionId;channel.channelId=channelId;channel.nodeId=nodeId;channel.protocolId="iec104";channel.enabled=true;
+    project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";settings.port=port;channel.iec104Client=settings;QVERIFY(channels.value()->createInDraft(channel,1));
+    auto points=MySqlLogicalPointRepository::connect(m_config,{});QVERIFY(points);
+    for(int i=0;i<2;++i){project::LogicalPoint point;point.projectId=projectId;point.revisionId=revisionId;point.pointId=QString("resource-point-%1").arg(i);point.name="资源互斥状态";point.iec104Inputs={{QString("resource-binding-%1").arg(i),channelId,quint32(100+i),1,true}};QVERIFY(points.value()->createInDraft(point,2+i));}
+    equipment::EquipmentDirectory directory;directory.projectId=projectId;directory.stations={{"station","测试站",{},{}}};
+    equipment::Equipment fan;fan.equipmentId="resource-fan";fan.stationId="station";fan.name="同设备多目标风机";fan.category="fan";
+    fan.pointSlots={{"first","第一来源",{equipment::PointSemantic::SinglePoint},{},true},{"second","第二来源",{equipment::PointSemantic::SinglePoint},{},true}};
+    fan.pointBindings={{"equipment-first","first","resource-point-0"},{"equipment-second","second","resource-point-1"}};directory.equipment={fan};
+    QSqlQuery q(m_fixture);q.prepare("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?)");q.addBindValue(revisionId);q.addBindValue(equipment::encodeEquipmentDirectory(directory));QVERIFY(q.exec());
+    ControlTargetSet set;set.projectId=projectId;set.revisionId=revisionId;
+    for(int i=0;i<2;++i){ControlTarget target;target.targetId=QString("resource-target-%1").arg(i);target.equipmentId=fan.equipmentId;target.nodeId=nodeId;target.pointId=QString("resource-point-%1").arg(i);target.targetBindingId=QString("resource-binding-%1").arg(i);target.action=ControlAction::Start;target.approvalRequired=false;target.configRevision=revisionId;target.sourceGeneration="1";target.enabled=true;target.executionMode="protocol";target.protocolControl=ControlProtocol{channelId,1,500+i,true};set.targets.append(target);}
+    auto saved=m_repository->saveDraft(set,0,4,QString("resource-save-%1").arg(projectId),u"engineer",[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+    q.prepare("UPDATE project_revisions SET revision_status='published' WHERE revision_id=?");q.addBindValue(revisionId);QVERIFY(q.exec());
+    q.prepare("UPDATE projects SET project_status='active',active_revision_id=?,row_version=row_version+1 WHERE project_id=?");q.addBindValue(revisionId);q.addBindValue(projectId);QVERIFY(q.exec());
+    *result=saved.value();
+}
+
+void MySqlControlTest::resourceClaimsKeepUnknownAndSerializePhysicalAliases() {
+    if(!m_available)QSKIP("Disposable fixture unavailable");
+    ControlTargetSet equipmentSet;resourceFixture("resource-equipment","resource-equipment-rev","resource-node","resource-channel",12404,&equipmentSet);QCOMPARE(equipmentSet.targets.size(),2);
+    auto ready=[&](const ControlTargetSet &set,int target,QString id){auto c=command(id,id);c.projectId=set.projectId;c.target=set.targets[target];c.status=ControlStatus::Ready;c.requestSha256=controlCommandDigest(c);return c;};
+    auto first=ready(equipmentSet,0,"equipment-first-command"),other=ready(equipmentSet,1,"equipment-other-command");
+    auto createdFirst=m_repository->createCommand(first,MaximumPendingControlCommands,[]{return true;});QVERIFY2(createdFirst,createdFirst?"":qPrintable(createdFirst.error().diagnosticCode));auto createdOther=m_repository->createCommand(other,MaximumPendingControlCommands,[]{return true;});QVERIFY2(createdOther,createdOther?"":qPrintable(createdOther.error().diagnosticCode));
+    first.status=ControlStatus::Dispatching;first.rowVersion=2;first.executionGeneration=71;QVERIFY(m_repository->transitionCommand(first,1,[]{return true;}));
+    other.status=ControlStatus::Dispatching;other.rowVersion=2;other.executionGeneration=72;
+    auto rejected=m_repository->transitionCommand(other,1,[]{return true;});QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("CONTROL_TARGET_BUSY"));
+    first.status=ControlStatus::ResultUnknown;first.rowVersion=3;first.reasonCode="CONTROL_TEST_UNKNOWN";QVERIFY(m_repository->transitionCommand(first,2,[]{return true;}));
+    rejected=m_repository->transitionCommand(other,1,[]{return true;});QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("CONTROL_TARGET_BUSY"));
+    auto records=m_repository->recoveryRecords(first.projectId,first.commandId);QVERIFY(records);int occupied=0;for(const auto&r:records.value())if(r.kind=="occupancy"&&r.occupied)++occupied;QCOMPARE(occupied,3);
+    auto untouched=m_repository->findCommand(other.projectId,other.commandId);QVERIFY(untouched&&untouched.value());QCOMPARE(untouched.value()->status,ControlStatus::Ready);QCOMPARE(untouched.value()->executionGeneration,quint64(0));
+
+    // Two owning threads/connections race on the same physical address while
+    // project, node, channel, device and source-binding identities all differ.
+    ControlTargetSet a,b;resourceFixture("resource-alias-a","resource-alias-rev-a","alias-node-a","alias-channel-a",12405,&a);resourceFixture("resource-alias-b","resource-alias-rev-b","alias-node-b","alias-channel-b",12405,&b);QCOMPARE(a.targets.size(),2);QCOMPARE(b.targets.size(),2);
+    auto left=ready(a,0,"physical-left"),right=ready(b,0,"physical-right");QVERIFY(m_repository->createCommand(left,MaximumPendingControlCommands,[]{return true;}));QVERIFY(m_repository->createCommand(right,MaximumPendingControlCommands,[]{return true;}));
+    left.status=right.status=ControlStatus::Dispatching;left.rowVersion=right.rowVersion=2;left.executionGeneration=81;right.executionGeneration=82;
+    std::promise<void> start;auto gate=start.get_future().share();
+    auto compete=[configuration=m_config,gate](ControlCommand candidate)->DbResult<ControlCommand>{auto connection=MySqlControlRepository::connect(configuration,{});if(!connection)return DbResult<ControlCommand>::failure(connection.error());gate.wait();return connection.value()->transitionCommand(candidate,1,[]{return true;});};
+    auto leftFuture=std::async(std::launch::async,compete,left),rightFuture=std::async(std::launch::async,compete,right);start.set_value();const auto leftResult=leftFuture.get(),rightResult=rightFuture.get();
+    QVERIFY(bool(leftResult)!=bool(rightResult));const auto &loser=leftResult?rightResult:leftResult;QCOMPARE(loser.error().diagnosticCode,QStringLiteral("CONTROL_TARGET_BUSY"));
+    const auto winner=leftResult?left:right;auto held=m_repository->recoveryRecords(winner.projectId,winner.commandId);QVERIFY(held);occupied=0;for(const auto&r:held.value())if(r.kind=="occupancy"&&r.occupied)++occupied;QCOMPARE(occupied,3);
+}
+
+void MySqlControlTest::executionEvidenceAndReleaseRecordsStayAtomic() {
+    if(!m_available)QSKIP("Disposable fixture unavailable");
+    ControlTargetSet set;resourceFixture("resource-release","resource-release-rev","release-node","release-channel",12406,&set);QCOMPARE(set.targets.size(),2);
+    auto original=command("release-original","release-original-key");original.projectId=set.projectId;original.target=set.targets[0];original.status=ControlStatus::Ready;original.deadlineUtc=original.createdAtUtc.addSecs(2);original.requestSha256=controlCommandDigest(original);
+    auto createdOriginal=m_repository->createCommand(original,MaximumPendingControlCommands,[]{return true;});QVERIFY2(createdOriginal,createdOriginal?"":qPrintable(createdOriginal.error().diagnosticCode));original.status=ControlStatus::Dispatching;original.rowVersion=2;original.executionGeneration=91;QVERIFY(m_repository->transitionCommand(original,1,[]{return true;}));
+    const PowerComm::ControlWire::Execution wire{original.projectId,original.commandId,original.target.nodeId,original.target.protocolControl->channelId,original.target.configRevision,original.target.targetBindingId,original.target.sourceGeneration,91,1,1,500,true,original.deadlineUtc,controlCommandToJson(original)};QVERIFY(wire.valid());
+    QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",original.projectId},{"commandId",original.commandId},{"nodeId",original.target.nodeId},{"instanceId","isolated-instance"},{"sessionEpoch","91"},{"channelGeneration","1"},{"executionSha256",QString::fromLatin1(wire.digest().toHex())},{"command",controlCommandToJson(original)}};
+    QVERIFY(m_repository->saveExecutionEvidence(original,request,[]{return true;}));auto changed=request;changed["executionSha256"]=QString(64,'b');QVERIFY(!m_repository->saveExecutionEvidence(original,changed,[]{return true;}));
+    auto records=m_repository->recoveryRecords(original.projectId,original.commandId);QVERIFY(records);ControlRecoveryRecord execution;int occupied=0;for(const auto&r:records.value()){if(r.kind=="execution")execution=r;if(r.kind=="occupancy"&&r.occupied)++occupied;}QCOMPARE(occupied,3);QCOMPARE(execution.payload["request"],QJsonValue(request));
+    auto rewritten=execution;rewritten.rowVersion=2;rewritten.payload["request"]=changed;rewritten.payload["executionSha256"]=QString(64,'b');QVERIFY(!m_repository->saveRecoveryRecord(rewritten,1,[]{return true;}));
+    original.status=ControlStatus::ResultUnknown;original.rowVersion=3;original.reasonCode="CONTROL_FEEDBACK_TIMEOUT";QVERIFY(m_repository->transitionCommand(original,2,[]{return true;}));
+    const auto wait=QDateTime::currentDateTimeUtc().msecsTo(original.deadlineUtc)+20;if(wait>0)QTest::qWait(int(wait));
+    const QJsonObject journalPayload{{"schemaVersion",1},{"projectId",original.projectId},{"commandId",original.commandId},{"targetKey",wire.targetKey()},{"deadline",original.deadlineUtc.toString(Qt::ISODateWithMs)},{"command",wire.routedCommand()}};
+    const auto payloadBytes=recoveryCanonical(journalPayload);
+    const QJsonObject sourceJournal{{"schemaVersion",2},{"projectId",original.projectId},{"commandId",original.commandId},{"targetKey",wire.targetKey()},{"deadline",original.deadlineUtc.toString(Qt::ISODateWithMs)},{"command",wire.routedCommand()},
+        {"payloadBase64",QString::fromLatin1(payloadBytes.toBase64())},{"payloadSha256",QString::fromLatin1(QCryptographicHash::hash(payloadBytes,QCryptographicHash::Sha256).toHex())},{"state","result_unknown"},{"version","4"},{"selectionRequestId","1"},{"reasonCode","CONTROL_TEST_UNKNOWN"},
+        {"endpointKey",PowerComm::ControlWire::protocolEndpointKey("127.0.0.1",12406,1,500)},{"equipmentKey",PowerComm::ControlWire::protocolEquipmentKey(original.projectId,original.target.equipmentId)},{"legacyUnmapped",false},{"released",false},{"releaseId",""},{"releaseSha256",""},{"releaseReviewVersion","0"},{"releasedAt",""},{"journalId","12345678-1234-4234-8234-123456789abc"}};
+    QVERIFY(PowerComm::ControlWire::validJournalRecord(sourceJournal));
+    ControlRecoveryRecord release;release.projectId=original.projectId;release.commandId=original.commandId;release.recordId="release-two-person";release.kind="release";
+    const QJsonObject requester{{"actorId","operator-1"},{"sessionId","11111111-1111-4111-8111-111111111111"},{"authzVersion","1"}},approver{{"actorId","operator-2"},{"sessionId","22222222-2222-4222-8222-222222222222"},{"authzVersion","1"}};
+    release.payload={{"schemaVersion",1},{"projectId",release.projectId},{"operationId",release.recordId},{"commandId",release.commandId},{"rowVersion","1"},{"reviewVersion","1"},{"status","awaiting_approval"},{"requestedBy","operator-1"},{"approvedBy",""},{"requestedActor",requester},{"approvedActor",QJsonObject{}},{"deadline",QDateTime::currentDateTimeUtc().addSecs(120).toString(Qt::ISODateWithMs)},{"verificationMethod","on_site_check"},{"observedState","isolated fan stopped"},{"evidenceReference","mysql-test:independent-check"},{"reason","unknown command independently checked"},{"reasonCode","CONTROL_RELEASE_AWAITING_APPROVAL"},{"evidence",QJsonObject{{"nodeId",original.target.nodeId},{"instanceId","isolated-instance"},{"sessionEpoch","91"},{"journalId",sourceJournal["journalId"]},{"journalVersion",sourceJournal["version"]},{"journalSha256",QString::fromLatin1(PowerComm::ControlWire::journalRecordDigest(sourceJournal))},{"state",sourceJournal["state"]},{"held",true},{"executionSha256",request["executionSha256"]},{"legacyCorrelated",false},{"record",sourceJournal}}},{"reviews",QJsonArray{}},{"auditActorId","operator-1"},{"releaseIdentity",QString(64,'c')},{"reviewSha256",QString(64,'d')}};
+    QSqlQuery q(m_fixture);
+    // Imported history is inspectable but is not executable evidence and cannot
+    // release any live claim, even if its archived status says completed.
+    auto archived=release;archived.recordId="archived-release";archived.archived=true;archived.payload["operationId"]=archived.recordId;archived.payload["status"]="completed";archived.payload["nodeReceipt"]=QJsonObject{{"record",QJsonObject{{"released",true}}}};QVERIFY(validateControlRecoveryRecord(archived));QVERIFY(!m_repository->saveRecoveryRecord(archived,0,[]{return true;}));
+    q.prepare("INSERT INTO control_recovery_records(project_id,record_kind,record_id,command_id,row_version,archived,occupied,resource_key,record_json) VALUES(?,'release',?,?,1,TRUE,FALSE,'',?)");q.addBindValue(archived.projectId);q.addBindValue(archived.recordId);q.addBindValue(archived.commandId);q.addBindValue(recoveryCanonical(controlRecoveryRecordToJson(archived)));QVERIFY(q.exec());
+    auto released=m_repository->commandInterlockReleased(original.projectId,original.commandId);QVERIFY(released);QVERIFY(!released.value());
+    QVERIFY(!m_repository->saveRecoveryRecord(release,0,[]{return false;}));auto absent=m_repository->findRelease(release.projectId,release.recordId);QVERIFY(absent&&!absent.value());
+    auto saved=m_repository->saveRecoveryRecord(release,0,[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+    auto advance=[&](QString status){const auto expected=release.rowVersion++;release.payload["rowVersion"]=QString::number(release.rowVersion);release.payload["status"]=status;release.payload["auditActorId"]="operator-2";return m_repository->saveRecoveryRecord(release,expected,[]{return true;});};
+    release.payload["approvedBy"]="operator-2";release.payload["approvedActor"]=approver;QVERIFY(advance("applying"));QVERIFY(advance("node_released"));
+    auto journal=sourceJournal;journal["version"]="5";journal["released"]=true;journal["releaseId"]=release.recordId;journal["releaseSha256"]=release.payload["reviewSha256"];journal["releaseReviewVersion"]="1";journal["releasedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    QVERIFY(PowerComm::ControlWire::validJournalRecord(journal));
+    const QJsonObject releaseWire{{"protocolVersion",1},{"messageType","ProtocolControlReleaseRequest"},{"requestId","23456789-1234-4234-8234-123456789abc"},{"projectId",original.projectId},{"commandId",original.commandId},{"nodeId",original.target.nodeId},{"instanceId","isolated-instance"},{"sessionEpoch","91"},{"requestSha256",QString::fromLatin1(original.requestSha256)},
+        {"releaseId",release.recordId},{"reviewVersion","1"},{"expectedJournalVersion",sourceJournal["version"]},{"expectedJournalSha256",QString::fromLatin1(PowerComm::ControlWire::journalRecordDigest(sourceJournal))},{"releaseSha256",release.payload["reviewSha256"]},{"deadline",release.payload["deadline"]}};
+    QVERIFY(PowerComm::ControlWire::validReleaseRequest(releaseWire));
+    const auto nodeReceipt=PowerComm::ControlWire::releaseResult(releaseWire,true,true,journal);QVERIFY(PowerComm::ControlWire::releaseResultMatchesRequest(nodeReceipt,releaseWire));
+    auto forged=release;forged.rowVersion=release.rowVersion+1;forged.payload["rowVersion"]=QString::number(forged.rowVersion);forged.payload["status"]="completed";forged.payload["nodeReceipt"]=QJsonObject{{"record",QJsonObject{{"released",true}}}};
+    QVERIFY(!m_repository->saveRecoveryRecord(forged,release.rowVersion,[]{return true;}));
+    auto wrongReceipt=journal;wrongReceipt["releaseId"]="another-operation";forged.payload["nodeReceipt"]=PowerComm::ControlWire::releaseResult(releaseWire,true,true,wrongReceipt);QVERIFY(!m_repository->saveRecoveryRecord(forged,release.rowVersion,[]{return true;}));
+    forged.payload["nodeReceipt"]=nodeReceipt;forged.payload["approvedBy"]="operator-1";forged.payload["approvedActor"]=requester;QVERIFY(!m_repository->saveRecoveryRecord(forged,release.rowVersion,[]{return true;}));
+    for(int kind=0;kind<3;++kind){
+        auto mismatched=journal;
+        if(kind==0)mismatched["journalId"]="34567890-1234-4234-8234-123456789abc";
+        else if(kind==1){auto routed=mismatched["command"].toObject();routed["channelGeneration"]="2";mismatched["command"]=routed;QJsonObject payload;for(const auto key:{"projectId","commandId","targetKey","deadline","command"})payload[key]=mismatched[key];payload["schemaVersion"]=1;const auto bytes=recoveryCanonical(payload);mismatched["payloadBase64"]=QString::fromLatin1(bytes.toBase64());mismatched["payloadSha256"]=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());}
+        else mismatched["releaseReviewVersion"]="2";
+        QVERIFY(PowerComm::ControlWire::validJournalRecord(mismatched));auto bad=release;bad.rowVersion=release.rowVersion+1;bad.payload["rowVersion"]=QString::number(bad.rowVersion);bad.payload["status"]="completed";bad.payload["nodeReceipt"]=PowerComm::ControlWire::releaseResult(releaseWire,true,true,mismatched);QVERIFY(!m_repository->saveRecoveryRecord(bad,release.rowVersion,[]{return true;}));
+        auto held=m_repository->recoveryRecords(original.projectId,original.commandId);QVERIFY(held);int count=0;for(const auto&r:held.value())if(r.kind=="occupancy"&&r.occupied)++count;QCOMPARE(count,3);
+    }
+    release.payload["nodeReceipt"]=nodeReceipt;
+    QVERIFY(q.exec("CREATE TRIGGER release_fail_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated release audit failure'"));
+    auto failed=advance("completed");QVERIFY(!failed);QVERIFY(q.exec("DROP TRIGGER release_fail_audit"));
+    records=m_repository->recoveryRecords(original.projectId,original.commandId);QVERIFY(records);occupied=0;for(const auto&r:records.value())if(r.kind=="occupancy"&&r.occupied)++occupied;QCOMPARE(occupied,3);
+    --release.rowVersion;release.payload["rowVersion"]=QString::number(release.rowVersion);QVERIFY(advance("completed"));
+    records=m_repository->recoveryRecords(original.projectId,original.commandId);QVERIFY(records);occupied=0;for(const auto&r:records.value())if(r.kind=="occupancy"&&r.occupied)++occupied;QCOMPARE(occupied,0);
+    auto retained=m_repository->findCommand(original.projectId,original.commandId);QVERIFY(retained&&retained.value());QCOMPARE(retained.value()->status,ControlStatus::ResultUnknown);QCOMPARE(retained.value()->rowVersion,original.rowVersion);QCOMPARE(retained.value()->requestSha256,original.requestSha256);QCOMPARE(retained.value()->executionGeneration,original.executionGeneration);
+    released=m_repository->commandInterlockReleased(original.projectId,original.commandId);QVERIFY(released&&released.value());auto completed=m_repository->findRelease(release.projectId,release.recordId);QVERIFY(completed&&completed.value());QCOMPARE(completed.value()->payload["approvedBy"].toString(),QStringLiteral("operator-2"));
+    auto next=command("release-next","release-next-key");next.projectId=set.projectId;next.target=set.targets[1];next.status=ControlStatus::Ready;next.requestSha256=controlCommandDigest(next);QVERIFY(m_repository->createCommand(next,MaximumPendingControlCommands,[]{return true;}));next.status=ControlStatus::Dispatching;next.rowVersion=2;next.executionGeneration=92;QVERIFY(m_repository->transitionCommand(next,1,[]{return true;}));
+    auto after=m_repository->recoveryRecords(original.projectId,original.commandId);QVERIFY(after);for(const auto&r:after.value())if(r.kind=="execution")QCOMPARE(r.payload["request"],QJsonValue(request));
 }
 
 void MySqlControlTest::cleanupTestCase() {

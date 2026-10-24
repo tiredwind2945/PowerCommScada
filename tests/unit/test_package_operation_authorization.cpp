@@ -288,6 +288,8 @@ void TestPackageOperationAuthorization::repositorySessionReaderHonorsRealSession
     auto &user = identities.record.user;
     user.userId = Actor.subjectId; user.username = user.normalizedUsername = QStringLiteral("user1");
     user.displayName = QStringLiteral("User"); user.authzVersion = Actor.authzVersion;
+    identities.record.password={identity::PasswordHasher::algorithmId(),identity::PasswordHasher::formatVersion(),600000,
+        QByteArray(16,'s'),QByteArray(32,'h'),"fixture.pepper"};
     user.createdAtUtc = user.updatedAtUtc = Now.addSecs(-600);
     const auto issued = identity::SessionTokenService{}.issue(user, Now.addSecs(-60));
     QVERIFY(issued); sessions.record = issued->record;
@@ -296,6 +298,8 @@ void TestPackageOperationAuthorization::repositorySessionReaderHonorsRealSession
     const auto loaded = reader(actor); QVERIFY(loaded);
     QCOMPARE(loaded.value().kind, PackageSubjectKind::HumanUser);
     QVERIFY(loaded.value().sensitiveActionsAllowed);
+    const auto password=identities.record.password;identities.record.password.derivedKey.clear();QVERIFY(!reader(actor));
+    identities.record.password=password;
     user.passwordChangeRequired = true;
     const auto restricted = reader(actor); QVERIFY(restricted);
     QVERIFY(!restricted.value().sensitiveActionsAllowed); QVERIFY(restricted.value().passwordChangeRequired);

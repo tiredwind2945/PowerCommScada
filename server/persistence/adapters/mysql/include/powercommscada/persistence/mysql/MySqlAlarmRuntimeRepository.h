@@ -21,9 +21,13 @@ public:
     DbResult<alarm::AlarmTransitionPage> queryTransitions(const alarm::AlarmTransitionQuery &) override;
     DbResult<alarm::AlarmTransitionSnapshot> exportTransitions(const alarm::AlarmTransitionQuery &,
         const std::function<bool()> &) override;
+    DbResult<void> replaceStateGuarded(const alarm::AlarmRuntimeRecord &,quint64,
+        const std::optional<alarm::AlarmTransition> &,const std::function<bool()> &) override;
     DbResult<void> replaceState(const alarm::AlarmRuntimeRecord &, quint64 expectedRowVersion,
         const std::optional<alarm::AlarmTransition> &) override;
 private:
+    DbResult<void> writeState(const alarm::AlarmRuntimeRecord &,quint64,
+        const std::optional<alarm::AlarmTransition> &,const std::function<bool()> &);
     class Impl;
     explicit MySqlAlarmRuntimeRepository(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;

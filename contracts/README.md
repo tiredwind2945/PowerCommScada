@@ -101,6 +101,11 @@ contracts/
 | 工程用户目录 | `http/v1/iam-user-directory-query.schema.json`、`http/v1/iam-user-directory-response.schema.json` | `GET /api/v1/iam/users?projectId=…&limit=…&afterUserId=…`；同一工程级 `iam.user.read` 授权，另须同工程至少一个工作区入口权限，按 userId 键集分页，默认 20/最多 100 条；不返回密码摘要 | `tests/unit/test_identity_administration.cpp`、`tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 授权工程目录 | `http/v1/project-directory-query.schema.json`、`http/v1/project-directory-response.schema.json` | `GET /api/v1/projects?limit=…&afterProjectId=…`；逐次会话复核，仅列出同一有效工程级绑定具有 `project.read` 的工程，按 projectId 键集分页，默认 20/最多 100 条 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 单点最新值 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-response.schema.json` | `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…`；当前会话逐次按同一角色绑定的 `point.read` 与工程/点范围授权后读取进程内快照。返回陈旧状态、类型化值、质量与独立源/接收时间；64 位数为十进制字符串。无快照或无点返回 404 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
+| 历史/SOE固定快照导出 | `http/v1/history-extensions.schema.json#/$defs/exportQuery` / `exportResponse`、`history/v1/query-export.md` | GET `/api/v1/history/points-export`、`events-export`；单线程同连接只读RR，逐页当前精确同条授权，31天/64页/16MiB/10秒，全有或全无，保留原类型、质量、双时标和retainedFrom；历史同条history.read+history.export，SOE同条event.read+event.export，必须成功审计 | `test_history_query_http_api`、`test_mysql_event_history`、`test_history_extensions.py`、`web/tests/data-client.test.mjs`；实际通过范围见[实施记录](../docs/architecture/历史导出聚合与受保护保留实施-2026-10-24.md) |
+| 中心计算历史来源 | `http/v1/calculated-history.schema.json`、`history-point-response.schema.json` | 原样calculated来源，executionId/sequence/calculatedAt、定义摘要与依赖证据；失败值保留null，无伪采集身份。schema41独立表与包参与器，查询/游标/导出/聚合/目录/保留接入，结果及依赖同条授权 | `test_history_sample`、`test_mysql_event_history`、`test_runtime_catalog_http_api`；[记录](../docs/architecture/中心计算历史与普通告警实施-2026-10-24.md) |
+| 中心计算普通告警 | `alarm/v10/rule.schema.json` / `state.schema.json` / `transition.schema.json`、`calculation/v1/calculated-alarms.md` | 显式计算来源，Boolean/int64/float64零延时普通条件，完整计算证据；可信baseline无转换，连续live才激活/恢复；提交核权、同条完整依赖范围，ACK与共享审计同事务，无通知/自动控制资格。schema42仅使采集列可为NULL | `test_calculated_alarm_pipeline`、`test_alarm_http_api`、`test_mysql_alarm_runtime`、`test_calculated_alarm.py`；[记录](../docs/architecture/中心计算历史与普通告警实施-2026-10-24.md) |
+| 类型化大窗分桶 | `http/v1/history-extensions.schema.json#/$defs/aggregateQuery` / `aggregateResponse` | GET `/api/v1/history/aggregate`；单点原接收时间分桶，字符串计数、精确64位/定点极值原样本、来源/质量/类型/源时标/缺测断段，最多3650天/31天桶/512桶/1024段，复用快照扫描预算 | `test_history_trend_reducer`、`test_history_query_http_api`、`test_history_extensions.py`、`web/tests/data-client.test.mjs` |
+| 历史保留预检与清理 | `http/v1/history-extensions.schema.json#/$defs/retentionQuery` / `retentionAction` / `retentionResponse`、`history/v1/aggregation-retention.md` | GET/POST `/api/v1/history/retention`；默认关闭，实际计数/字节/消费者水位/pin/任务保护，持久冻结候选和retainedFrom/基线/回执，配置与执行权限分离，写入及删除共用guard；本轮只删三张派生历史表（采集、计算、SOE），原始流水不删 | `test_mysql_event_history`、`test_history_query_http_api`、`test_history_extensions.py`；[接口与限制](../docs/interfaces/历史导出聚合与保留清理.md) |
 | 单点历史查询 | `http/v1/history-point-query.schema.json`、`http/v1/history-point-response.schema.json` | `GET /api/v1/history/points`；读取前和返回前分别重读当前会话，按同一角色绑定的 `history.read` 与工程/点范围逐次核权后，按接收时标 `[from, through)` 查询。参数包含秒/纳秒上下界与 1～500 的 `limit`，返回原类型、质量、双时标与 `truncated`；`truncated=true` 时返回 `nextAfter`，续读须同时提交完整的 7 个 `after*` 字段并保持工程、点、时间窗不变，游标按接收时标/节点/实例/流/会话代次/序号排他排序。最多 16 个在途查询、2 个数据库线程，连接在查询线程内创建和释放。MySQL SELECT 设 5 秒执行上限，连接超时仍取决于部署驱动配置。`/ops` 按最近 1/24 小时逐页展示，每页 100 条；浮点值提供按质量着色的原始样本散点视图，其他类型保留在表格中。跨页不提供一致性快照，并发补写到已越过排序键的位置可能不在后续页出现 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`、`tests/integration/test_mysql_probe.cpp`；实库路由待验证 |
 | 有界多点历史查询 | `http/v1/history-trend-query.schema.json`、`http/v1/history-trend-response.schema.json` | `GET /api/v1/history/trends`；1～4 个不重复逻辑点，最多请求 200 条并按点均分，每点额外读取一条判断截断。首次读取、每个后续点读取前和返回前均用最新会话和同一角色绑定的 `history.read` 逐点核验完整点集，任一点无权整次拒绝，不返回部分结果；读取期间撤权不继续读后续点。响应按请求顺序返回类型化原始样本及逐点截断标志；任一点查询失败则整次失败，不返回部分结果。共用最多 16 个在途查询和 2 个数据库线程。`/ops` 当前可对比最近 1/24 小时最多 4 点、总预算 100 条的原始表格及浮点散点图；图按点分行、共用接收时间横轴，各行独立数值刻度，颜色区分质量。可选 `sampling=preserveBreaks`：每点最多扫描 999 条完整时间窗原始样本，保留首尾、连续质量/来源区间的 float64 极值和变化两侧，离散值变化也保留两侧；预算不足返回 422，达到第 1000 条返回 409，不输出不完整摘要。响应附 `sampling`，缩减模式逐点附 `scannedCount`；仍不提供跨点一致性快照或大时间窗聚合 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`；实库路由待验证 |
 | 单点实时订阅 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-subscription.schema.json` | `GET /api/v1/realtime/points/subscribe?projectId=…&nodeId=…&pointId=…` 升级 WebSocket；精确 Origin 守卫、Cookie 当前会话及 `point.read` 逐次校验。每连接一个点，最多 64 连接；无快照发 `PointUnavailable`，慢客户端或认证服务不可用发 `ResyncRequired` 并断开。每次点状态变化和每 10 秒重新核权 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
@@ -459,6 +464,10 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 2026-10-18 后续增量：控制新增[独立反馈 v1](control/v1/feedback.md)，仅模拟反馈条件核验。
 
+2026-10-23 第二批首切片：新增[人工协议独立反馈](control/v1/protocol-feedback.md)，controlProtocolFeedbackV1与原协议/上下文能力共同协商；目标能力envelope3，原feedback载荷与消息版本保持。协议回执后等待新实时反馈，匹配原因按模拟/协议严格区分，不生成物理动作证明。默认控制关闭，自动主体/协议场景/设定值仍拒绝；见[接口](../docs/interfaces/协议控制独立反馈.md)。
+
+2026-10-23 第二批后续：在既有协议/上下文/独立反馈能力之上，新增`controlProtocolSceneV1`有限场景、`controlAutomaticProtocolV1`显式自动主体、`controlProtocolJournalQueryV1`只读原日志查证及`controlProtocolReleaseV1`双人核查解除。中心`control.automaticProtocolEnabled/protocolReleaseEnabled`与Forward额外CLI开关默认false，不能由工程或浏览器开启；依赖原enabled/protocolEnabled及已认证纳管，见[能力及开关](forward/v1/capability-negotiation.md)。[查证/解除消息](forward/v1/protocol-control-recovery.schema.json)沿原中心控制链路：两个查证GET严格只读，审批每轮120秒且发送前重新核权，节点短grant至多2秒；失联或提交未知继续封锁，按原releaseId和新review核对后收口。解除不改原result_unknown、不重发或续跑原场景，导入/恢复记录仅归档。该软件能力与隔离模拟证据不关闭现场、Windows、国产数据库真实适配或完整恢复验收。
+
 2026-10-18 增量：新增 Forward 内部[协议控制日志 v1](forward/control/v1/protocol-journal.md)，尚未开放网络执行能力。
 
 2026-10-18 增量：Forward 新增内部[协议执行器契约](forward/control/v1/executor.md)，串接持久日志与 Framework，但未开放网络控制消息。
@@ -476,3 +485,53 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 2026-10-19：新增[MMS告警来源约束](alarm/mms-source.md)，复用既有规则载荷，当前高级工件来源校验、告警引用保护及首范围类型检查同步；没有新增协议字段或实体。
 
 2026-10-19：新增[规则检修抑制v2](alarm/v2/maintenance.md)与 `POST /api/v2/alarms/shelve`，复用alarm.shelve授权和状态/审计事务，带原因/有效期；检查点v3与原v1/v2兼容，跨发生抑制并在告警联动发送前复核。
+
+2026-10-19：MMS来源扩展Measurement/Integer模拟量与整数告警，沿用既有int64载荷和规则schema，无新增字段；见[MMS来源约束](alarm/mms-source.md)。
+
+2026-10-20：告警当前状态记录可选[nodeConnection](alarm/node-connection.md)，严格嵌套[schema](alarm/node-connection.schema.json)，提供中心认证节点会话观测；不新增告警发生/历史/控制或持久化格式。
+
+- [节点连接观测持久日志](alarm/connection-journal.md)：复用共享审计事件与完整备份参与器，明确连接代次、中心观测、队列及缺口语义，不等同离线告警状态机。
+
+2026-10-20：新增内部[封存恢复源重开与重新规划](package/v2/stored-recovery-source.md)，从当前 Isolated/Sealed SQL 代次独立认证原始载荷，不依赖已清理的上传或来源密钥；计划绑定当前代次、目标和授权，仍无业务安装或激活资格。隔离单记录预算与捕获对齐为192MiB、每块1MiB，SQL约束通过新增v35迁移扩展，旧迁移及旧封存AAD保持不变；验证范围见[专项记录](../docs/architecture/封存恢复源重开与大记录验证-2026-10-20.md)。
+
+2026-10-20：新增[恢复来源跨记录一致性](package/v2/recovery-relations.md)，共用来源投影器核对派生历史与原始事件完整内容、检查点实际所属边界/规则/点证据及对应SQL自然键；临时摘要索引有界，错误来源整次拒绝。无新包字段/实体/动作，既有恢复安装与激活门槛保留；见[接口](../docs/interfaces/恢复来源跨记录一致性.md)与[验证记录](../docs/architecture/恢复来源跨记录一致性验证-2026-10-20.md)。
+
+2026-10-20：新增[MySQL恢复排他存储事务](package/v2/recovery-storage-transaction.md)，45表WRITE锁、共享迁移排他锁、同连接最终门禁、回滚和提交结果未知处理。SQL适配器私有原语，无业务安装/HTTP或激活资格；见[接口](../docs/interfaces/MySQL恢复排他存储事务.md)与[实库记录](../docs/architecture/恢复排他存储事务验证-2026-10-20.md)。
+
+2026-10-20：新增[恢复持锁授权与目标目录](package/v2/recovery-locked-context.md)，同连接当前人类会话及固定grant、原截止/取消钉住、完整native目录盘点与25个固定查询别名登记；无HTTP/DDL/包格式变化，执行资格保持false，见[接口](../docs/interfaces/恢复持锁授权与目标盘点.md)和[实库记录](../docs/architecture/恢复持锁上下文验证-2026-10-20.md)。
+
+2026-10-21：新增[恢复持锁源重验](package/v2/recovery-locked-source.md)，同一排他连接重新认证Sealed源/Isolated任务、密文和typed关系并比较当前目标与原计划；逐块查询结束后复核当前授权/密钥，失败回滚，成功仍无安装/激活资格。见[接口](../docs/interfaces/恢复持锁源与计划复核.md)及[验证](../docs/architecture/恢复持锁源重验验证-2026-10-21.md)。
+
+2026-10-21：新增[恢复应用停机门禁](package/v2/recovery-runtime-maintenance.md)：真实Application关闭入口/等待现有工作线程并汇总排空缺口，生命周期/截止/数据库定位门禁与当前SQL授权绑定维护事务，争用原身份实例租约；原对象永久禁止重启。无新HTTP/DDL或执行资格，跨进程/部署维护证明仍保留，见[接口](../docs/interfaces/恢复应用停机门禁.md)及[验证](../docs/architecture/恢复应用停机门禁验证-2026-10-21.md)。
+
+2026-10-21：新增[工程/修订类型化写入验证](package/v2/recovery-project-installation.md)：完整认证封存源与原计划后，在维护事务内将新工程写为待启用、按依赖写入修订并读回核对，随后强制回滚；相同目标只读保留，冲突拒绝。当前仅验证35项参与器中的2项，无部分工程提交或用户入口，执行/登记/激活资格仍false，见[接口](../docs/interfaces/恢复工程骨架类型化写入验证.md)与[验证](../docs/architecture/恢复工程骨架写入验证-2026-10-21.md)。
+
+2026-10-21：新增[恢复通道与逻辑点写入验证](package/v2/recovery-acquisition-installation.md)，在原维护事务内增加通道、点及来源绑定决策核对，保留协议参数/历史策略及跨修订稳定ID，禁止补写已有修订；当前共4项参与器进行实际SQL读回及强制回滚，无提交/激活资格。见[接口](../docs/interfaces/恢复通道与逻辑点类型化写入验证.md)及[验证](../docs/architecture/恢复通道与逻辑点写入验证-2026-10-21.md)。
+
+2026-10-21：新增[恢复配置文档写入验证](package/v2/recovery-configuration-installation.md)，设备目录、画面、工程输入和转发配置增加至8项共同类型化预检/写入/读回；根及嵌入决策一致，设备/画面/转发引用在INSERT前核对。全部成功也强制回滚，无正式提交/激活资格；见[接口](../docs/interfaces/恢复配置文档类型化写入验证.md)及[验证](../docs/architecture/恢复配置文档写入验证-2026-10-21.md)。
+
+2026-10-21：新增[恢复告警规则写入验证](package/v2/recovery-alarm-rule-installation.md)，累计9项；原维护事务在全部INSERT前核对规则决策、来源语义和容量，保留条件/版本并逐条读回。成功仍强制回滚，无告警运行或恢复完成资格；见[接口](../docs/interfaces/恢复告警规则类型化写入验证.md)及[本轮验证](../docs/architecture/恢复告警规则写入验证-2026-10-21.md)。
+
+2026-10-21：新增[恢复控制目标配置写入验证](package/v2/recovery-control-target-installation.md)，累计10项；核对根/子决策、父版本、设备/许可/反馈/协议与场景来源，并以只读系统主体证据校验自动条件。目标集写入读回，所有成功也强制回滚，不恢复主体信任或执行控制；见[接口](../docs/interfaces/恢复控制目标配置类型化写入验证.md)及[验证](../docs/architecture/恢复控制目标配置写入验证-2026-10-21.md)。
+
+2026-10-21：新增[恢复控制历史写入验证](package/v2/recovery-control-history-installation.md)，增加命令及目标保存凭证，累计12项临时写入/读回。原包络重算数据集摘要，双唯一键检查，命令强制归档，凭证保留历史版本；既有工程缺项不补写，成功也回滚。来源命名空间与全部执行/登记/激活阻断保持，见[接口](../docs/interfaces/恢复控制历史类型化写入验证.md)和[验证](../docs/architecture/恢复控制历史写入验证-2026-10-21.md)。
+
+2026-10-21：新增[节点连接中断告警 v6](alarm/v6/node-connection.md)，以独立中心认证会话证据复用既有规则/状态/转换和工程包；点位只作授权锚点，null点不造遥信/品质。管理原因和重启缺口不补造事件，双时钟延时、确认/恢复分离，不触发设备动作。接口及验证见[说明](../docs/interfaces/节点连接中断告警.md)。
+
+2026-10-21 条件抑制增量：[alarm/v7](alarm/v7/conditional-inhibition.md) 将同节点已发布规则的条件引用纳入原规则指纹/草稿/工程包；真实状态不变，来源未知或待消费时阻断提醒与告警触发的自动动作，同批变化和发送前许可逐次核验。接口与范围见[自动条件抑制](../docs/interfaces/告警规则自动条件抑制.md)，无新实体/DDL或设备执行路径。
+
+2026-10-21 跨点组合增量：[alarm/v8](alarm/v8/cross-point.md) 定义同节点2～8条普通规则的ALL/ANY组合与独立证据；至少两个实际逻辑点，主点仅为首项查询锚点，received历史按实际触发来源时间。类型/回差/延时沿叶规则，坏质量或待决状态传播不确定。全部来源按同条绑定授权，原包参与器/克隆/完整备份同步；不接自动设备动作，不宣称完整离线重建。接口见[同节点跨点组合告警](../docs/interfaces/同节点跨点组合告警.md)。
+
+2026-10-21：设备目录增加[内置模板版本与迁移](equipment/v1/card-template-lifecycle.md)，原15类v1冻结，显式v2采用稳定角色/槽ID及极性。原目录授权/双CAS/发布/包参与器复用，克隆与来源目录引用同步；自定义模板库和策略自动迁移仍待实施。
+
+2026-10-21：新增[通道当前状态观测](forward/v1/channel-state.md)与[Web投影](alarm/channel-state.schema.json)。channelStateV1经原认证TLS协商，中心限时探测绑定requestId、会话和已发布来源，原Framework统计读取，不增加采集。超时/过期/版本变化显示未知，无新持久实体、控制路径或通道离线告警声明。
+
+2026-10-22：新增[采集通道连接中断规则v9](alarm/v9/channel-connection.md)，复用既有规则/运行/转换/审计与工程包参与器。证据v2保留原受挑战的通道证明；明确断开才计时，未知/停止/过期取消延时，确认独立保留。连续单调窗口及原生MySQL提交前复核阻止过期间隙触发，不进入设备自动动作，详见[接口](../docs/interfaces/采集通道连接中断告警.md)。
+
+2026-10-22：增加[模板角色策略配置工作流](equipment/v1/template-policy-workflow.md)，复用原告警/点表API逐条预览确认，稳定模板/槽/来源与显式极性、同版本重读、双CAS及最小未知结果引用；不新增持久实体或自动发布/多条原子迁移。接口及边界见[说明](../docs/interfaces/模板角色告警与历史策略配置.md)。
+
+2026-10-23：增加[同模板角色策略复用](equipment/v1/template-policy-reuse.md)，同工程/草稿、同模板版本角色之间逐条生成独立目标策略；双方当前来源/版本复核，布尔极性按目标明确转换，新建与替换分开，未知结果只查原目标。沿原rule.edit/point.edit、API和实体，不新增持久继承关系或自动发布，见[接口](../docs/interfaces/同模板角色策略复用.md)。
+
+2026-10-23：新增[模板角色策略批量分发](equipment/v1/template-policy-distribution.md)，同模板角色的单条策略向1～10台目标预检/确认后逐项提交，按已知本批回执推进版本，首错停止、成功保留、未知只查原目标且不续跑。沿原API/权限/CAS与实体，无服务端批次或原子提交声明，见[接口](../docs/interfaces/模板角色策略批量分发.md)。
+
+2026-10-23 累计量只读输入：工程 counter 点接受 IEC104 TI15/TI37，复用整数值、独立 BCR 原始品质、双时标及 realtime 历史。无新增 HTTP/实体/迁移；TI16 部分源时标维持拒绝。见[契约](forward/v1/iec104-counter.md)与[接口及边界](../docs/interfaces/IEC104累计量点表与历史接入.md)。

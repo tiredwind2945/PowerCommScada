@@ -16,7 +16,7 @@ void captureRecoveryIsolation(Context &c) {
     std::map<QString,std::unique_ptr<Progress>> progress;
     quint64 entryMetadata=0;
     const auto participant=project::PackageRecoveryGenerationPackageCodec::descriptor().participantId;
-    c.scan(QStringLiteral("SELECT g.")+QString(package_isolation::generationColumns()).replace(QStringLiteral(","),QStringLiteral(",g."))+QStringLiteral(",j.actor_id,j.artifact_sha256,j.source_identity_domain_id,j.manifest_sha256,j.validation_report_sha256,j.staging_report_sha256,j.job_state FROM recovery_generations g LEFT JOIN package_jobs j ON j.job_id=g.job_id ORDER BY g.generation_id"),[&](QSqlQuery&q){
+    c.scan(QStringLiteral("SELECT recovery_generations_g.")+QString(package_isolation::generationColumns()).replace(QStringLiteral(","),QStringLiteral(",recovery_generations_g."))+QStringLiteral(",package_jobs_j.actor_id,package_jobs_j.artifact_sha256,package_jobs_j.source_identity_domain_id,package_jobs_j.manifest_sha256,package_jobs_j.validation_report_sha256,package_jobs_j.staging_report_sha256,package_jobs_j.job_state FROM recovery_generations recovery_generations_g LEFT JOIN package_jobs package_jobs_j ON package_jobs_j.job_id=recovery_generations_g.job_id ORDER BY recovery_generations_g.generation_id"),[&](QSqlQuery&q){
         project::PackageRecoveryGeneration generation;
         require(package_isolation::generationRow(q,&generation),QStringLiteral("PACKAGE_SNAPSHOT_GENERATION_INVALID"));
         require(generation.ownerActorId==q.value(14).toString()&&generation.source.encryptedSha256==q.value(15).toByteArray()

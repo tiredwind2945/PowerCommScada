@@ -1,5 +1,7 @@
 # 控制 v1
 
+2026-10-23 当前增量为[有限协议场景](protocol-scenes.md)及[原日志查证与双人解除](../../forward/v1/protocol-control-recovery.md)，控制能力响应使用envelope v4，既有命令/目标/场景请求仍为v1。下文首切片限制按当时语境保留；当前实现与隔离实测范围见[第二批记录](../../../docs/architecture/第二批受控执行实施记录-2026-10-23.md)，不据此声明现场或完整恢复已验收。
+
 本切片只执行显式启用的 Forward 模拟执行器。`protocol` 目标被拒绝为
 `CONTROL_PROTOCOL_UNSUPPORTED`，不会访问设备或改写实时点值。中心默认关闭。
 工程预览、补发、导入和配置发布均不能产生控制命令。
@@ -69,3 +71,9 @@ Forward 任务在执行前与提交前各通过 [ControlAuthorizationCheck/Resul
 目标读取/保存/操作查证/已发布目录的响应在中心显式开启 protocolEnabled 时使用 schemaVersion=2、simulationOnly=false；未开启继续返回 schemaVersion=1、simulationOnly=true。http-response.schema.json 同时描述两个 envelope，v1 不接受 false；目标集、命令、请求与动作 schemaVersion 继续为1，URL不变。旧客户端必须拒绝未知 envelope，不得将协议执行显示为模拟。新客户端兼容v1/v2并逐目标核对运行状态和权限。
 
 开关为宿主配置，不属于浏览器请求。协议仅人类离散目标，自动主体、设定值及独立反馈暂不接入；消息与逐阶段授权仍用原 protocol-command/authorization/context 契约。部署与验证见[显式启用](../../../docs/interfaces/协议控制显式启用.md)。
+
+## 2026-10-23 人工协议独立反馈 envelope v3
+
+新版本显式协议宿主返回目标能力 envelope v3，兼容原v1/v2读取。`controlProtocolFeedbackV1` 与原协议/上下文能力共同协商后，人工协议命令可等待独立反馈；协议回执和反馈满足仍分开持久化，完成原因按执行模式严格区分。见[协议反馈首范围](protocol-feedback.md)。旧版本范围描述保留当时语境，自动主体/设定值/协议场景仍未开放。
+
+2026-10-23 第二批续增量：有限手动协议场景与内部主体协议场景分别协商 `controlProtocolSceneV1`、`controlAutomaticProtocolV1`；v1场景/命令格式保留，执行限制、完整前缀与连续性见[有限协议场景](protocol-scenes.md)。默认开关及实测范围以本轮实施记录为准。

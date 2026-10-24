@@ -8,9 +8,11 @@
 #include <QRegularExpression>
 #include <QHostAddress>
 #include <cmath>
+#include <algorithm>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodel.h>
+#include <powercomm/app/model/projectmodeljsoncodec.h>
 
 namespace powercommscada::integration::forward_ {
 inline QString forwardingProjectionId(QStringView kind, QStringView project,
@@ -23,7 +25,7 @@ inline QString forwardingProjectionId(QStringView kind, QStringView project,
 // The adapter supplies the canonical domain snapshot. The Framework owns all
 // protocol/configuration validation and the actual mapping/send implementation.
 inline QString appendForwardingProjection(const RuntimeModelSource &source,
-    QStringView targetNodeId, PowerComm::App::ProjectModel *model)
+    QStringView targetNodeId, PowerComm::App::ProjectModel *model, QJsonObject *extension)
 {
     using namespace PowerComm::App;
     if(source.forwardingConfigurationJson.isEmpty())return {};
@@ -35,6 +37,18 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         ||!config.value("destinations").isArray()||!config.value("mappings").isArray())return QStringLiteral("MODEL_FORWARDING_INVALID");
     const auto destinations=config.value("destinations").toArray(),mappings=config.value("mappings").toArray();
     if(destinations.size()>128||mappings.size()>4096)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+    QHash<QString,QJsonObject> calculationDefinitions;
+    if(!source.calculationJson.isEmpty()){
+        if(source.calculationJson.size()>2*1024*1024)return QStringLiteral("MODEL_CALCULATION_INVALID");
+        const auto c=QJsonDocument::fromJson(source.calculationJson).object();
+        if(c["schemaVersion"]!=QJsonValue(1)||c["projectId"]!=QJsonValue(source.projectId)||!c["definitions"].isArray()||c["definitions"].toArray().size()>256)return QStringLiteral("MODEL_CALCULATION_INVALID");
+        for(const auto &v:c["definitions"].toArray()){
+            const auto d=v.toObject();const auto id=d["pointId"].toString();
+            if(id.isEmpty()||calculationDefinitions.contains(id))return QStringLiteral("MODEL_CALCULATION_INVALID");
+            calculationDefinitions.insert(id,d);
+        }
+    }
+    QHash<QString,QJsonObject> externalRoutes;
     QHash<QString,const RuntimeIec104ChannelSource*> channels;
     QHash<QString,const RuntimePointSource*> points;
     QHash<QString,PointDefinition> nativePoints;
@@ -90,31 +104,46 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             if(++count>512)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
             const auto mappingId=mapping.value("mappingId").toString(),sourceId=mapping.value("sourcePointId").toString();
             if(mappingId.isEmpty()||mappingIds.contains(mappingId))return QStringLiteral("MODEL_FORWARDING_INVALID");mappingIds.insert(mappingId);
-            const auto *point=points.value(sourceId,nullptr);if(!point||!nativePoints.contains(sourceId))return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
+            const auto *point=points.value(sourceId,nullptr);if(!point)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
+            const bool calculated=mapping.value("sourceKind")==QJsonValue("calculated");
+            if(mapping.contains("sourceKind")&&!calculated&&mapping.value("sourceKind")!=QJsonValue("acquired"))return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
             const RuntimeIec104InputSource *selected=nullptr;
-            for(const auto &input:point->inputs){if(!input.enabled)continue;if(selected)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");selected=&input;}
-            const auto *inputChannel=selected?channels.value(selected->channelId,nullptr):nullptr;
-            if(!inputChannel||!inputChannel->enabled||!inputChannel->acquisitionRole||!inputChannel->configured||inputChannel->nodeId!=node)return QStringLiteral("MODEL_FORWARD_SOURCE_NODE_MISMATCH");
-            // An unspecified TCP remote is not a device address. Some hosts
-            // resolve connect(0.0.0.0/::) locally, bypassing a literal
-            // remote==listen comparison and feeding our output into its input.
-            const QHostAddress sourceRemote(inputChannel->remoteAddress);
-            if(sourceRemote.isNull()||sourceRemote==QHostAddress::Any
-                ||sourceRemote==QHostAddress::AnyIPv4||sourceRemote==QHostAddress::AnyIPv6)
-                return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
+            QString sourceChannelId;
+            if(calculated){
+                const auto definition=calculationDefinitions.value(sourceId);const auto type=definition["valueType"].toString();
+                if(definition.isEmpty()||!point->inputs.isEmpty()||definition["unit"].toString()!=point->unit
+                    ||(type==u"boolean"?point->type!=RuntimePointType::SinglePoint:(type!=u"int64"&&type!=u"float64")||point->type!=RuntimePointType::Analog))return QStringLiteral("MODEL_FORWARD_CALCULATION_INVALID");
+                if(!nativePoints.contains(sourceId)){
+                    PointDefinition p;p.id={sourceId};p.name=point->name;p.unit=point->unit;p.kind=type==u"boolean"?PointKind::Status:PointKind::Measurement;p.valueType=type==u"boolean"?ValueType::Boolean:type==u"int64"?ValueType::Integer:ValueType::Real;
+                    model->points.append(p);nativePoints.insert(sourceId,p);
+                }
+            }else{
+                if(!nativePoints.contains(sourceId))return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
+                for(const auto &input:point->inputs){if(!input.enabled)continue;if(selected)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");selected=&input;}
+                const auto *inputChannel=selected?channels.value(selected->channelId,nullptr):nullptr;
+                if(!inputChannel||!inputChannel->enabled||!inputChannel->acquisitionRole||!inputChannel->configured||inputChannel->nodeId!=node)return QStringLiteral("MODEL_FORWARD_SOURCE_NODE_MISMATCH");
+                const QHostAddress sourceRemote(inputChannel->remoteAddress);
+                if(sourceRemote.isNull()||sourceRemote==QHostAddress::Any||sourceRemote==QHostAddress::AnyIPv4||sourceRemote==QHostAddress::AnyIPv6)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
+                sourceChannelId=selected->channelId;
+            }
             PointDefinition derived=nativePoints.value(sourceId);const bool status=derived.kind==PointKind::Status;
-            const QString groupIdentity=selected->channelId+QLatin1Char('/')+(status?QStringLiteral("status"):QStringLiteral("analog"));
+            const QString groupIdentity=(calculated?QStringLiteral("calculated/")+sourceId:sourceChannelId)+QLatin1Char('/')+(status?QStringLiteral("status"):QStringLiteral("analog"));
             if(!groupIndexes.contains(groupIdentity)){
                 const auto groupId=forwardingProjectionId(u"group",source.projectId,id,groupIdentity),ruleId=forwardingProjectionId(u"rule",source.projectId,id,groupIdentity);
                 if(!reserve(groupId)||!reserve(ruleId))return QStringLiteral("MODEL_FORWARDING_ID_COLLISION");
                 MappingGroupDefinition group;group.id={groupId};group.name=channel.name;groupIndexes.insert(groupIdentity,int(model->mappingGroups.size()));model->mappingGroups.append(group);
-                ForwardRule rule;rule.id={ruleId};rule.sourceChannelId={selected->channelId};rule.targetChannelId=channel.id;rule.mappingGroupId=group.id;
+                ForwardRule rule;rule.id={ruleId};rule.sourceChannelId={sourceChannelId};rule.targetChannelId=channel.id;rule.mappingGroupId=group.id;
                 const auto policy=destination.value("sendPolicy").toObject();const auto mode=policy.value("mode").toString();
                 if(policy.value("durable")!=QJsonValue(false))return QStringLiteral("MODEL_FORWARD_DURABILITY_UNSUPPORTED");
                 if(mode==u"onChange")rule.sendPolicy.mode=ForwardSendMode::OnChange;else if(mode==u"everyUpdate")rule.sendPolicy.mode=ForwardSendMode::EveryUpdate;else if(mode==u"periodic")rule.sendPolicy.mode=ForwardSendMode::Periodic;else if(mode==u"changeOrPeriodic")rule.sendPolicy.mode=ForwardSendMode::ChangeOrPeriodic;else return QStringLiteral("MODEL_FORWARDING_INVALID");
                 rule.sendPolicy.deadband=status?0.0:policy.value("deadband").toDouble();rule.sendPolicy.intervalMs=policy.value("intervalMs").toInt();rule.sendPolicy.durable=false;
                 if(!std::isfinite(rule.sendPolicy.deadband)||rule.sendPolicy.deadband<0||rule.sendPolicy.intervalMs<100||rule.sendPolicy.intervalMs>86400000)return QStringLiteral("MODEL_FORWARDING_INVALID");
-                ruleIndexes.insert(groupIdentity,int(model->forwardRules.size()));model->forwardRules.append(rule);
+                if(calculated){
+                    const auto routeId=forwardingProjectionId(u"external",source.projectId,{},sourceId);
+                    auto route=externalRoutes.value(sourceId,QJsonObject{{"routeId",routeId},{"pointId",sourceId},{"definitionSha256",QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(calculationDefinitions.value(sourceId)).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())},{"outputs",QJsonArray{}}});
+                    ProjectModel rulesOnly;rulesOnly.forwardRules.append(rule);const auto bytes=ProjectModelJsonCodec::encode(rulesOnly);if(!bytes)return QStringLiteral("MODEL_ENCODING_FAILED");
+                    auto outputs=route["outputs"].toArray();ruleIndexes.insert(groupIdentity,outputs.size());outputs.append(QJsonDocument::fromJson(bytes.value()).object()["forwardRules"].toArray().first());route["outputs"]=outputs;externalRoutes.insert(sourceId,route);
+                }else{ruleIndexes.insert(groupIdentity,int(model->forwardRules.size()));model->forwardRules.append(rule);}
             }
             const auto outputPointId=forwardingProjectionId(u"point",source.projectId,id,mappingId),bindingId=forwardingProjectionId(u"binding",source.projectId,id,mappingId),nativeMappingId=forwardingProjectionId(u"mapping",source.projectId,id,mappingId);
             if(!reserve(outputPointId)||!reserve(bindingId)||!reserve(nativeMappingId))return QStringLiteral("MODEL_FORWARDING_ID_COLLISION");
@@ -142,11 +171,17 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
                 address.wordOrder=a.value("wordOrder").toString()==u"leastSignificantFirst"?ModbusWordOrder::LeastSignificantFirst:ModbusWordOrder::MostSignificantFirst;
                 address.byteOrder=a.value("byteOrder").toString()==u"littleEndian"?ModbusByteOrder::LittleEndian:ModbusByteOrder::BigEndian;output.address=address;
             }else{const auto key=mapping.value("udpAddress").toObject().value("key").toString();if(key.isEmpty())return QStringLiteral("MODEL_FORWARDING_INVALID");output.address=UdpPointAddress{key};}
-            model->points.append(derived);model->mappings.append(native);model->bindings.append(output);model->forwardRules[ruleIndexes.value(groupIdentity)].filter.pointIds.append(derived.id);
+            model->points.append(derived);model->mappings.append(native);model->bindings.append(output);if(calculated){auto route=externalRoutes.value(sourceId);auto outputs=route["outputs"].toArray();auto rule=outputs[ruleIndexes.value(groupIdentity)].toObject();auto filter=rule["filter"].toObject();auto ids=filter["pointIds"].toArray();ids.append(derived.id.value);filter["pointIds"]=ids;rule["filter"]=filter;outputs[ruleIndexes.value(groupIdentity)]=rule;route["outputs"]=outputs;externalRoutes.insert(sourceId,route);}else model->forwardRules[ruleIndexes.value(groupIdentity)].filter.pointIds.append(derived.id);
         }
         if(!count)return QStringLiteral("MODEL_FORWARD_DESTINATION_HAS_NO_ENABLED_MAPPINGS");
         model->channels.append(channel);
         if(model->channels.size()>256||model->points.size()>4096||model->bindings.size()>8192)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+    }
+    if(!externalRoutes.isEmpty()){
+        QJsonArray routes;auto keys=externalRoutes.keys();std::sort(keys.begin(),keys.end());int outputs=0;
+        for(const auto &key:keys){routes.append(externalRoutes.value(key));outputs+=externalRoutes.value(key)["outputs"].toArray().size();}
+        if(routes.size()>128||outputs>128)return QStringLiteral("MODEL_DERIVED_LIMIT_EXCEEDED");
+        *extension={{"schemaVersion",1},{"routes",routes}};
     }
     return {};
 }

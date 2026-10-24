@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/derived-point-input.schema.json",
+  "title": "SCADA derived input v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "configRevision",
+    "routeId",
+    "pointId",
+    "sessionEpoch",
+    "sequence",
+    "calculationSequence",
+    "executionId",
+    "calculationExecutionId",
+    "leaseMillis",
+    "definitionSha256",
+    "value",
+    "quality",
+    "sourceTime",
+    "receivedTime"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "const": "DerivedPointInput"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "routeId": {
+      "$ref": "#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "calculationSequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "executionId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f-]{36}$"
+    },
+    "calculationExecutionId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f-]{36}$"
+    },
+    "leaseMillis": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 5000
+    },
+    "definitionSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "value": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/value"
+        }
+      ]
+    },
+    "quality": {
+      "$ref": "#/$defs/quality"
+    },
+    "sourceTime": {
+      "type": "null"
+    },
+    "receivedTime": {
+      "$ref": "#/$defs/time"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "unsigned64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "signed64": {
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]*)$"
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "$ref": "#/$defs/signed64"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "validity",
+        "freshness",
+        "test",
+        "substituted",
+        "raw"
+      ],
+      "properties": {
+        "validity": {
+          "enum": [
+            "good",
+            "suspect",
+            "bad"
+          ]
+        },
+        "freshness": {
+          "enum": [
+            "fresh",
+            "stale",
+            "unknown"
+          ]
+        },
+        "test": {
+          "type": "boolean"
+        },
+        "substituted": {
+          "type": "boolean"
+        },
+        "raw": {
+          "type": "null"
+        }
+      }
+    },
+    "value": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "singlePoint"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "int64"
+            },
+            "value": {
+              "$ref": "#/$defs/signed64"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "float64"
+            },
+            "value": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

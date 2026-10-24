@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v10/state.schema.json",
+  "title": "Center-calculated alarm current state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sourceKind",
+    "rowVersion",
+    "synchronized",
+    "active",
+    "acknowledged",
+    "indeterminate",
+    "occurrenceId",
+    "acknowledgedBy",
+    "acknowledgementId",
+    "acknowledgedTime",
+    "lastSequence",
+    "calculationEvidence"
+  ],
+  "properties": {
+    "sourceKind": {
+      "const": "calculated"
+    },
+    "rowVersion": {
+      "$ref": "https://powercommscada.local/contracts/http/v1/realtime-point-response.schema.json#/$defs/unsigned64"
+    },
+    "synchronized": {
+      "type": "boolean"
+    },
+    "active": {
+      "type": "boolean"
+    },
+    "acknowledged": {
+      "type": "boolean"
+    },
+    "indeterminate": {
+      "type": "boolean"
+    },
+    "occurrenceId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "acknowledgedBy": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "acknowledgementId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "acknowledgedTime": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "https://powercommscada.local/contracts/http/v1/realtime-point-response.schema.json#/$defs/time"
+        }
+      ]
+    },
+    "lastSequence": {
+      "$ref": "https://powercommscada.local/contracts/http/v1/realtime-point-response.schema.json#/$defs/unsigned64"
+    },
+    "calculationEvidence": {
+      "$ref": "https://powercommscada.local/contracts/http/v1/calculated-history.schema.json"
+    }
+  }
+}

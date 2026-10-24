@@ -225,7 +225,7 @@
             },
             {
               "$ref": "../v5/rule.schema.json"
-            }
+            }, {"$ref": "../v7/rule.schema.json"}
           ]
         },
         "ruleId": {

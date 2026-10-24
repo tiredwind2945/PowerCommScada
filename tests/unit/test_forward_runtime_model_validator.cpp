@@ -19,10 +19,46 @@ class TestForwardRuntimeModelValidator : public QObject
 private slots:
     void rejectsWhenUnavailableOrInvalid();
     void buildsInputOnlyModelAndRejectsSourceConflicts();
+    void buildsCounterModelsWithoutAnalogOrPartialTimeCoercion();
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     void validatesCanonicalModelWithFramework();
 #endif
 };
+
+void TestForwardRuntimeModelValidator::buildsCounterModelsWithoutAnalogOrPartialTimeCoercion()
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    using namespace powercommscada::integration::forward_;
+    RuntimeModelSource source;
+    RuntimeIec104ChannelSource channel;
+    channel.channelId="channel-1";channel.nodeId="node-1";channel.name="Counter";
+    channel.protocolId="iec104";channel.acquisitionRole=true;channel.enabled=true;
+    channel.configured=true;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";
+    source.channels.append(channel);
+    RuntimePointSource point;point.pointId="counter-1";point.name="Counter";point.unit=QStringLiteral("次");
+    point.type=RuntimePointType::Counter;point.inputs.append({"binding-1","channel-1",101,15,true});
+    source.points.append(point);
+    for (quint8 typeId : {15,37}) {
+        source.points[0].inputs[0].typeId=typeId;
+        const auto built=FrameworkAppRuntimeModelBuilder{}.build(source);
+        QVERIFY2(built.valid(),qPrintable(built.diagnosticCode));
+        QHash<QString,PublishedInputBinding> bindings;
+        QVERIFY(FrameworkAppRuntimeModelValidator{}.inputBindings(built.modelJson,&bindings));
+        QCOMPARE(bindings["counter-1"].valueKind,QString("int64"));
+        QCOMPARE(bindings["counter-1"].typeId,typeId);
+        RuntimeCatalogModelMetadata metadata;
+        QVERIFY(FrameworkAppRuntimeModelValidator{}.catalogMetadata(built.modelJson,&metadata));
+        QCOMPARE(metadata.points.first().valueKind,QString("counter"));
+        source.points[0].type=RuntimePointType::Analog;
+        QVERIFY(!FrameworkAppRuntimeModelBuilder{}.build(source).valid());
+        source.points[0].type=RuntimePointType::Counter;
+    }
+    for (quint8 typeId : {13,16,35,36}) {
+        source.points[0].inputs[0].typeId=typeId;
+        QVERIFY(!FrameworkAppRuntimeModelBuilder{}.build(source).valid());
+    }
+#endif
+}
 
 void TestForwardRuntimeModelValidator::rejectsWhenUnavailableOrInvalid()
 {

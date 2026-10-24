@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/recovery-observation-boundary.schema.json",
+  "title": "Recovery observation FIFO boundary v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "boundaryId",
+    "anchorId",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "configRevision",
+    "pointStreamId",
+    "snapshotId",
+    "sessionEpoch",
+    "snapshotChunksSha256",
+    "cursor"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "const": "RecoveryObservationBoundary"
+    },
+    "boundaryId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "anchorId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "pointStreamId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "snapshotId": {
+      "$ref": "point-update-batch.schema.json#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "snapshotChunksSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "cursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streamId",
+        "context",
+        "nextSequence",
+        "lastStoreSequence",
+        "storeThroughSequence",
+        "monotonicNanos"
+      ],
+      "properties": {
+        "streamId": {
+          "$ref": "point-update-batch.schema.json#/$defs/id"
+        },
+        "context": {
+          "$ref": "recovery-observation.schema.json#/properties/context"
+        },
+        "nextSequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "lastStoreSequence": {
+          "$ref": "point-update-batch.schema.json#/$defs/unsigned64"
+        },
+        "storeThroughSequence": {
+          "$ref": "point-update-batch.schema.json#/$defs/unsigned64"
+        },
+        "monotonicNanos": {
+          "$ref": "point-update-batch.schema.json#/$defs/unsigned64"
+        }
+      }
+    }
+  }
+}

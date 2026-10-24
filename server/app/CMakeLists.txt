@@ -16,6 +16,9 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ForwardPublicationResultRecorder.h
     include/powercommscada/app/PublicationComposition.h
     include/powercommscada/app/PublicationDispatchService.h
+    include/powercommscada/app/PublicationBatchService.h
+    include/powercommscada/app/PublicationBatchHttpApi.h
+    src/PublicationBatchService.cpp src/PublicationBatchHttpApi.cpp
     include/powercommscada/app/RealtimePointHttpApi.h
     include/powercommscada/app/RealtimePointSetHttpApi.h
     include/powercommscada/app/RealtimePointSetWebSocketApi.h
@@ -51,8 +54,13 @@ add_library(powercommscada_app STATIC
     src/EngineeringHttpApi.cpp
     include/powercommscada/app/EngineeringHttpApi.h
     src/ForwardingHttpApi.cpp
+    src/CalculationHttpApi.cpp
+    include/powercommscada/app/CalculationHttpApi.h
+    include/powercommscada/app/CalculationRuntime.h
+    src/CalculationRuntime.cpp
     include/powercommscada/app/ForwardingHttpApi.h
     src/AlarmHttpApi.cpp
+    src/ForwardConnectionJournal.cpp
     src/AlarmPipeline.cpp
     src/AlarmEventComposition.cpp
     include/powercommscada/app/AlarmEventComposition.h
@@ -75,6 +83,8 @@ add_library(powercommscada_app STATIC
     src/RuntimeCatalogHttpApi.cpp
     src/PointDiagnosticsHttpApi.cpp
     src/HistoryQueryHttpApi.cpp
+    src/HistoryReadComposition.cpp
+    src/RecoveryObservationComposition.cpp
     src/RealtimePointWebSocketApi.cpp
     src/PointCheckpointService.cpp
     src/ScopeRuntime.cpp
@@ -98,6 +108,7 @@ target_link_libraries(powercommscada_app
         powercommscada_module_api
         powercommscada_transport
         powercommscada_identity
+        powercomm_forwardwire
         powercommscada_integration_cad
         powercommscada_event
     PRIVATE
@@ -137,3 +148,13 @@ target_compile_definitions(powercommscada-server PRIVATE
 # No configure-time glob of not-yet-created output files is required.
 target_sources(powercommscada_app PRIVATE "${POWERCOMM_WEB_RCC}")
 add_dependencies(powercommscada_app powercomm_web_rcc)
+
+target_sources(powercommscada_app PRIVATE src/CalculatedPointWebSocketApi.cpp include/powercommscada/app/CalculatedPointWebSocketApi.h)
+
+target_sources(powercommscada_app PRIVATE src/CalculationHistoryWriter.cpp include/powercommscada/app/CalculationHistoryWriter.h)
+
+target_sources(powercommscada_app PRIVATE src/DerivedOutputCoordinator.cpp include/powercommscada/app/DerivedOutputCoordinator.h)
+
+target_sources(powercommscada_app PRIVATE src/ObservationRecoveryHttpApi.cpp include/powercommscada/app/ObservationRecoveryHttpApi.h)
+
+target_sources(powercommscada_app PRIVATE src/CalculatedAlarmPipeline.cpp include/powercommscada/app/CalculatedAlarmPipeline.h)

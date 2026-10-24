@@ -3,7 +3,7 @@ import {slotAlarmRecommendations} from './recommendations.mjs';
 export const coverageLabels = Object.freeze({unboundRequired:'必需槽位未绑定',unboundOptional:'可选槽位未绑定',noSlots:'未定义槽位',unseen:'未见启用规则',disabled:'仅见停用规则',configured:'已见启用规则'});
 export function equipmentAlarmCoverage(directory, records) {
   const byPoint=new Map();
-  for(const record of records){const list=byPoint.get(record.rule.pointId)||[];list.push(record);byPoint.set(record.rule.pointId,list);}
+  for(const record of records){if(['nodeConnectionLost','channelConnectionLost','crossPoint'].includes(record.rule.kind))continue;const list=byPoint.get(record.rule.pointId)||[];list.push(record);byPoint.set(record.rule.pointId,list);}
   return directory.equipment.flatMap(device=>{
     const bindings=new Map(device.pointBindings.map(binding=>[binding.slotId,binding]));
     return (device.slots.length?device.slots:[null]).map(slot=>{

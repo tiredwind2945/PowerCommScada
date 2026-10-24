@@ -8,6 +8,7 @@
 #include <QLockFile>
 #include <QEventLoop>
 #include "../infrastructure/durableeventqueue.h"
+#include "../infrastructure/durableobservationqueue.h"
 #include "../infrastructure/configauthority.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -86,6 +87,8 @@ int main(int argc, char *argv[])
         QStringLiteral("id"));
     parser.addOption(managedNodeOption);
     parser.addOption({QStringLiteral("control-protocol-journal"), QStringLiteral("Explicit IEC104 protocol control SQLite journal for an authorized isolated environment"), QStringLiteral("path")});
+    parser.addOption({QStringLiteral("control-protocol-automatic"),QStringLiteral("Explicit finite automatic protocol scenes; requires protocol journal")});
+    parser.addOption({QStringLiteral("control-protocol-release"),QStringLiteral("Explicit audited protocol interlock release; requires protocol journal")});
     parser.addOption({QStringLiteral("control-simulation-journal"), QStringLiteral("Explicit isolated control simulator SQLite journal; never sends device commands"), QStringLiteral("path")});
     const QStringList scadaOptions{
         QStringLiteral("scada-host"), QStringLiteral("scada-port"),
@@ -109,6 +112,7 @@ int main(int argc, char *argv[])
              QStringLiteral("authority-actor"),QStringLiteral("authority-reason")})
         parser.addOption({name,QStringLiteral("Offline configuration authority %1").arg(name),QStringLiteral("value")});
     parser.process(app);
+    if((parser.isSet("control-protocol-automatic")||parser.isSet("control-protocol-release"))&&!parser.isSet("control-protocol-journal")){qCritical()<<"Automatic protocol and release require explicit protocol journal";return 2;}
     if(parser.isSet("control-protocol-journal")){
         const QFileInfo protocol(parser.value("control-protocol-journal"));
         const QFileInfo simulation(parser.value("control-simulation-journal"));
@@ -260,6 +264,7 @@ int main(int argc, char *argv[])
         }
     }
     std::unique_ptr<PowerCommForwarder::DurableEventQueue> eventQueue;
+    std::unique_ptr<PowerCommForwarder::DurableObservationQueue> observationQueue;
     std::shared_ptr<PowerCommForwarder::DurableForwardQueue> forwardQueue;
     std::unique_ptr<QLockFile> eventWriterLock;
     if (managed) {
@@ -282,6 +287,10 @@ int main(int argc, char *argv[])
         eventQueue->open(QDir(dataDirectory).filePath(authority.eventDatabase));deadline.start(10000);readyLoop.exec();
         QObject::disconnect(connection);
         if (!ready) {qCritical()<<"Managed durable event queue unavailable";return 3;}
+        observationQueue=std::make_unique<PowerCommForwarder::DurableObservationQueue>();
+        ready=false;const auto observationReady=QObject::connect(observationQueue.get(),&PowerCommForwarder::DurableObservationQueue::ready,&readyLoop,[&](bool ok){ready=ok;readyLoop.quit();});
+        observationQueue->open(QDir(dataDirectory).filePath(QString("observations-authority-%1.db").arg(authority.generation)));deadline.start(10000);readyLoop.exec();QObject::disconnect(observationReady);
+        if(!ready){qWarning()<<"Recoverable observation capture unavailable";observationQueue.reset();}
         forwardQueue=std::make_shared<PowerCommForwarder::DurableForwardQueue>();
         if(!forwardQueue->open(QDir(dataDirectory).filePath(QString("forwarding-authority-%1.db").arg(authority.generation)),&authorityError)) {
             qCritical().noquote()<<authorityError;return 3;
@@ -321,6 +330,7 @@ int main(int argc, char *argv[])
         managedService = std::make_unique<PowerCommForwarder::Scada::ManagedConfigService>(
             10000, parser.value(managedSnapshotOption));
         managedService->setEventQueue(eventQueue.get());
+        managedService->setObservationQueue(observationQueue.get());
         managedService->setForwardQueue(forwardQueue);
         runtime = &managedService->runtime();
     }
@@ -407,6 +417,7 @@ int main(int argc, char *argv[])
             hello.appliedConfigRevision = managedService->actualRevision();
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1")};
+            if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));
@@ -417,10 +428,18 @@ int main(int argc, char *argv[])
             if (!hello.appliedConfigRevision.isEmpty()
                 && managedService->pointSource()->canStream()) {
                 hello.capabilities.insert(QStringLiteral("controlContextV1"));
+                QSet<QString> observedChannels;
+                for(const auto &binding:managedService->pointSource()->bindings())observedChannels.insert(binding.channelId.value);
+                if(!observedChannels.isEmpty()&&observedChannels.size()<=1024)hello.capabilities.insert(QStringLiteral("channelStateV1"));
                 hello.capabilities.insert(QStringLiteral("pointUpdateBatch"));
                 hello.capabilities.insert(QStringLiteral("pointSnapshotCursor"));
                 if (managedService->canRecoveryAnchor())
                     hello.capabilities.insert(QStringLiteral("alarmRecoveryAnchorV1"));
+                if(managedService->observationQueue()&&managedService->observationQueue()->status()["ready"].toBool())
+                    hello.capabilities.insert(QStringLiteral("recoveryObservationsV1"));
+                if(managedService->canRecoveryAnchor()&&managedService->observationMonoSupported())hello.capabilities.insert(QStringLiteral("recoveryObservationsV2"));
+                if(managedService->canRecoveryAnchor()&&managedService->observationQueue()&&managedService->observationQueue()->status()["captureActive"].toBool())
+                    hello.capabilities.insert(QStringLiteral("recoveryObservationBoundariesV1"));
                 hello.supportedValueKinds = {
                     QStringLiteral("singlePoint"), QStringLiteral("doublePoint"),
                     QStringLiteral("int64"), QStringLiteral("float64")};
@@ -428,9 +447,14 @@ int main(int argc, char *argv[])
                 hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             }
             if (parser.isSet("control-simulation-journal")) { hello.capabilities.insert(QStringLiteral("controlSimulationV1")); hello.capabilities.insert(QStringLiteral("controlAutomaticSimulationV1")); }
-            if(parser.isSet("control-protocol-journal")&&hello.capabilities.contains("controlContextV1"))hello.capabilities.insert("controlProtocolV1");
+            if(parser.isSet("control-protocol-journal")&&hello.capabilities.contains("controlContextV1"))
+                hello.capabilities.unite({QStringLiteral("controlProtocolV1"),QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1")});
+            if(parser.isSet("control-protocol-journal"))hello.capabilities.insert("controlProtocolJournalQueryV1");
+            if(parser.isSet("control-protocol-automatic")&&hello.capabilities.contains("controlProtocolSceneV1"))hello.capabilities.insert("controlAutomaticProtocolV1");
+            if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
             if(parser.isSet("control-protocol-journal"))scadaClient->setProtocolControlJournal(parser.value("control-protocol-journal"));
+            scadaClient->setProtocolControlOptions(parser.isSet("control-protocol-automatic"),parser.isSet("control-protocol-release"));
             scadaClient->setControlSimulationJournal(parser.value("control-simulation-journal"));
             QObject::connect(scadaClient.get(),
                 &PowerCommForwarder::Scada::ManagedScadaTlsClient::admitted,

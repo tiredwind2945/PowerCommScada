@@ -24,14 +24,15 @@ export function createEquipmentScopeClient(context,fetcher=globalThis.fetch){
     async runtimePublished(signal){
       // The native renderer consumes an explicitly bounded read projection.
       // Never pass this object to the complete-directory configuration client.
-      const stations=new Map(),areas=new Map(),equipment=new Map();let cursor='',first;
+      const stations=new Map(),areas=new Map(),equipment=new Map(),calculatedPoints=new Set();let cursor='',first;
       for(let page=0;page<20;page++){
         const value=await get('catalog',{kind:'equipment',limit:'100',...(cursor?{cursor}:{})},signal);
         if(!validId(value.revisionId)||!validVersion(value.scopeGraphVersion)||!value.projectionOnly||!value.directory||!['stations','areas','equipment'].every(key=>Array.isArray(value.directory[key])))throw new ScadaApiError(502,'设备运行投影无效。');
         if(first&&(first.revisionId!==value.revisionId||first.scopeGraphVersion!==value.scopeGraphVersion))throw new ScadaApiError(409,'设备安全版本已变化，请重新加载。');
         first ||= value;
+        for(const id of value.calculatedPoints||[]){if(!validId(id))throw new ScadaApiError(502,'计算点身份无效。');calculatedPoints.add(id);}
         for(const [list,key,map]of[['stations','stationId',stations],['areas','areaId',areas],['equipment','equipmentId',equipment]])for(const item of value.directory[list]){if(!validId(item[key]))throw new ScadaApiError(502,'设备运行身份无效。');map.set(item[key],item);}
-        cursor=value.nextCursor;if(!cursor)return {...first,directory:{...first.directory,stations:[...stations.values()],areas:[...areas.values()],equipment:[...equipment.values()]}};
+        cursor=value.nextCursor;if(!cursor)return {...first,calculatedPoints:[...calculatedPoints],directory:{...first.directory,stations:[...stations.values()],areas:[...areas.values()],equipment:[...equipment.values()]}};
       }
       throw new ScadaApiError(503,'设备运行目录超过本轮浏览预算，请缩小范围。');
     }

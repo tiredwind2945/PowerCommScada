@@ -1,4 +1,5 @@
 import {cardDefinitionForCategory} from '../auxiliary/device-cards/definitions.mjs';
+import {templateRoleSlotId} from '../auxiliary/device-cards/template-model.mjs';
 import {monitoringProfile,compatibleMonitoringSlot} from '../auxiliary/monitoring.mjs';
 // Product configuration prompts, not mandatory standard clauses or site settings.
 const analogPolicies=Object.freeze({
@@ -44,13 +45,14 @@ export function slotAlarmRecommendations(device,slot,records){
   if(device.auxiliaryMonitoring)return specializedRecommendations(device,slot,records);
   const definition=cardDefinitionForCategory(device.category);
   if(!definition||!slot)return {note:'未识别版本化设备角色，按工程要求人工核对。',items:[]};
-  const role=definition.roles.find(role=>role.name===slot.name);
+  const role=definition.roles.find(role=>device.cardTemplate?templateRoleSlotId(device,role)===slot.slotId:role.name===slot.name);
   if(!role)return {note:'扩展槽位，按工程要求人工核对。',items:[]};
-  if(device.slots.filter(candidate=>candidate.name===role.name).length!==1)return {note:'角色槽重名，请先修正设备目录。',items:[]};
+  if(!device.cardTemplate&&device.slots.filter(candidate=>candidate.name===role.name).length!==1)return {note:'角色槽重名，请先修正设备目录。',items:[]};
   if(!slot.allowedPointTypes.includes(role.type==='analog'?'analog':'single_point')||!role.units.includes(slot.unit))return {note:'角色类型或单位不匹配，请先修正设备目录。',items:[]};
   const kinds=role.type==='singlePoint'&&alarmBits.has(role.id)?['booleanEquals','qualityAbnormal']:analogPolicies[definition.id]?.[role.id];
   if(!kinds)return {note:'此角色不自动建议告警条件，按工程要求核对。',items:[]};
   const selected=role.type==='analog'?[...kinds,'qualityAbnormal']:kinds;
-  return {note:'仅为配置建议；极性、阈值、适用性和来源须人工核对，不代表规范必配或完整覆盖。',items:recommendations(selected,records)};
+  const activeValue=device.cardTemplate?.roles.find(r=>r.roleId===role.id)?.activeValue;
+  return {note:'仅为配置建议；极性、阈值、适用性和来源须人工核对，不代表规范必配或完整覆盖。',items:recommendations(selected,records,activeValue)};
 }
 export const recommendationStatus=Object.freeze({visible:'已见启用条件，参数待核对',disabled:'仅见停用条件',unseen:'未见此启用条件',polarityMismatch:'已见启用条件与建议极性不同，请核对'});

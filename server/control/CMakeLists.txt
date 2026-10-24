@@ -10,3 +10,5 @@ target_link_libraries(powercommscada_control PUBLIC powercommscada_identity powe
 
 target_sources(powercommscada_control PRIVATE src/ProtocolControlAuthorization.cpp include/powercommscada/control/ProtocolControlAuthorization.h)
 target_link_libraries(powercommscada_control PUBLIC powercomm_controlwire)
+
+target_sources(powercommscada_control PRIVATE src/ControlRecoveryService.cpp include/powercommscada/control/ControlRecoveryService.h include/powercommscada/control/ControlRecoveryEvidence.h)

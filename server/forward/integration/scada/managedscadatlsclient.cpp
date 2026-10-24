@@ -1,4 +1,6 @@
 #include "managedscadatlsclient.h"
+#include <powercomm/forwardwire/ChannelState.h>
+#include <powercomm/forwardwire/DerivedPoint.h>
 #include "controlsimulationguard.h"
 #include <powercomm/controlwire/ProtocolContext.h>
 #include "infrastructure/repositories/controlsimulationrepository.h"
@@ -15,6 +17,7 @@
 #include <QRegularExpression>
 #include <QSslKey>
 #include <QUuid>
+#include <powercomm/forwardwire/RecoveryObservation.h>
 #include <QtEndian>
 
 #include <algorithm>
@@ -35,14 +38,16 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
     m_pointAckDeadline.setSingleShot(true);
     m_anchorDeadline.setSingleShot(true);
     m_anchorDeadline.setInterval(m_pointAckTimeoutMs);
+    m_observationBoundaryDeadline.setSingleShot(true);m_observationBoundaryDeadline.setInterval(m_pointAckTimeoutMs);
+    connect(&m_observationBoundaryDeadline,&QTimer::timeout,this,[this]{closeWithReason("OBSERVATION_BOUNDARY_TIMEOUT");});
     connect(&m_pointPumpTimer, &QTimer::timeout,
             this, &ManagedScadaTlsClient::pumpPointStream);
     connect(&m_welcomeDeadline, &QTimer::timeout,
-            this, &ManagedScadaTlsClient::close);
+            this, [this]{closeWithReason("WELCOME_TIMEOUT");});
     connect(&m_pointAckDeadline, &QTimer::timeout,
-            this, &ManagedScadaTlsClient::close);
+            this, [this]{closeWithReason("POINT_ACK_TIMEOUT");});
     connect(&m_anchorDeadline, &QTimer::timeout,
-            this, &ManagedScadaTlsClient::close);
+            this, [this]{closeWithReason("ANCHOR_TIMEOUT");});
     connect(&m_socket, &QSslSocket::encrypted, this, [this] {
         if (!m_active || m_socket.peerCertificate().isNull()) {
             close();
@@ -57,9 +62,9 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
     connect(&m_socket, &QSslSocket::bytesWritten,
             this, [this](qint64) { schedulePointPump(); });
     connect(&m_socket, &QSslSocket::disconnected,
-            this, &ManagedScadaTlsClient::close);
+            this, [this]{closeWithReason("TRANSPORT_DISCONNECTED");});
     connect(&m_socket, &QSslSocket::errorOccurred,
-            this, [this](QAbstractSocket::SocketError) { close(); });
+            this, [this](QAbstractSocket::SocketError) { closeWithReason("SOCKET_ERROR"); });
 }
 
 ManagedScadaTlsClient::~ManagedScadaTlsClient()
@@ -105,19 +110,25 @@ bool ManagedScadaTlsClient::connectToScada(
     });
     m_activationConnection = connect(configService, &ManagedConfigService::activationStarting, this, [this] {
         m_dataSuspendedByActivation = true;
+        if(m_configService)m_configService->invalidateDerivedInputs();
         if (m_eventSender) m_eventSender->suspend();
+        if (m_observationSender) m_observationSender->suspend();
         QObject::disconnect(m_pointObservedConnection);
         QObject::disconnect(m_pointInvalidatedConnection);
         m_pointPumpTimer.stop();
         m_pointAckDeadline.stop();
         m_anchorDeadline.stop();
+        m_observationBoundaryDeadline.stop();QObject::disconnect(m_observationCursorConnection);
+        m_observationCursorPending=m_observationBoundaryAwaitingAck=false;
         m_anchorRequestId.clear();
         m_anchorCursorPending = m_anchorAwaitingAck = false;
         m_pointSource.clear();
     });
     m_captureInvalidatedConnection = connect(configService,
         &ManagedConfigService::recoveryCaptureInvalidated, this, [this] {
-            if (m_anchorCursorPending || m_anchorAwaitingAck) close();
+            const bool monoFailed=m_welcome&&m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")
+                &&m_configService&&!m_configService->recoveryCaptureValid();
+            if (m_anchorCursorPending || m_anchorAwaitingAck || monoFailed) closeWithReason("CAPTURE_INVALIDATED");
         });
     m_welcomeDeadline.start();
     m_socket.connectToHostEncrypted(host, port, expectedPeerName);
@@ -203,7 +214,14 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
                 != m_configService->actualRevision()) { emit admitted(); return; }
             m_eventSender = new ManagedEventSender(m_configService->eventQueue(), *m_welcome,
                 m_configService->activeProjectId(), [this](QByteArrayView bytes) { return send(bytes); }, this);
-            connect(m_eventSender, &ManagedEventSender::failed, this, &ManagedScadaTlsClient::close);
+            connect(m_eventSender, &ManagedEventSender::failed, this, [this]{closeWithReason("EVENT_SENDER_FAILED");});
+        }
+        if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV1")&&m_configService
+            &&m_configService->observationQueue()&&!m_configService->actualRevision().isEmpty()
+            &&m_welcome->expectedConfigRevisions.value(m_configService->activeProjectId())==m_configService->actualRevision()){
+            m_observationSender=new ManagedObservationSender(m_configService->observationQueue(),*m_welcome,
+                m_configService->activeProjectId(),[this](QByteArrayView bytes){return send(bytes);},this);
+            connect(m_observationSender,&ManagedObservationSender::failed,this,[this]{closeWithReason("OBSERVATION_SENDER_FAILED");});
         }
         emit admitted();
         return;
@@ -219,10 +237,31 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     }
     const QString messageType = document.object()
         .value(QStringLiteral("messageType")).toString();
+    if(messageType=="RecoveryObservationAck"){
+        if(!m_observationSender||!m_observationSender->acknowledge(document.object()))closeWithReason("OBSERVATION_ACK_REJECTED");return;
+    }
+    if(messageType=="RecoveryObservationBoundaryAck"){
+        const auto ack=document.object();
+        if(!m_observationBoundaryAwaitingAck||!anchorContextCurrent()||ack.size()!=11||ack["protocolVersion"]!=QJsonValue("1")||ack["schemaVersion"]!=QJsonValue(1)
+            ||ack["boundaryId"]!=QJsonValue(m_observationBoundaryId)||ack["anchorId"]!=QJsonValue(m_anchorId)||ack["projectId"]!=QJsonValue(m_streamIdentity.projectId)
+            ||ack["nodeId"]!=QJsonValue(m_streamIdentity.nodeId)||ack["instanceId"]!=QJsonValue(m_streamIdentity.instanceId)||ack["configRevision"]!=QJsonValue(m_streamIdentity.configRevision)
+            ||ack["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch))||ack["status"]!=QJsonValue("locallyPersisted")){closeWithReason("OBSERVATION_BOUNDARY_ACK_REJECTED");return;}
+        m_observationBoundaryAwaitingAck=false;m_observationBoundaryDeadline.stop();schedulePointPump();return;
+    }
+    if(messageType=="ChannelStateRequest"){
+        const auto query=document.object();
+        if(!m_welcome->negotiatedCapabilities.contains("channelStateV1")||!PowerComm::ForwardWire::validChannelStateRequest(query)
+            ||query["nodeId"]!=QJsonValue(m_welcome->nodeId)||query["instanceId"]!=QJsonValue(m_welcome->instanceId)
+            ||query["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch))){close();return;}
+        pumpChannelStates(query);return;
+    }
     if (messageType == QStringLiteral("DataAck") && m_dataSuspendedByActivation)
         return;
     if (messageType == QStringLiteral("AlarmRecoveryAnchorAck") && m_dataSuspendedByActivation)
         return;
+    if(messageType=="ProtocolControlJournalQuery"){receiveProtocolJournalQuery(document.object());return;}
+    if(messageType=="ProtocolControlReleaseRequest"){receiveProtocolRelease(document.object());return;}
+    if(messageType=="ProtocolControlReleaseAuthorizationResult"){receiveProtocolReleaseAuthorization(document.object());return;}
     const QString activeProject = m_configService->activeProjectId();
     const bool readOnlyRecovery = !activeProject.isEmpty()
         && m_welcome->expectedConfigRevisions.value(activeProject) != m_configService->actualRevision();
@@ -230,9 +269,17 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
         close();
         return;
     }
+    if(messageType=="DerivedPointInput"){
+        const auto input=document.object();
+        if(!PowerComm::ForwardWire::validDerivedPointInput(input)||!m_welcome->negotiatedCapabilities.contains("derivedPointInputV1")||!m_configService->derivedInputsAvailable()
+            ||m_dataSuspendedByActivation||m_configService->isApplying()||input["projectId"]!=QJsonValue(m_configService->activeProjectId())||input["configRevision"]!=QJsonValue(m_configService->actualRevision())
+            ||input["nodeId"]!=QJsonValue(m_welcome->nodeId)||input["instanceId"]!=QJsonValue(m_welcome->instanceId)||input["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch))){close();return;}
+        const auto result=m_configService->acceptDerivedInput(input);
+        if(!PowerComm::ForwardWire::validDerivedPointInputResult(result)||!send(QJsonDocument(result).toJson(QJsonDocument::Compact)))close();return;
+    }
     if(messageType=="ProtocolControlRequest"){receiveProtocolControl(document.object());return;}
     if(messageType=="ProtocolControlAuthorizationResult"){receiveProtocolAuthorization(document.object());return;}
-    if(!m_protocolRequest.isEmpty()&&(messageType=="ControlRequest"||messageType=="PrepareConfig"||messageType=="ActivateConfig"||messageType=="QueryConfigState")){close();return;}
+    if((!m_protocolRequest.isEmpty()||!m_protocolReleaseRequest.isEmpty())&&(messageType=="ControlRequest"||messageType=="PrepareConfig"||messageType=="ActivateConfig"||messageType=="QueryConfigState")){close();return;}
     if(messageType=="ProtocolControlContextQuery"){
         const auto query=document.object();
         if(!m_welcome||!m_welcome->negotiatedCapabilities.contains("controlContextV1")||!PowerComm::ControlWire::validContextQuery(query)
@@ -256,10 +303,10 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     } else if (messageType == QStringLiteral("DataAck")) {
         const auto object = document.object();
         if (object.value(QStringLiteral("streamKind")) == QStringLiteral("event")) {
-            if (!m_eventSender || !m_eventSender->acknowledge(object)) close();
-        } else if (!acceptPointAck(object)) close();
+            if (!m_eventSender || !m_eventSender->acknowledge(object)) closeWithReason("EVENT_ACK_REJECTED");
+        } else if (!acceptPointAck(object)) closeWithReason("POINT_ACK_REJECTED");
     } else if (messageType == QStringLiteral("AlarmRecoveryAnchorAck")) {
-        if (!acceptAnchorAck(document.object())) close();
+        if (!acceptAnchorAck(document.object())) closeWithReason("ANCHOR_ACK_REJECTED");
     } else if (messageType == QStringLiteral("QueryConfigState")) {
         QByteArray response;
         if (!m_hello.capabilities.contains(QStringLiteral("configStateQuery"))
@@ -304,7 +351,7 @@ bool ManagedScadaTlsClient::controlAllowed(const QJsonObject &r) const
     const auto grant=QDateTime::fromString(r.value("grantUntil").toString(),Qt::ISODateWithMs);
     const auto c=r.value("command").toObject(),t=c.value("target").toObject();
     const auto deadline=QDateTime::fromString(c.value("deadline").toString(),Qt::ISODateWithMs);
-    if(!validSimulationControlCommand(c) || m_controlStopping || m_controlJournal.isEmpty() || !m_active || !m_socket.isEncrypted()
+    if(!validSimulationControlCommand(c) || m_controlStopping || !m_protocolReleaseRequest.isEmpty() || m_controlJournal.isEmpty() || !m_active || !m_socket.isEncrypted()
         || !m_welcome || !m_configService || m_dataSuspendedByActivation
         || !m_welcome->negotiatedCapabilities.contains("controlSimulationV1")
         || r.value("protocolVersion")!=QJsonValue(1) || r.value("messageType")!=QJsonValue("ControlRequest")
@@ -398,6 +445,8 @@ void ManagedScadaTlsClient::startPointStream()
             return;
         }
     }
+    if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")&&!m_configService->enableObservationMono()){closeWithReason("MONO_ENABLE_FAILED");return;}
+    if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2"))m_observationBoundaryDeadline.start();
     m_streamIdentity = {projectId, m_hello.nodeId, m_hello.instanceId,
                         revision,
                         QUuid::createUuid().toString(QUuid::WithoutBraces),
@@ -412,11 +461,11 @@ void ManagedScadaTlsClient::startPointStream()
     m_pointSource = source;
     m_pointObservedConnection = connect(source, &ManagedPointSource::observed,
         this, [this](const PowerComm::App::PointStoreEvent &event) {
-            if ((m_anchorCursorPending || m_anchorAwaitingAck)
-                && m_anchorSourceGenerations.value(event.propagation.originBindingId.value)
-                    != event.propagation.originGeneration) {
-                close();
-                return;
+            const auto source=m_pointSource->bindings().constFind(event.current.pointId.value);
+            if ((m_anchorCursorPending || m_anchorAwaitingAck)&&source!=m_pointSource->bindings().cend()
+                &&(event.propagation.originBindingId!=source->id||event.propagation.originChannelId!=source->channelId
+                    ||m_anchorSourceGenerations.value(source->id.value)!=event.propagation.originGeneration)) {
+                closeWithReason("ANCHOR_INPUT_SOURCE_CHANGED");return;
             }
             QString error;
             if (!m_pointJournal.observe(event, &error)) {
@@ -426,7 +475,7 @@ void ManagedScadaTlsClient::startPointStream()
             schedulePointPump();
         });
     m_pointInvalidatedConnection = connect(source, &ManagedPointSource::invalidated,
-        this, &ManagedScadaTlsClient::close);
+        this, [this]{closeWithReason("POINT_SOURCE_INVALIDATED");});
     schedulePointPump();
 }
 
@@ -439,7 +488,8 @@ void ManagedScadaTlsClient::schedulePointPump()
 void ManagedScadaTlsClient::pumpPointStream()
 {
     if (!m_active || !m_welcome || !m_pointSource) return;
-    if (m_anchorCursorPending) return;
+    if (m_anchorCursorPending||m_observationCursorPending) return;
+    if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")&&m_configService&&!m_configService->observationMonoAvailable()){if(!m_configService->recoveryCaptureValid()||m_configService->observationQueue()->status()["recordSchemaVersion"]==QJsonValue(2)){closeWithReason("MONO_CAPTURE_NOT_READY_INVALID");return;}QTimer::singleShot(10,this,&ManagedScadaTlsClient::schedulePointPump);return;}
     if (m_pointJournal.state() == PointStreamJournal::State::ResyncRequired) {
         close();
         return;
@@ -481,6 +531,13 @@ void ManagedScadaTlsClient::pumpPointStream()
             m_snapshotChunksSha256 = QJsonDocument::fromJson(m_snapshotFrames.last()).object()
                 .value(QStringLiteral("chunksSha256")).toString();
             m_anchorCursorPending = m_anchorAwaitingAck = true;
+            if(m_welcome->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")){
+                if(!m_configService->observationQueue()){closeWithReason("OBSERVATION_QUEUE_UNAVAILABLE");return;}
+                m_observationFrozenCursor={};m_eventFrozenCursor={};m_observationCursorPending=m_observationBoundaryAwaitingAck=true;if(!m_observationBoundaryDeadline.isActive())m_observationBoundaryDeadline.start();
+                m_observationCursorRequest=QUuid::createUuid().toString(QUuid::WithoutBraces);m_observationBoundaryId=QUuid::createUuid().toString(QUuid::WithoutBraces);
+                m_observationCursorConnection=connect(m_configService->observationQueue(),&DurableObservationQueue::cursorReady,this,&ManagedScadaTlsClient::observationCursor);
+                if(!m_configService->observationQueue()->requestCursor(m_observationCursorRequest,m_anchorStoreSequence,m_configService->observationMonotonicNanos(),m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")?m_configService->observationFence():QJsonObject{})){closeWithReason("OBSERVATION_CURSOR_ENQUEUE_FAILED");return;}
+            }
             m_anchorDeadline.start();
             m_recoveryCursorConnection = connect(m_configService->eventQueue(),
                 &DurableEventQueue::recoveryCursorReady, this,
@@ -508,7 +565,7 @@ void ManagedScadaTlsClient::pumpPointStream()
         }
         // One bounded batch may be in flight. A new batch waits for the
         // receiver's continuous in-memory watermark, including snapshot 1.
-        if (m_anchorAwaitingAck || m_receivedAckNextSequence < m_highestQueuedNextSequence) return;
+        if (m_anchorAwaitingAck || m_observationBoundaryAwaitingAck || m_receivedAckNextSequence < m_highestQueuedNextSequence) return;
         if (m_pointJournal.pendingCount() == 0) return;
         QByteArray payload;
         QString error;
@@ -556,7 +613,8 @@ void ManagedScadaTlsClient::recoveryCursor(const QString &requestId,
     if (!m_anchorCursorPending || requestId != m_anchorRequestId) return;
     QObject::disconnect(m_recoveryCursorConnection);
     m_anchorRequestId.clear();
-    if (!anchorContextCurrent() || cursor.contains(QStringLiteral("errorCode"))) { close(); return; }
+    if(!anchorContextCurrent()){closeWithReason("EVENT_CURSOR_ANCHOR_CONTEXT");return;}
+    if(cursor.contains(QStringLiteral("errorCode"))){closeWithReason("EVENT_CURSOR_ERROR");return;}
     const auto canonical = [](const QJsonValue &value, quint64 *out) {
         if (!value.isString()) return false;
         bool ok = false;
@@ -573,7 +631,8 @@ void ManagedScadaTlsClient::recoveryCursor(const QString &requestId,
         || cursor.value(QStringLiteral("failureGeneration")).toString()
             != QString::number(m_configService->eventQueue()->status()
                 .value(QStringLiteral("failedOperations")).toInteger())) { close(); return; }
-    const QJsonObject anchor{
+    if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")&&m_observationCursorPending){m_eventFrozenCursor=cursor;return;}
+    QJsonObject anchor{
         {QStringLiteral("protocolVersion"), QStringLiteral("1")},
         {QStringLiteral("schemaVersion"), 1},
         {QStringLiteral("messageType"), QStringLiteral("AlarmRecoveryAnchor")},
@@ -592,11 +651,28 @@ void ManagedScadaTlsClient::recoveryCursor(const QString &requestId,
         {QStringLiteral("eventNextSequence"), QString::number(next)},
         {QStringLiteral("captureId"), m_anchorCaptureId},
         {QStringLiteral("coverage"), QStringLiteral("soeOnly")}};
+    if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")){if(!PowerComm::ForwardWire::Recovery::cursor(m_observationFrozenCursor)){closeWithReason("ANCHOR_OBSERVATION_CURSOR_INVALID");return;}anchor["schemaVersion"]=2;anchor["observationCursor"]=m_observationFrozenCursor;anchor["observationBoundaryId"]=m_observationBoundaryId;}
     const QByteArray bytes = QJsonDocument(anchor).toJson(QJsonDocument::Compact);
-    if (bytes.size() > 16 * 1024 || bytes.size() > m_welcome->maxBatchBytes) { close(); return; }
+    if (bytes.size() > 16 * 1024 || bytes.size() > m_welcome->maxBatchBytes) { closeWithReason("ANCHOR_PAYLOAD_BUDGET"); return; }
     m_snapshotFrames.push_back(bytes);
+    if(!m_observationBoundaryBytes.isEmpty()){m_snapshotFrames.push_back(m_observationBoundaryBytes);m_observationBoundaryBytes.clear();}
     m_anchorCursorPending = false;
     schedulePointPump();
+}
+
+void ManagedScadaTlsClient::observationCursor(const QString &id,const QJsonObject &cursor){
+    if(!m_observationCursorPending||id!=m_observationCursorRequest)return;
+    QObject::disconnect(m_observationCursorConnection);m_observationCursorRequest.clear();
+    if(!anchorContextCurrent()){closeWithReason("OBSERVATION_CURSOR_ANCHOR_CONTEXT");return;}
+    if(cursor.contains("errorCode")){closeWithReason("OBSERVATION_CURSOR_ERROR");return;}
+    if(cursor["context"].toObject()["captureId"]!=QJsonValue(m_anchorCaptureId)
+        ||cursor["storeThroughSequence"]!=QJsonValue(QString::number(m_anchorStoreSequence))){closeWithReason("OBSERVATION_CURSOR_IDENTITY_OR_STORE");return;}
+    QJsonObject b{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","RecoveryObservationBoundary"},{"boundaryId",m_observationBoundaryId},{"anchorId",m_anchorId},
+        {"projectId",m_streamIdentity.projectId},{"nodeId",m_streamIdentity.nodeId},{"instanceId",m_streamIdentity.instanceId},{"configRevision",m_streamIdentity.configRevision},
+        {"sessionEpoch",QString::number(m_welcome->sessionEpoch)},{"pointStreamId",m_streamIdentity.streamId},{"snapshotId",m_streamIdentity.snapshotId},{"snapshotChunksSha256",m_snapshotChunksSha256},{"cursor",cursor}};
+    if(!PowerComm::ForwardWire::Recovery::boundary(b)){closeWithReason("OBSERVATION_BOUNDARY_INVALID");return;}m_observationFrozenCursor=cursor;m_observationBoundaryBytes=PowerComm::ForwardWire::Recovery::encode(b);m_observationCursorPending=false;
+    if(!m_eventFrozenCursor.isEmpty()){const auto pending=m_eventFrozenCursor;m_eventFrozenCursor={};m_anchorRequestId=QStringLiteral("frozen-event-cursor");recoveryCursor(m_anchorRequestId,pending);return;}
+    if(!m_anchorCursorPending){m_snapshotFrames.push_back(m_observationBoundaryBytes);m_observationBoundaryBytes.clear();}schedulePointPump();
 }
 
 bool ManagedScadaTlsClient::acceptAnchorAck(const QJsonObject &object)
@@ -661,15 +737,31 @@ bool ManagedScadaTlsClient::acceptPointAck(const QJsonObject &object)
     return true;
 }
 
+void ManagedScadaTlsClient::closeWithReason(const char *reason)
+{
+    if(!m_active)return;
+    qWarning().noquote()<<"FORWARD_SCADA_CLOSE_REASON"<<reason;
+    close();
+}
+
 void ManagedScadaTlsClient::close()
 {
     if (!m_active) return;
+    qWarning().noquote()<<"FORWARD_SCADA_SESSION_CLOSED"
+        <<"capture_valid="<<(m_configService&&m_configService->recoveryCaptureValid())
+        <<"mono_available="<<(m_configService&&m_configService->observationMonoAvailable())
+        <<"anchor_context="<<anchorContextCurrent()
+        <<"snapshot_missing_first_value="<<(m_pointSource&&m_pointSource->latest().size()!=m_pointSource->bindings().size())
+        <<"anchor_pending="<<(m_anchorCursorPending||m_anchorAwaitingAck)
+        <<"observation_cursor_pending="<<m_observationCursorPending;
     m_active = false;
     stopProtocolControl();
     m_welcomeDeadline.stop();
     m_pointPumpTimer.stop();
     m_pointAckDeadline.stop();
     m_anchorDeadline.stop();
+    m_observationBoundaryDeadline.stop();QObject::disconnect(m_observationCursorConnection);
+    m_observationCursorPending=m_observationBoundaryAwaitingAck=false;m_observationBoundaryBytes.clear();m_observationFrozenCursor={};m_eventFrozenCursor={};
     QObject::disconnect(m_pointObservedConnection);
     QObject::disconnect(m_pointInvalidatedConnection);
     QObject::disconnect(m_recoveryCursorConnection);
@@ -681,6 +773,7 @@ void ManagedScadaTlsClient::close()
     m_anchorCursorPending = m_anchorAwaitingAck = false;
     m_snapshotFrames.clear();
     if (m_eventSender) { m_eventSender->disconnect(this); m_eventSender->deleteLater(); m_eventSender.clear(); }
+    if (m_observationSender) { m_observationSender->suspend();m_observationSender->disconnect(this);m_observationSender->deleteLater();m_observationSender.clear(); }
     m_welcome.reset();
     m_buffer.clear();
     m_socket.abort();

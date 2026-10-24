@@ -1,5 +1,17 @@
 #include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistoryRetentionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
+#include "powercommscada/project/HistoryRetentionPackageCodec.h"
+#include "powercommscada/project/HistorySamplePackageCodec.h"
+#include "powercommscada/project/RetentionTaskPackageCodec.h"
+#include "powercommscada/project/RetentionCatalogProof.h"
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QUuid>
+#include <QJsonArray>
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -7,7 +19,9 @@
 #include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
 #include "powercommscada/project/EventHistorySamplePackageCodec.h"
 #include "powercommscada/project/EventInputPackageCodec.h"
+#include "powercommscada/project/EventInputStreamPackageCodec.h"
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QTest>
 #include <limits>
 using namespace powercommscada;
@@ -29,7 +43,11 @@ class EventHistoryPersistenceTest final:public QObject {
     Q_OBJECT
 private slots:
     void backupParticipantsPreserveEventsAndResetConsumers();
+    void retentionCodecPreservesBoundaryAndQuarantinesAuthority();
     void realMySqlIdempotencyCheckpointsAndRestart();
+    void realMySqlPersistentRawCleanupAndProducer();
+    void realMySqlRateLimitCapsChunksAndPersistsResumeFence();
+    void realMySqlRetentionCommitUnknownUsesOriginalChunk();
 };
 void EventHistoryPersistenceTest::backupParticipantsPreserveEventsAndResetConsumers() {
     using namespace project;
@@ -59,7 +77,31 @@ void EventHistoryPersistenceTest::backupParticipantsPreserveEventsAndResetConsum
     QVERIFY(EventConsumerCheckpointPackageCodec::decode(checkpointBytes,ProjectPackageImportMode::Clone,&reset));QVERIFY(!reset);
     corrupt=QJsonDocument::fromJson(checkpointBytes).object();corrupt["stateBase64"]="*invalid*";
     QVERIFY(!EventConsumerCheckpointPackageCodec::decode(QJsonDocument(corrupt).toJson(),ProjectPackageImportMode::BackupRestore,&reset));
+    checkpoint.retainedFrom=2;checkpoint.stateBytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"points",QJsonArray{eventObject(1)}}}).toJson(QJsonDocument::Compact);auto retained=EventConsumerCheckpointPackageCodec::encode(checkpoint);QVERIFY(!retained.isEmpty());QVERIFY(EventConsumerCheckpointPackageCodec::decode(retained,ProjectPackageImportMode::BackupRestore,&reset));QCOMPARE(reset->nextSequence,quint64(44));QCOMPARE(reset->rowVersion,quint64(7));QCOMPARE(reset->retainedFrom,quint64(2));QCOMPARE(reset->stateBytes,checkpoint.stateBytes);event::EventInputStreamCheckpoint input{stream.projectId,stream.nodeId,stream.streamId,44,"stream-checkpoint",2};std::optional<event::EventInputStreamCheckpoint> restoredStream;QVERIFY(EventInputStreamPackageCodec::decode(EventInputStreamPackageCodec::encode(input),ProjectPackageImportMode::BackupRestore,&restoredStream));QCOMPARE(restoredStream->retainedFrom,quint64(2));
     checkpoint.stateBytes=QByteArray(8*1024*1024+1,'x');QVERIFY(EventConsumerCheckpointPackageCodec::encode(checkpoint).isEmpty());
+}
+void EventHistoryPersistenceTest::retentionCodecPreservesBoundaryAndQuarantinesAuthority() {
+    history::HistoryRetentionHead head{{"project-1","point-1","history"},true,1095,7,realtime::UtcInstant{20,99}};
+    history::HistoryRetentionRecord record{"head","project-1","point-1","history",{},history::historyRetentionHeadJson(head)};
+    auto bytes=project::HistoryRetentionPackageCodec::encode(record);QVERIFY(!bytes.isEmpty());
+    std::optional<history::HistoryRetentionRecord> restored;
+    QVERIFY(project::HistoryRetentionPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,&restored));
+    QVERIFY(restored);QVERIFY(!restored->payload["enabled"].toBool());QCOMPARE(restored->payload["retainedFrom"],record.payload["retainedFrom"]);
+    QVERIFY(project::HistoryRetentionPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);
+    const auto now=QDateTime::currentDateTimeUtc();
+    record={"pin",{}, {},"all","pin-1",{{"ownerId","backup-1"},{"ownerKind","backup"},{"createdAt",now.toString(Qt::ISODateWithMs)},{"state","active"}}};
+    bytes=project::HistoryRetentionPackageCodec::encode(record);QVERIFY(!bytes.isEmpty());
+    QVERIFY(project::HistoryRetentionPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,&restored));QCOMPARE(restored->payload["state"].toString(),QStringLiteral("archived"));
+    history::HistorySample sample;sample.identity={"project-1","node-1","instance-1","revision-old","stream-1"};sample.sessionEpoch=1;sample.sequence=9;
+    sample.point.pointId="point-1";sample.point.bindingId="binding-1";sample.point.channelId="channel-1";sample.point.sourceGeneration=1;
+    sample.point.value=quint64{18446744073709551615ULL};sample.point.quality.validity=realtime::Validity::Good;sample.point.quality.freshness=realtime::Freshness::Fresh;sample.point.receivedTime={19,999999999};
+    QByteArray raw;QVERIFY(history::HistorySampleCodec::encode(sample,&raw));
+    record={"baseline","project-1","point-1","history",{},{{"retainedFrom",QJsonObject{{"seconds","20"},{"nanos",0}}},{"sampleBase64",QString::fromLatin1(raw.toBase64())},{"sampleSha256",QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())}}};
+    bytes=project::HistoryRetentionPackageCodec::encode(record);QVERIFY(!bytes.isEmpty());
+    QVERIFY(project::HistoryRetentionPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,&restored));QCOMPARE(restored->payload,record.payload);
+    record.payload["sampleSha256"]=QString(64,'0');QVERIFY(project::HistoryRetentionPackageCodec::encode(record).isEmpty());
+    const history::RetentionTarget rawTarget{"eventInputs","project-1",{},"node-1","raw-stream"};history::RetentionTaskRecord rawHead{"rawHead",history::retentionTargetKey(rawTarget),rawTarget,1,{{"retainedFrom","1"},{"sourceNextSequence","1"},{"baselineSha256",""},{"lastTaskId",""},{"lastChunkId",""}}};QVERIFY(!project::RetentionTaskPackageCodec::encode(rawHead).isEmpty());project::RetentionCatalogProof tiny(32);QString budgetError;QVERIFY(!tiny.observe(rawHead,&budgetError));QCOMPARE(budgetError,QString("RETENTION_ARCHIVE_METADATA_BYTES_BUDGET"));rawHead.payload["retainedFrom"]="2";QVERIFY(project::RetentionTaskPackageCodec::encode(rawHead).isEmpty());history::RetentionTaskRecord policy{"policy",history::retentionTargetKey(rawTarget),rawTarget,2,{{"enabled",true},{"retentionDays",1},{"rowsPerSecond",1000}}};std::optional<history::RetentionTaskRecord> retainedPolicy;QVERIFY(project::RetentionTaskPackageCodec::decode(project::RetentionTaskPackageCodec::encode(policy),project::ProjectPackageImportMode::BackupRestore,&retainedPolicy));QVERIFY(!retainedPolicy->payload["enabled"].toBool());QVERIFY(project::RetentionTaskPackageCodec::decode(project::RetentionTaskPackageCodec::encode(policy),project::ProjectPackageImportMode::Clone,&retainedPolicy));QVERIFY(!retainedPolicy);QVERIFY(!history::validateRetentionTarget({"history","project-1","point-1","fake-node",{}}));
+
 }
 void EventHistoryPersistenceTest::realMySqlIdempotencyCheckpointsAndRestart() {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
@@ -67,7 +109,7 @@ void EventHistoryPersistenceTest::realMySqlIdempotencyCheckpointsAndRestart() {
         QSKIP("A disposable event-history MySQL database is required");
     MySqlProbeConfig db;db.host=QStringLiteral("127.0.0.1");db.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));db.databaseName=database;db.username=QStringLiteral("root");
     const auto migrations=loadMySqlMigrations();QVERIFY(migrations);
-    MySqlMigrationOptions options;options.connection=db;options.actor=QStringLiteral("event-history-test");options.backupConfirmed=true;
+    MySqlMigrationOptions options;options.connection=db;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";options.actor=QStringLiteral("event-history-test");options.backupConfirmed=true;
     auto migration=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migration,migration?"":qPrintable(migration.error().diagnosticCode));QCOMPARE(migration.value().versionAfter,migrations.value().constLast().logicalVersion);
     migration=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY(migration);
     auto projects=MySqlProjectRepository::connect(db,{});QVERIFY(projects);
@@ -101,8 +143,213 @@ void EventHistoryPersistenceTest::realMySqlIdempotencyCheckpointsAndRestart() {
     history::EventHistoryCursor cursor{{1700000000,345000000},stream.nodeId,stream.streamId,1};
     selected=historyRepo->query(stream.projectId,u"point-1",from,through,10,cursor);QVERIFY(selected);QCOMPARE(selected.value().size(),2);QCOMPARE(selected.value()[0].event.value("sequence").toString(),QStringLiteral("2"));
     selected=historyRepo->query(u"other-project",u"point-1",from,through,10);QVERIFY(selected);QVERIFY(selected.value().isEmpty());
+    // Both export sources keep one real read-only RR connection across pages.
+    auto snapshotEvents=MySqlEventHistorySampleRepository::connect(db,{});QVERIFY(snapshotEvents);
+    QVERIFY(snapshotEvents.value()->beginReadSnapshot());
+    auto beforeEvents=snapshotEvents.value()->query(stream.projectId,u"point-1",from,through,1);QVERIFY(beforeEvents);QCOMPARE(beforeEvents.value().size(),1);
+    QVERIFY(inbox.value()->persist({stream.projectId,stream.nodeId,stream.streamId,{eventObject(4)}}));
+    QVERIFY(historyRepo->appendBatch({{stream,eventObject(4)}}));
+    auto frozenEvents=snapshotEvents.value()->query(stream.projectId,u"point-1",from,through,10,cursor);QVERIFY(frozenEvents);
+    QCOMPARE(frozenEvents.value().size(),2); // committed event 4 is outside the original RR snapshot
+    QVERIFY(!snapshotEvents.value()->appendBatch({{stream,eventObject(5)}}));
+    auto liveEvents=historyRepo->query(stream.projectId,u"point-1",from,through,10);QVERIFY(liveEvents);QCOMPARE(liveEvents.value().size(),4);
+    auto raw=MySqlHistorySampleRepository::connect(db,{});QVERIFY(raw);
+    history::HistorySample rawSample;
+    rawSample.identity={stream.projectId,stream.nodeId,"instance-raw","revision-old","raw-stream"};
+    rawSample.sessionEpoch=1;rawSample.sequence=1;
+    rawSample.point.pointId="point-raw";rawSample.point.bindingId="binding-raw";rawSample.point.channelId="input";
+    rawSample.point.sourceGeneration=1;rawSample.point.value=quint64{9007199254740993ULL};
+    rawSample.point.quality.validity=realtime::Validity::Good;rawSample.point.quality.freshness=realtime::Freshness::Fresh;
+    rawSample.point.receivedTime={1700000000,1};QVERIFY(raw.value()->appendBatch({rawSample}));
+    auto rawSnapshot=MySqlHistorySampleRepository::connect(db,{});QVERIFY(rawSnapshot);QVERIFY(rawSnapshot.value()->beginReadSnapshot());
+    auto firstRaw=rawSnapshot.value()->query(stream.projectId,u"point-raw",from,through,1);QVERIFY(firstRaw);QCOMPARE(firstRaw.value().size(),1);
+    auto secondRaw=rawSample;secondRaw.sequence=2;secondRaw.point.receivedTime.nanos=2;QVERIFY(raw.value()->appendBatch({secondRaw}));
+    history::HistorySampleCursor rawCursor{rawSample.point.receivedTime,rawSample.identity.nodeId,rawSample.identity.instanceId,rawSample.identity.streamId,rawSample.sessionEpoch,rawSample.sequence};
+    auto frozenRaw=rawSnapshot.value()->query(stream.projectId,u"point-raw",from,through,10,rawCursor);QVERIFY(frozenRaw);QVERIFY(frozenRaw.value().isEmpty());
+    QVERIFY(!rawSnapshot.value()->appendBatch({secondRaw}));
+    auto liveRaw=raw.value()->query(stream.projectId,u"point-raw",from,through,10);QVERIFY(liveRaw);QCOMPARE(liveRaw.value().size(),2);
+    // A real cleanup never treats absence of a consumer checkpoint as complete.
+    auto producer=MySqlRetentionTaskRepository::connect(db,{});QVERIFY(producer);QVERIFY(producer.value()->producerBegin("history-fixture-clean-producer"));QVERIFY(producer.value()->producerAdvance(u"history-fixture-clean-producer",{QDateTime::currentSecsSinceEpoch(),0},true));
+    auto retention=MySqlHistoryRetentionRepository::connect(db,{});QVERIFY(retention);
+    const history::HistoryRetentionKey retentionKey{stream.projectId,"point-raw","history"};
+    const history::HistoryRetentionAuthorizer authorized=[] {return history::HistoryRetentionAuthorization{"retention-admin",{},1,true};};
+    auto state=retention.value()->inspect(retentionKey);QVERIFY(state);QVERIFY(!state.value()["enabled"].toBool());
+    auto configured=retention.value()->configure(retentionKey,0,true,1,authorized);QVERIFY(configured);
+    auto blocked=retention.value()->prepare(retentionKey,"cleanup-protected",1,authorized);QVERIFY(!blocked);QCOMPARE(blocked.error().diagnosticCode,QStringLiteral("HISTORY_RETENTION_PROTECTED"));
+    auto remaining=consumer->loadPage(u"history-events-v1",stream,100);QVERIFY(remaining);
+    QVERIFY(consumer->commit(remaining.value().checkpoint,5,QByteArrayLiteral("retention-finished")));
+    // The alarm consumer advances only through its own guarded recovery transaction.
+    // This fixture has no published old revision, so each retained input records a gap.
+    auto alarmPage=consumer->loadPage(u"alarm-events-v1",stream,100);QVERIFY(alarmPage);
+    auto recovered=alarm::AlarmEventRecovery::prepare(alarmPage.value(),[](QStringView,QStringView,QStringView){return persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>::success(std::nullopt);},{1700000001,0});QVERIFY(recovered);
+    auto alarmConsumer=MySqlAlarmRecoveryRepository::connect(db,{});QVERIFY(alarmConsumer);
+    const auto alarmCommitted=alarmConsumer.value()->commit(recovered.value());QVERIFY2(alarmCommitted,alarmCommitted?"":qPrintable(alarmCommitted.error().diagnosticCode));
+    QVERIFY(retention.value()->pin("backup-pin",stream.projectId,"backup","backup-owner"));
+    blocked=retention.value()->prepare(retentionKey,"cleanup-pin-protected",1,authorized);QVERIFY(!blocked);
+    QVERIFY(!retention.value()->releasePin(u"backup-pin",u"wrong-owner"));QVERIFY(retention.value()->releasePin(u"backup-pin",u"backup-owner"));
+    auto planned=retention.value()->prepare(retentionKey,"cleanup-first",1,authorized);QVERIFY(planned);
+    auto inserted=secondRaw;inserted.sequence=3;inserted.point.receivedTime.nanos=3;QVERIFY(raw.value()->appendBatch({inserted}));
+    auto changed=retention.value()->execute(stream.projectId,u"cleanup-first",authorized);QVERIFY(!changed);QCOMPARE(changed.error().diagnosticCode,QStringLiteral("HISTORY_RETENTION_CANDIDATES_CHANGED"));
+    planned=retention.value()->prepare(retentionKey,"cleanup-second",1,authorized);QVERIFY(planned);
+    int checks=0;const history::HistoryRetentionAuthorizer revoked=[&] {return history::HistoryRetentionAuthorization{"retention-admin",{},1,++checks==1};};
+    auto refused=retention.value()->execute(stream.projectId,u"cleanup-second",revoked);QVERIFY(!refused);
+    liveRaw=raw.value()->query(stream.projectId,u"point-raw",from,through,10);QVERIFY(liveRaw);QCOMPARE(liveRaw.value().size(),3);
+    auto completed=retention.value()->execute(stream.projectId,u"cleanup-second",authorized);QVERIFY(completed);QCOMPARE(completed.value()["payload"].toObject()["deletedCount"].toString(),QStringLiteral("3"));
+    auto repeated=retention.value()->execute(stream.projectId,u"cleanup-second",authorized);QVERIFY(repeated);QCOMPARE(repeated.value(),completed.value());
+    auto persisted=retention.value()->operation(stream.projectId,u"cleanup-second");QVERIFY(persisted);QCOMPARE(persisted.value(),completed.value());
+    liveRaw=raw.value()->query(stream.projectId,u"point-raw",from,through,10);QVERIFY(liveRaw);QVERIFY(liveRaw.value().isEmpty());
+    auto old=raw.value()->appendBatch({rawSample});QVERIFY(!old);QCOMPARE(old.error().diagnosticCode,QStringLiteral("HISTORY_RETAINED_INPUT_GAP"));
+    state=retention.value()->inspect(retentionKey);QVERIFY(state);QVERIFY(state.value()["retainedFrom"].isObject());QVERIFY(state.value()["baselinePresent"].toBool());
+    // RR snapshot opened before cleanup still sees its own consistent old rows.
+    frozenRaw=rawSnapshot.value()->query(stream.projectId,u"point-raw",from,through,10);QVERIFY(frozenRaw);QCOMPARE(frozenRaw.value().size(),1);
+    // A calculation has its own persistent identity; history can cross a source change.
+    auto mixedRaw=rawSample;mixedRaw.point.pointId="point-mixed";mixedRaw.sequence=10;QVERIFY(raw.value()->appendBatch({mixedRaw}));
+    const QJsonObject calcQuality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+    QJsonObject calculated{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",stream.projectId},{"configRevision","revision-old"},{"pointId","point-mixed"},{"definitionSha256",QString(64,'a')},{"executionId","calculation-execution"},{"sequence","1"},{"availability","current"},{"value",QJsonObject{{"kind","int64"},{"value","9223372036854775807"}}},{"quality",calcQuality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds","1700000000"},{"nanos",1}}},{"dependencies",QJsonArray{"point-raw"}},{"evidence",QJsonArray{}},{"errorCode",""}};
+    history::HistorySample central;QVERIFY(history::HistorySampleCodec::fromCalculated(calculated,&central));QVERIFY(raw.value()->appendBatch({central}));QVERIFY(raw.value()->appendBatch({central}));
+    auto conflict=calculated;conflict["definitionSha256"]=QString(64,'b');history::HistorySample conflicting;QVERIFY(history::HistorySampleCodec::fromCalculated(conflict,&conflicting));QVERIFY(!raw.value()->appendBatch({conflicting}));
+    auto mixed=raw.value()->query(stream.projectId,u"point-mixed",from,through,10);QVERIFY(mixed);QCOMPARE(mixed.value().size(),2);QVERIFY(!mixed.value()[0].calculated);QVERIFY(mixed.value()[1].calculated);QVERIFY(mixed.value()[1].identity.nodeId.isEmpty());
+    history::HistorySampleCursor mixedCursor{mixedRaw.point.receivedTime,mixedRaw.identity.nodeId,mixedRaw.identity.instanceId,mixedRaw.identity.streamId,mixedRaw.sessionEpoch,mixedRaw.sequence};
+    auto afterAcquired=raw.value()->query(stream.projectId,u"point-mixed",from,through,10,mixedCursor);QVERIFY(afterAcquired);QCOMPARE(afterAcquired.value().size(),1);QVERIFY(afterAcquired.value()[0].calculated);
+    auto calculatedSnapshot=MySqlHistorySampleRepository::connect(db,{});QVERIFY(calculatedSnapshot);QVERIFY(calculatedSnapshot.value()->beginReadSnapshot());QVERIFY(calculatedSnapshot.value()->query(stream.projectId,u"point-mixed",from,through,10));
+    calculated["sequence"]="2";QVERIFY(history::HistorySampleCodec::fromCalculated(calculated,&central));QVERIFY(raw.value()->appendBatch({central}));
+    history::HistorySampleCursor calculatedCursor{mixedRaw.point.receivedTime,{},{},{},0,1,"calculated","calculation-execution"};
+    auto frozenCentral=calculatedSnapshot.value()->query(stream.projectId,u"point-mixed",from,through,10,calculatedCursor);QVERIFY(frozenCentral);QVERIFY(frozenCentral.value().isEmpty());
+    auto liveCentral=raw.value()->query(stream.projectId,u"point-mixed",from,through,10,calculatedCursor);QVERIFY(liveCentral);QCOMPARE(liveCentral.value().size(),1);QCOMPARE(liveCentral.value()[0].sequence,quint64(2));
+    const history::HistoryRetentionKey mixedKey{stream.projectId,"point-mixed","history"};QVERIFY(retention.value()->configure(mixedKey,0,true,1,authorized));
+    auto mixedPlan=retention.value()->prepare(mixedKey,"cleanup-calculated",1,authorized);QVERIFY(mixedPlan);QCOMPARE(mixedPlan.value()["payload"].toObject()["candidateCount"].toString(),QStringLiteral("3"));
+    auto mixedDone=retention.value()->execute(stream.projectId,u"cleanup-calculated",authorized);QVERIFY(mixedDone);QCOMPARE(mixedDone.value()["payload"].toObject()["deletedCount"].toString(),QStringLiteral("3"));
+    auto afterCleanup=raw.value()->query(stream.projectId,u"point-mixed",from,through,10);QVERIFY(afterCleanup);QVERIFY(afterCleanup.value().isEmpty());QVERIFY(!raw.value()->appendBatch({central}));
+    auto mixedState=retention.value()->inspect(mixedKey);QVERIFY(mixedState);QVERIFY(mixedState.value()["baselinePresent"].toBool());QCOMPARE(mixedState.value()["retainedRows"].toString(),QStringLiteral("0"));
     QVERIFY(!consumer->loadPage(u"other-consumer",stream,10));
     QVERIFY(!historyRepo->query(stream.projectId,u"point-1",through,from,10));
 }
+void EventHistoryPersistenceTest::realMySqlPersistentRawCleanupAndProducer(){
+ const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_event_history_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable retention MySQL required");MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+ const auto name="retention-fixture-"+QUuid::createUuid().toString(QUuid::WithoutBraces);struct Connection{QString name;QSqlDatabase db;~Connection(){db.close();db={};QSqlDatabase::removeDatabase(name);}} fixture{name,QSqlDatabase::addDatabase("QMYSQL",name)};fixture.db.setHostName(config.host);fixture.db.setPort(config.port);fixture.db.setDatabaseName(database);QVERIFY(fixture.db.open("root",{}));QSqlQuery sql(fixture.db);
+ const event::EventStreamId raw{stream.projectId,"node-retention","stream-retention"};auto inbox=MySqlEventInboxRepository::connect(config,{});auto consumers=MySqlEventConsumerRepository::connect(config,{});auto alarms=MySqlAlarmRecoveryRepository::connect(config,{});auto repo=MySqlRetentionTaskRepository::connect(config,{});QVERIFY(inbox);QVERIFY(consumers);QVERIFY(alarms);QVERIFY(repo);
+ for(int first=1;first<=1002;first+=100){QJsonArray events;for(int n=first;n<=qMin(first+99,1002);++n)events.append(eventObject(n));QVERIFY(inbox.value()->persist({raw.projectId,raw.nodeId,raw.streamId,events}));}
+ for(const QString consumer:{QString("history-events-v1"),QString("alarm-events-v1")})for(;;){auto page=consumers.value()->loadPage(consumer,raw,100);QVERIFY(page);if(page.value().events.isEmpty())break;const auto next=page.value().events.last().toObject()["sequence"].toString().toULongLong()+1;if(consumer==u"history-events-v1"){const auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"points",QJsonArray{page.value().events.last()}}}).toJson(QJsonDocument::Compact);QVERIFY(consumers.value()->commit(page.value().checkpoint,next,bytes));}else{auto candidate=alarm::AlarmEventRecovery::prepare(page.value(),[](QStringView,QStringView,QStringView){return persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>::success(std::nullopt);},{1700000001,0});QVERIFY(candidate);auto committed=alarms.value()->commit(candidate.value());QVERIFY2(committed,committed?"":qPrintable(committed.error().diagnosticCode));}}
+ sql.prepare("UPDATE event_inputs SET retention_received_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE project_id=? AND node_id=? AND stream_id=? AND sequence<1002");sql.addBindValue(raw.projectId);sql.addBindValue(raw.nodeId);sql.addBindValue(raw.streamId);QVERIFY(sql.exec());
+ const history::RetentionTarget target{"eventInputs",raw.projectId,{},raw.nodeId,raw.streamId};const history::HistoryRetentionAuthorizer auth=[] {return history::HistoryRetentionAuthorization{"retention-admin","10000000-0000-4000-8000-000000000045",1,true};};auto inspected=repo.value()->inspect(target);QVERIFY(inspected);QVERIFY(!inspected.value()["policy"].toObject()["payload"].toObject()["enabled"].toBool());auto configured=repo.value()->configure(target,1,true,1,1000,auth,"raw-policy-command");QVERIFY2(configured,configured?"":qPrintable(configured.error().diagnosticCode));auto repeated=repo.value()->configure(target,1,true,1,1000,auth,"raw-policy-command");QVERIFY(repeated);QCOMPARE(repeated.value(),configured.value());QVERIFY(!repo.value()->configure(target,1,false,1,1000,auth,"raw-policy-command"));QVERIFY(repo.value()->command(raw.projectId,u"raw-policy-command"));
+ auto task=repo.value()->create("raw-cleanup-task",target,2,auth);QVERIFY(task);task=repo.value()->transition(raw.projectId,u"raw-cleanup-task",u"start",1,auth,"raw-start-command");QVERIFY(task);const auto version=task.value()["record"].toObject()["rowVersion"].toString().toULongLong();task=repo.value()->prepareChunk(raw.projectId,u"raw-cleanup-task",version,auth);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));const auto chunk=task.value()["activeChunk"].toObject()["recordId"].toString();QCOMPARE(task.value()["activeChunk"].toObject()["payload"].toObject()["candidateCount"].toString(),QString("1000"));
+ QVERIFY(repo.value()->pin("raw-read-pin",target,"recovery","read-owner","1","1001"));QVERIFY(!repo.value()->commitChunk(raw.projectId,u"raw-cleanup-task",chunk,auth));QVERIFY(repo.value()->releasePin(u"raw-read-pin",u"read-owner"));int checks=0;const history::HistoryRetentionAuthorizer revoked=[&]{return history::HistoryRetentionAuthorization{"retention-admin","10000000-0000-4000-8000-000000000045",1,++checks==1};};QVERIFY(!repo.value()->commitChunk(raw.projectId,u"raw-cleanup-task",chunk,revoked));QVERIFY(sql.exec("SELECT COUNT(*) FROM event_inputs WHERE node_id='node-retention'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),1002);sql.finish();
+ task=repo.value()->commitChunk(raw.projectId,u"raw-cleanup-task",chunk,auth);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));repeated=repo.value()->commitChunk(raw.projectId,u"raw-cleanup-task",chunk,auth);QVERIFY(repeated);QCOMPARE(repeated.value(),task.value());auto tooFast=repo.value()->prepareChunk(raw.projectId,u"raw-cleanup-task",task.value()["record"].toObject()["rowVersion"].toString().toULongLong(),auth);QVERIFY(!tooFast);QCOMPARE(tooFast.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));auto gap=inbox.value()->read(raw.projectId,raw.nodeId,raw.streamId,0,10);QVERIFY(!gap);QCOMPARE(gap.error().diagnosticCode,QString("EVENT_RETAINED_INPUT_GAP"));QVERIFY(!inbox.value()->persist({raw.projectId,raw.nodeId,raw.streamId,{eventObject(1)}}));
+ auto archivedRecovery=alarms.value()->query(raw.projectId,u"point-1",100,0);QVERIFY2(archivedRecovery,archivedRecovery?"":qPrintable(archivedRecovery.error().diagnosticCode));bool usedLeaf=false;for(const auto &r:archivedRecovery.value())if(r.record.stream.nodeId==raw.nodeId&&r.record.sequence<1001)usedLeaf=true;QVERIFY(usedLeaf);
+ sql.prepare("SELECT record_bytes FROM history_retention_evidence WHERE target_key=? AND sequence=1");sql.addBindValue(history::retentionTargetKey(target));QVERIFY(sql.exec()&&sql.next());const auto originalLeaf=sql.value(0).toByteArray();history::RetentionTaskRecord corruptLeaf;QVERIFY(history::decodeRetentionTaskRecord(originalLeaf,&corruptLeaf));corruptLeaf.payload["recordSha256"]=QString(64,'0');sql.finish();sql.prepare("UPDATE history_retention_evidence SET record_bytes=? WHERE target_key=? AND sequence=1");sql.addBindValue(history::encodeRetentionTaskRecord(corruptLeaf));sql.addBindValue(history::retentionTargetKey(target));QVERIFY(sql.exec());QVERIFY(!alarms.value()->query(raw.projectId,u"point-1",100,0));sql.prepare("UPDATE history_retention_evidence SET record_bytes=? WHERE target_key=? AND sequence=1");sql.addBindValue(originalLeaf);sql.addBindValue(history::retentionTargetKey(target));QVERIFY(sql.exec());
+ // Restore a missing consumer only from the persisted full checkpoint, never
+ // from an invented empty reducer state or from a leaf commitment.
+ QVERIFY(sql.exec("DELETE FROM event_consumer_checkpoints WHERE node_id='node-retention'"));for(const QString consumer:{QString("history-events-v1"),QString("alarm-events-v1")}){auto page=consumers.value()->loadPage(consumer,raw,100);QVERIFY2(page,page?"":qPrintable(page.error().diagnosticCode));QCOMPARE(page.value().checkpoint.retainedFrom,quint64(1001));QCOMPARE(page.value().checkpoint.nextSequence,quint64(1003));QVERIFY(page.value().events.isEmpty());QVERIFY(!page.value().checkpoint.stateBytes.isEmpty());}
+ QTest::qWait(1100);task=repo.value()->task(raw.projectId,u"raw-cleanup-task");QVERIFY(task);task=repo.value()->prepareChunk(raw.projectId,u"raw-cleanup-task",task.value()["record"].toObject()["rowVersion"].toString().toULongLong(),auth);QVERIFY(task);const auto second=task.value()["activeChunk"].toObject()["recordId"].toString();QCOMPARE(task.value()["activeChunk"].toObject()["payload"].toObject()["candidateCount"].toString(),QString("1"));task=repo.value()->commitChunk(raw.projectId,u"raw-cleanup-task",second,auth);QVERIFY(task);QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["committedRows"].toString(),QString("1001"));
+ project::RetentionCatalogProof proof;for(const QString table:{QString("history_retention_raw_heads"),QString("history_retention_raw_baselines"),QString("history_retention_chunks"),QString("history_retention_evidence")}){QVERIFY(sql.exec("SELECT record_bytes FROM "+table+(table.endsWith("evidence")?" ORDER BY target_key,sequence":"")));while(sql.next()){history::RetentionTaskRecord r;QVERIFY(history::decodeRetentionTaskRecord(sql.value(0).toByteArray(),&r));QString error;QVERIFY2(proof.observe(r,&error),qPrintable(error));const auto bytes=project::RetentionTaskPackageCodec::encode(r);std::optional<history::RetentionTaskRecord> restored;QVERIFY(project::RetentionTaskPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);QVERIFY(project::RetentionTaskPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);}}QString proofError;QVERIFY2(proof.close(&proofError),qPrintable(proofError));QCOMPARE(proof.retainedFrom(target),quint64(1002));
+ // Cancellation releases only the uncommitted frozen chunk; it cannot undo a
+ // committed deletion or create a fresh prefix under the same command ID.
+ const history::HistoryRetentionAuthorizer cancelAdmin=[]{return history::HistoryRetentionAuthorization{"other-project-admin","10000000-0000-4000-8000-000000000046",2,true};};const auto cancelVersion=task.value()["record"].toObject()["rowVersion"].toString().toULongLong();auto deniedResume=repo.value()->transition(raw.projectId,u"raw-cleanup-task",u"resume",cancelVersion,cancelAdmin,"raw-other-resume-command");QVERIFY(!deniedResume);QCOMPARE(deniedResume.error().diagnosticCode,QString("RETENTION_OWNER_MISMATCH"));QVERIFY(!repo.value()->transition(u"another-project",u"raw-cleanup-task",u"cancel",cancelVersion,cancelAdmin,"raw-other-project-cancel"));
+ task=repo.value()->transition(raw.projectId,u"raw-cleanup-task",u"cancel",cancelVersion,cancelAdmin,"raw-cancel-command");QVERIFY(task);QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["state"].toString(),QString("cancelled"));QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["actorId"].toString(),QString("retention-admin"));auto cancelReceipt=repo.value()->command(raw.projectId,u"raw-cancel-command");QVERIFY(cancelReceipt);QCOMPARE(cancelReceipt.value()["payload"].toObject()["actorId"].toString(),QString("other-project-admin"));QVERIFY(sql.exec("SELECT actor_id FROM iam_administration_audit WHERE command_id='raw-cancel-command'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toString(),QString("other-project-admin"));sql.finish();QVERIFY(!repo.value()->prepareChunk(raw.projectId,u"raw-cleanup-task",999,auth));
+ QVERIFY(repo.value()->producerBegin("new-durable-run"));const auto acceptedSeconds=QDateTime::currentSecsSinceEpoch()+2;const QJsonObject calculated{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",raw.projectId},{"configRevision","revision-old"},{"pointId","point-durable"},{"definitionSha256",QString(64,'a')},{"executionId","durable-execution"},{"sequence","1"},{"availability","current"},{"value",QJsonObject{{"kind","int64"},{"value","9007199254740993"}}},{"quality",QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}}},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(acceptedSeconds)},{"nanos",17}}},{"dependencies",QJsonArray{"input"}},{"evidence",QJsonArray{}},{"errorCode",""}};auto enqueued=repo.value()->producerEnqueue(u"new-durable-run",calculated);QVERIFY2(enqueued,enqueued?"":qPrintable(enqueued.error().diagnosticCode));auto duplicated=repo.value()->producerEnqueue(u"new-durable-run",calculated);QVERIFY(duplicated);QCOMPARE(duplicated.value(),enqueued.value());auto changed=calculated;changed["sequence"]="1";changed["errorCode"]="changed";QVERIFY(!repo.value()->producerEnqueue(u"new-durable-run",changed));auto reopened=MySqlRetentionTaskRepository::connect(config,{});QVERIFY(reopened);auto pending=reopened.value()->producerPending();QVERIFY(pending);QCOMPARE(pending.value().size(),1);QCOMPARE(pending.value().first()["payload"].toObject()["sample"].toObject(),calculated);auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);project::Project colonProject;colonProject.projectId=raw.projectId+":sub";colonProject.name="colon identity fixture";colonProject.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(colonProject));auto left=calculated,right=calculated;left["projectId"]=colonProject.projectId;right["executionId"]="sub:"+calculated["executionId"].toString();auto leftInput=reopened.value()->producerEnqueue(u"new-durable-run",left);auto rightInput=reopened.value()->producerEnqueue(u"new-durable-run",right);QVERIFY(leftInput);QVERIFY(rightInput);QVERIFY(leftInput.value()["recordId"]!=rightInput.value()["recordId"]);QVERIFY(!reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+1,0},true));QVERIFY(reopened.value()->producerRetire(u"new-durable-run",enqueued.value()["recordId"].toString(),u"filtered"));QVERIFY(reopened.value()->producerRetire(u"new-durable-run",leftInput.value()["recordId"].toString(),u"filtered"));QVERIFY(reopened.value()->producerRetire(u"new-durable-run",rightInput.value()["recordId"].toString(),u"filtered"));QVERIFY(reopened.value()->producerRetire(u"new-durable-run",rightInput.value()["recordId"].toString(),u"filtered"));QVERIFY(!reopened.value()->producerRetire(u"new-durable-run",rightInput.value()["recordId"].toString(),u"committed"));auto retiredDuplicate=reopened.value()->producerEnqueue(u"new-durable-run",right);QVERIFY(retiredDuplicate);QVERIFY(retiredDuplicate.value()["payload"].toObject()["sample"].isNull());QVERIFY(retiredDuplicate.value()["payload"].toObject()["sampleIdentity"].isObject());QVERIFY(sql.exec("SELECT record_bytes FROM history_retention_producer_inputs WHERE input_state<>'pending'"));while(sql.next()){history::RetentionTaskRecord receipt;QVERIFY(history::decodeRetentionTaskRecord(sql.value(0).toByteArray(),&receipt));QVERIFY(receipt.payload["sample"].isNull());QVERIFY(!project::RetentionTaskPackageCodec::encode(receipt).isEmpty());}sql.finish();
+ // Compatibility fixture: the original schema45 implementation retained the
+ // full sample after retirement. The admission barrier must safely GC that
+ // legal old representation as well as new compact receipts.
+ history::RetentionTaskRecord legacyReceipt;QVERIFY(history::decodeRetentionTaskRecord(QJsonDocument(retiredDuplicate.value()).toJson(QJsonDocument::Compact),&legacyReceipt));legacyReceipt.payload.remove("sampleIdentity");legacyReceipt.payload.remove("calculatedAt");legacyReceipt.payload["sample"]=right;const auto legacyBytes=history::encodeRetentionTaskRecord(legacyReceipt);QVERIFY(!legacyBytes.isEmpty());sql.prepare("UPDATE history_retention_producer_inputs SET record_bytes=? WHERE input_id=?");sql.addBindValue(legacyBytes);sql.addBindValue(legacyReceipt.recordId);QVERIFY(sql.exec());QCOMPARE(sql.numRowsAffected(),qint64(1));
+ QVERIFY(reopened.value()->producerBarrier(u"new-durable-run",{acceptedSeconds+1,0}));QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE input_state<>'pending'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();auto expiredReceipt=reopened.value()->producerRetire(u"new-durable-run",rightInput.value()["recordId"].toString(),u"filtered");QVERIFY(!expiredReceipt);QCOMPARE(expiredReceipt.error().diagnosticCode,QString("RETENTION_PRODUCER_RECEIPT_EXPIRED"));auto cannotReappear=reopened.value()->producerEnqueue(u"new-durable-run",right);QVERIFY(!cannotReappear);QCOMPARE(cannotReappear.error().diagnosticCode,QString("CALCULATED_PRODUCER_TIME_BEFORE_WATERMARK"));QVERIFY(reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+1,0},true));QVERIFY(repo.value()->producerBegin("faulted-durable-run"));QVERIFY(repo.value()->producerFault(u"faulted-durable-run","SIMULATED_RAM_LOSS"));QVERIFY(repo.value()->producerAdvance(u"faulted-durable-run",{acceptedSeconds+2,0},true));auto legacy=MySqlHistoryRetentionRepository::connect(config,{});QVERIFY(legacy);auto protectedHistory=legacy.value()->inspect({raw.projectId,"point-raw","history"});QVERIFY(protectedHistory);QVERIFY(protectedHistory.value()["blockers"].toArray().contains("calculatedProducerUnsealed"));
+}
+
+void EventHistoryPersistenceTest::realMySqlRateLimitCapsChunksAndPersistsResumeFence()
+{
+ const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+ if(!database.startsWith("powercommscada_event_history_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable retention MySQL required");
+ MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+ const auto name="retention-rate-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+ struct Connection{QString name;QSqlDatabase db;~Connection(){db.close();db={};QSqlDatabase::removeDatabase(name);}} fixture{name,QSqlDatabase::addDatabase("QMYSQL",name)};
+ fixture.db.setHostName(config.host);fixture.db.setPort(config.port);fixture.db.setDatabaseName(database);QVERIFY(fixture.db.open("root",{}));QSqlQuery sql(fixture.db);
+ auto inbox=MySqlEventInboxRepository::connect(config,{});auto consumers=MySqlEventConsumerRepository::connect(config,{});auto alarms=MySqlAlarmRecoveryRepository::connect(config,{});auto repo=MySqlRetentionTaskRepository::connect(config,{});QVERIFY(inbox&&consumers&&alarms&&repo);
+ const history::HistoryRetentionAuthorizer auth=[]{return history::HistoryRetentionAuthorization{"retention-admin","10000000-0000-4000-8000-000000000045",1,true};};
+ const auto version=[](const QJsonObject &task){return task["record"].toObject()["rowVersion"].toString().toULongLong();};
+ const auto chunkId=[](const QJsonObject &task){return task["activeChunk"].toObject()["recordId"].toString();};
+ const auto candidateCount=[](const QJsonObject &task){return task["activeChunk"].toObject()["payload"].toObject()["candidateCount"].toString().toULongLong();};
+ const auto waitForOriginalGate=[&](const QJsonObject &task){
+     const auto at=QDateTime::fromString(task["record"].toObject()["payload"].toObject()["nextEligibleAt"].toString(),Qt::ISODateWithMs);
+     if(!at.isValid()||QDateTime::currentDateTimeUtc().msecsTo(at)>5000)return false;
+     QDeadlineTimer bounded(5500);while(QDateTime::currentDateTimeUtc()<at&&!bounded.hasExpired())QTest::qWait(10);
+     return !bounded.hasExpired();
+ };
+ const auto consumeAll=[&](const event::EventStreamId &raw){
+     for(const QString consumer:{QString("history-events-v1"),QString("alarm-events-v1")})for(;;){
+         auto page=consumers.value()->loadPage(consumer,raw,100);if(!page)return false;if(page.value().events.isEmpty())break;
+         const auto next=page.value().events.last().toObject()["sequence"].toString().toULongLong()+1;
+         if(consumer==u"history-events-v1"){
+             const auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"points",QJsonArray{page.value().events.last()}}}).toJson(QJsonDocument::Compact);
+             if(!consumers.value()->commit(page.value().checkpoint,next,bytes))return false;
+         }else{
+             auto candidate=alarm::AlarmEventRecovery::prepare(page.value(),[](QStringView,QStringView,QStringView){return persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>::success(std::nullopt);},{1700000001,0});
+             if(!candidate||!alarms.value()->commit(candidate.value()))return false;
+         }
+     }return true;
+ };
+ const auto age=[&](const event::EventStreamId &raw){QSqlQuery q(fixture.db);q.prepare("UPDATE event_inputs SET retention_received_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE project_id=? AND node_id=? AND stream_id=?");q.addBindValue(raw.projectId);q.addBindValue(raw.nodeId);q.addBindValue(raw.streamId);return q.exec();};
+ const event::EventStreamId slow{stream.projectId,"node-rate-one","stream-rate-one"};
+ QVERIFY(inbox.value()->persist({slow.projectId,slow.nodeId,slow.streamId,{eventObject(1),eventObject(2),eventObject(3)}}));QVERIFY(consumeAll(slow));QVERIFY(age(slow));
+ const history::RetentionTarget target{"eventInputs",slow.projectId,{},slow.nodeId,slow.streamId};
+ QVERIFY(repo.value()->configure(target,1,true,1,1,auth,"rate-one-policy"));QVERIFY(repo.value()->create("rate-one-task",target,2,auth));
+ auto task=repo.value()->transition(slow.projectId,u"rate-one-task",u"start",1,auth,"rate-one-start");QVERIFY(task);
+ task=repo.value()->prepareChunk(slow.projectId,u"rate-one-task",version(task.value()),auth);QVERIFY(task);QCOMPARE(candidateCount(task.value()),quint64(1));
+ task=repo.value()->commitChunk(slow.projectId,u"rate-one-task",chunkId(task.value()),auth);QVERIFY(task);QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["committedRows"],QJsonValue("1"));
+ // A fresh connection observes the original durable fence. An explicit resume
+ // adds a complete new interval, and replaying its receipt never extends or
+ // shortens that original interval.
+ auto reopened=MySqlRetentionTaskRepository::connect(config,{});QVERIFY(reopened);
+ auto early=reopened.value()->prepareChunk(slow.projectId,u"rate-one-task",version(task.value()),auth);QVERIFY(!early);QCOMPARE(early.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));
+ const auto beforeResume=QDateTime::currentDateTimeUtc();const auto expected=version(task.value());
+ task=reopened.value()->transition(slow.projectId,u"rate-one-task",u"resume",expected,auth,"rate-one-resume");QVERIFY(task);
+ const auto gate=QDateTime::fromString(task.value()["record"].toObject()["payload"].toObject()["nextEligibleAt"].toString(),Qt::ISODateWithMs);QVERIFY(gate>=beforeResume.addMSecs(1000));
+ auto replay=reopened.value()->transition(slow.projectId,u"rate-one-task",u"resume",expected,auth,"rate-one-resume");QVERIFY(replay);QCOMPARE(replay.value(),task.value());
+ auto original=reopened.value()->task(slow.projectId,u"rate-one-task");QVERIFY(original);QCOMPARE(original.value()["record"],task.value()["record"]);
+ early=reopened.value()->prepareChunk(slow.projectId,u"rate-one-task",version(task.value()),auth);QVERIFY(!early);QCOMPARE(early.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));QVERIFY(waitForOriginalGate(task.value()));
+ task=reopened.value()->prepareChunk(slow.projectId,u"rate-one-task",version(task.value()),auth);QVERIFY(task);QCOMPARE(candidateCount(task.value()),quint64(1));const auto frozen=chunkId(task.value());
+ task=reopened.value()->transition(slow.projectId,u"rate-one-task",u"resume",version(task.value()),auth,"rate-prepared-resume");QVERIFY(task);
+ early=reopened.value()->commitChunk(slow.projectId,u"rate-one-task",frozen,auth);QVERIFY(!early);QCOMPARE(early.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));QVERIFY(waitForOriginalGate(task.value()));
+ task=reopened.value()->commitChunk(slow.projectId,u"rate-one-task",frozen,auth);QVERIFY(task);QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["committedRows"],QJsonValue("2"));
+ QVERIFY(reopened.value()->transition(slow.projectId,u"rate-one-task",u"cancel",version(task.value()),auth,"rate-one-cancel"));
+ // A rate smaller than a same-nanosecond group must block rather than split
+ // the timestamp or silently increase the chunk allowance.
+ auto history=MySqlHistorySampleRepository::connect(config,{});QVERIFY(history);history::HistorySample sample;
+ sample.identity={stream.projectId,"node-rate-history","instance-rate","revision-old","history-rate"};sample.sessionEpoch=1;sample.sequence=1;
+ sample.point.pointId="point-rate-dense";sample.point.bindingId="binding-rate";sample.point.channelId="input";sample.point.sourceGeneration=1;sample.point.value=true;sample.point.receivedTime={1700000000,1};
+ auto second=sample;second.sequence=2;QVERIFY(history.value()->appendBatch({sample,second}));
+ const history::RetentionTarget dense{"history",stream.projectId,"point-rate-dense",{}, {}};
+ QVERIFY(repo.value()->configure(dense,1,true,1,1,auth,"rate-dense-policy"));QVERIFY(repo.value()->create("rate-dense-task",dense,2,auth));
+ task=repo.value()->transition(stream.projectId,u"rate-dense-task",u"start",1,auth,"rate-dense-start");QVERIFY(task);task=repo.value()->prepareChunk(stream.projectId,u"rate-dense-task",version(task.value()),auth);QVERIFY(task);
+ QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["blockedReason"],QJsonValue("RETENTION_SAME_TIME_BUDGET"));
+ // Large, valid UTF-8 event values make the first prefix byte-limited. The
+ // next prefix is larger in rows, but neither it nor a replay earns an early
+ // interval from the smaller first deletion.
+ const event::EventStreamId bytes{stream.projectId,"node-rate-bytes","stream-rate-bytes"};
+ for(int first=1;first<=2000;first+=50){QJsonArray rows;for(int n=first;n<first+50;++n){auto e=eventObject(n);if(n<=1000)e["value"]=QJsonObject{{"kind","text"},{"value",QString(4096,QChar(0x4e2d))}};rows.append(e);}QVERIFY(inbox.value()->persist({bytes.projectId,bytes.nodeId,bytes.streamId,rows}));}
+ QVERIFY(consumeAll(bytes));QVERIFY(age(bytes));const history::RetentionTarget byteTarget{"eventInputs",bytes.projectId,{},bytes.nodeId,bytes.streamId};
+ QVERIFY(repo.value()->configure(byteTarget,1,true,1,1000,auth,"rate-bytes-policy"));QVERIFY(repo.value()->create("rate-bytes-task",byteTarget,2,auth));
+ task=repo.value()->transition(bytes.projectId,u"rate-bytes-task",u"start",1,auth,"rate-bytes-start");QVERIFY(task);task=repo.value()->prepareChunk(bytes.projectId,u"rate-bytes-task",version(task.value()),auth);QVERIFY(task);
+ const auto firstCount=candidateCount(task.value());QVERIFY(firstCount>0&&firstCount<1000);
+ task=repo.value()->commitChunk(bytes.projectId,u"rate-bytes-task",chunkId(task.value()),auth);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));
+ early=repo.value()->prepareChunk(bytes.projectId,u"rate-bytes-task",version(task.value()),auth);QVERIFY(!early);QCOMPARE(early.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));QVERIFY(waitForOriginalGate(task.value()));
+ task=repo.value()->prepareChunk(bytes.projectId,u"rate-bytes-task",version(task.value()),auth);QVERIFY(task);QCOMPARE(candidateCount(task.value()),quint64(1000));QVERIFY(candidateCount(task.value())>firstCount);
+ task=repo.value()->commitChunk(bytes.projectId,u"rate-bytes-task",chunkId(task.value()),auth);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));
+ QVERIFY(repo.value()->transition(bytes.projectId,u"rate-bytes-task",u"cancel",version(task.value()),auth,"rate-bytes-cancel"));
+}
+
+void EventHistoryPersistenceTest::realMySqlRetentionCommitUnknownUsesOriginalChunk(){
+ const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");const auto proxy=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT");if(!database.startsWith("powercommscada_event_history_")||!proxy)QSKIP("Explicit disposable retention COMMIT proxy required");const bool committed=qEnvironmentVariable("POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE")==u"after_commit";const QString suffix=committed?"after":"before";MySqlProbeConfig direct;direct.host="127.0.0.1";direct.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));direct.databaseName=database;direct.username="root";
+ const event::EventStreamId raw{stream.projectId,"fault-node-"+suffix,"fault-stream-"+suffix};auto inbox=MySqlEventInboxRepository::connect(direct,{});auto consumers=MySqlEventConsumerRepository::connect(direct,{});auto alarms=MySqlAlarmRecoveryRepository::connect(direct,{});auto repository=MySqlRetentionTaskRepository::connect(direct,{});QVERIFY(inbox);QVERIFY(consumers);QVERIFY(alarms);QVERIFY(repository);QVERIFY(inbox.value()->persist({raw.projectId,raw.nodeId,raw.streamId,{eventObject(1),eventObject(2)}}));auto page=consumers.value()->loadPage(u"history-events-v1",raw,100);QVERIFY(page);QVERIFY(consumers.value()->commit(page.value().checkpoint,3,QJsonDocument(QJsonObject{{"schemaVersion",1},{"points",QJsonArray{eventObject(2)}}}).toJson(QJsonDocument::Compact)));page=consumers.value()->loadPage(u"alarm-events-v1",raw,100);QVERIFY(page);auto candidate=alarm::AlarmEventRecovery::prepare(page.value(),[](QStringView,QStringView,QStringView){return persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>::success(std::nullopt);},{1700000001,0});QVERIFY(candidate);QVERIFY(alarms.value()->commit(candidate.value()));
+ const auto connectionName="retention-fault-"+suffix;struct Connection{QString name;QSqlDatabase db;~Connection(){db.close();db={};QSqlDatabase::removeDatabase(name);}} fixture{connectionName,QSqlDatabase::addDatabase("QMYSQL",connectionName)};fixture.db.setHostName(direct.host);fixture.db.setPort(direct.port);fixture.db.setDatabaseName(database);QVERIFY(fixture.db.open("root",{}));QSqlQuery sql(fixture.db);sql.prepare("UPDATE event_inputs SET retention_received_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE project_id=? AND node_id=? AND stream_id=?");sql.addBindValue(raw.projectId);sql.addBindValue(raw.nodeId);sql.addBindValue(raw.streamId);QVERIFY(sql.exec());
+ const history::RetentionTarget target{"eventInputs",raw.projectId,{},raw.nodeId,raw.streamId};const history::HistoryRetentionAuthorizer auth=[] {return history::HistoryRetentionAuthorization{"retention-admin","10000000-0000-4000-8000-000000000045",1,true};};QVERIFY(repository.value()->configure(target,1,true,1,1000,auth,"fault-policy-"+suffix));const QString taskId="fault-task-"+suffix;auto task=repository.value()->create(taskId,target,2,auth);QVERIFY(task);task=repository.value()->transition(raw.projectId,taskId,u"start",1,auth,"fault-start-"+suffix);QVERIFY(task);task=repository.value()->prepareChunk(raw.projectId,taskId,task.value()["record"].toObject()["rowVersion"].toString().toULongLong(),auth);QVERIFY(task);const auto chunk=task.value()["activeChunk"].toObject()["recordId"].toString();
+ auto proxyConfig=direct;proxyConfig.port=quint16(proxy);auto proxied=MySqlRetentionTaskRepository::connect(proxyConfig,{});QVERIFY2(proxied,proxied?"":qPrintable(proxied.error().diagnosticCode));const auto unknown=proxied.value()->commitChunk(raw.projectId,taskId,chunk,auth);QVERIFY(!unknown);QCOMPARE(unknown.error().code,persistence::DbErrorCode::CommitResultUnknown);QCOMPARE(unknown.error().diagnosticCode,QString("RETENTION_COMMIT_UNKNOWN"));QVERIFY(!proxied.value()->task(raw.projectId,taskId));
+ // A new independent locking read settles the original transaction. The same
+ // task/chunk IDs are retained; a later source record cannot expand this chunk.
+ auto fresh=MySqlRetentionTaskRepository::connect(direct,{});QVERIFY(fresh);task=fresh.value()->task(raw.projectId,taskId);QVERIFY(task);QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["committedRows"].toString(),committed?QString("2"):QString("0"));QVERIFY(inbox.value()->persist({raw.projectId,raw.nodeId,raw.streamId,{eventObject(3)}}));
+ if(!committed){task=fresh.value()->transition(raw.projectId,taskId,u"resume",task.value()["record"].toObject()["rowVersion"].toString().toULongLong(),auth,"fault-resume-"+suffix);QVERIFY(task);QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["activeChunkId"].toString(),chunk);
+     const auto early=fresh.value()->commitChunk(raw.projectId,taskId,chunk,auth);QVERIFY(!early);QCOMPARE(early.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));QTest::qWait(1100);
+ }
+ task=fresh.value()->commitChunk(raw.projectId,taskId,chunk,auth);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["committedRows"].toString(),QString("2"));auto tail=inbox.value()->read(raw.projectId,raw.nodeId,raw.streamId,2,100);QVERIFY(tail);QCOMPARE(tail.value().size(),1);QCOMPARE(tail.value().first().toObject()["sequence"].toString(),QString("3"));
+}
+
 QTEST_GUILESS_MAIN(EventHistoryPersistenceTest)
 #include "test_mysql_event_history.moc"

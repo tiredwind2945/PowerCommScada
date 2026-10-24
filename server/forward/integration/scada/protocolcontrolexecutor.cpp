@@ -2,6 +2,9 @@
 #include <powercomm/controlwire/ProtocolAuthorization.h>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QHostAddress>
+#include <QPromise>
+#include <powercomm/controlwire/ProtocolRecovery.h>
 namespace PowerCommForwarder::Scada {
 using namespace Infrastructure;
 using namespace PowerComm::App;
@@ -20,13 +23,24 @@ ProtocolControlExecutor::ProtocolControlExecutor(ProjectRuntime *runtime,QString
     if(runtime)connect(runtime->channelManager(),&ChannelManager::requestCompleted,this,&ProtocolControlExecutor::outcome);
 }
 ProtocolControlExecutor::~ProtocolControlExecutor(){stop();}
+bool ProtocolControlExecutor::setJournalContext(QString project,QString revision){
+    if(QThread::currentThread()!=thread()||m_started||!identifier(project)||!identifier(revision))return false;
+    m_journalProject=std::move(project);m_journalRevision=std::move(revision);return true;
+}
 bool ProtocolControlExecutor::start(){
     if(QThread::currentThread()!=thread()||m_started||!m_enabled||!m_runtime||m_runtime->thread()!=thread()||!m_authorize||!m_guard)return false;
     m_started=true;m_worker=new Worker;m_worker->moveToThread(&m_thread);
     connect(&m_thread,&QThread::finished,m_worker,&QObject::deleteLater);m_thread.start();
+    QJsonObject channels;
+    for(const auto &channel:m_runtime->project().channels)if(channel.protocol==ProtocolKind::Iec104&&channel.role==ChannelRole::Client){
+        const auto &config=std::get<Iec104ClientConfig>(channel.config);QHostAddress ip(config.remoteAddress);if(ip.isNull())continue;
+        bool ipv4=false;const auto v4=ip.toIPv4Address(&ipv4);if(ipv4)ip=QHostAddress(v4);
+        channels[channel.id.value]=QJsonObject{{"canonicalIp",ip.toString()},{"port",int(config.port)},{"commonAddress",int(config.commonAddress)}};
+    }
+    const QJsonObject legacyContext{{"projectId",m_journalProject},{"configRevision",m_journalRevision},{"channels",channels}};
     const auto serial=++m_serial;QPointer<ProtocolControlExecutor> self(this);auto worker=m_worker;const auto path=m_journal;
-    QMetaObject::invokeMethod(worker,[self,worker,path,serial]{
-        bool okay=false;try{worker->repository=std::make_unique<ProtocolControlRepository>(path);okay=worker->repository->initializeAndRecover();}catch(...){okay=false;}
+    QMetaObject::invokeMethod(worker,[self,worker,path,serial,legacyContext]{
+        bool okay=false;try{worker->repository=std::make_unique<ProtocolControlRepository>(path);okay=worker->repository->initializeAndRecover(legacyContext);}catch(...){okay=false;}
         if(self)QMetaObject::invokeMethod(self,[self,okay,serial]{if(!self||self->m_serial!=serial||!self->m_started)return;self->m_healthy=okay;if(okay)self->m_timer.start();emit self->ready(okay);},Qt::QueuedConnection);
     },Qt::QueuedConnection);return true;
 }
@@ -57,11 +71,18 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request){
     const ChannelDefinition *channel=nullptr;
     for(const auto &c:m_runtime->project().channels)if(c.id.value==request.channelId)channel=&c;
     if(!channel||channel->protocol!=ProtocolKind::Iec104||channel->role!=ChannelRole::Client){++m_rejected;return false;}
-    const auto ca=std::get<Iec104ClientConfig>(channel->config).commonAddress;
+    const auto &settings=std::get<Iec104ClientConfig>(channel->config);const auto ca=settings.commonAddress;
     const PowerComm::ControlWire::Execution execution{request.intent.projectId,request.intent.commandId,request.nodeId,request.channelId,
         request.configRevision,request.bindingId,request.sourceGeneration,request.sessionEpoch,request.channelGeneration,
         int(ca),int(request.ioa),request.close,request.intent.deadline,request.intent.command};
     const auto digest=execution.digest();if(digest.isEmpty()){++m_rejected;return false;}
+    QHostAddress remote(settings.remoteAddress);if(remote.isNull()){++m_rejected;return false;}
+    bool ipv4=false;const auto v4=remote.toIPv4Address(&ipv4);if(ipv4)remote=QHostAddress(v4);
+    request.intent.endpointKey=PowerComm::ControlWire::protocolEndpointKey(remote.toString(),settings.port,ca,request.ioa);
+    const auto equipment=request.intent.command["target"].toObject()["equipmentId"].toString();
+    // Production requests always have validated equipment; low-level executor
+    // callers without one remain isolated to the command's physical endpoint.
+    request.intent.equipmentKey=PowerComm::ControlWire::protocolEquipmentKey(request.intent.projectId,equipment.isEmpty()?execution.targetKey():equipment);
     request.intent.targetKey=execution.targetKey();request.intent.command=execution.routedCommand();
     m_request=std::move(request);m_digest=digest;
     if(!current()){++m_rejected;return false;}
@@ -71,6 +92,25 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request){
         if(!r.dispatchAllowed){complete("rejected",r.outcome==ProtocolJournalOutcome::Conflict?"CONTROL_COMMAND_CONFLICT":"CONTROL_STORAGE_UNAVAILABLE",false);return;}
         requestAuthorization(Phase::Select);
     });return true;
+}
+QFuture<ProtocolJournalResult> ProtocolControlExecutor::queryJournal(QString project,QString command){
+    auto promise=std::make_shared<QPromise<ProtocolJournalResult>>();promise->start();auto future=promise->future();
+    if(QThread::currentThread()!=thread()||!m_started||!m_healthy||!m_worker){promise->addResult({});promise->finish();return future;}
+    auto worker=m_worker;QMetaObject::invokeMethod(worker,[worker,promise,project=std::move(project),command=std::move(command)]{
+        ProtocolJournalResult r;try{if(worker->repository)r=worker->repository->find(project,command);}catch(...){r={};}
+        promise->addResult(r);promise->finish();
+    },Qt::QueuedConnection);return future;
+}
+QFuture<ProtocolJournalResult> ProtocolControlExecutor::releaseJournal(QJsonObject request,QDateTime grantUntil,std::shared_ptr<std::atomic_bool> currentToken){
+    auto promise=std::make_shared<QPromise<ProtocolJournalResult>>();promise->start();auto future=promise->future();
+    if(QThread::currentThread()!=thread()||!m_started||!m_healthy||!m_worker||m_active||m_storageBusy||!currentToken||!currentToken->load()){
+        promise->addResult({});promise->finish();return future;}
+    auto worker=m_worker;QMetaObject::invokeMethod(worker,[worker,promise,request=std::move(request),grantUntil,currentToken]{
+        ProtocolJournalResult r;try{if(worker->repository)r=worker->repository->release(request["projectId"].toString(),request["commandId"].toString(),
+            request["expectedJournalVersion"].toString().toULongLong(),request["expectedJournalSha256"].toString().toLatin1(),request["releaseId"].toString(),
+            request["reviewVersion"].toString().toULongLong(),request["releaseSha256"].toString(),grantUntil,[currentToken]{return currentToken->load();});}catch(...){r={};}
+        promise->addResult(r);promise->finish();
+    },Qt::QueuedConnection);return future;
 }
 void ProtocolControlExecutor::storage(std::function<Result(ProtocolControlRepository &)> work,std::function<void(Result)> done){
     m_storageBusy=true;const auto serial=m_serial;auto worker=m_worker;QPointer<ProtocolControlExecutor> self(this);

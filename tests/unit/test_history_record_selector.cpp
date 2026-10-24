@@ -34,6 +34,7 @@ class TestHistoryRecordSelector : public QObject
     Q_OBJECT
 private slots:
     void recordsValueQualityAndSourceChanges();
+    void recordsBcrSequenceCarryAdjustmentAndInvalidChanges();
     void appliesFloatDeadbandWithoutRoundingIntegers();
     void recordsOnIncomingPeriodicAndMaximumGapBoundaries();
     void resetsAtNewTrustedStreamAndBoundsTrackedPoints();
@@ -62,6 +63,20 @@ void TestHistoryRecordSelector::recordsValueQualityAndSourceChanges()
     sample.value = 11.0;
     QCOMPARE(selector.observe(stream, 5, sample, policy),
              history::HistoryRecordDecision::Record);
+}
+
+void TestHistoryRecordSelector::recordsBcrSequenceCarryAdjustmentAndInvalidChanges()
+{
+    history::HistoryRecordSelector selector;history::HistoryRecordPolicy policy;
+    auto current=point();current.value=qint64(16777217);quint64 sequence=1;
+    for (int bits:{0,1,31,63,127,255,0}) {
+        current.quality.raw=realtime::RawQuality{"iec104-bcr",quint64(bits)};
+        current.quality.validity=bits&128?realtime::Validity::Bad:realtime::Validity::Good;
+        QCOMPARE(selector.observe(identity(),sequence++,current,policy),history::HistoryRecordDecision::Record);
+        QCOMPARE(selector.observe(identity(),sequence++,current,policy),history::HistoryRecordDecision::Skip);
+    }
+    current.value=qint64(16777218);
+    QCOMPARE(selector.observe(identity(),sequence++,current,policy),history::HistoryRecordDecision::Record);
 }
 
 void TestHistoryRecordSelector::appliesFloatDeadbandWithoutRoundingIntegers()

@@ -35,6 +35,8 @@ class ForwardingRuntimeModelTest final:public QObject {
 private slots:
     void initTestCase(){if(!FrameworkAppRuntimeModelValidator{}.available())QSKIP("Framework/app validation is not linked");}
     void projectsThreeNativeOutputsWithoutDuplicatingAcquisition();
+    void calculatedSourcesUseSeparateExternalRoutesWithoutProtocolIdentity();
+    void pureOutputModelHasNoInputIdentityAndEmptyModelsDoNotEstablishSources();
     void sourceAndDerivedIdentityRemainStableAcrossAddressAndNameChanges();
     void mixedStatusAndAnalogSendPoliciesKeepStatusDeadbandZero();
     void multipleSourceChannelsUseSeparateReachableGroups();
@@ -45,6 +47,40 @@ private slots:
     void disabledAndUnassignedCandidatesDoNotEmitOutputs();
     void allNativeBudgetsIncludeDerivedOutputObjects();
 };
+void ForwardingRuntimeModelTest::calculatedSourcesUseSeparateExternalRoutesWithoutProtocolIdentity()
+{
+    auto s=source();s.points[0].type=RuntimePointType::Analog;s.points[0].unit="kV";s.points[0].inputs[0].typeId=36;RuntimePointSource p;p.pointId="calculated";p.name="calculated";p.type=RuntimePointType::Analog;p.unit="kV";s.points.append(p);
+    const QJsonObject definition{{"pointId",p.pointId},{"valueType","float64"},{"unit","kV"},{"maxSkewMillis",100},{"inputs",QJsonArray{QJsonObject{{"pointId","point-1"},{"nodeId","node-1"},{"valueType","float64"},{"unit","kV"},{"maxAgeMillis",1000}}}},{"expression",QJsonObject{{"op","ref"},{"pointId","point-1"}}}};
+    s.calculationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","r"},{"definitions",QJsonArray{definition}}}).toJson(QJsonDocument::Compact);auto c=configuration(ForwardingProtocol::UdpSender);c.mappings[0].sourcePointId=p.pointId;c.mappings[0].sourceKind="calculated";c.mappings[0].expectedPointType=LogicalPointType::Analog;
+    auto result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));const auto json=model(result);QVERIFY(json["forwardRules"].toArray().isEmpty());const auto routes=json["scadaDerivedInputs"].toObject()["routes"].toArray();QCOMPARE(routes.size(),1);const auto route=routes[0].toObject();QCOMPARE(route["pointId"],QJsonValue("calculated"));QCOMPARE(route["routeId"].toString(),forwardingRuntimeId(u"external",u"project-1",{},u"calculated"));QCOMPARE(route["outputs"].toArray()[0].toObject()["sourceChannelId"],QJsonValue(""));int inputs=0;for(const auto &v:json["bindings"].toArray())if(v.toObject()["mode"]==QJsonValue(0)){++inputs;QVERIFY(v.toObject()["pointId"]!=QJsonValue("calculated"));}QCOMPARE(inputs,1);
+    QByteArray canonical;QVERIFY(FrameworkAppRuntimeModelValidator{}.canonicalize(result.modelJson,&canonical));QCOMPARE(canonical,result.modelJson);
+    s.points.last().inputs.append({"fake","channel-1",4,36,true});QVERIFY(!build(s,c).valid());s.points.last().inputs.clear();s.calculationJson.clear();QVERIFY(!build(s,c).valid());
+}
+
+void ForwardingRuntimeModelTest::pureOutputModelHasNoInputIdentityAndEmptyModelsDoNotEstablishSources()
+{
+    auto s=source();s.points[0].type=RuntimePointType::Analog;s.points[0].unit="kV";s.points[0].inputs[0].typeId=36;
+    RuntimePointSource p;p.pointId="calculated";p.name="calculated";p.type=RuntimePointType::Analog;p.unit="kV";s.points.append(p);
+    const QJsonObject definition{{"pointId",p.pointId},{"valueType","float64"},{"unit","kV"},{"maxSkewMillis",100},{"inputs",QJsonArray{QJsonObject{{"pointId","point-1"},{"nodeId","node-1"},{"valueType","float64"},{"unit","kV"},{"maxAgeMillis",1000}}}},{"expression",QJsonObject{{"op","ref"},{"pointId","point-1"}}}};
+    s.calculationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","r"},{"definitions",QJsonArray{definition}}}).toJson(QJsonDocument::Compact);
+    auto c=configuration(ForwardingProtocol::UdpSender);c.destinations[0].nodeId="output-node";c.mappings[0].sourcePointId=p.pointId;c.mappings[0].sourceKind="calculated";c.mappings[0].expectedPointType=LogicalPointType::Analog;
+    const auto result=build(s,c,u"output-node");QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));
+    const auto json=model(result);QCOMPARE(json["channels"].toArray().size(),1);QVERIFY(json["forwardRules"].toArray().isEmpty());
+    for(const auto &v:json["bindings"].toArray())QCOMPARE(v.toObject()["mode"],QJsonValue(1));
+    QHash<QString,PublishedInputBinding> inputs;FrameworkAppRuntimeModelValidator validator;
+    QVERIFY(validator.inputBindings(result.modelJson,&inputs));QVERIFY(inputs.isEmpty());
+    auto invalid=json;invalid.remove("scadaDerivedInputs");QVERIFY(!validator.inputBindings(QJsonDocument(invalid).toJson(QJsonDocument::Compact),&inputs));
+    invalid=json;invalid["scadaDerivedInputs"]=QJsonObject{{"schemaVersion",1},{"routes",QJsonArray{}}};QVERIFY(!validator.inputBindings(QJsonDocument(invalid).toJson(QJsonDocument::Compact),&inputs));
+    invalid=json;for(const auto &key:{"points","channels","bindings","mappings","mappingGroups","forwardRules"})invalid[key]=QJsonArray{};
+    invalid.remove("scadaDerivedInputs");QVERIFY(!validator.inputBindings(QJsonDocument(invalid).toJson(QJsonDocument::Compact),&inputs));
+    invalid=json;auto extension=invalid["scadaDerivedInputs"].toObject();auto routes=extension["routes"].toArray();auto route=routes[0].toObject();route["pointId"]="missing-point";routes[0]=route;extension["routes"]=routes;invalid["scadaDerivedInputs"]=extension;
+    QVERIFY(!validator.inputBindings(QJsonDocument(invalid).toJson(QJsonDocument::Compact),&inputs));
+    s.points[0].inputs[0].typeId=35;s.points.last().type=RuntimePointType::Analog;
+    auto integerDefinition=definition;integerDefinition["valueType"]="int64";auto declaredInputs=integerDefinition["inputs"].toArray();auto declaredInput=declaredInputs[0].toObject();declaredInput["valueType"]="int64";declaredInputs[0]=declaredInput;integerDefinition["inputs"]=declaredInputs;
+    s.calculationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","r"},{"definitions",QJsonArray{integerDefinition}}}).toJson(QJsonDocument::Compact);
+    const auto integer=build(s,c,u"output-node");QVERIFY2(integer.valid(),qPrintable(integer.diagnosticCode));QVERIFY(validator.inputBindings(integer.modelJson,&inputs));QVERIFY(inputs.isEmpty());
+}
+
 void ForwardingRuntimeModelTest::projectsThreeNativeOutputsWithoutDuplicatingAcquisition()
 {
     for(auto protocol:{ForwardingProtocol::Iec104Server,ForwardingProtocol::ModbusTcpServer,ForwardingProtocol::UdpSender}){

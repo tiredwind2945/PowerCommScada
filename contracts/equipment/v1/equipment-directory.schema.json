@@ -60,6 +60,9 @@
           }
         }
       }
+    },
+    "projectTemplates": {
+      "$ref": "#/$defs/projectTemplates"
     }
   },
   "required": [
@@ -406,6 +409,12 @@
         },
         "auxiliaryMonitoring": {
           "$ref": "#/$defs/auxiliaryMonitoring"
+        },
+        "cardTemplate": {
+          "$ref": "#/$defs/cardTemplate"
+        },
+        "projectTemplate": {
+          "$ref": "#/$defs/projectTemplateInstance"
         }
       },
       "required": [
@@ -530,6 +539,395 @@
           }
         }
       }
+    },
+    "cardTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "templateId",
+        "version",
+        "roles"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "templateId": {
+          "enum": [
+            "air",
+            "fan",
+            "sensor",
+            "water",
+            "smoke",
+            "manual",
+            "door",
+            "infrared",
+            "light",
+            "pump",
+            "level",
+            "sf6",
+            "pd",
+            "oil",
+            "ups"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "roles": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "roleId",
+              "slotId"
+            ],
+            "properties": {
+              "roleId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "slotId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "activeValue": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "projectTemplateRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roleId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "slotId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "activeValue": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "roleId",
+        "slotId"
+      ]
+    },
+    "projectTemplateAlarmSuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "booleanEquals",
+            "doublePointEquals",
+            "analogHigh",
+            "analogLow",
+            "integerHigh",
+            "integerLow",
+            "qualityAbnormal"
+          ]
+        },
+        "severity": {
+          "enum": [
+            "information",
+            "warning",
+            "major",
+            "critical"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "activationDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "recoveryDelayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "booleanValue": {
+          "type": "boolean"
+        },
+        "doublePointValue": {
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "hysteresis": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "severity",
+        "guidance",
+        "activationDelayMillis",
+        "recoveryDelayMillis"
+      ]
+    },
+    "projectTemplateHistorySuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "onValueChange": {
+          "type": "boolean"
+        },
+        "onQualityChange": {
+          "type": "boolean"
+        },
+        "periodicMillis": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 2592000000
+        },
+        "maximumGapMillis": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 2592000000
+        },
+        "floatDeadband": {
+          "type": "number",
+          "minimum": 0
+        },
+        "inputSource": {
+          "enum": [
+            "realtime",
+            "events"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "onValueChange",
+        "onQualityChange",
+        "periodicMillis",
+        "maximumGapMillis",
+        "floatDeadband"
+      ]
+    },
+    "projectTemplateSuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "slotId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "alarm": {
+          "$ref": "#/$defs/projectTemplateAlarmSuggestion"
+        },
+        "history": {
+          "$ref": "#/$defs/projectTemplateHistorySuggestion"
+        }
+      },
+      "required": [
+        "slotId"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "alarm"
+          ]
+        },
+        {
+          "required": [
+            "history"
+          ]
+        }
+      ]
+    },
+    "projectTemplateDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "category": {
+          "$ref": "#/$defs/identifier"
+        },
+        "attributeDefinitions": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/attributeDefinition"
+          }
+        },
+        "slots": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/slot"
+          }
+        },
+        "roles": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/projectTemplateRole"
+          }
+        },
+        "suggestions": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/projectTemplateSuggestion"
+          }
+        },
+        "cardTemplate": {
+          "$ref": "#/$defs/cardTemplate"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "name",
+        "category",
+        "attributeDefinitions",
+        "slots",
+        "roles",
+        "suggestions"
+      ]
+    },
+    "projectTemplateVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "templateId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "versionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "definition": {
+          "$ref": "#/$defs/projectTemplateDefinition"
+        }
+      },
+      "required": [
+        "templateId",
+        "versionId",
+        "disabled",
+        "definition"
+      ]
+    },
+    "projectTemplates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "versions": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/projectTemplateVersion"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "versions"
+      ]
+    },
+    "projectTemplateInstance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "templateId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "versionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "slots": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "definitionId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "slotId": {
+                "$ref": "#/$defs/identifier"
+              }
+            },
+            "required": [
+              "definitionId",
+              "slotId"
+            ]
+          }
+        },
+        "attributes": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "definitionId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "attributeId": {
+                "$ref": "#/$defs/identifier"
+              }
+            },
+            "required": [
+              "definitionId",
+              "attributeId"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "templateId",
+        "versionId",
+        "slots",
+        "attributes"
+      ]
     }
   },
   "description": "Additional semantic invariants (tree, unique codes, required ready data, exact numeric values and total budgets) are enforced by the server."

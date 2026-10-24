@@ -98,8 +98,8 @@ private slots:
             if(participant==u"project.engineeringOperations")++receipts;
             return true;
         });
-        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(37));QCOMPARE(captured.value().tableCounts.size(),54);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
-        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(37,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),40);
+        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(45));QCOMPARE(captured.value().tableCounts.size(),81);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
+        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(45,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),project::productionPackageParticipantDescriptors().size());
 
     }
     void manualScreenCollisionResolutionPersists_data() {

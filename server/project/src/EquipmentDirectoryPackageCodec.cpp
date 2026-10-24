@@ -104,6 +104,11 @@ bool EquipmentDirectoryPackageCodec::decode(QByteArrayView payload, ProjectPacka
         if (!rewrite(rewrites, u"project", &result.projectId, error)
             || !rewrite(rewrites, u"projectRevision", &result.revisionId, error)) return false;
         directory.projectId = result.projectId;
+        if(directory.projectTemplates) {
+            auto library=*directory.projectTemplates;QJsonArray versions;
+            for(const auto&v:library["versions"].toArray()) {auto item=v.toObject();auto id=item["templateId"].toString();if(!rewrite(rewrites,u"equipmentTemplate",&id,error))return false;item["templateId"]=id;versions.append(item);}
+            library["versions"]=versions;directory.projectTemplates=library;
+        }
         for (auto &station : directory.stations)
             if (!rewrite(rewrites, u"station", &station.stationId, error)) return false;
         for (auto &area : directory.areas) {
@@ -116,6 +121,14 @@ bool EquipmentDirectoryPackageCodec::decode(QByteArrayView payload, ProjectPacka
             if (!rewrite(rewrites, u"equipment", &instance.equipmentId, error)
                 || !rewrite(rewrites, u"station", &instance.stationId, error)
                 || (!instance.areaId.isEmpty() && !rewrite(rewrites, u"area", &instance.areaId, error))) return false;
+            if(instance.projectTemplate) {
+                auto pin=*instance.projectTemplate;auto id=pin["templateId"].toString();if(!rewrite(rewrites,u"equipmentTemplate",&id,error))return false;pin["templateId"]=id;
+                for(const auto&pair:{qMakePair(QStringLiteral("slots"),QStringLiteral("slotId")),qMakePair(QStringLiteral("attributes"),QStringLiteral("attributeId"))}) {QJsonArray mappings;for(const auto&v:pin[pair.first].toArray()){auto m=v.toObject();auto local=m[pair.second].toString();if(!localRewrite(rewrites,pair.first==u"slots"?u"equipmentSlot":u"equipmentAttribute",sourceOwner,&local,error))return false;m[pair.second]=local;mappings.append(m);}pin[pair.first]=mappings;}
+                instance.projectTemplate=pin;
+            }
+            if (instance.cardTemplate)
+                for (auto &role : instance.cardTemplate->roles)
+                    if (!localRewrite(rewrites, u"equipmentSlot", sourceOwner, &role.slotId, error)) return false;
             if (instance.auxiliaryMonitoring) {
                 auto &m = *instance.auxiliaryMonitoring;
                 if ((!m.controllerEquipmentId.isEmpty() && !rewrite(rewrites, u"equipment", &m.controllerEquipmentId, error))

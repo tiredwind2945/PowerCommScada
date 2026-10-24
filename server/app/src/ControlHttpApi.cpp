@@ -1,4 +1,5 @@
 #include "powercommscada/app/ControlHttpApi.h"
+#include "powercommscada/control/ControlRecoveryService.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlControlRepository.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
@@ -94,6 +95,8 @@ public:
     }
 };
 }
+#include "ControlRecoveryHttpPrivate.h"
+
 ControlHttpBackendFactory createMySqlControlHttpBackendFactory(AppConfig::IdentitySettings s,std::shared_ptr<const ISecretProvider> secrets) {
     return [s=std::move(s),secrets=std::move(secrets)]()->std::unique_ptr<IControlHttpBackend>{
         if(!s.enabled||!secrets)return {};QString password;
@@ -109,8 +112,8 @@ ControlHttpBackendFactory createMySqlControlHttpBackendFactory(AppConfig::Identi
         auto backend=std::make_unique<MySqlBackend>();backend->control=commands.takeValue();backend->users=users.takeValue();backend->roles=roles.takeValue();backend->sessions=sessions.takeValue();backend->audit=audit.takeValue();return backend;
     };
 }
-ControlHttpApi::ControlHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy p,ControlHttpBackendFactory b,RuntimeProvider r,Dispatch d,bool enabled,bool protocolEnabled)
-    :m_auth(a),m_policy(std::move(p)),m_backend(std::move(b)),m_runtime(std::move(r)),m_dispatch(std::move(d)),m_enabled(enabled),m_protocolEnabled(enabled&&protocolEnabled){m_pool.setMaxThreadCount(2);m_pool.setExpiryTimeout(-1);}
+ControlHttpApi::ControlHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy p,ControlHttpBackendFactory b,RuntimeProvider r,Dispatch d,bool enabled,bool protocolEnabled,bool automaticProtocolEnabled,bool releaseEnabled,RecoveryExchange recovery)
+    :m_auth(a),m_policy(std::move(p)),m_backend(std::move(b)),m_runtime(std::move(r)),m_dispatch(std::move(d)),m_recovery(std::move(recovery)),m_automaticProtocolEnabled(enabled&&protocolEnabled&&automaticProtocolEnabled),m_releaseEnabled(enabled&&protocolEnabled&&releaseEnabled),m_enabled(enabled),m_protocolEnabled(enabled&&protocolEnabled){m_pool.setMaxThreadCount(2);m_pool.setExpiryTimeout(-1);}
 ControlHttpApi::~ControlHttpApi(){stop();}
 void ControlHttpApi::resume(){QMutexLocker l(&m_mutex);m_stopping=false;}
 void ControlHttpApi::stop(){{QMutexLocker l(&m_mutex);m_stopping=true;}m_pool.waitForDone();}
@@ -119,6 +122,7 @@ quint64 ControlHttpApi::rejectedCount()const{QMutexLocker l(&m_mutex);return m_r
 #define CONTROL_ROUTE(method,mode) QFuture<transport::HttpResponse> ControlHttpApi::method(const transport::HttpRequest&r){return handle(r,Mode::mode);}
 CONTROL_ROUTE(targets,Targets) CONTROL_ROUTE(saveTargets,Save) CONTROL_ROUTE(targetOperation,Operation) CONTROL_ROUTE(published,Published)
 CONTROL_ROUTE(commands,Commands) CONTROL_ROUTE(request,Request) CONTROL_ROUTE(sceneStep,SceneStep) CONTROL_ROUTE(approve,Approve) CONTROL_ROUTE(cancel,Cancel)
+CONTROL_ROUTE(investigation,Investigation) CONTROL_ROUTE(releaseRequest,ReleaseRequest) CONTROL_ROUTE(releaseApprove,ReleaseApprove) CONTROL_ROUTE(releaseOperation,ReleaseOperation)
 #undef CONTROL_ROUTE
 bool ControlHttpApi::reconcile(QString *error){
     // Repositories must be owned by a worker, including startup reconciliation.
@@ -127,7 +131,7 @@ bool ControlHttpApi::reconcile(QString *error){
     future.waitForFinished();if(!future.result()&&error)*error=QStringLiteral("控制命令恢复核对失败");return future.result();
 }
 QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpRequest &r,Mode mode) {
-    const auto context=responseContext(r);const bool write=mode==Mode::Save||mode==Mode::Request||mode==Mode::SceneStep||mode==Mode::Approve||mode==Mode::Cancel;
+    const auto context=responseContext(r);const bool write=mode==Mode::Save||mode==Mode::Request||mode==Mode::SceneStep||mode==Mode::Approve||mode==Mode::Cancel||mode==Mode::ReleaseRequest||mode==Mode::ReleaseApprove;
     if(write&&!originAllowed(r,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto cookieValue=cookie(r,kSessionCookieName);
     if(cookieValue.state!=CookieState::Found||!canonicalToken(cookieValue.value)){wipe(cookieValue.value);return ready(publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效")));}
@@ -137,8 +141,8 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
     bool valid=true;
     if(write){QJsonParseError e;auto doc=QJsonDocument::fromJson(r.body,&e);valid=r.query.isEmpty()&&contentTypeIsJson(r)&&!r.body.isEmpty()&&r.body.size()<=(mode==Mode::Save?MaximumControlTargetSetBytes+4096:MaximumControlCommandBytes)&&e.error==QJsonParseError::NoError&&doc.isObject();body=doc.object();project=body.value("projectId").toString();}
     else{valid=r.body.isEmpty()&&r.query.size()<=512;QSet<QString>keys;for(auto pair:QUrlQuery(r.query).queryItems(QUrl::FullyDecoded)){if(keys.contains(pair.first)||!isControlIdentifier(pair.second))valid=false;keys.insert(pair.first);
-        if(pair.first=="schemaVersion"){if(pair.second!="1")valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if(mode==Mode::Commands&&pair.first=="commandId")commandId=pair.second;else if(mode==Mode::Operation&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
-    valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::Operation||isControlIdentifier(operationId));
+        if(pair.first=="schemaVersion"){if(pair.second!="1")valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
+    valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::Operation&&mode!=Mode::ReleaseOperation||isControlIdentifier(operationId))&&(mode!=Mode::Investigation||isControlIdentifier(commandId));
     if(!valid){wipe(cookieValue.value);return ready(publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制请求字段无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker l(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(cookieValue.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
@@ -165,11 +169,17 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
             ControlTarget empty;const bool engineering=mode==Mode::Targets||mode==Mode::Save||mode==Mode::Operation;
             if(engineering&&!authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
             auto &repo=backend->repository();QJsonObject nodeResult;
+            if(mode==Mode::Investigation||mode==Mode::ReleaseRequest||mode==Mode::ReleaseApprove||mode==Mode::ReleaseOperation){
+                const auto recoveryMode=mode==Mode::Investigation?"investigation":mode==Mode::ReleaseRequest?"request":mode==Mode::ReleaseApprove?"approve":"operation";
+                const auto id=mode==Mode::ReleaseRequest?body["commandId"].toString():commandId;
+                const auto op=mode==Mode::ReleaseRequest||mode==Mode::ReleaseApprove?body["operationId"].toString():operationId;
+                return controlRecoveryHttp(context,recoveryMode,body,project,id,op,actor,*backend,m_recovery,m_releaseEnabled,authorize);
+            }
             ControlService service(repo,authorize,m_runtime,[&](const ControlCommand&c){if(!authorize(c.actor,QStringLiteral("control.request"),c.target,c.projectId,QDateTime::currentDateTimeUtc()) || (c.target.approvalRequired&&!authorize(c.approver,QStringLiteral("control.approve"),c.target,c.projectId,QDateTime::currentDateTimeUtc()))) {nodeResult={{"notSent",true}};return ControlDispatchOutcome::NotSent;} auto finalAuthorize=[&]{
                     return service.dispatchAuthorizationBlockReason(c,QDateTime::currentDateTimeUtc()).isEmpty();
                 };nodeResult=m_dispatch?m_dispatch(c,finalAuthorize):QJsonObject{};
                 if(nodeResult.value("notSent").toBool())return ControlDispatchOutcome::NotSent;
-                return nodeResult.isEmpty()||nodeResult.value("state")==QJsonValue("result_unknown")?ControlDispatchOutcome::ResultUnknown:ControlDispatchOutcome::Sent;},m_enabled,{},m_protocolEnabled?ProtocolExecutionPolicy::HumanDiscrete:ProtocolExecutionPolicy::Disabled);
+                return nodeResult.isEmpty()||nodeResult.value("state")==QJsonValue("result_unknown")?ControlDispatchOutcome::ResultUnknown:ControlDispatchOutcome::Sent;},m_enabled,{},m_protocolEnabled?ProtocolExecutionPolicy::HumanDiscreteAndScenes:ProtocolExecutionPolicy::Disabled);
             if(mode==Mode::Targets||mode==Mode::Published||mode==Mode::Operation){
                 auto result=mode==Mode::Targets?repo.findTargets(project,revision):mode==Mode::Operation?repo.findTargetOperation(project,operationId,actor.actorId):repo.findPublishedTargets(project);
                 if(!result)return storage(context,result.error());if(!result.value()) {
@@ -177,12 +187,12 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     ControlTargetSet set;set.projectId=project;set.revisionId=revision;
                     if(mode==Mode::Published)return publicError(context,404,"CONTROL_TARGETS_NOT_FOUND",QStringLiteral("尚无已发布操作目标"));
                     // Repository exposes draft revision version even for an empty set.
-                    return transport::HttpResponse::json({{"schemaVersion",m_protocolEnabled?2:1},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)}});
+                    return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)}});
                 }
                 auto set=*result.value();QJsonArray states;
                 if(mode==Mode::Published){QVector<ControlTarget>allowed;
                     for(const auto&t:set.targets){if(!authorize(actor,QStringLiteral("control.read"),t,project,QDateTime::currentDateTimeUtc()))continue;allowed.append(t);auto current=m_runtime?m_runtime(project,t):std::nullopt;const auto blocked=service.requestBlockReason(t,project,actor,QDateTime::currentDateTimeUtc());
-                        QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel")})if(authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
+                        QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})if(authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
                         states.append(QJsonObject{{"targetId",t.targetId},{"availableActions",actions},{"current",blocked.isEmpty()},{"configRevision",current?current->configRevision:QString{}},{"sourceGeneration",current?current->sourceGeneration:QString{}},{"executionGeneration",current?QString::number(current->sessionEpoch):QStringLiteral("0")},{"reasonCode",blocked}});}
                     set.targets=allowed;
                     set.scenes.erase(std::remove_if(set.scenes.begin(),set.scenes.end(),[&](const auto &scene){
@@ -192,7 +202,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     }),set.scenes.end());
                     if(!authorize(actor,QStringLiteral("control.read"),empty,project,QDateTime::currentDateTimeUtc())&&allowed.isEmpty())return denied();
                 }else if(!authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
-                return transport::HttpResponse::json({{"schemaVersion",m_protocolEnabled?2:1},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)},{"runtime",states}});
+                return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)},{"runtime",states}});
             }
             if(mode==Mode::Save){
                 const QSet<QString>keys{"schemaVersion","projectId","revisionId","expectedRowVersion","expectedRevisionRowVersion","operationId","targetSet"};quint64 setVersion=0,revisionVersion=0;ControlTargetSet set;
@@ -201,12 +211,12 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     ||set.projectId!=project||set.revisionId!=body.value("revisionId").toString())return publicError(context,400,"CONTROL_INVALID_TARGETS",QStringLiteral("操作目标草稿无效"));
                 set.rowVersion=setVersion+1;set.revisionRowVersion=revisionVersion;set.auditContext.requestId=context.requestId;set.auditContext.sessionId=actor.sessionId;set.auditContext.authzVersion=actor.authzVersion;
                 auto saved=repo.saveDraft(set,setVersion,revisionVersion,body.value("operationId").toString(),actor.actorId,[&]{return authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc());});
-                if(!saved)return storage(context,saved.error());return transport::HttpResponse::json({{"schemaVersion",m_protocolEnabled?2:1},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(saved.value())}});
+                if(!saved)return storage(context,saved.error());return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(saved.value())}});
             }
             if(mode==Mode::Commands){
                 QVector<ControlCommand> rows;if(commandId.isEmpty()){auto found=repo.listCommands(project,50);if(!found)return storage(context,found.error());rows=found.value();}
                 else{auto found=repo.findCommand(project,commandId);if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"CONTROL_COMMAND_NOT_FOUND",QStringLiteral("命令尚无已提交证据"));rows.append(*found.value());}
-                QJsonArray commands;for(auto &c:rows)if(authorize(actor,QStringLiteral("control.read"),c.target,project,QDateTime::currentDateTimeUtc())){if(c.deadlineUtc<=QDateTime::currentDateTimeUtc()&&(c.status==ControlStatus::AwaitingApproval||c.status==ControlStatus::Ready)){auto expired=service.expire(project,c.commandId,QDateTime::currentDateTimeUtc());if(!expired.succeeded())return domain(context,expired);c=*expired.command;}auto v=view(c);QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel")})if(authorize(actor,permission,c.target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);v["availableActions"]=actions;commands.append(v);}
+                QJsonArray commands;for(auto &c:rows)if(authorize(actor,QStringLiteral("control.read"),c.target,project,QDateTime::currentDateTimeUtc())){if(c.deadlineUtc<=QDateTime::currentDateTimeUtc()&&(c.status==ControlStatus::AwaitingApproval||c.status==ControlStatus::Ready)){auto expired=service.expire(project,c.commandId,QDateTime::currentDateTimeUtc());if(!expired.succeeded())return domain(context,expired);c=*expired.command;}auto v=view(c);QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})if(authorize(actor,permission,c.target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);v["availableActions"]=actions;commands.append(v);}
                 if(commands.isEmpty()&&!authorize(actor,QStringLiteral("control.read"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
                 return transport::HttpResponse::json({{"schemaVersion",1},{"commands",commands}});
             }
@@ -237,7 +247,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     (mode==Mode::Request||mode==Mode::SceneStep)?QStringLiteral("control.request"):mode==Mode::Approve?QStringLiteral("control.approve"):QStringLiteral("control.cancel"),result.reasonCode,context.requestId);
                 if(!audited)return storage(context,audited.error());
             }
-            QJsonArray actions;if(result.command)for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel")})if(authorize(actor,permission,result.command->target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);return domain(context,result,actions);
+            QJsonArray actions;if(result.command)for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})if(authorize(actor,permission,result.command->target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);return domain(context,result,actions);
         };
         auto response=execute();disableCaching(&response);promise->addResult(std::move(response));promise->finish();
     });return future;

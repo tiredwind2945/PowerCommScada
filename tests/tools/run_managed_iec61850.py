@@ -15,6 +15,10 @@ def main(args):
     print(version.strip(),flush=True)
     directory=Path(tempfile.mkdtemp(prefix='powercommscada-mms-'));server=None;client=None
     try:
+        if os.environ.get('POWERCOMMSCADA_MMS_INTEGER') == '1':
+            integer_scd=directory/'iec61850_integer.scd'
+            integer_scd.write_text(scd.read_text().replace('cdc="SPS"','cdc="INS"').replace('bType="BOOLEAN"','bType="INT64"'))
+            scd=integer_scd
         data=directory/'data';data.mkdir()
         with (directory/'initialize.log').open('w') as log:
             subprocess.run([args.mysqld,'--no-defaults','--initialize-insecure',f'--datadir={data}'],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=60)

@@ -1,0 +1,20 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://powercomm.local/contracts/forward/v1/recovery-observation.schema.json",
+  "title":"Durable recovery observation v1",
+  "type":"object","additionalProperties":false,
+  "required":["schemaVersion","streamId","sequence","context","kind","storeSequence","monotonicNanos","point","reason"],
+  "properties":{
+    "schemaVersion":{"const":1},"streamId":{"$ref":"point-update-batch.schema.json#/$defs/id"},
+    "sequence":{"type":"string","pattern":"^[1-9][0-9]*$"},
+    "context":{"type":"object","additionalProperties":false,"required":["projectId","nodeId","configRevision","captureId","monotonicEpoch"],"properties":{
+      "projectId":{"$ref":"point-update-batch.schema.json#/$defs/id"},"nodeId":{"$ref":"point-update-batch.schema.json#/$defs/id"},
+      "configRevision":{"$ref":"point-update-batch.schema.json#/$defs/id"},"captureId":{"$ref":"point-update-batch.schema.json#/$defs/id"},
+      "monotonicEpoch":{"$ref":"point-update-batch.schema.json#/$defs/id"}}},
+    "kind":{"enum":["observation","gap"]},"storeSequence":{"$ref":"point-update-batch.schema.json#/$defs/unsigned64"},
+    "monotonicNanos":{"$ref":"point-update-batch.schema.json#/$defs/unsigned64"},
+    "point":{"oneOf":[{"type":"null"},{"$ref":"point-update-batch.schema.json#/$defs/update"}]},
+    "reason":{"enum":["","captureStarted","processInterrupted","capacityExceeded","storageFailure","sourceDiscontinuity","captureStopped"]}
+  },
+  "allOf":[{"if":{"properties":{"kind":{"const":"observation"}}},"then":{"properties":{"point":{"$ref":"point-update-batch.schema.json#/$defs/update"},"reason":{"const":""}}},"else":{"properties":{"point":{"type":"null"},"reason":{"minLength":1}}}}]
+}

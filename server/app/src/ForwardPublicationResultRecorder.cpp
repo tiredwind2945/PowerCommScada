@@ -12,9 +12,9 @@ using TaskResult = persistence::DbResult<PublicationTask>;
 ForwardPublicationResultRecorder::ForwardPublicationResultRecorder(
     ForwardPublicationDispatch &dispatch,
     BoundedPublicationPreparationWorker &worker,
-    PublicationTask preparingTask, quint64 projectRowVersion, QObject *parent)
+    PublicationTask preparingTask, quint64 projectRowVersion, QObject *parent,bool deferCommit)
     : QObject(parent), m_dispatch(&dispatch), m_worker(worker),
-      m_task(std::move(preparingTask)), m_projectRowVersion(projectRowVersion)
+      m_task(std::move(preparingTask)), m_projectRowVersion(projectRowVersion),m_deferCommit(deferCommit)
 {
     m_uncertain = !validatePublicationTask(m_task)
         || m_task.status != PublicationTaskStatus::Preparing
@@ -84,6 +84,7 @@ void ForwardPublicationResultRecorder::drive()
                && status == PublicationTaskStatus::NodeAppliedPendingCommit) {
         if (!m_dispatch || m_dispatch->actualRevision() != m_task.revisionId)
             uncertain(QStringLiteral("PUBLICATION_RESULT_REVISION_MISMATCH"));
+        else if(m_deferCommit){m_uncertain=true;emit terminal(m_task);}
         else
             commit();
     } else if (m_desired == ForwardPublicationState::Rejected

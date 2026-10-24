@@ -54,8 +54,24 @@ struct State {
     std::atomic<int> sampleCount{2};
     std::atomic<bool> discreteChanges{false};
     std::atomic<bool> invalidRows{false};
+    std::atomic<bool> calculatedRows{false};
     std::atomic<bool> wrongThread{false};
     std::atomic<int> reads{0};
+    std::atomic<int> snapshotFactories{0}, exportAudits{0};
+    std::atomic<int> retentionFactories{0}, retentionExecutes{0}, retentionCommits{0};
+    bool retentionWrongPoint=false, retentionRevokeBeforeCommit=false;
+    std::atomic<int> retentionTaskFactories{0}, retentionTaskCancels{0};
+    std::atomic<int> retentionStepCommits{0};
+    std::atomic<bool> retentionDrive{false},holdRetentionCommit{false},retentionRateLimited{false};
+    QSemaphore retentionCommitEntered,releaseRetentionCommit;
+    std::atomic<bool> retentionUnknownFirst{false},retentionDeniedFirst{false},holdUnknownOutput{false};
+    QSemaphore unknownOutputEntered,releaseUnknownOutput;
+    QThread *retentionUnknownThread=nullptr;
+    QMap<QString,QJsonObject> retentionCommands;
+    std::atomic<bool> retentionUnknownTransition{false};
+    QString retentionUnknownAction;
+    QVector<qint64> retentionCommitStarted,retentionCommitFinished;
+    QString retentionTaskOwner="original-owner", retentionCancelActor;
     std::atomic<int> sessionReads{0};
     std::atomic<int> backendsCreated{0};
     std::atomic<int> backendsDestroyed{0};
@@ -238,6 +254,15 @@ history::EventHistorySample eventSample(const app::HistoryQuery &query, quint64 
     }};
 }
 
+history::HistorySample calculatedSample(const app::HistoryQuery &query,quint64 sequence) {
+    history::HistorySample result;
+    const QJsonObject value{{"kind","int64"},{"value","9223372036854775807"}};
+    const QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+    const QJsonObject body{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",query.projectId},{"configRevision","revision-old"},{"pointId",query.pointId},{"definitionSha256",QString(64,'a')},{"executionId","execution-1"},{"sequence",QString::number(sequence)},
+        {"availability","current"},{"value",value},{"quality",quality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds","11"},{"nanos",140000000}}},{"dependencies",QJsonArray{"point-2"}},{"evidence",QJsonArray{}},{"errorCode",""}};
+    if(!history::HistorySampleCodec::fromCalculated(body,&result))qFatal("invalid calculated history fixture");return result;
+}
+
 struct Fixture {
     Fixture() : state(initial()), auth([s = state](QString *) {
         return std::make_unique<IdentityBackend>(s);
@@ -253,7 +278,7 @@ struct Fixture {
             return persistence::DbResult<QVector<history::HistorySample>>::success(std::move(rows));
         for (quint64 sequence = 1; sequence <= static_cast<quint64>(s->sampleCount.load()); ++sequence) {
             if (query.after && sequence <= query.after->sequence) continue;
-            auto sample = pointSample(query, sequence);
+            auto sample = s->calculatedRows?calculatedSample(query,sequence):pointSample(query, sequence);
             if (s->discreteChanges.load()) sample.point.value = sequence;
             if (s->invalidRows.load()) sample.identity.projectId = QStringLiteral("private-other-project");
             rows.append(std::move(sample));
@@ -286,6 +311,8 @@ struct Fixture {
         state->holdAuthentication = false;
         state->releaseReader.release(32);
         state->releaseAuthentication.release(32);
+        state->releaseRetentionCommit.release(32);
+        state->releaseUnknownOutput.release(32);
         api.stop();
         auth.stop();
     }
@@ -293,6 +320,126 @@ struct Fixture {
     identity::BoundedAuthenticationWorker auth;
     app::HistoryQueryHttpApi api;
 };
+
+void snapshots(Fixture &fixture)
+{
+    QVERIFY(fixture.auth.start());
+    const auto state=fixture.state;
+    fixture.api.setSnapshotReaders([state] {
+        ++state->snapshotFactories;
+        return persistence::DbResult<app::HistoryQueryHttpApi::Reader>::success([state](const app::HistoryQuery &query) {
+            beginRead(*state,query); QVector<history::HistorySample> rows;
+            const quint64 first=query.after?query.after->sequence+1:1;
+            for(quint64 i=first;i<=quint64(state->sampleCount)&&rows.size()<query.limit;++i)rows.append(state->calculatedRows?calculatedSample(query,i):pointSample(query,i));
+            return persistence::DbResult<QVector<history::HistorySample>>::success(rows);
+        });
+    },[state] {
+        ++state->snapshotFactories;
+        return persistence::DbResult<app::HistoryQueryHttpApi::EventReader>::success([state](const app::HistoryQuery &query) {
+            beginRead(*state,query);QVector<history::EventHistorySample> rows;
+            const quint64 first=query.eventAfter?query.eventAfter->sequence+1:1;
+            for(quint64 i=first;i<=quint64(state->sampleCount)&&rows.size()<query.limit;++i)rows.append(eventSample(query,i));
+            return persistence::DbResult<QVector<history::EventHistorySample>>::success(rows);
+        });
+    });
+    fixture.api.setExportAuditor([state](const identity::audit::AuditEvent &event) {
+        ++state->exportAudits; return identity::audit::validateAuditEvent(event);
+    });
+}
+
+class RetentionBackend final:public history::IHistoryRetentionRepository {
+public:
+    explicit RetentionBackend(std::shared_ptr<State> state):m_state(std::move(state)){}
+    persistence::DbResult<QJsonObject> inspect(const history::HistoryRetentionKey &)override{return success({{"enabled",false},{"retentionDays",1095},{"rowVersion","0"},{"retainedFrom",QJsonValue::Null},{"blockers",QJsonArray{"retentionDisabled"}},{"cleanupEligible",false}});}
+    persistence::DbResult<QJsonObject> configure(const history::HistoryRetentionKey &,quint64,bool,quint32,const history::HistoryRetentionAuthorizer &auth)override{return auth().allowed?success({}):denied();}
+    persistence::DbResult<QJsonObject> prepare(const history::HistoryRetentionKey &,QString,quint64,const history::HistoryRetentionAuthorizer &auth)override{return auth().allowed?success(original()):denied();}
+    persistence::DbResult<QJsonObject> operation(QStringView,QStringView)override{return success(original());}
+    persistence::DbResult<QJsonObject> execute(QStringView,QStringView,const history::HistoryRetentionAuthorizer &auth)override {
+        ++m_state->retentionExecutes;if(!auth().allowed)return denied();
+        if(m_state->retentionRevokeBeforeCommit){QMutexLocker lock(&m_state->mutex);m_state->authorization.bindings.clear();}
+        if(!auth().allowed)return denied();++m_state->retentionCommits;return success(original());
+    }
+private:
+    static persistence::DbResult<QJsonObject> success(QJsonObject value){return persistence::DbResult<QJsonObject>::success(std::move(value));}
+    static persistence::DbResult<QJsonObject> denied(){return persistence::DbResult<QJsonObject>::failure({persistence::DbErrorCode::PermissionDenied,QStringLiteral("授权已变化"),QStringLiteral("HISTORY_RETENTION_FORBIDDEN"),false});}
+    QJsonObject original()const{return {{"pointId",m_state->retentionWrongPoint?"point-2":"point-1"},{"kind","history"},{"recordId","operation-1"},{"payload",QJsonObject{{"state","completed"}}}};}
+    std::shared_ptr<State> m_state;
+};
+void retentionBackend(Fixture &fixture) {
+    fixture.api.setRetentionBackend([state=fixture.state]{++state->retentionFactories;
+        return persistence::DbResult<std::unique_ptr<history::IHistoryRetentionRepository>>::success(std::make_unique<RetentionBackend>(state));},
+        {QStringLiteral("https://scada.example")});
+}
+class RetentionTaskBackend final:public history::IRetentionTaskRepository {
+public:
+    explicit RetentionTaskBackend(std::shared_ptr<State> state):m_state(std::move(state)){}
+    using Result=persistence::DbResult<QJsonObject>;
+    Result inspect(const history::RetentionTarget &) override{return Result::success({});}
+    Result configure(const history::RetentionTarget &,quint64,bool,quint32,quint32,const history::HistoryRetentionAuthorizer &,QString)override{return Result::success({});}
+    Result create(QString,const history::RetentionTarget &,quint64,const history::HistoryRetentionAuthorizer &)override{return Result::success({});}
+    Result task(QStringView project,QStringView id)override{return result(project,id,{},false);}
+    Result prepareChunk(QStringView project,QStringView id,quint64,const history::HistoryRetentionAuthorizer &)override{
+        if(m_state->retentionRateLimited)return Result::failure({persistence::DbErrorCode::Conflict,{},"RETENTION_RATE_LIMIT",false});
+        return m_state->retentionDrive?result(project,id,"chunk-1",false):Result::success({});
+    }
+    Result commitChunk(QStringView project,QStringView id,QStringView,const history::HistoryRetentionAuthorizer &)override{
+        if(!m_state->retentionDrive)return Result::success({});
+        const auto count=++m_state->retentionStepCommits;QElapsedTimer elapsed;elapsed.start();
+        {QMutexLocker lock(&m_state->mutex);m_state->retentionCommitStarted.append(elapsed.msecsSinceReference());}
+        if(m_state->holdRetentionCommit.exchange(false)){
+            m_state->retentionCommitEntered.release();
+            if(!m_state->releaseRetentionCommit.tryAcquire(1,5000))m_state->holdTimedOut=true;
+        }
+        {QMutexLocker lock(&m_state->mutex);m_state->retentionCommitFinished.append(elapsed.msecsSinceReference()+elapsed.elapsed());}
+        const bool unknown=m_state->retentionUnknownFirst.exchange(false),denied=m_state->retentionDeniedFirst.exchange(false);
+        if(unknown||denied){
+            {QMutexLocker lock(&m_state->mutex);m_state->retentionUnknownThread=QThread::currentThread();}
+            m_state->holdUnknownOutput=true;
+            return Result::failure({unknown?persistence::DbErrorCode::CommitResultUnknown:persistence::DbErrorCode::PermissionDenied,{},unknown?"RETENTION_COMMIT_UNKNOWN":"RETENTION_FORBIDDEN",false});
+        }
+        return result(project,id,{},count>=2);
+    }
+    Result transition(QStringView project,QStringView id,QStringView action,quint64,const history::HistoryRetentionAuthorizer &authorize,QString)override{
+        const auto actor=authorize();if(!actor.allowed)return Result::failure({persistence::DbErrorCode::PermissionDenied,{},"RETENTION_FORBIDDEN",false});
+        if(action==m_state->retentionUnknownAction&&m_state->retentionUnknownTransition.exchange(false)){
+            {QMutexLocker lock(&m_state->mutex);m_state->retentionUnknownThread=QThread::currentThread();}
+            m_state->holdUnknownOutput=true;
+            return Result::failure({persistence::DbErrorCode::CommitResultUnknown,{},"RETENTION_COMMIT_UNKNOWN",false});
+        }
+        if(action==u"cancel"){++m_state->retentionTaskCancels;QMutexLocker lock(&m_state->mutex);m_state->retentionCancelActor=actor.actorId;}
+        return task(project,id);
+    }
+    persistence::DbResult<history::RetentionCommandResult> transitionCommand(QStringView project,QStringView id,QStringView action,quint64 expected,const history::HistoryRetentionAuthorizer &authorize,QString operation)override{
+        using Outcome=persistence::DbResult<history::RetentionCommandResult>;
+        {QMutexLocker lock(&m_state->mutex);auto old=m_state->retentionCommands.constFind(operation);if(old!=m_state->retentionCommands.cend())return Outcome::success({*old,true});}
+        auto changed=transition(project,id,action,expected,authorize,operation);if(!changed)return Outcome::failure(changed.error());
+        {QMutexLocker lock(&m_state->mutex);m_state->retentionCommands.insert(operation,changed.value());}
+        return Outcome::success({changed.takeValue(),false});
+    }
+    Result command(QStringView,QStringView operation)override{
+        QMutexLocker lock(&m_state->mutex);auto old=m_state->retentionCommands.constFind(operation.toString());
+        return old==m_state->retentionCommands.cend()?Result::failure({persistence::DbErrorCode::NotFound,{},"RETENTION_COMMAND_MISSING",false}):Result::success(*old);
+    }
+private:
+    Result result(QStringView project,QStringView id,QString active,bool completed){
+        return Result::success({{"projectId",project.toString()},{"taskId",id.toString()},
+            {"record",QJsonObject{{"rowVersion","1"},{"payload",QJsonObject{{"actorId",m_state->retentionTaskOwner},
+                {"state",completed?"completed":"running"},{"activeChunkId",active},
+                {"committedRows",m_state->retentionStepCommits.load()>1?"1001":"1"}}}}}});
+    }
+    std::shared_ptr<State> m_state;
+};
+void retentionTaskBackend(Fixture &fixture){fixture.api.setRetentionTaskBackend([state=fixture.state]{++state->retentionTaskFactories;return persistence::DbResult<std::unique_ptr<history::IRetentionTaskRepository>>::success(std::make_unique<RetentionTaskBackend>(state));});retentionBackend(fixture);}
+identity::RoleBinding retentionGrant(QSet<QString> actions) {
+    auto result=grant(QStringLiteral("project-1"),std::move(actions));result.scopeType=identity::ScopeType::Project;return result;
+}
+transport::HttpRequest retentionRequest(const State &state) {
+    transport::HttpRequest result;result.method="POST";result.path="/api/v1/history/retention";
+    result.headers.insert("cookie",QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName())+u'='+state.issued.rawToken);
+    result.headers.insert("origin","https://scada.example");result.headers.insert("content-type","application/json");
+    result.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(state.issued.rawToken.toLatin1())));
+    result.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"pointId","point-1"},{"kind","history"},{"action","execute"},{"operationId","operation-1"}}).toJson(QJsonDocument::Compact);return result;
+}
 
 transport::HttpRequest request(const State &state, Endpoint endpoint = Endpoint::Points)
 {
@@ -363,6 +510,21 @@ void addEndpoints()
 class HistoryQueryHttpTest final : public QObject {
     Q_OBJECT
 private slots:
+    void calculatedHistoryKeepsSourceAndRequiresOneDependencyGrant();
+    void retentionRequiresSameProjectGrantAndSeparateExecute();
+    void retentionRejectsForgedOriginCsrfAndOperationScope();
+    void retentionRechecksExecuteBeforeCommit();
+    void retentionTaskCancelRequiresOneCurrentProjectManagementGrant();
+    void retentionTaskDriverWaitsAfterCompletionAndOriginalCommandReplay();
+    void retentionTaskDriverCapacityFailureLeavesOriginalTaskQueryable();
+    void retentionTaskOldUnknownCompletionCannotEraseResumedDriver();
+    void retentionTaskOldUnknownCompletionCannotEraseResumedDriver_data();
+    void snapshotExportUsesOneSnapshotAndExactGrant();
+    void snapshotExportRejectsSplitGrantsAndMissingAudit();
+    void snapshotExportRevocationNeverReturnsPartialAttachment();
+    void snapshotExportRejectsOverBudgetAndInvalidWindow();
+    void aggregateReadsOneSnapshotAndPreservesTypedSamples();
+    void aggregateAllowsTenYearWindowsWithinExistingBudgets();
     void ancestorHistoryUsesCurrentTombstoneAndFinalEnqueueFence();
     void currentIdentityIsCheckedAfterReading_data();
     void currentIdentityIsCheckedAfterReading();
@@ -393,6 +555,219 @@ private slots:
     void stopDuringReadFinishesWithoutSamples();
     void stopBeforeAuthenticationCompletesDoesNotNeedMainEventLoop();
 };
+
+void HistoryQueryHttpTest::calculatedHistoryKeepsSourceAndRequiresOneDependencyGrant()
+{
+    Fixture fixture;snapshots(fixture);fixture.state->calculatedRows=true;
+    // Separate point grants do not authorize disclosure of a derived result.
+    QCOMPARE(read(fixture).status,403);
+    auto binding=grant("project-1",{"history.read","history.export"});binding.scopeType=identity::ScopeType::Project;
+    fixture.state->authorization.bindings={binding};
+    auto answer=read(fixture);QCOMPARE(answer.status,200);auto body=json(answer);const auto sample=body["samples"].toArray()[0].toObject();
+    QCOMPARE(sample["sourceKind"].toString(),QStringLiteral("calculated"));QVERIFY(!sample.contains("nodeId"));QVERIFY(!sample.contains("point"));
+    QCOMPARE(sample["value"].toObject()["value"].toString(),QStringLiteral("9223372036854775807"));
+    const auto cursor=body["nextAfter"].toObject();QCOMPARE(cursor["executionId"].toString(),QStringLiteral("execution-1"));QVERIFY(!cursor.contains("nodeId"));
+    auto next=request(*fixture.state);next.query+="&afterSeconds=11&afterNanos=140000000&afterSourceKind=calculated&afterExecutionId=execution-1&afterSequence=1";
+    answer=await(fixture.api.query(next));QCOMPARE(answer.status,200);QCOMPARE(json(answer)["samples"].toArray()[0].toObject()["sequence"].toString(),QStringLiteral("2"));
+    auto exported=request(*fixture.state);exported.query.replace("limit=1","limit=500");answer=await(fixture.api.exportPoints(exported));QCOMPARE(answer.status,200);QCOMPARE(json(answer)["timeBasis"].toString(),QStringLiteral("receivedOrCalculated"));
+    auto aggregate=exported;aggregate.query+="&bucketSeconds=1&gapSeconds=10";answer=await(fixture.api.aggregate(aggregate));QCOMPARE(answer.status,200);QVERIFY(!answer.body.contains("bindingId"));
+}
+
+void HistoryQueryHttpTest::retentionRequiresSameProjectGrantAndSeparateExecute()
+{
+    const QSet<QString> management{"history.read","history.retention.manage"};
+    for(int variant=0;variant<4;++variant) {
+        Fixture fixture;retentionBackend(fixture);QVERIFY(fixture.auth.start());
+        auto complete=management;complete.insert("history.retention.execute");
+        if(variant==0)fixture.state->authorization.bindings={retentionGrant(management)};
+        if(variant==1)fixture.state->authorization.bindings={retentionGrant(management),retentionGrant({"history.retention.execute"})};
+        if(variant==2)fixture.state->authorization.bindings={grant("point-1",complete)};
+        if(variant==3)fixture.state->authorization.bindings={retentionGrant(complete)};
+        const auto answer=await(fixture.api.retention(retentionRequest(*fixture.state)));
+        QCOMPARE(answer.status,variant==3?200:403);
+        QCOMPARE(fixture.state->retentionFactories.load(),variant==3?1:0);
+        QCOMPARE(fixture.state->retentionCommits.load(),variant==3?1:0);
+    }
+}
+void HistoryQueryHttpTest::aggregateAllowsTenYearWindowsWithinExistingBudgets()
+{
+    Fixture fixture;snapshots(fixture);fixture.state->sampleCount=2;
+    auto input=request(*fixture.state);input.query.replace("limit=1","limit=500");input.query.replace("throughSeconds=12","throughSeconds=315360010");input.query+="&bucketSeconds=2678400&gapSeconds=315360000";
+    auto answer=await(fixture.api.aggregate(input));QCOMPARE(answer.status,200);QCOMPARE(json(answer)["buckets"].toArray().size(),118);QCOMPARE(json(answer)["scannedCount"].toString(),QStringLiteral("2"));
+    input.query.replace("throughNanos=0","throughNanos=1");QCOMPARE(await(fixture.api.aggregate(input)).status,400);
+    input.query.replace("throughNanos=1","throughNanos=0");input.query.replace("bucketSeconds=2678400","bucketSeconds=86400");answer=await(fixture.api.aggregate(input));QCOMPARE(answer.status,422);QVERIFY(!json(answer).contains("buckets"));
+    // Retention inspection contains project stream watermarks and requires a project binding.
+    retentionBackend(fixture);auto inspect=retentionRequest(*fixture.state);inspect.method="GET";inspect.body.clear();inspect.query="projectId=project-1&pointId=point-1&kind=history";
+    fixture.state->authorization.bindings={grant("point-1",{"history.read","history.retention.manage"})};QCOMPARE(await(fixture.api.retention(inspect)).status,403);QCOMPARE(fixture.state->retentionFactories.load(),0);
+    fixture.state->authorization.bindings={retentionGrant({"history.read","history.retention.manage"})};QCOMPARE(await(fixture.api.retention(inspect)).status,200);QCOMPARE(fixture.state->retentionFactories.load(),1);
+}
+void HistoryQueryHttpTest::retentionRejectsForgedOriginCsrfAndOperationScope()
+{
+    Fixture fixture;retentionBackend(fixture);QVERIFY(fixture.auth.start());
+    fixture.state->authorization.bindings={retentionGrant({"history.read","history.retention.manage","history.retention.execute"})};
+    auto input=retentionRequest(*fixture.state);input.headers["origin"]="https://other.example";
+    QCOMPARE(await(fixture.api.retention(input)).status,403);
+    input=retentionRequest(*fixture.state);input.headers["x-csrf-token"]="forged";
+    QCOMPARE(await(fixture.api.retention(input)).status,403);
+    input=retentionRequest(*fixture.state);auto body=QJsonDocument::fromJson(input.body).object();body["approved"]=true;input.body=QJsonDocument(body).toJson();
+    QCOMPARE(await(fixture.api.retention(input)).status,400);
+    QCOMPARE(fixture.state->retentionFactories.load(),0);
+    fixture.state->retentionWrongPoint=true;
+    QCOMPARE(await(fixture.api.retention(retentionRequest(*fixture.state))).status,403);
+    QCOMPARE(fixture.state->retentionExecutes.load(),0);
+}
+void HistoryQueryHttpTest::retentionRechecksExecuteBeforeCommit()
+{
+    Fixture fixture;retentionBackend(fixture);QVERIFY(fixture.auth.start());
+    fixture.state->authorization.bindings={retentionGrant({"history.read","history.retention.manage","history.retention.execute"})};
+    fixture.state->retentionRevokeBeforeCommit=true;
+    QCOMPARE(await(fixture.api.retention(retentionRequest(*fixture.state))).status,403);
+    QCOMPARE(fixture.state->retentionExecutes.load(),1);QCOMPARE(fixture.state->retentionCommits.load(),0);
+}
+
+void HistoryQueryHttpTest::retentionTaskCancelRequiresOneCurrentProjectManagementGrant()
+{
+    const QSet<QString> management{"history.read","history.retention.manage"};
+    for(int variant=0;variant<6;++variant){
+        Fixture fixture;retentionTaskBackend(fixture);QVERIFY(fixture.auth.start());
+        auto binding=retentionGrant(management);
+        if(variant==0)fixture.state->authorization.bindings={grant("point-1",management)};
+        if(variant==1){binding.projectId="project-2";binding.scopeId="project-2";fixture.state->authorization.bindings={binding};}
+        if(variant==2)fixture.state->authorization.bindings={retentionGrant({"history.read"}),retentionGrant({"history.retention.manage"})};
+        if(variant>=3)fixture.state->authorization.bindings={binding};
+        if(variant==4)fixture.state->retentionTaskOwner=fixture.state->user.userId; // execute was withdrawn; manage still stops the task.
+        auto input=retentionRequest(*fixture.state);input.path="/api/v1/history/retention/tasks";
+        auto body=QJsonObject{{"schemaVersion",1},{"action",variant==5?"resume":"cancel"},{"projectId","project-1"},{"taskId","task-1"},{"operationId","cancel-1"},{"expectedRowVersion","7"}};
+        input.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        const auto answer=await(fixture.api.retentionTasks(input));const bool allowed=variant==3||variant==4;
+        QCOMPARE(answer.status,allowed?200:403);QCOMPARE(fixture.state->retentionTaskFactories.load(),allowed?1:0);
+        QCOMPARE(fixture.state->retentionTaskCancels.load(),allowed?1:0);
+        if(allowed){QCOMPARE(fixture.state->retentionCancelActor,QString("user-1"));QCOMPARE(json(answer)["record"].toObject()["payload"].toObject()["actorId"].toString(),fixture.state->retentionTaskOwner);}
+    }
+}
+
+void HistoryQueryHttpTest::retentionTaskDriverWaitsAfterCompletionAndOriginalCommandReplay()
+{
+    Fixture fixture;retentionTaskBackend(fixture);QVERIFY(fixture.auth.start());
+    fixture.state->authorization.bindings={retentionGrant({"history.read","history.retention.manage","history.retention.execute"})};
+    fixture.state->retentionDrive=true;fixture.state->holdRetentionCommit=true;
+    auto input=retentionRequest(*fixture.state);input.path="/api/v1/history/retention/tasks";
+    input.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"action","start"},{"projectId","project-1"},
+        {"taskId","paced-task"},{"operationId","original-paced-start"},{"expectedRowVersion","1"}}).toJson(QJsonDocument::Compact);
+    QCOMPARE(await(fixture.api.retentionTasks(input)).status,200);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.state->retentionCommitEntered.available()>0,2000);
+    fixture.state->retentionCommitEntered.acquire();
+    // The first chunk is still awaiting its COMMIT acknowledgement across an
+    // ordinary timer tick. Re-reading the original command must not unmark it
+    // busy or start another chunk in parallel.
+    QTest::qWait(1100);
+    QCOMPARE(await(fixture.api.retentionTasks(input)).status,200);
+    QTest::qWait(50);QCOMPARE(fixture.state->retentionStepCommits.load(),1);
+    fixture.state->releaseRetentionCommit.release();
+    QTRY_VERIFY_WITH_TIMEOUT(([&]{QMutexLocker lock(&fixture.state->mutex);return fixture.state->retentionCommitFinished.size()==1;})(),2000);
+    // A small first chunk grants no burst credit to a larger next chunk.
+    // Re-reading the same start after completion cannot reset the interval.
+    QCOMPARE(await(fixture.api.retentionTasks(input)).status,200);
+    QTest::qWait(200);QCOMPARE(fixture.state->retentionStepCommits.load(),1);
+    QTRY_VERIFY_WITH_TIMEOUT(([&]{QMutexLocker lock(&fixture.state->mutex);return fixture.state->retentionCommitFinished.size()==2;})(),3500);
+    {QMutexLocker lock(&fixture.state->mutex);
+        QCOMPARE(fixture.state->retentionCommitStarted.size(),2);
+        QVERIFY(fixture.state->retentionCommitStarted[1]-fixture.state->retentionCommitFinished[0]
+            >=history::RetentionTaskBudget::MinimumChunkIntervalMilliseconds);
+    }
+    QVERIFY(!fixture.state->holdTimedOut.load());
+}
+
+void HistoryQueryHttpTest::retentionTaskDriverCapacityFailureLeavesOriginalTaskQueryable()
+{
+    Fixture fixture;retentionTaskBackend(fixture);QVERIFY(fixture.auth.start());
+    fixture.state->authorization.bindings={retentionGrant({"history.read","history.retention.manage","history.retention.execute"})};
+    fixture.state->retentionRateLimited=true;
+    auto input=retentionRequest(*fixture.state);input.path="/api/v1/history/retention/tasks";
+    const auto mutation=[&](QString action,QString task,QString operation){auto request=input;
+        request.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"action",action},{"projectId","project-1"},
+            {"taskId",task},{"operationId",operation},{"expectedRowVersion","1"}}).toJson(QJsonDocument::Compact);return request;};
+    QCOMPARE(await(fixture.api.retentionTasks(mutation("start","task-a","start-a"))).status,200);
+    QCOMPARE(await(fixture.api.retentionTasks(mutation("start","task-b","start-b"))).status,200);
+    const auto refused=await(fixture.api.retentionTasks(mutation("start","task-c","start-c")));
+    QCOMPARE(refused.status,503);QCOMPARE(json(refused)["code"],QJsonValue("RETENTION_DRIVER_CAPACITY"));
+    auto query=input;query.method="GET";query.body.clear();query.query="projectId=project-1&taskId=task-c";
+    QCOMPARE(await(fixture.api.retentionTasks(query)).status,200);
+    query.query="projectId=project-1&operationId=start-c";QCOMPARE(await(fixture.api.retentionTasks(query)).status,200);
+    // Querying either original identity reserves no extra driver and never
+    // resets another task's interval. After a release, only explicit resume
+    // admits the original third task.
+    QCOMPARE(await(fixture.api.retentionTasks(mutation("start","task-c","start-c"))).status,200);
+    QCOMPARE(await(fixture.api.retentionTasks(mutation("start","task-d","start-d"))).status,503);
+    QCOMPARE(await(fixture.api.retentionTasks(mutation("cancel","task-a","cancel-a"))).status,200);
+    QTest::qWait(10);
+    QCOMPARE(await(fixture.api.retentionTasks(mutation("resume","task-c","resume-c"))).status,200);
+    QCOMPARE(fixture.state->retentionStepCommits.load(),0);
+}
+
+void HistoryQueryHttpTest::retentionTaskOldUnknownCompletionCannotEraseResumedDriver_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("internal-unknown-watcher")<<0;
+    QTest::newRow("external-resume-unknown")<<1;
+    QTest::newRow("external-cancel-unknown")<<2;
+    QTest::newRow("external-start-unknown-no-original-slot")<<3;
+    QTest::newRow("old-session-forbidden-new-session-resume")<<4;
+}
+void HistoryQueryHttpTest::retentionTaskOldUnknownCompletionCannotEraseResumedDriver()
+{
+    QFETCH(int,mode);
+    Fixture fixture;retentionTaskBackend(fixture);QVERIFY(fixture.auth.start());
+    fixture.state->authorization.bindings={retentionGrant({"history.read","history.retention.manage","history.retention.execute"})};
+    fixture.state->retentionDrive=true;
+    fixture.state->retentionUnknownFirst=mode==0;fixture.state->retentionDeniedFirst=mode==4;
+    fixture.state->retentionRateLimited=mode==1||mode==2;
+    app::ScopeReadAccess access;
+    access.guardFactory=[state=fixture.state](const identity::CurrentSessionResult &,const QVector<identity::ScopeGraphStamp> &)->transport::OutboundGuard{
+        bool original=false;{QMutexLocker lock(&state->mutex);original=QThread::currentThread()==state->retentionUnknownThread;}
+        if(original&&state->holdUnknownOutput.exchange(false)){
+            state->unknownOutputEntered.release();
+            if(!state->releaseUnknownOutput.tryAcquire(1,5000))state->holdTimedOut=true;
+        }
+        return [](const std::function<void()> &enqueue){enqueue();return true;};
+    };
+    fixture.api.setScopeReadAccess(access);
+    auto input=retentionRequest(*fixture.state);input.path="/api/v1/history/retention/tasks";
+    const auto mutation=[&](QString action,QString operation){auto request=input;
+        request.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"action",action},{"projectId","project-1"},
+            {"taskId","same-task"},{"operationId",operation},{"expectedRowVersion","1"}}).toJson(QJsonDocument::Compact);return request;};
+    QFuture<transport::HttpResponse> old;
+    QString originalCommand="old-start";
+    if(mode!=3)QCOMPARE(await(fixture.api.retentionTasks(mutation("start",originalCommand))).status,200);
+    if(mode>=1&&mode<=3){
+        const auto action=mode==1?QString("resume"):mode==2?QString("cancel"):QString("start");
+        originalCommand="unknown-"+action;
+        fixture.state->retentionUnknownAction=action;fixture.state->retentionUnknownTransition=true;
+        old=fixture.api.retentionTasks(mutation(action,originalCommand));
+        // Leave owner-thread queued cleanup unprocessed while the old request
+        // waits at its final proof. New admissions must survive even when the
+        // original request had no slot at all.
+        QVERIFY(fixture.state->unknownOutputEntered.tryAcquire(1,2000));
+    }else{QTRY_VERIFY_WITH_TIMEOUT(fixture.state->unknownOutputEntered.available()>0,2000);fixture.state->unknownOutputEntered.acquire();}
+    const auto settle=[](QFuture<transport::HttpResponse> future){future.waitForFinished();return future.result();};
+    if(mode==4){
+        QMutexLocker lock(&fixture.state->mutex);
+        fixture.state->issued=*identity::SessionTokenService{}.issue(fixture.state->user,QDateTime::currentDateTimeUtc());
+        input=retentionRequest(*fixture.state);input.path="/api/v1/history/retention/tasks";
+    }
+    auto query=input;query.method="GET";query.body.clear();query.query="projectId=project-1&taskId=same-task";
+    QCOMPARE(settle(fixture.api.retentionTasks(query)).status,200);
+    query.query="projectId=project-1&operationId="+originalCommand;
+    const auto original=settle(fixture.api.retentionTasks(query));QVERIFY(original.status==200||original.status==404);
+    fixture.state->retentionRateLimited=true;
+    QCOMPARE(settle(fixture.api.retentionTasks(mutation("resume","new-resume"))).status,200);
+    fixture.state->releaseUnknownOutput.release();QTest::qWait(50);
+    fixture.state->retentionRateLimited=false;
+    const int expected=mode==0||mode==4?2:1;
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.state->retentionStepCommits.load()>=expected,3500);
+    if(old.isValid()){QTRY_VERIFY_WITH_TIMEOUT(old.isFinished(),2000);QCOMPARE(old.result().status,503);}
+    QVERIFY(!fixture.state->holdTimedOut.load());
+}
 
 void HistoryQueryHttpTest::ancestorHistoryUsesCurrentTombstoneAndFinalEnqueueFence()
 {
@@ -841,6 +1216,62 @@ void HistoryQueryHttpTest::stopBeforeAuthenticationCompletesDoesNotNeedMainEvent
     QCOMPARE(read(fixture).status, 200);
     QVERIFY(!fixture.state->wrongThread);
     QVERIFY(!fixture.state->holdTimedOut);
+}
+
+void HistoryQueryHttpTest::snapshotExportUsesOneSnapshotAndExactGrant()
+{
+    for(bool events:{false,true}) {
+        Fixture fixture; snapshots(fixture); fixture.state->sampleCount=503;
+        fixture.state->authorization.bindings={grant("point-1",events?QSet<QString>{"event.read","event.export"}:QSet<QString>{"history.read","history.export"})};
+        auto input=request(*fixture.state,events?Endpoint::Events:Endpoint::Points);input.query.replace("limit=1","limit=500");
+        auto result=await(events?fixture.api.exportEvents(input):fixture.api.exportPoints(input));
+        QCOMPARE(result.status,200);auto body=json(result);
+        QCOMPARE(body["complete"].toBool(),true);QCOMPARE(body["pageCount"].toInt(),2);
+        QCOMPARE(body["sampleCount"].toInt(),503);QCOMPARE(fixture.state->snapshotFactories.load(),1);
+        QCOMPARE(fixture.state->reads.load(),2);QCOMPARE(fixture.state->exportAudits.load(),1);
+        QVERIFY(result.body.contains(events?"intermediate":"9007199254740993"));
+        QVERIFY(std::any_of(result.headers.cbegin(),result.headers.cend(),[](const auto &header){return header.first=="Content-Disposition";}));
+    }
+}
+void HistoryQueryHttpTest::snapshotExportRejectsSplitGrantsAndMissingAudit()
+{
+    Fixture fixture; snapshots(fixture);
+    fixture.state->authorization.bindings={grant("point-1",{"history.read"}),grant("point-1",{"history.export"})};
+    auto input=request(*fixture.state);input.query.replace("limit=1","limit=500");
+    auto result=await(fixture.api.exportPoints(input));QCOMPARE(result.status,403);QVERIFY(noSamples(result));
+    QCOMPARE(fixture.state->snapshotFactories.load(),0);
+    fixture.state->authorization.bindings={grant("point-1",{"history.read","history.export"})};
+    fixture.api.setExportAuditor({});result=await(fixture.api.exportPoints(input));
+    QCOMPARE(result.status,503);QVERIFY(noSamples(result));
+}
+void HistoryQueryHttpTest::snapshotExportRevocationNeverReturnsPartialAttachment()
+{
+    Fixture fixture;snapshots(fixture);fixture.state->sampleCount=503;
+    fixture.state->authorization.bindings={grant("point-1",{"history.read","history.export"})};
+    fixture.state->changeDuringRead=Change::Revoke;
+    auto input=request(*fixture.state);input.query.replace("limit=1","limit=500");
+    const auto result=await(fixture.api.exportPoints(input));QCOMPARE(result.status,403);QVERIFY(noSamples(result));
+    QCOMPARE(fixture.state->reads.load(),1);QCOMPARE(fixture.state->exportAudits.load(),0);
+    QVERIFY(std::none_of(result.headers.cbegin(),result.headers.cend(),[](const auto &h){return h.first=="Content-Disposition";}));
+}
+void HistoryQueryHttpTest::snapshotExportRejectsOverBudgetAndInvalidWindow()
+{
+    Fixture fixture;snapshots(fixture);fixture.state->sampleCount=32001;
+    fixture.state->authorization.bindings={grant("point-1",{"history.read","history.export"})};
+    auto input=request(*fixture.state);input.query.replace("limit=1","limit=500");
+    auto result=await(fixture.api.exportPoints(input),20000);QCOMPARE(result.status,413);QVERIFY(noSamples(result));
+    QCOMPARE(fixture.state->exportAudits.load(),0);
+    input.query.replace("throughSeconds=12","throughSeconds=2678411");
+    result=await(fixture.api.exportPoints(input));QCOMPARE(result.status,400);
+}
+void HistoryQueryHttpTest::aggregateReadsOneSnapshotAndPreservesTypedSamples()
+{
+    Fixture fixture;snapshots(fixture);fixture.state->sampleCount=503;
+    auto input=request(*fixture.state);input.query.replace("limit=1","limit=500");input.query+="&bucketSeconds=1&gapSeconds=10";
+    auto result=await(fixture.api.aggregate(input));QCOMPARE(result.status,200);auto body=json(result);
+    QCOMPARE(body["scannedCount"].toString(),QStringLiteral("503"));QCOMPARE(fixture.state->snapshotFactories.load(),1);
+    QCOMPARE(body["buckets"].toArray().size(),2);QVERIFY(result.body.contains("9007199254740993"));
+    QCOMPARE(body["buckets"].toArray()[0].toObject()["missing"].toBool(),true);
 }
 
 QTEST_GUILESS_MAIN(HistoryQueryHttpTest)

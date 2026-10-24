@@ -1,6 +1,7 @@
 #include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "EventPersistencePrivate.h"
+#include "RetentionTaskPrivate.h"
 #include <QJsonDocument>
 #include <limits>
 namespace powercommscada::persistence::mysql {
@@ -47,10 +48,12 @@ DbResult<event::EventConsumerPage> MySqlEventConsumerRepository::loadPage(
     auto &db = m_impl->db;
     if (!db.transaction()) return R::failure(error());
     auto fail = [&](DbError e) { db.rollback(); return R::failure(std::move(e)); };
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    const history::RetentionTarget target{"eventInputs",s.projectId,{},s.nodeId,s.streamId};auto retained=retention_task::rawHead(db,target);if(!retained)return fail(retained.error());auto baseline=retention_task::verifiedRawBaseline(db,target);if(!baseline)return fail(baseline.error());const auto lower=retained.value().payload["retainedFrom"].toString().toULongLong();
     QSqlQuery checkpoint(db);
     checkpoint.prepare(QStringLiteral("SELECT s.next_sequence,c.next_sequence,c.row_version,c.state_bytes FROM event_input_streams s "
         "LEFT JOIN event_consumer_checkpoints c ON c.project_id=s.project_id AND c.node_id=s.node_id AND c.stream_id=s.stream_id AND c.consumer_id=? "
-        "WHERE s.project_id=? AND s.node_id=? AND s.stream_id=?"));
+        "WHERE s.project_id=? AND s.node_id=? AND s.stream_id=? FOR UPDATE"));
     checkpoint.addBindValue(consumerId.toString()); bindStream(checkpoint,s);
     if (!checkpoint.exec()) return fail(sqlError(checkpoint.lastError()));
     if (!checkpoint.next()) return fail(error(DbErrorCode::NotFound));
@@ -62,7 +65,11 @@ DbResult<event::EventConsumerPage> MySqlEventConsumerRepository::loadPage(
         result.checkpoint.stateBytes=checkpoint.value(3).toByteArray();
         if (!result.checkpoint.rowVersion) return fail(error(DbErrorCode::InvalidData));
     }
-    checkpoint.finish();
+    checkpoint.finish();result.checkpoint.retainedFrom=lower;
+    if(result.checkpoint.nextSequence<lower){
+        if(!baseline.value())return fail(retention_task::error(DbErrorCode::InvalidData,"EVENT_RETAINED_BASELINE_MISSING"));QJsonObject proof;for(const auto &v:baseline.value()->payload["consumers"].toArray())if(v.toObject()["consumerId"]==QJsonValue(consumerId.toString()))proof=v.toObject();if(proof.isEmpty())return fail(retention_task::error(DbErrorCode::InvalidData,"EVENT_RETAINED_CONSUMER_MISSING"));
+        const auto next=proof["nextSequence"].toString().toULongLong();if(next<lower||next>high)return fail(retention_task::error(DbErrorCode::InvalidData,"EVENT_RETAINED_CONSUMER_INVALID"));const auto bytes=QByteArray::fromBase64(proof["checkpointBase64"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);const auto version=result.checkpoint.rowVersion+1;QSqlQuery restore(db);restore.prepare("INSERT INTO event_consumer_checkpoints(project_id,node_id,stream_id,consumer_id,next_sequence,row_version,state_bytes) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE next_sequence=VALUES(next_sequence),row_version=VALUES(row_version),state_bytes=VALUES(state_bytes)");bindStream(restore,s);restore.addBindValue(consumerId.toString());restore.addBindValue(QString::number(next));restore.addBindValue(QString::number(version));restore.addBindValue(bytes.isNull()?QByteArray(""):bytes);if(!restore.exec())return fail(sqlError(restore.lastError()));result.checkpoint.nextSequence=next;result.checkpoint.rowVersion=version;result.checkpoint.stateBytes=bytes;
+    }
     if (!high || !result.checkpoint.nextSequence || result.checkpoint.nextSequence>high
         || result.checkpoint.stateBytes.size()>MaximumStateBytes) return fail(error(DbErrorCode::InvalidData));
     QSqlQuery events(db);
@@ -102,6 +109,8 @@ DbResult<event::EventConsumerCheckpoint> MySqlEventConsumerRepository::commit(
         return R::failure(error(DbErrorCode::InvalidData));
     auto &db=m_impl->db;if(!db.transaction()) return R::failure(error());
     auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    const auto &s=expected.stream;auto retained=retention_task::rawHead(db,{"eventInputs",s.projectId,{},s.nodeId,s.streamId});if(!retained)return fail(retained.error());if(expected.nextSequence<retained.value().payload["retainedFrom"].toString().toULongLong())return fail(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));
     // Match inbox lock order, then checkpoint. A consumer can never get ahead of durable input.
     QSqlQuery input(db);input.prepare(QStringLiteral("SELECT next_sequence FROM event_input_streams WHERE project_id=? AND node_id=? AND stream_id=? FOR UPDATE"));
     bindStream(input,expected.stream);

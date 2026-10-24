@@ -13,7 +13,7 @@ bool fail(QStringView message, QString *error)
 }
 void disablePhysicalAssignment(alarm::AlarmRuleRecord *record)
 {
-    record->rule.nodeId = QStringLiteral("unassigned");
+    if(!record->rule.calculation)record->rule.nodeId = QStringLiteral("unassigned");
     record->enabled = false;
     record->rowVersion = 1;
 }
@@ -59,10 +59,26 @@ bool AlarmRulePackageCodec::decode(QByteArrayView payload, ProjectPackageImportM
     if (!alarm::decodeAlarmRule(QJsonDocument(object.value("rule").toObject()).toJson(QJsonDocument::Compact), &result.rule, error)
         || !alarm::validateAlarmRuleRecord(result)) return fail(u"告警规则包规则无效", error);
     if (mode == ProjectPackageImportMode::Clone) {
+        if(result.rule.calculation)for(auto &id:result.rule.calculation->dependencies){const auto target=rewrites.rewrite(u"logicalPoint",id);if(target.isEmpty())return fail(u"计算告警克隆缺少依赖点重写",error);id=target;}
+
+        for(auto &ref:result.rule.inputs)for(const auto &entry:{std::pair{u"alarmRule",&ref.ruleId},std::pair{u"logicalPoint",&ref.pointId},std::pair{u"sourceBinding",&ref.bindingId},std::pair{u"channel",&ref.channelId}}){
+            const auto target=rewrites.rewrite(entry.first,*entry.second);if(target.isEmpty())return fail(u"跨点克隆缺少稳定引用重写",error);*entry.second=target;
+        }
+
+        if (result.rule.inhibition) {
+            auto &ref = *result.rule.inhibition;
+            for (const auto &entry : {std::pair{u"alarmRule", &ref.ruleId}, std::pair{u"logicalPoint", &ref.pointId},
+                    std::pair{u"sourceBinding", &ref.bindingId}, std::pair{u"channel", &ref.channelId}}) {
+                const auto target = rewrites.rewrite(entry.first, *entry.second);
+                if (target.isEmpty()) return fail(u"克隆条件抑制缺少稳定 ID 引用重写", error);
+                *entry.second = target;
+            }
+        }
         for (const auto &entry : {std::pair{u"project", &result.rule.projectId},
                 std::pair{u"projectRevision", &result.rule.configRevision},
                 std::pair{u"logicalPoint", &result.rule.pointId}, std::pair{u"sourceBinding", &result.rule.bindingId},
                 std::pair{u"channel", &result.rule.channelId}, std::pair{u"alarmRule", &result.rule.ruleId}}) {
+            if(result.rule.calculation&&(entry.first==u"sourceBinding"||entry.first==u"channel"))continue;
             const auto target = rewrites.rewrite(entry.first, *entry.second);
             if (target.isEmpty()) return fail(u"克隆告警规则缺少稳定 ID 引用重写", error);
             *entry.second = target;

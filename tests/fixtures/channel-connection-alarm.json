@@ -1,0 +1,122 @@
+{
+  "rule": {
+    "schemaVersion": 9,
+    "projectId": "project",
+    "configRevision": "revision",
+    "nodeId": "node",
+    "ruleId": "channel-loss",
+    "ruleVersion": "v1",
+    "pointId": "point",
+    "bindingId": "binding",
+    "channelId": "channel",
+    "kind": "channelConnectionLost",
+    "booleanValue": true,
+    "doublePointValue": "on",
+    "threshold": 0,
+    "hysteresis": 0,
+    "activationDelayMillis": 1000,
+    "recoveryDelayMillis": 0,
+    "severity": "warning",
+    "guidance": "核查采集通道"
+  },
+  "state": {
+    "rowVersion": "3",
+    "active": true,
+    "acknowledged": false,
+    "synchronized": true,
+    "indeterminate": false,
+    "occurrenceId": "occurrence",
+    "lastPoint": null,
+    "lastSequence": "9007199254740993",
+    "identity": {
+      "projectId": "project",
+      "nodeId": "node",
+      "instanceId": "runtime",
+      "configRevision": "revision",
+      "streamId": "channel-connection"
+    },
+    "connection": {
+      "schemaVersion": 2,
+      "runtimeId": "runtime",
+      "sessionEpoch": "7",
+      "connected": false,
+      "observedTime": {
+        "seconds": "100",
+        "nanos": 0
+      },
+      "disconnectReason": "transport_disconnected",
+      "channel": {
+        "projectId": "project",
+        "configRevision": "revision",
+        "nodeId": "node",
+        "instanceId": "forward-instance",
+        "sessionEpoch": "7",
+        "sequence": "9007199254740993",
+        "sampledTime": {
+          "seconds": "90",
+          "nanos": 123456789
+        },
+        "requestId": "50eb1fd8-1334-442f-a228-897852c0898d",
+        "channel": {
+          "channelId": "channel",
+          "generation": "9007199254740995",
+          "state": "disconnected"
+        }
+      }
+    }
+  },
+  "transition": {
+    "transitionId": "transition",
+    "occurrenceId": "occurrence",
+    "projectId": "project",
+    "ruleId": "channel-loss",
+    "ruleVersion": "v1",
+    "configRevision": "revision",
+    "pointId": "point",
+    "kind": "activated",
+    "inputId": "channel-connection-delay",
+    "operatorId": "",
+    "sequence": "9007199254740993",
+    "identity": {
+      "projectId": "project",
+      "nodeId": "node",
+      "instanceId": "runtime",
+      "configRevision": "revision",
+      "streamId": "channel-connection"
+    },
+    "point": null,
+    "processedTime": {
+      "seconds": "101",
+      "nanos": 0
+    },
+    "connection": {
+      "schemaVersion": 2,
+      "runtimeId": "runtime",
+      "sessionEpoch": "7",
+      "connected": false,
+      "observedTime": {
+        "seconds": "100",
+        "nanos": 0
+      },
+      "disconnectReason": "transport_disconnected",
+      "channel": {
+        "projectId": "project",
+        "configRevision": "revision",
+        "nodeId": "node",
+        "instanceId": "forward-instance",
+        "sessionEpoch": "7",
+        "sequence": "9007199254740993",
+        "sampledTime": {
+          "seconds": "90",
+          "nanos": 123456789
+        },
+        "requestId": "50eb1fd8-1334-442f-a228-897852c0898d",
+        "channel": {
+          "channelId": "channel",
+          "generation": "9007199254740995",
+          "state": "disconnected"
+        }
+      }
+    }
+  }
+}

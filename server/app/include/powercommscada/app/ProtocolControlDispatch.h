@@ -4,6 +4,7 @@
 #include "powercommscada/transport/HttpTypes.h"
 #include <QPointer>
 namespace powercommscada::app {
+using ProtocolControlBeforeSend = std::function<bool(const control::ControlCommand &, const QJsonObject &)>;
 // Host must outlive the bounded worker call. resolve/current run on host's thread;
 // authorize runs on the calling worker, where its Repository is owned.
 QJsonObject dispatchProtocolControl(QObject *host,

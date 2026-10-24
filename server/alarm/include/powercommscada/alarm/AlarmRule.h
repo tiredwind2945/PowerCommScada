@@ -3,11 +3,12 @@
 #include "powercommscada/realtime/PointPartitionStore.h"
 
 #include <QByteArray>
+#include <QStringList>
 
 namespace powercommscada::alarm {
 
 enum class AlarmConditionKind {
-    BooleanEquals, DoublePointEquals, AnalogHigh, AnalogLow, QualityAbnormal, IntegerHigh, IntegerLow, HeartbeatTimeout, Compound,
+    BooleanEquals, DoublePointEquals, AnalogHigh, AnalogLow, QualityAbnormal, IntegerHigh, IntegerLow, HeartbeatTimeout, Compound, NodeConnectionLost, CrossPoint, ChannelConnectionLost,
 };
 
 enum class AlarmCombination { All, Any };
@@ -15,6 +16,11 @@ struct AlarmNumericCondition
 {
     AlarmConditionKind kind = AlarmConditionKind::AnalogHigh;
     double threshold = 0.0, hysteresis = 0.0;
+};
+
+struct AlarmInhibition
+{
+    QString ruleId, pointId, bindingId, channelId;
 };
 
 // An immutable rule from a trusted, published SCADA revision. This value is
@@ -33,11 +39,20 @@ struct AlarmRule
     QString severity, guidance; // Empty severity preserves legacy v1/v2 encoding.
     AlarmCombination combination = AlarmCombination::All;
     QVector<AlarmNumericCondition> conditions; // Compound only, same source type.
+    std::optional<AlarmInhibition> inhibition;
+    QVector<AlarmInhibition> inputs; // CrossPoint only; references ordinary rules.
+    struct CalculationSource { QString definitionSha256; QStringList dependencies; };
+    std::optional<CalculationSource> calculation;
+    QString timingPolicy; // Empty preserves the original center steady-clock policy.
 };
+inline bool observationMono(const AlarmRule &rule){return rule.timingPolicy==u"observationMonoV1";}
 
 enum class AlarmCondition { Normal, Abnormal, Indeterminate, Invalid };
 
+bool connectionAlarm(const AlarmRule &rule);
 AlarmConditionKind alarmRuleSourceKind(const AlarmRule &rule);
+QVector<AlarmInhibition> alarmRuleReferences(const AlarmRule &rule);
+bool ordinaryCompositeSource(const AlarmRule &rule);
 bool validateAlarmRule(const AlarmRule &rule);
 // Analog rules accept float64 only; source integer/counter/decimal semantics
 // are never silently rounded. Explicit integer rules accept int64 only.

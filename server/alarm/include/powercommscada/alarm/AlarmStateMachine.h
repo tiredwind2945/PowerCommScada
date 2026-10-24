@@ -2,6 +2,8 @@
 #include "powercommscada/identity/audit/AuditContext.h"
 
 #include "powercommscada/alarm/AlarmRule.h"
+#include "powercommscada/alarm/AlarmConnectionEvidence.h"
+#include "powercommscada/alarm/AlarmCompositeEvidence.h"
 #include <QJsonObject>
 
 namespace powercommscada::alarm {
@@ -37,6 +39,10 @@ struct AlarmTransition
     realtime::PointState point;
     realtime::UtcInstant processedTime;
     identity::audit::AuditContext auditContext;
+    std::optional<AlarmConnectionEvidence> connection;
+    std::optional<AlarmCompositeEvidence> composite;
+    std::optional<QJsonObject> calculationEvidence;
+    std::optional<QJsonObject> observationEvidence;
 };
 
 struct AlarmShelving
@@ -66,6 +72,10 @@ struct AlarmState
     std::optional<bool> pendingActive;
     std::optional<realtime::UtcInstant> pendingSince;
     std::optional<AlarmShelving> shelving;
+    std::optional<AlarmConnectionEvidence> connection;
+    std::optional<AlarmCompositeEvidence> composite;
+    std::optional<QJsonObject> calculationEvidence;
+    std::optional<QJsonObject> observationEvidence;
 };
 
 struct PreparedAlarmChange
@@ -103,6 +113,11 @@ public:
     // Trusted complete snapshot at a continuous input boundary. Clears delay
     // timers, establishes present state, and emits no historical events.
     PreparedAlarmChange prepareBoundary(const AlarmInput &boundary) const;
+    PreparedAlarmChange prepareCalculated(const QJsonObject &evidence,
+        realtime::UtcInstant processedTime, bool boundary = false) const;
+    PreparedAlarmChange prepareComposite(const AlarmCompositeEvidence &,const realtime::PointPartitionIdentity &,
+        quint64 sequence,realtime::UtcInstant processedTime,bool boundary=false,bool elapsed=false) const;
+    PreparedAlarmChange prepareConnection(const AlarmConnectionEvidence &, realtime::UtcInstant processedTime) const;
     // Only observations already accepted by the upstream continuous-stream
     // gate enter here. Other points can consume intervening source sequences;
     // an upstream gap must explicitly call prepareStale().
@@ -131,6 +146,9 @@ public:
     bool restoreStale(const QByteArray &bytes);
 
 private:
+    friend class ObservationRecovery;
+    friend class ObservationMonoMachine;
+    friend class AlarmRuntimeProcessor;
     PreparedAlarmChange candidate() const;
     PreparedAlarmChange finish(PreparedAlarmChange prepared) const;
     bool inputMatches(const AlarmInput &) const;

@@ -1,5 +1,5 @@
 import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
-import {validId, validUnsigned, validTime, validPoint, rangeFields, channelKeyFor} from './model.mjs';
+import {validId, validUnsigned, validTime, validPoint, rangeFields, channelKeyFor, validCalculatedHistory, historyProjection, normalizeHistorySample} from './model.mjs';
 const text = (value, maximum) => typeof value === 'string' && value.length <= maximum;
 const revision = value => value === '' || value === null || validId(value);
 const cursor = (value, after, items, key) => value === null || text(value, 200) && items.length > 0 && value === items.at(-1)[key] && value !== after;
@@ -43,7 +43,7 @@ export function createDataClient(context = {}, fetcher = globalThis.fetch) {
     if (body?.schemaVersion !== 1 || body.purpose !== (context.purpose || 'realtime') || fields.projectId && body.projectId !== fields.projectId || !Array.isArray(body[list]) || body[list].length > (fields.limit || 32)) fail('运行目录返回范围不匹配。');
     if (fields.projectId && (!revision(body.activeRevisionId) || fields.expectedActiveRevisionId && body.activeRevisionId !== fields.expectedActiveRevisionId)) fail('运行目录版本已变化，请重新读取。');
   }
-  const validSample = (sample, pointId) => sample && validId(sample.nodeId) && validId(sample.streamId) && validId(sample.configRevision) && validUnsigned(sample.sequence) && validPoint(sample.point, pointId);
+  const validSample = (sample, pointId) => sample?.sourceKind === 'calculated' ? validCalculatedHistory(sample, pointId) && sample.projectId === context.projectId : sample && validId(sample.nodeId) && validId(sample.streamId) && validId(sample.configRevision) && validUnsigned(sample.sequence) && validPoint(sample.point, pointId);
   function checkRange(body, range) {
     if (body.schemaVersion !== 1 || body.projectId !== context.projectId || !validTime(body.from) || !validTime(body.through) || body.from.seconds !== range.from.seconds || body.from.nanos !== range.from.nanos || body.through.seconds !== range.through.seconds || body.through.nanos !== range.through.nanos) fail('历史返回范围或时间不匹配。');
   }
@@ -66,7 +66,7 @@ export function createDataClient(context = {}, fetcher = globalThis.fetch) {
       const body = await request(`/api/v1/runtime/catalog/points?${catalogQuery(fields)}`, {signal});
       checkCatalog(body, fields, 'points');
       if (fields.exactPointId && (body.points.length > 1 || body.points.some(point => point.pointId !== fields.exactPointId) || body.nextAfterPointId !== null)) fail('精确点位目录返回范围不匹配。');
-      if (body.points.some(item => !validId(item.pointId) || !text(item.name, 200) || !text(item.unit, 32) || !text(item.valueKind, 32) || !revision(item.metadataRevisionId) || typeof item.metadataUnavailable !== 'boolean' || !['active', 'disabled', 'unbound', 'ambiguous', 'archived'].includes(item.sourceStatus) || typeof item.canReadRealtime !== 'boolean' || typeof item.canReadHistory !== 'boolean' || !Array.isArray(item.sources) || item.sources.length > 64 || item.sources.some(source => !validId(source.nodeId) || !validId(source.channelId) || !validId(source.bindingId) || typeof source.enabled !== 'boolean') || !Array.isArray(item.historySources) || item.historySources.length > 2 || new Set(item.historySources).size !== item.historySources.length || item.historySources.some(source => !['realtime', 'events'].includes(source))) || new Set(body.points.map(item => item.pointId)).size !== body.points.length || !cursor(body.nextAfterPointId, fields.afterPointId, body.points, 'pointId')) fail('点位目录或游标无效。');
+      if (body.points.some(item => !validId(item.pointId) || !text(item.name, 200) || !text(item.unit, 32) || !text(item.valueKind, 32) || !revision(item.metadataRevisionId) || typeof item.metadataUnavailable !== 'boolean' || !['active', 'disabled', 'unbound', 'ambiguous', 'archived', 'calculated'].includes(item.sourceStatus) || typeof item.canReadRealtime !== 'boolean' || typeof item.canReadHistory !== 'boolean' || !Array.isArray(item.sources) || item.sources.length > 64 || item.sources.some(source => !validId(source.nodeId) || !validId(source.channelId) || !validId(source.bindingId) || typeof source.enabled !== 'boolean') || !Array.isArray(item.historySources) || item.historySources.length > 2 || new Set(item.historySources).size !== item.historySources.length || item.historySources.some(source => !['realtime', 'events'].includes(source))) || new Set(body.points.map(item => item.pointId)).size !== body.points.length || !cursor(body.nextAfterPointId, fields.afterPointId, body.points, 'pointId')) fail('点位目录或游标无效。');
       if (!ordered(body.points, 'pointId', fields.afterPointId) || context.purpose !== 'history' && fields.channelKey && body.points.some(point => !point.sources.some(source => channelKeyFor(source) === fields.channelKey))) fail('点位目录通道或分页范围无效。');
       return body;
     },
@@ -77,24 +77,81 @@ export function createDataClient(context = {}, fetcher = globalThis.fetch) {
     async history(pointId, source, range, after, signal, limit = 100) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ScadaApiError(400, '历史单页预算须为1至100条。');
       const fields = {projectId: context.projectId, pointId, ...rangeFields(range), limit: String(limit)};
-      if (after) for (const key of ['seconds', 'nanos', 'nodeId', 'instanceId', 'streamId', 'sessionEpoch', 'sequence']) if (key in after) fields[`after${key[0].toUpperCase()}${key.slice(1)}`] = String(after[key]);
+      if (after) for (const key of ['seconds', 'nanos', 'nodeId', 'instanceId', 'streamId', 'sessionEpoch', 'sourceKind', 'executionId', 'sequence']) if (key in after) fields[`after${key[0].toUpperCase()}${key.slice(1)}`] = String(after[key]);
       const body = await request(`/api/v1/history/${source === 'events' ? 'events' : 'points'}?${queryString(new URLSearchParams(fields))}`, {signal});
       checkRange(body, range);
       if (body.pointId !== pointId || !Array.isArray(body.samples) || body.samples.length > limit || typeof body.truncated !== 'boolean') fail('历史记录范围不匹配。');
-      const samples = source === 'events' ? body.samples.map(sample => ({...sample, point: sample.event, sequence: sample.event?.sequence, configRevision: sample.event?.effectiveConfigRevision, inputSource: 'events'})) : body.samples.map(sample => ({...sample, inputSource: 'realtime'}));
-      if (samples.some(sample => !validSample(sample, pointId) || source === 'events' && (sample.projectId !== context.projectId || sample.event.eventKind !== 'pointTransition' || !validId(sample.event.eventId)) || source !== 'events' && (!validId(sample.instanceId) || !validUnsigned(sample.sessionEpoch)))) fail('历史记录类型或来源无效。');
+      const samples = source === 'events' ? body.samples.map(sample => ({...sample, point: sample.event, sequence: sample.event?.sequence, configRevision: sample.event?.effectiveConfigRevision, inputSource: 'events'})) : body.samples.map(sample => {if (!validSample(sample, pointId) || sample.sourceKind !== 'calculated' && (!validId(sample.instanceId) || !validUnsigned(sample.sessionEpoch))) fail('历史记录类型或来源无效。');return normalizeHistorySample(sample);});
+      if (source === 'events' && samples.some(sample => !validSample(sample, pointId) || (sample.projectId !== context.projectId || sample.event.eventKind !== 'pointTransition' || !validId(sample.event.eventId)) )) fail('历史记录类型或来源无效。');
       const next = body.nextAfter ?? null;
-      if (!body.truncated && next !== null || body.truncated && !samples.length || next && (!validTime(next) || !validId(next.nodeId) || !validId(next.streamId) || !validUnsigned(next.sequence) || source !== 'events' && (!validId(next.instanceId) || !validUnsigned(next.sessionEpoch)))) fail('历史分页游标无效。');
+      if (!body.truncated && next !== null || body.truncated && !samples.length || next && (!validTime(next) || !validUnsigned(next.sequence) || (next.sourceKind === 'calculated' ? source === 'events' || !validId(next.executionId) : !validId(next.nodeId) || !validId(next.streamId) || source !== 'events' && (!validId(next.instanceId) || !validUnsigned(next.sessionEpoch))))) fail('历史分页游标无效。');
       if (samples.some(sample => instant(sample.point.receivedTime) < instant(range.from) || instant(sample.point.receivedTime) >= instant(range.through)) || next && (instant(next) < instant(range.from) || instant(next) >= instant(range.through) || after && JSON.stringify(next) === JSON.stringify(after))) fail('历史记录或游标超出时间范围。');
       return {...body, samples, nextAfter: next};
+    },
+    async retention(pointId, kind, operationId, signal) {
+      const fields = {projectId: context.projectId, pointId, kind, ...(operationId ? {operationId} : {})};
+      const body = await request(`/api/v1/history/retention?${queryString(new URLSearchParams(fields))}`, {signal});
+      if (body?.schemaVersion !== 1 || body.projectId !== context.projectId || body.pointId !== pointId || body.kind !== kind || !body.result || typeof body.result !== 'object') fail('保留查询范围不匹配。');
+      if (operationId && (body.result.recordId !== operationId || body.result.pointId !== pointId || body.result.kind !== kind || !['planned', 'completed', 'archived'].includes(body.result.payload?.state))) fail('清理操作回执不匹配。');
+      if (!operationId && (typeof body.result.enabled !== 'boolean' || !validUnsigned(body.result.rowVersion) || !Number.isInteger(body.result.retentionDays) || body.result.retentionDays < 1 || body.result.retentionDays > 36500 || !Array.isArray(body.result.blockers) || body.result.blockers.some(code => !['persistentPin', 'unfinishedEventConsumer', 'unfinishedPackageOrRecovery', 'retentionDisabled'].includes(code)) || typeof body.result.cleanupEligible !== 'boolean')) fail('保留配置或保护状态无效。');
+      if (!operationId && ((!validUnsigned(body.result.retainedRows) || !validUnsigned(body.result.retainedPayloadBytes)) || body.result.retainedFrom !== null && !validTime(body.result.retainedFrom) || body.result.cleanupEligible !== (body.result.blockers.length === 0) || typeof body.result.baselinePresent !== 'boolean' || body.result.baselinePresent && !/^[a-f0-9]{64}$/.test(body.result.baselineSha256 || '') || !Array.isArray(body.result.consumerWatermarks) || body.result.consumerWatermarks.length > 64 || body.result.consumerWatermarks.some(item => !validId(item.nodeId) || !validId(item.streamId) || !validUnsigned(item.sourceNext) || !validUnsigned(item.historyNext) || !validUnsigned(item.alarmNext)))) fail('保留水位或已保留数据盘点无效。');
+      return body.result;
+    },
+    async retentionAction(pointId, kind, action, fields, signal) {
+      if (!context.csrfToken || !['configure', 'prepare', 'execute'].includes(action)) throw new ScadaApiError(400, '保留维护会话或动作无效。');
+      const body = await request('/api/v1/history/retention', {method: 'POST', signal, headers: {'Content-Type': 'application/json', 'X-CSRF-Token': context.csrfToken}, body: JSON.stringify({schemaVersion: 1, projectId: context.projectId, pointId, kind, action, ...fields})});
+      if (body?.schemaVersion !== 1 || body.projectId !== context.projectId || body.pointId !== pointId || body.kind !== kind || !body.result || typeof body.result !== 'object' || fields.operationId && (body.result.recordId !== fields.operationId || body.result.pointId !== pointId || body.result.kind !== kind || !['planned', 'completed'].includes(body.result.payload?.state))) fail('保留操作结果未知，请查询原操作。');
+      return body.result;
+    },
+    async snapshotExport(pointId, source, range, signal) {
+      const kind = source === 'events' ? 'soe' : 'history';
+      const fields = {projectId: context.projectId, pointId, ...rangeFields(range), limit: '500'};
+      const body = await request(`/api/v1/history/${kind === 'soe' ? 'events' : 'points'}-export?${queryString(new URLSearchParams(fields))}`, {signal});
+      checkRange(body, range);
+      if (body.kind !== kind || body.pointId !== pointId || body.complete !== true || body.snapshotConsistency !== 'repeatableRead' || body.timeZone !== 'UTC' || !['received', 'receivedOrCalculated'].includes(body.timeBasis) || typeof body.generatedAt !== 'string' || !Number.isFinite(Date.parse(body.generatedAt)) || !text(body.producerVersion, 64) || !body.producerVersion || !Number.isInteger(body.pageCount) || body.pageCount < 1 || body.pageCount > 64 || !Array.isArray(body.samples) || body.samples.length > 32000 || body.sampleCount !== body.samples.length || new TextEncoder().encode(JSON.stringify(body)).length > 16 * 1024 * 1024) fail('导出快照不完整或超出预算。');
+      const identities = new Set();
+      for (const original of body.samples) {
+        const sample = kind === 'soe' ? {...original, point: original.event, sequence: original.event?.sequence, configRevision: original.event?.effectiveConfigRevision} : original;
+        if (!validSample(sample, pointId) || kind === 'soe' && (original.projectId !== context.projectId || original.event?.eventKind !== 'pointTransition' || !validId(original.event?.eventId)) || kind === 'history' && sample.sourceKind !== 'calculated' && (!validId(sample.instanceId) || !validUnsigned(sample.sessionEpoch)) || instant(historyProjection(sample).receivedTime) < instant(range.from) || instant(historyProjection(sample).receivedTime) >= instant(range.through)) fail('导出样本的类型、来源或时间无效。');
+        const identity = sample.sourceKind === 'calculated' ? JSON.stringify(['calculated', sample.pointId, sample.executionId, sample.sequence]) : JSON.stringify([sample.nodeId, sample.instanceId, sample.streamId, sample.sessionEpoch, sample.sequence]);
+        if (identities.has(identity)) fail('导出快照含重复样本。'); identities.add(identity);
+      }
+      return body;
+    },
+    async aggregate(pointId, range, bucketSeconds, gapSeconds, signal) {
+      if (!Number.isInteger(bucketSeconds) || bucketSeconds < 1 || bucketSeconds > 31 * 86400 || !Number.isInteger(gapSeconds) || gapSeconds < 1 || gapSeconds > 3650 * 86400) throw new ScadaApiError(400, '聚合分桶或缺测间隔无效。');
+      const fields = {projectId: context.projectId, pointId, ...rangeFields(range), limit: '500', bucketSeconds: String(bucketSeconds), gapSeconds: String(gapSeconds)};
+      const body = await request(`/api/v1/history/aggregate?${queryString(new URLSearchParams(fields))}`, {signal});
+      checkRange(body, range);
+      if (body.pointId !== pointId || body.complete !== true || body.snapshotConsistency !== 'repeatableRead' || !['received', 'receivedOrCalculated'].includes(body.timeBasis) || body.bucketSeconds !== bucketSeconds || body.maximumGapSeconds !== gapSeconds || !validUnsigned(body.scannedCount) || !Array.isArray(body.buckets) || !body.buckets.length || body.buckets.length > 512) fail('聚合结果范围或完整性无效。');
+      let previous = instant(range.from), count = 0n, segments = 0;
+      const samples = [];
+      for (const bucket of body.buckets) {
+        if (!validTime(bucket.from) || !validTime(bucket.through) || instant(bucket.from) !== previous || instant(bucket.through) <= previous || instant(bucket.through) > instant(range.through) || !validUnsigned(bucket.count) || bucket.missing !== (bucket.count === '0') || !Array.isArray(bucket.segments)) fail('聚合桶边界或缺测标记无效。');
+        previous = instant(bucket.through); let bucketCount = 0n;
+        for (const segment of bucket.segments) {
+          if (!validUnsigned(segment.count) || segment.count === '0' || typeof segment.numeric !== 'boolean' || !Array.isArray(segment.representatives) || !segment.representatives.length || segment.representatives.length > 4) fail('聚合断点证据无效。');
+          const witness = sample => validSample(sample, pointId) && (sample.sourceKind === 'calculated' || validId(sample.instanceId) && validUnsigned(sample.sessionEpoch)) && instant(historyProjection(sample).receivedTime) >= instant(bucket.from) && instant(historyProjection(sample).receivedTime) < instant(bucket.through) && segment.representatives.some(item => JSON.stringify(item) === JSON.stringify(sample));
+          if (segment.numeric ? !witness(segment.minimum) || !witness(segment.maximum) : segment.minimum !== null || segment.maximum !== null) fail('聚合极值的类型或来源无效。');
+          segments++; bucketCount += BigInt(segment.count);
+          for (const sample of segment.representatives) {
+            if (!validSample(sample, pointId) || sample.sourceKind !== 'calculated' && (!validId(sample.instanceId) || !validUnsigned(sample.sessionEpoch)) || instant(historyProjection(sample).receivedTime) < instant(bucket.from) || instant(historyProjection(sample).receivedTime) >= instant(bucket.through)) fail('聚合代表样本无效。');
+            samples.push(normalizeHistorySample(sample));
+          }
+        }
+        if (bucketCount !== BigInt(bucket.count)) fail('聚合桶计数与分段不一致。');
+        count += bucketCount;
+      }
+      if (previous !== instant(range.through) || count !== BigInt(body.scannedCount) || segments > 1024) fail('聚合扫描或断点计数不完整。');
+      return {...body, samples, nextAfter: null, truncated: false, aggregationBuckets: body.buckets};
     },
     async trends(pointIds, range, signal) {
       const fields = {projectId: context.projectId, pointIds: pointIds.join(','), ...rangeFields(range), maxSamples: '100', sampling: 'raw'};
       const body = await request(`/api/v1/history/trends?${queryString(new URLSearchParams(fields))}`, {signal});
       checkRange(body, range);
       if (!Array.isArray(body.series) || body.series.length !== pointIds.length || body.series.reduce((total, series) => total + (series.samples?.length || 0), 0) > 100 || new Set(body.series.map(series => series.pointId)).size !== pointIds.length || body.series.some(series => !pointIds.includes(series.pointId) || typeof series.truncated !== 'boolean' || !Array.isArray(series.samples) || series.samples.some(sample => !validSample(sample, series.pointId)))) fail('多点历史返回范围或类型不匹配。');
-      if (body.series.some(series => series.samples.some(sample => instant(sample.point.receivedTime) < instant(range.from) || instant(sample.point.receivedTime) >= instant(range.through)))) fail('多点历史样本超出时间范围。');
-      return {...body, series: body.series.map(series => ({...series, samples: series.samples.map(sample => ({...sample, inputSource: 'realtime'}))}))};
+      if (body.series.some(series => series.samples.some(sample => instant(historyProjection(sample).receivedTime) < instant(range.from) || instant(historyProjection(sample).receivedTime) >= instant(range.through)))) fail('多点历史样本超出时间范围。');
+      return {...body, series: body.series.map(series => ({...series, samples: series.samples.map(normalizeHistorySample)}))};
     }
   };
 }

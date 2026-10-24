@@ -10,6 +10,8 @@
 #include "powercommscada/identity/Session.h"
 
 #include <QJsonArray>
+#include <QCoreApplication>
+#include <QJsonDocument>
 #include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QHash>
@@ -20,11 +22,13 @@
 #include <QStringList>
 #include <QUrl>
 #include <QThread>
+#include <QFutureWatcher>
 
 #include <algorithm>
 #include <memory>
 #include <optional>
 #include <tuple>
+#include <limits>
 
 namespace powercommscada::app {
 namespace {
@@ -33,7 +37,7 @@ std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request, bo
 {
     if (!request.body.isEmpty() || request.query.size() > 900) return std::nullopt;
     const auto fields = request.query.split(u'&', Qt::KeepEmptyParts);
-    if (fields.size() != 7 && fields.size() != (events ? 12 : 14)) return std::nullopt;
+    if (fields.size() != 7 && fields.size() != (events ? 12 : 14) && (events || fields.size()!=12)) return std::nullopt;
     QHash<QString, QString> values;
     QSet<QString> keys{QStringLiteral("projectId"), QStringLiteral("pointId"),
         QStringLiteral("fromSeconds"), QStringLiteral("fromNanos"),
@@ -41,8 +45,8 @@ std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request, bo
         QStringLiteral("limit"), QStringLiteral("afterSeconds"),
         QStringLiteral("afterNanos"), QStringLiteral("afterNodeId"),
         QStringLiteral("afterInstanceId"), QStringLiteral("afterStreamId"),
-        QStringLiteral("afterSessionEpoch"), QStringLiteral("afterSequence")};
-    if (events) { keys.remove(QStringLiteral("afterInstanceId"));
+        QStringLiteral("afterSessionEpoch"), QStringLiteral("afterSequence"),QStringLiteral("afterSourceKind"),QStringLiteral("afterExecutionId")};
+    if (events) { keys.remove(QStringLiteral("afterSourceKind"));keys.remove(QStringLiteral("afterExecutionId"));keys.remove(QStringLiteral("afterInstanceId"));
                   keys.remove(QStringLiteral("afterSessionEpoch")); }
     for (const auto &field : fields) {
         const qsizetype split = field.indexOf(u'=');
@@ -93,6 +97,13 @@ std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request, bo
             || values.contains(QStringLiteral("afterStreamId"))
             || values.contains(QStringLiteral("afterSessionEpoch"))
             || values.contains(QStringLiteral("afterSequence"))) return std::nullopt;
+    } else if(!events&&values.contains("afterSourceKind")) {
+        history::HistorySampleCursor after;after.sourceKind=QStringLiteral("calculated");after.executionId=values["afterExecutionId"];
+        bool sequenceOk=false;after.sequence=values["afterSequence"].toULongLong(&sequenceOk);
+        if(fields.size()!=12||values["afterSourceKind"]!=u"calculated"||!id.match(after.executionId).hasMatch()||!sequenceOk||!after.sequence||QString::number(after.sequence)!=values["afterSequence"]
+            ||!parseSeconds(u"afterSeconds",&after.receivedTime.seconds)||!parseNanos(u"afterNanos",&after.receivedTime.nanos)
+            ||std::tie(after.receivedTime.seconds,after.receivedTime.nanos)<std::tie(query.from.seconds,query.from.nanos)||std::tie(after.receivedTime.seconds,after.receivedTime.nanos)>=std::tie(query.through.seconds,query.through.nanos))return std::nullopt;
+        query.after=after;
     } else {
         history::HistorySampleCursor after;
         after.nodeId = values.value(QStringLiteral("afterNodeId"));
@@ -123,6 +134,14 @@ std::optional<HistoryQuery> parseQuery(const transport::HttpRequest &request, bo
         else query.after = std::move(after);
     }
     return query;
+}
+
+bool boundedWindow(realtime::UtcInstant from, realtime::UtcInstant through, qint64 maximum = 31LL * 86400)
+{
+    if (through.seconds < std::numeric_limits<qint64>::min() + maximum) return true;
+    if (from.seconds < through.seconds - maximum) return false;
+    const auto delta = through.seconds - from.seconds;
+    return delta < maximum || (delta == maximum && through.nanos <= from.nanos);
 }
 
 struct TrendQuery
@@ -248,24 +267,21 @@ QJsonObject instant(realtime::UtcInstant value)
 
 history::HistorySampleCursor cursorOf(const history::HistorySample &sample)
 {
-    return {sample.point.receivedTime, sample.identity.nodeId,
-            sample.identity.instanceId, sample.identity.streamId,
-            sample.sessionEpoch, sample.sequence};
+    history::HistorySampleCursor result{sample.point.receivedTime, sample.identity.nodeId,sample.identity.instanceId,sample.identity.streamId,sample.sessionEpoch,sample.sequence};
+    if(sample.calculated){result.sourceKind=QStringLiteral("calculated");result.executionId=(*sample.calculated)["executionId"].toString();}return result;
 }
 
 bool cursorBefore(const history::HistorySampleCursor &left,
                   const history::HistorySampleCursor &right)
 {
-    return std::tie(left.receivedTime.seconds, left.receivedTime.nanos,
-                    left.nodeId, left.instanceId, left.streamId,
-                    left.sessionEpoch, left.sequence)
-         < std::tie(right.receivedTime.seconds, right.receivedTime.nanos,
-                    right.nodeId, right.instanceId, right.streamId,
-                    right.sessionEpoch, right.sequence);
+    const auto a=std::tuple(left.receivedTime.seconds,left.receivedTime.nanos,left.sourceKind==u"calculated"),b=std::tuple(right.receivedTime.seconds,right.receivedTime.nanos,right.sourceKind==u"calculated");
+    if(a!=b)return a<b;if(left.sourceKind==u"calculated")return std::tie(left.executionId,left.sequence)<std::tie(right.executionId,right.sequence);
+    return std::tie(left.nodeId,left.instanceId,left.streamId,left.sessionEpoch,left.sequence)<std::tie(right.nodeId,right.instanceId,right.streamId,right.sessionEpoch,right.sequence);
 }
 
 QJsonObject cursorJson(const history::HistorySampleCursor &cursor)
 {
+    if(cursor.sourceKind==u"calculated")return {{"seconds",QString::number(cursor.receivedTime.seconds)},{"nanos",int(cursor.receivedTime.nanos)},{"sourceKind","calculated"},{"executionId",cursor.executionId},{"sequence",QString::number(cursor.sequence)}};
     return {{QStringLiteral("seconds"), QString::number(cursor.receivedTime.seconds)},
             {QStringLiteral("nanos"), static_cast<int>(cursor.receivedTime.nanos)},
             {QStringLiteral("nodeId"), cursor.nodeId},
@@ -282,7 +298,8 @@ bool validRows(const QVector<history::HistorySample> &rows,
     auto previous = query.after;
     for (const auto &sample : rows) {
         const auto position = cursorOf(sample);
-        if (sample.identity.projectId != query.projectId
+        QByteArray checked;
+        if (!history::HistorySampleCodec::encode(sample,&checked)||sample.identity.projectId != query.projectId
             || sample.point.pointId != query.pointId
             || position.receivedTime.seconds < query.from.seconds
             || (position.receivedTime.seconds == query.from.seconds
@@ -298,6 +315,7 @@ bool validRows(const QVector<history::HistorySample> &rows,
 
 QJsonObject sampleJson(const history::HistorySample &sample)
 {
+    if(sample.calculated)return *sample.calculated;
     return {{QStringLiteral("nodeId"), sample.identity.nodeId},
             {QStringLiteral("instanceId"), sample.identity.instanceId},
             {QStringLiteral("configRevision"), sample.identity.configRevision},
@@ -307,6 +325,9 @@ QJsonObject sampleJson(const history::HistorySample &sample)
             {QStringLiteral("point"), pointStateJson(sample.point)}};
 }
 
+void collectCalculated(const QVector<history::HistorySample> &rows,const std::shared_ptr<QHash<QString,QStringList>> &groups) {
+    if(!groups)return;for(const auto &sample:rows)if(sample.calculated){auto &ids=(*groups)[sample.point.pointId];for(const auto &value:(*sample.calculated)["dependencies"].toArray())if(!ids.contains(value.toString()))ids.append(value.toString());}
+}
 }  // namespace
 
 namespace {
@@ -372,21 +393,27 @@ HistoryQueryHttpApi::HistoryQueryHttpApi(identity::BoundedAuthenticationWorker &
 {
     m_pool.setMaxThreadCount(2);
     m_pool.setExpiryTimeout(-1);
+    m_retentionTimer.setTimerType(Qt::PreciseTimer);
+    m_retentionTimer.setInterval(history::RetentionTaskBudget::MinimumChunkIntervalMilliseconds);
+    connect(&m_retentionTimer,&QTimer::timeout,this,&HistoryQueryHttpApi::runRetentionTasks);m_retentionTimer.start();
 }
 
 HistoryQueryHttpApi::~HistoryQueryHttpApi() { stop(); }
 
 void HistoryQueryHttpApi::resume()
 {
+    m_retentionTimer.start();
     QMutexLocker lock(&m_mutex);
     m_stopping = false;
 }
 
 void HistoryQueryHttpApi::stop()
 {
+    m_retentionTimer.stop();m_retentionRuns.clear();
     {
         QMutexLocker lock(&m_mutex);
         m_stopping = true;
+        m_retentionSlots.clear();
     }
     m_pool.waitForDone();
 }
@@ -411,7 +438,9 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryEvents(
 
 QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
     const transport::HttpRequest &request, QString projectId, QStringList pointIds,
-    bool trend, ReadOperation operation)
+    bool trend, ReadOperation operation, QString exportPermission,
+    std::shared_ptr<identity::CurrentSessionResult> sessionSink,
+    std::shared_ptr<QHash<QString,QStringList>> calculatedClosures)
 {
     const auto context = session_http::responseContext(request);
     auto token = sessionCookie(request);
@@ -437,7 +466,7 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
     const QDeadlineTimer deadline(MaximumTaskMilliseconds);
     m_pool.start([this, promise, context, projectId = std::move(projectId),
                   pointIds = std::move(pointIds), operation = std::move(operation),
-                  unavailable, deadline, rawToken = QString::fromLatin1(token)]() mutable {
+                  unavailable, deadline, calculatedClosures=std::move(calculatedClosures), sessionSink = std::move(sessionSink), exportPermission = std::move(exportPermission), rawToken = QString::fromLatin1(token)]() mutable {
         struct TaskEnd {
             HistoryQueryHttpApi *self;
             QString &token;
@@ -449,8 +478,10 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
         } end{this, rawToken};
         QVector<identity::ScopeGraphStamp> scopeStamps;
         identity::CurrentSessionResult latestScopeSession;
+        bool authorizationUnavailable=false;
         const Reauthorize authorize = [&]() -> std::optional<transport::HttpResponse> {
             const auto authUnavailable = [&] {
+                authorizationUnavailable=true;
                 return error(context, 503, QStringLiteral("AUTH_UNAVAILABLE"),
                     QStringLiteral("认证服务暂不可用"));
             };
@@ -458,6 +489,7 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 QMutexLocker lock(&m_mutex);
                 if (m_stopping || deadline.hasExpired()) return unavailable();
             }
+            if(authorizationUnavailable)return authUnavailable();
             identity::CurrentSessionResult current;
             try {
                 auto submitted = m_auth.submit(identity::CurrentSessionRequest{rawToken, {}, false});
@@ -487,9 +519,37 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 return authUnavailable();
             if (!m_scopeAccess.capture(projectId, scopeStamps) || !m_scopeAccess.current(scopeStamps))
                 return error(context, 403, QStringLiteral("HISTORY_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
+            if(pointIds.isEmpty()){
+                if(!exportPermission.startsWith(u"history.retention."))return error(context,403,"HISTORY_ACCESS_DENIED","请求缺少点范围");
+                const identity::ResourceContext resource{projectId,{{identity::ScopeType::Project,projectId}}};const identity::AuthorizationEvaluator evaluator;bool allowed=false;
+                for(const auto &binding:session.authorization.bindings){if(binding.scopeType!=identity::ScopeType::Project)continue;const QVector<identity::RoleBinding> one{binding};if(evaluator.allows(session.user.userId,one,u"history.read",resource,now)&&evaluator.allows(session.user.userId,one,exportPermission,resource,now)&&(exportPermission!=u"history.retention.execute"||evaluator.allows(session.user.userId,one,u"history.retention.manage",resource,now))){allowed=true;break;}}
+                if(!allowed)return error(context,403,"HISTORY_ACCESS_DENIED","无权管理工程保留范围");
+            }
             for (const auto &pointId : pointIds) {
-                if (!m_scopeAccess.allows(session.user.userId, session.authorization.bindings,
-                        u"history.read", projectId, pointId, now))
+                bool allowed = false;
+                if(calculatedClosures&&calculatedClosures->contains(pointId)) {
+                    QStringList ids=calculatedClosures->value(pointId);ids.prepend(pointId);
+                    const identity::AuthorizationEvaluator evaluator;
+                    for(const auto &binding:session.authorization.bindings){const QVector<identity::RoleBinding> one{binding};bool covers=true;
+                        for(const auto &id:ids){const auto resource=m_scopeAccess.point(projectId,id);
+                            if(!resource||(exportPermission.isEmpty()?!m_scopeAccess.allows(session.user.userId,one,u"history.read",projectId,id,now):!evaluator.allows(session.user.userId,one,u"history.read",*resource,now)||!evaluator.allows(session.user.userId,one,exportPermission,*resource,now))){covers=false;break;}}
+                        if(covers){allowed=true;break;}
+                    }
+                }
+                else if (exportPermission.isEmpty()) allowed = m_scopeAccess.allows(session.user.userId,
+                    session.authorization.bindings, u"history.read", projectId, pointId, now);
+                else if (const auto resource = m_scopeAccess.point(projectId, pointId)) {
+                    const identity::AuthorizationEvaluator evaluator;
+                    const QString read = exportPermission == u"event.export" ? QStringLiteral("event.read") : QStringLiteral("history.read");
+                    for (const auto &binding : session.authorization.bindings) {
+                        if (exportPermission.startsWith(u"history.retention.") && binding.scopeType != identity::ScopeType::Project) continue;
+                        const QVector<identity::RoleBinding> one{binding};
+                        if (evaluator.allows(session.user.userId, one, read, *resource, now)
+                            && evaluator.allows(session.user.userId, one, exportPermission, *resource, now)
+                            && (exportPermission != u"history.retention.execute" || evaluator.allows(session.user.userId,one,u"history.retention.manage",*resource,now))) { allowed = true; break; }
+                    }
+                }
+                if (!allowed)
                     return error(context, 403, QStringLiteral("HISTORY_ACCESS_DENIED"),
                         QStringLiteral("无权读取请求点位的历史"));
             }
@@ -498,6 +558,7 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 if (m_stopping || deadline.hasExpired()) return unavailable();
             }
             latestScopeSession = current;
+            if(sessionSink)*sessionSink=current;
             return std::nullopt;
         };
         transport::HttpResponse result = unavailable();
@@ -510,6 +571,19 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 if (const auto denied = authorize()) result = *denied;
             }
         } catch (...) { result = unavailable(); }
+        if (exportPermission.endsWith(u".export") && result.status == 200 && latestScopeSession.succeeded()) {
+            identity::audit::AuditEvent audit;
+            audit.projectId = projectId; audit.actorId = latestScopeSession.success->user.userId;
+            audit.action = exportPermission; audit.subjectType = QStringLiteral("point");
+            audit.subjectId = pointIds.value(0); audit.outcome = QStringLiteral("success");
+            audit.moduleId = QStringLiteral("history"); audit.occurredAtUtc = QDateTime::currentDateTimeUtc();
+            audit.context.requestId = context.requestId;
+            audit.context.sessionId = latestScopeSession.success->session.sessionId;
+            audit.context.authzVersion = latestScopeSession.success->user.authzVersion;
+            if (!m_exportAuditor || !m_exportAuditor(audit)) result = error(context, 503,
+                QStringLiteral("HISTORY_EXPORT_AUDIT_UNAVAILABLE"), QStringLiteral("导出审计未完成"));
+            else if (const auto denied = authorize()) result = *denied;
+        }
         if (latestScopeSession.succeeded() && !m_scopeAccess.protect(result, latestScopeSession, scopeStamps))
             result = error(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
         promise->addResult(std::move(result));
@@ -526,17 +600,25 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryImpl(
     if (!parsed) return QtFuture::makeReadyValueFuture(error(request, 400,
         QStringLiteral("HISTORY_QUERY_INVALID"), QStringLiteral("历史查询参数无效")));
     const auto context = session_http::responseContext(request);
+    auto closures=std::make_shared<QHash<QString,QStringList>>();
     return readAuthorized(request, parsed->projectId, {parsed->pointId}, false,
-        [this, context, query = *parsed, events](const Reauthorize &) {
+        [this, context, query = *parsed, events,closures](const Reauthorize &authorize) {
             HistoryQuery bounded = query;
             bounded.limit += 1;
-            if (events) return eventHistoryResponse(context, query, bounded, m_eventReader);
+            if (events) {
+                auto answer=eventHistoryResponse(context,query,bounded,m_eventReader);
+                if(answer.status!=200)return answer;
+                auto lower=retainedFrom(query,true);if(!lower)return error(context,503,QStringLiteral("HISTORY_RETENTION_UNAVAILABLE"),QStringLiteral("历史保留边界不可用"));
+                auto body=QJsonDocument::fromJson(answer.body).object();body["retainedFrom"]=lower.value();return response(body);
+            }
             if (!m_reader) return error(context, 503, QStringLiteral("HISTORY_QUERY_UNAVAILABLE"),
                 QStringLiteral("历史查询暂不可用"));
             const auto rows = m_reader(bounded);
             if (!rows || !validRows(rows.value(), bounded))
                 return error(context, 503, QStringLiteral("HISTORY_QUERY_UNAVAILABLE"),
                     QStringLiteral("历史查询暂不可用"));
+            collectCalculated(rows.value(),closures);if(const auto denied=authorize())return *denied;
+            auto lower=retainedFrom(query,false);if(!lower)return error(context,503,QStringLiteral("HISTORY_RETENTION_UNAVAILABLE"),QStringLiteral("历史保留边界不可用"));
             QJsonArray samples;
             const bool truncated = rows.value().size() > query.limit;
             const qsizetype count = std::min(rows.value().size(), query.limit);
@@ -550,8 +632,215 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::queryImpl(
                 {QStringLiteral("nextAfter"), truncated
                     ? QJsonValue(cursorJson(cursorOf(rows.value().at(count - 1))))
                     : QJsonValue(QJsonValue::Null)},
-                {QStringLiteral("samples"), samples}});
-        });
+                {QStringLiteral("retainedFrom"),lower.value()}, {QStringLiteral("samples"), samples}});
+        }, {}, {}, closures);
+}
+
+persistence::DbResult<QJsonValue> HistoryQueryHttpApi::retainedFrom(const HistoryQuery &query,bool events)
+{
+    using R=persistence::DbResult<QJsonValue>;
+    if(!m_retentionBackend)return R::success(QJsonValue(QJsonValue::Null)); // legacy test hosts without retention storage
+    auto repository=m_retentionBackend();if(!repository)return R::failure(repository.error());
+    auto state=repository.value()->boundary({query.projectId,query.pointId,events?QStringLiteral("soe"):QStringLiteral("history")});
+    if(!state)return R::failure(state.error());return R::success(state.value().value("retainedFrom"));
+}
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::retention(const transport::HttpRequest &request)
+{
+    const auto context=session_http::responseContext(request);const bool write=request.method==u"POST";
+    QJsonObject body;
+    if(write) {
+        if(!request.query.isEmpty()||request.body.size()>8192||!session_http::contentTypeIsJson(request)||!session_http::originAllowed(request,m_retentionPolicy))
+            return QtFuture::makeReadyValueFuture(error(context,403,QStringLiteral("HISTORY_RETENTION_ORIGIN_REJECTED"),QStringLiteral("保留请求来源无效")));
+        auto raw=sessionCookie(request);auto expected=session_http::csrfToken(raw);auto supplied=request.headers.value("x-csrf-token").toLatin1();
+        const bool csrf=!raw.isEmpty()&&session_http::constantTimeEqual(expected,supplied);session_http::wipe(raw);session_http::wipe(expected);session_http::wipe(supplied);
+        if(!csrf)return QtFuture::makeReadyValueFuture(error(context,403,QStringLiteral("AUTH_CSRF_REJECTED"),QStringLiteral("请求校验失败")));
+        const auto doc=QJsonDocument::fromJson(request.body);if(!doc.isObject())return QtFuture::makeReadyValueFuture(error(context,400,QStringLiteral("HISTORY_RETENTION_INVALID"),QStringLiteral("保留请求格式无效")));body=doc.object();
+    } else {
+        if(request.method!=u"GET"||!request.body.isEmpty()||request.query.size()>512)return QtFuture::makeReadyValueFuture(error(context,400,QStringLiteral("HISTORY_RETENTION_INVALID"),QStringLiteral("保留查询无效")));
+        for(const auto &field:request.query.split('&')) {const auto pair=field.split('=');if(pair.size()!=2||body.contains(pair[0]))return QtFuture::makeReadyValueFuture(error(context,400,QStringLiteral("HISTORY_RETENTION_INVALID"),QStringLiteral("保留查询无效")));body[pair[0]]=QUrl::fromPercentEncoding(pair[1].toLatin1());}
+    }
+    const history::HistoryRetentionKey key{body["projectId"].toString(),body["pointId"].toString(),body["kind"].toString()};
+    const QString action=write?body["action"].toString():body.contains("operationId")?QStringLiteral("operation"):QStringLiteral("inspect");
+    QSet<QString> required{"projectId","pointId","kind"};if(write){required.insert("schemaVersion");required.insert("action");}
+    if(action==u"configure")required.unite({"expectedRowVersion","enabled","retentionDays"});
+    else if(action==u"prepare")required.unite({"expectedRowVersion","operationId"});
+    else if(action==u"execute"||action==u"operation")required.insert("operationId");
+    else if(action!=u"inspect")required.clear();
+    const auto names=body.keys();bool numberOk=true;quint64 expectedVersion=0;
+    if(body.contains("expectedRowVersion")){expectedVersion=body["expectedRowVersion"].toString().toULongLong(&numberOk);numberOk=numberOk&&QString::number(expectedVersion)==body["expectedRowVersion"].toString();}
+    static const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
+    if(!history::validateHistoryRetentionKey(key)||required.isEmpty()||QSet<QString>(names.begin(),names.end())!=required||!numberOk
+        ||(write&&body["schemaVersion"]!=QJsonValue(1))||((action==u"execute"||action==u"prepare"||action==u"operation")&&!id.match(body["operationId"].toString()).hasMatch())
+        ||(action==u"configure"&&(!body["enabled"].isBool()||body["retentionDays"].toDouble()!=body["retentionDays"].toInt()||body["retentionDays"].toInt()<1||body["retentionDays"].toInt()>36500)))
+        return QtFuture::makeReadyValueFuture(error(context,400,QStringLiteral("HISTORY_RETENTION_INVALID"),QStringLiteral("保留字段或版本无效")));
+    auto session=std::make_shared<identity::CurrentSessionResult>();
+    return readAuthorized(request,key.projectId,{key.pointId},false,[this,context,key,action,body,expectedVersion,session](const Reauthorize &reauthorize) {
+        if(!m_retentionBackend)return error(context,503,QStringLiteral("HISTORY_RETENTION_UNAVAILABLE"),QStringLiteral("保留仓储未装配"));
+        auto repository=m_retentionBackend();if(!repository)return error(context,503,QStringLiteral("HISTORY_RETENTION_UNAVAILABLE"),QStringLiteral("保留仓储不可用"));
+        const history::HistoryRetentionAuthorizer authorize=[reauthorize,session] {
+            history::HistoryRetentionAuthorization result;if(reauthorize()||!session->succeeded())return result;
+            result.actorId=session->success->user.userId;result.sessionId=session->success->session.sessionId;result.authzVersion=session->success->user.authzVersion;result.allowed=true;return result;
+        };
+        if(action==u"execute"||action==u"operation") {
+            auto original=repository.value()->operation(key.projectId,body["operationId"].toString());
+            if(!original)return error(context,original.error().code==persistence::DbErrorCode::NotFound?404:503,QStringLiteral("HISTORY_RETENTION_OPERATION_UNAVAILABLE"),QStringLiteral("原操作尚不可用"));
+            if(original.value()["pointId"]!=key.pointId||original.value()["kind"]!=key.kind)return error(context,403,QStringLiteral("HISTORY_RETENTION_SCOPE_MISMATCH"),QStringLiteral("操作范围不匹配"));
+        }
+        persistence::DbResult<QJsonObject> result=action==u"inspect"?repository.value()->inspect(key)
+            :action==u"operation"?repository.value()->operation(key.projectId,body["operationId"].toString())
+            :action==u"configure"?repository.value()->configure(key,expectedVersion,body["enabled"].toBool(),quint32(body["retentionDays"].toInt()),authorize)
+            :action==u"prepare"?repository.value()->prepare(key,body["operationId"].toString(),expectedVersion,authorize)
+            :repository.value()->execute(key.projectId,body["operationId"].toString(),authorize);
+        if(!result) {const auto &failure=result.error();const int status=failure.code==persistence::DbErrorCode::PermissionDenied?403:failure.code==persistence::DbErrorCode::Conflict?409:failure.code==persistence::DbErrorCode::NotFound?404:503;return error(context,status,failure.diagnosticCode,failure.userMessage);}
+        if(action==u"operation"||action==u"execute")if(result.value()["pointId"]!=key.pointId||result.value()["kind"]!=key.kind)return error(context,403,QStringLiteral("HISTORY_RETENTION_SCOPE_MISMATCH"),QStringLiteral("操作范围不匹配"));
+        return response({{"schemaVersion",1},{"projectId",key.projectId},{"pointId",key.pointId},{"kind",key.kind},{"result",result.value()}});
+    },action==u"execute"?QStringLiteral("history.retention.execute"):QStringLiteral("history.retention.manage"),session);
+}
+
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::aggregate(const transport::HttpRequest &request)
+{
+    auto stripped = request; QStringList fields; quint32 bucketSeconds=0,gapSeconds=0;
+    bool valid=true;
+    for(const auto &field:request.query.split('&')) {
+        const auto pair=field.split('=');
+        if(pair.size()==2&&(pair[0]==u"bucketSeconds"||pair[0]==u"gapSeconds")) {
+            bool ok=false;const auto number=pair[1].toUInt(&ok);
+            auto &target=pair[0]==u"bucketSeconds"?bucketSeconds:gapSeconds;
+            if(target||!ok||!number||QString::number(number)!=pair[1])valid=false;
+            target=number;
+        } else fields.append(field);
+    }
+    stripped.query=fields.join('&');const auto parsed=parseQuery(stripped,false);
+    if(!valid||!parsed||parsed->after||parsed->limit!=ExportPageRows||!bucketSeconds||!gapSeconds
+        ||bucketSeconds>history::HistoryTrendReducer::MaximumAggregateBucketSeconds
+        ||gapSeconds>history::HistoryTrendReducer::MaximumAggregateWindowSeconds
+        ||!boundedWindow(parsed->from,parsed->through,history::HistoryTrendReducer::MaximumAggregateWindowSeconds))return QtFuture::makeReadyValueFuture(error(request,400,
+            QStringLiteral("HISTORY_AGGREGATE_INVALID"),QStringLiteral("聚合参数无效")));
+    const auto context=session_http::responseContext(request);
+    auto closures=std::make_shared<QHash<QString,QStringList>>();
+    return readAuthorized(request,parsed->projectId,{parsed->pointId},false,
+        [this,context,query=*parsed,bucketSeconds,gapSeconds,closures](const Reauthorize &authorize) {
+            const auto unavailable=[&] {return error(context,503,QStringLiteral("HISTORY_AGGREGATE_UNAVAILABLE"),QStringLiteral("聚合快照未完成"));};
+            if(!m_snapshotReader)return unavailable();
+            QDeadlineTimer deadline(ExportScanMilliseconds);
+            auto created=m_snapshotReader();if(!created)return unavailable();auto reader=created.takeValue();
+            HistoryQuery part=query;part.limit=ExportPageRows+1;
+            QVector<history::HistorySample> samples;qsizetype bytes=0;bool complete=false;
+            for(qsizetype page=0;page<MaximumExportPages&&!complete;++page) {
+                if(const auto denied=authorize())return *denied;
+                if(deadline.hasExpired())return unavailable();
+                auto rows=reader(part);if(!rows||!validRows(rows.value(),part))return unavailable();
+                collectCalculated(rows.value(),closures);if(const auto denied=authorize())return *denied;
+                complete=rows.value().size()<=ExportPageRows;
+                const auto count=std::min(rows.value().size(),ExportPageRows);
+                for(qsizetype i=0;i<count;++i) {
+                    QByteArray encoded;if(!history::HistorySampleCodec::encode(rows.value()[i],&encoded))return unavailable();
+                    bytes+=encoded.size();if(bytes>MaximumExportBytes)return error(context,413,QStringLiteral("HISTORY_AGGREGATE_BUDGET"),QStringLiteral("聚合输入超预算"));
+                    samples.append(rows.value()[i]);
+                }
+                if(!complete)part.after=cursorOf(rows.value()[count-1]);
+                if(deadline.hasExpired())return unavailable();
+            }
+            if(!complete)return error(context,413,QStringLiteral("HISTORY_AGGREGATE_BUDGET"),QStringLiteral("聚合输入超过64页"));
+            QVector<history::HistoryAggregateBucket> buckets;
+            auto outcome=history::HistoryTrendReducer::aggregate(samples,query.from,query.through,bucketSeconds,gapSeconds,&buckets);
+            if(outcome!=history::TrendReductionOutcome::Reduced)return error(context,422,QStringLiteral("HISTORY_AGGREGATE_BUDGET"),QStringLiteral("桶数、类型或断点超过预算，请调整范围"));
+            QJsonArray result;
+            for(const auto &bucket:buckets) {
+                QJsonArray segments;
+                for(const auto &segment:bucket.segments) {
+                    QJsonArray representatives;for(const auto &sample:segment.representatives)representatives.append(sampleJson(sample));
+                    segments.append(QJsonObject{{"count",QString::number(segment.count)},{"numeric",segment.numeric},
+                        {"minimum",segment.minimum?QJsonValue(sampleJson(*segment.minimum)):QJsonValue(QJsonValue::Null)},
+                        {"maximum",segment.maximum?QJsonValue(sampleJson(*segment.maximum)):QJsonValue(QJsonValue::Null)},
+                        {"representatives",representatives}});
+                }
+                result.append(QJsonObject{{"from",instant(bucket.from)},{"through",instant(bucket.through)},
+                    {"count",QString::number(bucket.count)},{"missing",bucket.count==0},{"segments",segments}});
+            }
+            if(const auto denied=authorize())return *denied;
+            auto lower=retainedFrom(query,false);if(!lower)return unavailable();
+            auto answer=response({{"schemaVersion",1},{"projectId",query.projectId},{"pointId",query.pointId},{"retainedFrom",lower.value()},
+                {"from",instant(query.from)},{"through",instant(query.through)},{"timeBasis",closures->isEmpty()?"received":"receivedOrCalculated"},
+                {"snapshotConsistency","repeatableRead"},{"complete",true},{"bucketSeconds",int(bucketSeconds)},
+                {"maximumGapSeconds",int(gapSeconds)},{"scannedCount",QString::number(samples.size())},{"buckets",result}});
+            if(answer.body.size()>MaximumExportBytes)return error(context,413,QStringLiteral("HISTORY_AGGREGATE_BUDGET"),QStringLiteral("聚合输出超预算"));
+            return answer;
+        }, {}, {}, closures);
+}
+
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::exportPoints(const transport::HttpRequest &request)
+{ return exportQuery(request, false); }
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::exportEvents(const transport::HttpRequest &request)
+{ return exportQuery(request, true); }
+QFuture<transport::HttpResponse> HistoryQueryHttpApi::exportQuery(const transport::HttpRequest &request, bool events)
+{
+    const auto parsed = parseQuery(request, events);
+    if (!parsed || parsed->after || parsed->eventAfter || parsed->limit != ExportPageRows
+        || !boundedWindow(parsed->from, parsed->through))
+        return QtFuture::makeReadyValueFuture(error(request, 400, QStringLiteral("HISTORY_EXPORT_INVALID"), QStringLiteral("导出须从头查询且不超过31天")));
+    const auto context = session_http::responseContext(request);
+    auto closures=std::make_shared<QHash<QString,QStringList>>();
+    return readAuthorized(request, parsed->projectId, {parsed->pointId}, false,
+        [this, context, query = *parsed, events,closures](const Reauthorize &authorize) {
+            const auto unavailable = [&] { return error(context, 503, QStringLiteral("HISTORY_EXPORT_UNAVAILABLE"), QStringLiteral("历史一致快照导出未完成")); };
+            QDeadlineTimer deadline(ExportScanMilliseconds);
+            Reader raw; EventReader soe;
+            if (events) {
+                if (!m_snapshotEvents) return unavailable();
+                auto created = m_snapshotEvents(); if (!created) return unavailable(); soe = created.takeValue();
+            } else {
+                if (!m_snapshotReader) return unavailable();
+                auto created = m_snapshotReader(); if (!created) return unavailable(); raw = created.takeValue();
+            }
+            QJsonArray samples;
+            qsizetype bytes = 4096, pageCount = 0;
+            HistoryQuery part = query; part.limit = ExportPageRows + 1;
+            bool complete = false;
+            while (!complete && pageCount < MaximumExportPages) {
+                if (deadline.hasExpired()) return error(context, 503, QStringLiteral("HISTORY_EXPORT_BUDGET"), QStringLiteral("导出超过扫描时间预算"));
+                if (const auto denied = authorize()) return *denied;
+                QJsonArray page;
+                if (events) {
+                    // Reuse the same strict event codec/range/order validation as the read API.
+                    HistoryQuery requested = part; requested.limit = ExportPageRows;
+                    auto pageResponse = eventHistoryResponse(context, requested, part, soe);
+                    if (pageResponse.status != 200) return unavailable();
+                    const auto body = QJsonDocument::fromJson(pageResponse.body).object();
+                    page = body.value("samples").toArray();
+                    complete = !body.value("truncated").toBool();
+                    if (!complete) {
+                        const auto cursor = body.value("nextAfter").toObject();
+                        part.eventAfter = history::EventHistoryCursor{{cursor.value("seconds").toString().toLongLong(), quint32(cursor.value("nanos").toInt())}, cursor.value("nodeId").toString(), cursor.value("streamId").toString(), cursor.value("sequence").toString().toULongLong()};
+                    }
+                } else {
+                    if (!raw) return unavailable();
+                    auto rows = raw(part);
+                    if (!rows || !validRows(rows.value(), part)) return unavailable();
+                    collectCalculated(rows.value(),closures);if(const auto denied=authorize())return *denied;
+                    complete = rows.value().size() <= ExportPageRows;
+                    const auto count = std::min(rows.value().size(), ExportPageRows);
+                    for (qsizetype i=0; i<count; ++i) page.append(sampleJson(rows.value().at(i)));
+                    if (!complete) part.after = cursorOf(rows.value().at(count-1));
+                }
+                ++pageCount;
+                bytes += QJsonDocument(page).toJson(QJsonDocument::Compact).size();
+                if (deadline.hasExpired() || bytes > MaximumExportBytes) return error(context, 413, QStringLiteral("HISTORY_EXPORT_BUDGET"), QStringLiteral("导出超过预算，请缩小时间范围"));
+                for (const auto &sample : page) samples.append(sample);
+            }
+            if (!complete) return error(context, 413, QStringLiteral("HISTORY_EXPORT_BUDGET"), QStringLiteral("导出超过64页，请缩小时间范围"));
+            if (const auto denied = authorize()) return *denied;
+            auto lower=retainedFrom(query,events);if(!lower)return unavailable();
+            auto result = response({{"schemaVersion",1},{"retainedFrom",lower.value()},{"kind",events?"soe":"history"},{"projectId",query.projectId},{"pointId",query.pointId},
+                {"from",instant(query.from)},{"through",instant(query.through)},{"timeZone","UTC"},{"timeBasis",closures->isEmpty()?"received":"receivedOrCalculated"},
+                {"generatedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                {"producerVersion",QCoreApplication::applicationVersion().isEmpty()?QStringLiteral("development"):QCoreApplication::applicationVersion()},
+                {"complete",true},{"snapshotConsistency","repeatableRead"},{"pageCount",int(pageCount)},
+                {"sampleCount",int(samples.size())},{"samples",samples}});
+            if (result.body.size() > MaximumExportBytes) return error(context,413,QStringLiteral("HISTORY_EXPORT_BUDGET"),QStringLiteral("导出超过字节预算"));
+            result.headers.push_back({QByteArrayLiteral("Content-Disposition"),events?QByteArrayLiteral("attachment; filename=\"soe-history-snapshot.json\""):QByteArrayLiteral("attachment; filename=\"history-snapshot.json\"")});
+            return result;
+        }, events?QStringLiteral("event.export"):QStringLiteral("history.export"), {}, closures);
 }
 
 QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
@@ -561,8 +850,9 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
     if (!parsed) return QtFuture::makeReadyValueFuture(error(request, 400,
         QStringLiteral("HISTORY_TREND_QUERY_INVALID"), QStringLiteral("多点历史查询参数无效")));
     const auto context = session_http::responseContext(request);
+    auto closures=std::make_shared<QHash<QString,QStringList>>();
     return readAuthorized(request, parsed->projectId, parsed->pointIds, true,
-        [this, context, query = *parsed](const Reauthorize &authorize) {
+        [this, context, query = *parsed,closures](const Reauthorize &authorize) {
             QJsonArray series;
             for (const auto &pointId : query.pointIds) {
                 // Stop before reading another point if any part of the request loses authorization.
@@ -577,6 +867,7 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
                 if (!rows || !validRows(rows.value(), part))
                     return error(context, 503, QStringLiteral("HISTORY_TREND_UNAVAILABLE"),
                         QStringLiteral("多点历史查询暂不可用"));
+                collectCalculated(rows.value(),closures);if(const auto denied=authorize())return *denied;
                 QJsonArray samples;
                 QJsonObject item{{QStringLiteral("pointId"), pointId}};
                 if (query.preserveBreaks) {
@@ -602,6 +893,8 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
                     for (qsizetype i = 0; i < count; ++i) samples.append(sampleJson(rows.value().at(i)));
                     item.insert(QStringLiteral("truncated"), truncated);
                 }
+                auto lower=retainedFrom(part,false);if(!lower)return error(context,503,QStringLiteral("HISTORY_RETENTION_UNAVAILABLE"),QStringLiteral("历史保留边界不可用"));
+                item.insert(QStringLiteral("retainedFrom"),lower.value());
                 item.insert(QStringLiteral("samples"), samples);
                 series.append(item);
             }
@@ -614,7 +907,9 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::trends(
                 {QStringLiteral("requestedMaxSamples"), static_cast<int>(query.maximumSamples)},
                 {QStringLiteral("limitPerPoint"), static_cast<int>(query.perPoint)},
                 {QStringLiteral("series"), series}});
-        });
+        }, {}, {}, closures);
 }
+
+#include "HistoryRetentionTasks.inc"
 
 } // namespace powercommscada::app

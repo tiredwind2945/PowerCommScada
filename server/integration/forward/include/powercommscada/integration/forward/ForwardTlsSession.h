@@ -6,6 +6,7 @@
 #include "powercommscada/integration/forward/DataAck.h"
 #include "powercommscada/integration/forward/AlarmRecoveryAnchor.h"
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
+#include "powercommscada/integration/forward/ForwardSessionCloseReason.h"
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
@@ -50,23 +51,39 @@ public:
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
     bool queryConfigState(const ConfigStateQuery &query);
+    // Release a successful read-only query only while actual and expected revision agree.
+    bool releaseConfigStateRead(const ConfigStateQuery &query);
     // The caller persists send intent and reauthorizes before invoking this.
     // Simulation is explicitly negotiated; this never uses data Publish.
     bool sendControl(const QJsonObject &request);
+    bool sendDerivedPoint(const QJsonObject &request);
     // Read-only, at most one outstanding query; no command dispatch or authorization.
     bool queryProtocolControlContext(const QJsonObject &query);
     bool sendProtocolControl(const QJsonObject &request);
     bool sendProtocolControlAuthorization(const QJsonObject &result);
+    bool queryProtocolControlJournal(const QJsonObject &query);
+    bool sendProtocolControlRelease(const QJsonObject &request);
+    bool sendProtocolControlReleaseAuthorization(const QJsonObject &result);
     bool sendControlAuthorization(const QJsonObject &result);
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
-    void revoke() { close(); }
+    void revoke(ForwardSessionCloseReason reason = ForwardSessionCloseReason::CenterRevoked)
+    { closeWithReason(reason == ForwardSessionCloseReason::None ? ForwardSessionCloseReason::CenterRevoked : reason); }
+    ForwardSessionCloseReason closeReason() const { return m_closeReason; }
     bool completeEventInput(QString checkpointId, quint64 nextSequence);
+    bool completeRecoveryObservationInput(QString checkpointId,quint64 nextSequence);
+    bool completeRecoveryObservationBoundary(QStringView boundaryId);
     bool completeAlarmAnchor(QStringView projectId, QStringView anchorId);
 
 signals:
+    void derivedPointResultReceived(const QJsonObject &result);
+    void channelStatesReceived(const QJsonObject &batch, quint32 roundTripMillis);
+    void channelStateProbeExpired();
+    void channelStatesUnavailable();
     void admitted();
     void eventBatchReceived(const QByteArray &payload);
+    void recoveryObservationBatchReceived(const QByteArray &payload);
+    void recoveryObservationBoundaryReceived(const QJsonObject &boundary);
     void alarmAnchorReceived(const AlarmRecoveryAnchor &anchor,
         std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void configResultReceived(const ForwardConfigResult &result);
@@ -74,6 +91,9 @@ signals:
     void protocolControlAuthorizationRequested(const QJsonObject &check);
     void protocolControlResultReceived(const QJsonObject &result);
     void protocolControlContextReceived(const QJsonObject &result);
+    void protocolControlJournalReceived(const QJsonObject &result);
+    void protocolControlReleaseReceived(const QJsonObject &result);
+    void protocolControlReleaseAuthorizationRequested(const QJsonObject &check);
     void controlResultReceived(const QJsonObject &result);
     void controlAuthorizationRequested(const QJsonObject &request);
     void pointStateChanged(const QString &projectId);
@@ -86,10 +106,15 @@ private:
     enum class Stage { Hello, Ready, Preparing, Prepared, Activating,
                        ActualUnknown, Closed };
     void receive(const QByteArray &payload);
+    void receiveChannelStates(const QJsonObject &object);
+    void probeChannelStates();
     void close();
+    void closeWithReason(ForwardSessionCloseReason reason);
     bool protocolContextCurrent(const QJsonObject &query) const;
     bool matchingContext(const ForwardConfigContext &context) const;
     bool sendReceivedPointAck(QStringView projectId);
+    void releaseAlarmAnchor(QStringView projectId);
+    void releaseObservationBoundary();
 
     transport::QtTlsFrameConnection *m_connection = nullptr;
     PeerResolver m_resolver;
@@ -98,23 +123,45 @@ private:
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     std::optional<DataAck> m_eventPending;
+    QJsonObject m_observationPending;
+    QJsonObject m_observationPendingContext;
+    struct ObservationPrefix { QString streamId;QJsonObject context;quint64 nextSequence=0; };
+    // One latest durable receipt per registered project, never a per-stream
+    // backlog. Pending anchors stay in the existing one-per-project slot.
+    QHash<QString,ObservationPrefix> m_observationCommitted;
+    QJsonObject m_observationBoundaryPending;
+    bool m_observationBoundaryReleased=false;
+    QHash<QString,AlarmRecoveryAnchor> m_observationAnchors;
+    QSet<QString> m_observationBoundaryProjects;
     QHash<QString, QByteArray> m_snapshotHashes;
     QHash<QString, AlarmRecoveryAnchor> m_anchorPending;
+    QSet<QString> m_anchorReleased;
     QSet<QString> m_anchorProjects;
     ForwardConfigContext m_pending;
     std::optional<ConfigStateQuery> m_stateQuery;
     bool m_stateReplyReceived = false;
     QHash<QString,QHash<QString,TrustedSnapshotBinding>> m_controlBindings;
+    struct ChannelProbe {QString requestId;QElapsedTimer elapsed;};
+    QTimer m_channelProbeTimer;
+    QHash<QString,ChannelProbe> m_channelProbes;
+    QHash<QString,QSet<QString>> m_channelBindings;
+    QHash<QString,quint64> m_channelSequences;
+    QHash<QString,QHash<QString,quint64>> m_channelGenerations;
     QJsonObject m_contextQuery;
     QJsonObject m_protocolContext,m_protocolPending,m_protocolCheck,m_protocolQuery;
+    QJsonObject m_journalQuery,m_releasePending,m_releaseCheck;
+    QElapsedTimer m_recoveryElapsed,m_releaseCheckElapsed;
     QElapsedTimer m_protocolContextElapsed,m_protocolCheckElapsed;
     QString m_protocolPhase="select",m_protocolSelectNonce;
     bool m_protocolDenied=false;
     quint64 m_protocolSerial=0;
     QElapsedTimer m_contextElapsed;
+    QHash<QString,QJsonObject> m_derivedPending;
     QHash<QString, QString> m_controlPending;
     QHash<QString, QString> m_controlHashes;
     Stage m_stage = Stage::Hello;
+    QString m_lastMessageType;
+    ForwardSessionCloseReason m_closeReason = ForwardSessionCloseReason::None;
     QTimer m_helloDeadline;
 };
 

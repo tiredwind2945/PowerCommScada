@@ -1,4 +1,6 @@
 #include "MySqlDriverRegistration.h"
+#include "HistoryRetentionPrivate.h"
+#include "powercommscada/alarm/ObservationMonoEvidence.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRuntimeRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
@@ -101,7 +103,8 @@ DbResult<alarm::AlarmTransitionRecord> readHistoricalTransition(QSqlQuery &query
     for (const auto &field : metadata) if (object.contains(field)) return invalid();
     object[metadata[0]] = query.value(2).toString(); object[metadata[1]] = query.value(3).toString();
     object[metadata[2]] = query.value(4).toString();
-    for (int index = 3; index < metadata.size(); ++index) object[metadata[index]] = query.value(index + 5).toString();
+    const bool calculated=object["schemaVersion"]==QJsonValue(10);
+    for (int index = 3; index < metadata.size(); ++index){if(calculated&&(index==3||index==6||index==7)){if(!query.value(index+5).isNull())return invalid();continue;}object[metadata[index]] = query.value(index + 5).toString();}
     alarm::AlarmRule original;
     if (!alarm::decodeAlarmRule(QJsonDocument(object).toJson(QJsonDocument::Compact), &original)
         || alarm::alarmRuleFingerprint(original) != alarm::alarmRuleFingerprint(record.rule)) return invalid();
@@ -333,10 +336,19 @@ DbResult<alarm::AlarmTransitionSnapshot> MySqlAlarmRuntimeRepository::exportTran
 DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRuntimeRecord &candidate,
     quint64 expectedRowVersion, const std::optional<alarm::AlarmTransition> &transition)
 {
+    return writeState(candidate,expectedRowVersion,transition,{});
+}
+DbResult<void> MySqlAlarmRuntimeRepository::replaceStateGuarded(const alarm::AlarmRuntimeRecord &candidate,quint64 expectedRowVersion,
+    const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard)
+{ return writeState(candidate,expectedRowVersion,transition,guard); }
+DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntimeRecord &candidate,quint64 expectedRowVersion,
+    const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard)
+{
     using Result = DbResult<void>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-repository"));
     if (!thread) return Result::failure(thread.error());
     const auto stateBytes = alarm::encodeAlarmRuntimeRecord(candidate);
+    if(alarm::observationMono(candidate.rule)&&!expectedRowVersion)return Result::failure(error(DbErrorCode::Conflict,{},QStringLiteral("MONO_BASELINE_REQUIRES_DURABLE_CONSUMER")));
     const auto transitionBytes = transition ? alarm::encodeAlarmTransitionRecord({0, candidate.rule, *transition}) : QByteArray{};
     if (stateBytes.isEmpty() || expectedRowVersion == std::numeric_limits<quint64>::max()
         || candidate.state.rowVersion != expectedRowVersion + 1 || (transition && transitionBytes.isEmpty())
@@ -346,8 +358,16 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
     if (transition) {
         const auto state = alarm::encodeAlarmStateJson(candidate)["state"].toObject();
         const auto event = alarm::encodeAlarmTransitionJson({0, candidate.rule, *transition})["transition"].toObject();
-        if (!candidate.state.lastPoint || pointEvidence(candidate.state.identity, *candidate.state.lastPoint, candidate.state.lastSequence)
-                != pointEvidence(transition->identity, transition->point, transition->sequence)
+        const bool connection=alarm::connectionAlarm(candidate.rule);
+        const bool composite=candidate.rule.kind==alarm::AlarmConditionKind::CrossPoint;
+        const bool evidenceMatches=alarm::observationMono(candidate.rule)?candidate.state.observationEvidence&&transition->observationEvidence&&state["observationEvidence"]==event["observationEvidence"]:candidate.rule.calculation?candidate.state.calculationEvidence&&transition->calculationEvidence&&state["calculationEvidence"]==event["calculationEvidence"]:composite ? candidate.state.composite && transition->composite
+            && state["composite"]==event["composite"] && candidate.state.lastPoint
+            && pointEvidence(candidate.state.identity,*candidate.state.lastPoint,candidate.state.lastSequence)==pointEvidence(transition->identity,transition->point,transition->sequence)
+            : connection ? candidate.state.connection && transition->connection
+            && state["connection"]==event["connection"] && !candidate.state.lastPoint
+            : candidate.state.lastPoint && pointEvidence(candidate.state.identity,*candidate.state.lastPoint,candidate.state.lastSequence)
+                ==pointEvidence(transition->identity,transition->point,transition->sequence);
+        if (!evidenceMatches
             || state["identity"] != event["identity"]
             || (transition->kind == alarm::AlarmTransitionKind::Activated && (!candidate.state.active || candidate.state.acknowledged))
             || (transition->kind == alarm::AlarmTransitionKind::Recovered && candidate.state.active)
@@ -363,6 +383,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
         m_impl->database.lastError(), QStringLiteral("MYSQL_ALARM_BEGIN_FAILED")));
     const auto fail = [this](DbError reason) { m_impl->database.rollback(); return Result::failure(std::move(reason)); };
     const auto &rule = candidate.rule;
+    if(alarm::observationMono(rule)){const auto locked=history_retention::lockGuard(m_impl->database);if(!locked)return fail(locked.error());}
     // Publication and alarm writes share project -> revision -> rule order.
     QSqlQuery project(m_impl->database);
     project.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects WHERE project_id=? FOR UPDATE"));
@@ -395,9 +416,10 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
     if (parse.error != QJsonParseError::NoError || !conditionDocument.isObject())
         return fail(error(DbErrorCode::InvalidData, QStringLiteral("数据库告警条件无效"), QStringLiteral("MYSQL_ALARM_RULE_CONDITION_INVALID")));
     condition["projectId"] = rule.projectId; condition["configRevision"] = rule.configRevision;
-    condition["ruleId"] = rule.ruleId; condition["nodeId"] = storedRule.value(2).toString();
+    condition["ruleId"] = rule.ruleId;
     condition["ruleVersion"] = storedRule.value(3).toString(); condition["pointId"] = storedRule.value(4).toString();
-    condition["bindingId"] = storedRule.value(5).toString(); condition["channelId"] = storedRule.value(6).toString();
+    if(rule.calculation){if(!storedRule.value(2).isNull()||!storedRule.value(5).isNull()||!storedRule.value(6).isNull())return fail(error(DbErrorCode::InvalidData,QStringLiteral("计算告警不能包含采集归属"),QStringLiteral("CALCULATED_ALARM_SOURCE_INVALID")));}
+    else {condition["nodeId"] = storedRule.value(2).toString();condition["bindingId"] = storedRule.value(5).toString(); condition["channelId"] = storedRule.value(6).toString();}
     if (!alarm::decodeAlarmRule(QJsonDocument(condition).toJson(QJsonDocument::Compact), &trusted)
         || alarm::alarmRuleFingerprint(trusted) != alarm::alarmRuleFingerprint(rule)
         || storedRule.value(2).toString() != rule.nodeId || storedRule.value(3).toString() != rule.ruleVersion
@@ -438,6 +460,8 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
         auto before=alarm::encodeAlarmStateJson(previous)["state"].toObject();
         auto after=alarm::encodeAlarmStateJson(candidate)["state"].toObject();
         shelvingChanged=before["shelving"]!=after["shelving"];
+        if(alarm::observationMono(rule)&&!transition){auto expected=previous.state;if(!candidate.state.synchronized&&candidate.state.indeterminate){expected.synchronized=false;expected.indeterminate=true;alarm::staleObservationMonoEvidence(expected);}alarm::AlarmStateMachine machine(rule);auto normalizedBefore=before;if(!candidate.state.synchronized&&candidate.state.indeterminate){normalizedBefore["synchronized"]=false;normalizedBefore["indeterminate"]=true;normalizedBefore["pendingActive"]=QJsonValue::Null;normalizedBefore["pendingSince"]=QJsonValue::Null;normalizedBefore["observationEvidence"]=*expected.observationEvidence;}auto normalizedAfter=after;for(const auto key:{"rowVersion","shelving"}){normalizedBefore.remove(key);normalizedAfter.remove(key);}if(normalizedBefore!=normalizedAfter)return fail(error(DbErrorCode::InvalidData,{},QStringLiteral("MONO_INPUT_REQUIRES_DURABLE_CONSUMER")));before["observationEvidence"]=normalizedBefore["observationEvidence"];}
+
         if(shelvingChanged){
             if(!candidate.state.synchronized && candidate.state.indeterminate){before["synchronized"]=false;before["indeterminate"]=true;before["pendingActive"]=QJsonValue::Null;before["pendingSince"]=QJsonValue::Null;}
             before.remove("shelving");after.remove("shelving");before.remove("rowVersion");after.remove("rowVersion");
@@ -458,7 +482,45 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
         const auto after = alarm::encodeAlarmStateJson(candidate)["state"].toObject();
         const bool sameOccurrence = previous.state.occurrenceId == candidate.state.occurrenceId;
         bool valid = before["identity"] == after["identity"];
-        if (transition->kind == alarm::AlarmTransitionKind::Acknowledged) {
+        if(alarm::observationMono(rule)){auto old=before,next=after;for(const auto key:{"rowVersion","acknowledged","acknowledgedBy","acknowledgementId","acknowledgedTime"}){old.remove(key);next.remove(key);}valid=transition->kind==alarm::AlarmTransitionKind::Acknowledged&&!previous.state.acknowledged&&sameOccurrence&&old==next;}
+        else if(rule.calculation){
+            const auto &old=previous.state,&next=candidate.state;valid=old.calculationEvidence&&next.calculationEvidence&&!old.connection&&!old.composite&&!next.connection&&!next.composite;
+            if(transition->kind==alarm::AlarmTransitionKind::Acknowledged)valid=valid&&!old.acknowledged&&sameOccurrence&&old.active==next.active&&old.lastSequence==next.lastSequence&&before["calculationEvidence"]==after["calculationEvidence"];
+            else {valid=valid&&old.synchronized&&!old.indeterminate&&next.synchronized&&!next.indeterminate&&next.lastSequence==old.lastSequence+1
+                &&(*old.calculationEvidence)["executionId"]==(*next.calculationEvidence)["executionId"]&&(*old.calculationEvidence)["definitionSha256"]==(*next.calculationEvidence)["definitionSha256"];
+                if(transition->kind==alarm::AlarmTransitionKind::Activated)valid=valid&&!old.active&&next.active&&!sameOccurrence;
+                else valid=valid&&old.active&&!next.active&&sameOccurrence&&before["acknowledged"]==after["acknowledged"]&&before["acknowledgedBy"]==after["acknowledgedBy"]&&before["acknowledgementId"]==after["acknowledgementId"]&&before["acknowledgedTime"]==after["acknowledgedTime"];}
+        }
+        else if(alarm::connectionAlarm(rule)){
+            const auto &old=previous.state;const auto &next=candidate.state;
+            valid=old.connection&&next.connection;
+            if(transition->kind==alarm::AlarmTransitionKind::Acknowledged)
+                valid=valid&&before["identity"]==after["identity"]&&before["connection"]==after["connection"]
+                    &&!old.acknowledged&&sameOccurrence&&old.active==next.active&&old.lastSequence==next.lastSequence;
+            else if(transition->kind==alarm::AlarmTransitionKind::Activated)
+                valid=valid&&old.synchronized&&!old.indeterminate&&!old.active&&next.active&&!sameOccurrence
+                    &&before["identity"]==after["identity"]&&before["connection"]==after["connection"]
+                    &&old.pendingActive&&*old.pendingActive&&old.pendingSince&&!next.pendingActive
+                    &&old.lastSequence==next.lastSequence&&delayReached(*old.pendingSince,transition->processedTime,rule.activationDelayMillis);
+            else
+                valid=valid&&old.active&&!next.active&&sameOccurrence&&next.synchronized&&!next.indeterminate&&next.connection->connected
+                    &&(old.connection->runtimeId!=next.connection->runtimeId||next.connection->sessionEpoch>old.connection->sessionEpoch
+                        ||(next.connection->channel && (next.connection->sessionEpoch==old.connection->sessionEpoch && next.lastSequence>old.lastSequence)))
+                    &&before["acknowledged"]==after["acknowledged"]&&before["acknowledgedBy"]==after["acknowledgedBy"]
+                    &&before["acknowledgementId"]==after["acknowledgementId"]&&before["acknowledgedTime"]==after["acknowledgedTime"];
+        } else if(rule.kind==alarm::AlarmConditionKind::CrossPoint){
+            const auto &old=previous.state;const auto &next=candidate.state;
+            valid=valid&&old.composite&&next.composite;
+            if(transition->kind==alarm::AlarmTransitionKind::Acknowledged)
+                valid=valid&&!old.acknowledged&&sameOccurrence&&old.active==next.active&&old.lastSequence==next.lastSequence&&before["composite"]==after["composite"];
+            else {
+                valid=valid&&old.synchronized&&next.synchronized&&!next.indeterminate
+                    &&(next.lastSequence>old.lastSequence||(transition->inputId==u"cross-point-elapsed"&&next.lastSequence==old.lastSequence&&before["composite"]!=after["composite"]));
+                if(transition->kind==alarm::AlarmTransitionKind::Activated)valid=valid&&!old.active&&next.active&&!sameOccurrence;
+                else valid=valid&&old.active&&!next.active&&sameOccurrence&&before["acknowledged"]==after["acknowledged"]
+                    &&before["acknowledgedBy"]==after["acknowledgedBy"]&&before["acknowledgementId"]==after["acknowledgementId"]&&before["acknowledgedTime"]==after["acknowledgedTime"];
+            }
+        } else if (transition->kind == alarm::AlarmTransitionKind::Acknowledged) {
             valid = valid && !previous.state.acknowledged && sameOccurrence
                 && previous.state.active == candidate.state.active && previous.state.lastPoint && candidate.state.lastPoint
                 && pointEvidence(previous.state.identity, *previous.state.lastPoint, previous.state.lastSequence)
@@ -487,6 +549,19 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
         }
         if (!valid) return fail(error(DbErrorCode::InvalidData,
             QStringLiteral("告警转换与持久前态不一致"), QStringLiteral("ALARM_TRANSITION_PRIOR_STATE_MISMATCH")));
+    }
+    if(rule.kind==alarm::AlarmConditionKind::CrossPoint&&candidate.state.synchronized&&!shelvingChanged
+        &&(!transition||transition->kind!=alarm::AlarmTransitionKind::Acknowledged)){
+        if(!candidate.state.composite)return fail(error(DbErrorCode::InvalidData,QStringLiteral("跨点证据缺失"),QStringLiteral("ALARM_COMPOSITE_EVIDENCE_INVALID")));
+        for(const auto &operand:candidate.state.composite->operands){
+            QSqlQuery source(m_impl->database);source.prepare(QStringLiteral("SELECT state_json FROM alarm_runtime_states WHERE project_id=? AND config_revision=? AND rule_id=? FOR UPDATE"));
+            source.addBindValue(rule.projectId);source.addBindValue(rule.configRevision);source.addBindValue(operand.rule.ruleId);
+            if(!source.exec())return fail(sqlError(QStringLiteral("无法核对跨点来源"),source.lastError(),QStringLiteral("MYSQL_ALARM_COMPOSITE_SOURCE_READ_FAILED")));
+            alarm::AlarmRuntimeRecord saved;
+            if(!source.next()||!alarm::decodeAlarmRuntimeRecord(source.value(0).toByteArray(),&saved)
+                ||alarm::alarmRuleFingerprint(saved.rule)!=alarm::alarmRuleFingerprint(operand.rule)||saved.checkpointBytes!=operand.checkpoint)
+                return fail(error(DbErrorCode::Conflict,QStringLiteral("跨点来源状态已变化"),QStringLiteral("ALARM_COMPOSITE_SOURCE_CHANGED")));
+        }
     }
     current.finish();
     QSqlQuery write(m_impl->database);
@@ -536,6 +611,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRunti
             {"afterDigest",QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(alarm::encodeAlarmShelving(operation)).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())}};
         const auto saved=appendAuditWithinTransaction(m_impl->database,audit);if(!saved)return fail(saved.error());
     }
+    if(guard && !guard())return fail(error(DbErrorCode::Conflict,QStringLiteral("告警输入证据在提交前失效"),QStringLiteral("ALARM_EVIDENCE_EXPIRED")));
     if (!m_impl->database.commit()) {
         m_impl->database.rollback();
         return Result::failure(error(DbErrorCode::CommitResultUnknown,

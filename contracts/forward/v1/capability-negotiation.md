@@ -26,3 +26,11 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 2026-10-18：新增可选 `controlContextV1`，仅提供认证会话内的协议控制运行上下文只读查询，不授予执行权限，也不等于协议控制能力。节点与中心须显式协商，具体消息及失效规则见[上下文查询](../../../docs/interfaces/协议控制运行上下文查询.md)与[契约](../../control/v1/protocol-context.schema.json)。
 
 2026-10-18：登记可选 `controlProtocolV1`，用于独立协议命令和分阶段挑战消息。当前仅中心会话和协商检查实现，普通应用/CLI 未宣告该能力；必须与成功的 `controlContextV1` 查询及完整中心授权链路组合，不能以能力名称单独启用现场控制。见[中心会话](../../../docs/interfaces/协议控制中心TLS会话.md)。
+
+2026-10-23：新增可选 `controlProtocolFeedbackV1`，只有与 `controlProtocolV1`、`controlContextV1` 同时协商才允许人工协议命令携带原独立反馈配置及派发基线。中心仍判定反馈，Forward只负责协议执行；旧节点拒绝且不剥离字段降级。具体范围见[协议反馈首范围](../../control/v1/protocol-feedback.md)。
+
+2026-10-23 第二批后续：`controlProtocolSceneV1`允许中心已发布的有限协议场景步骤，仍须原协议/上下文/独立反馈能力，逐选择/执行阶段重新授权。`controlAutomaticProtocolV1`另要求Forward宿主显式automaticProtocolEnabled，默认关闭，只接受带规范场景命令ID的已登记系统主体，不接受普通单命令或设定值。`controlProtocolJournalQueryV1`只读取原日志，`controlProtocolReleaseV1`另要求宿主releaseEnabled并执行双人核查短期挑战，二者互不替代。详见[原日志查证与解除](protocol-control-recovery.md)。
+
+中心部署字段为`control.enabled`、`protocolEnabled`、`automaticProtocolEnabled`、`protocolReleaseEnabled`，全部默认false。后两项要求protocolEnabled=true，协议开关要求enabled=true，控制基础还要求身份服务和受管Forward入口；字段必须为bool，未知字段或依赖缺失拒绝启动，不返回部分启用配置。Forward协议日志路径必须显式给定，`--control-protocol-automatic`和`--control-protocol-release`为额外默认关闭的布尔选项，均要求受管模式及独立绝对路径协议日志，不能由中心Welcome、工程导入或浏览器请求开启。只读JournalQuery和HTTP查证GET不改日志或中心占用；每次双人解除审批120秒有效，节点短grant至多2秒，证据变化、超时或撤权须重查重批。节点先解除而中心未提交时中心继续封锁；同releaseId新review只查原节点回执后再经最新双人授权收口。
+
+2026-10-21：新增可选channelStateV1。实际宿主使用中心限时只读探测，原Framework/app通道统计经认证会话返回；按已发布工程/修订/输入通道集合校验，迟到旧响应不刷新缓存。单节点总通道超过1024不协商，旧端保持原链路。[契约](channel-state.md)、[接口](../../../docs/interfaces/采集通道当前状态观测.md)。不提供通信事件持久化或通道离线告警。

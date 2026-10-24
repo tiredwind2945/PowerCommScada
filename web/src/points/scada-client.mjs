@@ -14,6 +14,13 @@ const pointValid = point => point && validVersion(point.rowVersion) && Array.isA
 export function createScadaPointClient({projectId, csrfToken}, fetcher = globalThis.fetch) {
   const request = createScadaRequester(fetcher);
   return {
+    async get(revisionId, pointId, signal) {
+      const query=new URLSearchParams({projectId,revisionId,pointId});
+      const result=await request(`/api/v1/draft-points?${query}`,{signal});
+      if(result.schemaVersion!=='1'||result.projectId!==projectId||result.revisionId!==revisionId||result.pointId!==pointId||!pointValid(result))
+        throw new PointApiError(502,'按原逻辑点 ID 读回的定义不匹配，请继续核对。');
+      return pointView(result);
+    },
     async list(revisionId, {afterPointId = '', channelId = ''} = {}, signal) {
       const query = new URLSearchParams({projectId, revisionId, limit: '50'});
       if (afterPointId) query.set('afterPointId', afterPointId);
@@ -34,10 +41,13 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
       return {...body, points: body.points.map(pointView)};
     },
     async save(revisionId, revisionRowVersion, point, editing, signal) {
+      if(!editing && Object.hasOwn(point,'sourceKind') && (point.sourceKind!=='unbound'||Object.hasOwn(point,'inputProtocol')||point.inputs?.length||!['single_point','analog'].includes(point.type)))
+        throw new PointApiError(400,'未绑定点须为单点或模拟量，且不能声明协议或输入绑定。');
       const body = {schemaVersion: '1', projectId, revisionId, pointId: point.id, type: point.type,
         name: point.name, unit: point.unit, iec104Inputs: point.inputs, historyPolicy: point.historyPolicy,
         expectedRevisionRowVersion: revisionRowVersion};
       if (editing) body.expectedPointRowVersion = point.rowVersion;
+      else if (point.sourceKind === 'unbound') body.sourceKind='unbound';
       else if (point.inputProtocol === 'iec61850') body.inputProtocol = 'iec61850';
       const result = await request('/api/v1/draft-points', {method: editing ? 'PUT' : 'POST', signal,
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken}, body: JSON.stringify(body)});

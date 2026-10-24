@@ -2,6 +2,8 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {PointList, PointDetail, PointEditor} from '@powercomm/point-ui/v1';
 import {defaultPoint, pointTypeLabel} from '@powercomm/point-ui/model';
 import {createScadaPointClient} from './scada-client.mjs';
+import {UnboundPointEditor} from './UnboundPointEditor.jsx';
+import {CalculationEditor} from '../../features/calculations/CalculationEditor.jsx';
 import {Badge, Dialog, Icon} from '../common/engineering-ui.jsx';
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const clone = value => structuredClone(value);
@@ -15,6 +17,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [verificationOpen, setVerificationOpen] = useState(false);
+  const [unknownPoint,setUnknownPoint]=useState(null),[readback,setReadback]=useState(null);
   const focusAfterSave = useRef('');
   const refreshButton = useRef(null);
   const [message, setMessage] = useState('填写草稿修订 ID，读取点表后可新增或编辑逻辑点。');
@@ -43,6 +46,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     if (scopeChanged) {
       lastCursor.current = ''; setRevisionId(next.revisionId); setChannelId('');
       setEditor(null); setEditing(false); setSelected(''); setSearch(''); setVerificationOpen(false);
+      setUnknownPoint(null);setReadback(null);
     }
     if (embedded && idPattern.test(next.revisionId)) {
       // A refresh keeps the current batch and unsaved editor for conflict review.
@@ -78,14 +82,14 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     finally {if (serial === sequence.current && requestScope === activeScope.current) setBusy(false);}
   }
   async function save(point) {
-    if (!page || busy || !context.editable) return;
+    if (!page || busy || !context.editable || unknownPoint) return;
     const afterPointId = editing ? page.afterPointId || '' : '';
     const requestScope = scope;
     const serial = begin(); let committed = false;
     try {
       const stored = await client.save(effectiveRevisionId, page.revisionRowVersion, point, editing, controller.current.signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
-      committed = true; if (embedded) focusAfterSave.current = requestScope; setEditor(null); setSelected(stored.id); setSearch(''); setPage(null); context.onChanged(effectiveRevisionId);
+      committed = true; if (embedded) focusAfterSave.current = requestScope; setEditor(null);setUnknownPoint(null);setReadback(null); setSelected(stored.id); setSearch(''); setPage(null); context.onChanged(effectiveRevisionId);
       const result = await client.list(effectiveRevisionId, {afterPointId, channelId: effectiveChannelId}, controller.current.signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
       lastCursor.current = afterPointId; setPage({...result, afterPointId});
@@ -93,12 +97,26 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     } catch (reason) {
       if (serial === sequence.current && requestScope === activeScope.current) {
         setPage(null);
-        if (!committed && [0, 502, 503].includes(reason.status)) context.onChanged(effectiveRevisionId);
+        if (!committed && [0, 502, 503].includes(reason.status)) {
+          if(!editing&&point.sourceKind==='unbound'){setUnknownPoint({pointId:point.id,scope:requestScope});setReadback(null);}
+          context.onChanged(effectiveRevisionId);
+        }
         if (committed && reason.status !== 401) {
           setFailure(true); setMessage(`逻辑点 ${point.id} 已保存；列表刷新失败，请重新读取。`);
         } else error(reason);
       }
     } finally {if (serial === sequence.current && requestScope === activeScope.current) setBusy(false);}
+  }
+  async function checkUnknownPoint() {
+    if(!unknownPoint||unknownPoint.scope!==scope||busy||!context.editable)return;
+    const requestScope=scope,pointId=unknownPoint.pointId,serial=begin();
+    try {
+      const actual=await client.get(effectiveRevisionId,pointId,controller.current.signal);
+      if(serial!==sequence.current||requestScope!==activeScope.current)return;
+      setReadback(actual);setMessage(`已按原 ID ${pointId} 读回当前定义，请核对下方内容。读回不代表已发布，也不归因于某次未知请求。`);
+    } catch(reason) {
+      if(serial===sequence.current&&requestScope===activeScope.current){setReadback(null);if(reason.status===404){setFailure(true);setMessage(`原 ID ${pointId} 暂未查到，保存结果仍未确认；不会自动重发。`);}else error(reason);}
+    } finally {if(serial===sequence.current&&requestScope===activeScope.current)setBusy(false);}
   }
   useEffect(() => {
     if (!focusAfterSave.current || busy || editor) return;
@@ -122,17 +140,25 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     if (effectiveChannelId) value.inputs[0].channelId = effectiveChannelId;
     setEditing(false); setVerificationOpen(false); setEditor(value);
   }
+  function addUnboundPoint() {
+    if(!canEdit||editor||effectiveChannelId)return;
+    setEditing(false);setVerificationOpen(false);setUnknownPoint(null);setReadback(null);
+    setEditor({...defaultPoint(),sourceKind:'unbound',inputs:[],historyPolicy:null});
+  }
   function editPoint(value) {
     if (!canEdit || editor) return;
     setSelected(value.id); setEditing(true); setVerificationOpen(false); setEditor(clone(value));
   }
-  const closeEditor = () => {if (!busy) setEditor(null);};
+  const closeEditor = () => {if (!busy){setEditor(null);setUnknownPoint(null);setReadback(null);}};
   const tableSelectedId = visiblePoints.some(value => value.id === selected) ? selected : visiblePoints[0]?.id;
   const newerPointVersion = !!(editor && editing && latest && latest.rowVersion !== editor.rowVersion);
   useEffect(() => {
     if (embedded && editor && (failure || newerPointVersion)) setVerificationOpen(true);
   }, [embedded, !!editor, failure, newerPointVersion]);
-  const editorForm = editor && <PointEditor value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} editing={editing} allowEmptyInputs={editing || editor.inputProtocol === 'iec61850'} typeOptions={editor.inputProtocol === 'iec61850' ? [{value:'single_point',label:'单点状态'},{value:'analog',label:'模拟量'}] : undefined} inputProtocolOptions={[{value:'iec104',label:'IEC104'},{value:'iec61850',label:'IEC61850 MMS（高级模型）'}]} canSave={canEdit && (!editing || (latest?.rowVersion === editor.rowVersion && latest?.type === editor.type))} saveLabel={embedded ? '保存' : undefined} hint={embedded ? '保存的配置，发布后生效。' : undefined}/>;
+  const editorForm = editor && (!editing&&editor.sourceKind==='unbound'
+    ? <UnboundPointEditor value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} canSave={canEdit&&!unknownPoint}/>
+    : <PointEditor value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} editing={editing} allowEmptyInputs={editing || editor.inputProtocol === 'iec61850'} typeOptions={editor.inputProtocol === 'iec61850' ? [{value:'single_point',label:'单点状态'},{value:'analog',label:'模拟量'}] : undefined} inputProtocolOptions={[{value:'iec104',label:'IEC104'},{value:'iec61850',label:'IEC61850 MMS（高级模型）'}]} canSave={canEdit&&!unknownPoint && (!editing || (latest?.rowVersion === editor.rowVersion && latest?.type === editor.type))} saveLabel={embedded ? '保存' : undefined} hint={embedded ? '保存的配置，发布后生效。' : undefined}/>);
+  const unknownView=unknownPoint&&<section className="pc-point-hint" aria-label="未绑定点保存结果核查"><p>原逻辑点 ID：{unknownPoint.pointId}。保存结果未知，已停止再次保存；请按原 ID 读取当前定义核对。</p><button className="pc-point-button" type="button" disabled={busy||!context.editable} onClick={checkUnknownPoint}>按原逻辑点 ID 核对</button>{readback&&<><PointDetail point={readback}/><button className="pc-point-button" type="button" disabled={busy} onClick={()=>{setEditor(clone(readback));setEditing(true);setUnknownPoint(null);setReadback(null);setPage(null);setMessage('已采用读回定义，请重新读取点表核验当前草稿与点位版本后编辑。');}}>采用读回定义，转入编辑</button></>}</section>;
   const rebase = editor && editing && latest && latest.rowVersion !== editor.rowVersion && <p className={embedded ? 'eg-inline-alert' : 'pc-point-hint'}>点位版本已变化，请核对最新输入与历史策略。<button className={embedded ? 'eg-button' : 'pc-point-button'} id="draft-point-rebase" type="button" disabled={busy || latest.type !== editor.type} onClick={()=>{setSelected(editor.id);setEditor({...editor,rowVersion:latest.rowVersion});}}>以新版本继续编辑</button></p>;
   if (embedded) return <div className="eg-device-points eg-config-data">
     <section className="eg-list-pane">
@@ -142,6 +168,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
         <div className="eg-toolbar eg-point-toolbar eg-data-toolbar">
           <label className="eg-search"><Icon name="search"/><input type="search" value={search} onChange={event=>setSearch(event.target.value)} aria-label={effectiveChannelId ? '搜索本设备当前页点表' : '搜索工程当前页点表'} placeholder="搜索名称、地址或单位"/></label>
           <button className="eg-button primary" id="draft-point-new" type="button" disabled={!canEdit || !!editor} onClick={addPoint}><Icon name="plus"/>添加点</button>
+          {!effectiveChannelId&&<button className="eg-button" id="draft-point-new-unbound" type="button" disabled={!canEdit||!!editor} onClick={addUnboundPoint}>新建未绑定点</button>}
         </div>
       </div>
       {visiblePoints.length ? <div className="eg-table-wrap"><table className="eg-data-table">
@@ -167,9 +194,10 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
         <details><summary>输入绑定与高级协议说明</summary><p>按通道筛选包含禁用的 IEC104 输入引用；{effectiveChannelId ? '表格地址与启用摘要只显示当前通道。' : '工程总点表显示各点的全部 IEC104 输入。'}编辑保留逻辑点的全部输入和完整历史策略。MMS 绑定见高级运行模型。移除输入保留逻辑点与历史策略，保存不代表节点实际生效。</p></details>
       </div>
     </section>
-    {editor && <Dialog title={editing ? `编辑点 · ${editor.name || editor.id}` : `添加点${effectiveChannelId ? ` · ${effectiveChannelId}` : ''}`} onClose={closeEditor} busy={busy} wide>
+    {editor && <Dialog title={editing ? `编辑点 · ${editor.name || editor.id}` : editor.sourceKind==='unbound'?'新建未绑定逻辑点':`添加点${effectiveChannelId ? ` · ${effectiveChannelId}` : ''}`} onClose={closeEditor} busy={busy} wide>
       <div className="eg-point-edit-dialog eg-point-editor-embedded">
         {failure && <p className="eg-inline-alert" role="alert">{message}</p>}
+        {unknownView}
         {editorForm}
         <details className="eg-advanced eg-point-verification" open={verificationOpen} onToggle={event=>setVerificationOpen(event.currentTarget.open)}>
           <summary><Icon name="gear"/>高级版本核验<Icon name="down"/></summary>
@@ -191,12 +219,14 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       <label htmlFor="draft-point-version"><span>草稿版本</span><input id="draft-point-version" readOnly value={page?.revisionRowVersion || ''}/></label>
       {fixedChannelId === undefined && <label htmlFor="draft-point-channel-filter"><span>按 IEC104 引用通道筛选（可空）</span><input id="draft-point-channel-filter" value={channelId} disabled={!context.editable || busy} maxLength={64} onChange={event=>changeScope(()=>setChannelId(event.target.value))}/></label>}
     </div>
-    <div className="pc-point-actions"><button className="pc-point-button" id="draft-point-check" disabled={!context.editable || busy} onClick={()=>load()}>读取点表</button><button className="pc-point-button pc-point-primary" id="draft-point-new" disabled={!canEdit || !!editor} onClick={()=>{const point=defaultPoint();if(effectiveChannelId)point.inputs[0].channelId=effectiveChannelId;setEditing(false);setEditor(point);}}>新增逻辑点</button></div>
+    <div className="pc-point-actions"><button className="pc-point-button" id="draft-point-check" disabled={!context.editable || busy} onClick={()=>load()}>读取点表</button><button className="pc-point-button pc-point-primary" id="draft-point-new" disabled={!canEdit || !!editor} onClick={addPoint}>新增逻辑点</button>{!effectiveChannelId&&<button className="pc-point-button" id="draft-point-new-unbound" disabled={!canEdit||!!editor} onClick={addUnboundPoint}>新建未绑定点</button>}</div>
     </div>
     <p id="draft-point-message" className={failure?'pc-point-error':'pc-point-hint'} role={failure?'alert':'status'} aria-live="polite">{message}</p>
     {page && <><PointList bindingsLabel="IEC104 输入" emptyBindingsText="无 IEC104 输入" points={page.points} selectedId={selected} onSelect={id=>{if(!busy)setSelected(id);}} emptyText={effectiveChannelId?'该通道没有 IEC104 逻辑点引用（含禁用绑定）；MMS 绑定见运行模型。':'当前草稿没有逻辑点，可新增 IEC104 或 IEC61850 输入点。'}/>{page.afterPointId && <button className="pc-point-button" disabled={busy || !!editor} onClick={()=>load(false,true)}>返回第一页</button>}{page.nextAfterPointId && <button className="pc-point-button" disabled={busy || !!editor} onClick={()=>load(true)}>下一页点位</button>}</>}
     {point && <PointDetail point={point} bindingsLabel="IEC104 输入"><button className="pc-point-button" id="draft-point-edit" disabled={!canEdit || !!editor} onClick={()=>{setEditing(true);setEditor(clone(point));}}>编辑点位草稿</button></PointDetail>}
     {rebase}
+    {unknownView}
     {editorForm}
+    <CalculationEditor context={{...context, revisionId:effectiveRevisionId}}/>
   </div>;
 }

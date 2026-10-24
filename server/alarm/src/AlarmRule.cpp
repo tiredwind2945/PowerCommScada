@@ -1,9 +1,11 @@
 #include "powercommscada/alarm/AlarmRule.h"
+#include "powercommscada/alarm/AlarmRuleRecord.h"
 
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QIODevice>
+#include <QSet>
 #include <QRegularExpression>
 
 #include <cmath>
@@ -78,7 +80,7 @@ bool validSourceTime(const std::optional<realtime::SourceInstant> &time)
 bool validPoint(const AlarmRule &rule, const realtime::PointState &point)
 {
     if (point.pointId != rule.pointId || point.bindingId != rule.bindingId
-        || point.channelId != rule.channelId || point.sourceGeneration == 0
+        || point.channelId != rule.channelId || (rule.calculation?point.sourceGeneration!=0:point.sourceGeneration==0)
         || !validValue(point.value) || point.receivedTime.nanos > 999999999
         || !validSourceTime(point.sourceTime))
         return false;
@@ -106,14 +108,46 @@ bool abnormalQuality(const realtime::Quality &quality)
 
 } // namespace
 
+bool connectionAlarm(const AlarmRule &rule)
+{ return rule.kind==AlarmConditionKind::NodeConnectionLost || rule.kind==AlarmConditionKind::ChannelConnectionLost; }
+
 AlarmConditionKind alarmRuleSourceKind(const AlarmRule &rule)
 {
     return rule.kind == AlarmConditionKind::Compound && !rule.conditions.isEmpty()
         ? rule.conditions.first().kind : rule.kind;
 }
 
+QVector<AlarmInhibition> alarmRuleReferences(const AlarmRule &rule)
+{
+    auto result=rule.inputs;if(rule.inhibition)result.append(*rule.inhibition);return result;
+}
+bool ordinaryCompositeSource(const AlarmRule &rule)
+{
+    return !rule.calculation && !rule.inhibition && rule.kind!=AlarmConditionKind::CrossPoint && !connectionAlarm(rule)
+        && rule.kind!=AlarmConditionKind::HeartbeatTimeout && rule.kind!=AlarmConditionKind::QualityAbnormal;
+}
 bool validateAlarmRule(const AlarmRule &rule)
 {
+    if(!rule.timingPolicy.isEmpty()){
+        if(!observationMono(rule)||rule.calculation||rule.severity.isEmpty()||rule.activationDelayMillis>MaximumDelayMillis||rule.recoveryDelayMillis>MaximumDelayMillis)return false;
+        auto legacy=rule;legacy.timingPolicy.clear();
+        if(legacy.kind==AlarmConditionKind::CrossPoint)legacy.activationDelayMillis=legacy.recoveryDelayMillis=0;
+        return validateAlarmRule(legacy);
+    }
+    if(rule.calculation){
+        const auto &source=*rule.calculation;QSet<QString> dependencies;
+        if(!rule.nodeId.isEmpty()||!rule.bindingId.isEmpty()||!rule.channelId.isEmpty()||rule.inhibition||!rule.inputs.isEmpty()||!rule.conditions.isEmpty()||rule.activationDelayMillis||rule.recoveryDelayMillis||rule.severity.isEmpty()
+            ||(rule.kind!=AlarmConditionKind::BooleanEquals&&rule.kind!=AlarmConditionKind::AnalogHigh&&rule.kind!=AlarmConditionKind::AnalogLow&&rule.kind!=AlarmConditionKind::IntegerHigh&&rule.kind!=AlarmConditionKind::IntegerLow)
+            ||!QRegularExpression(QStringLiteral("\\A[a-f0-9]{64}\\z")).match(source.definitionSha256).hasMatch()||source.dependencies.isEmpty()||source.dependencies.size()>64)return false;
+        for(const auto &id:source.dependencies){if(!stableId(id)||id==rule.pointId||dependencies.contains(id))return false;dependencies.insert(id);}
+    }
+    if (rule.inhibition) {
+        const auto &gate = *rule.inhibition;
+        if (rule.severity.isEmpty() || !stableId(gate.ruleId) || gate.ruleId == rule.ruleId
+            || !stableId(gate.pointId) || !stableId(gate.bindingId) || !stableId(gate.channelId)
+            || rule.kind == AlarmConditionKind::HeartbeatTimeout || connectionAlarm(rule) || rule.kind == AlarmConditionKind::CrossPoint)
+            return false;
+    }
     if (rule.severity.isEmpty() ? !rule.guidance.isEmpty()
         : (rule.severity != u"information" && rule.severity != u"warning"
            && rule.severity != u"major" && rule.severity != u"critical")) return false;
@@ -122,16 +156,29 @@ bool validateAlarmRule(const AlarmRule &rule)
         if (character.unicode() < 32 && character != QChar('\n')
             && character != QChar('\r') && character != QChar('\t')) return false;
 
-    if (!stableId(rule.projectId) || !stableId(rule.nodeId) || !stableId(rule.ruleId)
+    if (!stableId(rule.projectId) || (!rule.calculation&&!stableId(rule.nodeId)) || !stableId(rule.ruleId)
         || !stableId(rule.ruleVersion) || !stableId(rule.configRevision)
-        || !stableId(rule.pointId) || !stableId(rule.bindingId)
-        || !stableId(rule.channelId) || !validDoublePoint(rule.doublePointValue)
+        || !stableId(rule.pointId) || (!rule.calculation&&(!stableId(rule.bindingId)
+        || !stableId(rule.channelId))) || !validDoublePoint(rule.doublePointValue)
         || !std::isfinite(rule.threshold) || !std::isfinite(rule.hysteresis)
         || rule.hysteresis < 0.0
         || rule.activationDelayMillis > MaximumDelayMillis
         || rule.recoveryDelayMillis > MaximumDelayMillis)
         return false;
 
+    if (rule.kind == AlarmConditionKind::CrossPoint) {
+        if (rule.inputs.size()<2 || rule.inputs.size()>8 || rule.severity.isEmpty() || rule.inhibition
+            || !rule.conditions.isEmpty() || rule.threshold!=0 || rule.hysteresis!=0 || rule.activationDelayMillis || rule.recoveryDelayMillis
+            || (rule.combination!=AlarmCombination::All && rule.combination!=AlarmCombination::Any)) return false;
+        QSet<QString> rules,points;
+        for (const auto &ref:rule.inputs) {
+            if(!stableId(ref.ruleId)||ref.ruleId==rule.ruleId||!stableId(ref.pointId)||!stableId(ref.bindingId)||!stableId(ref.channelId)||rules.contains(ref.ruleId))return false;
+            rules.insert(ref.ruleId);points.insert(ref.pointId);
+        }
+        const auto &first=rule.inputs.first();
+        return points.size()>=2 && first.pointId==rule.pointId && first.bindingId==rule.bindingId && first.channelId==rule.channelId;
+    }
+    if (!rule.inputs.isEmpty()) return false;
     if (rule.kind == AlarmConditionKind::Compound) {
         if (rule.conditions.size() < 2 || rule.conditions.size() > 8 || rule.severity.isEmpty()
             || rule.threshold != 0 || rule.hysteresis != 0
@@ -149,7 +196,10 @@ bool validateAlarmRule(const AlarmRule &rule)
     }
     if (!rule.conditions.isEmpty() || rule.combination != AlarmCombination::All) return false;
     switch (rule.kind) {
+    case AlarmConditionKind::CrossPoint:
     case AlarmConditionKind::Compound: return false; // Validated above.
+    case AlarmConditionKind::ChannelConnectionLost:
+    case AlarmConditionKind::NodeConnectionLost:
     case AlarmConditionKind::HeartbeatTimeout:
         return !rule.severity.isEmpty() && rule.activationDelayMillis >= 100
             && rule.recoveryDelayMillis == 0 && rule.threshold == 0.0 && rule.hysteresis == 0.0;
@@ -181,7 +231,7 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
                                       const realtime::PointState &point,
                                       bool currentlyActive)
 {
-    if (!validateAlarmRule(rule) || !validPoint(rule, point))
+    if (!validateAlarmRule(rule) || (connectionAlarm(rule) || rule.kind == AlarmConditionKind::CrossPoint) || !validPoint(rule, point))
         return AlarmCondition::Invalid;
     if (rule.kind == AlarmConditionKind::Compound) {
         bool combined = rule.combination == AlarmCombination::All;
@@ -253,6 +303,9 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
                         : (recovery ? comparison < 0 : comparison <= 0);
         break;
     }
+    case AlarmConditionKind::CrossPoint:
+    case AlarmConditionKind::ChannelConnectionLost:
+    case AlarmConditionKind::NodeConnectionLost:
     case AlarmConditionKind::Compound: return AlarmCondition::Invalid;
     case AlarmConditionKind::HeartbeatTimeout: return AlarmCondition::Normal;
     case AlarmConditionKind::QualityAbnormal: break;
@@ -263,6 +316,10 @@ AlarmCondition evaluateAlarmCondition(const AlarmRule &rule,
 QByteArray alarmRuleFingerprint(const AlarmRule &rule)
 {
     if (!validateAlarmRule(rule)) return {};
+    if(observationMono(rule))return QCryptographicHash::hash(QByteArrayLiteral("PowerCommSCADA.ObservationMonoRule.v1\0")+encodeAlarmRule(rule),QCryptographicHash::Sha256).toHex();
+    if(rule.calculation){QByteArray canonical;QDataStream stream(&canonical,QIODevice::WriteOnly);stream.setVersion(QDataStream::Qt_6_0);stream.setByteOrder(QDataStream::BigEndian);stream.setFloatingPointPrecision(QDataStream::DoublePrecision);auto dependencies=rule.calculation->dependencies;dependencies.sort(Qt::CaseSensitive);
+        stream<<QByteArrayLiteral("PowerCommSCADA.CalculatedAlarmRule.v1")<<rule.projectId<<rule.ruleId<<rule.ruleVersion<<rule.configRevision<<rule.pointId<<quint8(rule.kind)<<quint8(rule.booleanValue)<<(rule.threshold==0.0?0.0:rule.threshold)<<(rule.hysteresis==0.0?0.0:rule.hysteresis)<<rule.severity<<(rule.guidance.isNull()?QStringLiteral(""):rule.guidance)<<rule.calculation->definitionSha256<<dependencies;
+        return stream.status()==QDataStream::Ok?QCryptographicHash::hash(canonical,QCryptographicHash::Sha256).toHex():QByteArray{};}
     QByteArray canonical;
     QDataStream stream(&canonical, QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_6_0);
@@ -278,13 +335,21 @@ QByteArray alarmRuleFingerprint(const AlarmRule &rule)
            << rule.activationDelayMillis << rule.recoveryDelayMillis;
     if (!rule.severity.isEmpty())
         stream << QByteArrayLiteral("PowerCommSCADA.AlarmPresentation.v3") << rule.severity
-               << ((rule.kind == AlarmConditionKind::HeartbeatTimeout || rule.kind == AlarmConditionKind::Compound) && rule.guidance.isNull() ? QStringLiteral("") : rule.guidance);
+               << ((rule.kind == AlarmConditionKind::CrossPoint || rule.inhibition || rule.kind == AlarmConditionKind::HeartbeatTimeout || rule.kind == AlarmConditionKind::Compound || connectionAlarm(rule)) && rule.guidance.isNull() ? QStringLiteral("") : rule.guidance);
     if (rule.kind == AlarmConditionKind::Compound) {
         stream << QByteArrayLiteral("PowerCommSCADA.AlarmCompound.v5") << quint8(rule.combination) << quint8(rule.conditions.size());
         for (const auto &condition : rule.conditions)
             stream << quint8(condition.kind) << (condition.threshold == 0.0 ? 0.0 : condition.threshold)
                    << (condition.hysteresis == 0.0 ? 0.0 : condition.hysteresis);
     }
+    if (stream.status() != QDataStream::Ok) return {};
+    if(rule.kind==AlarmConditionKind::CrossPoint){
+        stream<<QByteArrayLiteral("PowerCommSCADA.AlarmCrossPoint.v8")<<quint8(rule.combination)<<quint8(rule.inputs.size());
+        for(const auto &ref:rule.inputs)stream<<ref.ruleId<<ref.pointId<<ref.bindingId<<ref.channelId;
+    }
+    if (rule.inhibition)
+        stream << QByteArrayLiteral("PowerCommSCADA.AlarmInhibition.v7") << rule.inhibition->ruleId
+               << rule.inhibition->pointId << rule.inhibition->bindingId << rule.inhibition->channelId;
     if (stream.status() != QDataStream::Ok) return {};
     return QCryptographicHash::hash(canonical, QCryptographicHash::Sha256).toHex();
 }

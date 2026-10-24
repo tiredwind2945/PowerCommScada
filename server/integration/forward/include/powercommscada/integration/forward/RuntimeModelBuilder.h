@@ -27,7 +27,7 @@ struct RuntimeIec104ChannelSource
     bool configured = false;
 };
 
-enum class RuntimePointType { SinglePoint, DoublePoint, Analog, Unsupported };
+enum class RuntimePointType { SinglePoint, DoublePoint, Analog, Counter, Unsupported };
 
 struct RuntimeIec104InputSource
 {
@@ -55,6 +55,7 @@ struct RuntimeModelSource
     // contracts/project/forwarding/v1. No protocol objects cross this boundary.
     QString projectId;
     QByteArray forwardingConfigurationJson;
+    QByteArray calculationJson;
 };
 
 struct RuntimeModelBuildResult

@@ -11,6 +11,7 @@
 #include <QMutexLocker>
 #include <QQueue>
 #include <atomic>
+#include <powercomm/controlwire/ProtocolRecovery.h>
 namespace powercommscada::app {
 namespace {
 bool guardedEnqueue(const transport::OutboundGuard &guard,const std::function<bool()> &enqueue) {
@@ -27,6 +28,10 @@ std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStr
     state.sessionEpoch=session->welcome()->sessionEpoch;state.nodeOnline=true;
     state.supportsProtocol=session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")
         &&session->welcome()->negotiatedCapabilities.contains("controlContextV1");
+    state.supportsProtocolFeedback=state.supportsProtocol
+        &&session->welcome()->negotiatedCapabilities.contains("controlProtocolFeedbackV1");
+    state.supportsProtocolScenes=state.supportsProtocolFeedback&&session->welcome()->negotiatedCapabilities.contains("controlProtocolSceneV1");
+    state.supportsAutomaticProtocol=state.supportsProtocolScenes&&session->welcome()->negotiatedCapabilities.contains("controlAutomaticProtocolV1");
     state.supportsSimulation=session->welcome()->negotiatedCapabilities.contains("controlSimulationV1");
     state.supportsAutomaticSimulation=session->welcome()->negotiatedCapabilities.contains("controlAutomaticSimulationV1");
     const auto now=QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
@@ -92,4 +97,6 @@ QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlComman
     if(!f.isFinished()){*cancelled=true;return {};}
     return f.result();
 }
+#include "ControlRecoveryForwardBridge.inc"
+
 }

@@ -21,7 +21,8 @@ from test_recovery_plan import FORMATS
 
 ROOT = Path(__file__).resolve().parents[2]
 CHUNK_LIMIT = 1024 * 1024
-RECORD_LIMIT = 16 * CHUNK_LIMIT
+RECORD_CHUNK_LIMIT = 192
+RECORD_LIMIT = RECORD_CHUNK_LIMIT * CHUNK_LIMIT
 MANIFEST_LIMIT = 8 * CHUNK_LIMIT
 EVIDENCE_LIMIT = 64 * CHUNK_LIMIT
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
@@ -114,7 +115,7 @@ def check_generation(g, with_manifest):
     expected = int(g["expectedRecords"]); expected_bytes = int(g["expectedPayloadBytes"])
     written = int(g["writtenRecords"]); written_bytes = int(g["writtenPayloadBytes"])
     chunks = int(g["writtenChunks"]); stored = int(g["storedCiphertextBytes"])
-    if written > expected or written_bytes > expected_bytes or written > chunks or chunks > 16 * expected:
+    if written > expected or written_bytes > expected_bytes or written > chunks or chunks > RECORD_CHUNK_LIMIT * expected:
         raise ValueError("ISOLATION_PROGRESS_INVALID")
     if stored != written_bytes + 28 * chunks:
         raise ValueError("ISOLATION_STORAGE_BYTES_INVALID")
@@ -234,6 +235,16 @@ class ArchiveEvidence:
 
 class IsolationContractTests(unittest.TestCase):
     def reject(self, value, response=False): self.assertFalse((RESPONSE_VALIDATOR if response else ARCHIVE_VALIDATOR).is_valid(value))
+    def test_capacity_upgrade_preserves_legacy_ddl_and_packet_size(self):
+        for vendor in ("mysql", "kingbase", "dameng"):
+            directory = ROOT / "server/persistence/migrations" / vendor
+            legacy = (directory / "0032_04_recovery_chunks.sql").read_text(encoding="utf-8")
+            upgrade = (directory / "0035_01_recovery_record_capacity.sql").read_text(encoding="utf-8")
+            self.assertIn("record_bytes BETWEEN 1 AND 16777216", legacy)
+            self.assertIn("chunk_count BETWEEN 1 AND 16", legacy)
+            self.assertIn("record_bytes BETWEEN 1 AND 201326592", upgrade)
+            self.assertIn("chunk_count BETWEEN 1 AND 192 AND chunk_index BETWEEN 1 AND chunk_count", upgrade)
+            self.assertNotIn("ciphertext", upgrade)
     def test_examples_and_exact_output_layers(self):
         check_frame(header_example()); check_frame(chunk_example()); check_response(response_example())
         self.assertEqual(len(response_example()), 9)
@@ -253,15 +264,37 @@ class IsolationContractTests(unittest.TestCase):
             for field in list(frame[frame["recordType"]]):
                 changed = deepcopy(frame); del changed[changed["recordType"]][field]; self.reject(changed)
     def test_source_and_target_versions_do_not_claim_legacy_sql_support(self):
-        for version in (30, 31, 32, 33, 34):
-            value = response_example(); value["generation"]["source"]["schemaVersion"] = version
-            self.assertTrue(RESPONSE_VALIDATOR.is_valid(value))
-        for version in (31, 32, 33, 34):
-            value = response_example(); value["generation"]["target"]["schemaVersion"] = version
-            self.assertTrue(RESPONSE_VALIDATOR.is_valid(value))
-        for version in (0, 35, 100, "32", True):
-            value = response_example(); value["generation"]["source"]["schemaVersion"] = version; self.reject(value, True)
-            value = response_example(); value["generation"]["target"]["schemaVersion"] = version; self.reject(value, True)
+        for version in range(30, 46):
+            with self.subTest(source=version):
+                value = response_example(); value["generation"]["source"]["schemaVersion"] = version
+                check_response(value)
+                self.assertIs(value["liveDataInstalled"], False)
+                self.assertIs(value["activationEligible"], False)
+                frame = header_example(); generation = frame["generation"]
+                manifest = strict_json(decoded(generation["sourceManifest"], MANIFEST_LIMIT))
+                manifest["sourceSchemaVersion"] = version
+                raw = canonical(manifest)
+                generation["sourceManifest"] = base64.b64encode(raw).decode("ascii")
+                generation["source"].update(schemaVersion=version, manifestSha256=hashlib.sha256(raw).hexdigest())
+                check_frame(frame)
+        for version in range(31, 46):
+            with self.subTest(target=version):
+                value = response_example(); value["generation"]["target"]["schemaVersion"] = version
+                check_response(value)
+                frame = header_example(); frame["generation"]["target"]["schemaVersion"] = version
+                check_frame(frame)
+        for node, versions in (("source", (0, 29, 46, 100, "32", "unknown", True, None)),
+                               ("target", (0, 29, 30, 46, 100, "32", "unknown", True, None))):
+            for version in versions:
+                with self.subTest(rejected=node, version=version):
+                    value = response_example(); value["generation"][node]["schemaVersion"] = version; self.reject(value, True)
+                    frame = header_example(); frame["generation"][node]["schemaVersion"] = version; self.reject(frame)
+        # New supported provenance still has to match the original manifest;
+        # accepting metadata does not grant installation or rewrite old bytes.
+        for version in (43, 44, 45):
+            frame = header_example(); frame["generation"]["source"]["schemaVersion"] = version
+            with self.subTest(manifest_mismatch=version), self.assertRaisesRegex(ValueError, "ISOLATION_MANIFEST_SOURCE_INVALID"):
+                check_frame(frame)
     def test_states_and_flags_never_claim_installation_or_activation(self):
         for state in ("writing", "sealed", "cancelled", "interrupted"):
             check_response(response_example(state))
@@ -285,7 +318,7 @@ class IsolationContractTests(unittest.TestCase):
             for value in (str(limit + 1), "00", "1e1", "1\n", -1, True):
                 frame = header_example(); frame["generation"][field] = value; self.reject(frame)
     def test_progress_storage_and_partial_record_consistency(self):
-        for field, value in (("writtenRecords", "2"), ("writtenPayloadBytes", "5"), ("writtenChunks", "17"), ("storedCiphertextBytes", "33")):
+        for field, value in (("writtenRecords", "2"), ("writtenPayloadBytes", "5"), ("writtenChunks", str(RECORD_CHUNK_LIMIT + 1)), ("storedCiphertextBytes", "33")):
             g = generation_example(); g[field] = value
             with self.assertRaises(ValueError): check_generation(g, True)
         g = generation_example("writing"); g.update(writtenRecords="0", writtenPayloadBytes="1", storedCiphertextBytes="29")
@@ -314,8 +347,10 @@ class IsolationContractTests(unittest.TestCase):
                 frame = chunk_example(); frame["chunk"][field] = value; self.reject(frame)
         frame = chunk_example(); frame["chunk"]["ciphertext"] = base64.b64encode(b"c" * (CHUNK_LIMIT + 1)).decode(); self.reject(frame)
     def test_fragment_boundaries_and_last_chunk_size(self):
-        check_frame(chunk_example(CHUNK_LIMIT + 1, 1)); check_frame(chunk_example(CHUNK_LIMIT + 1, 2)); check_frame(chunk_example(RECORD_LIMIT, 16))
-        for field, value in (("recordBytes", str(RECORD_LIMIT + 1)), ("chunkIndex", 0), ("chunkCount", 17), ("chunkCount", True)):
+        check_frame(chunk_example(CHUNK_LIMIT + 1, 1)); check_frame(chunk_example(CHUNK_LIMIT + 1, 2))
+        check_frame(chunk_example(16 * CHUNK_LIMIT + 1, 17))
+        check_frame(chunk_example(RECORD_LIMIT, RECORD_CHUNK_LIMIT))
+        for field, value in (("recordBytes", str(RECORD_LIMIT + 1)), ("chunkIndex", 0), ("chunkCount", str(RECORD_CHUNK_LIMIT + 1)), ("chunkCount", True)):
             frame = chunk_example(); frame["chunk"][field] = value; self.reject(frame)
         frame = chunk_example(); frame["chunk"]["chunkCount"] = "2"
         with self.assertRaises(ValueError): check_frame(frame)
@@ -323,11 +358,20 @@ class IsolationContractTests(unittest.TestCase):
         with self.assertRaises(ValueError): check_frame(frame)
     def test_chunk_coordinates_are_strict_canonical_decimal_strings(self):
         for field in ("chunkIndex", "chunkCount"):
-            for value in (0, 1, 16, 1.0, True, "", "0", "01", "17", "+1", "1.0", "1\n", " 1", "١"):
+            for value in (0, 1, 192, 1.0, True, "", "0", "01", "193", "+1", "1.0", "1\n", " 1", "١"):
                 frame = chunk_example(); frame["chunk"][field] = value; self.reject(frame)
-        for count in range(1, 17):
+        for count in range(1, RECORD_CHUNK_LIMIT + 1):
             frame = chunk_example((count - 1) * CHUNK_LIMIT + 1, count)
             check_frame(frame)
+    def test_record_byte_schema_matches_arithmetic_at_every_decimal_branch(self):
+        schema = {"$ref": "#/$defs/recordBytes", "$defs": ARCHIVE_SCHEMA["$defs"]}
+        bounded = Draft202012Validator(schema)
+        values = {0, 1, 16 * CHUNK_LIMIT, 16 * CHUNK_LIMIT + 1, RECORD_LIMIT - 1, RECORD_LIMIT, RECORD_LIMIT + 1}
+        for width in range(1, 10):
+            boundary = RECORD_LIMIT // 10**width * 10**width
+            values.update((boundary - 1, boundary, boundary + 1, 10**width - 1, 10**width))
+        for value in values:
+            self.assertEqual(bounded.is_valid(str(value)), 1 <= value <= RECORD_LIMIT, value)
     def test_blockers_and_response_bindings_remain_explicit(self):
         for blockers in ([], ["APPROVED"], ["RECOVERY_SQL_COMMIT_UNIMPLEMENTED"] * 2):
             frame = header_example(); frame["generation"]["blockers"] = blockers; self.reject(frame)

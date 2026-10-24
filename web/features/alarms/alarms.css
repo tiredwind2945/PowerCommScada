@@ -4,3 +4,9 @@
 .pc-alarm-panel .pc-alarm-guidance{white-space:pre-wrap;overflow-wrap:anywhere;max-width:480px}.pc-alarm-panel textarea{min-height:80px;padding:9px;border:1px solid #c5d1d8;border-radius:6px;font:inherit;resize:vertical}
 
 .pc-alarm-workspace-reminder{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px;margin-bottom:12px;border:1px solid #cdd9e9;border-radius:10px;background:#f5f8fc;color:#263b56;font-size:14px}.pc-alarm-workspace-reminder small{flex-basis:100%;color:#52647b}.pc-alarm-workspace-reminder button{padding:6px 10px;border:1px solid #b7c8df;border-radius:6px;background:white;color:#2457a6;cursor:pointer}.pc-alarm-workspace-reminder button:disabled{opacity:.55;cursor:default}
+
+.pc-alarm-fields .pc-alarm-inhibition{grid-column:1/-1;max-width:720px}
+
+.pc-alarm-composite-evidence{white-space:normal;min-width:240px;max-width:620px}.pc-alarm-composite-evidence li{margin:10px 0}.pc-alarm-composite-evidence summary{cursor:pointer}
+
+.pc-alarm-composite-row .pc-alarm-composite-evidence{max-width:min(1100px,calc(100vw - 110px));min-width:0}.pc-alarm-composite-row ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;padding-left:20px}.pc-alarm-composite-row li{overflow-wrap:anywhere}

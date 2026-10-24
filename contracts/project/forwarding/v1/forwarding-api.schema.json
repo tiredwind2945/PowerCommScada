@@ -288,7 +288,25 @@
           "items": {
             "$ref": "#/$defs/sourceReference"
           }
+        },
+        "sourceKind": {
+          "const": "calculated"
+        },
+        "valueType": {
+          "enum": [
+            "boolean",
+            "int64",
+            "float64"
+          ]
         }
+      },
+      "dependentRequired": {
+        "sourceKind": [
+          "valueType"
+        ],
+        "valueType": [
+          "sourceKind"
+        ]
       }
     },
     "sourceResponse": {

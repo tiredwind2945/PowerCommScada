@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v8/public-evidence.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "triggerRuleId",
+    "inputs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "triggerRuleId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule",
+          "state"
+        ],
+        "properties": {
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "../v1/rule.schema.json"
+              },
+              {
+                "$ref": "../v2/rule.schema.json"
+              },
+              {
+                "$ref": "../v3/rule.schema.json"
+              },
+              {
+                "$ref": "../v5/rule.schema.json"
+              }
+            ]
+          },
+          "state": {
+            "type": "object",
+            "required": [
+              "rowVersion",
+              "active",
+              "synchronized",
+              "indeterminate",
+              "identity",
+              "lastSequence",
+              "lastPoint",
+              "pendingActive",
+              "acknowledged",
+              "occurrenceId",
+              "acknowledgedBy",
+              "acknowledgementId",
+              "acknowledgedTime",
+              "pendingSince"
+            ],
+            "properties": {
+              "rowVersion": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "synchronized": {
+                "type": "boolean"
+              },
+              "indeterminate": {
+                "type": "boolean"
+              },
+              "identity": {
+                "$ref": "../v1/transition.schema.json#/properties/identity"
+              },
+              "lastSequence": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "lastPoint": {
+                "$ref": "../v1/transition.schema.json#/properties/point"
+              },
+              "pendingActive": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "acknowledged": {
+                "type": "boolean"
+              },
+              "occurrenceId": {
+                "type": "string"
+              },
+              "acknowledgedBy": {
+                "type": "string"
+              },
+              "acknowledgementId": {
+                "type": "string"
+              },
+              "acknowledgedTime": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "../v1/transition.schema.json#/properties/processedTime"
+                  }
+                ]
+              },
+              "pendingSince": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "../v1/transition.schema.json#/properties/processedTime"
+                  }
+                ]
+              },
+              "shelving": {
+                "oneOf": [
+                  {
+                    "$ref": "../v1/shelving.schema.json"
+                  },
+                  {
+                    "$ref": "../v2/shelving.schema.json"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+}

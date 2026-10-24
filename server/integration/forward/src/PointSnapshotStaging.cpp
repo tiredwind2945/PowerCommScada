@@ -104,7 +104,7 @@ bool PointSnapshotStaging::acceptChunk(QByteArrayView payload,
         if (trusted == m_trustedBindings.cend()
             || trusted->bindingId != point.bindingId
             || trusted->channelId != point.channelId
-            || !wire::sourceValue(trusted->sourceProtocol,trusted->valueKind,point.value,point.quality)
+            || !wire::sourceValue(trusted->sourceProtocol,trusted->valueKind,point.value,point.quality,trusted->typeId,point.sourceTime)
             || (trusted->sourceProtocol=="iec61850" && !currentWelcome.negotiatedCapabilities.contains("iec61850DataV1")))
             return reject(u"快照点位绑定或通道不符合已发布配置", error);
     }

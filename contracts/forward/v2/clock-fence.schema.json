@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v2/clock-fence.schema.json",
+  "title": "Original FIFO monotonic clock and source validity proof",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "observedTime",
+    "previousSequence",
+    "previousMonotonicNanos",
+    "nodeState",
+    "sources",
+    "channels"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "observedTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]*)$"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "previousSequence": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "previousMonotonicNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "nodeState": {
+      "enum": [
+        "running",
+        "unknown"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pointId",
+          "bindingId",
+          "channelId",
+          "sourceGeneration",
+          "lastRawSequence",
+          "lastStoreSequence",
+          "lastMonotonicNanos",
+          "validity"
+        ],
+        "properties": {
+          "pointId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "bindingId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "channelId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "sourceGeneration": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "lastRawSequence": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "lastStoreSequence": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "lastMonotonicNanos": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "validity": {
+            "enum": [
+              "valid",
+              "invalid",
+              "unknown",
+              "baseline"
+            ]
+          }
+        }
+      }
+    },
+    "channels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channelId",
+          "generation",
+          "state"
+        ],
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "starting",
+              "connecting",
+              "initializing",
+              "running",
+              "disconnected",
+              "stopping",
+              "error",
+              "unavailable"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "unavailable"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "generation": {
+                  "const": "0"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "generation": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,19}$"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "description": "Typed implementation additionally validates unique sorted identities, exact per-source original positions, baseline zero positions, generation and prior-fence linkage; no wall clock arithmetic."
+}

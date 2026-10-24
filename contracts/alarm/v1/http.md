@@ -22,3 +22,7 @@
 2026-10-18：上述规则载荷现支持 [v3 分级与处置提示](../v3/分级与处置提示.md)。外层请求/响应版本保持不变；嵌套规则必须逐个校验其 schemaVersion。原 v1/v2 规则不自动升级，不为旧记录推定等级。
 
 当前发生搁置与解除使用独立 `POST /api/v1/alarms/shelve`，详见[载荷与授权](shelving.md)。状态可新增 `shelving` 和服务端派生的 `shelvingActive`；不改变活动或确认含义。
+
+2026-10-21：当前状态记录可选channelState，按本规则已授权锚点通道投影近期限时探测证据；current/stale/unknown与告警同步/活动状态独立，validForMillis到期在浏览器转未知。字段见[Schema](../channel-state.schema.json)，来源/预算/授权见[接口](../../../docs/interfaces/采集通道当前状态观测.md)。无新写动作或告警类型。
+
+2026-10-22：既有draft/states/events/history/确认及导出接口接受规则v9的采集通道连接中断规则；沿原动作和真实锚点范围授权。运行/转换的connection证据v2包含原通道证明，point/lastPoint=null、streamId=channel-connection，序号为原批次序号；不得将其解释为点值、设备故障时刻或自动设备动作资格。见[接口](../../../docs/interfaces/采集通道连接中断告警.md)。

@@ -16,137 +16,503 @@
       "const": 1
     },
     "record": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "schemaVersion",
-        "rule",
-        "ordinal",
-        "transition"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "rule": {"oneOf": [{"$ref": "../../alarm/v1/rule.schema.json"}, {"$ref": "../../alarm/v2/rule.schema.json"}, {"$ref": "../../alarm/v3/rule.schema.json"}]},
-        "ordinal": {
-          "type": "string",
-          "pattern": "^[1-9][0-9]*$"
-        },
-        "transition": {
+      "oneOf": [
+        {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "transitionId",
-            "occurrenceId",
-            "projectId",
-            "ruleId",
-            "ruleVersion",
-            "configRevision",
-            "pointId",
-            "inputId",
-            "operatorId",
-            "kind",
-            "sequence",
-            "identity",
-            "point",
-            "processedTime"
+            "schemaVersion",
+            "rule",
+            "ordinal",
+            "transition"
           ],
           "properties": {
-            "transitionId": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "occurrenceId": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "projectId": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "ruleId": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "ruleVersion": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "configRevision": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "pointId": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "inputId": {
-              "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
-            },
-            "operatorId": {
-              "type": "string",
-              "maxLength": 64
-            },
-            "kind": {
+            "schemaVersion": {
               "enum": [
-                "activated",
-                "recovered",
-                "acknowledged"
+                1,
+                2,
+                3
               ]
             },
-            "sequence": {
-              "type": "string",
-              "pattern": "^(0|[1-9][0-9]*)$"
+            "rule": {
+              "oneOf": [
+                {
+                  "$ref": "../../alarm/v1/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v2/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v3/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v4/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v5/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v7/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v6/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v8/rule.schema.json"
+                },
+                {
+                  "$ref": "../../alarm/v9/rule.schema.json"
+                }
+              ]
             },
-            "identity": {
+            "ordinal": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "transition": {
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "transitionId",
+                "occurrenceId",
                 "projectId",
-                "nodeId",
-                "instanceId",
+                "ruleId",
+                "ruleVersion",
                 "configRevision",
-                "streamId"
+                "pointId",
+                "inputId",
+                "operatorId",
+                "kind",
+                "sequence",
+                "identity",
+                "point",
+                "processedTime"
               ],
               "properties": {
+                "transitionId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "occurrenceId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
                 "projectId": {
                   "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
                 },
-                "nodeId": {
+                "ruleId": {
                   "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
                 },
-                "instanceId": {
+                "ruleVersion": {
                   "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
                 },
                 "configRevision": {
                   "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
                 },
-                "streamId": {
+                "pointId": {
                   "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "inputId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "operatorId": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "kind": {
+                  "enum": [
+                    "activated",
+                    "recovered",
+                    "acknowledged"
+                  ]
+                },
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "projectId",
+                    "nodeId",
+                    "instanceId",
+                    "configRevision",
+                    "streamId"
+                  ],
+                  "properties": {
+                    "projectId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "nodeId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "instanceId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "configRevision": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "streamId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    }
+                  }
+                },
+                "point": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 43692
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "processedTime": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "seconds",
+                    "nanos"
+                  ],
+                  "properties": {
+                    "seconds": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]*)$"
+                    },
+                    "nanos": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 999999999
+                    }
+                  }
+                },
+                "connection": {
+                  "oneOf": [
+                    {
+                      "$ref": "../../alarm/v6/evidence.schema.json"
+                    },
+                    {
+                      "$ref": "../../alarm/v9/evidence.schema.json"
+                    }
+                  ]
+                },
+                "composite": {
+                  "$ref": "../../alarm/v8/evidence.schema.json"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "composite"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "point": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "rule": {
+                    "properties": {
+                      "schemaVersion": {
+                        "const": 8
+                      }
+                    }
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "schemaVersion": {
+                    "const": 3
+                  },
+                  "transition": {
+                    "required": [
+                      "composite"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "rule": {
+                          "properties": {
+                            "schemaVersion": {
+                              "const": 9
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "schemaVersion": {
+                          "const": 2
+                        },
+                        "transition": {
+                          "$ref": "../../alarm/v9/transition.schema.json"
+                        }
+                      }
+                    },
+                    "else": {
+                      "if": {
+                        "properties": {
+                          "rule": {
+                            "properties": {
+                              "schemaVersion": {
+                                "const": 6
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "schemaVersion": {
+                            "const": 2
+                          },
+                          "transition": {
+                            "required": [
+                              "connection"
+                            ],
+                            "properties": {
+                              "point": {
+                                "type": "null"
+                              },
+                              "identity": {
+                                "properties": {
+                                  "streamId": {
+                                    "const": "node-connection"
+                                  }
+                                }
+                              }
+                            },
+                            "$ref": "../../alarm/v6/transition.schema.json"
+                          }
+                        }
+                      },
+                      "else": {
+                        "properties": {
+                          "schemaVersion": {
+                            "const": 1
+                          },
+                          "transition": {
+                            "not": {
+                              "required": [
+                                "connection"
+                              ]
+                            },
+                            "properties": {
+                              "point": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "transition": {
+                    "not": {
+                      "required": [
+                        "composite"
+                      ]
+                    }
+                  }
                 }
               }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "rule",
+            "ordinal",
+            "transition"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 4
             },
-            "point": {
+            "rule": {
+              "$ref": "../../alarm/v10/rule.schema.json"
+            },
+            "ordinal": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 43692
+              "pattern": "^[1-9][0-9]*$"
             },
-            "processedTime": {
+            "transition": {
+              "$ref": "../../alarm/v10/transition.schema.json"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "rule",
+            "ordinal",
+            "transition"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 5
+            },
+            "rule": {
+              "$ref": "../../alarm/v11/rule.schema.json"
+            },
+            "ordinal": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "transition": {
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "seconds",
-                "nanos"
+                "transitionId",
+                "occurrenceId",
+                "projectId",
+                "ruleId",
+                "ruleVersion",
+                "configRevision",
+                "pointId",
+                "inputId",
+                "operatorId",
+                "kind",
+                "sequence",
+                "identity",
+                "point",
+                "processedTime",
+                "observationEvidence"
               ],
               "properties": {
-                "seconds": {
-                  "type": "string",
-                  "pattern": "^-?(0|[1-9][0-9]*)$"
+                "transitionId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
                 },
-                "nanos": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 999999999
+                "occurrenceId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "projectId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "ruleId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "ruleVersion": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "configRevision": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "pointId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "inputId": {
+                  "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                },
+                "operatorId": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "kind": {
+                  "enum": [
+                    "activated",
+                    "recovered",
+                    "acknowledged"
+                  ]
+                },
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "projectId",
+                    "nodeId",
+                    "instanceId",
+                    "configRevision",
+                    "streamId"
+                  ],
+                  "properties": {
+                    "projectId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "nodeId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "instanceId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "configRevision": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    },
+                    "streamId": {
+                      "$ref": "../../alarm/v1/rule.schema.json#/$defs/id"
+                    }
+                  }
+                },
+                "point": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 43692
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "processedTime": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "seconds",
+                    "nanos"
+                  ],
+                  "properties": {
+                    "seconds": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]*)$"
+                    },
+                    "nanos": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 999999999
+                    }
+                  }
+                },
+                "observationEvidence": {
+                  "$ref": "../../alarm/v11/observation-evidence-internal.schema.json"
                 }
               }
             }
           }
         }
-      }
+      ]
     }
   }
 }

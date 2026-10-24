@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v2/observation-cursor.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "streamId",
+    "context",
+    "nextSequence",
+    "lastStoreSequence",
+    "storeThroughSequence",
+    "monotonicNanos"
+  ],
+  "properties": {
+    "streamId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "nodeId",
+        "configRevision",
+        "captureId",
+        "monotonicEpoch"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "captureId": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        },
+        "monotonicEpoch": {
+          "$ref": "../v1/point-update-batch.schema.json#/$defs/id"
+        }
+      }
+    },
+    "nextSequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "lastStoreSequence": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "storeThroughSequence": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "monotonicNanos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    }
+  }
+}

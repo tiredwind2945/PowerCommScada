@@ -2,6 +2,7 @@
 # targets. Both services are built together and installed by component.
 add_subdirectory(shared/pointtable)
 add_subdirectory(shared/controlwire)
+add_subdirectory(shared/forwardwire)
 add_subdirectory(forward)
 
 # SCADA 后端模块（需求文档 §18）。每个业务目标当前只导出模块工厂，

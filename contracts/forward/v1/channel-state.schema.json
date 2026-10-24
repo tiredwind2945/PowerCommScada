@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/channel-state.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "sessionEpoch",
+    "configRevision",
+    "sequence",
+    "sampledTime",
+    "channels",
+    "schemaVersion",
+    "requestId"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "messageType": {
+      "const": "ChannelStateBatch"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "sessionEpoch": {
+      "$ref": "#/$defs/nonzero"
+    },
+    "sequence": {
+      "$ref": "#/$defs/nonzero"
+    },
+    "sampledTime": {
+      "$ref": "#/$defs/instant"
+    },
+    "channels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1024,
+      "items": {
+        "$ref": "#/$defs/channel"
+      }
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "requestId": {
+      "$ref": "#/$defs/requestId"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\\s\\S])"
+    },
+    "nonzero": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$(?![\\s\\S])"
+    },
+    "instant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "string",
+          "pattern": "^(0|-?[1-9][0-9]{0,18})$(?![\\s\\S])"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channelId",
+        "generation",
+        "state"
+      ],
+      "properties": {
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "stopped",
+            "starting",
+            "connecting",
+            "initializing",
+            "running",
+            "disconnected",
+            "stopping",
+            "error",
+            "unavailable"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "generation": {
+                "const": "0"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "generation": {
+                "$ref": "#/$defs/nonzero"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
+      "not": {
+        "const": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+}

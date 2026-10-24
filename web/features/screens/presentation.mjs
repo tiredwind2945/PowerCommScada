@@ -11,6 +11,13 @@ export function qualityLabel(quality) {
   if (quality.freshness !== 'fresh') labels.push(quality.freshness === 'stale' ? '陈旧' : '新鲜度未知');
   if (quality.test) labels.push('测试');
   if (quality.substituted) labels.push('替代');
+  if (quality.raw?.protocol === 'iec104-bcr' && /^(0|[1-9][0-9]*)$/.test(quality.raw.bits) && BigInt(quality.raw.bits) <= 255n) {
+    const bits = Number(quality.raw.bits);
+    labels.push(`BCR 序号 ${bits & 31}`);
+    if (bits & 32) labels.push('进位 CY');
+    if (bits & 64) labels.push('调整 CA');
+    if (bits & 128) labels.push('无效 IV');
+  }
   return labels.join(' · ');
 }
 export function exactPointTime(time) {

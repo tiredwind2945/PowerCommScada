@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/control/Control.h"
+#include "powercommscada/control/ControlRecovery.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include <functional>
 #include <optional>
@@ -35,6 +36,16 @@ public:
         QStringView projectId, int limit = 50) = 0;
     virtual persistence::DbResult<QVector<ControlCommand>> pendingFeedback(QStringView projectId = {})
     { return persistence::DbResult<QVector<ControlCommand>>::success({}); }
+    virtual persistence::DbResult<bool> commandInterlockReleased(QStringView,QStringView)
+    { return persistence::DbResult<bool>::success(false); }
+    virtual persistence::DbResult<QVector<ControlRecoveryRecord>> recoveryRecords(QStringView,QStringView)
+    { return persistence::DbResult<QVector<ControlRecoveryRecord>>::success({}); }
+    virtual persistence::DbResult<std::optional<ControlRecoveryRecord>> findRelease(QStringView,QStringView)
+    { return persistence::DbResult<std::optional<ControlRecoveryRecord>>::success({}); }
+    virtual persistence::DbResult<ControlRecoveryRecord> saveRecoveryRecord(const ControlRecoveryRecord &,quint64,std::function<bool()> = {})
+    { return persistence::DbResult<ControlRecoveryRecord>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("控制查证持久化不可用"),QStringLiteral("CONTROL_RECOVERY_UNAVAILABLE"),false}); }
+    virtual persistence::DbResult<void> saveExecutionEvidence(const ControlCommand &,const QJsonObject &,std::function<bool()> = {})
+    { return persistence::DbResult<void>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("原派发证据不可用"),QStringLiteral("CONTROL_EXECUTION_EVIDENCE_UNAVAILABLE"),false}); }
     // Unique project/actor/key; matching digest returns existing command. Changed
     // input conflicts. Current active target, pending capacity and audit are atomic.
     virtual persistence::DbResult<ControlCommand> createCommand(

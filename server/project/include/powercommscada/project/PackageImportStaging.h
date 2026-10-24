@@ -16,7 +16,7 @@ struct PackageImportStagingLimits {
     quint32 maximumArtifacts = 64;
     int maximumDurationMs = 30000;
     // A deployment-controlled compatibility table, never upload input.
-    QSet<quint32> acceptedSourceSchemaVersions{30, 31, 32, 33, 34};
+    QSet<quint32> acceptedSourceSchemaVersions{30, 31, 32, 33, 34, 35, 36};
 };
 
 struct PackageImportPreflightReport {

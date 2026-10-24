@@ -101,41 +101,164 @@
       "type": "array",
       "maxItems": 100,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "ordinal",
-          "rule",
-          "transition"
-        ],
-        "properties": {
-          "ordinal": {
-            "type": "string",
-            "pattern": "^[1-9][0-9]{0,19}$"
-          },
-          "rule": {
-            "oneOf": [
-              {
-                "$ref": "rule.schema.json"
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ordinal",
+              "rule",
+              "transition"
+            ],
+            "properties": {
+              "ordinal": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,19}$"
               },
-              {
-                "$ref": "../v2/rule.schema.json"
+              "rule": {
+                "oneOf": [
+                  {
+                    "$ref": "rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v2/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v3/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v4/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v5/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v7/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v6/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v8/rule.schema.json"
+                  },
+                  {
+                    "$ref": "../v9/rule.schema.json"
+                  }
+                ]
               },
+              "transition": {
+                "oneOf": [
+                  {
+                    "$ref": "transition.schema.json"
+                  },
+                  {
+                    "$ref": "../v6/transition.schema.json"
+                  },
+                  {
+                    "$ref": "../v8/transition.schema.json"
+                  },
+                  {
+                    "$ref": "../v9/transition.schema.json"
+                  }
+                ]
+              }
+            },
+            "allOf": [
               {
-                "$ref": "../v3/rule.schema.json"
-              },
-              {
-                "$ref": "../v4/rule.schema.json"
-              },
-              {
-                "$ref": "../v5/rule.schema.json"
+                "if": {
+                  "properties": {
+                    "rule": {
+                      "properties": {
+                        "schemaVersion": {
+                          "const": 8
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "transition": {
+                      "$ref": "../v8/transition.schema.json"
+                    }
+                  }
+                },
+                "else": {
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "rule": {
+                            "properties": {
+                              "schemaVersion": {
+                                "const": 9
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "transition": {
+                            "$ref": "../v9/transition.schema.json"
+                          }
+                        }
+                      },
+                      "else": {
+                        "if": {
+                          "properties": {
+                            "rule": {
+                              "properties": {
+                                "schemaVersion": {
+                                  "const": 6
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "transition": {
+                              "$ref": "../v6/transition.schema.json"
+                            }
+                          }
+                        },
+                        "else": {
+                          "properties": {
+                            "transition": {
+                              "$ref": "transition.schema.json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
               }
             ]
           },
-          "transition": {
-            "$ref": "transition.schema.json"
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ordinal",
+              "rule",
+              "transition"
+            ],
+            "properties": {
+              "ordinal": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,19}$"
+              },
+              "rule": {
+                "$ref": "../v10/rule.schema.json"
+              },
+              "transition": {
+                "$ref": "../v10/transition.schema.json"
+              }
+            }
           }
-        }
+        ]
       }
     },
     "scannedCount": {

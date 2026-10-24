@@ -10,7 +10,8 @@
     "channelId": {"$ref": "#/$defs/id"},
     "ioa": {"type": "integer", "minimum": 0, "maximum": 16777215},
     "typeId": {
-      "enum": [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 21, 30, 31, 34, 35, 36]
+      "description": "累计量仅接受 TI15/TI37，使用 counter 逻辑点；TI16 的部分源时标尚不能无损接入中心。",
+      "enum": [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 21, 30, 31, 34, 35, 36, 37]
     },
     "enabled": {"type": "boolean"}
   },

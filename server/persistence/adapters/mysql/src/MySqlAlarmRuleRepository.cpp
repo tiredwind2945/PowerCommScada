@@ -1,9 +1,13 @@
 #include "MySqlDriverRegistration.h"
 #include "AlarmMmsSourcePrivate.h"
+#include "CalculatedAlarmSourcePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/LogicalPoint.h"
 #include "powercommscada/project/Channel.h"
+#include "powercommscada/project/CalculationConfiguration.h"
+#include <QJsonArray>
+#include <QSet>
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -59,7 +63,8 @@ DbResult<alarm::AlarmRuleRecord> readRule(QSqlQuery &query)
         if (object.contains(key))
             return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("告警规则条件包含重复归属字段"), QStringLiteral("MYSQL_ALARM_RULE_INVALID")));
     }
-    for (int index = 0; index < metadata.size(); ++index) object[metadata[index]] = query.value(index).toString();
+    const bool calculated=object["schemaVersion"]==QJsonValue(10);
+    for (int index = 0; index < metadata.size(); ++index){if(calculated&&(index==3||index==6||index==7)){if(!query.value(index).isNull())return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("计算规则不能有采集归属"),QStringLiteral("CALCULATED_ALARM_SOURCE_INVALID")));continue;}object[metadata[index]] = query.value(index).toString();}
     alarm::AlarmRuleRecord record;
     record.enabled = query.value(8).toInt() == 1;
     record.rowVersion = query.value(9).toULongLong();
@@ -72,7 +77,7 @@ DbResult<alarm::AlarmRuleRecord> readRule(QSqlQuery &query)
 bool matchesType(alarm::AlarmConditionKind kind, QStringView type)
 {
     using Kind = alarm::AlarmConditionKind;
-    return kind == Kind::QualityAbnormal
+    return kind == Kind::CrossPoint || kind == Kind::ChannelConnectionLost || kind == Kind::NodeConnectionLost || kind == Kind::QualityAbnormal
         || ((kind == Kind::BooleanEquals || kind == Kind::HeartbeatTimeout) && type == u"single_point")
         || (kind == Kind::DoublePointEquals && type == u"double_point")
         || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow || kind == Kind::IntegerHigh || kind == Kind::IntegerLow) && type == u"analog");
@@ -145,6 +150,8 @@ DbResult<QList<alarm::AlarmRuleRecord>> MySqlAlarmRuleRepository::list(QStringVi
         auto record = readRule(query); if (!record) return Result::failure(record.error());
         records.append(record.takeValue());
     }
+    if (!alarm::validateAlarmRuleDependencies(records))
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("告警规则依赖无效"), QStringLiteral("ALARM_INHIBITION_INVALID")));
     return Result::success(std::move(records));
 }
 DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
@@ -177,6 +184,8 @@ DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
     if (revision.value(1).toString() != active || revision.value(2).toString() != u"draft" || revision.value(3).toULongLong() != expectedRevisionRowVersion)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("修订已变化、不是当前基线草稿或已经发布"), QStringLiteral("ALARM_RULE_REVISION_CONFLICT")));
     revision.finish();
+    if(rule.calculation){auto valid=calculated_alarm_source::validate(m_impl->database,rule);if(!valid)return fail(valid.error());
+    }else {
     QSqlQuery source(m_impl->database);
     source.prepare(QStringLiteral("SELECT p.point_type,p.iec104_inputs,c.node_id,c.enabled,c.channel_role,c.protocol_id,c.protocol_config FROM logical_points p JOIN project_channels c ON c.revision_id=p.revision_id AND c.channel_id=? WHERE p.revision_id=? AND p.point_id=? LIMIT 1"));
     source.addBindValue(rule.channelId); source.addBindValue(rule.configRevision); source.addBindValue(rule.pointId);
@@ -202,18 +211,26 @@ DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
             || (binding.typeId != 11 && binding.typeId != 12 && binding.typeId != 35))) bound = true;
     if (!bound) return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则输入绑定不存在或未启用"), QStringLiteral("ALARM_RULE_SOURCE_INVALID")));
     source.finish();
+    }
     if (!expectedRuleRowVersion) {
         QSqlQuery count(m_impl->database); count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_alarm_rules WHERE revision_id=?")); count.addBindValue(rule.configRevision);
         if (!count.exec() || !count.next()) return fail(sqlError(QStringLiteral("无法检查告警规则容量"), count.lastError(), QStringLiteral("MYSQL_ALARM_RULE_COUNT_FAILED")));
         if (count.value(0).toULongLong() >= quint64(alarm::MaximumRevisionAlarmRules))
             return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订最多 256 条告警规则"), QStringLiteral("ALARM_RULE_COUNT_LIMIT")));
     }
+    auto directory = list(rule.projectId, rule.configRevision);
+    if (!directory) return fail(directory.error());
+    auto records = directory.takeValue();
+    records.removeIf([&](const auto &entry) { return entry.rule.ruleId == rule.ruleId; });
+    records.append(candidate);
+    if (!alarm::validateAlarmRuleDependencies(records))
+        return fail(error(DbErrorCode::InvalidData, QStringLiteral("条件规则必须同节点且绑定有效，不能形成组合/抑制链或停用正在被引用的来源"), QStringLiteral("ALARM_INHIBITION_INVALID")));
     auto conditions = QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();
     for (const auto &key : {"projectId", "configRevision", "ruleId", "nodeId", "ruleVersion", "pointId", "bindingId", "channelId"}) conditions.remove(key);
     QSqlQuery write(m_impl->database);
     if (!expectedRuleRowVersion) write.prepare(QStringLiteral("INSERT INTO project_alarm_rules (node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,revision_id,rule_id,row_version) VALUES (?,?,?,?,?,?,?,?,?,1)"));
     else write.prepare(QStringLiteral("UPDATE project_alarm_rules SET node_id=?,rule_version=?,point_id=?,binding_id=?,channel_id=?,enabled=?,conditions_json=?,row_version=row_version+1 WHERE revision_id=? AND rule_id=? AND row_version=?"));
-    write.addBindValue(rule.nodeId); write.addBindValue(rule.ruleVersion); write.addBindValue(rule.pointId); write.addBindValue(rule.bindingId); write.addBindValue(rule.channelId); write.addBindValue(candidate.enabled ? 1 : 0);
+    write.addBindValue(rule.calculation?QVariant(QMetaType::fromType<QString>()):QVariant(rule.nodeId)); write.addBindValue(rule.ruleVersion); write.addBindValue(rule.pointId); write.addBindValue(rule.calculation?QVariant(QMetaType::fromType<QString>()):QVariant(rule.bindingId)); write.addBindValue(rule.calculation?QVariant(QMetaType::fromType<QString>()):QVariant(rule.channelId)); write.addBindValue(candidate.enabled ? 1 : 0);
     write.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact)); write.addBindValue(rule.configRevision); write.addBindValue(rule.ruleId);
     if (expectedRuleRowVersion) write.addBindValue(QVariant::fromValue(expectedRuleRowVersion));
     if (!write.exec()) return fail(sqlError(QStringLiteral("无法保存告警规则"), write.lastError(), QStringLiteral("MYSQL_ALARM_RULE_WRITE_FAILED")));

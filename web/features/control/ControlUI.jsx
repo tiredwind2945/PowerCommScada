@@ -12,7 +12,7 @@ export function ControlConfirmation({title,children,busy,onClose,onConfirm,confi
   return <div className="pc-control-modal-backdrop" onClick={event=>{if(event.target===event.currentTarget && !busy)onClose();}}><section ref={dialog} className="pc-control-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={keyboard}><h3 id={titleId}>{title}</h3>{children}<div className="pc-control-actions"><button type="button" disabled={busy} onClick={onClose}>返回核对</button><button type="button" className="pc-control-primary" disabled={busy} onClick={onConfirm}>{busy?'正在提交…':confirmLabel}</button></div></section></div>;
 }
 
-export function ControlNotice({enabled,preview}) {
+export function ControlNotice({enabled,preview,simulationOnly=true}) {
   if(preview)return <div className="pc-control-notice" data-tone="warning">页面预览。控制申请、审批与取消均已禁用。</div>;
-  return <div className="pc-control-notice" data-tone={enabled?'warning':undefined}><strong>{enabled?'模拟设备控制验证':'设备控制默认关闭'}</strong><p>{enabled?'本轮仅用于模拟设备验证。受理、发送、协议完成、反馈核验分别显示；审批后仍由服务端重新授权。':'服务端尚未启用控制能力。可以核对已发布目标与历史命令，申请与审批保持关闭。'}</p></div>;
+  return <div className="pc-control-notice" data-tone={enabled?'warning':undefined}><strong>{enabled?(simulationOnly?'模拟设备控制验证':'隔离环境协议控制验证'):'设备控制默认关闭'}</strong><p>{enabled?'本轮仅用于隔离模拟装置验证。受理、发送、协议回执与独立反馈分别显示；反馈匹配仅表示点状态满足预期。审批后仍由服务端重新授权。':'服务端尚未启用控制能力。可以核对已发布目标与历史命令，申请与审批保持关闭。'}</p></div>;
 }

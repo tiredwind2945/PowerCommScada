@@ -34,7 +34,18 @@ void MySqlAlarmRuleTest::mmsSourceKindFiltering()
     rule.kind=alarm::AlarmConditionKind::Compound;rule.conditions={{alarm::AlarmConditionKind::AnalogLow,10,1},{alarm::AlarmConditionKind::AnalogHigh,30,1}};
     QVERIFY(alarm_mms_private::matches(rule,input));
     input.valueKind="int64";QVERIFY(!alarm_mms_private::matches(rule,input));
-    rule.kind=alarm::AlarmConditionKind::QualityAbnormal;QVERIFY(!alarm_mms_private::matches(rule,input));
+    rule.conditions={{alarm::AlarmConditionKind::IntegerLow,10,1},{alarm::AlarmConditionKind::IntegerHigh,30,1}};
+    QVERIFY(alarm_mms_private::matches(rule,input));
+    for (auto kind : {alarm::AlarmConditionKind::IntegerHigh, alarm::AlarmConditionKind::IntegerLow}) {
+        rule.kind=kind; QVERIFY(alarm_mms_private::matches(rule,input));
+        input.valueKind="float64"; QVERIFY(!alarm_mms_private::matches(rule,input));
+        input.valueKind="singlePoint"; QVERIFY(!alarm_mms_private::matches(rule,input));
+        input.valueKind="int64";
+    }
+    rule.kind=alarm::AlarmConditionKind::QualityAbnormal;QVERIFY(alarm_mms_private::matches(rule,input));
+    for (const auto *unsupported : {"uint64", "doublePoint", "decimal", "enumeration"}) {
+        input.valueKind=unsupported;QVERIFY(!alarm_mms_private::matches(rule,input));
+    }
     input.valueKind="float64";QVERIFY(alarm_mms_private::matches(rule,input));
     input.enabled=false;QVERIFY(!alarm_mms_private::matches(rule,input));input.enabled=true;
     input.sourceProtocol="iec104";QVERIFY(!alarm_mms_private::matches(rule,input));input.sourceProtocol="iec61850";
@@ -50,7 +61,7 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritance
     config.host = "127.0.0.1"; config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName = database; config.username = "root";
     const auto migrations = loadMySqlMigrations(); QVERIFY(migrations);
-    MySqlMigrationOptions options; options.connection = config;
+    MySqlMigrationOptions options; options.connection = config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";
     options.actor = "alarm-rule-test"; options.backupConfirmed = true;
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
@@ -211,6 +222,41 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritance
     QVERIFY(repository->saveDraft(compoundRecord,0,9));
     floatPoint.iec104Inputs[0].typeId=11;const auto floatChanged=points.value()->updateInDraft(floatPoint,10,1);
     QVERIFY(!floatChanged);QCOMPARE(floatChanged.error().diagnosticCode,QStringLiteral("DRAFT_POINT_ALARM_REFERENCED"));
+    auto connectionRecord=heartbeatRecord;connectionRecord.rule.ruleId="node-connection";
+    connectionRecord.rule.kind=alarm::AlarmConditionKind::NodeConnectionLost;
+    auto connectionSaved=repository->saveDraft(connectionRecord,0,10);QVERIFY(connectionSaved);
+    auto connectionRead=repository->find(connectionRecord.rule.projectId,connectionRecord.rule.configRevision,connectionRecord.rule.ruleId);
+    QVERIFY(connectionRead&&connectionRead.value());QCOMPARE(alarm::alarmRuleFingerprint(connectionRead.value()->rule),alarm::alarmRuleFingerprint(connectionRecord.rule));
+    connectionRecord.rule.ruleId="wrong-node-connection";connectionRecord.rule.nodeId="other-node";
+    auto invalidConnection=repository->saveDraft(connectionRecord,0,11);QVERIFY(!invalidConnection);QCOMPARE(invalidConnection.error().diagnosticCode,QStringLiteral("ALARM_RULE_SOURCE_INVALID"));
+
+    // A v7 target references the existing float rule in the same draft.
+    auto gated=compoundRecord;gated.rule.ruleId="gated-float";
+    gated.rule.inhibition=alarm::AlarmInhibition{compoundRecord.rule.ruleId,compoundRecord.rule.pointId,compoundRecord.rule.bindingId,compoundRecord.rule.channelId};
+    auto gateSaved=repository->saveDraft(gated,0,11);QVERIFY2(gateSaved,gateSaved?"":qPrintable(gateSaved.error().diagnosticCode));
+    auto gateRead=repository->find(gated.rule.projectId,gated.rule.configRevision,gated.rule.ruleId);QVERIFY(gateRead&&gateRead.value());
+    QCOMPARE(alarm::alarmRuleFingerprint(gateRead.value()->rule),alarm::alarmRuleFingerprint(gated.rule));
+    auto disabled=compoundRecord;disabled.enabled=false;
+    auto refused=repository->saveDraft(disabled,1,12);QVERIFY(!refused);QCOMPARE(refused.error().diagnosticCode,QString("ALARM_INHIBITION_INVALID"));
+    auto dangling=gated;dangling.rule.ruleId="dangling";dangling.rule.inhibition->ruleId="absent";
+    refused=repository->saveDraft(dangling,0,12);QVERIFY(!refused);QCOMPARE(refused.error().diagnosticCode,QString("ALARM_INHIBITION_INVALID"));
+    gated.rule.inhibition.reset();QVERIFY(repository->saveDraft(gated,1,12));
+    QVERIFY(repository->saveDraft(disabled,1,13));
+    disabled.enabled=true;auto sourceEnabled=repository->saveDraft(disabled,2,14);QVERIFY(sourceEnabled);
+    auto sourceInteger=repository->find(integerProject.projectId,integerDraft.revisionId,u"compound-integer");QVERIFY(sourceInteger&&sourceInteger.value());
+    auto cross=sourceInteger.value().value();cross.rule.ruleId="cross-point";cross.rule.kind=alarm::AlarmConditionKind::CrossPoint;cross.rule.conditions.clear();cross.rule.threshold=0;cross.rule.hysteresis=0;cross.rule.activationDelayMillis=0;cross.rule.recoveryDelayMillis=0;
+    const auto &left=sourceInteger.value()->rule;const auto &right=disabled.rule;
+    cross.rule.inputs={{left.ruleId,left.pointId,left.bindingId,left.channelId},{right.ruleId,right.pointId,right.bindingId,right.channelId}};
+    auto crossSaved=repository->saveDraft(cross,0,15);QVERIFY2(crossSaved,crossSaved?"":qPrintable(crossSaved.error().diagnosticCode));
+    auto crossRead=repository->find(cross.rule.projectId,cross.rule.configRevision,cross.rule.ruleId);QVERIFY(crossRead&&crossRead.value());QCOMPARE(alarm::alarmRuleFingerprint(crossRead.value()->rule),alarm::alarmRuleFingerprint(cross.rule));
+    disabled.enabled=false;QVERIFY(!repository->saveDraft(disabled,3,16));
+    auto channelRecord=heartbeatRecord;channelRecord.rule.ruleId="channel-loss";
+    channelRecord.rule.kind=alarm::AlarmConditionKind::ChannelConnectionLost;
+    auto channelSaved=repository->saveDraft(channelRecord,0,16);QVERIFY2(channelSaved,channelSaved?"":qPrintable(channelSaved.error().diagnosticCode));
+    const auto channelRead=repository->find(channelRecord.rule.projectId,channelRecord.rule.configRevision,channelRecord.rule.ruleId);
+    QVERIFY(channelRead&&channelRead.value());QCOMPARE(alarm::alarmRuleFingerprint(channelRead.value()->rule),alarm::alarmRuleFingerprint(channelRecord.rule));
+    channelRecord.rule.ruleId="wrong-channel-loss";channelRecord.rule.channelId="other-channel";
+    const auto channelDenied=repository->saveDraft(channelRecord,0,17);QVERIFY(!channelDenied);QCOMPARE(channelDenied.error().diagnosticCode,QString("ALARM_RULE_SOURCE_INVALID"));
 
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRuleTest)

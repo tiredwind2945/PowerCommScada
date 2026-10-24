@@ -3,6 +3,9 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <algorithm>
+#include <limits>
+#include <QTimeZone>
+#include <powercomm/forwardwire/DerivedPoint.h>
 
 namespace PowerCommForwarder {
 
@@ -11,7 +14,32 @@ using namespace PowerComm::App;
 AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
                                    std::shared_ptr<EndpointFactory> factory, bool validationOnly)
 {
-    const auto decoded = ProjectModelJsonCodec::decode(projectJson);
+    auto native=QJsonDocument::fromJson(projectJson).object();
+    const auto extension=native.take("scadaDerivedInputs");
+    if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))
+        return AppStatus::failure({AppErrorCode::InvalidProject,"派生输入扩展无效",{}, {}});
+    const auto nativeBytes=QJsonDocument(native).toJson(QJsonDocument::Compact);
+    const auto decoded = ProjectModelJsonCodec::decode(nativeBytes);
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+    QVector<ExternalInputRoute> externalRoutes;
+#endif
+    QHash<QString,DerivedLease> derivedLeases;
+    if(!extension.isUndefined()){
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+        for(const auto &entry:extension.toObject()["routes"].toArray()){
+            const auto r=entry.toObject();auto withRules=native;withRules["forwardRules"]=r["outputs"];
+            const auto parsed=ProjectModelJsonCodec::decode(QJsonDocument(withRules).toJson(QJsonDocument::Compact));
+            if(!parsed)return AppStatus::failure(parsed.error());
+            const auto canonical=ProjectModelJsonCodec::encode(parsed.value());
+            if(!canonical||QJsonDocument::fromJson(canonical.value()).object()["forwardRules"]!=r["outputs"])
+                return AppStatus::failure({AppErrorCode::InvalidProject,"派生输出规则非规范类型",{}, {}});
+            externalRoutes.append({r["routeId"].toString(),{r["pointId"].toString()},parsed.value().forwardRules});
+            DerivedLease lease;lease.pointId=r["pointId"].toString();lease.definitionSha256=r["definitionSha256"].toString();derivedLeases.insert(r["routeId"].toString(),lease);
+        }
+#else
+        return AppStatus::failure({AppErrorCode::Unsupported,"外部输入API v1未装配",{}, {}});
+#endif
+    }
     if (!decoded) return AppStatus::failure(decoded.error());
     if (decoded.value().schemaVersion != 6)
         return AppStatus::failure({AppErrorCode::InvalidProject,
@@ -45,6 +73,13 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
     if (!dispatcher) return dispatcher;
     const auto loaded=m_runtime.load(decoded.value(), resources.value().resources, std::move(factory));
     if (!loaded) return loaded;
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+    if(!externalRoutes.isEmpty()){
+        const auto configured=m_runtime.configureExternalInputRoutes(externalRoutes);
+        if(!configured)return configured;
+    }
+#endif
+    m_derivedLeases=std::move(derivedLeases);m_derivedClock.start();
     m_resourceDirectory = resources.value().directory;
     m_replay.reset();m_validationOnly=validationOnly;
     if (m_queue && !validationOnly) {
@@ -56,6 +91,63 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
         });
     }
     return loaded;
+}
+
+bool ForwardRuntimeHost::externalInputsAvailable() {
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+    return true;
+#else
+    return false;
+#endif
+}
+void ForwardRuntimeHost::invalidateDerivedInputs(bool resetSession) {
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+    for(auto i=m_derivedLeases.begin();i!=m_derivedLeases.end();++i){
+        if(i->generation)(void)m_runtime.invalidateExternalInput(i.key(),i->generation);
+        i->open=false;if(resetSession){i->usedExecutions.clear();i->executionId.clear();i->sequence=0;}
+    }
+#endif
+}
+QJsonObject ForwardRuntimeHost::acceptDerivedInput(const QJsonObject &input) {
+    using namespace PowerComm::ForwardWire;
+    const auto rejected=[&](const char *code){return derivedPointInputResult(input,"rejected",QString::fromLatin1(code));};
+    if(!validDerivedPointInput(input)||m_validationOnly)return rejected("DERIVED_INPUT_INVALID");
+    auto lease=m_derivedLeases.find(input["routeId"].toString());
+    if(lease==m_derivedLeases.end()||lease->pointId!=input["pointId"].toString()||lease->definitionSha256!=input["definitionSha256"].toString())return rejected("DERIVED_ROUTE_MISMATCH");
+#if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
+    const auto execution=input["executionId"].toString();const auto sequence=input["sequence"].toString().toULongLong();const auto ttl=input["leaseMillis"].toInt();
+    const auto now=m_derivedClock.elapsed();
+    if(lease->open&&now>=lease->expiresAt){(void)m_runtime.invalidateExternalInput(input["routeId"].toString(),lease->generation);lease->open=false;}
+    if(execution!=lease->executionId){
+        if(sequence!=1||lease->usedExecutions.contains(execution)||lease->usedExecutions.size()>=256||lease->generation==std::numeric_limits<quint64>::max())return rejected("DERIVED_EXECUTION_REJECTED");
+        if(lease->generation)(void)m_runtime.invalidateExternalInput(input["routeId"].toString(),lease->generation);
+        lease->open=false;lease->executionId=execution;lease->usedExecutions.insert(execution);lease->sequence=0;++lease->generation;
+        const auto opened=m_runtime.openExternalInput(input["routeId"].toString(),lease->generation,ttl);
+        if(!opened)return rejected("DERIVED_RUNTIME_UNAVAILABLE");
+        lease->open=true;lease->expiresAt=now+ttl;
+    }
+    if(!lease->open||sequence<=lease->sequence)return rejected("DERIVED_LEASE_OR_SEQUENCE_REJECTED");
+    lease->sequence=sequence;
+    if(input["value"].isNull()){
+        const auto invalidated=m_runtime.invalidateExternalInput(input["routeId"].toString(),lease->generation);lease->open=false;
+        return derivedPointInputResult(input,"invalidated",invalidated?"DERIVED_INVALIDATED":"DERIVED_INVALIDATION_PENDING");
+    }
+    const auto renewed=m_runtime.renewExternalInput(input["routeId"].toString(),lease->generation,ttl);
+    if(!renewed){lease->open=false;return rejected("DERIVED_LEASE_EXPIRED");}
+    PointValue point;point.pointId={lease->pointId};const auto value=input["value"].toObject();
+    if(value["kind"]==QJsonValue("singlePoint"))point.value=value["value"].toBool();else if(value["kind"]==QJsonValue("int64"))point.value=value["value"].toString().toLongLong();else point.value=value["value"].toDouble();
+    const auto quality=input["quality"].toObject();point.quality.validity=quality["validity"]==QJsonValue("good")?Validity::Good:quality["validity"]==QJsonValue("suspect")?Validity::Suspect:Validity::Bad;
+    point.quality.oldData=quality["freshness"]!=QJsonValue("fresh");point.quality.test=quality["test"].toBool();point.quality.substituted=quality["substituted"].toBool();
+    const auto time=input["receivedTime"].toObject();const auto seconds=time["seconds"].toString().toLongLong();
+    if(seconds>std::numeric_limits<qint64>::max()/1000-1||seconds<std::numeric_limits<qint64>::min()/1000+1){(void)m_runtime.invalidateExternalInput(input["routeId"].toString(),lease->generation);lease->open=false;return rejected("DERIVED_TIME_INVALID");}
+    point.receiveTimestamp.kind=TimestampKind::AbsoluteUtc;point.receiveTimestamp.absoluteUtc=QDateTime::fromMSecsSinceEpoch(seconds*1000+time["nanos"].toInt()/1000000,QTimeZone::UTC);point.receiveTimestamp.precisionBits=0;
+    const auto accepted=m_runtime.acceptExternalInput(input["routeId"].toString(),lease->generation,sequence,point);
+    if(!accepted){(void)m_runtime.invalidateExternalInput(input["routeId"].toString(),lease->generation);lease->open=false;return rejected("DERIVED_RUNTIME_REJECTED");}
+    lease->expiresAt=m_derivedClock.elapsed()+ttl;
+    return derivedPointInputResult(input,"accepted","DERIVED_SOURCE_ACCEPTED");
+#else
+    return rejected("DERIVED_INPUT_UNAVAILABLE");
+#endif
 }
 
 AppStatus ForwardRuntimeHost::start()
@@ -73,6 +165,7 @@ QJsonObject ForwardRuntimeHost::forwardQueueStatus() const {
 
 AppStatus ForwardRuntimeHost::stop()
 {
+    invalidateDerivedInputs();
     return m_runtime.stop();
 }
 

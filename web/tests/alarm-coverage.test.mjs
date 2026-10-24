@@ -40,3 +40,9 @@ test('permission failures and cancellation cannot yield a partial coverage resul
   const controller=new AbortController();controller.abort();
   await assert.rejects(loadAlarmCoverage(equipment,alarms,'7',controller.signal),{name:'AbortError'});
 });
+
+test('node connection authorization anchor does not count as device point alarm coverage',()=>{
+ const directory={equipment:[device('A',[slot('state')],[binding('state','p')])]};
+ for(const kind of ['nodeConnectionLost','crossPoint']){const rows=equipmentAlarmCoverage(directory,[record('p',true,kind)]);
+ assert.equal(rows[0].status,'unseen');assert.equal(rows[0].rules.length,0);}
+});

@@ -23,6 +23,8 @@ struct AlarmRuleSaveResult
 };
 
 bool validateAlarmRuleRecord(const AlarmRuleRecord &record);
+// Complete revision directory; rejects dangling, cross-node and chained gates.
+bool validateAlarmRuleDependencies(const QList<AlarmRuleRecord> &records);
 QByteArray encodeAlarmRule(const AlarmRule &rule);
 bool decodeAlarmRule(QByteArrayView payload, AlarmRule *rule, QString *error = nullptr);
 

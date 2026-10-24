@@ -3,6 +3,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/LogicalPoint.h"
 #include "powercommscada/project/ProjectRevision.h"
+#include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 #include <QDeadlineTimer>
@@ -239,10 +240,22 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
         }
     }
     {
+        QSqlQuery calculations(m_impl->db);calculations.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ c.revision_id,c.configuration_json,r.revision_number FROM project_calculation_configs c JOIN project_revisions r ON r.revision_id=c.revision_id WHERE r.project_id=? AND r.revision_status='published'")+selection+QStringLiteral(" ORDER BY r.revision_number LIMIT 262145"));bindProject(calculations);
+        if(!calculations.exec())return Result::failure(sqlFailure(calculations.lastError()));
+        qsizetype bytes=0;while(calculations.next()){if(!budget()||(bytes+=calculations.value(1).toByteArray().size())>MaximumArtifactBytes)return Result::failure(budgetError());
+            project::CalculationConfiguration config;const auto revision=calculations.value(0).toString();if(!project::decodeCalculationConfiguration(calculations.value(1).toByteArray(),&config)||config.projectId!=projectId||config.revisionId!=revision)return Result::failure(failure(DbErrorCode::InvalidData,QStringLiteral("RUNTIME_CALCULATION_CONFIG_INVALID")));
+            for(const auto &definition:config.definitions){auto &item=points[definition.pointId];item.point.pointId=definition.pointId;
+                const auto dependencies=rules::Calculations::dependencyClosure(config,definition.pointId);if(history){for(const auto &id:dependencies)if(!item.point.calculationDependencies.contains(id))item.point.calculationDependencies.append(id);}else item.point.calculationDependencies=dependencies;
+                if(currentRevision(revision)){item.current=true;item.point.calculated=true;item.point.sources.clear();item.point.historySources.insert("realtime");item.point.metadataRevisionId=revision;item.point.metadataUnavailable=false;if(item.point.name.isEmpty())item.point.name=definition.pointId;item.point.unit=definition.unit;item.point.valueKind=definition.valueType==rules::CalculationValueType::Boolean?QStringLiteral("single_point"):definition.valueType==rules::CalculationValueType::Int64?QStringLiteral("int64"):QStringLiteral("analog");}
+                if(points.size()>MaximumDistinctPoints||!budget())return Result::failure(budgetError());
+            }
+        }
+    }
+    {
         QSqlQuery samples(m_impl->db);
         samples.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ point_id,'realtime' FROM history_samples WHERE project_id=? GROUP BY point_id "
-            "UNION SELECT point_id,'events' FROM history_event_samples WHERE project_id=? GROUP BY point_id LIMIT 131073"));
-        samples.addBindValue(projectId.toString()); samples.addBindValue(projectId.toString());
+            "UNION SELECT point_id,'events' FROM history_event_samples WHERE project_id=? GROUP BY point_id UNION SELECT point_id,'realtime' FROM calculated_history_samples WHERE project_id=? GROUP BY point_id LIMIT 131073"));
+        samples.addBindValue(projectId.toString()); samples.addBindValue(projectId.toString()); samples.addBindValue(projectId.toString());
         if (!samples.exec()) return Result::failure(sqlFailure(samples.lastError()));
         qsizetype summaries = 0;
         while (samples.next()) {
@@ -265,7 +278,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
         }), item.point.sources.end());
         qsizetype enabled = 0;
         for (const auto &source : item.point.sources) if (source.enabled) ++enabled;
-        item.point.sourceStatus = !item.current ? QStringLiteral("archived")
+        item.point.sourceStatus = item.point.calculated?QStringLiteral("calculated"):!item.current ? QStringLiteral("archived")
             : enabled > 1 ? QStringLiteral("ambiguous") : enabled == 1 ? QStringLiteral("active")
             : item.point.sources.isEmpty() ? QStringLiteral("unbound") : QStringLiteral("disabled");
         result.points.append(std::move(item.point));

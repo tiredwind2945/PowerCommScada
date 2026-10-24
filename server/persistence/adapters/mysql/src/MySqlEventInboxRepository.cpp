@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "RetentionTaskPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include <QJsonDocument>
@@ -63,6 +64,8 @@ DbResult<event::EventReceipt> MySqlEventInboxRepository::persist(const event::Ev
     auto bind = [&](QSqlQuery &q) {
         q.addBindValue(batch.projectId);q.addBindValue(batch.nodeId);q.addBindValue(batch.streamId);
     };
+    auto guard=history_retention::lockGuard(db);if(!guard){db.rollback();return R::failure(guard.error());}
+    auto retained=retention_task::rawHead(db,{"eventInputs",batch.projectId,{},batch.nodeId,batch.streamId});if(!retained){db.rollback();return R::failure(retained.error());}if(first<retained.value().payload["retainedFrom"].toString().toULongLong()){db.rollback();return R::failure(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));}
     QSqlQuery ensure(db);
     ensure.prepare(QStringLiteral("INSERT INTO event_input_streams (project_id,node_id,stream_id,next_sequence,checkpoint_id) "
         "VALUES (?,?,?,1,?) ON DUPLICATE KEY UPDATE stream_id=stream_id"));
@@ -87,7 +90,7 @@ DbResult<event::EventReceipt> MySqlEventInboxRepository::persist(const event::Ev
             if (!old.exec() || !old.next() || old.value(0).toByteArray() != bytes) return fail(DbErrorCode::Conflict);
         } else {
             QSqlQuery insert(db);insert.prepare(QStringLiteral("INSERT INTO event_inputs "
-                "(project_id,node_id,stream_id,sequence,event_id,event_bytes) VALUES (?,?,?,?,?,?)"));
+                "(project_id,node_id,stream_id,sequence,event_id,event_bytes,retention_received_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))"));
             bind(insert);insert.addBindValue(QString::number(seq));insert.addBindValue(e.value("eventId").toString());insert.addBindValue(bytes);
             if (!insert.exec()) return fail();
             next = seq+1;
@@ -107,13 +110,14 @@ DbResult<QJsonArray> MySqlEventInboxRepository::read(QStringView project, QStrin
     const auto access = m_impl->owner.verifyAccess(QStringLiteral("event-inbox"));
     if (!access) return R::failure(access.error());
     if (!id(project) || !id(node) || !id(stream) || limit < 1 || limit > 100) return R::failure(error(DbErrorCode::InvalidData));
+    auto &db=m_impl->db;if(!db.transaction())return R::failure(error());auto guard=history_retention::lockGuard(db);if(!guard){db.rollback();return R::failure(guard.error());}auto retained=retention_task::rawHead(db,{"eventInputs",project.toString(),{},node.toString(),stream.toString()});if(!retained){db.rollback();return R::failure(retained.error());}if(after==std::numeric_limits<quint64>::max()||after+1<retained.value().payload["retainedFrom"].toString().toULongLong()){db.rollback();return R::failure(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));}
     QSqlQuery q(m_impl->db);q.prepare(QStringLiteral("SELECT event_bytes FROM event_inputs "
         "WHERE project_id=? AND node_id=? AND stream_id=? AND sequence>? ORDER BY sequence LIMIT ?"));
     q.addBindValue(project.toString());q.addBindValue(node.toString());q.addBindValue(stream.toString());
     q.addBindValue(QString::number(after));q.addBindValue(limit);
-    if (!q.exec()) return R::failure(error());
+    if (!q.exec()){db.rollback();return R::failure(error());}
     QJsonArray events;
     while(q.next()) events.append(QJsonDocument::fromJson(q.value(0).toByteArray()).object());
-    return R::success(events);
+    db.rollback();return R::success(events);
 }
 }

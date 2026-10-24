@@ -1,6 +1,8 @@
 #include "powercommscada/history/HistoryTrendReducer.h"
 
 #include <QSet>
+#include <QStringList>
+#include <limits>
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +52,8 @@ bool sameDiscreteValue(const realtime::TypedValue &left,
 
 bool boundary(const HistorySample &left, const HistorySample &right)
 {
+    if(left.calculated.has_value()!=right.calculated.has_value())return true;
+    if(left.calculated&&((*left.calculated)["executionId"]!=(*right.calculated)["executionId"]||(*left.calculated)["definitionSha256"]!=(*right.calculated)["definitionSha256"]||(*left.calculated)["errorCode"]!=(*right.calculated)["errorCode"]||(*left.calculated)["dependencies"]!=(*right.calculated)["dependencies"]))return true;
     return !sameQuality(left.point.quality, right.point.quality)
         || left.identity.nodeId != right.identity.nodeId
         || left.identity.instanceId != right.identity.instanceId
@@ -144,6 +148,104 @@ TrendReductionOutcome HistoryTrendReducer::select(
     for (qsizetype i = 0; i < samples.size(); ++i)
         if (mandatory.contains(i)) indices->push_back(i);
     return TrendReductionOutcome::Reduced;
+}
+
+namespace {
+bool aggregateNumeric(const realtime::TypedValue &value) { return value.index() >= 2 && value.index() <= 5; }
+bool aggregateNumericSample(const HistorySample &sample) {return (!sample.calculated||!(*sample.calculated)["value"].isNull())&&aggregateNumeric(sample.point.value);}
+int exactNumericCompare(const realtime::TypedValue &a, const realtime::TypedValue &b)
+{
+    if (a.index() == 2) { auto x=std::get<qint64>(a),y=std::get<qint64>(b); return x<y?-1:x>y?1:0; }
+    if (a.index() == 3) { auto x=std::get<quint64>(a),y=std::get<quint64>(b); return x<y?-1:x>y?1:0; }
+    if (a.index() == 4) { auto x=std::get<double>(a),y=std::get<double>(b); return x<y?-1:x>y?1:0; }
+    const auto x=std::get<realtime::DecimalValue>(a),y=std::get<realtime::DecimalValue>(b);
+    if (x.coefficient<0 && y.coefficient>=0) return -1;
+    if (y.coefficient<0 && x.coefficient>=0) return 1;
+    auto left=QString::number(x.coefficient),right=QString::number(y.coefficient);
+    if (left.startsWith('-')) left.remove(0,1);
+    if (right.startsWith('-')) right.remove(0,1);
+    const auto scale=std::max(x.scale,y.scale);
+    left+=QString(scale-x.scale,QChar('0')); right+=QString(scale-y.scale,QChar('0'));
+    while(left.size()>1 && left.startsWith('0')) left.remove(0,1);
+    while(right.size()>1 && right.startsWith('0')) right.remove(0,1);
+    const int result=left.size()!=right.size()?(left.size()<right.size()?-1:1):QString::compare(left,right);
+    return x.coefficient<0?-result:result;
+}
+bool aggregateBreak(const HistorySample &a,const HistorySample &b,quint32 maximumGap)
+{
+    if(a.calculated.has_value()!=b.calculated.has_value())return true;
+    if(a.calculated&&((*a.calculated)["executionId"]!=(*b.calculated)["executionId"]||(*a.calculated)["definitionSha256"]!=(*b.calculated)["definitionSha256"]||(*a.calculated)["errorCode"]!=(*b.calculated)["errorCode"]||(*a.calculated)["dependencies"]!=(*b.calculated)["dependencies"]))return true;
+    if (!sameQuality(a.point.quality,b.point.quality) || a.identity.nodeId!=b.identity.nodeId
+        ||a.identity.instanceId!=b.identity.instanceId||a.identity.streamId!=b.identity.streamId
+        ||a.identity.configRevision!=b.identity.configRevision||a.sessionEpoch!=b.sessionEpoch
+        ||a.point.bindingId!=b.point.bindingId||a.point.channelId!=b.point.channelId
+        ||a.point.sourceGeneration!=b.point.sourceGeneration||a.point.value.index()!=b.point.value.index()
+        ||a.point.sourceTime.has_value()!=b.point.sourceTime.has_value()) return true;
+    if(a.point.sourceTime && (a.point.sourceTime->trusted!=b.point.sourceTime->trusted
+        ||a.point.sourceTime->precision!=b.point.sourceTime->precision)) return true;
+    const auto delta=b.point.receivedTime.seconds-a.point.receivedTime.seconds;
+    if(delta>maximumGap || (delta==maximumGap&&b.point.receivedTime.nanos>a.point.receivedTime.nanos))return true;
+    return !aggregateNumeric(a.point.value)&&!sameDiscreteValue(a.point.value,b.point.value);
+}
+}
+TrendReductionOutcome HistoryTrendReducer::aggregate(const QVector<HistorySample> &samples,
+    realtime::UtcInstant from,realtime::UtcInstant through,quint32 bucketSeconds,
+    quint32 maximumGapSeconds,QVector<HistoryAggregateBucket> *output)
+{
+    if(!output) return TrendReductionOutcome::InvalidInput;
+    output->clear();
+    constexpr qint64 maximumSeconds=MaximumAggregateWindowSeconds;
+    if(!bucketSeconds||bucketSeconds>MaximumAggregateBucketSeconds||!maximumGapSeconds||maximumGapSeconds>maximumSeconds
+        ||from.nanos>=1000000000||through.nanos>=1000000000||!before(from,through)
+        ||through.seconds<std::numeric_limits<qint64>::min()+maximumSeconds
+        ||from.seconds<through.seconds-maximumSeconds
+        ||(through.seconds-from.seconds==maximumSeconds&&through.nanos>from.nanos)||samples.size()>MaximumAggregateInputSamples)
+        return TrendReductionOutcome::InvalidInput;
+    const qint64 seconds=through.seconds-from.seconds;
+    const qint64 count=seconds/bucketSeconds+((seconds%bucketSeconds||through.nanos>from.nanos)?1:0);
+    if(count<1||count>MaximumAggregateBuckets)return TrendReductionOutcome::InsufficientBudget;
+    QVector<HistoryAggregateBucket> buckets;
+    for(qint64 i=0;i<count;++i) {
+        const realtime::UtcInstant start{from.seconds+i*bucketSeconds,from.nanos};
+        const auto end=i+1==count?through:realtime::UtcInstant{from.seconds+(i+1)*bucketSeconds,from.nanos};
+        buckets.append({start,end,0,{}});
+    }
+    struct Work { QVector<qsizetype> indexes; qsizetype first=0,last=0,minimum=0,maximum=0; };
+    QVector<QVector<Work>> work(count);
+    qsizetype segments=0;
+    for(qsizetype i=0;i<samples.size();++i) {
+        const auto &sample=samples[i];const auto time=sample.point.receivedTime;
+        if(time.nanos>=1000000000||before(time,from)||!before(time,through)
+            ||(i&&before(time,samples[i-1].point.receivedTime))
+            ||(i&&(sample.identity.projectId!=samples[0].identity.projectId||sample.point.pointId!=samples[0].point.pointId))
+            ||(sample.point.value.index()==4&&!std::isfinite(std::get<double>(sample.point.value))))return TrendReductionOutcome::InvalidInput;
+        if(sample.point.value.index()==5) {auto d=std::get<realtime::DecimalValue>(sample.point.value);if(d.scale<0||d.scale>18)return TrendReductionOutcome::InvalidInput;}
+        qint64 relative=time.seconds-from.seconds;
+        if(time.nanos<from.nanos)--relative;
+        const auto bucket=relative/qint64(bucketSeconds);
+        if(bucket<0||bucket>=count)return TrendReductionOutcome::InvalidInput;
+        auto &rows=work[bucket];
+        if(rows.isEmpty()||aggregateBreak(samples[rows.last().last],sample,maximumGapSeconds)) {
+            if(++segments>MaximumAggregateSegments)return TrendReductionOutcome::InsufficientBudget;
+            rows.append({{},i,i,i,i});
+        }
+        auto &current=rows.last();current.last=i;current.indexes.append(i);
+        if(aggregateNumericSample(sample)) {
+            if(exactNumericCompare(sample.point.value,samples[current.minimum].point.value)<0)current.minimum=i;
+            if(exactNumericCompare(sample.point.value,samples[current.maximum].point.value)>0)current.maximum=i;
+        }
+        ++buckets[bucket].count;
+    }
+    for(qsizetype i=0;i<buckets.size();++i)for(const auto &row:work[i]) {
+        QSet<qsizetype> selected{row.first,row.last};const bool numeric=aggregateNumericSample(samples[row.first]);
+        if(numeric) {selected.insert(row.minimum);selected.insert(row.maximum);}
+        QList<qsizetype> ordered=selected.values();std::sort(ordered.begin(),ordered.end());
+        HistoryAggregateSegment segment;segment.count=row.indexes.size();segment.numeric=numeric;
+        if(numeric){segment.minimum=samples[row.minimum];segment.maximum=samples[row.maximum];}
+        for(auto index:ordered)segment.representatives.append(samples[index]);
+        buckets[i].segments.append(std::move(segment));
+    }
+    *output=std::move(buckets);return TrendReductionOutcome::Reduced;
 }
 
 }  // namespace powercommscada::history

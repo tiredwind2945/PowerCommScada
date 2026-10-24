@@ -1,4 +1,23 @@
 add_library(powercommscada_persistence_mysql STATIC
+    src/InstanceStoragePrivate.h
+    src/PackageRecoveryTransactionPrivate.h
+    src/PackageRecoveryTransaction.cpp
+    src/PackageRecoveryAuthorizationPrivate.h
+    src/PackageRecoveryAuthorization.cpp
+    src/PackageRecoveryLockedSourcePrivate.h
+    src/PackageRecoveryLockedSource.cpp
+    src/PackageRecoveryMaintenancePrivate.h
+    src/PackageRecoveryMaintenance.cpp
+    src/PackageRecoveryProjectInstallationPrivate.h
+    src/PackageRecoveryProjectInstallation.cpp
+    src/PackageRecoveryConfigurationInstallationPrivate.h
+    src/PackageRecoveryConfigurationInstallation.cpp
+    src/PackageRecoveryAlarmInstallationPrivate.h
+    src/PackageRecoveryAlarmInstallation.cpp
+    src/PackageRecoveryControlInstallationPrivate.h
+    src/PackageRecoveryControlInstallation.cpp
+    src/PackageRecoveryControlHistoryInstallationPrivate.h
+    src/PackageRecoveryControlHistoryInstallation.cpp
     include/powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h
     src/MySqlEngineeringSetupRepository.cpp
     include/powercommscada/persistence/mysql/MySqlPackageRecoveryIsolationRepository.h
@@ -280,7 +299,7 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_audit
     PREFIX "/powercommscada/migrations/mysql" FILES ${_identity_audit_hardening_migrations})
 
 set(_control_migrations)
-foreach(_control_migration IN ITEMS 0030_01_control_targets.sql 0030_02_control_operations.sql 0030_03_control_commands.sql)
+foreach(_control_migration IN ITEMS 0030_01_control_targets.sql 0030_02_control_operations.sql 0030_03_control_commands.sql 0036_01_control_resource_guards.sql 0036_02_control_recovery_records.sql 0036_03_control_recovery_resource_index.sql)
     set_source_files_properties("${_event_migrations}/${_control_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_control_migration}")
     list(APPEND _control_migrations "${_event_migrations}/${_control_migration}")
 endforeach()
@@ -292,7 +311,7 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_package_job_mi
     PREFIX "/powercommscada/migrations/mysql" FILES "${_event_migrations}/0031_package_jobs.sql")
 
 set(_recovery_isolation_migrations)
-foreach(_file IN ITEMS 0032_01_package_job_states.sql 0032_02_package_job_evidence.sql 0032_03_recovery_generations.sql 0032_04_recovery_chunks.sql)
+foreach(_file IN ITEMS 0032_01_package_job_states.sql 0032_02_package_job_evidence.sql 0032_03_recovery_generations.sql 0032_04_recovery_chunks.sql 0035_01_recovery_record_capacity.sql)
     set(_path "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_file}")
     set_source_files_properties("${_path}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _recovery_isolation_migrations "${_path}")
@@ -311,6 +330,7 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_engineering_mi
 
 # Revisioned point ownership and independent current security state.
 target_sources(powercommscada_persistence_mysql PRIVATE
+    src/MySqlPublicationBatchRepository.cpp src/PackageSnapshotPublicationBatches.cpp src/MySqlRetentionTaskRepository.cpp src/PackageSnapshotRetentionTasks.cpp
     include/powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h
     src/MySqlEquipmentScopeRepository.cpp)
 set(_scope_migrations)
@@ -325,3 +345,40 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_equipment_scop
     PREFIX "/powercommscada/migrations/mysql" FILES ${_scope_migrations})
 
 target_sources(powercommscada_persistence_mysql PRIVATE src/PackageSnapshotEquipmentScope.cpp)
+target_sources(powercommscada_persistence_mysql PRIVATE src/MySqlCalculationRepository.cpp src/PackageSnapshotCalculations.cpp)
+target_sources(powercommscada_persistence_mysql PRIVATE
+    src/MySqlRecoveryObservationRepository.cpp src/MySqlObservationMonoRepository.cpp src/PackageSnapshotRecoveryObservations.cpp src/PackageSnapshotObservationMono.cpp
+    src/MySqlHistoryRetentionRepository.cpp src/PackageSnapshotHistoryRetention.cpp)
+target_link_libraries(powercommscada_persistence_mysql PRIVATE powercomm_forwardwire)
+set(_auxiliary_increment_migrations)
+foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_operations.sql
+    0039_recovery_observation_streams.sql 0039_recovery_observation_inputs.sql 0039_recovery_observation_boundaries.sql 0039_recovery_observation_operations.sql 0039_recovery_observation_installations.sql
+    0040_01_history_retention_heads.sql 0040_02_history_retention_pins.sql
+    0040_03_history_retention_operations.sql 0040_04_history_retention_baselines.sql
+    0041_calculated_history_samples.sql 0042_calculated_alarm_rule_sources.sql
+    0043_01_publication_batch_batches.sql 0043_02_publication_batch_nodes.sql 0043_03_publication_batch_operations.sql
+0044_observation_record_versions.sql
+0044_observation_mono_heads.sql
+0044_observation_mono_boundaries.sql
+0045_01_history_retention_policies.sql
+0045_02_history_retention_raw_heads.sql
+0045_03_history_retention_raw_baselines.sql
+0045_04_history_retention_tasks.sql
+0045_05_history_retention_chunks.sql
+0045_06_history_retention_producers.sql
+0045_07_history_retention_producer_inputs.sql
+0045_08_history_retention_fixed_pins.sql
+0045_09_event_inputs_ingestion.sql
+0045_10_recovery_observation_inputs_ingestion.sql
+0045_11_history_retention_evidence.sql
+0045_12_history_retention_tasks_index.sql
+0045_13_history_retention_chunks_index.sql
+0045_14_history_retention_producer_inputs_index.sql
+0045_15_history_retention_fixed_pins_index.sql
+0045_16_history_retention_commands.sql
+0045_17_alarm_recovery_retained_source.sql)
+    set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
+    list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_auxiliary_increment_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_auxiliary_increment_migrations})

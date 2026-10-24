@@ -291,6 +291,19 @@ bool validateControlTargetSet(const ControlTargetSet &set,QString *error) {
     }
     return true;
 }
+bool supportedProtocolControlScene(const ControlTargetSet &set,const ControlScene &scene){
+    if(scene.steps.isEmpty()||scene.steps.size()>2)return false;
+    QString node;
+    for(const auto &step:scene.steps){
+        const auto target=std::find_if(set.targets.cbegin(),set.targets.cend(),[&](const auto &t){return t.targetId==step.targetId;});
+        if(target==set.targets.cend()||target->executionMode!="protocol"||!target->protocolControl||!target->feedback
+            ||target->action==ControlAction::Setpoint||target->parameterType!=ControlParameterType::None
+            ||(scene.trigger&&target->approvalRequired))return false;
+        if(node.isEmpty())node=target->nodeId;
+        else if(node!=target->nodeId)return false;
+    }
+    return !node.isEmpty()&&(!scene.trigger||scene.trigger->nodeId==node);
+}
 QString controlSceneCommandId(QStringView sceneId,QStringView runId,int stepIndex){
     static const QRegularExpression scenePattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_-]{0,23}\\z"));
     static const QRegularExpression runPattern(QStringLiteral("\\A[a-f0-9]{32}\\z"));
@@ -400,6 +413,12 @@ bool validateControlCommand(const ControlCommand &command,QString *error) {
     if((command.status==ControlStatus::Dispatching||command.status==ControlStatus::Sent||command.status==ControlStatus::ProtocolCompleted
         ||command.status==ControlStatus::FeedbackVerified||command.status==ControlStatus::ResultUnknown)&&!command.executionGeneration)
         return fail("派发命令缺少执行代次",error);
+    const bool feedbackMatched=command.reasonCode=="CONTROL_SIMULATION_FEEDBACK_MATCHED"
+        ||command.reasonCode=="CONTROL_PROTOCOL_FEEDBACK_MATCHED";
+    if(feedbackMatched&&(command.status!=ControlStatus::ProtocolCompleted||!command.target.feedback||!command.feedbackEvidence))
+        return fail("反馈匹配原因缺少完成状态或证据",error);
+    if(command.reasonCode=="CONTROL_FEEDBACK_PENDING"&&(command.status!=ControlStatus::Sent||!command.feedbackEvidence
+        ||!command.feedbackEvidence->protocolCompletedAtUtc.isValid()))return fail("反馈等待缺少协议完成证据",error);
     if(command.feedbackEvidence){const auto &e=*command.feedbackEvidence;
         if(!command.target.feedback||!utc(e.armedAtUtc)||!utc(e.deadlineUtc)||e.armedAtUtc<command.createdAtUtc||e.deadlineUtc>command.deadlineUtc
             ||e.deadlineUtc<=e.armedAtUtc||e.deadlineUtc>e.armedAtUtc.addMSecs(command.target.feedback->timeoutMillis)
@@ -417,7 +436,7 @@ bool validateControlCommand(const ControlCommand &command,QString *error) {
                 ||seconds*1000+nanos/1000000>command.updatedAtUtc.toMSecsSinceEpoch()
                 ||seconds<e.baselineReceived.seconds||(seconds==e.baselineReceived.seconds&&quint32(nanos)<=e.baselineReceived.nanos)
                 ||!fields(quality,qualityKeys)||quality["validity"]!=QJsonValue("good")||quality["freshness"]!=QJsonValue("fresh")||quality["test"]!=QJsonValue(false)||quality["substituted"]!=QJsonValue(false)
-                ||command.reasonCode!="CONTROL_SIMULATION_FEEDBACK_MATCHED")return fail("反馈完成缺少独立观测",error);
+                ||command.reasonCode!=(command.target.executionMode=="protocol"?QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"):QStringLiteral("CONTROL_SIMULATION_FEEDBACK_MATCHED")))return fail("反馈完成缺少独立观测",error);
             if(quality.contains("raw")){const auto raw=quality["raw"].toObject();quint64 bits=0;
                 if(!fields(raw,{"protocol","bits"})||!raw["protocol"].isString()||raw["protocol"].toString().size()>64||!version(raw["bits"],&bits))return fail("反馈原始质量无效",error);}
             if(!sample["sourceTime"].isNull()){const auto time=sample["sourceTime"].toObject();bool ok=false;const auto sec=time["seconds"].toString().toLongLong(&ok);const auto ns=time["nanos"].toInt(-1),precision=time["precision"].toInt(-1);
@@ -426,7 +445,8 @@ bool validateControlCommand(const ControlCommand &command,QString *error) {
 
         } else if(!e.sample.isEmpty())return fail("非完成命令不可声明反馈匹配",error);
     } else if(command.target.feedback&&(command.status==ControlStatus::Dispatching||command.status==ControlStatus::Sent||command.status==ControlStatus::ProtocolCompleted))return fail("派发命令缺少反馈基线",error);
-    if(command.target.executionMode=="simulation"&&command.status==ControlStatus::FeedbackVerified)return fail("模拟不能声明反馈验证",error);
+    if((command.target.executionMode=="simulation"||command.target.feedback)&&command.status==ControlStatus::FeedbackVerified)
+        return fail("本执行路径不能声明反馈验证",error);
     return true;
 }
 QJsonObject controlCommandToJson(const ControlCommand &command) {

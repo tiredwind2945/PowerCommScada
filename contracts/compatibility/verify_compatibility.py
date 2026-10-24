@@ -79,6 +79,8 @@ def verify(scada: Path, framework: Path) -> dict:
         ("frameworkAppVersion", framework / "app/CMakeLists.txt", "PowerCommApp"),
     ]:
         require_equal(key, project_version(path, name), row[key])
+    if "frameworkCoreVersion" in row:
+        require_equal("frameworkCoreVersion", project_version(framework / "core/CMakeLists.txt", "PowerCommCore"), row["frameworkCoreVersion"])
     model = (framework / "app/include/powercomm/app/model/projectmodel.h").read_text(encoding="utf-8")
     match = re.search(r"quint32\s+schemaVersion\s*=\s*(\d+)\s*;", model)
     if not match:

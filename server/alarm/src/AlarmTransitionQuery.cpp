@@ -69,8 +69,10 @@ bool matchesAlarmTransitionQuery(const AlarmTransitionQuery &query,
         || (!query.configRevision.isEmpty() && record.rule.configRevision != query.configRevision)
         || (!query.ruleId.isEmpty() && record.rule.ruleId != query.ruleId)
         || (query.kind && record.transition.kind != *query.kind)) return false;
+    auto received=record.transition.connection?record.transition.connection->observedTime:record.transition.point.receivedTime;
+    if(record.transition.composite)evaluateAlarmCompositeEvidence(record.rule,*record.transition.composite,record.transition.identity,record.transition.sequence,nullptr,&received);
     const auto time = query.timeBasis == AlarmHistoryTimeBasis::Processed
-        ? record.transition.processedTime : record.transition.point.receivedTime;
+        ? record.transition.processedTime : received;
     return !before(time, query.from) && before(time, query.through);
 }
 

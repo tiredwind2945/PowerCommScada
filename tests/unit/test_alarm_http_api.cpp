@@ -1,4 +1,5 @@
 #include "ScopeReadTestSupport.h"
+#include "powercommscada/app/ForwardChannelStateMonitor.h"
 #include "powercommscada/app/AlarmHttpApi.h"
 #include "powercommscada/identity/Session.h"
 #include <QJsonArray>
@@ -169,15 +170,116 @@ void ancestorAlarmReadKeepsWritesAndExportsExact(){
  bool sent=false;QVERIFY(visible.outboundGuard);QVERIFY(!visible.outboundGuard([&]{sent=true;}));QVERIFY(!sent);
  QCOMPARE(wait(h.api.history(h.historyRequest())).status,403);
 }
+void calculatedSourcesRequireOneBindingForResultAndDependencies(){
+ Harness h;auto resolver=std::make_shared<scope_read_test::Resolver>();h.api.setScopeReadAccess(resolver->access());auto selected=rule("revision-live");selected.nodeId.clear();selected.bindingId.clear();selected.channelId.clear();selected.severity="warning";selected.guidance=QStringLiteral("");selected.calculation=alarm::AlarmRule::CalculationSource{QString(64,'a'),{"point-2"}};
+ alarm::AlarmStateMachine machine(selected);const QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+ const auto observation=[&](int sequence,bool active){return QJsonObject{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",selected.projectId},{"configRevision",selected.configRevision},{"pointId",selected.pointId},{"definitionSha256",selected.calculation->definitionSha256},{"executionId","center-execution"},{"sequence",QString::number(sequence)},{"availability","current"},{"value",QJsonObject{{"kind","singlePoint"},{"value",active}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(100+sequence)},{"nanos",0}}},{"dependencies",QJsonArray{"point-2"}},{"evidence",QJsonArray{}},{"errorCode",""}};};
+ auto prepared=machine.prepareCalculated(observation(1,false),{200,0},true);QVERIFY(machine.commit(prepared));prepared=machine.prepareCalculated(observation(2,true),{201,0});QVERIFY(prepared.transition);QVERIFY(machine.commit(prepared));
+ h.state->rules={{selected,true,1}};h.state->states={{selected,machine.state(),machine.checkpoint()}};h.state->events={{1,selected,*prepared.transition}};
+ auto output=binding("alarm.read",identity::ScopeType::Point,"point-1"),input=binding("alarm.read",identity::ScopeType::Point,"point-2");for(auto *grant:{&output,&input})grant->permissions.unite({"alarm.export","alarm.ack","rule.edit"});h.state->authorization.bindings={output,input};
+ auto response=wait(h.api.states(h.request("states")));QCOMPARE(response.status,200);QVERIFY(json(response)["states"].toArray().isEmpty());QCOMPARE(wait(h.api.acknowledge(h.ackRequest())).status,403);QCOMPARE(h.state->acks.load(),0);
+ QCOMPARE(wait(h.api.history(h.historyRequest())).status,403);auto exporting=h.historyRequest();exporting.path="/api/v1/alarms/history-export";QCOMPARE(wait(h.api.historyExport(exporting)).status,403);
+ auto draft=selected;draft.configRevision="revision-draft";h.state->rules.append({draft,true,1});QCOMPARE(wait(h.api.saveDraft(h.saveRequest(draft))).status,403);
+ auto project=binding("alarm.read");project.permissions.unite({"alarm.export","alarm.ack","rule.edit"});h.state->authorization.bindings={project};
+ response=wait(h.api.states(h.request("states")));QCOMPARE(response.status,200);const auto visible=json(response)["states"].toArray();QCOMPARE(visible.size(),1);const auto record=visible[0].toObject(),state=record["state"].toObject();QCOMPARE(state["sourceKind"].toString(),QStringLiteral("calculated"));QVERIFY(!state.contains("pendingActive"));QVERIFY(!record.contains("nodeConnection"));QVERIFY(!record.contains("channelState"));QVERIFY(!state.contains("identity"));
+ QCOMPARE(wait(h.api.history(h.historyRequest())).status,200);QCOMPARE(wait(h.api.historyExport(exporting)).status,200);
+ h.state->authorization.bindings={output};resolver->revoke();bool sent=false;QVERIFY(response.outboundGuard);QVERIFY(!response.outboundGuard([&]{sent=true;}));QVERIFY(!sent);
+}
 void requiresCurrentSessionBeforeStorage(){Harness h;auto r=h.request();r.headers.remove("cookie");QCOMPARE(wait(h.api.draft(r)).status,401);QCOMPARE(h.state->factories.load(),0);h.state->revoked=true;QCOMPARE(wait(h.api.draft(h.request())).status,401);QCOMPARE(h.state->factories.load(),0);}
 void requiresOriginAndCsrf(){Harness h;auto r=h.saveRequest();r.headers.insert("origin","https://attacker.example");QCOMPARE(wait(h.api.saveDraft(r)).status,403);r=h.saveRequest();r.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.saveDraft(r)).status,403);QCOMPARE(h.state->saves.load(),0);}
 void rejectsApprovalAndDuplicateQuery(){Harness h;auto r=h.saveRequest();auto body=json(transport::HttpResponse{200,{},r.body});body.insert("approved",true);r.body=QJsonDocument(body).toJson();QCOMPARE(wait(h.api.saveDraft(r)).status,400);r=h.request();r.query+="&projectId=project-1";QCOMPARE(wait(h.api.draft(r)).status,400);QCOMPARE(h.state->factories.load(),0);}
+void crossPointRequiresOneBindingAcrossEverySource(){
+ Harness h;auto r=rule();r.kind=alarm::AlarmConditionKind::CrossPoint;r.severity="warning";
+ r.inputs={{"leaf-a",r.pointId,r.bindingId,r.channelId},{"leaf-b","point-2","binding-2",r.channelId}};
+ h.state->rules={{r,true,1}};h.state->authorization.bindings={binding("rule.edit",identity::ScopeType::Point,"point-1"),binding("rule.edit",identity::ScopeType::Point,"point-2")};
+ const auto hidden=wait(h.api.draft(h.request()));QCOMPARE(hidden.status,200);QVERIFY(json(hidden)["rules"].toArray().isEmpty());
+ QCOMPARE(wait(h.api.saveDraft(h.saveRequest(r))).status,403);QCOMPARE(h.state->saves.load(),0);
+ h.state->authorization.bindings={binding("rule.edit")};const auto visible=wait(h.api.draft(h.request()));QCOMPARE(visible.status,200);QCOMPARE(json(visible)["rules"].toArray().size(),1);
+}
+void inhibitionRequiresOneBindingAcrossBothPoints(){
+    Harness h;auto target=rule();target.severity="warning";target.inhibition=alarm::AlarmInhibition{"condition","point-2","binding-2","channel-1"};
+    h.state->rules={{target,true,1}};
+    h.state->authorization.bindings={binding("rule.edit",identity::ScopeType::Point,"point-1"),binding("rule.edit",identity::ScopeType::Point,"point-2")};
+    auto response=wait(h.api.draft(h.request()));QCOMPARE(response.status,200);QVERIFY(json(response)["rules"].toArray().isEmpty());
+    QCOMPARE(wait(h.api.saveDraft(h.saveRequest(target))).status,403);QCOMPARE(h.state->saves.load(),0);
+    h.state->authorization.bindings={binding("rule.edit")};
+    response=wait(h.api.draft(h.request()));QCOMPARE(response.status,200);QCOMPARE(json(response)["rules"].toArray().size(),1);
+}
+void historicalGateReferenceRequiresBothScopesIncludingExport(){
+    Harness h;h.retained();for(auto &event:h.state->events){event.rule.severity="warning";event.rule.inhibition=alarm::AlarmInhibition{"condition","point-2","binding-2","channel-1"};}
+    auto first=binding("alarm.read",identity::ScopeType::Point,"point-1"),second=binding("alarm.read",identity::ScopeType::Point,"point-2");
+    first.permissions.insert("alarm.export");second.permissions.insert("alarm.export");h.state->authorization.bindings={first,second};
+    QCOMPARE(wait(h.api.history(h.historyRequest())).status,403);
+    auto request=h.historyRequest();request.path="/api/v1/alarms/history-export";QCOMPARE(wait(h.api.historyExport(request)).status,403);
+    auto project=binding("alarm.read");project.permissions.insert("alarm.export");h.state->authorization.bindings={project};
+    QCOMPARE(wait(h.api.history(h.historyRequest())).status,200);QCOMPARE(wait(h.api.historyExport(request)).status,200);
+}
+void configuredInhibitionWithoutRuntimeEvidenceIsUnknown(){
+    Harness h;auto target=rule("revision-live");target.severity="warning";target.inhibition=alarm::AlarmInhibition{"condition","point-2","binding-2","channel-1"};
+    alarm::AlarmStateMachine machine(target);alarm::AlarmInput i;i.identity={target.projectId,target.nodeId,"instance",target.configRevision,"stream"};i.inputId="boundary";
+    i.point.pointId=target.pointId;i.point.bindingId=target.bindingId;i.point.channelId=target.channelId;i.point.sourceGeneration=1;i.point.value=true;i.point.receivedTime={100,0};i.point.quality.validity=realtime::Validity::Good;i.point.quality.freshness=realtime::Freshness::Fresh;
+    QVERIFY(machine.commit(machine.prepareBoundary(i)));h.state->states={{target,machine.state(),machine.checkpoint()}};
+    const auto response=wait(h.api.states(h.request("states")));QCOMPARE(response.status,200);
+    QCOMPARE(json(response)["states"].toArray().first().toObject()["inhibitionStatus"].toString(),QString("unknown"));
+    h.state->authorization.bindings={binding("alarm.read",identity::ScopeType::Point,"point-1"),binding("alarm.read",identity::ScopeType::Point,"point-2")};
+    const auto hidden=wait(h.api.states(h.request("states")));QCOMPARE(hidden.status,200);QVERIFY(json(hidden)["states"].toArray().isEmpty());
+}
 void doesNotUnionActionAndPointScope(){Harness h;h.state->rules={{rule(),true,1},{rule(QStringLiteral("revision-draft"),QStringLiteral("point-2"),QStringLiteral("rule-2")),true,1}};h.state->authorization.bindings={binding(QStringLiteral("rule.edit"),identity::ScopeType::Point,QStringLiteral("point-1")),binding(QStringLiteral("alarm.read"),identity::ScopeType::Point,QStringLiteral("point-2"))};auto r=wait(h.api.draft(h.request()));QCOMPARE(r.status,200);QCOMPARE(json(r).value("rules").toArray().size(),1);QVERIFY(!r.body.contains("point-2"));QCOMPARE(wait(h.api.saveDraft(h.saveRequest(rule(QStringLiteral("revision-draft"),QStringLiteral("point-2"))))).status,403);QCOMPARE(h.state->saves.load(),0);}
 void savesOnlyDraftWithCasAndWorkerLifetime(){Harness h;auto r=wait(h.api.saveDraft(h.saveRequest()));QCOMPARE(r.status,200);QCOMPARE(json(r).value("revisionRowVersion").toString(),QStringLiteral("5"));QCOMPARE(h.state->project.activeRevisionId,QStringLiteral("revision-live"));QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status,409);QVERIFY(!h.state->wrongThread.load());}
 void reauthorizesBeforeWrite(){Harness h;h.state->revokeOnRevision=true;QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status,403);QCOMPARE(h.state->saves.load(),0);}
 void reauthorizesBeforeReadResponse(){Harness h;h.state->rules={{rule(),true,1}};h.state->revokeDuringRead=true;QCOMPARE(wait(h.api.draft(h.request())).status,403);}
 void reauthorizesAfterBaselineRecheck(){Harness h;h.state->rules={{rule(),true,1}};h.state->revokeDuringBaseline=true;QCOMPARE(wait(h.api.draft(h.request())).status,403);}
 void runtimeSqlStateNeverClaimsCurrentWithoutAvailability(){Harness h;h.activate();const auto r=wait(h.api.states(h.request(QStringLiteral("states"))));QCOMPARE(r.status,200);const auto state=json(r).value("states").toArray().first().toObject().value("state").toObject();QVERIFY(state.value("active").toBool());QVERIFY(!state.value("acknowledged").toBool());QVERIFY(!state.value("synchronized").toBool());QVERIFY(state.value("indeterminate").toBool());QVERIFY(!r.body.contains("checkpoint"));}
+
+void channelEvidenceUsesOnlyAuthorizedRuleScopeAndRechecksRevocation(){
+    Harness h;h.activate();std::atomic_int reads{0};
+    app::AlarmHttpApi api(h.auth,h.policy,[state=h.state]{return std::make_unique<Backend>(state);},{},{},{},{},
+        [&](const alarm::AlarmRule &selected){++reads;Q_ASSERT(selected.channelId=="channel-1");return app::ForwardChannelStateMonitor::unknown();});
+    auto response=wait(api.states(h.request("states")));QCOMPARE(response.status,200);
+    const auto record=json(response)["states"].toArray().first().toObject();
+    QCOMPARE(record["channelState"].toObject()["status"],QJsonValue("unknown"));QCOMPARE(reads.load(),1);
+    h.state->authorization.bindings={binding("alarm.read",identity::ScopeType::Point,"other-point")};
+    response=wait(api.states(h.request("states")));QCOMPARE(response.status,200);QVERIFY(json(response)["states"].toArray().isEmpty());QCOMPARE(reads.load(),1);
+    h.state->authorization.bindings={binding("alarm.read")};h.state->revokeDuringRead=true;
+    QCOMPARE(wait(api.states(h.request("states"))).status,403);QCOMPARE(reads.load(),1);
+}
+void channelConnectionRuleRetainsEvidenceUnderCurrentPointAuthorization(){
+    Harness h;auto selected=rule("revision-live");selected.kind=alarm::AlarmConditionKind::ChannelConnectionLost;selected.severity="warning";selected.activationDelayMillis=1000;
+    alarm::AlarmStateMachine machine(selected);
+    const auto make=[&](bool connected,quint64 sequence,qint64 seconds){
+        alarm::AlarmConnectionEvidence e{"runtime",7,connected,{seconds,0},connected?integration::forward_::ForwardSessionCloseReason::None:integration::forward_::ForwardSessionCloseReason::TransportDisconnected};
+        e.channel=QJsonObject{{"projectId",selected.projectId},{"nodeId",selected.nodeId},{"configRevision",selected.configRevision},{"instanceId","forward"},
+            {"sessionEpoch","7"},{"sequence",QString::number(sequence)},{"requestId","50eb1fd8-1334-442f-a228-897852c0898d"},
+            {"sampledTime",QJsonObject{{"seconds","90"},{"nanos",123456789}}},
+            {"channel",QJsonObject{{"channelId",selected.channelId},{"generation","1"},{"state",connected?"running":"disconnected"}}}};
+        return e;
+    };
+    QVERIFY(machine.commit(machine.prepareConnection(make(true,1,100),{100,0})));
+    QVERIFY(machine.commit(machine.prepareConnection(make(false,2,101),{101,0})));
+    QVERIFY(machine.commit(machine.prepareElapsed(machine.state().rowVersion,1000,{102,0})));
+    h.state->rules={{selected,true,1}};h.state->states={{selected,machine.state(),machine.checkpoint()}};
+    auto response=wait(h.api.states(h.request("states")));QCOMPARE(response.status,200);
+    const auto entry=json(response)["states"].toArray().first().toObject();
+    QCOMPARE(entry["rule"].toObject()["schemaVersion"],QJsonValue(9));QVERIFY(entry["state"].toObject()["active"].toBool());
+    QVERIFY(entry["state"].toObject()["lastPoint"].isNull());QCOMPARE(entry["state"].toObject()["connection"].toObject()["schemaVersion"],QJsonValue(2));
+    h.state->authorization.bindings={binding("alarm.read",identity::ScopeType::Point,"other-point")};
+    response=wait(h.api.states(h.request("states")));QCOMPARE(response.status,200);QVERIFY(json(response)["states"].toArray().isEmpty());
+    h.state->authorization.bindings={binding("alarm.read")};h.state->revokeDuringRead=true;QCOMPARE(wait(h.api.states(h.request("states"))).status,403);
+}
+void nodeConnectionEvidenceUsesCurrentRuleAuthorization(){
+    Harness h;h.activate();std::atomic_int reads{0};
+    app::AlarmHttpApi api(h.auth,h.policy,[state=h.state]{return std::make_unique<Backend>(state);},{},{},
+        [&](const alarm::AlarmRule &selected){++reads;Q_ASSERT(selected.nodeId=="node-1");return app::ForwardNodeConnectionObservation{app::ForwardNodeConnectionObservation::Status::Disconnected,7,QDateTime::fromMSecsSinceEpoch(100123,Qt::UTC),integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed};});
+    const auto response=wait(api.states(h.request("states")));QCOMPARE(response.status,200);
+    const auto record=json(response)["states"].toArray().first().toObject();
+    QCOMPARE(record["nodeConnection"].toObject()["status"].toString(),QString("disconnected"));
+    QCOMPARE(record["nodeConnection"].toObject()["disconnectReason"].toString(),QString("center_processing_failed"));
+    QVERIFY(!record["state"].toObject()["synchronized"].toBool());QCOMPARE(reads.load(),1);
+    h.state->authorization.bindings={binding("alarm.read",identity::ScopeType::Point,"other-point")};
+    const auto filtered=wait(api.states(h.request("states")));QCOMPARE(filtered.status,200);QVERIFY(json(filtered)["states"].toArray().isEmpty());QCOMPARE(reads.load(),1);
+    h.state->authorization.bindings={binding("alarm.read")};h.state->revokeDuringRead=true;
+    QCOMPARE(wait(api.states(h.request("states"))).status,403);QCOMPARE(reads.load(),1);
+}
 void eventPagingPreservesOccurrenceAndStableOrdinal(){Harness h;h.activate();auto r=h.request(QStringLiteral("events"));r.query+="&ruleId=rule-1&afterOrdinal=0&limit=1";const auto first=wait(h.api.events(r));QCOMPARE(first.status,200);const auto body=json(first);QCOMPARE(body.value("events").toArray().size(),1);QCOMPARE(body.value("nextAfterOrdinal").toString(),QStringLiteral("1"));QVERIFY(first.body.contains(h.state->states.first().state.occurrenceId.toUtf8()));r.query="projectId=project-1&ruleId=rule-1&afterOrdinal=1&limit=1";QVERIFY(json(wait(h.api.events(r))).value("events").toArray().isEmpty());}
 void acknowledgementUsesServerActorWithoutChangingActive(){Harness h;h.activate();const auto r=wait(h.api.acknowledge(h.ackRequest()));QCOMPARE(r.status,200);QCOMPARE(h.state->acks.load(),1);const auto state=json(r).value("record").toObject().value("state").toObject();QVERIFY(state.value("active").toBool());QVERIFY(state.value("acknowledged").toBool());QCOMPARE(state.value("acknowledgedBy").toString(),QStringLiteral("user-1"));auto request=h.ackRequest();auto body=QJsonDocument::fromJson(request.body).object();body.insert("operatorId","attacker");request.body=QJsonDocument(body).toJson();QCOMPARE(wait(h.api.acknowledge(request)).status,400);}
 void ruleMaintenanceVersionScopeAndAuthorization(){

@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v10/rule.schema.json",
+  "title": "Center-calculated ordinary alarm rule v10",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "ruleId",
+    "ruleVersion",
+    "configRevision",
+    "pointId",
+    "kind",
+    "booleanValue",
+    "doublePointValue",
+    "threshold",
+    "hysteresis",
+    "activationDelayMillis",
+    "recoveryDelayMillis",
+    "severity",
+    "guidance",
+    "sourceKind",
+    "definitionSha256",
+    "dependencies"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 10
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "#/$defs/id"
+    },
+    "ruleVersion": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "booleanEquals",
+        "analogHigh",
+        "analogLow",
+        "integerHigh",
+        "integerLow"
+      ]
+    },
+    "booleanValue": {
+      "type": "boolean"
+    },
+    "doublePointValue": {
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "threshold": {
+      "type": "number"
+    },
+    "hysteresis": {
+      "type": "number",
+      "minimum": 0
+    },
+    "activationDelayMillis": {
+      "const": 0
+    },
+    "recoveryDelayMillis": {
+      "const": 0
+    },
+    "severity": {
+      "enum": [
+        "information",
+        "warning",
+        "major",
+        "critical"
+      ]
+    },
+    "guidance": {
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+      "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+    },
+    "sourceKind": {
+      "const": "calculated"
+    },
+    "definitionSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "dependencies": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 powercommscada_add_module(powercommscada_history history)
+target_sources(powercommscada_history PRIVATE src/RetentionTask.cpp)
 
 target_sources(powercommscada_history PRIVATE
     include/powercommscada/history/HistoryRecordSelector.h
@@ -10,6 +11,7 @@ target_sources(powercommscada_history PRIVATE
     src/HistoryRecordSelector.cpp
     src/HistorySample.cpp
     src/HistoryTrendReducer.cpp
+    src/HistoryRetention.cpp
     src/HistoryBatchProcessor.cpp
     src/HistoryBatchQueue.cpp
 )

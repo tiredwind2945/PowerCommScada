@@ -1,6 +1,7 @@
 #include "managedpointsource.h"
 
 #include "pointobservationprojector.h"
+#include <powercomm/app/runtime/channelmanager.h>
 
 #include <QSet>
 
@@ -9,6 +10,25 @@
 namespace PowerCommForwarder::Scada {
 
 using namespace PowerComm::App;
+
+namespace {
+bool localChannelInvalidation(const PointStoreEvent &event,const PointBinding &binding,ProjectRuntime *runtime)
+{
+    if(!runtime||!event.previous||event.current.eventKind!=PointEventKind::CurrentValue
+        ||event.propagation.hopCount||event.propagation.originBindingId!=binding.id
+        ||event.propagation.originChannelId!=binding.channelId||!event.propagation.originGeneration)return false;
+    const auto state=runtime->channelManager()->statistics(binding.channelId);
+    if(!state||state.value().generation!=event.propagation.originGeneration
+        ||(state.value().state!=ChannelState::Disconnected&&state.value().state!=ChannelState::Error
+            &&state.value().state!=ChannelState::Stopping&&state.value().state!=ChannelState::Stopped))return false;
+    const auto &before=*event.previous;const auto &after=event.current;
+    if(before.quality.validity==Validity::Bad&&before.quality.failure&&before.quality.oldData)return false;
+    auto quality=before.quality;quality.validity=Validity::Bad;quality.failure=true;quality.oldData=true;
+    return before.pointId==after.pointId&&before.eventKind==after.eventKind
+        &&valueEquals(before.value,after.value)&&before.sourceTimestamp==after.sourceTimestamp
+        &&before.receiveTimestamp==after.receiveTimestamp&&quality==after.quality;
+}
+}
 
 ManagedPointSource::~ManagedPointSource()
 {
@@ -63,7 +83,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
     }
     m_store = runtime->pointStore();
     const auto subscription = m_store->subscribeAll(this,
-        [this](PointStoreEventKind, const PointStoreEvent &event) {
+        [this,runtime=QPointer<ProjectRuntime>(runtime)](PointStoreEventKind, const PointStoreEvent &event) {
             if (!m_valid) return;
             if (m_lastStoreSequence == std::numeric_limits<quint64>::max()
                 || event.sequence != m_lastStoreSequence + 1) {
@@ -91,7 +111,9 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
                     // observing: a device can recover before TLS reconnects.
                     // Clearing/re-subscribing here would lose that fresh value.
                     m_latest.remove(current.current.pointId.value);
+                    m_channelValidityInvalidation=localChannelInvalidation(current,*binding,runtime);
                     emit invalidated();
+                    m_channelValidityInvalidation=false;
                     return;
                 }
                 m_latest.insert(current.current.pointId.value, current);
@@ -122,6 +144,7 @@ void ManagedPointSource::detach()
     m_lastStoreSequence = 0;
     m_supported = false;
     m_valid = false;
+    m_channelValidityInvalidation = false;
 }
 
 } // namespace PowerCommForwarder::Scada

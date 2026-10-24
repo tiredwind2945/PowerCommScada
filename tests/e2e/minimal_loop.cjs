@@ -68,7 +68,9 @@ async function main() {
     fixture.stderr.on("data", data => { fixtureLogs = (fixtureLogs + data).slice(-24000); });
     info = await new Promise((resolve, reject) => {
       let output = "";
-      const timeout = setTimeout(() => reject(new Error("Fixture startup timed out")), 45000);
+      // This phase creates all versioned tables in a new disposable database.
+      // It is separate from API, publication, snapshot and lease deadlines.
+      const timeout = setTimeout(() => reject(new Error("Fixture startup timed out")), 180000);
       fixture.once("error", error => { clearTimeout(timeout); reject(error); });
       fixture.once("exit", code => {
         clearTimeout(timeout);
@@ -103,9 +105,21 @@ async function main() {
       // with an unhandled rejection when cleanup closes the browser context.
       void waiting.catch(() => {});
       await page.locator(selector).click();
-      const response = await waiting;
+      let response;
+      try { response = await waiting; }
+      catch (error) {
+        if (process.env.POWERCOMMSCADA_CONTROL_BATCH2 === "1") {
+          const directory = process.env.POWERCOMMSCADA_CONTROL_ARTIFACT_DIR;
+          if (directory) {
+            fs.mkdirSync(directory, {recursive: true});
+            await page.screenshot({path: path.join(directory, "harness-failure.png")}).catch(() => {});
+          }
+        }
+        throw new Error(`${method} ${path}: response not received; page errors=${JSON.stringify(pageErrors)}; ${error.message}`);
+      }
       const body = await response.json();
-      const fencedDispatch = ["/api/v1/publication-tasks/dispatch", "/api/v1/publication-tasks/reconcile"].includes(path)
+      const fencedDispatch = ["/api/v1/publication-tasks/dispatch", "/api/v1/publication-tasks/reconcile",
+        "/api/v1/publication-batches/dispatch", "/api/v1/publication-batches/reconcile"].includes(path)
         && statuses.includes(202) && response.status() === 503 && body.code === "SCOPE_RESULT_UNKNOWN";
       // Dispatch may already have closed the old security epoch. The callers
       // below query their original task ID; they never repeat this operation.
@@ -164,7 +178,11 @@ async function main() {
     const enterRestoredWorkspace = async (targetPage, entryPath) => {
       // A restored multi-workspace session must select again. Neither a deep
       // link nor browser history may supply that choice for the user.
-      await targetPage.waitForURL(url => url.pathname === "/workspaces");
+      await until(async()=>{
+        const reconnect=targetPage.getByRole('button',{name:'重新连接',exact:true});
+        if(await reconnect.isVisible()&&await reconnect.isEnabled()){await reconnect.click();return false;}
+        return new URL(targetPage.url()).pathname==='/workspaces';
+      },Boolean,'authorized workspace directory after explicit bootstrap reconnect',30000);
       assert.equal(new URL(targetPage.url()).pathname, "/workspaces");
       const authorizedEntry = targetPage.locator(`#workspace-list a[href="${entryPath}"]`);
       assert.equal(await authorizedEntry.count(), 1, "restored workspace entry comes from the authorized directory");
@@ -172,15 +190,40 @@ async function main() {
       await targetPage.waitForURL(url => url.pathname === entryPath);
     };
     const showPublication = async () => {
-      const revalidate = page.getByRole("button", {name:"重新核验并读取", exact:true});
-      if (await revalidate.isVisible()) await revalidate.click();
-      await page.locator("#engineering-nav-publication").click();
+      await until(async()=>{
+        // A security epoch change remounts the workspace. Recover its original
+        // project and pending request through visible controls before reading
+        // the receipt; never repeat the dispatch to recover the page.
+        const revalidate = page.getByRole("button", {name:"重新核验并读取", exact:true});
+        const reconnect=page.getByRole('button',{name:'重新连接',exact:true});
+        if(await reconnect.isVisible()&&await reconnect.isEnabled()){await reconnect.click();return false;}
+        const entry=page.locator('#workspace-list a[href="/engineering"]');
+        if(new URL(page.url()).pathname==='/workspaces'&&await entry.isVisible()){await entry.click();return false;}
+        if(await revalidate.isVisible()&&await revalidate.isEnabled()){
+          await revalidate.click();return false;
+        }
+        if(await page.locator('#publication-batch-operation').isVisible())return true;
+        const detailed=page.getByRole('button',{name:'详细配置',exact:true});
+        if(await detailed.isVisible()&&await detailed.isEnabled())await detailed.click();
+        const project=page.locator('#project-select');
+        if(await project.isVisible()&&await project.isEnabled()&&await project.locator('option[value="default-project"]').count()
+          &&await project.inputValue()!=='default-project')await project.selectOption('default-project');
+        const nav=page.locator('#engineering-nav-publication');
+        if(await nav.isVisible()&&await nav.isEnabled()){await nav.click();return true;}
+        return false;
+      },Boolean,'visible original publication context after security revalidation',30000);
       await openDetails("#publication-advanced");
     };
     const status = () => control("status");
     const forwardingEnabled=process.env.POWERCOMMSCADA_LOOP_FORWARDING === "1";
     const equipmentScopeEnabled=process.env.POWERCOMMSCADA_LOOP_EQUIPMENT_SCOPE === "1";
     const equipmentScope=equipmentScopeEnabled?require("./equipment_scope_scenario.cjs"):null;
+    const projectTemplates=process.env.POWERCOMMSCADA_LOOP_PROJECT_TEMPLATES === "1"
+      ? require("./project_template_scenario.cjs") : null;
+    const calculations=process.env.POWERCOMMSCADA_LOOP_CALCULATIONS === "1"
+      ? require("./calculation_scenario.cjs") : null;
+    const observationMono=process.env.POWERCOMMSCADA_LOOP_OBSERVATION_MONO === "1"
+      ? require("./observation_mono_scenario.cjs") : null;
     const forwarded = async (expected,after=0) => until(status, value => value.forwardingSamples?.some(sample =>
       sample.ordinal>after && sample.key==="center.forwarded.position" && sample.value===expected
       && sample.sourceTime==="2026-09-26T12:00:00.345Z" && sample.validity===0 && !sample.test && !sample.substituted && !sample.oldData),
@@ -464,10 +507,12 @@ async function main() {
 
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").createDraft({page, context, origin, clickApi, until});
+      if(projectTemplates)await projectTemplates.createDraft({page,context,origin,clickApi,until});
       if(equipmentScope)await equipmentScope.createDraft({page,context,origin,clickApi,until});
       assert.equal((await status()).clients, 0, "equipment draft must not start collection");
     }
     if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").createDraft({page,context,origin,clickApi,until});
+    if(observationMono)await observationMono.createDraft({page,context,origin,clickApi,until});
     if(forwardingEnabled){
       await require("./forwarding_scenario.cjs").createDraft({page,context,origin,clickApi,until,forwardingUdpPort:info.forwardingUdpPort});
       const dormant=await status();assert.equal(dormant.clients,0);assert.equal(dormant.forwardingReceived,0,"saving forwarding draft must not transmit");
@@ -536,6 +581,16 @@ async function main() {
       console.log("PASS: real browser alarm draft → typed binding validation → no runtime activation before publish");
     }
 
+    if(calculations){
+      await calculations.createDraft({page,context,origin,clickApi,until,info,control});
+      if(process.env.POWERCOMMSCADA_LOOP_CALCULATIONS_DRAFT_ONLY==="1")return;
+      await showPublication();
+      await calculations.publish({page,context,origin,clickApi,until,showPublication});
+      await calculations.verifyPublished({page,context,origin,clickApi,until,control,status,showPublication,
+        enterRestoredWorkspace:async destination=>{await page.goto(`${origin}${destination}`);await enterRestoredWorkspace(page,destination);}});
+      assert.deepEqual(pageErrors,[]);
+      return;
+    }
     if(equipmentScope)await equipmentScope.preparePublication({page,context,origin,until},"loop-revision","first");
     await showPublication();
     await page.locator("#publication-create-id").fill("loop-publication");
@@ -556,7 +611,7 @@ async function main() {
     await until(() => readPublication("loop-publication"), value => value === "completed", "durable publication completion");
     await clickApi("#publication-task-button", "/api/v1/publication-tasks", "GET");
     await until(status, value => value.clients === 1, "exactly one collector");
-    const initialValue=process.env.POWERCOMMSCADA_AUTOMATIC_TRIGGER==='alarm'?false:true;
+    const initialValue=observationMono||process.env.POWERCOMMSCADA_AUTOMATIC_TRIGGER==='alarm'?false:true;
     await control("update", {value: initialValue});
     if (process.env.POWERCOMMSCADA_CONTROL_FEEDBACK === "1")
       await control("update", {ioa: 1002, value: false});
@@ -581,6 +636,22 @@ async function main() {
     if(forwardingEnabled){await require("./forwarding_scenario.cjs").verifyPublished({page,context,origin});await forwarded(true);}
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
+    }
+    if(projectTemplates){
+      await projectTemplates.verifyPublished({page,context,origin,until,control});
+      assert.deepEqual(pageErrors,[]);
+      return;
+    }
+    if(process.env.POWERCOMMSCADA_LOOP_HISTORY_GOVERNANCE === '1'){
+      await require('./history_governance_scenario.cjs').verifyPublished({page,context,origin,clickApi,until,control});
+      assert.deepEqual(pageErrors,[]);
+      return;
+    }
+    if(observationMono){
+      await observationMono.verifyPublished({page,context,origin,clickApi,until,control,status,
+        enterRestoredWorkspace:async destination=>{await page.goto(`${origin}${destination}`);await enterRestoredWorkspace(page,destination);}});
+      assert.deepEqual(pageErrors,[]);
+      return;
     }
     if(equipmentScope)await equipmentScope.verifyPublished({page,context,origin,clickApi,until});
     let acknowledgedOccurrence = "";
@@ -1265,18 +1336,31 @@ async function main() {
     if (forwardingEnabled)
       console.log("PASS: center forwarding page → real native UDP value/quality/source time → SCADA outage continues forwarding → inherited publication and process restart");
   } catch (error) {
-    const scopeArtifacts = process.env.POWERCOMMSCADA_EQUIPMENT_SCOPE_ARTIFACT_DIR;
+    const scopeArtifacts = process.env.POWERCOMMSCADA_EQUIPMENT_SCOPE_ARTIFACT_DIR
+      || process.env.POWERCOMMSCADA_PROJECT_TEMPLATE_ARTIFACT_DIR
+      || process.env.POWERCOMMSCADA_CALCULATION_ARTIFACT_DIR
+      || process.env.POWERCOMMSCADA_OBSERVATION_MONO_ARTIFACT_DIR
+      || process.env.POWERCOMMSCADA_HISTORY_GOVERNANCE_ARTIFACT_DIR;
+    if(scopeArtifacts){
+      fs.mkdirSync(scopeArtifacts,{recursive:true});
+      // Preserve the complete local service diagnostics before the disposable
+      // fixture removes them. Console tails alone can hide the first failure
+      // behind a reconnect loop. Configuration, keys and tokens are excluded.
+      for(const [field,name] of [['scadaLog','scada.log'],['forwardLog','forward.log'],['secondaryForwardLog','forward2.log']])
+        if(info?.[field]&&fs.existsSync(info[field]))fs.copyFileSync(info[field],path.join(scopeArtifacts,name));
+    }
     if (primaryPage && scopeArtifacts) {
       fs.mkdirSync(scopeArtifacts, {recursive: true});
       await primaryPage.screenshot({path: path.join(scopeArtifacts, "harness-failure.png")}).catch(() => {});
       const diagnostic = await primaryPage.evaluate(() => ({path: location.pathname,
         text: document.body.innerText.slice(0, 6000)})).catch(() => null);
-      fs.writeFileSync(path.join(scopeArtifacts, "harness-failure.json"), JSON.stringify({error: error.message, diagnostic}, null, 2));
+      fs.writeFileSync(path.join(scopeArtifacts, "harness-failure.json"), JSON.stringify({error: error.message, stack: error.stack, diagnostic}, null, 2));
       console.error("Scope harness diagnostic: " + JSON.stringify(diagnostic));
     }
     console.error(fixtureLogs);
     if (info && fs.existsSync(info.scadaLog)) console.error(fs.readFileSync(info.scadaLog, "utf8").slice(-10000));
     if (info && fs.existsSync(info.forwardLog)) console.error(fs.readFileSync(info.forwardLog, "utf8").slice(-10000));
+    if (info && fs.existsSync(info.secondaryForwardLog)) console.error(fs.readFileSync(info.secondaryForwardLog, "utf8").slice(-10000));
     throw error;
   } finally {
     if (browser) await browser.close();

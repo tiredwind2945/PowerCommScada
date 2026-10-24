@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ForwardingPersistencePrivate.h"
+#include "CalculationPersistencePrivate.h"
+#include "CalculatedAlarmReferencePrivate.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
@@ -50,6 +52,7 @@ struct Outgoing {
     QJsonArray groups;
     QJsonArray rules;
     int conflictPolicy = 0;
+    QJsonValue externalInputs=QJsonValue(QJsonValue::Undefined);
 };
 
 inline Outgoing outgoing(const QJsonObject &model)
@@ -58,6 +61,7 @@ inline Outgoing outgoing(const QJsonObject &model)
     result.mappings = model.value(QStringLiteral("mappings")).toArray();
     result.groups = model.value(QStringLiteral("mappingGroups")).toArray();
     result.rules = model.value(QStringLiteral("forwardRules")).toArray();
+    result.externalInputs=model.value(QStringLiteral("scadaDerivedInputs"));
     result.conflictPolicy = model.value(QStringLiteral("forwardConflictPolicy")).toInt(-1);
     QSet<QString> channelIds, pointIds;
     for (const auto &value : result.mappings)
@@ -86,7 +90,7 @@ inline Outgoing outgoing(const QJsonObject &model)
 
 inline bool equal(const Outgoing &a, const Outgoing &b)
 {
-    return a.conflictPolicy == b.conflictPolicy
+    return a.externalInputs==b.externalInputs && a.conflictPolicy == b.conflictPolicy
         && ordered(a.channels) == ordered(b.channels)
         && ordered(a.points) == ordered(b.points)
         && ordered(a.bindings) == ordered(b.bindings)
@@ -112,6 +116,7 @@ inline integration::forward_::RuntimePointType runtimeType(project::LogicalPoint
     case project::LogicalPointType::SinglePoint: return Type::SinglePoint;
     case project::LogicalPointType::DoublePoint: return Type::DoublePoint;
     case project::LogicalPointType::Analog: return Type::Analog;
+    case project::LogicalPointType::Counter: return Type::Counter;
     default: return Type::Unsupported;
     }
 }
@@ -149,6 +154,8 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
     if (!nativeValidation.valid)
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_NATIVE_INVALID"));
 
+    const auto calculationsValid=validateCalculationReferences(database,projectId,revisionId);if(!calculationsValid)return calculationsValid;
+    const auto calculatedAlarmsValid=validateCalculatedAlarmReferences(database,projectId,revisionId);if(!calculatedAlarmsValid)return calculatedAlarmsValid;
     const auto referencesValid = validateForwardingReferences(database, projectId, revisionId);
     if (!referencesValid) return referencesValid;
     if (deadline.hasExpired()) return forwarding_private::timedOut();
@@ -196,6 +203,9 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
 
     integration::forward_::RuntimeModelSource source;
     source.projectId = projectId.toString();
+    QSqlQuery calculations(database);calculations.prepare(QStringLiteral("SELECT configuration_json FROM project_calculation_configs WHERE revision_id=? FOR UPDATE"));calculations.addBindValue(revisionId.toString());
+    if(!calculations.exec())return unavailable(QStringLiteral("MYSQL_FORWARDING_ARTIFACT_CALCULATIONS_FAILED"));
+    if(calculations.next())source.calculationJson=calculations.value(0).toByteArray();calculations.finish();
     source.forwardingConfigurationJson = project::encodeForwardingConfiguration(selected);
     if (source.forwardingConfigurationJson.isEmpty())
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_CONFIGURATION_INVALID"));

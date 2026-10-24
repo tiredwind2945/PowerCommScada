@@ -11,10 +11,20 @@ struct PackageRecoverySourceAnalysis {
     PackageImportPreflightReport preflight;
 };
 
+// Reconciles a fully validated record projection against its authenticated
+// manifest, including empty participants, IAM counts and stream boundaries.
+// This does not authenticate ciphertext or authorize access by itself.
+bool finalizePackageRecoverySourceCatalog(const PackageManifest &,
+    const PackageParticipantRegistry &, const PackageRecoveryCatalogLimits &,
+    PackageRecoveryCatalog *, QString *error = nullptr);
+
 /// Pure metadata projection shared with a trusted SQL snapshot reader. Calling
 /// this projector is never evidence of package authentication or ownership.
 /// Every append strictly validates the original typed payload before deriving
 /// keys/hashes; no decoded restore state or payload survives the call.
+/// Source finish (verifyRequiredRefs=true) additionally joins full raw event
+/// evidence and checkpoint/anchor evidence through a bounded transient index.
+/// A target inventory with false never certifies those cross-record relations.
 class PackageRecoveryCatalogProjector final {
 public:
     explicit PackageRecoveryCatalogProjector(const PackageParticipantRegistry &,
@@ -24,6 +34,7 @@ public:
         QString *error = nullptr);
     bool finish(quint32 sourceSchemaVersion, bool verifyRequiredRefs,
         PackageRecoveryCatalog *, QString *error = nullptr);
+    quint64 metadataBytesUsed() const;
 private:
     class Impl;
     std::unique_ptr<Impl> m_impl;

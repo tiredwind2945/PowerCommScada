@@ -2,6 +2,7 @@
 #include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
+#include "PublicationNodeOwnershipPrivate.h"
 #include "ControlPersistencePrivate.h"
 #include <QCryptographicHash>
 #include "EquipmentPersistencePrivate.h"
@@ -443,6 +444,9 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
         return fail(error(DbErrorCode::Conflict,
             QStringLiteral("发布工程状态或生效版本已变化"),
             QStringLiteral("PUBLICATION_TASK_PROJECT_CONFLICT")));
+    QSqlQuery batchBusy(m_impl->database);batchBusy.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batches WHERE project_id=? AND batch_status<>'ready' LIMIT 1 FOR UPDATE"));batchBusy.addBindValue(artifact.projectId);
+    if(!batchBusy.exec())return fail(sqlError(QStringLiteral("无法核对工程批次"),batchBusy.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
+    if(batchBusy.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("工程存在未完成聚合发布"),QStringLiteral("PUBLICATION_BATCH_PROJECT_BUSY")));batchBusy.finish();
     QSqlQuery revision(m_impl->database);
     revision.prepare(QStringLiteral(
         "SELECT project_id, revision_status, row_version FROM project_revisions "
@@ -725,8 +729,12 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
         if(!task)return fail(task.error());
         if(!task.value())return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SCOPE_TASK_MISSING")));
         const auto actor=m_impl->scopeActors.value(publicationId.toString());
+        QString installationId=publicationId.toString();QSqlQuery membership(m_impl->database);
+        membership.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batch_nodes WHERE publication_id=?"));membership.addBindValue(publicationId.toString());
+        if(!membership.exec())return fail(sqlError(QStringLiteral("无法核对批次归属"),membership.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
+        if(membership.next())installationId=membership.value(0).toString();membership.finish();
         const auto reserved=MySqlEquipmentScopeRepository::reserveLatestPlanInTransaction(m_impl->database,
-            task.value()->projectId,task.value()->revisionId,publicationId,[actor]{return actor;});
+            task.value()->projectId,task.value()->revisionId,installationId,[actor]{return actor;});
         if(!reserved)return fail(reserved.error());
     }
     QSqlQuery update(m_impl->database);
@@ -753,9 +761,12 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
             QStringLiteral("更新后无法确认发布任务"),
             QStringLiteral("PUBLICATION_TASK_TRANSITION_RESULT_UNKNOWN")));
     if(nextStatus==project::PublicationTaskStatus::Failed||nextStatus==project::PublicationTaskStatus::Rejected){
-        const auto cleared=MySqlEquipmentScopeRepository::clearFailedInstallationInTransaction(m_impl->database,
+        QSqlQuery membership(m_impl->database);membership.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batch_nodes WHERE publication_id=?"));membership.addBindValue(publicationId.toString());
+        if(!membership.exec())return fail(sqlError(QStringLiteral("无法核对批次归属"),membership.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
+        const bool batchMember=membership.next();membership.finish();
+        if(!batchMember){const auto cleared=MySqlEquipmentScopeRepository::clearFailedInstallationInTransaction(m_impl->database,
             stored.value()->projectId,stored.value()->revisionId,publicationId,stored.value()->expectedActualRevision);
-        if(!cleared)return fail(cleared.error());
+        if(!cleared)return fail(cleared.error());}
     }
     const auto audit=appendPublicationAudit(m_impl->database,*stored.value(),u"project.publication.transition",project::publicationTaskStatusName(expectedStatus));
     if(!audit)return fail(audit.error());
@@ -875,18 +886,13 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
             && (!activationRequired || !activeRevision.isEmpty())))
         return conflict();
 
-    QSqlQuery nodes(m_impl->database);
-    nodes.prepare(QStringLiteral(
-        "SELECT COUNT(*), COUNT(DISTINCT node_id), MIN(node_id) "
-        "FROM project_channels WHERE revision_id=? AND enabled=1"));
-    nodes.addBindValue(revisionId);
-    if (!nodes.exec())
-        return fail(sqlError(QStringLiteral("无法核对发布节点范围"), nodes.lastError(),
-            QStringLiteral("PUBLICATION_COMMIT_NODES_READ_FAILED")));
-    if (!nodes.next() || nodes.value(0).toULongLong() == 0
-        || nodes.value(1).toULongLong() != 1
-        || nodes.value(2).toString() != nodeId) return conflict();
-    nodes.finish();
+    QSqlQuery batchMember(m_impl->database);batchMember.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batch_nodes WHERE publication_id=?"));batchMember.addBindValue(publicationId.toString());
+    if(!batchMember.exec())return fail(sqlError(QStringLiteral("无法核对聚合发布成员"),batchMember.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
+    if(batchMember.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("聚合成员只能由原批次共同提交"),QStringLiteral("PUBLICATION_BATCH_MEMBER_REQUIRES_BATCH_COMMIT")));batchMember.finish();
+
+    const auto nodes = authoritativePublicationNodes(m_impl->database, projectId, revisionId);
+    if (!nodes) return fail(nodes.error());
+    if (nodes.value().size() != 1 || !nodes.value().contains(nodeId)) return conflict();
 
     const auto equipmentReferences=validateEquipmentReferences(m_impl->database,projectId,revisionId);
     if (!equipmentReferences) return fail(equipmentReferences.error());

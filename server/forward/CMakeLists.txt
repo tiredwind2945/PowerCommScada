@@ -29,7 +29,7 @@ powercomm_forward_library(powercommforwarder_scada_protocol
     integration/scada/managedconfigsnapshot.cpp
     integration/scada/managedconfigsnapshot.h
 )
-target_link_libraries(powercommforwarder_scada_protocol PUBLIC Qt6::Core powercomm_controlwire)
+target_link_libraries(powercommforwarder_scada_protocol PUBLIC Qt6::Core powercomm_controlwire powercomm_forwardwire)
 
 powercomm_forward_library(powercommforwarder_storage
     infrastructure/repositories/protocolcontrolrepository.cpp
@@ -40,6 +40,8 @@ powercomm_forward_library(powercommforwarder_storage
     infrastructure/configauthority.h
     infrastructure/durableeventqueue.cpp
     infrastructure/durableeventqueue.h
+    infrastructure/durableobservationqueue.cpp
+    infrastructure/durableobservationqueue.h
     infrastructure/durableforwardqueue.cpp
     infrastructure/durableforwardqueue.h
     infrastructure/storagepolicy.cpp
@@ -109,8 +111,11 @@ powercomm_forward_library(powercommforwarder_scada
     integration/scada/managedconfigservice.cpp
     integration/scada/managedconfigservice.h
     integration/scada/managedprotocolcontrol.cpp
+    integration/scada/managedchannelstates.cpp
     integration/scada/managedscadatlsclient.cpp
     integration/scada/managedscadatlsclient.h
+    integration/scada/managedobservationsender.cpp
+    integration/scada/managedobservationsender.h
 )
 target_link_libraries(powercommforwarder_scada PUBLIC
     powercommforwarder_scada_protocol powercommforwarder_runtime

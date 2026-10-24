@@ -27,6 +27,11 @@ def run(args):
     if scope_enabled:
         args.equipment = True
         args.forwarding = True
+    if getattr(args, "project_templates", False):
+        args.equipment = True
+    if getattr(args, "calculations", False):
+        args.equipment = True
+        args.forwarding = True
     build = Path(args.build_dir).resolve()
     probe = build / "tests/integration/powercommscada_integration_mysql_probe"
     fixture = build / "tests/integration/powercommscada_minimal_loop_fixture"
@@ -51,7 +56,7 @@ def run(args):
         with (root / "initialize.log").open("w") as output:
             subprocess.run([args.mysqld, "--no-defaults", "--initialize-insecure",
                             f"--datadir={data}"], check=True, stdout=output,
-                           stderr=subprocess.STDOUT, timeout=60)
+                           stderr=subprocess.STDOUT, timeout=180)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -98,6 +103,17 @@ def run(args):
                 env["POWERCOMMSCADA_LOOP_CAD"] = "1"
             if args.equipment:
                 env["POWERCOMMSCADA_LOOP_EQUIPMENT"] = "1"
+            if getattr(args, "project_templates", False):
+                env["POWERCOMMSCADA_LOOP_PROJECT_TEMPLATES"] = "1"
+            if getattr(args, "calculations", False):
+                env["POWERCOMMSCADA_LOOP_CALCULATIONS"] = "1"
+                env["POWERCOMMSCADA_LOOP_LIFETIME_MS"] = "360000"
+            if args.observation_mono:
+                env["POWERCOMMSCADA_LOOP_OBSERVATION_MONO"] = "1"
+                env["POWERCOMMSCADA_LOOP_LIFETIME_MS"] = "360000"
+            if args.history_governance:
+                env["POWERCOMMSCADA_LOOP_HISTORY_GOVERNANCE"] = "1"
+                env["POWERCOMMSCADA_LOOP_LIFETIME_MS"] = "360000"
             if scope_enabled:
                 env["POWERCOMMSCADA_LOOP_EQUIPMENT_SCOPE"] = "1"
             if commit_fault:
@@ -126,7 +142,7 @@ def run(args):
             env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_loop_browser"
             script = Path(__file__).resolve().parents[1] / "e2e/minimal_loop.cjs"
             subprocess.run([args.node, str(script), str(fixture)], env=env,
-                           check=True, timeout=300 if scope_enabled else 180)
+                           check=True, timeout=360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -166,7 +182,7 @@ def run(args):
                 verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
                     env=capture_env, text=True, timeout=120))
                 source_schema = int(exported["sourceSchemaVersion"])
-                expected_participants = 40 if source_schema >= 37 else 36 if source_schema >= 36 else 35 if source_schema >= 33 else 33 if source_schema >= 32 else 32 if source_schema >= 31 else 31
+                expected_participants = 55 if source_schema >= 45 else 54 if source_schema >= 44 else 52 if source_schema >= 43 else 49 if source_schema >= 41 else 48 if source_schema >= 40 else 47 if source_schema >= 39 else 42 if source_schema >= 38 else 40 if source_schema >= 37 else 36 if source_schema >= 36 else 35 if source_schema >= 33 else 33 if source_schema >= 32 else 32 if source_schema >= 31 else 31
                 if exported != verified or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
                     raise RuntimeError("Full-instance capture metadata/coverage did not round trip")
                 counts = {p["participantId"]: int(p["recordCount"]) for p in exported["participants"]}
@@ -179,6 +195,8 @@ def run(args):
                     required.append("screens.scenes")
                 if args.equipment:
                     required.append("equipment.directory")
+                if getattr(args, "project_templates", False):
+                    required.extend(["equipment.operations", "alarm.rules"])
                 if scope_enabled:
                     required.extend(["equipment.pointAssignments", "equipment.scopeSecurity",
                                      "equipment.scopePlans", "equipment.scopeOperations"])
@@ -187,6 +205,11 @@ def run(args):
                 if args.alarms:
                     required.extend(["alarm.rules", "alarm.runtimeStates", "alarm.transitions",
                                      "alarm.recoveryAnchors", "alarm.recoveryCheckpoints"])
+                if args.observation_mono:
+                    required.extend(["alarm.rules", "alarm.runtimeStates", "alarm.transitions",
+                                     "alarm.observationMonoHeads", "alarm.observationMonoBoundaries",
+                                     "alarm.recoveryObservationStreams", "alarm.recoveryObservations",
+                                     "alarm.recoveryObservationOperations", "alarm.recoveryObservationInstallations"])
                 if args.control:
                     required.append("control.commands")
                 missing = [p for p in required if counts.get(p, 0) == 0]
@@ -202,7 +225,7 @@ def run(args):
             subprocess.run(client + ["-e", "SHUTDOWN"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
             try:
-                server.wait(timeout=20)
+                server.wait(timeout=90)
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=10)
@@ -223,6 +246,10 @@ if __name__ == "__main__":
     parser.add_argument("--package-capture", action="store_true", help="Capture the populated disposable instance using a SELECT-only account and authenticate/count all participants; does not restore")
     parser.add_argument("--control", action="store_true", help="Verify explicit managed control simulator, durable command status and shipped runtime UI")
     parser.add_argument("--equipment", action="store_true", help="Verify shipped station/area/manual-equipment editing, durable draft save, publication and live point navigation")
+    parser.add_argument("--project-templates", action="store_true", help="Verify immutable project template creation, atomic policy adoption, upgrade and published live equipment through the formal browser; implies --equipment")
+    parser.add_argument("--calculations", action="store_true", help="Verify two separately authenticated Forward inputs, typed center calculation, aggregate publication, history/alarm and real native derived UDP output; implies --equipment --forwarding")
+    parser.add_argument("--observation-mono", action="store_true", help="Verify explicit monotonic alarm timing, durable Forward observations during center outage, isolated reconstruction and same-operation installation through the shipped browser")
+    parser.add_argument("--history-governance", action="store_true", help="Verify real point/SOE snapshot exports, aggregate queries and explicit protected retention task controls in the shipped browser")
     parser.add_argument("--equipment-scope", action="store_true", help="Verify real ancestor-only users, primary ownership, scope plans, response-loss receipts and scope/WS/history invalidation; implies --equipment and --forwarding")
     parser.add_argument("--scope-commit-fault", choices=("before_commit", "after_commit"),
                         help="Test-only loopback SQL COMMIT loss; requires --equipment-scope, runs separately from --reconcile")

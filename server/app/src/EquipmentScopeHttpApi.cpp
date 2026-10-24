@@ -6,6 +6,7 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlCalculationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include <QDeadlineTimer>
 #include <QJsonDocument>
@@ -98,7 +99,8 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             auto projects=persistence::mysql::MySqlProjectRepository::connect(config,password);
             auto revisions=persistence::mysql::MySqlProjectRevisionRepository::connect(config,password);
             auto points=persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
-            auto engineering=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);wipe(password);
+            auto engineering=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);
+            auto calculations=persistence::mysql::MySqlCalculationRepository::connect(config,password);wipe(password);
             if(!scope||!directories||!projects||!revisions||!points||deadline.hasExpired())return unavailable();
             if(path.endsWith("/scope-installation")){
                 if(!keys(input,{"schemaVersion","projectId","publicationId"})||!equipment::isEquipmentIdentifier(input.value("publicationId").toString()))return invalid();
@@ -180,19 +182,30 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             const auto stamp=m_runtime->currentStamp(project);if(!stamp)return publicError(context,503,"EQUIPMENT_SCOPE_CLOSED",QStringLiteral("中心范围尚未就绪，请查看安装状态"));
             auto directory=directories.value()->find(project,stamp->revisionId);if(!directory)return failure(context,directory.error());equipment::EquipmentDirectory model;model.projectId=project;
             if(directory.value()&&!equipment::decodeEquipmentDirectory(directory.value()->directoryJson,&model))return unavailable();
+            if(!calculations)return unavailable();
+            const auto calculationRecord=calculations.value()->find(project,stamp->revisionId);if(!calculationRecord)return failure(context,calculationRecord.error());
+            QHash<QString,QStringList> calculationDependencies;
+            if(calculationRecord.value()){project::CalculationConfiguration configuration;if(!project::decodeCalculationConfiguration(calculationRecord.value()->configurationJson,&configuration))return unavailable();
+                for(const auto &definition:configuration.definitions)calculationDependencies.insert(definition.pointId,rules::Calculations::dependencyClosure(configuration,definition.pointId));}
             auto allowed=[&](identity::ScopeType type,const QString&id,QStringView permission){
                 const auto resource=m_runtime->resolve(project,type,id);if(!resource)return false;
                 const identity::AuthorizationEvaluator evaluator;const auto now=QDateTime::currentDateTimeUtc();
-                for(const auto &binding:session.success->authorization.bindings)
-                    if(evaluator.allowsRead(session.success->user.userId,{binding},permission,*resource,now)
+                for(const auto &binding:session.success->authorization.bindings){
+                    bool dependencies=true;
+                    if(type==identity::ScopeType::Point&&calculationDependencies.contains(id))for(const auto &dependency:calculationDependencies[id]){
+                        const auto resolved=m_runtime->resolve(project,identity::ScopeType::Point,dependency);
+                        dependencies=dependencies&&resolved&&evaluator.allowsRead(session.success->user.userId,{binding},u"point.read",*resolved,now);
+                    }
+                    if(dependencies&&evaluator.allowsRead(session.success->user.userId,{binding},permission,*resource,now)
                         &&evaluator.allowsRead(session.success->user.userId,{binding},u"workspace.ops.enter",*resource,now))return true;
+                }
                 return false;
             };
             auto data=equipment::equipmentDirectoryToJson(model);QJsonArray devices,stations,areas;QSet<QString> visibleStations,visibleAreas;
             const auto q=input.value("q").toString();if(q.size()>128)return invalid();
             const auto chosen=input.value("equipmentId").toString();const auto parent=input.value("parentId").toString();
             for(const auto &value:data.value("equipment").toArray()){
-                auto device=value.toObject();const auto id=device.value("equipmentId").toString();if(!allowed(identity::ScopeType::Equipment,id,u"equipment.read"))continue;
+                auto device=value.toObject();device.remove("projectTemplate");const auto id=device.value("equipmentId").toString();if(!allowed(identity::ScopeType::Equipment,id,u"equipment.read"))continue;
                 if(!chosen.isEmpty()&&id!=chosen)continue;
                 if(!parent.isEmpty()){
                     const auto location=m_runtime->resolve(project,identity::ScopeType::Equipment,id);
@@ -232,7 +245,10 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             if(data.contains("auxiliaryPresentation"))projection.insert("auxiliaryPresentation",data.value("auxiliaryPresentation"));
             QString scheme="custom";if(engineering){auto resolved=engineering.value()->projectScheme(project,stamp->revisionId);if(!resolved)return failure(context,resolved.error());scheme=resolved.value();}
             auto revisionRecord=revisions.value()->findById(stamp->revisionId);if(!revisionRecord||!revisionRecord.value())return unavailable();
-            auto response=transport::HttpResponse::json({{"schemaVersion",2},{"projectId",project},{"revisionId",stamp->revisionId},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"rowVersion",QString::number(directory.value()?directory.value()->rowVersion:0)},{"items",page},{"directory",projection},{"nextCursor",next},{"projectionOnly",true},{"projectScheme",scheme},{"revisionRowVersion",QString::number(revisionRecord.value()->rowVersion)}});
+            QJsonArray calculatedPoints;QSet<QString> disclosed;
+            for(const auto &device:projection["equipment"].toArray())for(const auto &binding:device.toObject()["pointBindings"].toArray()){
+                const auto id=binding.toObject()["pointId"].toString();if(calculationDependencies.contains(id)&&!disclosed.contains(id)){disclosed.insert(id);calculatedPoints.append(id);}}
+            auto response=transport::HttpResponse::json({{"schemaVersion",2},{"projectId",project},{"revisionId",stamp->revisionId},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"rowVersion",QString::number(directory.value()?directory.value()->rowVersion:0)},{"items",page},{"directory",projection},{"nextCursor",next},{"projectionOnly",true},{"calculatedPoints",calculatedPoints},{"projectScheme",scheme},{"revisionRowVersion",QString::number(revisionRecord.value()->rowVersion)}});
             if(!m_runtime->readAccess().protect(response,latest,{*stamp}))return unavailable();return response;
         };
         try{auto response=execute();disableCaching(&response);promise->addResult(std::move(response));}catch(...){promise->addResult(unavailableResponse(context,false));}promise->finish();

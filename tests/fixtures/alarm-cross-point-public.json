@@ -1,0 +1,448 @@
+{
+  "record": {
+    "rule": {
+      "schemaVersion": 8,
+      "projectId": "p",
+      "configRevision": "r",
+      "nodeId": "node",
+      "ruleVersion": "v1",
+      "channelId": "channel",
+      "kind": "crossPoint",
+      "booleanValue": true,
+      "doublePointValue": "on",
+      "threshold": 0,
+      "hysteresis": 0,
+      "activationDelayMillis": 0,
+      "recoveryDelayMillis": 0,
+      "severity": "warning",
+      "guidance": "核对现场状态",
+      "ruleId": "combined",
+      "pointId": "point-a",
+      "bindingId": "binding-a",
+      "combination": "all",
+      "inputs": [
+        {
+          "ruleId": "a",
+          "pointId": "point-a",
+          "bindingId": "binding-a",
+          "channelId": "channel"
+        },
+        {
+          "ruleId": "b",
+          "pointId": "point-b",
+          "bindingId": "binding-b",
+          "channelId": "channel"
+        }
+      ]
+    },
+    "state": {
+      "rowVersion": "3",
+      "synchronized": true,
+      "active": true,
+      "acknowledged": false,
+      "indeterminate": false,
+      "occurrenceId": "occurrence-combined",
+      "acknowledgedBy": "",
+      "acknowledgementId": "",
+      "acknowledgedTime": null,
+      "identity": {
+        "projectId": "p",
+        "nodeId": "node",
+        "instanceId": "instance",
+        "configRevision": "r",
+        "streamId": "stream"
+      },
+      "lastSequence": "2",
+      "lastPoint": {
+        "pointId": "point-a",
+        "bindingId": "binding-a",
+        "channelId": "channel",
+        "sourceGeneration": "1",
+        "value": {
+          "kind": "singlePoint",
+          "value": true
+        },
+        "quality": {
+          "validity": "good",
+          "freshness": "fresh",
+          "test": false,
+          "substituted": false,
+          "raw": {
+            "protocol": "iec104",
+            "bits": "17"
+          }
+        },
+        "sourceTime": {
+          "seconds": "98",
+          "nanos": 123000000,
+          "precision": "millisecond",
+          "trust": "untrusted"
+        },
+        "receivedTime": {
+          "seconds": "100",
+          "nanos": 0
+        }
+      },
+      "pendingActive": null,
+      "pendingSince": null,
+      "composite": {
+        "schemaVersion": 1,
+        "triggerRuleId": "b",
+        "inputs": [
+          {
+            "rule": {
+              "schemaVersion": 3,
+              "projectId": "p",
+              "configRevision": "r",
+              "nodeId": "node",
+              "ruleVersion": "v1",
+              "channelId": "channel",
+              "kind": "booleanEquals",
+              "booleanValue": true,
+              "doublePointValue": "on",
+              "threshold": 0,
+              "hysteresis": 0,
+              "activationDelayMillis": 0,
+              "recoveryDelayMillis": 0,
+              "severity": "warning",
+              "guidance": "核对现场状态",
+              "ruleId": "a",
+              "pointId": "point-a",
+              "bindingId": "binding-a"
+            },
+            "state": {
+              "rowVersion": "2",
+              "synchronized": true,
+              "active": true,
+              "acknowledged": false,
+              "indeterminate": false,
+              "occurrenceId": "occurrence-a",
+              "acknowledgedBy": "",
+              "acknowledgementId": "",
+              "acknowledgedTime": null,
+              "identity": {
+                "projectId": "p",
+                "nodeId": "node",
+                "instanceId": "instance",
+                "configRevision": "r",
+                "streamId": "stream"
+              },
+              "lastSequence": "1",
+              "lastPoint": {
+                "pointId": "point-a",
+                "bindingId": "binding-a",
+                "channelId": "channel",
+                "sourceGeneration": "1",
+                "value": {
+                  "kind": "singlePoint",
+                  "value": true
+                },
+                "quality": {
+                  "validity": "good",
+                  "freshness": "fresh",
+                  "test": false,
+                  "substituted": false,
+                  "raw": {
+                    "protocol": "iec104",
+                    "bits": "17"
+                  }
+                },
+                "sourceTime": {
+                  "seconds": "98",
+                  "nanos": 123000000,
+                  "precision": "millisecond",
+                  "trust": "untrusted"
+                },
+                "receivedTime": {
+                  "seconds": "100",
+                  "nanos": 0
+                }
+              },
+              "pendingActive": null,
+              "pendingSince": null
+            }
+          },
+          {
+            "rule": {
+              "schemaVersion": 3,
+              "projectId": "p",
+              "configRevision": "r",
+              "nodeId": "node",
+              "ruleVersion": "v1",
+              "channelId": "channel",
+              "kind": "integerHigh",
+              "booleanValue": true,
+              "doublePointValue": "on",
+              "threshold": 9007199254740992,
+              "hysteresis": 0,
+              "activationDelayMillis": 0,
+              "recoveryDelayMillis": 0,
+              "severity": "warning",
+              "guidance": "核对现场状态",
+              "ruleId": "b",
+              "pointId": "point-b",
+              "bindingId": "binding-b"
+            },
+            "state": {
+              "rowVersion": "2",
+              "synchronized": true,
+              "active": true,
+              "acknowledged": false,
+              "indeterminate": false,
+              "occurrenceId": "occurrence-b",
+              "acknowledgedBy": "",
+              "acknowledgementId": "",
+              "acknowledgedTime": null,
+              "identity": {
+                "projectId": "p",
+                "nodeId": "node",
+                "instanceId": "instance",
+                "configRevision": "r",
+                "streamId": "stream"
+              },
+              "lastSequence": "2",
+              "lastPoint": {
+                "pointId": "point-b",
+                "bindingId": "binding-b",
+                "channelId": "channel",
+                "sourceGeneration": "1",
+                "value": {
+                  "kind": "int64",
+                  "value": "9007199254740993"
+                },
+                "quality": {
+                  "validity": "good",
+                  "freshness": "fresh",
+                  "test": false,
+                  "substituted": false,
+                  "raw": {
+                    "protocol": "iec104",
+                    "bits": "17"
+                  }
+                },
+                "sourceTime": {
+                  "seconds": "99",
+                  "nanos": 123000000,
+                  "precision": "millisecond",
+                  "trust": "untrusted"
+                },
+                "receivedTime": {
+                  "seconds": "101",
+                  "nanos": 0
+                }
+              },
+              "pendingActive": null,
+              "pendingSince": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  "transition": {
+    "transitionId": "transition-combined",
+    "occurrenceId": "occurrence-combined",
+    "projectId": "p",
+    "ruleId": "combined",
+    "ruleVersion": "v1",
+    "configRevision": "r",
+    "pointId": "point-a",
+    "kind": "activated",
+    "inputId": "cross-point-live",
+    "operatorId": "",
+    "sequence": "2",
+    "identity": {
+      "projectId": "p",
+      "nodeId": "node",
+      "instanceId": "instance",
+      "configRevision": "r",
+      "streamId": "stream"
+    },
+    "point": {
+      "pointId": "point-a",
+      "bindingId": "binding-a",
+      "channelId": "channel",
+      "sourceGeneration": "1",
+      "value": {
+        "kind": "singlePoint",
+        "value": true
+      },
+      "quality": {
+        "validity": "good",
+        "freshness": "fresh",
+        "test": false,
+        "substituted": false,
+        "raw": {
+          "protocol": "iec104",
+          "bits": "17"
+        }
+      },
+      "sourceTime": {
+        "seconds": "98",
+        "nanos": 123000000,
+        "precision": "millisecond",
+        "trust": "untrusted"
+      },
+      "receivedTime": {
+        "seconds": "100",
+        "nanos": 0
+      }
+    },
+    "processedTime": {
+      "seconds": "102",
+      "nanos": 0
+    },
+    "composite": {
+      "schemaVersion": 1,
+      "triggerRuleId": "b",
+      "inputs": [
+        {
+          "rule": {
+            "schemaVersion": 3,
+            "projectId": "p",
+            "configRevision": "r",
+            "nodeId": "node",
+            "ruleVersion": "v1",
+            "channelId": "channel",
+            "kind": "booleanEquals",
+            "booleanValue": true,
+            "doublePointValue": "on",
+            "threshold": 0,
+            "hysteresis": 0,
+            "activationDelayMillis": 0,
+            "recoveryDelayMillis": 0,
+            "severity": "warning",
+            "guidance": "核对现场状态",
+            "ruleId": "a",
+            "pointId": "point-a",
+            "bindingId": "binding-a"
+          },
+          "state": {
+            "rowVersion": "2",
+            "synchronized": true,
+            "active": true,
+            "acknowledged": false,
+            "indeterminate": false,
+            "occurrenceId": "occurrence-a",
+            "acknowledgedBy": "",
+            "acknowledgementId": "",
+            "acknowledgedTime": null,
+            "identity": {
+              "projectId": "p",
+              "nodeId": "node",
+              "instanceId": "instance",
+              "configRevision": "r",
+              "streamId": "stream"
+            },
+            "lastSequence": "1",
+            "lastPoint": {
+              "pointId": "point-a",
+              "bindingId": "binding-a",
+              "channelId": "channel",
+              "sourceGeneration": "1",
+              "value": {
+                "kind": "singlePoint",
+                "value": true
+              },
+              "quality": {
+                "validity": "good",
+                "freshness": "fresh",
+                "test": false,
+                "substituted": false,
+                "raw": {
+                  "protocol": "iec104",
+                  "bits": "17"
+                }
+              },
+              "sourceTime": {
+                "seconds": "98",
+                "nanos": 123000000,
+                "precision": "millisecond",
+                "trust": "untrusted"
+              },
+              "receivedTime": {
+                "seconds": "100",
+                "nanos": 0
+              }
+            },
+            "pendingActive": null,
+            "pendingSince": null
+          }
+        },
+        {
+          "rule": {
+            "schemaVersion": 3,
+            "projectId": "p",
+            "configRevision": "r",
+            "nodeId": "node",
+            "ruleVersion": "v1",
+            "channelId": "channel",
+            "kind": "integerHigh",
+            "booleanValue": true,
+            "doublePointValue": "on",
+            "threshold": 9007199254740992,
+            "hysteresis": 0,
+            "activationDelayMillis": 0,
+            "recoveryDelayMillis": 0,
+            "severity": "warning",
+            "guidance": "核对现场状态",
+            "ruleId": "b",
+            "pointId": "point-b",
+            "bindingId": "binding-b"
+          },
+          "state": {
+            "rowVersion": "2",
+            "synchronized": true,
+            "active": true,
+            "acknowledged": false,
+            "indeterminate": false,
+            "occurrenceId": "occurrence-b",
+            "acknowledgedBy": "",
+            "acknowledgementId": "",
+            "acknowledgedTime": null,
+            "identity": {
+              "projectId": "p",
+              "nodeId": "node",
+              "instanceId": "instance",
+              "configRevision": "r",
+              "streamId": "stream"
+            },
+            "lastSequence": "2",
+            "lastPoint": {
+              "pointId": "point-b",
+              "bindingId": "binding-b",
+              "channelId": "channel",
+              "sourceGeneration": "1",
+              "value": {
+                "kind": "int64",
+                "value": "9007199254740993"
+              },
+              "quality": {
+                "validity": "good",
+                "freshness": "fresh",
+                "test": false,
+                "substituted": false,
+                "raw": {
+                  "protocol": "iec104",
+                  "bits": "17"
+                }
+              },
+              "sourceTime": {
+                "seconds": "99",
+                "nanos": 123000000,
+                "precision": "millisecond",
+                "trust": "untrusted"
+              },
+              "receivedTime": {
+                "seconds": "101",
+                "nanos": 0
+              }
+            },
+            "pendingActive": null,
+            "pendingSince": null
+          }
+        }
+      ]
+    }
+  }
+}

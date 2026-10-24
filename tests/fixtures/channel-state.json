@@ -1,0 +1,53 @@
+{
+  "batch": {
+    "protocolVersion": "1",
+    "schemaVersion": 1,
+    "messageType": "ChannelStateBatch",
+    "projectId": "p",
+    "nodeId": "node",
+    "instanceId": "instance",
+    "sessionEpoch": "9007199254740993",
+    "configRevision": "r",
+    "sequence": "18446744073709551615",
+    "sampledTime": {
+      "seconds": "100",
+      "nanos": 123456789
+    },
+    "channels": [
+      {
+        "channelId": "channel",
+        "generation": "9007199254740993",
+        "state": "disconnected"
+      }
+    ],
+    "requestId": "11111111-2222-4333-8444-555555555555"
+  },
+  "public": {
+    "schemaVersion": 1,
+    "status": "current",
+    "reason": "",
+    "validForMillis": 6000,
+    "evidence": {
+      "projectId": "p",
+      "nodeId": "node",
+      "instanceId": "instance",
+      "sessionEpoch": "9007199254740993",
+      "configRevision": "r",
+      "sequence": "18446744073709551615",
+      "sampledTime": {
+        "seconds": "100",
+        "nanos": 123456789
+      },
+      "channel": {
+        "channelId": "channel",
+        "generation": "9007199254740993",
+        "state": "disconnected"
+      },
+      "requestId": "11111111-2222-4333-8444-555555555555"
+    },
+    "receivedTime": {
+      "seconds": "101",
+      "nanos": 987654321
+    }
+  }
+}

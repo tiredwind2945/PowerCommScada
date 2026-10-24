@@ -22,6 +22,8 @@
 #include <QPromise>
 #include <QPointer>
 #include <QNetworkRequest>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
 #include <QWebSocket>
@@ -651,6 +653,7 @@ private slots:
     void publicationTaskRequiresCurrentProjectPublish();
     void publicationTaskCreationRequiresCsrfAndCurrentAuthorization();
     void draftArtifactRequiresEditAndCurrentVersions();
+    void unboundPointCreationUsesRealHttpAndPreservesAuthorizationAndCas();
     void draftModelFailuresAreSafeAndActionable();
     void draftRevisionListIsReadOnlyAndScoped();
     void realtimePointRequiresExactScopeAndPreservesStaleTypedValue();
@@ -659,6 +662,36 @@ private slots:
     void historyTrendsAuthorizeEntirePointSetBeforeReading();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
+
+void TestAuthenticationHttpApi::unboundPointCreationUsesRealHttpAndPreservesAuthorizationAndCas()
+{
+    const auto backendState=state();backendState->loggedIn=true;
+    const auto issued=identity::SessionTokenService{}.issue(backendState->user,QDateTime::currentDateTimeUtc());QVERIFY(issued);backendState->issued=*issued;
+    identity::RoleBinding binding;binding.subjectId=backendState->user.userId;binding.roleId="point-editor";binding.projectId="project-1";binding.scopeType=identity::ScopeType::Project;binding.scopeId="project-1";binding.permissions={"point.edit"};backendState->authorization.bindings={binding};
+    identity::BoundedAuthenticationWorker identities([backendState](QString*)->std::unique_ptr<identity::IIdentityBackend>{return std::make_unique<FakeIdentityBackend>(backendState);});QVERIFY(identities.start());
+    auto count=std::make_shared<std::atomic<int>>(0);project::BoundedDraftArtifactWorker drafts([count](QString*)->std::unique_ptr<project::IDraftArtifactOperations>{return std::make_unique<FakeDraftArtifacts>(count,count,count,count);});QVERIFY(drafts.start());
+    app::AuthenticationHttpPolicy policy;policy.allowedOrigins={"https://scada.example.com"};app::ProjectHttpApi api(identities,policy,nullptr,{},&drafts);app::AuthenticationHttpApi authentication(identities,policy);
+    const auto cookieValue=QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName()+'='+issued->rawToken.toLatin1());auto me=request("GET","/api/v1/auth/me");me.headers["cookie"]=cookieValue;
+    const auto session=waitFor(authentication.currentSession(me));QCOMPARE(session.status,200);const auto csrf=QJsonDocument::fromJson(session.body).object()["csrfToken"].toString();QVERIFY(!csrf.isEmpty());
+    transport::QtHttpTransport transport;transport.addAsyncRoute("POST","/api/v1/draft-points",[&api](const auto &request){return api.createDraftPoint(request);});QString error;QVERIFY2(transport.listen("127.0.0.1",0,&error),qPrintable(error));
+    QNetworkAccessManager manager;const auto url=QUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/draft-points").arg(transport.boundPort()));
+    const auto post=[&](const QJsonObject &body,const QByteArray &token=QByteArray("valid"),const QByteArray &origin=QByteArray("https://scada.example.com")){
+        QNetworkRequest network(url);network.setHeader(QNetworkRequest::ContentTypeHeader,QStringLiteral("application/json"));network.setRawHeader("Cookie",cookieValue.toLatin1());network.setRawHeader("Origin",origin);if(!token.isEmpty())network.setRawHeader("X-CSRF-Token",token=="valid"?csrf.toLatin1():token);
+        auto *reply=manager.post(network,QJsonDocument(body).toJson(QJsonDocument::Compact));QEventLoop loop;QTimer timer;timer.setSingleShot(true);QObject::connect(reply,&QNetworkReply::finished,&loop,&QEventLoop::quit);QObject::connect(&timer,&QTimer::timeout,&loop,&QEventLoop::quit);timer.start(5000);loop.exec();if(!reply->isFinished())reply->abort();
+        const auto result=QPair<int,QJsonObject>{reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),QJsonDocument::fromJson(reply->readAll()).object()};delete reply;return result;
+    };
+    const QJsonObject original{{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","revision-new"},{"pointId","point-new"},{"type","single_point"},{"name","未绑定计算候选"},{"unit",""},{"expectedRevisionRowVersion","2"},{"iec104Inputs",QJsonArray{}},{"historyPolicy",QJsonValue::Null},{"sourceKind","unbound"}};
+    const auto created=post(original);QCOMPARE(created.first,201);QCOMPARE(created.second["pointId"],QJsonValue("point-new"));QVERIFY(created.second["iec104Inputs"].toArray().isEmpty());QVERIFY(!created.second.contains("inputProtocol"));QVERIFY(!created.second.contains("sourceKind"));
+    auto body=original;body["type"]="analog";body["unit"]="kV";body["historyPolicy"]=QJsonObject{{"schemaVersion",1},{"onValueChange",true},{"onQualityChange",true},{"periodicMillis",1000},{"maximumGapMillis",QJsonValue::Null},{"floatDeadband",0.5},{"inputSource","realtime"}};const auto withHistory=post(body);QCOMPARE(withHistory.first,201);QCOMPARE(withHistory.second["historyPolicy"],body["historyPolicy"]);
+    for(const auto &kind:{QStringLiteral("calculated"),QStringLiteral("acquired"),QStringLiteral("other")}){body=original;body["sourceKind"]=kind;QCOMPARE(post(body).first,400);}
+    body=original;body["inputProtocol"]="iec61850";QCOMPARE(post(body).first,400);
+    body=original;body["iec104Inputs"]=QJsonArray{QJsonObject{{"bindingId","binding"},{"channelId","channel"},{"ioa",1},{"typeId",1},{"enabled",true}}};QCOMPARE(post(body).first,400);
+    for(const auto &type:{QStringLiteral("double_point"),QStringLiteral("counter"),QStringLiteral("text")}){body=original;body["type"]=type;QCOMPARE(post(body).first,400);}
+    body=original;body.remove("sourceKind");QCOMPARE(post(body).first,400);body["inputProtocol"]="iec61850";QCOMPARE(post(body).first,201);
+    body=original;body["expectedRevisionRowVersion"]="1";QCOMPARE(post(body).first,409);QCOMPARE(post(original,{}).first,403);QCOMPARE(post(original,"valid","https://untrusted.example").first,403);
+    body=original;body["projectId"]="other-project";QCOMPARE(post(body).first,403);backendState->authorization.bindings.clear();QCOMPARE(post(original).first,403);
+    transport.stop();QVERIFY(drafts.stop());QVERIFY(identities.stop());
+}
 
 void TestAuthenticationHttpApi::webHostContextUsesCurrentScopedWorkspaces()
 {

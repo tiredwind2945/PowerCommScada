@@ -28,7 +28,7 @@ export function slotReading(row,points,readings,preview=false){
   const point=points instanceof Map?points.get(row.pointId):points.find(item=>item.pointId===row.pointId);
   if(!point)return {value:'—',status:'未同步 / 无可读来源',tone:'unknown',state:null};
   if(!point.canReadRealtime)return {value:'—',status:'无点值读取权限',tone:'unknown',state:null};
-  const source=uniqueSource(point),reading=source?readings[referenceKey({nodeId:source.nodeId,pointId:row.pointId})]:null;
+  const source=uniqueSource(point),reading=point.sourceStatus==='calculated'?readings[referenceKey({pointId:row.pointId})]:source?readings[referenceKey({nodeId:source.nodeId,pointId:row.pointId})]:null;
   const status=readingStatus(point,reading);
   return {value:valueLabel(reading?.state?.point?.value),status,tone:status==='当前有效'?'current':'unknown',state:reading?.state || null};
 }
@@ -57,5 +57,5 @@ export async function resolveVisiblePoints(projectId,revisionId,pointIds,signal,
 }
 export function scopedAlarms(states,devices){
   const points=new Set(devices.flatMap(device=>device.pointBindings.map(binding=>binding.pointId)));
-  return states.filter(record=>points.has(record.rule.pointId) && (record.state.active || record.state.occurrenceId && !record.state.acknowledged));
+  return states.filter(record=>!['nodeConnectionLost','channelConnectionLost','crossPoint'].includes(record.rule.kind) && points.has(record.rule.pointId) && (record.state.active || record.state.occurrenceId && !record.state.acknowledged));
 }

@@ -4,40 +4,165 @@
   "title": "Bounded point history by received time",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "projectId", "pointId", "from", "through", "truncated", "samples"],
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "pointId",
+    "from",
+    "through",
+    "truncated",
+    "samples"
+  ],
   "properties": {
-    "schemaVersion": {"const": 1},
-    "projectId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "pointId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-    "from": {"$ref": "realtime-point-response.schema.json#/$defs/time"},
-    "through": {"$ref": "realtime-point-response.schema.json#/$defs/time"},
-    "truncated": {"type": "boolean"},
-    "nextAfter": {"oneOf": [
-      {"type": "null"},
-      {"type": "object", "additionalProperties": false,
-       "required": ["seconds", "nanos", "nodeId", "instanceId", "streamId", "sessionEpoch", "sequence"],
-       "properties": {
-         "seconds": {"$ref": "realtime-point-response.schema.json#/$defs/signed64"},
-         "nanos": {"type": "integer", "minimum": 0, "maximum": 999999999},
-         "nodeId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-         "instanceId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-         "streamId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-         "sessionEpoch": {"$ref": "realtime-point-response.schema.json#/$defs/unsigned64"},
-         "sequence": {"$ref": "realtime-point-response.schema.json#/$defs/unsigned64"}
-       }}
-    ]},
-    "samples": {"type": "array", "maxItems": 500, "items": {
-      "type": "object", "additionalProperties": false,
-      "required": ["nodeId", "instanceId", "configRevision", "streamId", "sessionEpoch", "sequence", "point"],
-      "properties": {
-        "nodeId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-        "instanceId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-        "configRevision": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-        "streamId": {"$ref": "realtime-point-response.schema.json#/$defs/id"},
-        "sessionEpoch": {"$ref": "realtime-point-response.schema.json#/$defs/unsigned64"},
-        "sequence": {"$ref": "realtime-point-response.schema.json#/$defs/unsigned64"},
-        "point": {"$ref": "realtime-point-response.schema.json#/properties/point"}
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "realtime-point-response.schema.json#/$defs/id"
+    },
+    "from": {
+      "$ref": "realtime-point-response.schema.json#/$defs/time"
+    },
+    "through": {
+      "$ref": "realtime-point-response.schema.json#/$defs/time"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "nextAfter": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "seconds",
+            "nanos",
+            "nodeId",
+            "instanceId",
+            "streamId",
+            "sessionEpoch",
+            "sequence"
+          ],
+          "properties": {
+            "seconds": {
+              "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999
+            },
+            "nodeId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "instanceId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "streamId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "sessionEpoch": {
+              "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+            },
+            "sequence": {
+              "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "seconds",
+            "nanos",
+            "sourceKind",
+            "executionId",
+            "sequence"
+          ],
+          "properties": {
+            "seconds": {
+              "$ref": "realtime-point-response.schema.json#/$defs/signed64"
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999
+            },
+            "sourceKind": {
+              "const": "calculated"
+            },
+            "executionId": {
+              "$ref": "realtime-point-response.schema.json#/$defs/id"
+            },
+            "sequence": {
+              "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+            }
+          }
+        }
+      ]
+    },
+    "samples": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nodeId",
+              "instanceId",
+              "configRevision",
+              "streamId",
+              "sessionEpoch",
+              "sequence",
+              "point"
+            ],
+            "properties": {
+              "nodeId": {
+                "$ref": "realtime-point-response.schema.json#/$defs/id"
+              },
+              "instanceId": {
+                "$ref": "realtime-point-response.schema.json#/$defs/id"
+              },
+              "configRevision": {
+                "$ref": "realtime-point-response.schema.json#/$defs/id"
+              },
+              "streamId": {
+                "$ref": "realtime-point-response.schema.json#/$defs/id"
+              },
+              "sessionEpoch": {
+                "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+              },
+              "sequence": {
+                "$ref": "realtime-point-response.schema.json#/$defs/unsigned64"
+              },
+              "point": {
+                "$ref": "realtime-point-response.schema.json#/properties/point"
+              }
+            }
+          },
+          {
+            "$ref": "calculated-history.schema.json"
+          }
+        ]
       }
-    }}
+    },
+    "retainedFrom": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "realtime-point-response.schema.json#/$defs/time"
+        }
+      ]
+    }
   }
 }

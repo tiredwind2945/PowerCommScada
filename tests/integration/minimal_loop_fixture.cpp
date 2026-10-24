@@ -97,6 +97,9 @@ int main(int argc, char **argv)
     if (!migrations) return 1;
     persistence::mysql::MySqlMigrationOptions options;
     options.connection = connection;
+    // Only initial migration gets the larger deadline. Runtime repository
+    // connections keep their normal business request timeout.
+    options.connection.connectOptions = QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60");
     options.actor = "isolated-minimal-loop-test";
     options.backupConfirmed = true; // Verified empty, disposable test database.
     const auto migrated = persistence::mysql::MySqlMigrationRunner::apply(
@@ -106,9 +109,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    const bool calculationsEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CALCULATIONS")==1;
     QTemporaryDir files;
     if (!files.isValid() || !certificate(files.path(), "localhost")
-        || !certificate(files.path(), "client")) return 1;
+        || !certificate(files.path(), "client")
+        || (calculationsEnabled&&!certificate(files.path(), "client2"))) return 1;
     const auto certificates = QSslCertificate::fromPath(files.filePath("client.crt"));
     if (certificates.isEmpty()) return 1;
     app::AppConfig config;
@@ -133,6 +138,8 @@ int main(int argc, char **argv)
         "identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER");
     config.controlEnabled=qEnvironmentVariable("POWERCOMMSCADA_CONTROL_SIMULATION")==QStringLiteral("1");
     config.protocolControlEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_PROTOCOL")==1;
+    config.automaticProtocolControlEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_PROTOCOL_AUTOMATIC")==1;
+    config.protocolControlReleaseEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_PROTOCOL_RELEASE")==1;
     config.forwardIngress.enabled = true;
     config.forwardIngress.port = unusedPort();
     config.forwardIngress.serverCertificatePath = files.filePath("localhost.crt");
@@ -145,7 +152,26 @@ int main(int argc, char **argv)
     registration.certificateSha256 = QCryptographicHash::hash(
         certificates.first().toDer(), QCryptographicHash::Sha256).toHex();
     config.forwardIngress.registrations = {registration};
+    if(calculationsEnabled){
+        const auto secondCertificates=QSslCertificate::fromPath(files.filePath("client2.crt"));
+        if(secondCertificates.isEmpty())return 1;
+        auto second=registration;second.nodeId="loop-node-2";second.machineIdentityId="loop-machine-2";
+        second.certificateSha256=QCryptographicHash::hash(secondCertificates.first().toDer(),QCryptographicHash::Sha256).toHex();
+        config.forwardIngress.registrations.append(second);
+        // Both separately authenticated machine certificates are trusted; each
+        // registration still binds exactly its own fingerprint and node ID.
+        QFile trust(files.filePath("clients.crt"));if(!trust.open(QIODevice::WriteOnly))return 1;
+        for(const auto &name:{QStringLiteral("client.crt"),QStringLiteral("client2.crt")}){
+            QFile pem(files.filePath(name));if(!pem.open(QIODevice::ReadOnly)||trust.write(pem.readAll())<0)return 1;
+        }
+        trust.close();config.forwardIngress.caCertificatePath=trust.fileName();
+    }
     if (!config.http.port || !config.forwardIngress.port) return 1;
+    QJsonArray registrationJson;
+    for(const auto &item:config.forwardIngress.registrations)registrationJson.append(QJsonObject{
+        {"nodeId",item.nodeId},{"machineIdentityId",item.machineIdentityId},
+        {"certificateSha256",QString::fromLatin1(item.certificateSha256)},
+        {"projectIds",QJsonArray::fromStringList(item.projectIds)}});
 
     QJsonObject mysql{{"host", connection.host}, {"port", config.identity.mysql.port},
         {"databaseName", database}, {"username", connection.username}};
@@ -159,16 +185,13 @@ int main(int argc, char **argv)
             {"allowedOrigins", QJsonArray::fromStringList(config.identity.allowedOrigins)},
             {"mysql", mysql}, {"passwordPepperSecretRefs", QJsonObject{
                 {"identity.password.pepper.v1", "env:POWERCOMMSCADA_LOOP_PEPPER"}}}}},
-        {"control",QJsonObject{{"enabled",config.controlEnabled},{"protocolEnabled",config.protocolControlEnabled}}},
+        {"control",QJsonObject{{"enabled",config.controlEnabled},{"protocolEnabled",config.protocolControlEnabled},{"automaticProtocolEnabled",config.automaticProtocolControlEnabled},{"protocolReleaseEnabled",config.protocolControlReleaseEnabled}}},
         {"forwardIngress", QJsonObject{{"enabled", true}, {"listenAddress", "127.0.0.1"},
             {"port", config.forwardIngress.port},
             {"serverCertificatePath", config.forwardIngress.serverCertificatePath},
             {"serverPrivateKeyPath", config.forwardIngress.serverPrivateKeyPath},
             {"caCertificatePath", config.forwardIngress.caCertificatePath},
-            {"registrations", QJsonArray{QJsonObject{
-                {"nodeId", registration.nodeId}, {"machineIdentityId", registration.machineIdentityId},
-                {"certificateSha256", QString::fromLatin1(registration.certificateSha256)},
-                {"projectIds", QJsonArray::fromStringList(registration.projectIds)}}}}}}};
+            {"registrations", registrationJson}}}};
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -199,6 +222,7 @@ int main(int argc, char **argv)
     QJsonArray commandFrames;
     if(config.protocolControlEnabled){
         device.setTypedCommandMapping(500,45,1001,1,true);
+        if(qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_BATCH2")==1)device.setTypedCommandMapping(501,45,1003,1,true);
         QObject::connect(&device,&PowerComm::Iec104::Iec104Server::commandReceived,
             &eventLoop,[&](quint8 type,quint32 ioa,const QString &,const QByteArray &frame){
                 if(commandFrames.size()<32) commandFrames.append(QJsonObject{
@@ -208,7 +232,7 @@ int main(int argc, char **argv)
     const quint16 devicePort = unusedPort();
     if (!devicePort) return 1;
     device.start("127.0.0.1", devicePort, 1);
-    const bool secondaryEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_SECOND_DEVICE")==1;
+    const bool secondaryEnabled=calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_SECOND_DEVICE")==1;
     PowerComm::Iec104::Iec104Server secondaryDevice;
     const quint16 secondaryDevicePort=secondaryEnabled?unusedPort():0;
     if(secondaryEnabled){if(!secondaryDevicePort)return 1;secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);}
@@ -228,7 +252,23 @@ int main(int argc, char **argv)
         "--scada-ca", files.filePath("localhost.crt"), "--allow-first-activation"};
     if(config.controlEnabled) forwardArguments.append({"--control-simulation-journal",files.filePath("forward-data/control-simulation.sqlite")});
     if(config.protocolControlEnabled) forwardArguments.append({"--control-protocol-journal",files.filePath("forward-data/control-protocol.sqlite")});
+    if(config.automaticProtocolControlEnabled)forwardArguments.append("--control-protocol-automatic");
+    if(config.protocolControlReleaseEnabled)forwardArguments.append("--control-protocol-release");
+    QProcess forward2;
+    QStringList forward2Arguments;
+    if(calculationsEnabled){
+        const auto secondData=files.filePath("forward2-data");if(!QDir().mkdir(secondData))return 1;
+        forward2Arguments={"--data-dir",secondData,"--managed-snapshot",secondData+"/applied.json",
+            "--managed-node-id","loop-node-2","--managed-authority-id","scada-loop","--managed-machine-id","loop-machine-2",
+            "--scada-host","127.0.0.1","--scada-port",QString::number(config.forwardIngress.port),
+            "--scada-peer-name","localhost","--scada-client-cert",files.filePath("client2.crt"),
+            "--scada-client-key",files.filePath("client2.key"),"--scada-ca",files.filePath("localhost.crt"),"--allow-first-activation"};
+        forward2.setStandardOutputFile(files.filePath("forward2.log"));
+        forward2.setStandardErrorFile(files.filePath("forward2.log"),QIODevice::Append);
+    }
+    auto stopForward2=[&]{if(forward2.state()==QProcess::NotRunning)return;forward2.terminate();if(!forward2.waitForFinished(5000)){forward2.kill();forward2.waitForFinished(3000);}};
     auto stopForward = [&] {
+        stopForward2();
         if (forward.state() == QProcess::NotRunning) return;
         forward.terminate();
         if (!forward.waitForFinished(5000)) {
@@ -240,7 +280,7 @@ int main(int argc, char **argv)
     QUdpSocket forwardingReceiver;
     QJsonArray forwardingSamples;
     int forwardingReceived=0,forwardingInvalid=0;
-    const bool forwardingEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARDING")==1;
+    const bool forwardingEnabled=calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARDING")==1;
     if(forwardingEnabled){
         if(!forwardingReceiver.bind(QHostAddress::LocalHost,0)){stopForward();stopScada();return 1;}
         QObject::connect(&forwardingReceiver,&QUdpSocket::readyRead,&eventLoop,[&]{
@@ -266,6 +306,7 @@ int main(int argc, char **argv)
 
     // Simulator controls are test-only, loopback-bound and keyed. The product UI
     // never connects here; the Node harness controls the simulated environment.
+    bool batch2Seeded=false;
     QHttpServer controls;
     QTcpServer controlListener;
     const QByteArray controlToken = pepper.toHex();
@@ -280,9 +321,10 @@ int main(int argc, char **argv)
             PowerComm::Iec104::DataUpdate update;
             update.ioa = input.value("ioa").toInt(1001);
             const bool browserAnalog =
-                qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_DATA_BROWSER") == 1
+                (calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_DATA_BROWSER") == 1)
                 && update.ioa >= 2001 && update.ioa <= 2036;
-            if (update.ioa != 1001 && update.ioa != 1002 && !browserAnalog)
+            const bool batch2=qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_BATCH2")==1&&update.ioa>=1001&&update.ioa<=1011;
+            if (update.ioa != 1001 && update.ioa != 1002 && !browserAnalog&&!batch2)
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
             if (browserAnalog) {
                 if (!input.value("value").isDouble())
@@ -350,6 +392,13 @@ int main(int argc, char **argv)
             if (!QDir().rmdir(files.filePath("forward-data/applied.json"))
                 || !QFile::rename(files.filePath("forward-data/applied.saved"), files.filePath("forward-data/applied.json")))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+        } else if (action == "secondary-device-stop"&&secondaryEnabled) secondaryDevice.stop();
+        else if (action == "secondary-device-start"&&secondaryEnabled) secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);
+        else if (action == "forward2-stop"&&calculationsEnabled) stopForward2();
+        else if (action == "forward2-start"&&calculationsEnabled) {
+            if(forward2.state()!=QProcess::NotRunning)return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            forward2.start(qEnvironmentVariable("POWERCOMM_TEST_FORWARD_EXECUTABLE",QStringLiteral(FORWARDER_TEST_EXECUTABLE)),forward2Arguments);
+            if(!forward2.waitForStarted(5000))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
         } else if (action == "device-stop") device.stop();
         else if (action == "device-start") device.start("127.0.0.1", devicePort, 1);
         else if (action == "scada-stop") {
@@ -378,15 +427,26 @@ int main(int argc, char **argv)
         else if (action == "forward-start") {
             if (forward.state() != QProcess::NotRunning)
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            if(qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_BATCH2")==1&&!batch2Seeded){
+                for(int ioa=1001;ioa<=1011;++ioa){PowerComm::Iec104::DataUpdate sample;sample.ioa=ioa;sample.typeId=1;sample.value=(ioa==1005||ioa==1009);
+                    if(!device.requestPointUpdate(sample))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);}
+                batch2Seeded=true;
+            }
             forward.start(qEnvironmentVariable("POWERCOMM_TEST_FORWARD_EXECUTABLE",
                                               QStringLiteral(FORWARDER_TEST_EXECUTABLE)), forwardArguments);
             if (!forward.waitForStarted(5000))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            if(calculationsEnabled){
+                if(forward2.state()!=QProcess::NotRunning)return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+                forward2.start(qEnvironmentVariable("POWERCOMM_TEST_FORWARD_EXECUTABLE",QStringLiteral(FORWARDER_TEST_EXECUTABLE)),forward2Arguments);
+                if(!forward2.waitForStarted(5000))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            }
         } else if (action == "quit") QTimer::singleShot(0, &eventLoop, &QCoreApplication::quit);
         else if (action != "status")
             return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
         return QJsonObject{{"commandFrames",commandFrames},{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
                            {"forwardRunning", forward.state() == QProcess::Running},
+                           {"secondaryClients",secondaryDevice.clientCount()},{"secondaryForwardRunning",forward2.state()==QProcess::Running},
                            {"forwardingReceived",forwardingReceived},{"forwardingInvalid",forwardingInvalid},{"forwardingSamples",forwardingSamples}};
     });
     if (!controlListener.listen(QHostAddress::LocalHost, 0) || !controls.bind(&controlListener)) {
@@ -400,6 +460,7 @@ int main(int argc, char **argv)
         {"certificate", config.forwardIngress.serverCertificatePath},
         {"key", config.forwardIngress.serverPrivateKeyPath},
         {"forwardLog", files.filePath("forward.log")},
+        {"secondaryForwardLog",files.filePath("forward2.log")},
         {"scadaLog", files.filePath("scada.log")}}).toJson(QJsonDocument::Compact) << Qt::endl;
     QTimer watchdog;
     watchdog.setSingleShot(true);
@@ -408,7 +469,7 @@ int main(int argc, char **argv)
     bool lifetimeValid = false;
     const int lifetime = qEnvironmentVariableIntValue(
         "POWERCOMMSCADA_LOOP_LIFETIME_MS", &lifetimeValid);
-    watchdog.start(lifetimeValid ? qBound(180000, lifetime, 28800000) : 180000);
+    watchdog.start(lifetimeValid ? qBound(180000, lifetime, 28800000) : calculationsEnabled?300000:180000);
     const int result = eventLoop.exec();
     stopForward();
     stopScada();

@@ -10,6 +10,7 @@
 #include <QSet>
 
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace powercommscada::equipment {
@@ -366,6 +367,8 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
             {"configurationStatus", configurationStatusName(instance.configurationStatus)},
             {"attributeDefinitions", definitions}, {"attributeValues", values}, {"slots", slotValues}, {"pointBindings", bindings}};
         if (instance.auxiliaryMonitoring) item.insert("auxiliaryMonitoring", auxiliaryMonitoringToJson(*instance.auxiliaryMonitoring));
+        if (instance.cardTemplate) item.insert("cardTemplate", cardTemplateToJson(*instance.cardTemplate));
+        if (instance.projectTemplate) item.insert("projectTemplate", *instance.projectTemplate);
         instances.append(item);
     }
     QJsonObject result{{"schemaVersion", 1}, {"projectId", directory.projectId},
@@ -375,6 +378,7 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
         for (const auto &id : *directory.auxiliaryModules) modules.append(id);
         result.insert("auxiliaryPresentation", QJsonObject{{"schemaVersion", 1}, {"enabledModules", modules}});
     }
+    if (directory.projectTemplates) result.insert("projectTemplates", *directory.projectTemplates);
     return result;
 }
 
@@ -397,7 +401,7 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
     EquipmentDirectory result;
     QJsonArray stations, areas, instances;
     int schemaVersion = 0;
-    if (!fields(object, {"schemaVersion", "projectId", "stations", "areas", "equipment"}, {"auxiliaryPresentation"}, error)
+    if (!fields(object, {"schemaVersion", "projectId", "stations", "areas", "equipment"}, {"auxiliaryPresentation", "projectTemplates"}, error)
         || !integerField(object, "schemaVersion", 1, 1, &schemaVersion, error)
         || !stringField(object, "projectId", &result.projectId, error)
         || !arrayField(object, "stations", MaximumEquipmentDirectoryNodes, &stations, error)
@@ -419,6 +423,10 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
             if (!module.isString()) return fail(error, QStringLiteral("辅控模块键必须是字符串"));
             result.auxiliaryModules->append(module.toString());
         }
+    }
+    if (object.contains("projectTemplates")) {
+        if (!object["projectTemplates"].isObject()) return fail(error, QStringLiteral("工程模板库格式无效"));
+        result.projectTemplates = object["projectTemplates"].toObject();
     }
     for (const auto &item : stations) {
         Station value;
@@ -457,7 +465,7 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         QString status;
         QJsonArray definitions, values, slotValues, bindings;
         if (!fields(instance, {"equipmentId", "stationId", "areaId", "name", "category", "code", "description",
-                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {"auxiliaryMonitoring"}, error)
+                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {"auxiliaryMonitoring", "cardTemplate", "projectTemplate"}, error)
             || !stringField(instance, "equipmentId", &value.equipmentId, error)
             || !stringField(instance, "stationId", &value.stationId, error)
             || !stringField(instance, "areaId", &value.areaId, error)
@@ -514,6 +522,16 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
             if (!instance["auxiliaryMonitoring"].isObject()
                 || !decodeAuxiliaryMonitoring(instance["auxiliaryMonitoring"].toObject(), &monitoring, error)) return false;
             value.auxiliaryMonitoring = monitoring;
+        }
+        if (instance.contains("cardTemplate")) {
+            CardTemplateInstance card;
+            if (!instance["cardTemplate"].isObject()
+                || !decodeCardTemplate(instance["cardTemplate"].toObject(), &card, error)) return false;
+            value.cardTemplate = card;
+        }
+        if (instance.contains("projectTemplate")) {
+            if (!instance["projectTemplate"].isObject()) return fail(error, QStringLiteral("工程模板实例格式无效"));
+            value.projectTemplate = instance["projectTemplate"].toObject();
         }
         result.equipment.append(value);
     }
@@ -621,6 +639,7 @@ bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *er
             bindingIds.insert(binding.bindingId);
             boundSlots.insert(binding.slotId);
         }
+        if (!validateCardTemplate(instance, error)) return false;
         if (instance.configurationStatus == ConfigurationStatus::Ready) {
             for (const auto &definition : instance.attributeDefinitions)
                 if (definition.required && !values.contains(definition.attributeId))
@@ -630,10 +649,146 @@ bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *er
                     return fail(error, QStringLiteral("已组态设备缺少必填点位槽"));
         }
     }
-    if (!validateAuxiliaryMonitoring(directory, error)) return false;
+    if (!validateAuxiliaryMonitoring(directory, error) || !validateProjectTemplates(directory, error)) return false;
     // Serialize only after structural/count validation to keep allocation bounded.
     if (QJsonDocument(equipmentDirectoryToJson(directory)).toJson(QJsonDocument::Compact).size() > MaximumEquipmentDirectoryBytes)
         return fail(error, QStringLiteral("设备目录超过 2 MiB"));
+    return true;
+}
+
+namespace {
+QByteArray templateDigestEncoding(const QJsonValue &value)
+{
+    if(value.isObject()){QByteArray result="{";const auto object=value.toObject();for(auto i=object.begin();i!=object.end();++i)result+=templateDigestEncoding(i.key())+":"+templateDigestEncoding(i.value())+",";return result+"}";}
+    if(value.isArray()){QByteArray result="[";for(const auto&item:value.toArray())result+=templateDigestEncoding(item)+",";return result+"]";}
+    if(value.isString()){const auto bytes=value.toString().toUtf8();return "s"+QByteArray::number(bytes.size())+":"+bytes;}
+    if(value.isDouble()){double number=value.toDouble();if(number==0)number=0;quint64 bits=0;static_assert(sizeof(number)==sizeof(bits));std::memcpy(&bits,&number,sizeof(bits));return "d"+QByteArray::number(bits,16).rightJustified(16,'0');}
+    if(value.isBool())return value.toBool()?QByteArrayLiteral("true"):QByteArrayLiteral("false");
+    return QByteArrayLiteral("null");
+}
+}
+QString projectTemplateDefinitionDigest(const QJsonObject &definition)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(templateDigestEncoding(definition),QCryptographicHash::Sha256).toHex());
+}
+
+bool validateProjectTemplates(const EquipmentDirectory &directory, QString *error)
+{
+    QHash<QString,QJsonObject> versions;
+    if (directory.projectTemplates) {
+        const auto library=*directory.projectTemplates;
+        if (!fields(library,{"schemaVersion","versions"},{},error) || library["schemaVersion"]!=1
+            || !library["versions"].isArray() || library["versions"].toArray().size()>128)
+            return fail(error,QStringLiteral("工程模板库版本或预算无效"));
+        for (const auto &entry:library["versions"].toArray()) {
+            if (!entry.isObject()) return fail(error,QStringLiteral("工程模板版本格式无效"));
+            const auto v=entry.toObject();
+            if (!fields(v,{"templateId","versionId","disabled","definition"},{},error)
+                || !v["templateId"].isString() || !isEquipmentIdentifier(v["templateId"].toString())
+                || !v["versionId"].isString() || !v["disabled"].isBool() || !v["definition"].isObject())
+                return fail(error,QStringLiteral("工程模板身份或字段无效"));
+            const auto definition=v["definition"].toObject();
+            const auto hash=projectTemplateDefinitionDigest(definition);
+            const auto key=v["templateId"].toString()+u'/'+v["versionId"].toString();
+            if (v["versionId"]!=hash || versions.contains(key)
+                || !fields(definition,{"schemaVersion","name","category","attributeDefinitions","slots","roles","suggestions"},{"cardTemplate"},error)
+                || definition["schemaVersion"]!=1 || !definition["name"].isString() || !textValid(definition["name"].toString(),128,true)
+                || !definition["roles"].isArray() || definition["roles"].toArray().size()>128
+                || !definition["suggestions"].isArray() || definition["suggestions"].toArray().size()>128)
+                return fail(error,QStringLiteral("工程模板摘要、定义或角色预算无效"));
+            // Reuse the authoritative typed attribute/slot and built-in validators.
+            QJsonObject device{{"equipmentId","template-validation"},{"stationId","template-station"},{"areaId",""},
+                {"name",definition["name"]},{"category",definition["category"]},{"code",""},{"description",""},
+                {"configurationStatus","pending"},{"attributeDefinitions",definition["attributeDefinitions"]},
+                {"attributeValues",QJsonArray{}},{"slots",definition["slots"]},{"pointBindings",QJsonArray{}}};
+            if(definition.contains("cardTemplate")) device.insert("cardTemplate",definition["cardTemplate"]);
+            const QJsonObject synthetic{{"schemaVersion",1},{"projectId","template-project"},
+                {"stations",QJsonArray{QJsonObject{{"stationId","template-station"},{"name","template"},{"code",""},{"description",""}}}},
+                {"areas",QJsonArray{}},{"equipment",QJsonArray{device}}};
+            EquipmentDirectory checked;
+            if(!decodeEquipmentDirectory(QJsonDocument(synthetic).toJson(QJsonDocument::Compact),&checked,error))return false;
+            QHash<QString,PointSlot> templateSlotIndex;for(const auto&s:checked.equipment[0].pointSlots)templateSlotIndex.insert(s.slotId,s);
+            QSet<QString> roleIds,roleSlots;
+            for(const auto &entry:definition["roles"].toArray()) {
+                if(!entry.isObject())return fail(error,QStringLiteral("模板角色格式无效"));
+                const auto role=entry.toObject();const auto id=role["roleId"].toString(),slot=role["slotId"].toString();
+                if(!fields(role,{"roleId","slotId"},{"activeValue"},error)||!isEquipmentIdentifier(id)||!templateSlotIndex.contains(slot)
+                    ||roleIds.contains(id)||roleSlots.contains(slot)
+                    ||(templateSlotIndex[slot].allowedPointTypes==QVector<PointSemantic>{PointSemantic::SinglePoint})!=role.contains("activeValue")
+                    ||(role.contains("activeValue")&&!role["activeValue"].isBool()))return fail(error,QStringLiteral("模板角色、槽或显式极性无效"));
+                roleIds.insert(id);roleSlots.insert(slot);
+            }
+            QSet<QString> suggested;
+            for(const auto &entry:definition["suggestions"].toArray()) {
+                if(!entry.isObject())return fail(error,QStringLiteral("模板建议格式无效"));
+                const auto suggestion=entry.toObject();const auto id=suggestion["slotId"].toString();
+                if(!fields(suggestion,{"slotId"},{"alarm","history"},error)||!templateSlotIndex.contains(id)||suggested.contains(id)
+                    ||(!suggestion.contains("alarm")&&!suggestion.contains("history")))return fail(error,QStringLiteral("模板建议槽引用无效"));
+                suggested.insert(id);
+                if(suggestion.contains("alarm")) {
+                    if(!suggestion["alarm"].isObject())return fail(error,QStringLiteral("模板告警建议无效"));
+                    const auto a=suggestion["alarm"].toObject();
+                    if(!fields(a,{"kind","severity","guidance","activationDelayMillis","recoveryDelayMillis"},{"threshold","hysteresis","booleanValue","doublePointValue"},error)
+                        ||!QSet<QString>{"booleanEquals","doublePointEquals","analogHigh","analogLow","integerHigh","integerLow","qualityAbnormal"}.contains(a["kind"].toString())
+                        ||!QSet<QString>{"information","warning","major","critical"}.contains(a["severity"].toString())
+                        ||!a["guidance"].isString()||!textValid(a["guidance"].toString(),1024,false,true))return fail(error,QStringLiteral("模板普通告警建议字段无效"));
+                    for(const auto&key:{"activationDelayMillis","recoveryDelayMillis"}) {int delay=0;if(!integerField(a,key,0,86400000,&delay,error))return false;}
+                    const auto kind=a["kind"].toString();
+                    if(kind==u"booleanEquals"&&(!a["booleanValue"].isBool()||templateSlotIndex[id].allowedPointTypes!=QVector<PointSemantic>{PointSemantic::SinglePoint}))return fail(error,QStringLiteral("模板布尔建议与槽类型无效"));
+                    if(kind==u"doublePointEquals"&&(!QSet<QString>{"on","off"}.contains(a["doublePointValue"].toString())||templateSlotIndex[id].allowedPointTypes!=QVector<PointSemantic>{PointSemantic::DoublePoint}))return fail(error,QStringLiteral("模板双点建议与槽类型无效"));
+                    if(kind.startsWith(u"analog")&&(!a["threshold"].isDouble()||!std::isfinite(a["threshold"].toDouble())||!a["hysteresis"].isDouble()||a["hysteresis"].toDouble()<0||templateSlotIndex[id].allowedPointTypes!=QVector<PointSemantic>{PointSemantic::Analog}))return fail(error,QStringLiteral("模板浮点建议无效"));
+                    if(kind.startsWith(u"integer")&&(!a["threshold"].isDouble()||!std::isfinite(a["threshold"].toDouble())||!a["hysteresis"].isDouble()||!std::isfinite(a["hysteresis"].toDouble())||a["hysteresis"].toDouble()<0||templateSlotIndex[id].allowedPointTypes!=QVector<PointSemantic>{PointSemantic::Analog}))return fail(error,QStringLiteral("模板整数建议无效"));
+                }
+                if(suggestion.contains("history")) {
+                    if(!suggestion["history"].isObject())return fail(error,QStringLiteral("模板历史建议无效"));
+                    const auto h=suggestion["history"].toObject();
+                    if(!fields(h,{"schemaVersion","onValueChange","onQualityChange","periodicMillis","maximumGapMillis","floatDeadband"},{"inputSource"},error)
+                        ||h["schemaVersion"]!=1||!h["onValueChange"].isBool()||!h["onQualityChange"].isBool()
+                        ||!h["floatDeadband"].isDouble()||!std::isfinite(h["floatDeadband"].toDouble())||h["floatDeadband"].toDouble()<0
+                        ||(templateSlotIndex[id].allowedPointTypes!=QVector<PointSemantic>{PointSemantic::Analog}&&h["floatDeadband"]!=0)
+                        ||(h.contains("inputSource")&&!QSet<QString>{"realtime","events"}.contains(h["inputSource"].toString()))
+                        ||(templateSlotIndex[id].allowedPointTypes==QVector<PointSemantic>{PointSemantic::Counter}&&h["inputSource"]=="events"))return fail(error,QStringLiteral("模板历史建议字段无效"));
+                    for(const auto&key:{"periodicMillis","maximumGapMillis"})if(!h[key].isNull()) {const auto n=h[key].toDouble(-1);if(!h[key].isDouble()||n<1||n>2592000000.0||std::floor(n)!=n)return fail(error,QStringLiteral("模板历史间隔无效"));}
+                    if(!h["onValueChange"].toBool()&&!h["onQualityChange"].toBool()&&h["periodicMillis"].isNull()&&h["maximumGapMillis"].isNull())return fail(error,QStringLiteral("模板历史建议未启用记录条件"));
+                }
+            }
+            versions.insert(key,v);
+        }
+    }
+    for(const auto&device:directory.equipment)if(device.projectTemplate) {
+        const auto pin=*device.projectTemplate;
+        const auto key=pin["templateId"].toString()+u'/'+pin["versionId"].toString();
+        if(!fields(pin,{"schemaVersion","templateId","versionId","slots","attributes"},{},error)||pin["schemaVersion"]!=1||!versions.contains(key)
+            ||!pin["slots"].isArray()||pin["slots"].toArray().size()>128||!pin["attributes"].isArray()||pin["attributes"].toArray().size()>128)
+            return fail(error,QStringLiteral("实例缺少固定模板闭包或映射格式无效"));
+        const auto definition=versions[key]["definition"].toObject();
+        for(const auto &pair:{qMakePair(QStringLiteral("slots"),QStringLiteral("slotId")),qMakePair(QStringLiteral("attributes"),QStringLiteral("attributeId"))}) {
+            const auto source=definition[pair.first==u"slots"?"slots":"attributeDefinitions"].toArray();
+            const auto maps=pin[pair.first].toArray();QSet<QString> definitions,targets;
+            if(maps.size()!=source.size())return fail(error,QStringLiteral("实例模板定义映射不完整"));
+            for(const auto&entry:maps) {
+                const auto m=entry.toObject();const auto from=m["definitionId"].toString(),to=m[pair.second].toString();
+                if(!entry.isObject()||!fields(m,{"definitionId",pair.second},{},error)||definitions.contains(from)||targets.contains(to)||!isEquipmentIdentifier(to))return fail(error,QStringLiteral("实例模板映射重复或无效"));
+                QJsonObject original;for(const auto&v:source)if(v.toObject()[pair.second]==from)original=v.toObject();
+                if(original.isEmpty())return fail(error,QStringLiteral("实例映射引用未知模板定义"));
+                bool found=false;
+                if(pair.first==u"slots") { for(const auto&s:device.pointSlots)if(s.slotId==to){QJsonArray types;for(const auto&t:s.allowedPointTypes)types.append(pointSemanticName(t));found=types==original["allowedPointTypes"].toArray()&&s.unit==original["unit"].toString()&&(!original["required"].toBool()||s.required);} }
+                else { for(const auto&a:device.attributeDefinitions)if(a.attributeId==to)found=attributeTypeName(a.type)==original["type"].toString()&&a.unit==original["unit"].toString()&&(!original["required"].toBool()||a.required); }
+                if(!found)return fail(error,QStringLiteral("实例模板槽或属性类型、单位、必填项不兼容"));
+                definitions.insert(from);targets.insert(to);
+            }
+        }
+    }
+    return true;
+}
+
+bool validateProjectTemplateTransition(const EquipmentDirectory &before,const EquipmentDirectory &after,QString *error)
+{
+    if(!validateProjectTemplates(after,error))return false;
+    QHash<QString,QJsonObject> next;
+    if(after.projectTemplates)for(const auto&v:(*after.projectTemplates)["versions"].toArray()) {const auto o=v.toObject();next.insert(o["templateId"].toString()+u'/'+o["versionId"].toString(),o);}
+    if(before.projectTemplates)for(const auto&v:(*before.projectTemplates)["versions"].toArray()) {const auto o=v.toObject(),n=next.value(o["templateId"].toString()+u'/'+o["versionId"].toString());if(n.isEmpty()||n["definition"]!=o["definition"])return fail(error,QStringLiteral("已有工程模板版本不可删除或原位修改，请保存新版本或停用"));}
+    for(const auto&device:after.equipment)if(device.projectTemplate){const auto pin=*device.projectTemplate;bool unchanged=false;for(const auto&old:before.equipment)if(old.equipmentId==device.equipmentId&&old.projectTemplate)unchanged=(*old.projectTemplate)["templateId"]==pin["templateId"]&&(*old.projectTemplate)["versionId"]==pin["versionId"];if(!unchanged&&next.value(pin["templateId"].toString()+u'/'+pin["versionId"].toString())["disabled"].toBool())return fail(error,QStringLiteral("已停用模板版本不能新采用或升级"));}
     return true;
 }
 

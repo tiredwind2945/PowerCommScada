@@ -1,4 +1,5 @@
 #include "managedconfigservice.h"
+#include "pointobservationprojector.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QCryptographicHash>
@@ -6,6 +7,10 @@
 #include <QUuid>
 #include <algorithm>
 #include <limits>
+#include <powercomm/forwardwire/RecoveryObservation.h>
+#include <powercomm/app/runtime/channelmanager.h>
+#include <QDateTime>
+#include <QDebug>
 
 namespace PowerCommForwarder::Scada {
 
@@ -17,14 +22,29 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
 {
     connect(&m_pointSource, &ManagedPointSource::rawObserved,
             &m_eventCollector, &SoeEventCollector::observe, Qt::DirectConnection);
+    connect(&m_pointSource,&ManagedPointSource::observed,this,[this](const PowerComm::App::PointStoreEvent &event){
+        if(!m_observationQueue||!m_observationClock.isValid())return;
+        const auto binding=m_pointSource.bindings().constFind(event.current.pointId.value);
+        if(binding==m_pointSource.bindings().cend())return;QJsonObject point;
+        const auto mono=quint64(m_observationClock.nsecsElapsed());
+        if(!PointObservationProjector::projectUpdate(event,*binding,event.sequence,&point)){invalidateCapture("POINT_PROJECTION_FAILED");return;}
+        if(!m_observationQueue->observe(point,event.sequence,mono)){invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
+        m_observationSourceTimes[point["pointId"].toString()]={{"lastRawSequence","0"},{"lastStoreSequence",QString::number(event.sequence)},{"lastMonotonicNanos",QString::number(mono)},{"sourceGeneration",point["sourceGeneration"]}};
+    },Qt::DirectConnection);
     connect(&m_pointSource, &ManagedPointSource::invalidated,
-            this, &ManagedConfigService::invalidateCapture);
+            this, [this] {
+        if(m_observationMonoEnabled&&m_pointSource.isChannelValidityInvalidation())return;
+        invalidateCapture("POINT_SOURCE_INVALIDATED");
+    });
     connect(&m_eventCollector, &SoeEventCollector::captureFailed,
-            this, [this] { invalidateCapture(); });
+            this, [this] { invalidateCapture("SOE_CAPTURE_FAILED"); });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::runtimeError,
             this, [this](const PowerComm::App::AppError &error) {
-        if (!isPendingOutputSnapshot(error)) invalidateCapture();
+        if (!isPendingOutputSnapshot(error)){if(m_captureValid||m_observationMonoEnabled)qWarning()<<"FORWARD_RECOVERY_RUNTIME_ERROR"<<int(error.code);invalidateCapture("RUNTIME_ERROR");}
     });
+    m_observationTimer.setInterval(250);m_observationTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_observationTimer,&QTimer::timeout,this,[this]{if(!m_observationClock.isValid()||!m_observationQueue)return;const auto proof=observationFence();if(proof.isEmpty()||!m_observationQueue->fence(proof,m_pointSource.lastStoreSequence(),observationMonotonicNanos()))invalidateCapture("CLOCK_FENCE_UNAVAILABLE");});
+    connect(m_host.runtime().channelManager(),&PowerComm::App::ChannelManager::channelStateChanged,this,[this](const PowerComm::App::ChannelStateSnapshot &){if(!m_observationMonoEnabled||!m_observationClock.isValid()||!m_observationQueue||m_pointSource.bindings().size()>128)return;const auto proof=observationFence();if(proof.isEmpty()||!m_observationQueue->fence(proof,m_pointSource.lastStoreSequence(),observationMonotonicNanos(),true))invalidateCapture("SOURCE_FENCE_UNAVAILABLE");},Qt::DirectConnection);
     m_activationDeadline.setSingleShot(true);
     m_activationDeadline.setInterval(qMax(1, activationTimeoutMs));
     connect(&m_activationDeadline, &QTimer::timeout, this, [this] {
@@ -104,6 +124,11 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
     });
 }
 
+void ManagedConfigService::setObservationQueue(DurableObservationQueue *queue){
+ QObject::disconnect(m_observationFailureConnection);m_observationQueue=queue;
+ if(queue)m_observationFailureConnection=connect(queue,&DurableObservationQueue::failed,this,[this](const QString &code){if(m_captureValid||m_observationMonoEnabled){const bool safe=!code.isEmpty()&&code.size()<=96&&std::all_of(code.cbegin(),code.cend(),[](QChar c){return (c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9')||c==u'_';});qWarning().noquote()<<"FORWARD_RECOVERY_QUEUE_FAILED"<<(safe?code:QStringLiteral("UNAVAILABLE"));invalidateCapture("OBSERVATION_QUEUE_FAILED");}});
+}
+
 void ManagedConfigService::setEventQueue(DurableEventQueue *queue)
 {
     QObject::disconnect(m_queueFailureConnection);
@@ -114,8 +139,11 @@ void ManagedConfigService::setEventQueue(DurableEventQueue *queue)
             this, [this] { invalidateCapture(); });
 }
 
-void ManagedConfigService::invalidateCapture()
+void ManagedConfigService::invalidateCapture(const char *reason)
 {
+    if(m_captureValid||m_observationMonoEnabled)qWarning().noquote()<<"FORWARD_RECOVERY_CAPTURE_ENDED"<<reason;
+    m_observationMonoEnabled=false;m_observationTimer.stop();m_observationSourceTimes.clear();m_observationClock.invalidate();
+    if(m_observationQueue)m_observationQueue->invalidate();
     m_captureValid = false;
     if (m_captureFailureGeneration != std::numeric_limits<quint64>::max())
         ++m_captureFailureGeneration;
@@ -163,6 +191,28 @@ bool ManagedConfigService::isPendingOutputSnapshot(const PowerComm::App::AppErro
         });
 }
 
+bool ManagedConfigService::enableObservationMono(){
+ if(m_observationMonoEnabled)return true;if(!observationMonoSupported()||!m_captureValid||m_captureId.isEmpty()||m_activeProjectId.isEmpty()||m_actualRevision.isEmpty())return false;
+ const auto capture=QUuid::createUuid().toString(QUuid::WithoutBraces),epoch=QUuid::createUuid().toString(QUuid::WithoutBraces);
+ // A protocol upgrade starts a distinct durable stream. The previous schema-1
+ // stream keeps its original identity and is closed by beginCapture's FIFO;
+ // one capture identity must never denote two independently ordered streams.
+ if(!m_observationQueue->beginCapture({{"projectId",m_activeProjectId},{"nodeId",m_committed?m_committed->context.nodeId:QString{}},{"configRevision",m_actualRevision},{"captureId",capture},{"monotonicEpoch",epoch}},2))return false;
+ m_captureId=capture;m_monotonicEpoch=epoch;m_observationSourceTimes.clear();m_observationClock.restart();
+ if(m_captureFailureGeneration!=std::numeric_limits<quint64>::max())++m_captureFailureGeneration;
+ emit recoveryCaptureInvalidated();
+ m_observationMonoEnabled=true;m_observationTimer.start();return true;
+}
+
+QJsonObject ManagedConfigService::observationFence(){
+ if(!m_observationClock.isValid()||m_pointSource.bindings().isEmpty()||m_pointSource.bindings().size()>128)return {};using State=PowerComm::App::ChannelState;QMap<QString,QJsonObject> channels;QJsonArray sources;
+ auto points=m_pointSource.bindings().keys();std::sort(points.begin(),points.end());
+ for(const auto &pointId:points){const auto &binding=m_pointSource.bindings()[pointId];const auto id=binding.channelId.value;if(!channels.contains(id)){const auto stats=m_host.runtime().channelManager()->statistics({id});QString state="unavailable";quint64 generation=0;if(stats&&stats.value().generation){generation=stats.value().generation;switch(stats.value().state){case State::Stopped:state="stopped";break;case State::Starting:state="starting";break;case State::Connecting:state="connecting";break;case State::Initializing:state="initializing";break;case State::Running:state="running";break;case State::Disconnected:state="disconnected";break;case State::Stopping:state="stopping";break;case State::Error:state="error";break;}}channels.insert(id,{{"channelId",id},{"generation",QString::number(generation)},{"state",state}});}
+  auto source=m_observationSourceTimes.value(pointId,QJsonObject{{"sourceGeneration","0"},{"lastRawSequence","0"},{"lastStoreSequence","0"},{"lastMonotonicNanos","0"}});const bool missing=!m_observationSourceTimes.contains(pointId);if(missing){const auto current=m_pointSource.latest().constFind(pointId);QJsonObject projected;if(current!=m_pointSource.latest().cend()&&PointObservationProjector::projectUpdate(*current,binding,current->sequence,&projected))source["sourceGeneration"]=projected["sourceGeneration"];}source["pointId"]=pointId;source["bindingId"]=binding.id.value;source["channelId"]=id;source["validity"]=channels[id]["state"]==QJsonValue("running")&&source["sourceGeneration"]==channels[id]["generation"]&&(missing||source["lastStoreSequence"]!=QJsonValue("0"))?(missing?"baseline":"valid"):channels[id]["state"]==QJsonValue("disconnected")||channels[id]["state"]==QJsonValue("error")?"invalid":"unknown";sources.append(source);
+ }
+ QJsonArray channelRows;for(const auto &c:channels)channelRows.append(c);const auto now=QDateTime::currentDateTimeUtc();return {{"schemaVersion",1},{"observedTime",QJsonObject{{"seconds",QString::number(now.toSecsSinceEpoch())},{"nanos",now.time().msec()*1000000}}},{"previousSequence","0"},{"previousMonotonicNanos","0"},{"nodeState",(m_host.runtime().state()==ProjectRuntimeState::Running||m_host.runtime().state()==ProjectRuntimeState::Degraded)?"running":"unknown"},{"sources",sources},{"channels",channelRows}};
+}
+
 bool ManagedConfigService::canRecoveryAnchor() const
 {
     // The first SCADA anchor repository rechecks IEC104 published ownership.
@@ -171,6 +221,7 @@ bool ManagedConfigService::canRecoveryAnchor() const
         if (!std::holds_alternative<PowerComm::App::Iec104Address>(binding.address)) return false;
     return m_captureValid && !m_captureId.isEmpty() && m_eventQueue
         && m_pointSource.canStream()
+        && (!m_observationMonoEnabled||m_pointSource.latest().size()==m_pointSource.bindings().size())
         && m_eventQueue->status().value(QStringLiteral("ready")).toBool()
         && m_eventQueue->status().value(QStringLiteral("failedOperations")).toInteger()
             == m_captureQueueFailureGeneration;
@@ -181,6 +232,12 @@ bool ManagedConfigService::attachCapture(const QString &projectId,
 {
     invalidateCapture();
     m_captureId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if(m_observationQueue){
+        m_monotonicEpoch=QUuid::createUuid().toString(QUuid::WithoutBraces);m_observationClock.start();
+        const bool mono=false;
+        if(!m_observationQueue->beginCapture({{"projectId",projectId},{"nodeId",nodeId},{"configRevision",revision},{"captureId",m_captureId},{"monotonicEpoch",m_monotonicEpoch}},mono?2:1))m_observationQueue->invalidate();
+        if(mono)m_observationTimer.start();
+    }
     if (!m_eventQueue) return true;
     const bool shared = m_pointSource.canStream();
     if (!m_eventCollector.attach(&m_host.runtime(), m_eventQueue,
@@ -213,6 +270,13 @@ bool ManagedConfigService::prepare(
         return writeResult(context, ConfigPhase::Rejected,
                            QStringLiteral("STALE_SESSION"), resultPayload, error);
     const auto modelObject = QJsonDocument::fromJson(request.projectModelJson).object();
+    if (modelObject.contains("scadaDerivedInputs")
+        && (!derivedInputsAvailable()
+            || !trustedCapabilities.contains(QStringLiteral("derivedPointInputV1"))
+            || !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("derivedPointInputV1"))
+            || !request.requiredCapabilities.contains(QStringLiteral("derivedPointInputV1"))))
+        return writeResult(context, ConfigPhase::Rejected,
+                           QStringLiteral("UNSUPPORTED_OPERATION"), resultPayload, error);
     if (modelObject.contains("iec61850Resources")
         && (!trustedWelcome.negotiatedCapabilities.contains("iec61850ResourcesV1")
             || !request.requiredCapabilities.contains("iec61850ResourcesV1")
@@ -228,7 +292,11 @@ bool ManagedConfigService::prepare(
         const bool optional = capability == QStringLiteral("iec61850ResourcesV1")
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
-            || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlContextV1") || capability == QStringLiteral("controlSimulationV1") || capability == QStringLiteral("controlAutomaticSimulationV1");
+            || capability == QStringLiteral("derivedPointInputV1")
+            || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlProtocolFeedbackV1")
+            || capability == QStringLiteral("controlProtocolSceneV1") || capability == QStringLiteral("controlAutomaticProtocolV1")
+            || capability == QStringLiteral("controlProtocolJournalQueryV1") || capability == QStringLiteral("controlProtocolReleaseV1")
+            || capability == QStringLiteral("controlContextV1") || capability == QStringLiteral("controlSimulationV1") || capability == QStringLiteral("controlAutomaticSimulationV1") || capability == QStringLiteral("channelStateV1") || capability == QStringLiteral("recoveryObservationsV2");
         if (!trustedCapabilities.contains(capability)
             || (optional && !trustedWelcome.negotiatedCapabilities.contains(capability)))
             return writeResult(context, ConfigPhase::Rejected,
@@ -398,6 +466,7 @@ bool ManagedConfigService::restore(
 
 void ManagedConfigService::revokeSession()
 {
+    m_host.invalidateDerivedInputs(true);
     // An accepted activation completes locally even when its reply is lost.
     // Re-handshake reports only the revision whose snapshot was committed.
     if (!m_activating) m_prepared.reset();

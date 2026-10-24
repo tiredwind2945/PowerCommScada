@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/AlarmRecoveryAnchor.h"
 #include "ForwardWireFields_p.h"
+#include <powercomm/forwardwire/RecoveryObservation.h>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <limits>
@@ -11,6 +12,8 @@ bool AlarmRecoveryAnchorCodec::validate(const AlarmRecoveryAnchor &a)
     for (const auto &value : {a.anchorId, a.identity.projectId, a.identity.nodeId, a.identity.instanceId,
         a.identity.configRevision, a.identity.streamId, a.snapshotId, a.eventStreamId, a.captureId})
         if (!id.match(value).hasMatch()) return false;
+    if(!a.observationCursor&&!a.observationBoundaryId.isEmpty())return false;
+    if(a.observationCursor){if(!id.match(a.observationBoundaryId).hasMatch())return false;const auto &c=*a.observationCursor;const auto ctx=c["context"].toObject();if(!PowerComm::ForwardWire::Recovery::cursor(c)||ctx["projectId"]!=QJsonValue(a.identity.projectId)||ctx["nodeId"]!=QJsonValue(a.identity.nodeId)||ctx["configRevision"]!=QJsonValue(a.identity.configRevision)||ctx["captureId"]!=QJsonValue(a.captureId)||c["storeThroughSequence"]!=c["lastStoreSequence"])return false;}
     return a.sessionEpoch > 0 && a.pointNextSequence > 0
         && a.pointNextSequence != std::numeric_limits<quint64>::max()
         && a.eventReplayFrom > 0 && a.eventNextSequence >= a.eventReplayFrom
@@ -21,7 +24,7 @@ bool AlarmRecoveryAnchorCodec::validate(const AlarmRecoveryAnchor &a)
 QJsonObject AlarmRecoveryAnchorCodec::json(const AlarmRecoveryAnchor &a)
 {
     if (!validate(a)) return {};
-    return {{"protocolVersion","1"},{"schemaVersion",1},{"messageType","AlarmRecoveryAnchor"},
+    QJsonObject result{{"protocolVersion","1"},{"schemaVersion",a.observationCursor?2:1},{"messageType","AlarmRecoveryAnchor"},
         {"anchorId",a.anchorId},{"projectId",a.identity.projectId},{"nodeId",a.identity.nodeId},
         {"instanceId",a.identity.instanceId},{"configRevision",a.identity.configRevision},
         {"sessionEpoch",QString::number(a.sessionEpoch)},{"pointStreamId",a.identity.streamId},
@@ -30,6 +33,7 @@ QJsonObject AlarmRecoveryAnchorCodec::json(const AlarmRecoveryAnchor &a)
         {"eventStreamId",a.eventStreamId},{"eventReplayFrom",QString::number(a.eventReplayFrom)},
         {"eventNextSequence",QString::number(a.eventNextSequence)},{"captureId",a.captureId},
         {"coverage","soeOnly"}};
+    if(a.observationCursor){result["observationCursor"]=*a.observationCursor;result["observationBoundaryId"]=a.observationBoundaryId;}return result;
 }
 bool AlarmRecoveryAnchorCodec::decode(QByteArrayView bytes, AlarmRecoveryAnchor *out, QString *error)
 {
@@ -37,7 +41,8 @@ bool AlarmRecoveryAnchorCodec::decode(QByteArrayView bytes, AlarmRecoveryAnchor 
         return wire::fail(u"告警恢复边界为空或超过容量",error);
     QJsonParseError parse;
     const auto document = QJsonDocument::fromJson(bytes.toByteArray(),&parse);
-    const auto object = document.object(); AlarmRecoveryAnchor a;
+    auto object = document.object(); AlarmRecoveryAnchor a;
+    if(object["schemaVersion"]==QJsonValue(2)){if(!object["observationCursor"].isObject())return wire::fail(u"单调观测游标缺失",error);a.observationCursor=object.take("observationCursor").toObject();if(!wire::id(object.take("observationBoundaryId"),&a.observationBoundaryId))return wire::fail(u"单调观测边界标识缺失",error);object["schemaVersion"]=1;}
     if (parse.error != QJsonParseError::NoError || !document.isObject()
         || !wire::exactFields(object,{"protocolVersion","schemaVersion","messageType","anchorId",
             "projectId","nodeId","instanceId","configRevision","sessionEpoch","pointStreamId",

@@ -15,4 +15,9 @@ ForwardIngress::AlarmAnchorPersister createMySqlAlarmAnchorPersister(
     std::function<QFuture<persistence::DbResult<AlarmBoundaryCapture>>(
         std::shared_ptr<const realtime::PointPartitionSnapshot>)> capture = {});
 
+ForwardIngress::AlarmAnchorPersister createMySqlAlarmAnchorPersister(
+    const AppConfig::IdentitySettings &, std::shared_ptr<const ISecretProvider>,
+    std::function<QFuture<persistence::DbResult<AlarmBoundaryCapture>>(
+        const integration::forward_::AlarmRecoveryAnchor &,std::shared_ptr<const realtime::PointPartitionSnapshot>)> capture);
+
 } // namespace powercommscada::app

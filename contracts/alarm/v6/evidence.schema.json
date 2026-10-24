@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v6/evidence.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runtimeId",
+    "sessionEpoch",
+    "connected",
+    "observedTime",
+    "disconnectReason"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "runtimeId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "connected": {
+      "type": "boolean"
+    },
+    "observedTime": {
+      "$ref": "../v1/transition.schema.json#/properties/processedTime"
+    },
+    "disconnectReason": {
+      "enum": [
+        "",
+        "transport_disconnected",
+        "protocol_rejected",
+        "session_timeout",
+        "center_revoked",
+        "configuration_changed",
+        "session_replaced",
+        "service_stopped",
+        "center_processing_failed"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "connected": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "disconnectReason": {
+            "const": ""
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "disconnectReason": {
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}

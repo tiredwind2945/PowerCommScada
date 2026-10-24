@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v8/transition.schema.json",
+  "title": "Cross-point public transition v8",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "transitionId",
+    "occurrenceId",
+    "projectId",
+    "ruleId",
+    "ruleVersion",
+    "configRevision",
+    "pointId",
+    "inputId",
+    "operatorId",
+    "kind",
+    "sequence",
+    "identity",
+    "point",
+    "processedTime",
+    "composite"
+  ],
+  "properties": {
+    "transitionId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "occurrenceId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "ruleVersion": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "inputId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "operatorId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "kind": {
+      "enum": [
+        "activated",
+        "recovered",
+        "acknowledged"
+      ]
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "configRevision",
+        "streamId"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "instanceId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "streamId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        }
+      }
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "bindingId",
+        "channelId",
+        "sourceGeneration",
+        "value",
+        "quality",
+        "sourceTime",
+        "receivedTime"
+      ],
+      "properties": {
+        "pointId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "rule.schema.json#/$defs/id"
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "value": {
+          "$ref": "../../forward/v1/event-batch.schema.json#/$defs/value"
+        },
+        "quality": {
+          "$ref": "../../forward/v1/event-batch.schema.json#/$defs/quality"
+        },
+        "sourceTime": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../../forward/v1/event-batch.schema.json#/$defs/sourceTime"
+            }
+          ]
+        },
+        "receivedTime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "seconds",
+            "nanos"
+          ],
+          "properties": {
+            "seconds": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)$"
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999
+            }
+          }
+        }
+      }
+    },
+    "processedTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]*)$"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "composite": {
+      "$ref": "public-evidence.schema.json"
+    }
+  }
+}

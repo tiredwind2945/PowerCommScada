@@ -1,4 +1,5 @@
 #include "PackageSnapshotPrivate.h"
+#include "PackageSnapshotRetentionPrivate.h"
 
 #include "powercommscada/history/HistorySample.h"
 #include "powercommscada/integration/forward/EventBatch.h"
@@ -79,7 +80,7 @@ void captureData(Context &c)
                           "FROM history_samples ORDER BY project_id,node_id,instance_id,stream_id,session_epoch,sequence"),
         [&](QSqlQuery &q) {
             history::HistorySample record;
-            require(history::HistorySampleCodec::decode(q.value(10).toByteArray(), &record)
+            require(history::HistorySampleCodec::decode(q.value(10).toByteArray(), &record) && !record.calculated
                 && record.identity.projectId == q.value(0).toString()
                 && record.identity.nodeId == q.value(1).toString()
                 && record.identity.instanceId == q.value(2).toString()
@@ -99,6 +100,15 @@ void captureData(Context &c)
             c.write(project::HistorySamplePackageCodec::descriptor().participantId, payload);
         });
 
+    c.scan(QStringLiteral("SELECT project_id,point_id,execution_id,sequence,config_revision,definition_sha256,calculated_seconds,calculated_nanos,sample_bytes FROM calculated_history_samples ORDER BY project_id,point_id,execution_id,sequence"),[&](QSqlQuery &q){
+        history::HistorySample record;require(history::HistorySampleCodec::decode(q.value(8).toByteArray(),&record)&&record.calculated
+            &&record.identity.projectId==q.value(0).toString()&&record.point.pointId==q.value(1).toString()&&(*record.calculated)["executionId"]==q.value(2).toString()
+            &&record.sequence==number(q.value(3))&&record.identity.configRevision==q.value(4).toString()&&(*record.calculated)["definitionSha256"]==q.value(5).toString()
+            &&record.point.receivedTime.seconds==signedNumber(q.value(6))&&record.point.receivedTime.nanos==number(q.value(7)),QStringLiteral("PACKAGE_SNAPSHOT_CALCULATED_HISTORY_INDEX_INVALID"));
+        publishedRevision(revisions,record.identity.projectId,record.identity.configRevision);const auto payload=project::HistorySamplePackageCodec::encodeCalculated(record);std::optional<history::HistorySample> restored;
+        require(project::HistorySamplePackageCodec::decodeCalculated(payload,Restore,&restored)&&restored,QStringLiteral("PACKAGE_SNAPSHOT_CODEC_INVALID"));c.write(project::HistorySamplePackageCodec::calculatedDescriptor().participantId,payload);
+    });
+
     event::EventInputStreamCheckpoint current;
     quint64 expected = 1;
     bool hasStream = false;
@@ -106,10 +116,7 @@ void captureData(Context &c)
         if (hasStream) require(expected == current.nextSequence,
             QStringLiteral("PACKAGE_SNAPSHOT_EVENT_INPUT_GAP"));
     };
-    c.scan(QStringLiteral("SELECT e.project_id,e.node_id,e.stream_id,e.sequence,e.event_id,e.event_bytes,"
-                          "s.next_sequence FROM event_inputs e LEFT JOIN event_input_streams s "
-                          "ON s.project_id=e.project_id AND s.node_id=e.node_id AND s.stream_id=e.stream_id "
-                          "ORDER BY e.project_id,e.node_id,e.stream_id,e.sequence"),
+    c.scan(QStringLiteral("SELECT event_inputs_e.project_id,event_inputs_e.node_id,event_inputs_e.stream_id,event_inputs_e.sequence,event_inputs_e.event_id,event_inputs_e.event_bytes,event_input_streams_s.next_sequence FROM event_inputs event_inputs_e LEFT JOIN event_input_streams event_input_streams_s ON event_input_streams_s.project_id=event_inputs_e.project_id AND event_input_streams_s.node_id=event_inputs_e.node_id AND event_input_streams_s.stream_id=event_inputs_e.stream_id ORDER BY event_inputs_e.project_id,event_inputs_e.node_id,event_inputs_e.stream_id,event_inputs_e.sequence"),
         [&](QSqlQuery &q) {
             const auto projectId = q.value(0).toString(), nodeId = q.value(1).toString(), streamId = q.value(2).toString();
             const auto high = number(q.value(6));
@@ -118,7 +125,7 @@ void captureData(Context &c)
             if (!hasStream || !sameStream(current, projectId, nodeId, streamId)) {
                 finishStream();
                 current = {projectId, nodeId, streamId, high, {}};
-                expected = 1; hasStream = true;
+                current.retainedFrom=retainedLower(c,{"eventInputs",projectId,{},nodeId,streamId});expected=current.retainedFrom;hasStream=true;
             }
             require(current.nextSequence == high, QStringLiteral("PACKAGE_SNAPSHOT_EVENT_STREAM_INVALID"));
             const auto eventObject = object(q.value(5).toByteArray());
@@ -141,21 +148,17 @@ void captureData(Context &c)
 
     // The primary key makes sequences unique. Count + min + max independently
     // prove full retention from 1 through high-1, including an empty stream.
-    c.scan(QStringLiteral("SELECT s.project_id,s.node_id,s.stream_id,s.next_sequence,s.checkpoint_id,"
-                          "COUNT(e.sequence),MIN(e.sequence),MAX(e.sequence) FROM event_input_streams s "
-                          "LEFT JOIN event_inputs e ON e.project_id=s.project_id AND e.node_id=s.node_id "
-                          "AND e.stream_id=s.stream_id GROUP BY s.project_id,s.node_id,s.stream_id,"
-                          "s.next_sequence,s.checkpoint_id ORDER BY s.project_id,s.node_id,s.stream_id"),
+    c.scan(QStringLiteral("SELECT event_input_streams_s.project_id,event_input_streams_s.node_id,event_input_streams_s.stream_id,event_input_streams_s.next_sequence,event_input_streams_s.checkpoint_id,COUNT(event_inputs_e.sequence),MIN(event_inputs_e.sequence),MAX(event_inputs_e.sequence) FROM event_input_streams event_input_streams_s LEFT JOIN event_inputs event_inputs_e ON event_inputs_e.project_id=event_input_streams_s.project_id AND event_inputs_e.node_id=event_input_streams_s.node_id AND event_inputs_e.stream_id=event_input_streams_s.stream_id GROUP BY event_input_streams_s.project_id,event_input_streams_s.node_id,event_input_streams_s.stream_id,event_input_streams_s.next_sequence,event_input_streams_s.checkpoint_id ORDER BY event_input_streams_s.project_id,event_input_streams_s.node_id,event_input_streams_s.stream_id"),
         [&](QSqlQuery &q) {
             event::EventInputStreamCheckpoint record{q.value(0).toString(), q.value(1).toString(),
                 q.value(2).toString(), number(q.value(3)), q.value(4).toString()};
             require(c.projectIndex.contains(record.projectId) && record.nextSequence > 0,
                     QStringLiteral("PACKAGE_SNAPSHOT_EVENT_STREAM_INVALID"));
-            const auto count = number(q.value(5));
-            require(count == record.nextSequence - 1
-                && (record.nextSequence == 1 ? q.value(6).isNull() && q.value(7).isNull()
+            record.retainedFrom=retainedLower(c,{"eventInputs",record.projectId,{},record.nodeId,record.streamId});const auto count=number(q.value(5));
+            require(count == record.nextSequence-record.retainedFrom
+                && (record.nextSequence == record.retainedFrom ? q.value(6).isNull() && q.value(7).isNull()
                     : !q.value(6).isNull() && !q.value(7).isNull()
-                        && number(q.value(6)) == 1 && number(q.value(7)) == record.nextSequence - 1),
+                        && number(q.value(6)) == record.retainedFrom && number(q.value(7)) == record.nextSequence - 1),
                 QStringLiteral("PACKAGE_SNAPSHOT_EVENT_INPUT_GAP"));
             const auto payload = project::EventInputStreamPackageCodec::encode(record);
             std::optional<event::EventInputStreamCheckpoint> restored;
@@ -174,30 +177,24 @@ void captureData(Context &c)
                 record.nextSequence, 1, hash.result().toHex()});
         });
 
-    c.scan(QStringLiteral("SELECT c.project_id,c.node_id,c.stream_id,c.consumer_id,c.next_sequence,"
-                          "c.row_version,c.state_bytes,s.next_sequence FROM event_consumer_checkpoints c "
-                          "LEFT JOIN event_input_streams s ON s.project_id=c.project_id AND s.node_id=c.node_id "
-                          "AND s.stream_id=c.stream_id ORDER BY c.project_id,c.node_id,c.stream_id,c.consumer_id"),
+    c.scan(QStringLiteral("SELECT event_consumer_checkpoints_c.project_id,event_consumer_checkpoints_c.node_id,event_consumer_checkpoints_c.stream_id,event_consumer_checkpoints_c.consumer_id,event_consumer_checkpoints_c.next_sequence,event_consumer_checkpoints_c.row_version,event_consumer_checkpoints_c.state_bytes,event_input_streams_s.next_sequence FROM event_consumer_checkpoints event_consumer_checkpoints_c LEFT JOIN event_input_streams event_input_streams_s ON event_input_streams_s.project_id=event_consumer_checkpoints_c.project_id AND event_input_streams_s.node_id=event_consumer_checkpoints_c.node_id AND event_input_streams_s.stream_id=event_consumer_checkpoints_c.stream_id ORDER BY event_consumer_checkpoints_c.project_id,event_consumer_checkpoints_c.node_id,event_consumer_checkpoints_c.stream_id,event_consumer_checkpoints_c.consumer_id"),
         [&](QSqlQuery &q) {
             event::EventConsumerCheckpoint record;
             record.stream = {q.value(0).toString(), q.value(1).toString(), q.value(2).toString()};
             record.consumerId = q.value(3).toString(); record.nextSequence = number(q.value(4));
             record.rowVersion = number(q.value(5)); record.stateBytes = q.value(6).toByteArray();
+            record.retainedFrom=retainedLower(c,{"eventInputs",record.stream.projectId,{},record.stream.nodeId,record.stream.streamId});
             require(!q.value(6).isNull() && record.nextSequence > 0 && record.nextSequence <= number(q.value(7)),
                     QStringLiteral("PACKAGE_SNAPSHOT_EVENT_CONSUMER_AHEAD"));
             const auto payload = project::EventConsumerCheckpointPackageCodec::encode(record);
             std::optional<event::EventConsumerCheckpoint> restored;
             require(project::EventConsumerCheckpointPackageCodec::decode(payload, Restore, &restored) && restored
-                && restored->nextSequence == 1 && restored->rowVersion == 0 && restored->stateBytes.isEmpty(),
+                && (record.retainedFrom>1?(restored->nextSequence==record.nextSequence&&restored->rowVersion==record.rowVersion&&restored->stateBytes==record.stateBytes):(restored->nextSequence==1&&restored->rowVersion==0&&restored->stateBytes.isEmpty())),
                 QStringLiteral("PACKAGE_SNAPSHOT_CODEC_INVALID"));
             c.write(project::EventConsumerCheckpointPackageCodec::descriptor().participantId, payload);
         });
 
-    c.scan(QStringLiteral("SELECT h.project_id,h.node_id,h.stream_id,h.sequence,h.event_id,h.point_id,"
-                          "h.config_revision,h.received_seconds,h.received_nanos,h.sample_bytes,e.event_bytes "
-                          "FROM history_event_samples h LEFT JOIN event_inputs e ON e.project_id=h.project_id "
-                          "AND e.node_id=h.node_id AND e.stream_id=h.stream_id AND e.sequence=h.sequence "
-                          "ORDER BY h.project_id,h.node_id,h.stream_id,h.sequence"),
+    c.scan(QStringLiteral("SELECT history_event_samples_h.project_id,history_event_samples_h.node_id,history_event_samples_h.stream_id,history_event_samples_h.sequence,history_event_samples_h.event_id,history_event_samples_h.point_id,history_event_samples_h.config_revision,history_event_samples_h.received_seconds,history_event_samples_h.received_nanos,history_event_samples_h.sample_bytes,event_inputs_e.event_bytes FROM history_event_samples history_event_samples_h LEFT JOIN event_inputs event_inputs_e ON event_inputs_e.project_id=history_event_samples_h.project_id AND event_inputs_e.node_id=history_event_samples_h.node_id AND event_inputs_e.stream_id=history_event_samples_h.stream_id AND event_inputs_e.sequence=history_event_samples_h.sequence ORDER BY history_event_samples_h.project_id,history_event_samples_h.node_id,history_event_samples_h.stream_id,history_event_samples_h.sequence"),
         [&](QSqlQuery &q) {
             history::EventHistorySample record;
             integration::forward_::ForwardEvent original;
@@ -210,9 +207,9 @@ void captureData(Context &c)
                 && original.pointId && *original.pointId == q.value(5).toString()
                 && original.effectiveConfigRevision == q.value(6).toString()
                 && original.receivedTime.seconds == signedNumber(q.value(7))
-                && original.receivedTime.nanos == number(q.value(8)) && !q.value(10).isNull(),
+                && original.receivedTime.nanos == number(q.value(8)),
                 QStringLiteral("PACKAGE_SNAPSHOT_EVENT_HISTORY_INDEX_INVALID"));
-            require(record.event == object(q.value(10).toByteArray()),
+            require(q.value(10).isNull()?retainedEventMatches(c,{"eventInputs",record.stream.projectId,{},record.stream.nodeId,record.stream.streamId},original.sequence,record.event):record.event==object(q.value(10).toByteArray()),
                     QStringLiteral("PACKAGE_SNAPSHOT_EVENT_HISTORY_SOURCE_INVALID"));
             publishedRevision(revisions, record.stream.projectId, original.effectiveConfigRevision);
             const auto payload = project::EventHistorySamplePackageCodec::encode(record);

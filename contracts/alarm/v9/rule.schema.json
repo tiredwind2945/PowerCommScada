@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v9/rule.schema.json",
+  "title": "Trusted acquisition channel connection loss rule v9",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "nodeId",
+    "ruleId",
+    "ruleVersion",
+    "configRevision",
+    "pointId",
+    "bindingId",
+    "channelId",
+    "kind",
+    "booleanValue",
+    "doublePointValue",
+    "threshold",
+    "hysteresis",
+    "activationDelayMillis",
+    "recoveryDelayMillis",
+    "severity",
+    "guidance"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 9
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "#/$defs/id"
+    },
+    "ruleVersion": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "#/$defs/id"
+    },
+    "bindingId": {
+      "$ref": "#/$defs/id"
+    },
+    "channelId": {
+      "$ref": "#/$defs/id"
+    },
+    "kind": {
+      "const": "channelConnectionLost"
+    },
+    "booleanValue": {
+      "type": "boolean"
+    },
+    "doublePointValue": {
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "threshold": {
+      "const": 0
+    },
+    "hysteresis": {
+      "const": 0
+    },
+    "activationDelayMillis": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 86400000
+    },
+    "recoveryDelayMillis": {
+      "const": 0
+    },
+    "severity": {
+      "enum": [
+        "information",
+        "warning",
+        "major",
+        "critical"
+      ]
+    },
+    "guidance": {
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+      "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    }
+  }
+}

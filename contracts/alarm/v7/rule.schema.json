@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v7/rule.schema.json",
+  "title": "AlarmRule conditional inhibition v7",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "nodeId",
+    "ruleId",
+    "ruleVersion",
+    "configRevision",
+    "pointId",
+    "bindingId",
+    "channelId",
+    "kind",
+    "booleanValue",
+    "doublePointValue",
+    "threshold",
+    "hysteresis",
+    "activationDelayMillis",
+    "recoveryDelayMillis",
+    "severity",
+    "guidance",
+    "inhibition"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 7
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "ruleId": {
+      "$ref": "#/$defs/id"
+    },
+    "ruleVersion": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "#/$defs/id"
+    },
+    "bindingId": {
+      "$ref": "#/$defs/id"
+    },
+    "channelId": {
+      "$ref": "#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "booleanEquals",
+        "doublePointEquals",
+        "analogHigh",
+        "analogLow",
+        "qualityAbnormal",
+        "integerHigh",
+        "integerLow",
+        "compound"
+      ]
+    },
+    "booleanValue": {
+      "type": "boolean"
+    },
+    "doublePointValue": {
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "threshold": {
+      "type": "number"
+    },
+    "hysteresis": {
+      "type": "number",
+      "minimum": 0
+    },
+    "activationDelayMillis": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "recoveryDelayMillis": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "severity": {
+      "enum": [
+        "information",
+        "warning",
+        "major",
+        "critical"
+      ]
+    },
+    "guidance": {
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$",
+      "description": "Plain text; implementation additionally bounds UTF-16 code units to 1024."
+    },
+    "inhibition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ruleId",
+        "pointId",
+        "bindingId",
+        "channelId"
+      ],
+      "properties": {
+        "ruleId": {
+          "$ref": "#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "channelId": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "combination": {
+      "enum": [
+        "all",
+        "any"
+      ]
+    },
+    "conditions": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "threshold",
+          "hysteresis"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "analogHigh",
+              "analogLow",
+              "integerHigh",
+              "integerLow"
+            ]
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "hysteresis": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "compound"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "combination",
+          "conditions"
+        ],
+        "properties": {
+          "threshold": {
+            "const": 0
+          },
+          "hysteresis": {
+            "const": 0
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "combination"
+              ]
+            },
+            {
+              "required": [
+                "conditions"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

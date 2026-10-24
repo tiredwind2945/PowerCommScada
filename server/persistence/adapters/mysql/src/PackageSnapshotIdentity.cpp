@@ -6,7 +6,7 @@
 namespace powercommscada::persistence::mysql::package_snapshot {
 using namespace project;
 void captureIdentity(Context &c) {
-    c.scan(QStringLiteral("SELECT u.user_id,u.username,u.username_normalized,u.display_name,u.enabled,u.password_change_required,u.authz_version,u.row_version,u.created_at,u.updated_at,p.algorithm,p.format_version,p.iterations,p.salt,p.derived_key,p.pepper_ref FROM iam_users u LEFT JOIN iam_password_credentials p ON p.user_id=u.user_id ORDER BY u.user_id"),[&](QSqlQuery &q){
+    c.scan(QStringLiteral("SELECT iam_users_u.user_id,iam_users_u.username,iam_users_u.username_normalized,iam_users_u.display_name,iam_users_u.enabled,iam_users_u.password_change_required,iam_users_u.authz_version,iam_users_u.row_version,iam_users_u.created_at,iam_users_u.updated_at,iam_password_credentials_p.algorithm,iam_password_credentials_p.format_version,iam_password_credentials_p.iterations,iam_password_credentials_p.salt,iam_password_credentials_p.derived_key,iam_password_credentials_p.pepper_ref FROM iam_users iam_users_u LEFT JOIN iam_password_credentials iam_password_credentials_p ON iam_password_credentials_p.user_id=iam_users_u.user_id ORDER BY iam_users_u.user_id"),[&](QSqlQuery &q){
         IdentityPackageRecord r;r.user={q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),q.value(3).toString(),boolean(q.value(4)),boolean(q.value(5)),number(q.value(6)),number(q.value(7)),utc(q.value(8)),utc(q.value(9))};
         const bool hasPassword=!q.value(10).isNull();
         for(int i=11;i<16;++i)require(q.value(i).isNull()!=hasPassword);

@@ -30,7 +30,10 @@ export function compareDecimals(left,right){
   return a.negative?-result:result;
 }
 export const exactKeys=(value,required,optional=[])=>!!value && typeof value==='object' && !Array.isArray(value) && required.every(key=>Object.hasOwn(value,key)) && Object.keys(value).every(key=>required.includes(key) || optional.includes(key));
-export const validActions=value=>Array.isArray(value) && value.length<=4 && new Set(value).size===value.length && value.every(action=>['control.read','control.request','control.approve','control.cancel'].includes(action));
+export const validActions=value=>Array.isArray(value) && value.length<=6 && new Set(value).size===value.length && value.every(action=>['control.read','control.request','control.approve','control.cancel','control.release','control.release.approve'].includes(action));
+export const validCapabilities=value=>exactKeys(value,['protocolScenes','automaticProtocolScenes','investigation','release'])&&Object.values(value).every(item=>typeof item==='boolean');
+export const validControlEnvelope=value=>[1,2,3,4].includes(value?.schemaVersion)
+  && (value.schemaVersion===4?validCapabilities(value.capabilities):!Object.hasOwn(value,'capabilities'));
 export const validParameter=value=>exactKeys(value,['type','value']) && Object.hasOwn(parameterLabels,value.type) && typeof value.value==='string' && (value.type==='none'?value.value==='':value.type==='boolean'?['true','false'].includes(value.value):value.type==='int64'?signed(value.value):decimal(value.value));
 export const parameterText=parameter=>!validParameter(parameter)?'参数格式无效':parameter.type==='none'?'无参数':parameter.type==='boolean'?parameter.value==='true'?'true / 真':'false / 假':parameter.value;
 export function initialParameter(target){return {type:target.parameterType,value:target.parameterType==='none'?'':target.parameterType==='boolean'?'false':target.minimum || '0'};}
@@ -73,6 +76,15 @@ export function commandActions(command,actorUserId,enabled,preview=false){
   if(!command || preview || command.archived || !validId(actorUserId))return {approve:false,cancel:false};
   return {approve:enabled && command.availableActions?.includes('control.approve') && command.status==='awaiting_approval' && actorUserId!==command.actor.actorId,cancel:!!command.availableActions?.includes('control.cancel') && ['awaiting_approval','ready'].includes(command.status)};
 }
+export function supportsControlMode(page,target){
+  return !!page&&!!target&&validControlEnvelope(page)
+    && (target.executionMode==='simulation'||[2,3,4].includes(page.schemaVersion)&&page.simulationOnly===false&&target.executionMode==='protocol'&&(!target.feedback||[3,4].includes(page.schemaVersion)));
+}
+export function canRequestControl(page,target,runtime,preview=false){
+  return !!page?.enabled && !preview && !!target?.enabled
+    && supportsControlMode(page,target)
+    && !!runtime?.current && !!runtime.availableActions?.includes('control.request') && runtime.configRevision===page.targetSet.revisionId && runtime.sourceGeneration!=='0';
+}
 export const uncertainError=error=>error?.status===0 || error?.status===502 || error?.status>=500;
 
 export function validateTargetSet(value,projectId,revisionId){
@@ -81,14 +93,27 @@ export function validateTargetSet(value,projectId,revisionId){
 }
 const instant=value=>typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$(?![\s\S])/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
 const actor=(value,empty=false)=>exactKeys(value,['actorId','authzVersion'],empty?[]:['subjectType']) && (!Object.hasOwn(value,'subjectType')||value.subjectType==='system') && validVersion(value.authzVersion) && (empty && value.actorId===''?value.authzVersion==='0':validId(value.actorId) && value.authzVersion!=='0');
+const nanos=value=>Number.isInteger(value)&&value>=0&&value<1e9;
+function feedbackSample(value){
+  if(!exactKeys(value,['sequence','value','receivedSeconds','receivedNanos','sourceTime','quality'])||!validVersion(value.sequence)||typeof value.value!=='boolean'||!signed(value.receivedSeconds)||!nanos(value.receivedNanos))return false;
+  const q=value.quality,t=value.sourceTime;
+  if(!exactKeys(q,['validity','freshness','test','substituted'],['raw'])||q.validity!=='good'||q.freshness!=='fresh'||q.test!==false||q.substituted!==false)return false;
+  if(Object.hasOwn(q,'raw')&&(!exactKeys(q.raw,['protocol','bits'])||typeof q.raw.protocol!=='string'||q.raw.protocol.length>64||!validVersion(q.raw.bits)))return false;
+  return t===null||exactKeys(t,['seconds','nanos','precision','trusted'])&&signed(t.seconds)&&nanos(t.nanos)&&Number.isInteger(t.precision)&&t.precision>=0&&t.precision<=4&&typeof t.trusted==='boolean';
+}
 export function validateCommand(value,projectId,commandId){
   const fields=['schemaVersion','projectId','commandId','idempotencyKey','target','parameter','actor','approver','requestSha256','deadline','createdAt','updatedAt','approvedAt','executionGeneration','rowVersion','status','reasonCode','archived','availableActions'];
   if(!exactKeys(value,fields,['feedbackEvidence']) || value.schemaVersion!==1 || value.projectId!==projectId || !validId(value.commandId) || commandId && value.commandId!==commandId || !validId(value.idempotencyKey) || validateTarget(value.target).length || validateParameterForTarget(value.parameter,value.target)!=='' || !actor(value.actor) || !actor(value.approver,true))return false;
   if(typeof value.requestSha256!=='string' || !/^[a-f0-9]{64}$(?![\s\S])/.test(value.requestSha256) || !['deadline','createdAt','updatedAt'].every(key=>instant(value[key])) || !(value.approvedAt===null || value.approvedAt==='' || instant(value.approvedAt)) || !validVersion(value.executionGeneration) || !validVersion(value.rowVersion) || value.rowVersion==='0' || !Object.hasOwn(stateLabels,value.status) || typeof value.reasonCode!=='string' || value.reasonCode.length>128 || typeof value.archived!=='boolean' || !validActions(value.availableActions))return false;
   if(Object.hasOwn(value,'feedbackEvidence')){const e=value.feedbackEvidence;
     if(!value.target.feedback||!exactKeys(e,['armedAt','protocolCompletedAt','deadline','streamId','baselineSeconds','baselineNanos','sample'])||!instant(e.armedAt)||!instant(e.deadline)||!(e.protocolCompletedAt===''||instant(e.protocolCompletedAt))||typeof e.streamId!=='string'||!e.streamId||e.streamId.length>128||!signed(e.baselineSeconds)||!Number.isInteger(e.baselineNanos)||e.baselineNanos<0||e.baselineNanos>=1e9||!e.sample||typeof e.sample!=='object'||Array.isArray(e.sample))return false;
-    if(value.status==='protocol_completed'&&(!e.protocolCompletedAt||e.sample.value!==value.target.feedback.expectedValue||value.reasonCode!=='CONTROL_SIMULATION_FEEDBACK_MATCHED'))return false;
+    if(value.status==='protocol_completed'?(!e.protocolCompletedAt||!feedbackSample(e.sample)||e.sample.value!==value.target.feedback.expectedValue):Object.keys(e.sample).length!==0)return false;
   }
+  const matchedReason=value.target.executionMode==='protocol'?'CONTROL_PROTOCOL_FEEDBACK_MATCHED':'CONTROL_SIMULATION_FEEDBACK_MATCHED';
+  if(value.target.feedback&&value.status==='feedback_verified')return false;
+  if(value.target.feedback&&value.status==='protocol_completed'&&(!value.feedbackEvidence||value.reasonCode!==matchedReason))return false;
+  if(['CONTROL_SIMULATION_FEEDBACK_MATCHED','CONTROL_PROTOCOL_FEEDBACK_MATCHED'].includes(value.reasonCode)&&(!value.target.feedback||!value.feedbackEvidence||value.status!=='protocol_completed'||value.reasonCode!==matchedReason))return false;
+  if(value.reasonCode==='CONTROL_FEEDBACK_PENDING'&&(value.status!=='sent'||!value.feedbackEvidence?.protocolCompletedAt))return false;
   const created=Date.parse(value.createdAt),deadline=Date.parse(value.deadline),approved=!!value.approver.actorId;
   if(Date.parse(value.updatedAt)<created || deadline<=created || deadline-created>300000)return false;
   if(approved?(value.approver.actorId===value.actor.actorId || !instant(value.approvedAt) || Date.parse(value.approvedAt)<created || Date.parse(value.approvedAt)>=deadline):value.approvedAt!=='' && value.approvedAt!==null)return false;

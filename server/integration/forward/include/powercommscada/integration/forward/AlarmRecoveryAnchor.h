@@ -16,6 +16,8 @@ struct AlarmRecoveryAnchor {
     QString eventStreamId;
     quint64 eventReplayFrom = 0, eventNextSequence = 0;
     QString captureId;
+    std::optional<QJsonObject> observationCursor;
+    QString observationBoundaryId;
 };
 
 class AlarmRecoveryAnchorCodec final {

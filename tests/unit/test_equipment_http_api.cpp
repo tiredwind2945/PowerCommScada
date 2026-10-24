@@ -279,6 +279,47 @@ class EquipmentHttpApiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+
+    void projectTemplateLibraryNeedsSameGrantAndRuntimeOmitsDefinitions()
+    {
+        Harness h;auto model=directory();QJsonObject definition{{"schemaVersion",1},{"name","工程模板"},{"category","general"},{"attributeDefinitions",QJsonArray{}},{"slots",QJsonArray{}},{"roles",QJsonArray{}},{"suggestions",QJsonArray{}}};
+        const auto hash=equipment::projectTemplateDefinitionDigest(definition);
+        model.projectTemplates=QJsonObject{{"schemaVersion",1},{"versions",QJsonArray{QJsonObject{{"templateId","template"},{"versionId",hash},{"disabled",false},{"definition",definition}}}}};
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status,403);
+        h.state->authorization.bindings={binding(allPermissions()),binding({"equipment.template.edit","equipment.template.read"})};
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status,403);
+        h.state->authorization.bindings={binding(allPermissions()+QStringList{"equipment.template.edit","equipment.template.read"})};
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status,200);
+        h.state->authorization.bindings={binding(allPermissions())};
+        QCOMPARE(wait(h.api.draft(h.request())).status,403);
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model,"blind-template-save","5","1"))).status,403);
+        h.addDirectory("revision-live",model);
+        auto published=wait(h.api.published(h.request(false,true)));QCOMPARE(published.status,200);
+        QVERIFY(!json(published)["directory"].toObject().contains("projectTemplates"));
+        auto apps=h.saveRequest(model,"with-policies","5","1");auto body=QJsonDocument::fromJson(apps.body).object();body["templateApplications"]=QJsonArray{QJsonObject{{"mode","alarm"}}};apps.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        h.state->authorization.bindings={binding(allPermissions()+QStringList{"equipment.template.read"})};
+        QCOMPARE(wait(h.api.saveDraft(apps)).status,403);
+    }
+
+    void pinnedTemplatesUseCurrentDirectoryAuthorizationAndRejectUnknownVersions()
+    {
+        Harness h; auto model = directory();
+        equipment::Equipment e; e.equipmentId = "water"; e.stationId = "station-1";
+        e.name = "水浸"; e.category = "aux.water.v2";
+        e.pointSlots.append({"alarm", "人工槽名", {equipment::PointSemantic::SinglePoint}, "", false});
+        e.cardTemplate = equipment::CardTemplateInstance{"water", 2, {{"alarm", "alarm", false}}};
+        model.equipment.append(e);
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status, 200);
+        const auto read = wait(h.api.draft(h.request())); QCOMPARE(read.status, 200);
+        const auto pin = json(read)["directory"].toObject()["equipment"].toArray()[0].toObject()["cardTemplate"].toObject();
+        QCOMPARE(pin["version"].toInt(), 2); QCOMPARE(pin["roles"].toArray()[0].toObject()["activeValue"], QJsonValue(false));
+        h.state->authorization.bindings = {binding({"equipment.read"}), binding({"point.read", "project.edit", "point.edit"})};
+        QCOMPARE(wait(h.api.draft(h.request())).status, 403);
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status, 403);
+        Harness invalid; model.equipment[0].cardTemplate->version = 3;
+        QCOMPARE(wait(invalid.api.saveDraft(invalid.saveRequest(model))).status, 400);
+        QCOMPARE(invalid.state->saves.load(), 0);
+    }
     void specializedMonitoringUsesExistingSaveAndReadAuthorization()
     {
         Harness h;

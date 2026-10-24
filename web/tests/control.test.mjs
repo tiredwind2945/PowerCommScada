@@ -95,11 +95,23 @@ test('protocol commands require explicit bounded addresses and preserve legacy u
  const legacy={...t};delete legacy.protocolControl;assert.deepEqual(validateTarget(legacy),[]);
 });
 
-test('protocol capability requires version 2 and strict booleans',async()=>{
+test('protocol capability accepts legacy envelopes and explicit version 3 with strict booleans',async()=>{
   const previous=globalThis.fetch;
-  try{for(const [version,simulationOnly,accepted] of [[1,true,true],[1,false,false],[2,false,true],[2,true,true],[2,'false',false],[3,false,false]]){
+  try{for(const [version,simulationOnly,accepted] of [[1,true,true],[1,false,false],[2,false,true],[2,true,true],[2,'false',false],[3,false,true],[3,true,false],[3,'false',false],[4,false,false]]){
     globalThis.fetch=async()=>response({...published,schemaVersion:version,simulationOnly});
     const client=createControlClient({projectId:'project-1',csrfToken:'csrf'});
     if(accepted)assert.equal((await client.published()).simulationOnly,simulationOnly);else await assert.rejects(()=>client.published());
   }}finally{globalThis.fetch=previous;}
+});
+
+test('draft reads, saves and operation lookups accept version 3 without widening its shape',async()=>{
+  const body={schemaVersion:3,enabled:true,simulationOnly:false,targetSet,runtime:[]};
+  const client=createControlClient(context,async()=>response(body));
+  assert.deepEqual(await client.draft(),targetSet);
+  assert.deepEqual(await client.save(targetSet,targetSet.rowVersion,targetSet.revisionRowVersion,'operation-1'),targetSet);
+  assert.deepEqual(await client.savedOperation('operation-1'),targetSet);
+  for(const mutate of [value=>value.simulationOnly=true,value=>delete value.simulationOnly,value=>delete value.enabled,value=>value.enabled='true',value=>value.runtime=[{}],value=>value.protocolEnabled=true,value=>value.schemaVersion=4]){
+    const invalid=structuredClone(body);mutate(invalid);
+    await assert.rejects(createControlClient(context,async()=>response(invalid)).draft(),error=>error.status===502);
+  }
 });

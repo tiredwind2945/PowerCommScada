@@ -41,6 +41,10 @@ public:
     /// Final caller-owned transaction check immediately before SQL commit.
     static DbResult<bool> validateInstallationAuthorizationInTransaction(QSqlDatabase &, QStringView projectId,
         QStringView revisionId, QStringView publicationId, equipment::ScopeAuthorizer);
+    static DbResult<bool> validatePublicationAuthorizationInTransaction(QSqlDatabase &, QStringView projectId,
+        const equipment::ScopeAuthorization &,bool activationRequired);
+    static DbResult<bool> validateCommittedAuthorizationInTransaction(QSqlDatabase &, QStringView projectId,
+        QStringView revisionId, QStringView publicationId, equipment::ScopeAuthorizer);
     static DbResult<bool> clearFailedInstallationInTransaction(QSqlDatabase &, QStringView projectId,
         QStringView revisionId, QStringView publicationId, QStringView expectedOldRevision);
     static DbResult<bool> inheritAssignmentsInTransaction(QSqlDatabase &, QStringView sourceRevisionId, QStringView targetRevisionId);

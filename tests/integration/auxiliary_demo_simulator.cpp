@@ -25,6 +25,10 @@ int main(int argc,char **argv)
     if(channels.isEmpty()||channels.size()>6||points.isEmpty()||points.size()>256)return 2;
     const int interval=data.value("updateIntervalMs").toInt(400);
     if(interval<100||interval>1000)return 2;
+    const auto sourceOffsetValue=data.value("sourceTimeOffsetMillis");
+    const int sourceOffset=sourceOffsetValue.toInt();
+    if(!sourceOffsetValue.isUndefined()&&(!sourceOffsetValue.isDouble()
+        ||sourceOffsetValue.toDouble()!=sourceOffset||sourceOffset<0||sourceOffset>10000))return 2;
     std::map<QString,std::unique_ptr<PowerComm::Iec104::Iec104Server>> servers;
     QHash<QString,int> ports;
     QSet<QString> offline;
@@ -58,6 +62,7 @@ int main(int argc,char **argv)
         }
         offline=requestedOffline;
         const auto now=QDateTime::currentDateTimeUtc();
+        const auto sourceNow=now.addMSecs(-sourceOffset);
         QHash<QString,int> ordinal;
         for(const auto &value:points){
             const auto p=value.toObject();const auto channel=p.value("channelId").toString();
@@ -72,7 +77,7 @@ int main(int argc,char **argv)
             const auto quality=qualities.value(p.value("sourcePointId").toString());
             if(quality.isDouble()&&quality.toDouble()==quality.toInt()&&quality.toInt()>=0&&quality.toInt()<=255)u.quality=quint8(quality.toInt());
             u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
-            u.timestamp.date=now.date();u.timestamp.time=now.time();
+            u.timestamp.date=sourceNow.date();u.timestamp.time=sourceNow.time();
             auto current=p.value("value");
             if(u.typeId==36)current=current.toDouble()+p.value("amplitude").toDouble()*std::sin(double(tick)/20+u.ioa);
             // Selected alarms are deliberate simulator inputs, never fabricated Web state.

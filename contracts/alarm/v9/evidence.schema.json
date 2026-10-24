@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/alarm/v9/evidence.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runtimeId",
+    "sessionEpoch",
+    "connected",
+    "observedTime",
+    "disconnectReason",
+    "channel"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "runtimeId": {
+      "$ref": "rule.schema.json#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "connected": {
+      "type": "boolean"
+    },
+    "observedTime": {
+      "$ref": "../v1/transition.schema.json#/properties/processedTime"
+    },
+    "disconnectReason": {
+      "enum": [
+        "",
+        "transport_disconnected",
+        "protocol_rejected",
+        "session_timeout",
+        "center_revoked",
+        "configuration_changed",
+        "session_replaced",
+        "service_stopped",
+        "center_processing_failed"
+      ]
+    },
+    "channel": {
+      "$ref": "../channel-state.schema.json#/$defs/evidence"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "connected": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "disconnectReason": {
+            "const": ""
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "disconnectReason": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "channel": {
+            "properties": {
+              "channel": {
+                "properties": {
+                  "state": {
+                    "const": "running"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "connected": {
+            "const": true
+          },
+          "disconnectReason": {
+            "const": ""
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "channel": {
+              "properties": {
+                "channel": {
+                  "properties": {
+                    "state": {
+                      "const": "disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "connected": {
+              "const": false
+            },
+            "disconnectReason": {
+              "const": "transport_disconnected"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "connected": {
+              "const": false
+            },
+            "disconnectReason": {
+              "const": "configuration_changed"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "title": "Trusted channel connection alarm evidence v2"
+}

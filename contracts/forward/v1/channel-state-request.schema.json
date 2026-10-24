@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/channel-state-request.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "sessionEpoch",
+    "configRevision",
+    "requestId"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "const": "ChannelStateRequest"
+    },
+    "projectId": {
+      "$ref": "channel-state.schema.json#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "channel-state.schema.json#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "channel-state.schema.json#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "channel-state.schema.json#/$defs/id"
+    },
+    "requestId": {
+      "$ref": "channel-state.schema.json#/$defs/requestId"
+    },
+    "sessionEpoch": {
+      "$ref": "channel-state.schema.json#/$defs/nonzero"
+    }
+  }
+}

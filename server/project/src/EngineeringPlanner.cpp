@@ -171,11 +171,12 @@ struct Planner {
         if(translated.isEmpty()) {
             if(typeId==1||typeId==30)type=LogicalPointType::SinglePoint;
             else if(typeId==3||typeId==31)type=LogicalPointType::DoublePoint;
+            else if(typeId==15||typeId==37)type=LogicalPointType::Counter;
             else if(QSet<quint32>{9,11,13,34,35,36}.contains(typeId))type=LogicalPointType::Analog;
             else {type=LogicalPointType::Text;bad("POINT_TYPE_REQUIRED",QStringLiteral("点语义缺失或不受自动运行模型支持"),"type");}
         } else if(!parseLogicalPointType(translated,&type)){type=LogicalPointType::Text;bad("POINT_TYPE_INVALID",QStringLiteral("点类型无法识别，请明确映射"),"type");}
-        if(type!=LogicalPointType::SinglePoint&&type!=LogicalPointType::DoublePoint&&type!=LogicalPointType::Analog)
-            bad("POINT_TYPE_UNSUPPORTED",QStringLiteral("当前自动运行模型只支持单点、双点和模拟量；原语义未转换"),"type");
+        if(type!=LogicalPointType::SinglePoint&&type!=LogicalPointType::DoublePoint&&type!=LogicalPointType::Analog&&type!=LogicalPointType::Counter)
+            bad("POINT_TYPE_UNSUPPORTED",QStringLiteral("当前自动运行模型只支持单点、双点、模拟量及 TI15/TI37 累计量；原语义未转换"),"type");
         auto equipmentCode=cell("equipmentCode").isEmpty()?source.value("equipmentCode").toString():cell("equipmentCode");
         const bool explicitEquipment=!equipmentCode.isEmpty();
         auto equipmentName=cell("equipmentName").isEmpty()?source.value("equipmentName").toString():cell("equipmentName");

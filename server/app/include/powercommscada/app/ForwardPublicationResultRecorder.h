@@ -19,7 +19,7 @@ public:
         ForwardPublicationDispatch &dispatch,
         project::BoundedPublicationPreparationWorker &worker,
         project::PublicationTask preparingTask, quint64 projectRowVersion,
-        QObject *parent = nullptr);
+        QObject *parent = nullptr,bool deferCommit=false);
 
     bool adoptActivatingTask(const project::PublicationTask &task);
     project::PublicationTask durableTask() const { return m_task; }
@@ -48,6 +48,7 @@ private:
         project::ForwardPublicationState::Preparing;
     Operation m_operation = Operation::None;
     bool m_uncertain = false;
+    bool m_deferCommit=false;
 };
 
 } // namespace powercommscada::app

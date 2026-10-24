@@ -173,7 +173,8 @@
             "disabled",
             "unbound",
             "ambiguous",
-            "archived"
+            "archived",
+            "calculated"
           ]
         },
         "sources": {

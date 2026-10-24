@@ -47,9 +47,9 @@ bool validWelcome(const ForwardWelcome &welcome)
 
 const QSet<QString> &knownOptionalForwardCapabilities()
 {
-    static const QSet<QString> names{QStringLiteral("iec61850ResourcesV1"),
+    static const QSet<QString> names{QStringLiteral("recoveryObservationsV2"),QStringLiteral("derivedPointInputV1"),QStringLiteral("recoveryObservationBoundariesV1"),QStringLiteral("recoveryObservationsV1"),QStringLiteral("iec61850ResourcesV1"),
         QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),
-        QStringLiteral("controlSimulationV1"), QStringLiteral("controlAutomaticSimulationV1"), QStringLiteral("controlContextV1"),QStringLiteral("controlProtocolV1")};
+        QStringLiteral("controlSimulationV1"), QStringLiteral("controlAutomaticSimulationV1"), QStringLiteral("controlContextV1"),QStringLiteral("controlProtocolV1"), QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1"),QStringLiteral("controlAutomaticProtocolV1"),QStringLiteral("controlProtocolJournalQueryV1"),QStringLiteral("controlProtocolReleaseV1"), QStringLiteral("channelStateV1")};
     return names;
 }
 
@@ -125,6 +125,10 @@ bool ForwardSessionGuard::open(
         for (const auto &name : supportedOptionalCapabilities)
             if (hello.capabilities.contains(name)) candidate.negotiatedCapabilities.insert(name);
     }
+    if(candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationBoundariesV1"))
+        &&(!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationsV1"))||!candidate.negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))))
+        candidate.negotiatedCapabilities.remove(QStringLiteral("recoveryObservationBoundariesV1"));
+    if(candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationsV2"))&&(!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationsV1"))||!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationBoundariesV1"))||!candidate.negotiatedCapabilities.contains(QStringLiteral("channelStateV1"))))candidate.negotiatedCapabilities.remove(QStringLiteral("recoveryObservationsV2"));
     for (const auto &name : requiredCapabilities)
         if (knownOptionalForwardCapabilities().contains(name)
             && !candidate.negotiatedCapabilities.contains(name)) return false;

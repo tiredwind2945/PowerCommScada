@@ -23,6 +23,10 @@ public:
     void detach();
     bool canStream() const noexcept { return m_supported && m_valid; }
     bool needsResubscribe() const noexcept { return m_supported && !m_valid; }
+    // Valid only during synchronous invalidated delivery. A local Framework
+    // channel invalidation cannot be encoded as an original protocol value;
+    // its already captured channel/source fence preserves capture continuity.
+    bool isChannelValidityInvalidation() const noexcept { return m_channelValidityInvalidation; }
     quint64 lastStoreSequence() const noexcept { return m_lastStoreSequence; }
     const QHash<QString, PowerComm::App::PointBinding> &bindings() const noexcept
     { return m_bindings; }
@@ -45,6 +49,7 @@ private:
     quint64 m_lastStoreSequence = 0;
     bool m_supported = false;
     bool m_valid = false;
+    bool m_channelValidityInvalidation = false;
 };
 
 } // namespace PowerCommForwarder::Scada

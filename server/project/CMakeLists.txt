@@ -1,4 +1,5 @@
 powercommscada_add_module(powercommscada_project project)
+target_sources(powercommscada_project PRIVATE include/powercommscada/project/IPackageRecoveryRuntimeGuard.h)
 
 # Embed the same data vocabulary consumed by the Web; no runtime file or JS engine.
 set(_point_name_rules "${PROJECT_SOURCE_DIR}/web/shared/point-recognition/rules.json")
@@ -149,6 +150,11 @@ target_link_libraries(powercommscada_project
            powercommscada_integration_forward powercommscada_history powercommscada_event)
 target_link_libraries(powercommscada_project PUBLIC powercommscada_screens)
 target_link_libraries(powercommscada_project PUBLIC powercommscada_alarm)
+target_sources(powercommscada_project PRIVATE src/CalculationConfiguration.cpp
+    src/PublicationBatch.cpp src/PublicationBatchPackageCodec.cpp src/RetentionTaskPackageCodec.cpp src/RetentionCatalogProof.cpp
+    src/CalculationConfigurationPackageCodec.cpp src/CalculationOperationPackageCodec.cpp
+    src/RecoveryObservationPackageCodec.cpp src/ObservationMonoPackageCodec.cpp src/HistoryRetentionPackageCodec.cpp)
+target_link_libraries(powercommscada_project PUBLIC powercommscada_rules)
 
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/PackageRecoveryIsolation.h
@@ -156,6 +162,8 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/PackageRecoveryIsolationService.h
     src/PackageRecoveryIsolation.cpp
     src/PackageRecoveryIsolationService.cpp
+    include/powercommscada/project/PackageRecoveryStoredSourceService.h
+    src/PackageRecoveryStoredSourceService.cpp
     src/PackageRecoveryIsolationReceipt.cpp)
 
 target_sources(powercommscada_project PRIVATE

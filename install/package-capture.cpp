@@ -73,7 +73,9 @@ int main(int argc, char **argv) {
         if (manifest.scope == PackageScope::Instance
             && manifest.sourceSchemaVersion != 30 && manifest.sourceSchemaVersion != 31
             && manifest.sourceSchemaVersion != 32 && manifest.sourceSchemaVersion != 33
-            && manifest.sourceSchemaVersion != 34)
+            && manifest.sourceSchemaVersion != 34 && manifest.sourceSchemaVersion != 35
+            && manifest.sourceSchemaVersion != 36 && manifest.sourceSchemaVersion != 37
+            && manifest.sourceSchemaVersion != 38 && manifest.sourceSchemaVersion != 39 && manifest.sourceSchemaVersion != 40 && manifest.sourceSchemaVersion != 41 && manifest.sourceSchemaVersion != 42 && manifest.sourceSchemaVersion != 43 && manifest.sourceSchemaVersion != 44 && manifest.sourceSchemaVersion != 45)
             return failure(u"CAPTURE_SOURCE_SCHEMA_UNSUPPORTED");
         report(manifest, manifest.sourceSchemaVersion); return 0;
     }

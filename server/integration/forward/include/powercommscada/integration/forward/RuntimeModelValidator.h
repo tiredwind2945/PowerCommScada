@@ -59,6 +59,8 @@ class FrameworkAppRuntimeModelValidator final : public IRuntimeModelValidator
 public:
     bool available() const;
     bool canonicalize(QByteArrayView input, QByteArray *output, QString *error = nullptr) const;
+    // An empty result is valid only for a fully validated nonempty derived
+    // input extension. It grants no raw point stream or acquisition identity.
     bool inputBindings(QByteArrayView input, QHash<QString, PublishedInputBinding> *output,
                        QString *error = nullptr) const;
     bool catalogMetadata(QByteArrayView input, RuntimeCatalogModelMetadata *output,

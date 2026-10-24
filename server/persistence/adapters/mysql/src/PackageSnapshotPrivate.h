@@ -57,13 +57,14 @@ struct Context {
     QMap<QString, quint64> participantCounts;
     QMap<QString, quint64> observedTableRows;
     QMap<QString, qsizetype> projectIndex;
+    std::function<void()> boundaryCheck;
     void check() const { if (deadline.hasExpired()) fail(QStringLiteral("PACKAGE_SNAPSHOT_TIMEOUT"), DbErrorCode::Timeout); }
     template<class Mapper> void scan(const QString &sql, Mapper mapper) {
-        check(); QSqlQuery q(db); q.setForwardOnly(true);
+        check(); if(boundaryCheck)boundaryCheck(); QSqlQuery q(db); q.setForwardOnly(true);
         if (!q.exec(sql)) fail(QStringLiteral("PACKAGE_SNAPSHOT_SELECT_FAILED"), DbErrorCode::Unavailable);
         while (q.next()) { check(); mapper(q); }
         if (q.lastError().isValid()) fail(QStringLiteral("PACKAGE_SNAPSHOT_FETCH_FAILED"), DbErrorCode::Unavailable);
-        q.finish(); check();
+        q.finish(); if(boundaryCheck)boundaryCheck(); check();
     }
     void write(QStringView participant, const QByteArray &payload, QStringView projectId = {}, bool configuration = false) {
         check(); require(!payload.isEmpty() && validateSnapshotPayload(participant, payload), QStringLiteral("PACKAGE_SNAPSHOT_CODEC_INVALID"));
@@ -88,19 +89,28 @@ struct Context {
         }
     }
     template<class Mapper> void scanPrepared(const QString &sql, const QVariantList &values, Mapper mapper) {
-        check(); QSqlQuery q(db); q.setForwardOnly(true); q.prepare(sql);
+        check(); if(boundaryCheck)boundaryCheck(); QSqlQuery q(db); q.setForwardOnly(true); q.prepare(sql);
         for (const auto &v : values) q.addBindValue(v);
         if (!q.exec()) fail(QStringLiteral("PACKAGE_SNAPSHOT_SELECT_FAILED"), DbErrorCode::Unavailable);
         while (q.next()) { check(); mapper(q); }
         if (q.lastError().isValid()) fail(QStringLiteral("PACKAGE_SNAPSHOT_FETCH_FAILED"), DbErrorCode::Unavailable);
-        q.finish(); check();
+        q.finish(); if(boundaryCheck)boundaryCheck(); check();
     }
 };
 void captureEngineering(Context &);
 void captureEquipmentScope(Context &);
 void captureIdentity(Context &);
 void captureRuntime(Context &);
+void captureRecoveryObservations(Context &);
+void captureObservationMono(Context &);
+void captureCalculations(Context &);
+void capturePublicationBatches(Context &);
 void captureData(Context &);
+void captureHistoryRetention(Context &);
 void capturePackageJobs(Context &);
 void captureRecoveryIsolation(Context &);
+// Caller owns and verifies the complete transaction boundary. No START,
+// COMMIT, ROLLBACK, UNLOCK, reconnect or connection close is performed here.
+PackageSnapshotResult captureCurrentStorage(QSqlDatabase &,const PackageSnapshotSink &,const PackageSnapshotOptions &,
+    std::function<void()> boundaryCheck = {});
 }

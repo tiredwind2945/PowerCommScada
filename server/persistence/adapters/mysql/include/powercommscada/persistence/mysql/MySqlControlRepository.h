@@ -24,6 +24,11 @@ public:
         QStringView projectId, QStringView actorId, QStringView key) override;
     DbResult<QVector<control::ControlCommand>> listCommands(QStringView projectId, int limit) override;
     DbResult<QVector<control::ControlCommand>> pendingFeedback(QStringView projectId = {}) override;
+    DbResult<bool> commandInterlockReleased(QStringView,QStringView) override;
+    DbResult<QVector<control::ControlRecoveryRecord>> recoveryRecords(QStringView,QStringView) override;
+    DbResult<std::optional<control::ControlRecoveryRecord>> findRelease(QStringView,QStringView) override;
+    DbResult<control::ControlRecoveryRecord> saveRecoveryRecord(const control::ControlRecoveryRecord &,quint64,std::function<bool()> = {}) override;
+    DbResult<void> saveExecutionEvidence(const control::ControlCommand &,const QJsonObject &,std::function<bool()> = {}) override;
     DbResult<control::ControlCommand> createCommand(const control::ControlCommand &command,
         int maxPending, std::function<bool()> authorize = {}) override;
     DbResult<control::ControlCommand> transitionCommand(const control::ControlCommand &next,

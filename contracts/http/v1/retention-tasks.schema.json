@@ -1,0 +1,2092 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/http/v1/retention-tasks.schema.json",
+  "$comment": "Use the named request/response definitions. SQL/domain still verifies exact same-project joins, actor/operation identity, hashes, CAS and relative interval/consumer bounds. Public responses never contain baseline samples or checkpoint bytes.",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\\s\\S])"
+    },
+    "uint64": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)$(?![\\s\\S])"
+    },
+    "positive": {
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)$(?![\\s\\S])"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-3]|18446744073709551614)$(?![\\s\\S])"
+    },
+    "int64": {
+      "type": "string",
+      "pattern": "^(?:(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)|-(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7]|9223372036854775808))$(?![\\s\\S])"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$(?![\\s\\S])"
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$(?![\\s\\S])"
+    },
+    "days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 36500
+    },
+    "rate": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "boolean": {
+      "type": "boolean"
+    },
+    "optionalId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "const": ""
+        }
+      ]
+    },
+    "optionalSha256": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/sha256"
+        },
+        {
+          "const": ""
+        }
+      ]
+    },
+    "instant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seconds": {
+          "$ref": "#/$defs/int64"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      },
+      "required": [
+        "seconds",
+        "nanos"
+      ]
+    },
+    "pointTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "history",
+            "soe"
+          ]
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "nodeId": {
+          "const": ""
+        },
+        "streamId": {
+          "const": ""
+        }
+      },
+      "required": [
+        "kind",
+        "projectId",
+        "pointId",
+        "nodeId",
+        "streamId"
+      ]
+    },
+    "rawTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "eventInputs",
+            "recoveryObservations"
+          ]
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "pointId": {
+          "const": ""
+        },
+        "nodeId": {
+          "$ref": "#/$defs/id"
+        },
+        "streamId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "kind",
+        "projectId",
+        "pointId",
+        "nodeId",
+        "streamId"
+      ]
+    },
+    "target": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/pointTarget"
+        },
+        {
+          "$ref": "#/$defs/rawTarget"
+        }
+      ]
+    },
+    "configure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "configure"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "expectedRowVersion": {
+          "$ref": "#/$defs/uint64"
+        },
+        "enabled": {
+          "$ref": "#/$defs/boolean"
+        },
+        "retentionDays": {
+          "$ref": "#/$defs/days"
+        },
+        "rowsPerSecond": {
+          "$ref": "#/$defs/rate"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "action",
+        "operationId",
+        "target",
+        "expectedRowVersion",
+        "enabled",
+        "retentionDays",
+        "rowsPerSecond"
+      ]
+    },
+    "create": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "create"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "expectedPolicyRowVersion": {
+          "$ref": "#/$defs/uint64"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "action",
+        "projectId",
+        "taskId",
+        "target",
+        "expectedPolicyRowVersion"
+      ]
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "cancel"
+          ]
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        },
+        "expectedRowVersion": {
+          "$ref": "#/$defs/uint64"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "action",
+        "projectId",
+        "taskId",
+        "operationId",
+        "expectedRowVersion"
+      ]
+    },
+    "action": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/configure"
+        },
+        {
+          "$ref": "#/$defs/create"
+        },
+        {
+          "$ref": "#/$defs/control"
+        }
+      ]
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "projectId",
+        "taskId"
+      ]
+    },
+    "commandQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "projectId",
+        "operationId"
+      ]
+    },
+    "inspectQuery": {
+      "$ref": "#/$defs/target"
+    },
+    "policyPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "$ref": "#/$defs/boolean"
+        },
+        "retentionDays": {
+          "$ref": "#/$defs/days"
+        },
+        "rowsPerSecond": {
+          "$ref": "#/$defs/rate"
+        }
+      },
+      "required": [
+        "enabled",
+        "retentionDays",
+        "rowsPerSecond"
+      ]
+    },
+    "taskPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "prepared",
+            "running",
+            "blocked",
+            "cancelling",
+            "cancelled",
+            "completed",
+            "archived"
+          ]
+        },
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/optionalId"
+        },
+        "authzVersion": {
+          "$ref": "#/$defs/positive"
+        },
+        "policyVersion": {
+          "$ref": "#/$defs/positive"
+        },
+        "cutoff": {
+          "$ref": "#/$defs/utc"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "nextEligibleAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "sourceCeiling": {
+          "$ref": "#/$defs/uint64"
+        },
+        "chunkOrdinal": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]{1}|409[0-5]|4096)$(?![\\s\\S])"
+        },
+        "committedRows": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5}|1000000)$(?![\\s\\S])"
+        },
+        "committedBytes": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,8}|10[0-6][0-9]{7}|107[0-2][0-9]{6}|1073[0-6][0-9]{5}|10737[0-3][0-9]{4}|1073740[0-9]{3}|1073741[0-7][0-9]{2}|10737418[0-1][0-9]{1}|107374182[0-3]|1073741824)$(?![\\s\\S])"
+        },
+        "activeChunkId": {
+          "$ref": "#/$defs/optionalId"
+        },
+        "lastChunkId": {
+          "$ref": "#/$defs/optionalId"
+        },
+        "blockedReason": {
+          "$ref": "#/$defs/optionalId"
+        }
+      },
+      "required": [
+        "state",
+        "actorId",
+        "sessionId",
+        "authzVersion",
+        "policyVersion",
+        "cutoff",
+        "createdAt",
+        "expiresAt",
+        "nextEligibleAt",
+        "sourceCeiling",
+        "chunkOrdinal",
+        "committedRows",
+        "committedBytes",
+        "activeChunkId",
+        "lastChunkId",
+        "blockedReason"
+      ]
+    },
+    "chunkPayloadBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "ordinal": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]{1}|409[0-5]|4096)$(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "prepared",
+            "committed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "from": {},
+        "through": {},
+        "headVersion": {
+          "$ref": "#/$defs/uint64"
+        },
+        "candidateCount": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,2}|1000)$(?![\\s\\S])"
+        },
+        "candidateBytes": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5}|[1-7][0-9]{6}|8[0-2][0-9]{5}|83[0-7][0-9]{4}|838[0-7][0-9]{3}|8388[0-5][0-9]{2}|838860[0-7]|8388608)$(?![\\s\\S])"
+        },
+        "candidateSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dependencySha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "commitDependencySha256": {
+          "$ref": "#/$defs/optionalSha256"
+        },
+        "preparedAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "committedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "taskId",
+        "ordinal",
+        "state",
+        "from",
+        "through",
+        "headVersion",
+        "candidateCount",
+        "candidateBytes",
+        "candidateSha256",
+        "dependencySha256",
+        "commitDependencySha256",
+        "preparedAt",
+        "committedAt"
+      ]
+    },
+    "rawChunkPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "ordinal": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]{1}|409[0-5]|4096)$(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "prepared",
+            "committed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/positive"
+        },
+        "through": {
+          "$ref": "#/$defs/positive"
+        },
+        "headVersion": {
+          "$ref": "#/$defs/uint64"
+        },
+        "candidateCount": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,2}|1000)$(?![\\s\\S])"
+        },
+        "candidateBytes": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5}|[1-7][0-9]{6}|8[0-2][0-9]{5}|83[0-7][0-9]{4}|838[0-7][0-9]{3}|8388[0-5][0-9]{2}|838860[0-7]|8388608)$(?![\\s\\S])"
+        },
+        "candidateSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dependencySha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "commitDependencySha256": {
+          "$ref": "#/$defs/optionalSha256"
+        },
+        "preparedAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "committedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "taskId",
+        "ordinal",
+        "state",
+        "from",
+        "through",
+        "headVersion",
+        "candidateCount",
+        "candidateBytes",
+        "candidateSha256",
+        "dependencySha256",
+        "commitDependencySha256",
+        "preparedAt",
+        "committedAt"
+      ]
+    },
+    "pointChunkPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "ordinal": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]{1}|409[0-5]|4096)$(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "prepared",
+            "committed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/instant"
+        },
+        "through": {
+          "$ref": "#/$defs/instant"
+        },
+        "headVersion": {
+          "$ref": "#/$defs/uint64"
+        },
+        "candidateCount": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,2}|1000)$(?![\\s\\S])"
+        },
+        "candidateBytes": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5}|[1-7][0-9]{6}|8[0-2][0-9]{5}|83[0-7][0-9]{4}|838[0-7][0-9]{3}|8388[0-5][0-9]{2}|838860[0-7]|8388608)$(?![\\s\\S])"
+        },
+        "candidateSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dependencySha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "commitDependencySha256": {
+          "$ref": "#/$defs/optionalSha256"
+        },
+        "preparedAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "committedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "taskId",
+        "ordinal",
+        "state",
+        "from",
+        "through",
+        "headVersion",
+        "candidateCount",
+        "candidateBytes",
+        "candidateSha256",
+        "dependencySha256",
+        "commitDependencySha256",
+        "preparedAt",
+        "committedAt"
+      ]
+    },
+    "rawHeadPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retainedFrom": {
+          "$ref": "#/$defs/positive"
+        },
+        "sourceNextSequence": {
+          "$ref": "#/$defs/positive"
+        },
+        "baselineSha256": {
+          "$ref": "#/$defs/optionalSha256"
+        },
+        "lastTaskId": {
+          "$ref": "#/$defs/optionalId"
+        },
+        "lastChunkId": {
+          "$ref": "#/$defs/optionalId"
+        }
+      },
+      "required": [
+        "retainedFrom",
+        "sourceNextSequence",
+        "baselineSha256",
+        "lastTaskId",
+        "lastChunkId"
+      ]
+    },
+    "policyRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "recordType": {
+          "const": "policy"
+        },
+        "recordId": {
+          "$ref": "#/$defs/sha256"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/rowVersion"
+        },
+        "payload": {
+          "$ref": "#/$defs/policyPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "recordId",
+        "target",
+        "rowVersion",
+        "payload"
+      ]
+    },
+    "taskRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "recordType": {
+          "const": "task"
+        },
+        "recordId": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/rowVersion"
+        },
+        "payload": {
+          "$ref": "#/$defs/taskPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "recordId",
+        "target",
+        "rowVersion",
+        "payload"
+      ]
+    },
+    "rawChunkRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "recordType": {
+          "const": "chunk"
+        },
+        "recordId": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/rawTarget"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/rowVersion"
+        },
+        "payload": {
+          "$ref": "#/$defs/rawChunkPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "recordId",
+        "target",
+        "rowVersion",
+        "payload"
+      ]
+    },
+    "pointChunkRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "recordType": {
+          "const": "chunk"
+        },
+        "recordId": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/pointTarget"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/rowVersion"
+        },
+        "payload": {
+          "$ref": "#/$defs/pointChunkPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "recordId",
+        "target",
+        "rowVersion",
+        "payload"
+      ]
+    },
+    "chunkRecord": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/rawChunkRecord"
+        },
+        {
+          "$ref": "#/$defs/pointChunkRecord"
+        }
+      ]
+    },
+    "rawHeadRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "recordType": {
+          "const": "rawHead"
+        },
+        "recordId": {
+          "$ref": "#/$defs/sha256"
+        },
+        "target": {
+          "$ref": "#/$defs/rawTarget"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/rowVersion"
+        },
+        "payload": {
+          "$ref": "#/$defs/rawHeadPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "recordId",
+        "target",
+        "rowVersion",
+        "payload"
+      ]
+    },
+    "taskResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "record": {
+          "$ref": "#/$defs/taskRecord"
+        },
+        "activeChunk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/chunkRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reconciliationRequired": {
+          "$ref": "#/$defs/boolean"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "taskId",
+        "record",
+        "activeChunk",
+        "reconciliationRequired"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "record": {
+                "properties": {
+                  "target": {
+                    "properties": {
+                      "kind": {
+                        "const": "history"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeChunk": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "history"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record": {
+                "properties": {
+                  "target": {
+                    "properties": {
+                      "kind": {
+                        "const": "soe"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeChunk": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "soe"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record": {
+                "properties": {
+                  "target": {
+                    "properties": {
+                      "kind": {
+                        "const": "eventInputs"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeChunk": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "eventInputs"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record": {
+                "properties": {
+                  "target": {
+                    "properties": {
+                      "kind": {
+                        "const": "recoveryObservations"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeChunk": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "recoveryObservations"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "activeChunk": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reconciliationRequired": {
+                "const": false
+              },
+              "record": {
+                "properties": {
+                  "payload": {
+                    "properties": {
+                      "activeChunkId": {
+                        "const": ""
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "activeChunk": {
+                "type": "object",
+                "properties": {
+                  "payload": {
+                    "properties": {
+                      "state": {
+                        "const": "prepared"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reconciliationRequired": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reconciliationRequired": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "configureResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        },
+        "result": {
+          "$ref": "#/$defs/policyRecord"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "operationId",
+        "result"
+      ]
+    },
+    "configureIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "configure"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "expectedRowVersion": {
+          "$ref": "#/$defs/uint64"
+        },
+        "enabled": {
+          "$ref": "#/$defs/boolean"
+        },
+        "retentionDays": {
+          "$ref": "#/$defs/days"
+        },
+        "rowsPerSecond": {
+          "$ref": "#/$defs/rate"
+        }
+      },
+      "required": [
+        "action",
+        "target",
+        "expectedRowVersion",
+        "enabled",
+        "retentionDays",
+        "rowsPerSecond"
+      ]
+    },
+    "controlIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "cancel"
+          ]
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "expectedRowVersion": {
+          "$ref": "#/$defs/uint64"
+        }
+      },
+      "required": [
+        "action",
+        "projectId",
+        "taskId",
+        "expectedRowVersion"
+      ]
+    },
+    "configureCommandPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "action": {
+          "const": "configure"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "configure"
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "expectedRowVersion": {
+              "$ref": "#/$defs/uint64"
+            },
+            "enabled": {
+              "$ref": "#/$defs/boolean"
+            },
+            "retentionDays": {
+              "$ref": "#/$defs/days"
+            },
+            "rowsPerSecond": {
+              "$ref": "#/$defs/rate"
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "expectedRowVersion",
+            "enabled",
+            "retentionDays",
+            "rowsPerSecond"
+          ]
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "result": {
+          "$ref": "#/$defs/configureResponse"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/utc"
+        }
+      },
+      "required": [
+        "actorId",
+        "action",
+        "request",
+        "requestSha256",
+        "result",
+        "createdAt"
+      ]
+    },
+    "startCommandPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "action": {
+          "const": "start"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "start"
+            },
+            "projectId": {
+              "$ref": "#/$defs/id"
+            },
+            "taskId": {
+              "$ref": "#/$defs/id"
+            },
+            "expectedRowVersion": {
+              "$ref": "#/$defs/uint64"
+            }
+          },
+          "required": [
+            "action",
+            "projectId",
+            "taskId",
+            "expectedRowVersion"
+          ]
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "result": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/taskResponse"
+            },
+            {
+              "required": [
+                "operationId"
+              ]
+            }
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/utc"
+        }
+      },
+      "required": [
+        "actorId",
+        "action",
+        "request",
+        "requestSha256",
+        "result",
+        "createdAt"
+      ]
+    },
+    "resumeCommandPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "action": {
+          "const": "resume"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "resume"
+            },
+            "projectId": {
+              "$ref": "#/$defs/id"
+            },
+            "taskId": {
+              "$ref": "#/$defs/id"
+            },
+            "expectedRowVersion": {
+              "$ref": "#/$defs/uint64"
+            }
+          },
+          "required": [
+            "action",
+            "projectId",
+            "taskId",
+            "expectedRowVersion"
+          ]
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "result": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/taskResponse"
+            },
+            {
+              "required": [
+                "operationId"
+              ]
+            }
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/utc"
+        }
+      },
+      "required": [
+        "actorId",
+        "action",
+        "request",
+        "requestSha256",
+        "result",
+        "createdAt"
+      ]
+    },
+    "cancelCommandPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "action": {
+          "const": "cancel"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "cancel"
+            },
+            "projectId": {
+              "$ref": "#/$defs/id"
+            },
+            "taskId": {
+              "$ref": "#/$defs/id"
+            },
+            "expectedRowVersion": {
+              "$ref": "#/$defs/uint64"
+            }
+          },
+          "required": [
+            "action",
+            "projectId",
+            "taskId",
+            "expectedRowVersion"
+          ]
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "result": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/taskResponse"
+            },
+            {
+              "required": [
+                "operationId"
+              ]
+            }
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/utc"
+        }
+      },
+      "required": [
+        "actorId",
+        "action",
+        "request",
+        "requestSha256",
+        "result",
+        "createdAt"
+      ]
+    },
+    "commandPayload": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/configureCommandPayload"
+        },
+        {
+          "$ref": "#/$defs/startCommandPayload"
+        },
+        {
+          "$ref": "#/$defs/resumeCommandPayload"
+        },
+        {
+          "$ref": "#/$defs/cancelCommandPayload"
+        }
+      ]
+    },
+    "commandRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "recordType": {
+          "const": "command"
+        },
+        "recordId": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/rowVersion"
+        },
+        "payload": {
+          "$ref": "#/$defs/commandPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "recordId",
+        "target",
+        "rowVersion",
+        "payload"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "const": "history"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": {
+                  "request": {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "history"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "result": {
+                    "properties": {
+                      "result": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "history"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "record": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "history"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "const": "soe"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": {
+                  "request": {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "soe"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "result": {
+                    "properties": {
+                      "result": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "soe"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "record": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "soe"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "const": "eventInputs"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": {
+                  "request": {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "eventInputs"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "result": {
+                    "properties": {
+                      "result": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "eventInputs"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "record": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "eventInputs"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "const": "recoveryObservations"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": {
+                  "request": {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "recoveryObservations"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "result": {
+                    "properties": {
+                      "result": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "recoveryObservations"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "record": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "const": "recoveryObservations"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "commandResponse": {
+      "$ref": "#/$defs/commandRecord"
+    },
+    "consumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "consumerId": {
+          "$ref": "#/$defs/id"
+        },
+        "nextSequence": {
+          "$ref": "#/$defs/positive"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/positive"
+        },
+        "checkpointSha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "consumerId",
+        "nextSequence",
+        "rowVersion",
+        "checkpointSha256"
+      ]
+    },
+    "fixedInterval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ownerKind": {
+          "$ref": "#/$defs/id"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/id"
+        },
+        "fromSequence": {
+          "$ref": "#/$defs/positive"
+        },
+        "throughSequence": {
+          "$ref": "#/$defs/positive"
+        },
+        "state": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "ownerKind",
+        "ownerId",
+        "fromSequence",
+        "throughSequence",
+        "state"
+      ]
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "maxItems": 10000
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retainedFrom": {
+          "$ref": "#/$defs/positive"
+        },
+        "sourceNextSequence": {
+          "$ref": "#/$defs/positive"
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/consumer"
+          },
+          "maxItems": 16
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixedInterval"
+          },
+          "maxItems": 10000
+        },
+        "proofSha256": {
+          "$ref": "#/$defs/optionalSha256"
+        },
+        "blockers": {
+          "$ref": "#/$defs/blockers"
+        },
+        "complete": {
+          "$ref": "#/$defs/boolean"
+        }
+      },
+      "required": [
+        "retainedFrom",
+        "sourceNextSequence",
+        "consumers",
+        "intervals",
+        "proofSha256",
+        "blockers",
+        "complete"
+      ]
+    },
+    "pointHead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "$ref": "#/$defs/boolean"
+        },
+        "retentionDays": {
+          "$ref": "#/$defs/days"
+        },
+        "rowVersion": {
+          "$ref": "#/$defs/uint64"
+        },
+        "retainedFrom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/instant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "retentionDays",
+        "rowVersion",
+        "retainedFrom"
+      ]
+    },
+    "producerProtection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "running",
+            "sealed",
+            "interrupted",
+            "archived"
+          ]
+        },
+        "protectedFrom": {
+          "$ref": "#/$defs/instant"
+        },
+        "minimumAcceptedAt": {
+          "$ref": "#/$defs/instant"
+        },
+        "unclean": {
+          "$ref": "#/$defs/boolean"
+        },
+        "lastFailureCode": {
+          "$ref": "#/$defs/optionalId"
+        }
+      },
+      "required": [
+        "state",
+        "protectedFrom",
+        "minimumAcceptedAt",
+        "unclean",
+        "lastFailureCode"
+      ]
+    },
+    "rawCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/positive"
+        },
+        "through": {
+          "$ref": "#/$defs/positive"
+        },
+        "rows": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,2}|1000)$(?![\\s\\S])"
+        },
+        "bytes": {
+          "$ref": "#/$defs/uint64"
+        },
+        "frozen": {
+          "const": false
+        }
+      },
+      "required": [
+        "from",
+        "through",
+        "rows",
+        "bytes",
+        "frozen"
+      ]
+    },
+    "pointCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/instant"
+        },
+        "through": {
+          "$ref": "#/$defs/instant"
+        },
+        "rows": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,2}|1000)$(?![\\s\\S])"
+        },
+        "bytes": {
+          "$ref": "#/$defs/uint64"
+        },
+        "frozen": {
+          "const": false
+        }
+      },
+      "required": [
+        "from",
+        "through",
+        "rows",
+        "bytes",
+        "frozen"
+      ]
+    },
+    "rawInspection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "target": {
+          "$ref": "#/$defs/rawTarget"
+        },
+        "policy": {
+          "$ref": "#/$defs/policyRecord"
+        },
+        "head": {
+          "$ref": "#/$defs/rawHeadRecord"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/dependencies"
+        },
+        "candidate": {
+          "$ref": "#/$defs/rawCandidate"
+        },
+        "cleanupEligible": {
+          "$ref": "#/$defs/boolean"
+        },
+        "blockers": {
+          "$ref": "#/$defs/blockers"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "target",
+        "policy",
+        "head",
+        "dependencies",
+        "candidate",
+        "cleanupEligible",
+        "blockers"
+      ]
+    },
+    "pointInspection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "target": {
+          "$ref": "#/$defs/pointTarget"
+        },
+        "policy": {
+          "$ref": "#/$defs/policyRecord"
+        },
+        "head": {
+          "$ref": "#/$defs/pointHead"
+        },
+        "candidate": {
+          "$ref": "#/$defs/pointCandidate"
+        },
+        "cleanupEligible": {
+          "$ref": "#/$defs/boolean"
+        },
+        "blockers": {
+          "$ref": "#/$defs/blockers"
+        },
+        "producerProtection": {
+          "$ref": "#/$defs/producerProtection"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "target",
+        "policy",
+        "head",
+        "candidate",
+        "cleanupEligible",
+        "blockers"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "const": "soe"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "producerProtection"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "inspectResponse": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/rawInspection"
+        },
+        {
+          "$ref": "#/$defs/pointInspection"
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "cleanupEligible": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "blockers": {
+                "maxItems": 0
+              },
+              "policy": {
+                "properties": {
+                  "payload": {
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "publicRecord": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/policyRecord"
+        },
+        {
+          "$ref": "#/$defs/taskRecord"
+        },
+        {
+          "$ref": "#/$defs/chunkRecord"
+        },
+        {
+          "$ref": "#/$defs/rawHeadRecord"
+        },
+        {
+          "$ref": "#/$defs/commandRecord"
+        }
+      ]
+    }
+  }
+}

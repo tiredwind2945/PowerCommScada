@@ -1,0 +1,1 @@
+CREATE INDEX ix_calc_op_revision ON project_calculation_operations(revision_id, created_at)

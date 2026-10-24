@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX uq_retention_producer_sequence ON history_retention_producer_inputs(producer_id,producer_sequence)

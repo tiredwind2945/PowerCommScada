@@ -7,6 +7,27 @@ import subprocess
 import tempfile
 
 
+def check_forward_control_options(executable: Path) -> None:
+    """Read-only CLI checks must reject opt-ins before opening any journal."""
+    help_result = subprocess.run([str(executable), "--help"], capture_output=True, text=True, timeout=10)
+    assert help_result.returncode == 0, help_result.stderr
+    for option in ("--control-protocol-automatic", "--control-protocol-release"):
+        assert option in help_result.stdout, option
+    with tempfile.TemporaryDirectory(prefix="powercomm-control-options-") as temporary:
+        journal = Path(temporary) / "protocol.sqlite"
+        cases = [(["--control-protocol-automatic"], "Automatic protocol and release require explicit protocol journal"),
+                 (["--control-protocol-release"], "Automatic protocol and release require explicit protocol journal"),
+                 (["--control-protocol-automatic", "--control-protocol-release"], "Automatic protocol and release require explicit protocol journal"),
+                 (["--scada-host", "127.0.0.1", "--control-protocol-automatic"], "Automatic protocol and release require explicit protocol journal"),
+                 (["--scada-host", "127.0.0.1", "--control-protocol-release"], "Automatic protocol and release require explicit protocol journal"),
+                 (["--control-protocol-journal", str(journal), "--control-protocol-automatic", "--control-protocol-release"], "Protocol control requires managed SCADA mode")]
+        for args, diagnostic in cases:
+            result = subprocess.run([str(executable), *args], capture_output=True, text=True, timeout=10)
+            assert result.returncode == 2, (args, result.returncode, result.stderr)
+            assert diagnostic in result.stderr, (args, result.stderr)
+            assert not journal.exists(), args
+
+
 def check_removed_build_inputs(source: Path) -> None:
     """Obsolete selectors/caches must fail before dependency discovery."""
     for value in ("FORWARD", "SCADA", "SCADA_SERVER", "UNSUPPORTED", ""):
@@ -54,6 +75,8 @@ def check(build: Path, source: Path, configuration: str = "") -> None:
             artifacts = [build / artifact["path"] for artifact in product.get("artifacts", [])]
             executable = next((artifact for artifact in artifacts if artifact.is_file()), None)
             assert executable is not None, f"Build the executable first: {name} ({configured['name']})"
+            if name == "powercommforwarder":
+                check_forward_control_options(executable.resolve())
         for target in targets.values():
             if not target["name"].startswith("powercommforwarder"):
                 continue
@@ -69,7 +92,7 @@ def check(build: Path, source: Path, configuration: str = "") -> None:
                 details = json.loads((reply / metadata["jsonFile"]).read_text())
                 pending.extend(d["id"] for d in details.get("dependencies", []) if d["id"] in targets)
     check_removed_build_inputs(source)
-    print("Unified product: both executables, Forward dependency isolation, legacy-input rejection passed")
+    print("Unified product: both executables, Forward dependency isolation, explicit control CLI prerequisites, and legacy-input rejection passed")
 
 
 if __name__ == "__main__":

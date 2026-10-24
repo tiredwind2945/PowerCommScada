@@ -52,18 +52,21 @@ public:
         project::PublicationTask task, QString rawSessionToken);
     QFuture<PublicationDispatchStartResult> reconcile(
         project::PublicationTask task, QString rawSessionToken);
+    QFuture<PublicationDispatchStartResult> startBatchMember(project::PublicationTask task,QString rawSessionToken);
     void stop();
     void resume();
     PublicationDispatchMetrics metrics() const;
 
 signals:
     void aboutToActivate(const QString &projectId);
+    void batchMemberApplied(const project::PublicationTask &,const QJsonObject &proof);
+    void batchMemberBlocked(const QString &publicationId,const QString &diagnostic);
 
 private:
     QFuture<PublicationDispatchStartResult> enqueue(
-        project::PublicationTask task, QString rawSessionToken, bool reconcile);
+        project::PublicationTask task, QString rawSessionToken, bool reconcile,bool deferCommit=false);
     PublicationDispatchStartResult startOnThread(
-        const project::PublicationTask &task, QString rawSessionToken, bool reconcile);
+        const project::PublicationTask &task, QString rawSessionToken, bool reconcile,bool deferCommit=false);
 
     identity::BoundedAuthenticationWorker &m_identity;
     project::BoundedPublicationPreparationWorker &m_publications;

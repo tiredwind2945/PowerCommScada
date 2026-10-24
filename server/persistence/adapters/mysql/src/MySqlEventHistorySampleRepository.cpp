@@ -2,13 +2,14 @@
 #include "powercommscada/integration/forward/EventHistorySampleCodec.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "EventPersistencePrivate.h"
+#include "HistoryRetentionPrivate.h"
 #include <QJsonDocument>
 namespace powercommscada::persistence::mysql {
 using namespace event_storage;
 namespace {
 bool before(realtime::UtcInstant a,realtime::UtcInstant b) { return a.seconds<b.seconds || (a.seconds==b.seconds && a.nanos<b.nanos); }
 }
-class MySqlEventHistorySampleRepository::Impl : public Connection {};
+class MySqlEventHistorySampleRepository::Impl : public Connection { public: bool readSnapshot = false; };
 MySqlEventHistorySampleRepository::MySqlEventHistorySampleRepository(std::unique_ptr<Impl> p):m_impl(std::move(p)) {}
 MySqlEventHistorySampleRepository::~MySqlEventHistorySampleRepository()=default;
 DbResult<std::unique_ptr<MySqlEventHistorySampleRepository>> MySqlEventHistorySampleRepository::connect(const MySqlProbeConfig &config,QStringView password) {
@@ -16,10 +17,22 @@ DbResult<std::unique_ptr<MySqlEventHistorySampleRepository>> MySqlEventHistorySa
     auto p=std::make_unique<Impl>();if(!p->open(config,password)) return R::failure(error());
     return R::success(std::unique_ptr<MySqlEventHistorySampleRepository>(new MySqlEventHistorySampleRepository(std::move(p))));
 }
+DbResult<void> MySqlEventHistorySampleRepository::beginReadSnapshot() {
+    using R=DbResult<void>;
+    const auto access=m_impl->owner.verifyAccess(QStringLiteral("event-history-snapshot"));
+    if(!access) return R::failure(access.error());
+    if(m_impl->readSnapshot) return R::failure(error(DbErrorCode::Conflict));
+    QSqlQuery query(m_impl->db);
+    if(!query.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        ||!query.exec(QStringLiteral("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")))
+        return R::failure(sqlError(query.lastError()));
+    m_impl->readSnapshot=true;return R::success();
+}
 DbResult<void> MySqlEventHistorySampleRepository::appendBatch(const QVector<history::EventHistorySample> &samples) {
     using R=DbResult<void>;
     const auto access=m_impl->owner.verifyAccess(QStringLiteral("event-history"));
     if(!access) return R::failure(access.error());
+    if(m_impl->readSnapshot) return R::failure(error(DbErrorCode::Conflict));
     if(samples.size()>100) return R::failure(error(DbErrorCode::InvalidData));
     if(samples.isEmpty()) return R::success();
     QVector<QByteArray> encoded;QVector<integration::forward_::ForwardEvent> events;
@@ -33,6 +46,11 @@ DbResult<void> MySqlEventHistorySampleRepository::appendBatch(const QVector<hist
     }
     auto &db=m_impl->db;if(!db.transaction()) return R::failure(error());
     auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
+    const auto retentionGuard=history_retention::lockGuard(db);if(!retentionGuard)return fail(retentionGuard.error());
+    for(qsizetype i=0;i<samples.size();++i) {
+        const auto allowed=history_retention::allowAppend(db,{samples[i].stream.projectId,*events[i].pointId,QStringLiteral("soe")},events[i].receivedTime);
+        if(!allowed)return fail(allowed.error());
+    }
     for(qsizetype i=0;i<samples.size();++i) {
         const auto &s=samples[i];const auto &event=events[i];
         QSqlQuery existing(db);

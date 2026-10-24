@@ -4,6 +4,8 @@
 #include "managedconfigsnapshot.h"
 #include "managedpointsource.h"
 #include "soeeventcollector.h"
+#include "../../infrastructure/durableobservationqueue.h"
+#include <QElapsedTimer>
 #include "../../runtime/forwardruntimehost.h"
 
 #include <QObject>
@@ -36,9 +38,20 @@ public:
                  std::shared_ptr<PowerComm::App::EndpointFactory> factory = {},
                  QString *error = nullptr);
     void revokeSession();
+    bool derivedInputsAvailable()const{return ForwardRuntimeHost::externalInputsAvailable();}
+    QJsonObject acceptDerivedInput(const QJsonObject &input){return m_host.acceptDerivedInput(input);}
+    void invalidateDerivedInputs(){m_host.invalidateDerivedInputs();}
     bool isApplying() const { return m_activating || m_restoring; }
     DurableEventQueue *eventQueue() const { return m_eventQueue; }
     void setEventQueue(DurableEventQueue *queue);
+    void setObservationQueue(DurableObservationQueue *queue);
+    DurableObservationQueue *observationQueue()const{return m_observationQueue;}
+    QJsonObject observationFence();
+    bool enableObservationMono();
+    bool observationMonoSupported()const{return m_observationQueue&&!m_pointSource.bindings().isEmpty()&&m_pointSource.bindings().size()<=128;}
+    bool observationMonoAvailable()const{return m_observationQueue&&m_observationQueue->status()["recordSchemaVersion"]==QJsonValue(2)&&m_observationQueue->status()["captureActive"].toBool();}
+    bool recoveryCaptureValid()const noexcept{return m_captureValid;}
+    quint64 observationMonotonicNanos()const{return m_observationClock.isValid()?quint64(m_observationClock.nsecsElapsed()):0;}
     QString captureId() const { return m_captureId; }
     quint64 captureFailureGeneration() const { return m_captureFailureGeneration; }
     bool canRecoveryAnchor() const;
@@ -62,7 +75,7 @@ private:
     void activationFailed();
     bool attachCapture(const QString &projectId, const QString &nodeId,
                        const QString &revision);
-    void invalidateCapture();
+    void invalidateCapture(const char *reason="CAPTURE_REPLACED_OR_REVOKED");
     bool isPendingOutputSnapshot(const PowerComm::App::AppError &error);
     enum class Transition { None, StopCandidate, StartCandidate, StopRollback, StartRollback };
     Transition m_transition = Transition::None;
@@ -87,11 +100,18 @@ private:
     QString m_activeProjectId;
     ManagedPointSource m_pointSource;
     QPointer<DurableEventQueue> m_eventQueue;
+    QPointer<DurableObservationQueue> m_observationQueue;
+    QElapsedTimer m_observationClock;
+    QTimer m_observationTimer;
+    bool m_observationMonoEnabled=false;
+    QHash<QString,QJsonObject> m_observationSourceTimes;
+    QString m_monotonicEpoch;
     SoeEventCollector m_eventCollector;
     QString m_captureId;
     quint64 m_captureFailureGeneration = 0;
     qint64 m_captureQueueFailureGeneration = 0;
     bool m_captureValid = false;
+    QMetaObject::Connection m_observationFailureConnection;
     QMetaObject::Connection m_queueFailureConnection;
 };
 

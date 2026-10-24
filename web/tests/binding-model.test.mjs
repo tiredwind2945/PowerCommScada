@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {IEC104_INPUT_TYPES, IEC104_OUTPUT_TYPES, inputTypeIds, outputTypeIds, iec104TypeLabel, iec104TypeOptions, validateAddress} from '../shared/binding-ui/model.mjs';
 
 test('input and output TypeIds match existing versioned binding capability', () => {
-  assert.deepEqual(IEC104_INPUT_TYPES, [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 21, 30, 31, 34, 35, 36]);
+  assert.deepEqual(IEC104_INPUT_TYPES, [1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 21, 30, 31, 34, 35, 36, 37]);
   assert.deepEqual(IEC104_OUTPUT_TYPES, [1, 13]);
   assert.equal(inputTypeIds, IEC104_INPUT_TYPES);
   assert.equal(outputTypeIds, IEC104_OUTPUT_TYPES);

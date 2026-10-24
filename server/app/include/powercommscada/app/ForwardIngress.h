@@ -1,15 +1,20 @@
 #pragma once
 
 #include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/ForwardNodeConnectionMonitor.h"
+#include "powercommscada/app/ForwardChannelStateMonitor.h"
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
 #include "powercommscada/project/PublicationTask.h"
+#include "powercommscada/project/PublicationBatch.h"
 #include "powercommscada/realtime/PointCheckpoint.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
 
 #include "powercommscada/event/IEventInboxRepository.h"
+#include "powercommscada/alarm/IRecoveryObservationRepository.h"
 #include <QHash>
 #include <QPointer>
 #include <QThreadPool>
+#include <QDeadlineTimer>
 #include <functional>
 
 namespace powercommscada::app {
@@ -35,12 +40,18 @@ public:
             QStringView revisionId, QString *error)>;
     using EventPersister = std::function<std::optional<event::EventReceipt>(const QByteArray &)>;
     void setEventPersister(EventPersister persist) { m_eventPersister = std::move(persist); }
+    using RecoveryObservationPersister=std::function<std::optional<alarm::RecoveryObservationReceipt>(const QByteArray &)>;
+    bool setRecoveryObservationPersister(RecoveryObservationPersister);
+    using ObservationBoundaryPersister=std::function<persistence::DbResult<bool>(const QJsonObject &)>;
+    bool setObservationBoundaryPersister(ObservationBoundaryPersister);
     using AlarmAnchorPersister = std::function<bool(const integration::forward_::AlarmRecoveryAnchor &,
         const realtime::PointPartitionSnapshot &)>;
     bool setAlarmAnchorPersister(AlarmAnchorPersister persist);
     // Configuration is frozen while listening. Anchor support is additionally
     // derived from the actual persister, never just this advertised set.
     bool setSupportedOptionalCapabilities(QSet<QString> capabilities);
+    using ConnectionObserver = std::function<void(const QString &, const QString &, const QString &, const ForwardNodeConnectionObservation &)>;
+    bool setConnectionObserver(ConnectionObserver observer);
     explicit ForwardIngress(QObject *parent = nullptr);
     bool start(const AppConfig::ForwardIngressSettings &settings,
                const QHash<QString, QString> &activeRevisions,
@@ -50,6 +61,11 @@ public:
                PointCheckpointService *checkpointService = nullptr,
                HistoryPoliciesLoader historyPoliciesLoader = {});
     void stop();
+    void setChannelObserver(std::function<void(const QString &,const QString &,const QString &)> observer) { m_channelObserver=std::move(observer); }
+    ForwardNodeConnectionObservation nodeConnection(QStringView node) const { return m_connections.read(node); }
+    QJsonObject channelState(QStringView node,QStringView project,QStringView revision,QStringView channel) const
+    { return m_channelStates.read(node,project,revision,channel); }
+    ForwardChannelStateMonitor::Stats channelStateStats()const{return m_channelStates.stats();}
     quint16 listeningPort() const { return m_server.serverPort(); }
     QPointer<integration::forward_::ForwardTlsSession> activeSession(
         QStringView nodeId) const;
@@ -62,6 +78,7 @@ public:
     // Called on the ingress thread only after the single-node database commit
     // returns a durable Completed task. Existing sessions must re-handshake.
     bool adoptCommittedSingleNode(const project::PublicationTask &task);
+    bool adoptCommittedBatch(const project::PublicationBatch &batch);
 
 signals:
     void committedBindingsInstalled(const QString &projectId, const QString &revisionId, bool ready);
@@ -78,6 +95,7 @@ signals:
         const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
+    void persistObservationBoundary(QPointer<integration::forward_::ForwardTlsSession>,QString node,QJsonObject,quint64 generation,QDeadlineTimer);
     void onPeer(transport::QtTlsFrameConnection *connection);
     std::optional<QHash<QString, integration::forward_::TrustedSnapshotBinding>>
     loadPublishedBindings(QStringView projectId, QStringView nodeId,
@@ -88,7 +106,15 @@ private:
     std::optional<realtime::PointCheckpoint> loadStoredCheckpoint(
         QStringView projectId, QStringView nodeId, QString *error);
 
+    ForwardNodeConnectionMonitor m_connections;
+    ForwardChannelStateMonitor m_channelStates;
+    std::function<void(const QString &,const QString &,const QString &)> m_channelObserver;
+    ConnectionObserver m_connectionObserver;
     EventPersister m_eventPersister;
+    RecoveryObservationPersister m_observationPersister;
+    qsizetype m_pendingObservations=0;
+    ObservationBoundaryPersister m_observationBoundaryPersister;
+    qsizetype m_pendingObservationBoundaries=0;
     AlarmAnchorPersister m_alarmAnchorPersister;
     QSet<QString> m_supportedOptionalCapabilities;
     qsizetype m_pendingEvents = 0;

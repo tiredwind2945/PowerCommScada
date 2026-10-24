@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QThread>
 #include <QTimer>
+#include <atomic>
 namespace PowerCommForwarder::Scada {
 struct ProtocolExecutionRequest {
     Infrastructure::ProtocolControlIntent intent;
@@ -30,8 +31,12 @@ public:
         Authorizer authorize,FinalGuard finalGuard,bool enabled=false,QObject *parent=nullptr);
     ~ProtocolControlExecutor() override;
     bool start();
+    bool setJournalContext(QString projectId,QString revisionId);
     void stop();
     bool submit(ProtocolExecutionRequest request);
+    QFuture<Infrastructure::ProtocolJournalResult> queryJournal(QString project,QString command);
+    QFuture<Infrastructure::ProtocolJournalResult> releaseJournal(QJsonObject request,QDateTime grantUntil,
+        std::shared_ptr<std::atomic_bool> current);
     bool healthy() const {return m_healthy;}
     bool busy() const {return m_active;}
     quint64 rejectedCount() const {return m_rejected;}
@@ -51,6 +56,7 @@ private:
     void check();
     QPointer<PowerComm::App::ProjectRuntime> m_runtime;
     QString m_journal;
+    QString m_journalProject,m_journalRevision;
     Authorizer m_authorize;
     FinalGuard m_guard;
     bool m_enabled=false,m_started=false,m_healthy=false,m_active=false,m_storageBusy=false,m_finishing=false;

@@ -22,6 +22,7 @@ struct State {
     bool revokeDuringRead = false;
     bool changed = false;
     bool budget = false;
+    bool revokeDependencyDuringVerify = false;
     int authenticationAgeMillis = 0;
     std::atomic<bool> wrongThread{false};
     std::atomic<int> snapshotReads{0};
@@ -66,6 +67,7 @@ public:
         return okay(m_state->snapshot);
     }
     persistence::DbResult<void> verifyBaseline(const project::Project &) override {
+        if(m_state->revokeDependencyDuringVerify){QMutexLocker lock(&m_state->mutex);m_state->auth.bindings={grant("history.read",identity::ScopeType::Point,"point-2")};}
         return m_state->changed ? persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict, {}, {}, false})
             : persistence::DbResult<void>::success();
     }
@@ -109,6 +111,7 @@ QJsonObject json(const transport::HttpResponse &response) { return QJsonDocument
 class RuntimeCatalogHttpTest final : public QObject {
     Q_OBJECT
 private slots:
+    void calculatedDirectoryRequiresOneDependencyGrantAndFinalRecheck();
     void ancestorReadFiltersBeforePaginationAndFencesOldResponse();
     void equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory();
     void pointScopeProjectDiscoveryAndNoScopeUnion();
@@ -118,6 +121,19 @@ private slots:
     void malformedQueriesAndExplicitBudget();
     void canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource();
 };
+void RuntimeCatalogHttpTest::calculatedDirectoryRequiresOneDependencyGrantAndFinalRecheck()
+{
+    auto state=initial();auto &point=state->snapshot.points[1];point.calculated=true;point.sourceStatus="calculated";point.sources.clear();point.calculationDependencies={"point-1"};
+    state->auth.bindings={grant("history.read",identity::ScopeType::Point,"point-1"),grant("history.read",identity::ScopeType::Point,"point-2")};
+    identity::BoundedAuthenticationWorker auth([state](QString *){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    const auto input=request(*state,"purpose=history&projectId=project-1&exactPointId=point-2");
+    auto answer=api.points(input);answer.waitForFinished();QCOMPARE(answer.result().status,200);QVERIFY(json(answer.result())["points"].toArray().isEmpty());
+    state->auth.bindings={grant("history.read",identity::ScopeType::Project,"project-1")};
+    answer=api.points(input);answer.waitForFinished();QCOMPARE(answer.result().status,200);const auto row=json(answer.result())["points"].toArray()[0].toObject();QCOMPARE(row["sourceStatus"].toString(),QStringLiteral("calculated"));QVERIFY(row["sources"].toArray().isEmpty());QVERIFY(row["canReadHistory"].toBool());
+    state->revokeDependencyDuringVerify=true;answer=api.points(input);answer.waitForFinished();QCOMPARE(answer.result().status,403);
+    api.stop();auth.stop();
+}
 void RuntimeCatalogHttpTest::equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory()
 {
     auto state = initial(); state->snapshot.points.clear(); state->snapshot.channels.clear();

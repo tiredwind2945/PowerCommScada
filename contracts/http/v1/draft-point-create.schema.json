@@ -70,6 +70,10 @@
     "inputProtocol": {
       "const": "iec61850",
       "description": "Explicit MMS point definition; empty104Inputs requires this declaration and a separately reviewed advanced node artifact."
+    },
+    "sourceKind": {
+      "const": "unbound",
+      "description": "Explicit unbound logical point intent. No acquisition protocol, binding or calculated definition is created; configure the calculation separately in the same draft."
     }
   },
   "$defs": {
@@ -79,6 +83,9 @@
     }
   },
   "allOf": [
+    {
+      "not": {"required": ["sourceKind", "inputProtocol"]}
+    },
     {
       "if": {
         "properties": {
@@ -104,9 +111,16 @@
         }
       },
       "else": {
-        "properties": {
-          "iec104Inputs": {
-            "minItems": 1
+        "if": {"required": ["sourceKind"]},
+        "then": {
+          "properties": {
+            "iec104Inputs": {"maxItems": 0},
+            "type": {"enum": ["single_point", "analog"]}
+          }
+        },
+        "else": {
+          "properties": {
+            "iec104Inputs": {"minItems": 1}
           }
         }
       }

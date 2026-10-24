@@ -31,9 +31,9 @@ ForwardPublicationCoordinator::ForwardPublicationCoordinator(
     BoundedPublicationPreparationWorker &publications,
     const integration::forward_::IRuntimeModelValidator &validator,
     ForwardIngress *ingress,
-    QObject *parent)
+    QObject *parent,bool deferCommit)
     : QObject(parent), m_identity(identity), m_publications(publications),
-      m_validator(validator), m_ingress(ingress) {}
+      m_validator(validator), m_ingress(ingress),m_deferCommit(deferCommit) {}
 
 ForwardPublicationCoordinator::~ForwardPublicationCoordinator()
 {
@@ -163,7 +163,7 @@ void ForwardPublicationCoordinator::sendPrepare(
     m_dispatch = std::make_unique<ForwardPublicationDispatch>(m_validator);
     m_recorder = std::make_unique<ForwardPublicationResultRecorder>(
         *m_dispatch, m_publications, m_reserved,
-        source.publication.projectRowVersion);
+        source.publication.projectRowVersion,nullptr,m_deferCommit);
     connect(m_recorder.get(), &ForwardPublicationResultRecorder::prepared,
             this, [this](const PublicationTask &) {
         if (m_phase == Phase::WaitingPrepared) check(Phase::PreparedCheck);
@@ -287,6 +287,12 @@ void ForwardPublicationCoordinator::finish(const PublicationTask &task)
     if (m_phase == Phase::Finished) return;
     m_phase = Phase::Finished;
     clearToken();
+    if(m_deferCommit&&task.status==PublicationTaskStatus::NodeAppliedPendingCommit){
+        if(!m_session||!m_session->welcome()||m_dispatch->actualRevision()!=task.revisionId){emit blocked(QStringLiteral("PUBLICATION_BATCH_APPLIED_SESSION_LOST"));return;}
+        const auto &w=*m_session->welcome();
+        const QJsonObject proof{{"kind","appliedReceipt"},{"projectId",task.projectId},{"nodeId",task.nodeId},{"instanceId",w.instanceId},{"sessionEpoch",QString::number(w.sessionEpoch)},{"configRevision",task.revisionId},{"publicationId",task.publicationId},{"modelSha256",QString::fromLatin1(task.modelSha256)},{"committed",true},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+        emit batchMemberApplied(task,proof);m_session->revoke();emit terminal(task);return;
+    }
     if (task.status == PublicationTaskStatus::Completed && m_ingress
         && !m_ingress->adoptCommittedSingleNode(task)) {
         if (m_session) m_session->revoke();

@@ -530,6 +530,10 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         if (update || object.value("inputProtocol")!="iec61850") return std::nullopt;
         allowed.insert("inputProtocol");
     }
+    if (object.contains("sourceKind")) {
+        if (update || object.value("sourceKind")!="unbound" || object.contains("inputProtocol")) return std::nullopt;
+        allowed.insert("sourceKind");
+    }
     if (object.size() != allowed.size()
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1"))) return std::nullopt;
@@ -573,10 +577,11 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
             && point.type != project::LogicalPointType::Analog))
         return std::nullopt;
     const auto inputs = object.value(QStringLiteral("iec104Inputs")).toArray();
-    if ((object.value("inputProtocol")=="iec61850" && (!inputs.isEmpty()
+    const bool explicitlyUnbound=object.value("sourceKind")=="unbound";
+    if (((object.value("inputProtocol")=="iec61850" || explicitlyUnbound) && (!inputs.isEmpty()
             || (point.type != project::LogicalPointType::SinglePoint
                 && point.type != project::LogicalPointType::Analog)))
-        || (!update && inputs.isEmpty() && object.value("inputProtocol")!="iec61850")
+        || (!update && inputs.isEmpty() && object.value("inputProtocol")!="iec61850" && !explicitlyUnbound)
         || !project::decodeIec104InputBindings(
             QJsonDocument(inputs).toJson(QJsonDocument::Compact),
             &point.iec104Inputs)) return std::nullopt;

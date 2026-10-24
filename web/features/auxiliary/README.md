@@ -98,3 +98,5 @@ PDF派生的已发布图片场景，即使没有设备定位或`cadBackground`�
 多信号事件对照：`equipment-event-comparison.mjs` 在全部角色读前/读后核对目录，按去重点均分100条预算，验证并稳定排列原始SOE，不合成全局分页或过程因果。`EquipmentEventComparison.jsx` 接同一正式详情插槽，沿15秒前台复核、30秒总超时及取消机制；`EquipmentEventRecord.jsx` 与原单角色SOE共用完整原始来源展示。`EquipmentRecords.jsx` 可携角色/时间窗切回单点分页并恢复键盘焦点。客户端 history 的可选单页 limit 默认100，新对照最多4点；事件API和权限不变。隔离验证入口为 `web/tests/equipment-event-comparison.html`，见[验证记录](../../../docs/architecture/第三批多信号事件对照验证-2026-10-18.md)。
 
 关联监视：`monitoring-links.mjs` 从稳定设备引用建立同站正向/反向索引，按4台分页生成已配置角色点集；当前值与品质不进入元数据范围键。`EquipmentMonitoringLinks.jsx` 接正式设备详情的同一React插槽，默认折叠，显式打开后读取当前页角色；未配、未知、已确认离线与告警判定分别展示。关系/角色绑定改变时收起，原配置恢复不自动重开；最近一级返回保留来源页。原生适配器拒绝跨工程/修订/设备/打开代次/范围键、页外及无关点回调，关闭立即恢复页面点集。通过既有逐点目录/点集/WS授权，32引用/1024预算，无新API或媒体请求。隔离入口 `web/tests/monitoring-links{,-view}.html`，见[专项记录](../../../docs/architecture/第三批视频巡视关联监视验证-2026-10-18.md)。
+
+2026-10-21 内置模板版本：卡片定义已改从共用JSON读取，旧v1兼容，显式实例/v2按角色ID和本地槽ID解释原单点极性；投影、角色检查与告警覆盖建议同步。采用/升级首切片见[接口](../../../docs/interfaces/设备模板版本与迁移.md)，不外推完整设备模板库和策略迁移。

@@ -11,6 +11,7 @@ struct EventConsumerCheckpoint {
     quint64 nextSequence = 1;
     quint64 rowVersion = 0;
     QByteArray stateBytes;
+    quint64 retainedFrom = 1; // Retained-input baseline, never a replay surrogate.
 };
 struct EventConsumerPage { EventConsumerCheckpoint checkpoint; QJsonArray events; };
 class IEventConsumerRepository {

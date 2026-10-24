@@ -17,7 +17,7 @@ try{
   const directory={projectId:'p',stations:[{stationId:'s',code:'S',name:'刷新回归站'}],areas:[],equipment};
   const snapshot=()=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
   let rendered=0,visibleChanges=0;
-  const page=mountAuxiliaryPrototype(host,{snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onRendered(){rendered++;},onVisiblePoints(){visibleChanges++;}});
+  const page=mountAuxiliaryPrototype(host,{linkageRuntime:true,snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onRendered(){rendered++;},onVisiblePoints(){visibleChanges++;}});
   host.querySelector('[data-view="fire"]').click();host.querySelector('[data-mode="cards"]').click();
   const header=host.querySelector('.topbar'),nav=host.querySelector('.bottom-navigation'),input=host.querySelector('[data-input="device-search"]'),row=host.querySelector('tbody tr'),detail=row.querySelector('[data-device]');
   const observer=new MutationObserver(()=>{});observer.observe(host,{subtree:true,childList:true});
@@ -65,6 +65,12 @@ try{
   check('设备事件插槽在实时刷新时保留React内容',originalEvents.isConnected&&originalEvents.contains(query)&&query.value==='保持查询时间');
   writeAuxiliaryHTML(eventHost,'<div data-aux-events-root data-dom-key="device-b"></div>',{patch:true});
   check('切换设备身份后替换事件插槽，不复用旧记录',!originalEvents.isConnected&&!eventHost.firstChild.children.length);eventHost.remove();
+  host.querySelector('.bottom-navigation [data-view="linkage"]').click();
+  const linkageHost=host.querySelector('[data-aux-linkage-root]'),linkageOwned=document.createElement('input');linkageOwned.value='原运行ID';linkageHost.append(linkageOwned);
+  for(let i=0;i<5;i++)page.update(snapshot());
+  check('已注入联动入口复用稳定插槽，实时刷新保留原运行和React内容',linkageHost===host.querySelector('[data-aux-linkage-root]')&&linkageOwned.isConnected&&linkageOwned.value==='原运行ID'&&!host.querySelector('[aria-label="联动接入状态"]'));
+  host.querySelector('.bottom-navigation [data-view="overview"]').click();
+  check('离开联动页拆卸动作宿主，不能在隐藏入口继续申请',!linkageHost.isConnected&&!linkageOwned.isConnected);
   const assets=document.createElement('div');host.append(assets);let resolved=0;
   const write=()=>writeAuxiliaryHTML(assets,'<img src="aux-asset:station.svg"><details><summary>身份</summary><p>设备</p></details>',{patch:true,resolveAsset(){resolved++;return 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E';}});
   write();assets.querySelector('details').open=true;for(let i=0;i<10;i++)write();

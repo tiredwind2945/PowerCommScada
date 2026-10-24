@@ -6,6 +6,7 @@
 #include <powercomm/iec61850/iec61850types.h>
 
 #include <cmath>
+#include <limits>
 
 namespace PowerCommForwarder::Scada {
 namespace {
@@ -58,6 +59,15 @@ bool valueFields(const Value &value, int typeId, QJsonObject *fields,
             return fail(error, QStringLiteral("IEC104_DOUBLE_POINT_OUT_OF_RANGE"));
         *fields = {{QStringLiteral("kind"), QStringLiteral("doublePoint")},
                    {QStringLiteral("value"), QString::fromLatin1(states[state])}};
+        return true;
+    }
+    if (typeId == 15 || typeId == 37) {
+        const auto *integer = std::get_if<qint64>(&value);
+        if (!integer || *integer < std::numeric_limits<qint32>::min()
+            || *integer > std::numeric_limits<qint32>::max())
+            return fail(error, QStringLiteral("IEC104_COUNTER_TYPE_OR_RANGE_INVALID"));
+        *fields = {{QStringLiteral("kind"), QStringLiteral("int64")},
+                   {QStringLiteral("value"), QString::number(*integer)}};
         return true;
     }
     if (typeId == 11 || typeId == 12 || typeId == 35) {
@@ -260,12 +270,16 @@ bool PointObservationProjector::projectIec104Update(
         || quality.inaccurate || quality.inconsistent)
         return fail(error, QStringLiteral("IEC104_QUALITY_UNREPRESENTABLE"));
     const auto rawBits = quint8(quality.protocolRawCode.at(0));
-    if (quality.overflow != bool(rawBits & 0x01)
+    const bool counter = address->typeId == 15 || address->typeId == 37;
+    if (counter && (quality.overflow || quality.blocked || quality.substituted
+        || quality.oldData || quality.validity != ((rawBits & 0x80) ? Validity::Bad : Validity::Good)))
+        return fail(error, QStringLiteral("IEC104_BCR_QUALITY_RAW_MISMATCH"));
+    if (!counter && (quality.overflow != bool(rawBits & 0x01)
         || quality.blocked != bool(rawBits & 0x10)
         || quality.substituted != bool(rawBits & 0x20)
         || quality.oldData != bool(rawBits & 0x40)
         || (bool(rawBits & 0x80) != (quality.validity == Validity::Bad))
-        || ((rawBits & 0x71) && quality.validity == Validity::Good))
+        || ((rawBits & 0x71) && quality.validity == Validity::Good)))
         return fail(error, QStringLiteral("IEC104_QUALITY_RAW_MISMATCH"));
     QString validity;
     switch (quality.validity) {
@@ -280,7 +294,7 @@ bool PointObservationProjector::projectIec104Update(
         {QStringLiteral("test"), quality.test},
         {QStringLiteral("substituted"), quality.substituted},
         {QStringLiteral("raw"), QJsonObject{
-             {QStringLiteral("protocol"), QStringLiteral("iec104")},
+             {QStringLiteral("protocol"), counter ? QStringLiteral("iec104-bcr") : QStringLiteral("iec104")},
              {QStringLiteral("bits"), QString::number(rawBits)}}}};
 
     if (event.current.receiveTimestamp.kind != TimestampKind::AbsoluteUtc
@@ -288,6 +302,11 @@ bool PointObservationProjector::projectIec104Update(
         return fail(error, QStringLiteral("RECEIVED_TIME_INVALID"));
     const QDateTime received = event.current.receiveTimestamp.absoluteUtc.toUTC();
     QJsonValue sourceTime(QJsonValue::Null);
+    if (address->typeId == 37 && (!event.current.sourceTimestamp
+        || event.current.sourceTimestamp->precisionBits != 10))
+        return fail(error, QStringLiteral("IEC104_COUNTER_SOURCE_TIME_REQUIRED"));
+    if (address->typeId == 15 && event.current.sourceTimestamp)
+        return fail(error, QStringLiteral("IEC104_COUNTER_UNEXPECTED_SOURCE_TIME"));
     if (event.current.sourceTimestamp) {
         const Timestamp &source = *event.current.sourceTimestamp;
         if (source.kind != TimestampKind::AbsoluteUtc || !source.isValid())
@@ -325,6 +344,9 @@ bool PointObservationProjector::projectIec104Soe(
         || !validId(effectiveConfigRevision.toString())
         || event.current.eventKind != PointEventKind::SequenceOfEvents)
         return fail(error, QStringLiteral("IEC104_SOE_CONTEXT_INVALID"));
+    const auto *address = std::get_if<Iec104Address>(&binding.address);
+    if (address && (address->typeId == 15 || address->typeId == 16 || address->typeId == 37))
+        return fail(error, QStringLiteral("IEC104_COUNTER_NOT_SOE"));
     PointStoreEvent current = event;
     current.current.eventKind = PointEventKind::CurrentValue;
     QJsonObject value;

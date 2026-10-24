@@ -30,3 +30,10 @@ test('quality presentation preserves freshness, test and substituted flags', () 
   scene.elements.push({kind:'breaker',binding:{pointId:'switch'}});
   assert.equal(usesValueLegend(scene),false);
 });
+
+test('counter BCR flags have their own labels and do not imply QDS substituted or stale', () => {
+  const quality={validity:'good',freshness:'fresh',test:false,substituted:false,raw:{protocol:'iec104-bcr',bits:'127'}};
+  assert.equal(qualityLabel(quality),'良好 · BCR 序号 31 · 进位 CY · 调整 CA');
+  assert.equal(qualityLabel({...quality,validity:'bad',raw:{protocol:'iec104-bcr',bits:'255'}}),'无效 · BCR 序号 31 · 进位 CY · 调整 CA · 无效 IV');
+  assert.equal(qualityLabel({...quality,raw:{protocol:'iec104',bits:'127'}}),'良好');
+});

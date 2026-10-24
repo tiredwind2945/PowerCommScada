@@ -41,6 +41,13 @@
         },
         "directory": {
           "$ref": "equipment-directory.schema.json"
+        },
+        "templateApplications": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/templateApplication"
+          }
         }
       },
       "required": [
@@ -161,6 +168,45 @@
         "rowVersion",
         "directory"
       ]
+    },
+    "templateApplication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "equipmentId",
+        "slotId",
+        "mode",
+        "targetId",
+        "expectedPointRowVersion",
+        "replaceHistory"
+      ],
+      "properties": {
+        "equipmentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "slotId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "mode": {
+          "enum": [
+            "alarm",
+            "history"
+          ]
+        },
+        "targetId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "expectedPointRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "replaceHistory": {
+          "type": "boolean"
+        }
+      }
     }
   },
   "$ref": "#/$defs/saveRequest"

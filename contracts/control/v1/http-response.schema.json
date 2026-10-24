@@ -10,6 +10,12 @@
     },
     {
       "$ref": "#/$defs/commandListResponse"
+    },
+    {
+      "$ref": "#/$defs/investigationResponse"
+    },
+    {
+      "$ref": "#/$defs/releaseResponse"
     }
   ],
   "$defs": {
@@ -144,7 +150,9 @@
               "control.read",
               "control.request",
               "control.approve",
-              "control.cancel"
+              "control.cancel",
+              "control.release",
+              "control.release.approve"
             ]
           }
         },
@@ -177,7 +185,9 @@
               "control.read",
               "control.request",
               "control.approve",
-              "control.cancel"
+              "control.cancel",
+              "control.release",
+              "control.release.approve"
             ]
           }
         },
@@ -221,7 +231,9 @@
         "schemaVersion": {
           "enum": [
             1,
-            2
+            2,
+            3,
+            4
           ]
         },
         "enabled": {
@@ -239,9 +251,49 @@
           "items": {
             "$ref": "#/$defs/runtimeState"
           }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "protocolScenes",
+            "automaticProtocolScenes",
+            "investigation",
+            "release"
+          ],
+          "properties": {
+            "protocolScenes": {
+              "type": "boolean"
+            },
+            "automaticProtocolScenes": {
+              "type": "boolean"
+            },
+            "investigation": {
+              "type": "boolean"
+            },
+            "release": {
+              "type": "boolean"
+            }
+          }
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "schemaVersion": {
+                "const": 3
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "simulationOnly": {
+                "const": false
+              }
+            }
+          }
+        },
         {
           "if": {
             "properties": {
@@ -255,6 +307,27 @@
               "simulationOnly": {
                 "const": true
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schemaVersion": {
+                "const": 4
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capabilities"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "capabilities"
+              ]
             }
           }
         }
@@ -293,6 +366,182 @@
           "items": {
             "$ref": "#/$defs/commandView"
           }
+        }
+      }
+    },
+    "investigationResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "commandId",
+        "matched",
+        "releaseEligible",
+        "reasonCode",
+        "evidence",
+        "availableActions"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "commandId": {
+          "$ref": "target-set.schema.json#/$defs/id"
+        },
+        "matched": {
+          "type": "boolean"
+        },
+        "releaseEligible": {
+          "type": "boolean"
+        },
+        "reasonCode": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "evidence": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "availableActions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "control.read",
+              "control.request",
+              "control.approve",
+              "control.cancel",
+              "control.release",
+              "control.release.approve"
+            ]
+          }
+        }
+      }
+    },
+    "releaseOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "operationId",
+        "commandId",
+        "rowVersion",
+        "reviewVersion",
+        "status",
+        "requestedBy",
+        "approvedBy",
+        "deadline",
+        "verificationMethod",
+        "observedState",
+        "evidenceReference",
+        "reason",
+        "reasonCode",
+        "availableActions"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "target-set.schema.json#/$defs/id"
+        },
+        "operationId": {
+          "$ref": "target-set.schema.json#/$defs/id"
+        },
+        "commandId": {
+          "$ref": "target-set.schema.json#/$defs/id"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "reviewVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "status": {
+          "enum": [
+            "awaiting_approval",
+            "applying",
+            "node_released",
+            "completed",
+            "reconciliation_required"
+          ]
+        },
+        "requestedBy": {
+          "$ref": "target-set.schema.json#/$defs/id"
+        },
+        "approvedBy": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "target-set.schema.json#/$defs/id"
+            }
+          ]
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "verificationMethod": {
+          "enum": [
+            "on_site_check",
+            "independent_readback"
+          ]
+        },
+        "observedState": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "evidenceReference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "reasonCode": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "availableActions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "control.read",
+              "control.request",
+              "control.approve",
+              "control.cancel",
+              "control.release",
+              "control.release.approve"
+            ]
+          }
+        }
+      }
+    },
+    "releaseResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "operation"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "operation": {
+          "$ref": "#/$defs/releaseOperation"
         }
       }
     }

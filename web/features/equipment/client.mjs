@@ -20,10 +20,10 @@ export function createEquipmentClient(context,fetcher=globalThis.fetch){
     async draft(signal){return directory(await request(`/api/v1/equipment/draft?${query({revisionId:context.revisionId})}`,{signal}),true);},
     async published(signal){return directory(await request(`/api/v1/equipment/published?${query({})}`,{signal}),false);},
     async points(afterPointId='',signal){return points.list(context.revisionId,{afterPointId},signal);},
-    async save(value,expectedDirectoryRowVersion,expectedRevisionRowVersion,operationId,signal){
+    async save(value,expectedDirectoryRowVersion,expectedRevisionRowVersion,operationId,signal,templateApplications=[]){
       const errors=validateDirectory(value);if(errors.length)throw new ScadaApiError(400,errors[0]);
       if(value.projectId!==context.projectId || !validId(operationId) || !validVersion(expectedDirectoryRowVersion) || (!validVersion(expectedRevisionRowVersion) || expectedRevisionRowVersion==='0'))throw new ScadaApiError(400,'保存范围、操作 ID 或并发版本无效。');
-      return receipt(await request('/api/v1/equipment/draft',{method:'PUT',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,expectedRevisionRowVersion,expectedDirectoryRowVersion,operationId,directory:value})}),operationId);
+      return receipt(await request('/api/v1/equipment/draft',{method:'PUT',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,expectedRevisionRowVersion,expectedDirectoryRowVersion,operationId,directory:value,...(templateApplications.length?{templateApplications}:{})})}),operationId);
     },
     async operation(operationId,signal){
       if(!validId(operationId))throw new ScadaApiError(400,'操作 ID 无效。');

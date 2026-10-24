@@ -15,6 +15,8 @@ public:
     MySqlHistorySampleRepository &operator=(const MySqlHistorySampleRepository &) = delete;
     static DbResult<std::unique_ptr<MySqlHistorySampleRepository>> connect(
         const MySqlProbeConfig &config, QStringView password);
+    // Owner-thread read-only RR transaction; rolled back when this repository is destroyed.
+    DbResult<void> beginReadSnapshot();
     DbResult<void> appendBatch(const QVector<history::HistorySample> &samples) override;
     DbResult<QVector<history::HistorySample>> query(
         QStringView projectId, QStringView pointId,

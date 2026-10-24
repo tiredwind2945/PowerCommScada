@@ -93,7 +93,7 @@ QJsonObject forwardingConfigurationToJson(const ForwardingConfiguration&c)
     for(const auto&m:c.mappings){QJsonObject o{{"mappingId",m.mappingId},{"destinationId",m.destinationId},{"sourcePointId",m.sourcePointId},{"expectedPointType",logicalPointTypeName(m.expectedPointType)},{"enabled",m.enabled},{"operation",forwardingOperationName(m.operation)},{"scale",m.scale},{"offset",m.offset}};
         if(m.iec104Address){const auto&a=*m.iec104Address;o.insert("iec104Address",QJsonObject{{"ioa",qint64(a.ioa)},{"typeId",a.typeId}});}
         if(m.modbusAddress){const auto&a=*m.modbusAddress;o.insert("modbusAddress",QJsonObject{{"unitId",a.unitId},{"table",forwardingModbusTableName(a.table)},{"offset",a.offset},{"valueEncoding",forwardingModbusEncodingName(a.valueEncoding)},{"registerCount",a.registerCount},{"wordOrder",forwardingWordOrderName(a.wordOrder)},{"byteOrder",forwardingByteOrderName(a.byteOrder)}});}
-        if(m.udpAddress)o.insert("udpAddress",QJsonObject{{"key",m.udpAddress->key}});mappings.append(o);
+        if(m.udpAddress)o.insert("udpAddress",QJsonObject{{"key",m.udpAddress->key}});if(m.sourceKind!=u"acquired")o.insert("sourceKind",m.sourceKind);mappings.append(o);
     }
     return {{"schemaVersion",1},{"projectId",c.projectId},{"destinations",destinations},{"mappings",mappings}};
 }
@@ -133,6 +133,7 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
     for(const auto&v:o.value("mappings").toArray()){
         if(!v.isObject())return fail(error,QStringLiteral("转发映射对象无效"));auto mjson=v.toObject();ForwardingMapping m;QString pointType;QString addressKey;
         for(const auto &candidate:{QStringLiteral("iec104Address"),QStringLiteral("modbusAddress"),QStringLiteral("udpAddress")})if(mjson.contains(candidate)){if(!addressKey.isEmpty())return fail(error,QStringLiteral("输出地址重复"));addressKey=candidate;}
+        if(mjson.contains("sourceKind")){if(!mjson["sourceKind"].isString())return fail(error,QStringLiteral("sourceKind无效"));m.sourceKind=mjson.take("sourceKind").toString();}
         if(addressKey.isEmpty()||!fields(mjson,{"mappingId","destinationId","sourcePointId","expectedPointType","enabled","operation","scale","offset",addressKey},error)
            ||!string(mjson,"mappingId",&m.mappingId,error)||!string(mjson,"destinationId",&m.destinationId,error)||!string(mjson,"sourcePointId",&m.sourcePointId,error)||!string(mjson,"expectedPointType",&pointType,error)||!parseLogicalPointType(pointType,&m.expectedPointType)
            ||!boolean(mjson,"enabled",&m.enabled,error)||!enumField(mjson,"operation",&m.operation,forwardingOperationName,{ForwardingOperation::Direct,ForwardingOperation::ScaleOffset,ForwardingOperation::BoolInvert},error)||!number(mjson,"scale",&m.scale,error)||!number(mjson,"offset",&m.offset,error))return false;
@@ -173,7 +174,7 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         const auto ap=a.iec104Server?a.iec104Server->port:a.modbusTcpServer->port;const auto bp=b.iec104Server?b.iec104Server->port:b.modbusTcpServer->port;const QHostAddress ah(aa),bh(ba);
         if(ap==bp&&(ah==bh||ah==QHostAddress(QHostAddress::AnyIPv4)||ah==QHostAddress(QHostAddress::AnyIPv6)||bh==QHostAddress(QHostAddress::AnyIPv4)||bh==QHostAddress(QHostAddress::AnyIPv6)))return fail(error,QStringLiteral("同节点转发监听端点冲突"));}
     for(const auto&m:c.mappings){const auto*d=destinations.value(m.destinationId,nullptr);
-        if(!isForwardingIdentifier(m.mappingId)||mappingIds.contains(m.mappingId)||!isForwardingIdentifier(m.sourcePointId)||!d||(!statusType(m.expectedPointType)&&m.expectedPointType!=LogicalPointType::Analog)||forwardingOperationName(m.operation).isEmpty()||!std::isfinite(m.scale)||!std::isfinite(m.offset)
+        if((m.sourceKind!=u"acquired"&&m.sourceKind!=u"calculated")||!isForwardingIdentifier(m.mappingId)||mappingIds.contains(m.mappingId)||!isForwardingIdentifier(m.sourcePointId)||!d||(!statusType(m.expectedPointType)&&m.expectedPointType!=LogicalPointType::Analog)||forwardingOperationName(m.operation).isEmpty()||!std::isfinite(m.scale)||!std::isfinite(m.offset)
            ||(m.operation==ForwardingOperation::BoolInvert&&m.expectedPointType!=LogicalPointType::SinglePoint)||(m.operation==ForwardingOperation::ScaleOffset&&m.expectedPointType!=LogicalPointType::Analog)
            ||(m.operation!=ForwardingOperation::ScaleOffset&&(m.scale!=1.0||m.offset!=0.0))||!validateAddress(m,*d,error))return fail(error,QStringLiteral("映射身份、类型、参数或协议地址无效"));
         mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过512行"));
@@ -188,10 +189,11 @@ bool validateForwardingConfigurationRecord(const ForwardingConfigurationRecord&r
 bool validateForwardingOperationRecord(const ForwardingOperationRecord&r,QString*error)
 {if(!isForwardingIdentifier(r.projectId)||!isForwardingIdentifier(r.revisionId)||!isForwardingIdentifier(r.operationId)||!isForwardingIdentifier(r.actorUserId)||r.requestSha256.size()!=32||r.contentSha256.size()!=32||r.configurationRowVersion==0||r.revisionRowVersion==0||!r.createdAtUtc.isValid()||r.createdAtUtc.offsetFromUtc()!=0)return fail(error,QStringLiteral("转发操作回执无效"));return true;}
 QVector<ForwardingSourceReference> forwardingSourceReferences(const ForwardingConfiguration&c)
-{QVector<ForwardingSourceReference> out;if(!validateForwardingConfiguration(c))return out;QHash<QString,const ForwardingDestination*> ds;for(const auto&d:c.destinations)ds.insert(d.destinationId,&d);for(const auto&m:c.mappings){const auto*d=ds.value(m.destinationId);out.append({m.mappingId,m.destinationId,d->nodeId,m.sourcePointId,m.expectedPointType,m.enabled&&d->enabled});}return out;}
+{QVector<ForwardingSourceReference> out;if(!validateForwardingConfiguration(c))return out;QHash<QString,const ForwardingDestination*> ds;for(const auto&d:c.destinations)ds.insert(d.destinationId,&d);for(const auto&m:c.mappings){const auto*d=ds.value(m.destinationId);out.append({m.mappingId,m.destinationId,d->nodeId,m.sourcePointId,m.expectedPointType,m.enabled&&d->enabled,m.sourceKind});}return out;}
 bool validateForwardingSourcePoint(const ForwardingMapping&m,const LogicalPoint&p,QString*error)
 {
     if(m.sourcePointId!=p.pointId||m.expectedPointType!=p.type||(!statusType(p.type)&&p.type!=LogicalPointType::Analog))return fail(error,QStringLiteral("源点身份或类型已变化"));
+    if(m.sourceKind==u"calculated"){if(!p.iec104Inputs.isEmpty())return fail(error,QStringLiteral("计算源不能拥有协议输入"));return true;}
     bool hasEnabled=false;for(const auto&i:p.iec104Inputs)hasEnabled=hasEnabled||i.enabled;
     for(const auto&i:p.iec104Inputs){if(hasEnabled&&!i.enabled)continue;
         if(p.type==LogicalPointType::SinglePoint&&(i.typeId!=1&&i.typeId!=2&&i.typeId!=30))return fail(error,QStringLiteral("单点输入源类型无效"));

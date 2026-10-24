@@ -7,7 +7,10 @@
 namespace powercommscada::project {
 
 constexpr quint32 RecoveryChunkMaximumBytes = 1024 * 1024;
-constexpr quint64 RecoveryRecordMaximumBytes = 16ULL * 1024 * 1024;
+// Match the typed capture record budget, including base64-encoded PDF inputs.
+constexpr quint64 RecoveryRecordMaximumBytes = 192ULL * 1024 * 1024;
+constexpr quint32 RecoveryRecordMaximumChunks =
+    (RecoveryRecordMaximumBytes + RecoveryChunkMaximumBytes - 1) / RecoveryChunkMaximumBytes;
 constexpr quint64 RecoveryManifestMaximumBytes = 8ULL * 1024 * 1024;
 
 enum class PackageRecoveryGenerationState { Writing, Sealed, Cancelled, Interrupted };

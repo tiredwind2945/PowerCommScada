@@ -2,6 +2,7 @@
 #include "AlarmMmsSourcePrivate.h"
 #include "ForwardingPersistencePrivate.h"
 #include "EquipmentPersistencePrivate.h"
+#include "CalculationPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -596,6 +597,11 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
         m_impl->database.rollback();
         return DbResult<project::LogicalPoint>::failure(equipmentReferences.error());
     }
+    const auto calculationReferences=validateCalculationReferences(m_impl->database,point.projectId,point.revisionId,&point);
+    if (!calculationReferences) {
+        m_impl->database.rollback();
+        return DbResult<project::LogicalPoint>::failure(calculationReferences.error());
+    }
     QSet<QString> candidateNodes;
     for (const auto &binding : point.iec104Inputs) {
         QSqlQuery channel(m_impl->database);
@@ -705,10 +711,14 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
                 typed.kind = point.type == project::LogicalPointType::SinglePoint ? alarm::AlarmConditionKind::BooleanEquals : alarm::AlarmConditionKind::AnalogHigh;
                 validBinding = (point.type == project::LogicalPointType::SinglePoint || point.type == project::LogicalPointType::Analog)
                     && alarm_mms_private::currentSource(m_impl->database,typed,expectedRevisionRowVersion);
+                if (!validBinding && point.type == project::LogicalPointType::Analog) {
+                    typed.kind = alarm::AlarmConditionKind::IntegerHigh;
+                    validBinding = alarm_mms_private::currentSource(m_impl->database,typed,expectedRevisionRowVersion);
+                }
             }
         }
         using Kind = alarm::AlarmConditionKind;
-        const bool validType = alarm::alarmRuleSourceKind(rule) == Kind::QualityAbnormal
+        const bool validType = alarm::alarmRuleSourceKind(rule) == Kind::CrossPoint || alarm::alarmRuleSourceKind(rule) == Kind::ChannelConnectionLost || alarm::alarmRuleSourceKind(rule) == Kind::NodeConnectionLost || alarm::alarmRuleSourceKind(rule) == Kind::QualityAbnormal
             || ((alarm::alarmRuleSourceKind(rule) == Kind::BooleanEquals || alarm::alarmRuleSourceKind(rule) == Kind::HeartbeatTimeout) && point.type == project::LogicalPointType::SinglePoint)
             || (alarm::alarmRuleSourceKind(rule) == Kind::DoublePointEquals && point.type == project::LogicalPointType::DoublePoint)
             || ((alarm::alarmRuleSourceKind(rule) == Kind::AnalogHigh || alarm::alarmRuleSourceKind(rule) == Kind::AnalogLow || alarm::alarmRuleSourceKind(rule) == Kind::IntegerHigh || alarm::alarmRuleSourceKind(rule) == Kind::IntegerLow) && point.type == project::LogicalPointType::Analog);

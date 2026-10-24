@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS project_publication_batches (
+    batch_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    project_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    revision_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    operation_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    initiated_by VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expected_actual_revision VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    source_row_version BIGINT UNSIGNED NOT NULL,
+    project_row_version BIGINT UNSIGNED NOT NULL,
+    batch_status VARCHAR(32) NOT NULL,
+    row_version BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    UNIQUE(project_id,operation_id),
+    FOREIGN KEY(project_id) REFERENCES projects(project_id),
+    FOREIGN KEY(revision_id) REFERENCES project_revisions(revision_id),
+    CHECK(source_row_version>0 AND project_row_version>0 AND row_version>0),
+    CHECK(batch_status IN ('pending_authorization','applying','blocked','committed_waiting_ready','ready'))
+) ENGINE=InnoDB

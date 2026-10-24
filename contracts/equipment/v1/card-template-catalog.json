@@ -1,0 +1,1519 @@
+{
+  "schemaVersion": 1,
+  "templates": [
+    {
+      "id": "air",
+      "name": "空调",
+      "module": "environment",
+      "category": "aux.air.v1",
+      "roles": [
+        {
+          "id": "running",
+          "name": "运行反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "运行中",
+          "off": "已停止"
+        },
+        {
+          "id": "setpoint",
+          "name": "设定温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "current",
+          "name": "工作电流",
+          "unit": "A",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "A"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "roomTemperature",
+          "name": "室温",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "fan",
+      "name": "风机",
+      "module": "environment",
+      "category": "aux.fan.v1",
+      "roles": [
+        {
+          "id": "running",
+          "name": "运行反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "运行中",
+          "off": "已停止"
+        },
+        {
+          "id": "auto",
+          "name": "自动模式",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "sensor",
+      "name": "温湿度传感器",
+      "module": "environment",
+      "category": "aux.sensor.v1",
+      "roles": [
+        {
+          "id": "temperature",
+          "name": "温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "humidity",
+          "name": "湿度",
+          "unit": "%",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "%"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "water",
+      "name": "水浸传感器",
+      "module": "environment",
+      "category": "aux.water.v1",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "水浸报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "水浸报警",
+          "off": "未检出"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "smoke",
+      "name": "烟雾探测器",
+      "module": "fire",
+      "category": "aux.smoke.v1",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "烟雾报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "烟雾报警",
+          "off": "未报警"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "manual",
+      "name": "手动报警按钮",
+      "module": "fire",
+      "category": "aux.manual.v1",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "手动报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "已触发",
+          "off": "未触发"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "door",
+      "name": "门磁",
+      "module": "security",
+      "category": "aux.door.v1",
+      "roles": [
+        {
+          "id": "open",
+          "name": "门开启",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "开启",
+          "off": "关闭"
+        },
+        {
+          "id": "timeout",
+          "name": "开启超时",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "开启超时",
+          "off": "未超时"
+        },
+        {
+          "id": "tamper",
+          "name": "防拆报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "防拆报警",
+          "off": "无防拆"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "infrared",
+      "name": "红外／入侵探测器",
+      "module": "security",
+      "category": "aux.infrared.v1",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "入侵报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "入侵报警",
+          "off": "未触发"
+        },
+        {
+          "id": "armed",
+          "name": "布防反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已布防",
+          "off": "已撤防"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "light",
+      "name": "照明回路",
+      "module": "lighting",
+      "category": "aux.light.v1",
+      "roles": [
+        {
+          "id": "state",
+          "name": "照明开关反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "已开启",
+          "off": "已关闭"
+        },
+        {
+          "id": "auto",
+          "name": "自动模式",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动"
+        },
+        {
+          "id": "current",
+          "name": "回路电流",
+          "unit": "A",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "A"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "pump",
+      "name": "排水泵",
+      "module": "water",
+      "category": "aux.pump.v1",
+      "roles": [
+        {
+          "id": "running",
+          "name": "运行反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "运行中",
+          "off": "已停止"
+        },
+        {
+          "id": "auto",
+          "name": "自动模式",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动"
+        },
+        {
+          "id": "current",
+          "name": "水泵电流",
+          "unit": "A",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "A"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "associatedLevel",
+          "name": "关联液位",
+          "unit": "m",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "m"
+          ]
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "level",
+      "name": "液位计",
+      "module": "water",
+      "category": "aux.level.v1",
+      "roles": [
+        {
+          "id": "level",
+          "name": "液位",
+          "unit": "m",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "m"
+          ]
+        },
+        {
+          "id": "high",
+          "name": "高水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "高水位报警",
+          "off": "未达高位"
+        },
+        {
+          "id": "low",
+          "name": "低水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "低水位报警",
+          "off": "未达低位"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "sf6",
+      "name": "SF₆／氧气监测",
+      "module": "monitoring",
+      "category": "aux.sf6.v1",
+      "roles": [
+        {
+          "id": "concentration",
+          "name": "SF₆ 浓度",
+          "unit": "ppm",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "ppm"
+          ]
+        },
+        {
+          "id": "oxygen",
+          "name": "氧气浓度",
+          "unit": "%",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "%"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "pd",
+      "name": "局放监测",
+      "module": "monitoring",
+      "category": "aux.pd.v1",
+      "roles": [
+        {
+          "id": "discharge",
+          "name": "局部放电量",
+          "unit": "pC",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "pC"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "oil",
+      "name": "油温监测",
+      "module": "monitoring",
+      "category": "aux.oil.v1",
+      "roles": [
+        {
+          "id": "temperature",
+          "name": "顶层油温",
+          "unit": "℃",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "winding",
+          "name": "绕组温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "ups",
+      "name": "UPS 电源",
+      "module": "monitoring",
+      "category": "aux.ups.v1",
+      "roles": [
+        {
+          "id": "outputVoltage",
+          "name": "输出电压",
+          "unit": "V",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "V"
+          ]
+        },
+        {
+          "id": "load",
+          "name": "负载率",
+          "unit": "%",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "%"
+          ]
+        },
+        {
+          "id": "inputVoltage",
+          "name": "输入电压",
+          "unit": "V",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "V"
+          ]
+        },
+        {
+          "id": "batteryVoltage",
+          "name": "电池电压",
+          "unit": "V",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "V"
+          ]
+        },
+        {
+          "id": "bypass",
+          "name": "旁路状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "旁路投入",
+          "off": "旁路未投入"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "air",
+      "name": "空调",
+      "module": "environment",
+      "category": "aux.air.v2",
+      "roles": [
+        {
+          "id": "running",
+          "name": "运行反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "运行中",
+          "off": "已停止"
+        },
+        {
+          "id": "setpoint",
+          "name": "设定温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "current",
+          "name": "工作电流",
+          "unit": "A",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "A"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "roomTemperature",
+          "name": "室温",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "remote",
+          "name": "远方状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "远方",
+          "off": "就地"
+        },
+        {
+          "id": "maintenance",
+          "name": "检修状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "检修",
+          "off": "非检修"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "fan",
+      "name": "风机",
+      "module": "environment",
+      "category": "aux.fan.v2",
+      "roles": [
+        {
+          "id": "running",
+          "name": "运行反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "运行中",
+          "off": "已停止"
+        },
+        {
+          "id": "auto",
+          "name": "自动模式",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "remote",
+          "name": "远方状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "远方",
+          "off": "就地"
+        },
+        {
+          "id": "maintenance",
+          "name": "检修状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "检修",
+          "off": "非检修"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "sensor",
+      "name": "温湿度传感器",
+      "module": "environment",
+      "category": "aux.sensor.v2",
+      "roles": [
+        {
+          "id": "temperature",
+          "name": "温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "humidity",
+          "name": "湿度",
+          "unit": "%",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "%"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "water",
+      "name": "水浸传感器",
+      "module": "environment",
+      "category": "aux.water.v2",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "水浸报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "水浸报警",
+          "off": "未检出"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "smoke",
+      "name": "烟雾探测器",
+      "module": "fire",
+      "category": "aux.smoke.v2",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "烟雾报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "烟雾报警",
+          "off": "未报警"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "manual",
+      "name": "手动报警按钮",
+      "module": "fire",
+      "category": "aux.manual.v2",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "手动报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "已触发",
+          "off": "未触发"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "door",
+      "name": "门磁",
+      "module": "security",
+      "category": "aux.door.v2",
+      "roles": [
+        {
+          "id": "open",
+          "name": "门开启",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "开启",
+          "off": "关闭"
+        },
+        {
+          "id": "timeout",
+          "name": "开启超时",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "开启超时",
+          "off": "未超时"
+        },
+        {
+          "id": "tamper",
+          "name": "防拆报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "防拆报警",
+          "off": "无防拆"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "infrared",
+      "name": "红外／入侵探测器",
+      "module": "security",
+      "category": "aux.infrared.v2",
+      "roles": [
+        {
+          "id": "alarm",
+          "name": "入侵报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "入侵报警",
+          "off": "未触发"
+        },
+        {
+          "id": "armed",
+          "name": "布防反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "已布防",
+          "off": "已撤防"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "light",
+      "name": "照明回路",
+      "module": "lighting",
+      "category": "aux.light.v2",
+      "roles": [
+        {
+          "id": "state",
+          "name": "照明开关反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "已开启",
+          "off": "已关闭"
+        },
+        {
+          "id": "auto",
+          "name": "自动模式",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动"
+        },
+        {
+          "id": "current",
+          "name": "回路电流",
+          "unit": "A",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "A"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "remote",
+          "name": "远方状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "远方",
+          "off": "就地"
+        },
+        {
+          "id": "maintenance",
+          "name": "检修状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "检修",
+          "off": "非检修"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "pump",
+      "name": "排水泵",
+      "module": "water",
+      "category": "aux.pump.v2",
+      "roles": [
+        {
+          "id": "running",
+          "name": "运行反馈",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "运行中",
+          "off": "已停止"
+        },
+        {
+          "id": "auto",
+          "name": "自动模式",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "自动",
+          "off": "手动"
+        },
+        {
+          "id": "current",
+          "name": "水泵电流",
+          "unit": "A",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "A"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": true,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "associatedLevel",
+          "name": "关联液位",
+          "unit": "m",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "m"
+          ]
+        },
+        {
+          "id": "remote",
+          "name": "远方状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "远方",
+          "off": "就地"
+        },
+        {
+          "id": "maintenance",
+          "name": "检修状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "检修",
+          "off": "非检修"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "level",
+      "name": "液位计",
+      "module": "water",
+      "category": "aux.level.v2",
+      "roles": [
+        {
+          "id": "level",
+          "name": "液位",
+          "unit": "m",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "m"
+          ]
+        },
+        {
+          "id": "high",
+          "name": "高水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "高水位报警",
+          "off": "未达高位"
+        },
+        {
+          "id": "low",
+          "name": "低水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "低水位报警",
+          "off": "未达低位"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "sf6",
+      "name": "SF₆／氧气监测",
+      "module": "monitoring",
+      "category": "aux.sf6.v2",
+      "roles": [
+        {
+          "id": "concentration",
+          "name": "SF₆ 浓度",
+          "unit": "ppm",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "ppm"
+          ]
+        },
+        {
+          "id": "oxygen",
+          "name": "氧气浓度",
+          "unit": "%",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "%"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "pd",
+      "name": "局放监测",
+      "module": "monitoring",
+      "category": "aux.pd.v2",
+      "roles": [
+        {
+          "id": "discharge",
+          "name": "局部放电量",
+          "unit": "pC",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "pC"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "oil",
+      "name": "油温监测",
+      "module": "monitoring",
+      "category": "aux.oil.v2",
+      "roles": [
+        {
+          "id": "temperature",
+          "name": "顶层油温",
+          "unit": "℃",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "winding",
+          "name": "绕组温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C"
+          ]
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "ups",
+      "name": "UPS 电源",
+      "module": "monitoring",
+      "category": "aux.ups.v2",
+      "roles": [
+        {
+          "id": "outputVoltage",
+          "name": "输出电压",
+          "unit": "V",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "V"
+          ]
+        },
+        {
+          "id": "load",
+          "name": "负载率",
+          "unit": "%",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "%"
+          ]
+        },
+        {
+          "id": "inputVoltage",
+          "name": "输入电压",
+          "unit": "V",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "V"
+          ]
+        },
+        {
+          "id": "batteryVoltage",
+          "name": "电池电压",
+          "unit": "V",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "V"
+          ]
+        },
+        {
+          "id": "bypass",
+          "name": "旁路状态",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "旁路投入",
+          "off": "旁路未投入"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    }
+  ]
+}

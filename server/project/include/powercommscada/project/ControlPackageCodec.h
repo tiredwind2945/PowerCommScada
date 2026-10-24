@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/control/Control.h"
+#include "powercommscada/control/ControlRecovery.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include <optional>
 
@@ -21,6 +22,14 @@ public:
     static QByteArray encode(const control::ControlCommand &command);
     static bool decode(QByteArrayView payload, ProjectPackageImportMode mode,
         std::optional<control::ControlCommand> *command, QString *error = nullptr);
+};
+class ControlRecoveryPackageCodec final {
+public:
+    static constexpr quint32 SchemaVersion = 1;
+    static PackageParticipantDescriptor descriptor();
+    static QByteArray encode(const control::ControlRecoveryRecord &);
+    static bool decode(QByteArrayView,ProjectPackageImportMode,
+        std::optional<control::ControlRecoveryRecord> *,QString *error = nullptr);
 };
 // Successful target-save receipts are historical evidence, not cloned operations.
 struct ControlTargetOperationRecord {

@@ -15,6 +15,38 @@
       "sharedChannelUiVersion": "1.0.0",
       "sharedPointUiVersion": "1.0.0",
       "sharedBindingUiVersion": "1.0.0"
+    },
+    {
+      "id": "scada-0.1-forward-0.1-app-0.9-model6",
+      "scadaVersion": "0.1.0",
+      "forwarderVersion": "0.1.0",
+      "frameworkAppVersion": "0.9.0",
+      "protocolVersion": "1",
+      "messageSchemaVersion": 1,
+      "modelSchemaVersion": 6,
+      "sharedWebVersion": "1.0.0",
+      "upgradePolicy": "matched-release",
+      "requiresExplicitAuthorityMigration": true,
+      "sharedChannelUiVersion": "1.0.0",
+      "sharedPointUiVersion": "1.0.0",
+      "sharedBindingUiVersion": "1.0.0",
+      "frameworkCoreVersion": "1.5.0"
+    },
+    {
+      "id": "scada-0.1-forward-0.1-app-0.10-external-input1-model6",
+      "scadaVersion": "0.1.0",
+      "forwarderVersion": "0.1.0",
+      "frameworkAppVersion": "0.10.0",
+      "protocolVersion": "1",
+      "messageSchemaVersion": 1,
+      "modelSchemaVersion": 6,
+      "sharedWebVersion": "1.0.0",
+      "upgradePolicy": "matched-release",
+      "requiresExplicitAuthorityMigration": true,
+      "sharedChannelUiVersion": "1.0.0",
+      "sharedPointUiVersion": "1.0.0",
+      "sharedBindingUiVersion": "1.0.0",
+      "frameworkCoreVersion": "1.5.0"
     }
   ]
 }

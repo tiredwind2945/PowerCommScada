@@ -33,7 +33,15 @@ function(powercomm_resolve_framework_app)
             "${PROJECT_BINARY_DIR}/framework/core" EXCLUDE_FROM_ALL)
         add_subdirectory("${POWERCOMMFRAMEWORK_SOURCE_DIR}/app"
             "${PROJECT_BINARY_DIR}/framework/app" EXCLUDE_FROM_ALL)
+        get_directory_property(framework_core_version
+            DIRECTORY "${POWERCOMMFRAMEWORK_SOURCE_DIR}/core" DEFINITION PowerCommCore_VERSION)
+        get_directory_property(framework_app_version
+            DIRECTORY "${POWERCOMMFRAMEWORK_SOURCE_DIR}/app" DEFINITION PowerCommApp_VERSION)
+        if(NOT framework_core_version OR framework_core_version VERSION_LESS "1.5"
+            OR NOT framework_app_version OR framework_app_version VERSION_LESS "0.10")
+            message(FATAL_ERROR "IEC104 counter input requires Framework Core >= 1.5 and App >= 0.10 (external input API v1)")
+        endif()
     else()
-        find_package(PowerCommApp 0.8 CONFIG REQUIRED COMPONENTS App)
+        find_package(PowerCommApp 0.10 CONFIG REQUIRED COMPONENTS App)
     endif()
 endfunction()
