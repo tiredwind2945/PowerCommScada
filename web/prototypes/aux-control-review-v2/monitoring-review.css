@@ -11,7 +11,11 @@ html[data-theme] .v2-monitoring-panel .v2-monitor-item{display:flex;flex-directi
 .v2-monitoring-panel .v2-monitor-reading.is-mode{font-size:15px}
 .v2-monitor-judgment{font-size:11px;color:var(--muted);white-space:nowrap}
 .v2-monitoring-panel .v2-monitor-context{display:block;font-size:11px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.v2-monitoring-panel .v2-monitor-summary{padding:4px 12px 2px;font-size:11px;line-height:15px}
+.v2-monitoring-panel .v2-monitor-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:4px 12px;border-bottom:1px solid var(--line-soft);font-size:12px;line-height:18px}
+.v2-monitor-summary>span{display:flex;justify-content:center;align-items:baseline;gap:5px;white-space:nowrap;color:color-mix(in srgb,var(--ink) 20%,var(--muted))}
+.v2-monitor-summary b{font-size:18px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--ink)}
+.v2-monitor-summary b.text-amber{color:var(--amber)}
+.v2-monitor-summary .is-unknown b{color:var(--muted)}
 .v2-monitoring-panel .v2-measurement-footer{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:10px;line-height:14px;padding:0 12px 5px}
 .v2-monitoring-panel .v2-measurement-footer .link-button{font-size:11px;white-space:nowrap}
 .v2-monitor-item:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
@@ -20,7 +24,7 @@ html[data-theme] .v2-monitoring-panel .v2-monitor-item{display:flex;flex-directi
  html[data-theme] .station-dashboard>.station-column.left>.v2-monitoring-panel{flex:1.1 1 0;min-height:156px;container-type:size;container-name:online-monitor}
 }
 @container online-monitor (min-height:280px){
- .v2-monitoring-panel .v2-monitor-grid{gap:8px;padding:8px 10px 10px}
+ .v2-monitoring-panel .v2-monitor-grid{gap:8px;padding:8px 10px 5px}
  html[data-theme] .v2-monitoring-panel .v2-monitor-item{justify-content:center;gap:3px;padding:6px 9px}
  .v2-monitor-heading{line-height:18px}
  .v2-monitor-heading strong{font-size:13px}
@@ -31,7 +35,6 @@ html[data-theme] .v2-monitoring-panel .v2-monitor-item{display:flex;flex-directi
  .v2-monitoring-panel .v2-monitor-reading.is-mode{font-size:18px}
  .v2-monitor-judgment{font-size:12px;line-height:17px}
  .v2-monitoring-panel .v2-monitor-context{font-size:12px;line-height:18px}
- .v2-monitoring-panel .v2-monitor-summary{font-size:12px;line-height:18px;padding-top:5px;padding-bottom:3px}
  .v2-monitoring-panel .v2-measurement-footer{font-size:11px;line-height:16px;padding-bottom:6px}
 }
 .monitoring-device-drawer .drawer-head{padding:20px 22px}

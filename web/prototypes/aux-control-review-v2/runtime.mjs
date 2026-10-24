@@ -380,7 +380,7 @@ function monitoringContext(){return {statusOf:effectiveStatus,qualityOf:currentQ
 function monitoringSummaryPanel(){
  if(production)return legacyMonitoringSummaryPanel();
  const devices=currentDevices('monitoring'),model=monitoringOverview(devices,monitoringContext());
- return `<section class="panel compact-panel v2-monitoring-panel" aria-labelledby="v2-monitoring-title"><div class="panel-head v2-panel-header"><h2 id="v2-monitoring-title">${icon('chart')} 在线监测</h2><button class="link-button" data-view="monitoring">详情 ${icon('arrow')}</button></div><div class="v2-monitor-summary"><span>${model.total} 项监测</span><span>业务异常 <b class="${model.abnormal?'text-amber':''}">${model.unknown===model.total&&!model.abnormal?'—':model.abnormal}</b></span><span>数据未知 <b>${model.unknown}</b></span></div><div class="v2-monitor-grid">${renderMonitoringItems(model,{esc})}</div><div class="v2-measurement-footer"><span>${state.offline?'连接中断 · 当前量测待同步':'演示阈值 / 历史 · 源 '+latestSourceTimeText(devices)}</span>${model.hidden?`<button class="link-button" data-view="monitoring">全部 ${model.total} 项 ${icon('arrow')}</button>`:''}</div></section>`;
+ return `<section class="panel compact-panel v2-monitoring-panel" aria-labelledby="v2-monitoring-title"><div class="panel-head v2-panel-header"><h2 id="v2-monitoring-title">${icon('chart')} 在线监测</h2><button class="link-button" data-view="monitoring">详情 ${icon('arrow')}</button></div><div class="v2-monitor-summary" role="group" aria-label="在线监测状态汇总"><span><b>${model.total}</b>监测项</span><span><b class="${model.abnormal?'text-amber':''}">${model.unknown===model.total&&!model.abnormal?'—':model.abnormal}</b>业务异常</span><span class="is-unknown"><b>${model.unknown}</b>数据未知</span></div><div class="v2-monitor-grid">${renderMonitoringItems(model,{esc})}</div><div class="v2-measurement-footer"><span>${state.offline?'连接中断 · 当前量测待同步':'演示阈值 / 历史 · 源 '+latestSourceTimeText(devices)}</span>${model.hidden?`<button class="link-button" data-view="monitoring">全部 ${model.total} 项 ${icon('arrow')}</button>`:''}</div></section>`;
 }
 function openMonitoringDevice(device){
  state.drawer=device.id;state.selected=device.id;render();
@@ -426,11 +426,11 @@ listen(root,'click',event=>{
 function controlDevices(type){return currentDevices().filter(d=>d.type===type);}
 function controlUnknown(d){return effectiveStatus(d)==='offline';}
 function controlOn(d){return ['开启','开启超时','运行'].includes(d.value);}
-function controlButton(label,type,value,id){
+function controlButton(label,type,value,id,inline=false){
  const all=(id?controlDevices(type).filter(d=>d.id===id):controlDevices(type)).filter(device=>id||type!=='light'||value||!device.dutyLighting);
  const devices=type==='door'?all:summarizeQuickControl(all,effectiveStatus).eligible;
  const disabled=!devices.length||devices.some(controlUnknown)||devices.every(d=>controlOn(d)===value);
- return `<button class="v2-control-button ${value?'is-on':'is-off'}" data-demo-control="${type}" data-demo-value="${value?'on':'off'}" ${id?`data-demo-device="${esc(id)}" aria-label="${esc(deviceDisplayName(devices[0]))}${label}"`:''} ${disabled?'disabled':''}>${label}</button>`;
+ return `<button class="v2-control-button ${inline?'v2-region-state v2-light-toggle':''} ${value?'is-on':'is-off'}" data-demo-control="${type}" data-demo-value="${value?'on':'off'}" ${inline?'data-demo-inline':''} ${id?`data-demo-device="${esc(id)}" aria-label="${esc(all[0]?deviceDisplayName(all[0]):id)}${esc(label)}"`:''} ${disabled?'disabled':''}>${esc(label)}</button>`;
 }
 function accessControlPanel(){
  if(!state.modules[state.site].includes('security'))return '';
@@ -454,7 +454,10 @@ function quickControlPanel(){
   return `<section class="panel v2-control-panel" data-control-group="${group.type}" aria-labelledby="v2-control-${group.type}"><div class="panel-head v2-panel-header"><h2 id="v2-control-${group.type}">${icon(group.icon)} ${group.title}</h2><div class="v2-header-meta"><button class="link-button v2-control-all" data-control-list="${group.type}" aria-label="查看全部${group.title.slice(2)}设备">全部设备 ${icon('arrow')}</button>${renderControlMenu({label:group.title,scope:group.type,section:'lightingScenes',esc,icon})}</div></div><div class="v2-control-content"><div class="v2-control-stats" aria-label="${group.title}状态汇总">${[['on',group.on],['off',group.off],['abnormal','异常'],['unknown','未知']].map(([key,label])=>`<span class="is-${key}"><b>${model.counts[key]}</b>${label}</span>`).join('')}</div><div class="v2-control-regions" aria-label="${group.title}常用回路">${stableControlShortlist(devices,'light',lightingSelection(),6).map(device=>{
    const region=summarizeQuickControl([device],effectiveStatus).regions[0];
    const tone=region.abnormal?'abnormal':region.unknown?'unknown':region.on?'on':'off';
-   return `<button class="v2-control-region is-${tone} ${device.id===lightingSelection()?'is-selected':''}" data-lighting-shortcut="${esc(device.id)}" aria-pressed="${device.id===lightingSelection()}" aria-label="控制${esc(device.name)}，${esc(controlRegionLabel(region,group))}"><span class="v2-region-icon">${icon(group.icon)}</span><span class="v2-region-copy"><span class="v2-region-name">${esc(device.name.replace(/照明回路$/,'').trim())}</span><small>${device.dutyLighting?'值守回路':device.id===lightingSelection()?'当前选择 · '+device.floor+'F':'常用 · '+device.floor+'F'}</small></span><strong class="v2-region-state">${esc(controlRegionLabel(region,group))}</strong></button>`;
+   const circuitState=controlState(device,effectiveStatus),turnOn=circuitState==='off';
+   const action=circuitState==='on'?'关闭':turnOn?'开启':circuitState==='unknown'?'待同步':'不可控';
+   const observed={on:'已开',off:'已关',unknown:'未知',abnormal:'异常'}[circuitState];
+   return `<article class="v2-control-region is-${tone} ${device.id===lightingSelection()?'is-selected':''}" data-lighting-card="${esc(device.id)}"><button class="v2-lighting-device" data-lighting-shortcut="${esc(device.id)}" aria-label="查看${esc(device.name)}控制详情"><span class="v2-region-icon">${icon(group.icon)}</span><span class="v2-region-copy"><span class="v2-region-name">${esc(device.name.replace(/照明回路$/,'').trim())}</span><small>${device.dutyLighting?'值守':device.floor+'F'} · ${observed}</small></span></button>${controlButton(action,group.type,turnOn,device.id,true)}</article>`;
   }).join('')||'<button class="link-button v2-no-favorites" data-control-list="light">设置常用回路</button>'}</div>${lightingSceneButtons()}<div class="v2-control-result"><div class="v2-lighting-aux" aria-label="辅助批量照明操作">${controlButton('全部开灯',group.type,true)}${controlButton(devices.some(device=>device.dutyLighting)?'关闭非值守灯':'全部关灯',group.type,false)}</div><span role="status" aria-live="polite">${result?`<button class="link-button ${result.failed||result.unanswered||result.skipped?'text-amber':''}" data-control-result="light" title="${esc(result.action)}" aria-label="查看全站灯光最近模拟执行结果">${result.sceneId?esc(result.action.replace(/^场景 · /,''))+' · ':''}${esc(lightingResultText(result))}${icon('arrow')}</button>`:'<span class="v2-last-operation-empty">暂无本页操作</span>'}</span></div></div></section>`;
  }).join('');
 }
@@ -758,12 +761,12 @@ function openControlResult(type){
 listen(root,'click',event=>{
  const link=event.target.closest('[data-control-list],[data-control-result]');if(link&&!production){if(link.dataset.controlList)openControlList(link.dataset.controlList,link.dataset.controlRegion);else openControlResult(link.dataset.controlResult);return;}
  const button=event.target.closest('[data-demo-control]');if(!button||button.disabled||production)return;
- const type=button.dataset.demoControl,on=button.dataset.demoValue==='on',id=button.dataset.demoDevice;
+ const type=button.dataset.demoControl,on=button.dataset.demoValue==='on',id=button.dataset.demoDevice,inline=button.hasAttribute('data-demo-inline');
  const all=controlDevices(type).filter(d=>(!id||d.id===id)&&(id||type!=='light'||on||!d.dutyLighting)),devices=type==='door'?all:summarizeQuickControl(all,effectiveStatus).eligible;
  if(!canRecordOperation())return;
  if(!devices.length||devices.some(controlUnknown)){notify('设备状态未知，暂不可演示控制。');return;}
  const value=type==='air'?(on?'运行':'待机'):(on?'开启':'关闭');
- const action=type==='door'?(on?'开门':'关门'):type==='light'?(on?'开灯':'关闭非值守灯'):(on?'开启空调':'关闭空调');
+ const action=type==='door'?(on?'开门':'关门'):type==='light'?(id?deviceDisplayName(devices[0])+(on?'开灯':'关灯'):(on?'全部开灯':'关闭非值守灯')):(on?'开启空调':'关闭空调');
  const entries=devices.map((d,index)=>{
   const outcome=type==='door'&&state.controlOutcome==='partial'?'unanswered':type!=='door'&&state.controlOutcome==='partial'?(index===devices.length-1?'unanswered':index===devices.length-2?'failed':'success'):'success';
   if(outcome==='success')state.controlValues[state.site+':'+d.id]={value};
@@ -774,7 +777,10 @@ listen(root,'click',event=>{
  if(type!=='door')state.controlResults[state.site+':'+type]=result;
  recordLocalOperation(action,entries);
  state.controlFeedback=`已模拟${action} · ${lightingResultText(result)}`;
- render();notify(state.controlFeedback);if(refreshIncidentAfterAction())return;if(type==='light'&&id){openLightingDevice(id);return;}
+ if(inline&&type==='light'&&id)equipmentControl.selected[equipmentKey('light')]=id;
+ render();notify(state.controlFeedback);
+ if(inline){root.querySelector(`[data-demo-inline][data-demo-device="${id}"]`)?.focus({preventScroll:true});return;}
+ if(refreshIncidentAfterAction())return;if(type==='light'&&id){openLightingDevice(id);return;}
  root.querySelector(`[data-demo-control="${type}"][data-demo-value="${on?'off':'on'}"]${id?`[data-demo-device="${id}"]`:':not([data-demo-device])'}`)?.focus({preventScroll:true});
 });
 
