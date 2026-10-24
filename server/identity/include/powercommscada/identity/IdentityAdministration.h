@@ -168,6 +168,7 @@ public:
         std::function<QDateTime()> now = [] { return QDateTime::currentDateTimeUtc(); },
         PasswordPolicy passwordPolicy = {});
     AdministrationResult execute(AdministrationRequest request);
+    void setAuthorizationMutationFence(AuthorizationMutationFence fence) { m_mutationFence = std::move(fence); }
 private:
     IIdentityAdministrationRepository &m_repository;
     SessionService &m_sessions;
@@ -175,6 +176,7 @@ private:
     AuthorizationEvaluator m_evaluator;
     std::function<QDateTime()> m_now;
     PasswordPolicy m_passwordPolicy;
+    AuthorizationMutationFence m_mutationFence;
 };
 
 bool validateSystemSubject(const SystemSubject &subject, QString *error = nullptr);

@@ -34,4 +34,9 @@ void QtWebSocketPeer::close()
     if (m_socket) m_socket->close();
 }
 
+void QtWebSocketPeer::abort()
+{
+    if (m_socket) m_socket->abort();
+}
+
 }  // namespace powercommscada::transport

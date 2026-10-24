@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/app/RuntimeCatalogHttpApi.h"
 #include "powercommscada/diagnostics/PointDiagnostics.h"
@@ -12,6 +13,7 @@ diagnostics::RuntimeObservation readPointDiagnosticRuntime(
 
 class PointDiagnosticsHttpApi final {
 public:
+    void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     static constexpr qsizetype MaximumInFlight = 16;
     static constexpr qsizetype MaximumResponseBytes = 128 * 1024;
     PointDiagnosticsHttpApi(identity::BoundedAuthenticationWorker &auth,
@@ -24,6 +26,7 @@ public:
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
+    ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_auth;
     RuntimeCatalogBackendFactory m_backend;
     diagnostics::PointDiagnosticsService::RuntimeProvider m_runtime;

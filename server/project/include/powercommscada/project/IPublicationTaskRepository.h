@@ -4,6 +4,7 @@
 #include "powercommscada/project/NodeRuntimeArtifact.h"
 #include "powercommscada/project/PublicationTask.h"
 #include "powercommscada/identity/audit/AuditContext.h"
+#include "powercommscada/identity/SessionService.h"
 
 #include <QHash>
 #include <QSet>
@@ -53,6 +54,8 @@ class IPublicationTaskRepository
 {
 public:
     virtual ~IPublicationTaskRepository() = default;
+    virtual void rememberScopeAuthorization(QStringView publicationId, const identity::CurrentSessionResult &session)
+    { Q_UNUSED(publicationId); Q_UNUSED(session); }
     // Called before a single-instance worker accepts new requests. An old
     // Prepare cannot activate after its TLS session is gone; an Activate may
     // already have reached the node and must be treated as actual unknown.

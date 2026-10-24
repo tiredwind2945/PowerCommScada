@@ -1,6 +1,7 @@
 #include "powercommscada/persistence/mysql/MySqlIdentityMaintenance.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/identity/PermissionCatalog.h"
+#include "powercommscada/identity/AuthorizationLeaseProof.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "MySqlDriverRegistration.h"
 #include <QCryptographicHash>
@@ -8,6 +9,7 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QTimeZone>
+#include <QThread>
 #include <QUuid>
 #include <limits>
 
@@ -42,10 +44,13 @@ DbResult<std::unique_ptr<MySqlIdentityMaintenance>> MySqlIdentityMaintenance::ac
     // Reconnection changes the MySQL session and drops named locks/transactions.
     QStringList options;
     for(const auto &option:config.connectOptions.split(u';',Qt::SkipEmptyParts)) {
-        if(option.section(u'=',0,0).trimmed().compare(QStringLiteral("MYSQL_OPT_RECONNECT"),Qt::CaseInsensitive)!=0)
+        const auto key=option.section(u'=',0,0).trimmed();
+        if(key.compare(QStringLiteral("MYSQL_OPT_RECONNECT"),Qt::CaseInsensitive)!=0
+            &&key.compare(QStringLiteral("MYSQL_OPT_READ_TIMEOUT"),Qt::CaseInsensitive)!=0)
             options.push_back(option);
     }
     options.push_back(QStringLiteral("MYSQL_OPT_RECONNECT=0"));
+    options.push_back(QStringLiteral("MYSQL_OPT_READ_TIMEOUT=1"));
     impl->database.setConnectOptions(options.join(u';'));
     if (!impl->database.open(config.username,password.toString())) return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::failure(failure("IAM_MAINTENANCE_CONNECT_FAILED"));
     QSqlQuery identity(impl->database);
@@ -57,6 +62,13 @@ DbResult<std::unique_ptr<MySqlIdentityMaintenance>> MySqlIdentityMaintenance::ac
         return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::failure(failure("IAM_SERVICE_OR_RECOVERY_ALREADY_ACTIVE"));
     if (!execute(impl->database,QStringLiteral("SET time_zone='+00:00'")))
         return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::failure(failure("IAM_MAINTENANCE_TIMEZONE_FAILED"));
+    // A previous owner can still hold short outbound proof after its SQL lock
+    // connection is killed. Drain that entire proof lifetime before a new
+    // running backend or offline maintenance may exercise the acquired lease.
+    QThread::msleep(identity::AuthorizationLeaseProof::LifetimeMilliseconds);
+    QSqlQuery retained(impl->database);retained.prepare(QStringLiteral("SELECT IS_USED_LOCK(?) = CONNECTION_ID()"));retained.addBindValue(impl->lockName);
+    if(!retained.exec()||!retained.next()||retained.value(0).isNull()||retained.value(0).toInt()!=1)
+        return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::failure(failure("IAM_MAINTENANCE_LEASE_LOST"));
     return DbResult<std::unique_ptr<MySqlIdentityMaintenance>>::success(std::unique_ptr<MySqlIdentityMaintenance>(new MySqlIdentityMaintenance(std::move(impl))));
 }
 DbResult<void> MySqlIdentityMaintenance::verifyLease() {

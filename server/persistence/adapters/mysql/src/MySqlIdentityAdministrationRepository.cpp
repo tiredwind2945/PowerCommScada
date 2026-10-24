@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "MySqlScopeBindingValidation.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/identity/PermissionCatalog.h"
@@ -78,7 +79,7 @@ UserAccount userRow(const QSqlQuery &row)
     return user;
 }
 const QString userColumns = QStringLiteral("u.user_id,u.username,u.username_normalized,u.display_name,u.enabled,u.password_change_required,u.authz_version,u.row_version,u.created_at,u.updated_at");
-const QString bindingColumns = QStringLiteral("binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at");
+const QString bindingColumns = QStringLiteral("binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at,scope_match_policy");
 SubjectRoleScopeBinding bindingRow(const QSqlQuery &row)
 {
     SubjectRoleScopeBinding binding; binding.bindingId = row.value(0).toString();
@@ -90,6 +91,7 @@ SubjectRoleScopeBinding bindingRow(const QSqlQuery &row)
     binding.validFromUtc = utc(row.value(7)); binding.validUntilUtc = utc(row.value(8));
     binding.enabled = row.value(9).toBool(); binding.rowVersion = row.value(10).toULongLong();
     binding.createdAtUtc = utc(row.value(11)); binding.updatedAtUtc = utc(row.value(12));
+    if (!parseScopeMatchPolicy(row.value(13).toString(), &binding.scopeMatchPolicy)) fail(DbErrorCode::InvalidData,"IAM_SCOPE_POLICY_INVALID");
     if (!validateSubjectRoleScopeBinding(binding)) fail(DbErrorCode::InvalidData, "IAM_BINDING_RECORD_INVALID");
     return binding;
 }
@@ -157,6 +159,10 @@ public:
             || session.value(1).toULongLong() != context.actorAuthzVersion || !session.value(2).isNull()
             || utc(session.value(3)) <= currentTime(context) || utc(session.value(4)) <= currentTime(context))
             fail(DbErrorCode::PermissionDenied, "IAM_SESSION_CHANGED");
+        if (mutation) {
+            auto head = MySqlEquipmentScopeRepository::lockHeadInTransaction(database,context.projectId);
+            if (!head) throw Failure{head.error()};
+        }
     }
     void requirePermission(const AdministrationContext &context, const QString &permission, bool readOnly = false) {
         ResourceContext resource; resource.projectId = context.projectId;
@@ -210,6 +216,8 @@ public:
         case AdministrationOperation::CreateBinding: case AdministrationOperation::UpdateBinding:
             subjectId = request.binding.bindingId; subjectType = QStringLiteral("binding");
             details.insert(QStringLiteral("scopeType"), scopeTypeName(request.binding.scopeType));
+            if (!scopeMatchPolicyName(request.binding.scopeMatchPolicy).isEmpty())
+                details.insert(QStringLiteral("scopeMatchPolicy"), scopeMatchPolicyName(request.binding.scopeMatchPolicy));
             if (validateSubjectRoleScopeBinding(request.binding)) {
                 details.insert(QStringLiteral("scopeId"), request.binding.scopeId);
                 details.insert(QStringLiteral("subjectId"),request.binding.subjectId);
@@ -593,6 +601,11 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
                     if (securityChanged && !canDelegatePermissions(context,r.permissions | r.delegablePermissions,target))
                         fail(DbErrorCode::PermissionDenied,"IAM_ROLE_BINDING_DELEGATION_DENIED");
                     if (securityChanged) {
+                        if (r.enabled && target.enabled && target.scopeMatchPolicy == ScopeMatchPolicy::DescendantReadV1
+                            && (!old.enabled || !(r.permissions - old.permissions).isEmpty())) {
+                            auto valid = validateScopeBindingTargetInTransaction(db,target,true);
+                            if (!valid) throw Failure{valid.error()};
+                        }
                         delegatedGrants.push_back({r.permissions | r.delegablePermissions,target});
                         if (r.enabled) m_impl->preventSelfGrant(context,target,r.permissions);
                     }
@@ -621,6 +634,11 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
         case AdministrationOperation::UpdateBinding: {
             const auto &b = request.binding;
             if (b.projectId != context.projectId || !validateSubjectRoleScopeBinding(b)) fail(DbErrorCode::InvalidData,"IAM_BINDING_INVALID");
+            if (request.operation == AdministrationOperation::CreateBinding || b.enabled) {
+                auto targetValid = validateScopeBindingTargetInTransaction(db,b,
+                    b.scopeMatchPolicy == ScopeMatchPolicy::DescendantReadV1);
+                if (!targetValid) throw Failure{targetValid.error()};
+            }
             auto role = m_impl->role(context.projectId,b.roleId,true);
             if (!canDelegatePermissions(context,role.permissions | role.delegablePermissions,b)) fail(DbErrorCode::PermissionDenied,"IAM_DELEGATION_DENIED");
             delegatedGrants.push_back({role.permissions | role.delegablePermissions,b});
@@ -644,10 +662,11 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
                 m_impl->previousDetails.insert(QStringLiteral("previousSubjectType"),subjectTypeName(old->subjectType));
                 m_impl->previousDetails.insert(QStringLiteral("previousScopeType"),scopeTypeName(old->scopeType));
                 m_impl->previousDetails.insert(QStringLiteral("previousScopeId"),old->scopeId);
+                m_impl->previousDetails.insert(QStringLiteral("previousScopeMatchPolicy"),scopeMatchPolicyName(old->scopeMatchPolicy));
                 m_impl->previousDetails.insert(QStringLiteral("previousValidFrom"),old->validFromUtc.isValid() ? old->validFromUtc.toString(Qt::ISODateWithMs) : QString{});
                 m_impl->previousDetails.insert(QStringLiteral("previousValidUntil"),old->validUntilUtc.isValid() ? old->validUntilUtc.toString(Qt::ISODateWithMs) : QString{});
-                requireChanged(query(db,QStringLiteral("UPDATE iam_subject_role_scope_bindings SET subject_type=?,subject_id=?,role_id=?,scope_type=?,scope_id=?,valid_from=?,valid_until=?,enabled=?,row_version=row_version+1,updated_at=? WHERE binding_id=? AND project_id=? AND row_version=?"),{subjectTypeName(b.subjectType),b.subjectId,b.roleId,scopeTypeName(b.scopeType),b.scopeId,timeValue(b.validFromUtc),timeValue(b.validUntilUtc),b.enabled,context.nowUtc,b.bindingId,context.projectId,version(request.expectedRowVersion)}));
-            } else query(db,QStringLiteral("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)"),{b.bindingId,subjectTypeName(b.subjectType),b.subjectId,b.roleId,b.projectId,scopeTypeName(b.scopeType),b.scopeId,timeValue(b.validFromUtc),timeValue(b.validUntilUtc),b.enabled,context.nowUtc,context.nowUtc});
+                requireChanged(query(db,QStringLiteral("UPDATE iam_subject_role_scope_bindings SET subject_type=?,subject_id=?,role_id=?,scope_type=?,scope_id=?,valid_from=?,valid_until=?,enabled=?,scope_match_policy=?,row_version=row_version+1,updated_at=? WHERE binding_id=? AND project_id=? AND row_version=?"),{subjectTypeName(b.subjectType),b.subjectId,b.roleId,scopeTypeName(b.scopeType),b.scopeId,timeValue(b.validFromUtc),timeValue(b.validUntilUtc),b.enabled,scopeMatchPolicyName(b.scopeMatchPolicy),context.nowUtc,b.bindingId,context.projectId,version(request.expectedRowVersion)}));
+            } else query(db,QStringLiteral("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at,scope_match_policy) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)"),{b.bindingId,subjectTypeName(b.subjectType),b.subjectId,b.roleId,b.projectId,scopeTypeName(b.scopeType),b.scopeId,timeValue(b.validFromUtc),timeValue(b.validUntilUtc),b.enabled,context.nowUtc,context.nowUtc,scopeMatchPolicyName(b.scopeMatchPolicy)});
             m_impl->bumpSubject(b.subjectType,b.subjectId,context.nowUtc);
             if (old && (old->subjectType != b.subjectType || old->subjectId != b.subjectId)) m_impl->bumpSubject(old->subjectType,old->subjectId,context.nowUtc);
             if (old) m_impl->requireAdministrator(context);
@@ -688,6 +707,8 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
             if (!canDelegatePermissions(finalContext,grant.first,grant.second))
                 fail(DbErrorCode::PermissionDenied,"IAM_DELEGATION_EXPIRED");
         for (const QString &projectId : auditProjects) {
+            auto advanced = MySqlEquipmentScopeRepository::advanceIamVersionInTransaction(db,projectId);
+            if (!advanced) throw Failure{advanced.error()};
             auto scopedContext = finalContext; scopedContext.projectId = projectId;
             m_impl->requirePermission(scopedContext,mutationPermission(request.operation));
             auto auditContext = context; auditContext.projectId = projectId;

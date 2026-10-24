@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/history/IHistorySampleRepository.h"
 #include "powercommscada/history/EventHistorySample.h"
@@ -33,6 +34,7 @@ class HistoryQueryHttpApi final : public QObject
 {
     Q_OBJECT
 public:
+    void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     using Reader = std::function<persistence::DbResult<QVector<history::HistorySample>>(
         const HistoryQuery &)>;
     using EventReader = std::function<persistence::DbResult<QVector<history::EventHistorySample>>(
@@ -54,6 +56,7 @@ public:
     quint64 rejectedCount() const;
 
 private:
+    ScopeReadAccess m_scopeAccess;
     using Reauthorize = std::function<std::optional<transport::HttpResponse>()>;
     using ReadOperation = std::function<transport::HttpResponse(const Reauthorize &)>;
     QFuture<transport::HttpResponse> readAuthorized(const transport::HttpRequest &,

@@ -66,6 +66,16 @@ private slots:
         QCOMPARE(state->calls.load(),1);r=request(true);QCOMPARE(finish(api.mutate(r)).status,200);QCOMPARE(state->calls.load(),2);QVERIFY(!state->request.user.enabled);QCOMPARE(state->request.expectedRowVersion,quint64(1));
         QVERIFY(worker.stop());
     }
+    void scopePolicyIsTypedAndOptional(){
+        auto state=std::make_shared<State>();identity::BoundedAuthenticationWorker worker([state](QString*){return std::make_unique<Backend>(state);});QVERIFY(worker.start());
+        app::AuthenticationHttpPolicy policy;policy.allowedOrigins.insert("http://127.0.0.1:8080");app::IdentityAdministrationHttpApi api(worker,policy);
+        auto r=request(true);QJsonObject binding{{"bindingId","binding"},{"subjectType","human_user"},{"subjectId","target"},{"roleId","role"},{"scopeType","area"},{"scopeId","area"},{"validFrom",""},{"validUntil",""},{"enabled",true}};
+        QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"operation","createBinding"},{"binding",binding}};
+        r.body=QJsonDocument(body).toJson();QCOMPARE(finish(api.mutate(r)).status,200);QCOMPARE(state->request.binding.scopeMatchPolicy,identity::ScopeMatchPolicy::ExactV1);
+        binding["scopeMatchPolicy"]="descendant_read_v1";body["binding"]=binding;r.body=QJsonDocument(body).toJson();QCOMPARE(finish(api.mutate(r)).status,200);QCOMPARE(state->request.binding.scopeMatchPolicy,identity::ScopeMatchPolicy::DescendantReadV1);
+        binding["scopeMatchPolicy"]=true;body["binding"]=binding;r.body=QJsonDocument(body).toJson();QCOMPARE(finish(api.mutate(r)).status,400);
+        binding["scopeMatchPolicy"]="descendant_write_v1";body["binding"]=binding;r.body=QJsonDocument(body).toJson();QCOMPARE(finish(api.mutate(r)).status,400);QVERIFY(worker.stop());
+    }
     void outcomeAndRevocation(){
         auto state=std::make_shared<State>();identity::BoundedAuthenticationWorker worker([state](QString*){return std::make_unique<Backend>(state);});QVERIFY(worker.start());app::IdentityAdministrationHttpApi api(worker,{});
         const auto r=request();state->outcome=identity::AdministrationOutcome::Forbidden;QCOMPARE(finish(api.read(r)).status,403);

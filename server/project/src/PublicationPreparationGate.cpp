@@ -107,6 +107,7 @@ PublicationPreparationGate::authorize(
     publication.activationRequired = task.activationRequired;
     publication.projectRowVersion = source.projectRowVersion;
     publication.revisionRowVersion = source.revisionRowVersion;
+    m_tasks.rememberScopeAuthorization(publicationId, currentSession);
     return Result::success({std::move(publication), current.authorization,
                             task.status, task.rowVersion, artifact.rowVersion,
                             currentSession.evaluatedAtUtc});

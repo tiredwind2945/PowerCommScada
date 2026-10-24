@@ -64,6 +64,7 @@ public:
     bool adoptCommittedSingleNode(const project::PublicationTask &task);
 
 signals:
+    void committedBindingsInstalled(const QString &projectId, const QString &revisionId, bool ready);
     void alarmBoundaryAccepted(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void alarmBatchAccepted(const realtime::PointPartitionBatch &batch);
     void pointStateChanged(const QString &nodeId, const QString &projectId);

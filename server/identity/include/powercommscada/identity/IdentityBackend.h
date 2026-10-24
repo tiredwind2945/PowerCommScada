@@ -15,6 +15,9 @@ class IIdentityBackend
 {
 public:
     virtual ~IIdentityBackend() = default;
+    virtual void setAuthorizationMutationFence(AuthorizationMutationFence fence) { Q_UNUSED(fence); }
+    virtual void setAuthorizationLeaseLostHandler(std::function<void()> handler) { Q_UNUSED(handler); }
+    virtual bool verifyAuthorizationLease() { return true; }
     virtual AuthenticationResult authenticate(AuthenticationRequest request) = 0;
     virtual CurrentSessionResult currentSession(CurrentSessionRequest request) = 0;
     virtual LogoutResult logout(LogoutRequest request) = 0;

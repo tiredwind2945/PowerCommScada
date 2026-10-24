@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/realtime/PointPartitionStore.h"
 #include "powercommscada/transport/HttpTypes.h"
@@ -20,6 +21,7 @@ class RealtimePointHttpApi final : public QObject
 {
     Q_OBJECT
 public:
+    void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     using SnapshotReader = std::function<std::shared_ptr<const realtime::PointPartitionSnapshot>(
         QStringView nodeId, QStringView projectId)>;
 
@@ -28,6 +30,7 @@ public:
     QFuture<transport::HttpResponse> latestPoint(const transport::HttpRequest &request);
 
 private:
+    ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;
 };

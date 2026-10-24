@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/SecretProvider.h"
@@ -59,6 +60,7 @@ using AlarmRuntimeAvailability = std::function<bool(const alarm::AlarmRule &)>;
 class AlarmHttpApi final
 {
 public:
+    void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     static constexpr qsizetype MaximumInFlight = 16;
     static constexpr qsizetype MaximumBodyBytes = 16 * 1024;
     AlarmHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
@@ -84,6 +86,7 @@ public:
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
+    ScopeReadAccess m_scopeAccess;
     enum class Operation { Draft, Save, States, Events, History, HistoryExport, HistorySnapshotExport, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge, Shelve, Maintenance };
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Operation);
     identity::BoundedAuthenticationWorker &m_auth;

@@ -21,6 +21,8 @@ class BoundedDraftArtifactWorker;
 }
 namespace powercommscada::app {
 class ISecretProvider;
+class ScopeRuntime;
+class EquipmentScopeHttpApi;
 class AuthenticationHttpApi;
 class IdentityAdministrationHttpApi;
 class ProjectHttpApi;
@@ -84,6 +86,11 @@ private:
     ModuleRegistry m_modules;
     std::unique_ptr<transport::IHttpTransport> m_transport;
     std::shared_ptr<const ISecretProvider> m_secrets;
+    std::shared_ptr<ScopeRuntime> m_scopeRuntime;
+    QMetaObject::Connection m_scopeInvalidationConnection,m_scopeBindingsConnection,m_scopeActivationConnection;
+    QMetaObject::Connection m_scopeLeaseConnection;
+    std::unique_ptr<EquipmentScopeHttpApi> m_equipmentScopeHttpApi;
+    bool m_scopeTransportWrapped=false;
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;

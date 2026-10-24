@@ -156,6 +156,14 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "scopeMatchPolicy": {
+          "type": "string",
+          "enum": [
+            "exact_v1",
+            "descendant_read_v1"
+          ],
+          "default": "exact_v1"
         }
       },
       "required": [
@@ -165,6 +173,31 @@
         "scopeType",
         "scopeId",
         "enabled"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "scopeMatchPolicy"
+            ],
+            "properties": {
+              "scopeMatchPolicy": {
+                "const": "descendant_read_v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scopeType": {
+                "enum": [
+                  "station",
+                  "area",
+                  "equipment"
+                ]
+              }
+            }
+          }
+        }
       ]
     },
     "system": {

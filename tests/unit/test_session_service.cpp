@@ -97,6 +97,7 @@ public:
     int activityCount = 0;
     int revokeCount = 0;
     bool conflictOnce = false;
+    std::function<void()> beforeRevoke;
 
     persistence::DbResult<identity::SessionRecord> create(
         const identity::SessionRecord &session) override
@@ -136,7 +137,7 @@ public:
     persistence::DbResult<identity::SessionRecord> revokeByTokenHash(
         QByteArrayView, const QDateTime &revokedAtUtc, QStringView reason) override
     {
-        ++revokeCount;
+        ++revokeCount; if (beforeRevoke) beforeRevoke();
         if (!value) {
             return persistence::DbResult<identity::SessionRecord>::failure({
                 persistence::DbErrorCode::NotFound, QStringLiteral("不存在"),
@@ -186,6 +187,7 @@ private slots:
     void logoutIsIdempotentWithoutLeakingExistence();
     void rejectsMalformedTokensBeforeRepositoryAccess();
     void mandatoryPasswordChangeNeverExposesAssignedRoles();
+    void logoutFenceRequiresExistingTokenAndSpansRevoke();
 };
 
 void TestSessionService::returnsCurrentContextAndRenewsActivity()
@@ -283,6 +285,17 @@ void TestSessionService::mandatoryPasswordChangeNeverExposesAssignedRoles()
         QVERIFY(result.success->workspaceAccess.availableWorkspaces.isEmpty());
         QCOMPARE(result.success->authorization.authzVersion, result.success->user.authzVersion);
     }
+}
+
+void TestSessionService::logoutFenceRequiresExistingTokenAndSpansRevoke()
+{
+    Fixture f;int starts=0,ends=0;bool closed=false;
+    f.service.setAuthorizationMutationFence([&] {++starts;closed=true;return std::shared_ptr<void>(new int(1),[&](void *p){delete static_cast<int *>(p);closed=false;++ends;});});
+    f.sessions.beforeRevoke=[&]{QVERIFY(closed);};
+    QVERIFY(f.service.logout({f.issued.rawToken,kNow}).succeeded());QCOMPARE(starts,1);QCOMPARE(ends,1);QVERIFY(!closed);
+    f.sessions.value.reset();QVERIFY(f.service.logout({f.issued.rawToken,kNow}).succeeded());QCOMPARE(starts,1);
+    f.sessions.value=f.issued.record;f.service.setAuthorizationMutationFence([] {return std::shared_ptr<void>{};});
+    QCOMPARE(f.service.logout({f.issued.rawToken,kNow}).outcome,identity::LogoutOutcome::ServiceUnavailable);QCOMPARE(f.sessions.revokeCount,1);
 }
 
 QTEST_APPLESS_MAIN(TestSessionService)

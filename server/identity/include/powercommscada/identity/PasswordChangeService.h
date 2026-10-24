@@ -45,6 +45,7 @@ public:
                           std::function<QDateTime()> now = QDateTime::currentDateTimeUtc,
                           PasswordPolicy policy = {});
     PasswordChangeResult change(PasswordChangeRequest request);
+    void setAuthorizationMutationFence(AuthorizationMutationFence fence) { m_mutationFence = std::move(fence); }
 
 private:
     IIdentityRepository &m_identities;
@@ -52,6 +53,7 @@ private:
     IPasswordVerificationExecutor &m_passwords;
     std::function<QDateTime()> m_now;
     PasswordPolicy m_policy;
+    AuthorizationMutationFence m_mutationFence;
 };
 
 }  // namespace powercommscada::identity

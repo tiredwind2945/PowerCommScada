@@ -198,6 +198,7 @@ void ForwardPublicationCoordinator::reserveActivate(
         fail(QStringLiteral("PUBLICATION_PREPARED_SOURCE_CHANGED"));
         return;
     }
+    emit aboutToActivate(source.publication.projectId);
     m_phase = Phase::ReservingActivate;
     auto submission = m_publications.submitTransition(
         m_publicationId, PublicationTaskStatus::Prepared,

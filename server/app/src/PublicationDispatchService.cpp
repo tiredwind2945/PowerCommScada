@@ -147,6 +147,7 @@ PublicationDispatchStartResult PublicationDispatchService::startOnThread(
     }
     auto *coordinator = new ForwardPublicationCoordinator(
         m_identity, m_publications, m_validator, &m_ingress, this);
+    connect(coordinator,&ForwardPublicationCoordinator::aboutToActivate,this,&PublicationDispatchService::aboutToActivate);
     const QString nodeId = task.nodeId;
     connect(coordinator, &ForwardPublicationCoordinator::terminal,
             this, [this, coordinator, nodeId](const project::PublicationTask &completed) {

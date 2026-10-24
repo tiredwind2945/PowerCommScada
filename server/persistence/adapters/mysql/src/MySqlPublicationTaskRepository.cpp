@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
 #include "ForwardingPersistencePrivate.h"
 #include "ForwardingArtifactPrivate.h"
 #include "ControlPersistencePrivate.h"
@@ -93,6 +94,7 @@ public:
     ThreadBoundResource owner;
     QString connectionName;
     QSqlDatabase database;
+    QHash<QString,equipment::ScopeAuthorization> scopeActors;
 };
 
 MySqlPublicationTaskRepository::MySqlPublicationTaskRepository(
@@ -130,6 +132,17 @@ MySqlPublicationTaskRepository::connect(const MySqlProbeConfig &config,
             timezone.lastError(), QStringLiteral("MYSQL_PUBLICATION_TASK_TIMEZONE_FAILED")));
     return Result::success(std::unique_ptr<MySqlPublicationTaskRepository>(
         new MySqlPublicationTaskRepository(std::move(impl))));
+}
+
+void MySqlPublicationTaskRepository::rememberScopeAuthorization(QStringView publicationId,const identity::CurrentSessionResult &session)
+{
+    if (!session.succeeded()) return;
+    equipment::ScopeAuthorization actor;
+    actor.actorUserId=session.success->user.userId;
+    actor.sessionId=session.success->session.sessionId;
+    actor.authzVersion=session.success->user.authzVersion;
+    actor.publicationAllowed=true; // SQL rechecks current same-binding authority.
+    m_impl->scopeActors.insert(publicationId.toString(),std::move(actor));
 }
 
 DbResult<project::PublicationRecoverySummary>
@@ -702,6 +715,20 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
         m_impl->database.rollback();
         return Result::failure(std::move(failure));
     };
+    const auto original=find(publicationId);
+    if(!original)return fail(original.error());
+    if(!original.value())return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SCOPE_TASK_MISSING")));
+    const auto lockedHead=MySqlEquipmentScopeRepository::lockHeadInTransaction(m_impl->database,original.value()->projectId);
+    if(!lockedHead)return fail(lockedHead.error());
+    if(nextStatus==project::PublicationTaskStatus::Activating){
+        const auto task=find(publicationId);
+        if(!task)return fail(task.error());
+        if(!task.value())return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SCOPE_TASK_MISSING")));
+        const auto actor=m_impl->scopeActors.value(publicationId.toString());
+        const auto reserved=MySqlEquipmentScopeRepository::reserveLatestPlanInTransaction(m_impl->database,
+            task.value()->projectId,task.value()->revisionId,publicationId,[actor]{return actor;});
+        if(!reserved)return fail(reserved.error());
+    }
     QSqlQuery update(m_impl->database);
     update.prepare(QStringLiteral(
         "UPDATE project_publication_tasks SET task_status=?, "
@@ -725,6 +752,11 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
         return fail(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("更新后无法确认发布任务"),
             QStringLiteral("PUBLICATION_TASK_TRANSITION_RESULT_UNKNOWN")));
+    if(nextStatus==project::PublicationTaskStatus::Failed||nextStatus==project::PublicationTaskStatus::Rejected){
+        const auto cleared=MySqlEquipmentScopeRepository::clearFailedInstallationInTransaction(m_impl->database,
+            stored.value()->projectId,stored.value()->revisionId,publicationId,stored.value()->expectedActualRevision);
+        if(!cleared)return fail(cleared.error());
+    }
     const auto audit=appendPublicationAudit(m_impl->database,*stored.value(),u"project.publication.transition",project::publicationTaskStatusName(expectedStatus));
     if(!audit)return fail(audit.error());
     if (!m_impl->database.commit())
@@ -868,6 +900,16 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const auto controlReferences = validateControlReferences(m_impl->database,projectId,revisionId);
     if (!controlReferences) return fail(controlReferences.error());
 
+    const auto scopePlan=MySqlEquipmentScopeRepository::lookupInstallationPlanInTransaction(
+        m_impl->database,projectId,revisionId,publicationId);
+    if(!scopePlan)return fail(scopePlan.error());
+    if(!scopePlan.value())return conflict();
+    const auto actor=m_impl->scopeActors.value(publicationId.toString());
+    const auto scopeInstalled=MySqlEquipmentScopeRepository::installInTransaction(m_impl->database,
+        projectId,revisionId,scopePlan.value()->planId,publicationId,
+        scopePlan.value()->versions.graphVersion,[actor]{return actor;});
+    if(!scopeInstalled)return fail(scopeInstalled.error());
+
     QSqlQuery revisionUpdate(m_impl->database);
     revisionUpdate.prepare(QStringLiteral(
         "UPDATE project_revisions SET revision_status='published', "
@@ -917,6 +959,10 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const auto audit=appendPublicationAudit(m_impl->database,*auditTask.value(),u"project.publication.applied",project::publicationTaskStatusName(expectedStatus));
     if(!audit)return fail(audit.error());
 
+    const auto finalScopeAuthorization=MySqlEquipmentScopeRepository::validateInstallationAuthorizationInTransaction(
+        m_impl->database,projectId,revisionId,publicationId,[actor]{return actor;});
+    if(!finalScopeAuthorization)return fail(finalScopeAuthorization.error());
+
     if (!m_impl->database.commit())
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("发布确认结果未知，请按任务与工程版本查证"),
@@ -961,6 +1007,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
         if (!m_impl->database.rollback()) m_impl->database.close();
         return Result::failure(std::move(failure));
     };
+    const auto lockedHead=MySqlEquipmentScopeRepository::lockHeadInTransaction(m_impl->database,task.projectId);
+    if(!lockedHead)return fail(lockedHead.error());
     QSqlQuery update(m_impl->database);
     update.prepare(QStringLiteral(
         "UPDATE project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
@@ -982,6 +1030,9 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     if (!result) return fail(result.error());
     if (!result.value()) return fail(error(DbErrorCode::Internal,
         QStringLiteral("无法确认发布核查结果"), QStringLiteral("PUBLICATION_RECONCILE_READ_FAILED")));
+    const auto cleared=MySqlEquipmentScopeRepository::clearFailedInstallationInTransaction(m_impl->database,
+        task.projectId,task.revisionId,publicationId,task.expectedActualRevision);
+    if(!cleared)return fail(cleared.error());
     identity::audit::AuditContext context;
     context.reasonCode = QStringLiteral("CONFIG_STATE_CONFIRMED_PREVIOUS_REVISION");
     const auto audit = appendPublicationAudit(m_impl->database, *result.value(),

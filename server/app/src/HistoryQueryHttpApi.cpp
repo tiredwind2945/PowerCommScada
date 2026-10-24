@@ -447,6 +447,8 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 --self->m_inFlight;
             }
         } end{this, rawToken};
+        QVector<identity::ScopeGraphStamp> scopeStamps;
+        identity::CurrentSessionResult latestScopeSession;
         const Reauthorize authorize = [&]() -> std::optional<transport::HttpResponse> {
             const auto authUnavailable = [&] {
                 return error(context, 503, QStringLiteral("AUTH_UNAVAILABLE"),
@@ -483,12 +485,11 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
             if (session.authorization.authzVersion == 0
                 || session.authorization.authzVersion != session.user.authzVersion)
                 return authUnavailable();
+            if (!m_scopeAccess.capture(projectId, scopeStamps) || !m_scopeAccess.current(scopeStamps))
+                return error(context, 403, QStringLiteral("HISTORY_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
             for (const auto &pointId : pointIds) {
-                identity::ResourceContext resource;
-                resource.projectId = projectId;
-                resource.scopeIds.insert(identity::ScopeType::Point, pointId);
-                if (!identity::AuthorizationEvaluator{}.allows(session.user.userId,
-                        session.authorization.bindings, QStringLiteral("history.read"), resource, now))
+                if (!m_scopeAccess.allows(session.user.userId, session.authorization.bindings,
+                        u"history.read", projectId, pointId, now))
                     return error(context, 403, QStringLiteral("HISTORY_ACCESS_DENIED"),
                         QStringLiteral("无权读取请求点位的历史"));
             }
@@ -496,6 +497,7 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 QMutexLocker lock(&m_mutex);
                 if (m_stopping || deadline.hasExpired()) return unavailable();
             }
+            latestScopeSession = current;
             return std::nullopt;
         };
         transport::HttpResponse result = unavailable();
@@ -508,6 +510,8 @@ QFuture<transport::HttpResponse> HistoryQueryHttpApi::readAuthorized(
                 if (const auto denied = authorize()) result = *denied;
             }
         } catch (...) { result = unavailable(); }
+        if (latestScopeSession.succeeded() && !m_scopeAccess.protect(result, latestScopeSession, scopeStamps))
+            result = error(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
         promise->addResult(std::move(result));
         promise->finish();
     });

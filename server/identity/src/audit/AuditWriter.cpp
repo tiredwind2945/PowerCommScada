@@ -29,10 +29,10 @@ const QSet<QString> textFields={"currentDisplayName","previousDisplayName","curr
 const QSet<QString> idFields={"scopeId","previousScopeId","roleId","previousRoleId","subjectId","previousSubjectId",
     "targetUserId","operationId","revisionId","nodeId","channelId","equipmentId","alarmId","transitionId","ruleId","pointId"};
 const QSet<QString> scalarFields={"enabled","previousEnabled","passwordChangeRequired","export","rowVersion","previousRowVersion",
-    "expectedRowVersion","authzVersion","permissionCount","resultCount","count","scopeType","previousScopeType","subjectType",
+    "expectedRowVersion","authzVersion","permissionCount","resultCount","count","scopeType","previousScopeType","scopeMatchPolicy","previousScopeMatchPolicy","subjectType",
     "previousSubjectType","validFrom","validUntil","previousValidFrom","previousValidUntil","trustMode","phase","taskState",
     "fromState","toState","ruleRevision","availability","beforeDigest","afterDigest","changesDigest"};
-const QSet<QString> changeFields={"displayName","name","enabled","permissions","delegablePermissions","scopeType","scopeId",
+const QSet<QString> changeFields={"displayName","name","enabled","permissions","delegablePermissions","scopeType","scopeId","scopeMatchPolicy",
     "subjectType","subjectId","roleId","validFrom","validUntil","nodeId","channelId","trustMode","peerIdentity",
     "passwordChangeRequired","directory","rules","revision","state","acknowledgement"};
 bool detailsValid(const QJsonObject &object,QString *error) {

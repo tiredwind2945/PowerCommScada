@@ -42,12 +42,12 @@ public:
 };
 class Accounts final : public identity::IIdentityRepository {
 public:
-    identity::LoginIdentityRecord value=account(); Sessions *sessions=nullptr;int changes=0;
+    identity::LoginIdentityRecord value=account(); Sessions *sessions=nullptr;int changes=0;std::function<void()> beforeChange;
     persistence::DbResult<identity::LoginIdentityRecord> create(const identity::LoginIdentityRecord &r) override {return persistence::DbResult<identity::LoginIdentityRecord>::success(r);}
     persistence::DbResult<std::optional<identity::LoginIdentityRecord>> findForLogin(QStringView) override {return persistence::DbResult<std::optional<identity::LoginIdentityRecord>>::success(value);}
     persistence::DbResult<std::optional<identity::LoginIdentityRecord>> findById(QStringView) override {return persistence::DbResult<std::optional<identity::LoginIdentityRecord>>::success(value);}
     persistence::DbResult<void> changePassword(QStringView id,quint64 expected,const identity::StoredPasswordHash &password,const QDateTime &at) override {
-        ++changes;if(value.user.userId!=id||value.user.rowVersion!=expected||!value.user.enabled)return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"version_conflict",false});
+        ++changes;if(beforeChange)beforeChange();if(value.user.userId!=id||value.user.rowVersion!=expected||!value.user.enabled)return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"version_conflict",false});
         value.password=password;value.user.passwordChangeRequired=false;++value.user.rowVersion;++value.user.authzVersion;value.user.updatedAtUtc=at;
         sessions->revokeAllForUser(id,at,u"password_changed");return persistence::DbResult<void>::success();
     }
@@ -100,6 +100,7 @@ private slots:
     void disabledOrNormalUnauthorizedUsersCannotUseMandatoryException();
     void passwordCreationOutlastingSessionCannotCommit();
     void normalSelfChangeGrantExpiringDuringHashCannotCommit();
+    void passwordMutationFenceStartsAfterVerification();
 };
 void TestFirstPasswordChange::restrictedSessionCanChangeOwnPasswordAndMustReauthenticate(){
     Fixture f;const auto first=f.login();const auto other=f.login();QVERIFY(first.succeeded());QVERIFY(other.succeeded());
@@ -150,5 +151,14 @@ void TestFirstPasswordChange::normalSelfChangeGrantExpiringDuringHashCannotCommi
         identity::PasswordChangeOutcome::Forbidden);
     QCOMPARE(f.accounts.changes,0); QCOMPARE(f.accounts.value.password.derivedKey,QByteArray(32,'t'));
 }
+void TestFirstPasswordChange::passwordMutationFenceStartsAfterVerification()
+{
+    Fixture f;const auto login=f.login();QVERIFY(login.succeeded());int starts=0,ends=0;bool closed=false;
+    f.passwordChange.setAuthorizationMutationFence([&]{++starts;closed=true;return std::shared_ptr<void>(new int(1),[&](void *p){delete static_cast<int *>(p);closed=false;++ends;});});
+    f.accounts.beforeChange=[&]{QVERIFY(closed);};const auto token=login.success->issuedSession.rawToken;
+    QCOMPARE(f.passwordChange.change({token,"wrong-password","permanent-password",now}).outcome,identity::PasswordChangeOutcome::InvalidCurrentPassword);QCOMPARE(starts,0);
+    QCOMPARE(f.passwordChange.change({token,"temporary-password","permanent-password",now}).outcome,identity::PasswordChangeOutcome::Success);QCOMPARE(starts,1);QCOMPARE(ends,1);QVERIFY(!closed);
+}
+
 QTEST_APPLESS_MAIN(TestFirstPasswordChange)
 #include "test_first_password_change.moc"

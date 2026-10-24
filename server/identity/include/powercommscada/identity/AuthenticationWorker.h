@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/identity/IdentityBackend.h"
+#include "powercommscada/identity/AuthorizationLeaseProof.h"
 
 #include <QFuture>
 #include <QString>
@@ -134,6 +135,10 @@ public:
     AdministrationSubmission submit(AdministrationRequest request);
     bool stop(QString *error = nullptr);
     bool isRunning() const;
+    /// Copied to the backend on its owning worker thread before each request.
+    void setAuthorizationMutationFence(AuthorizationMutationFence fence);
+    void setAuthorizationLeaseLostHandler(std::function<void()> handler);
+    std::shared_ptr<const AuthorizationLeaseProof> authorizationLeaseProof() const;
 
 private:
     class Impl;

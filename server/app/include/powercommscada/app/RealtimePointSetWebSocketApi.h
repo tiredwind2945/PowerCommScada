@@ -34,6 +34,7 @@ public:
         : RealtimePointSetWebSocketApi(http, &ingress, std::move(allowedOrigins), parent) {}
     bool canAccept(const transport::HttpRequest &request) const;
     void accept(const transport::HttpRequest &request, transport::IWebSocketPeer *peer);
+    void invalidateScopes(QStringView projectId = {});
     qsizetype activeSubscriptions() const { return m_clients.size(); }
     quint64 resyncCount() const { return m_resyncCount; }
 

@@ -4,6 +4,7 @@
 #include "powercommscada/identity/IIdentityRepository.h"
 #include "powercommscada/identity/ISessionRepository.h"
 #include "powercommscada/identity/WorkspaceAccess.h"
+#include "powercommscada/identity/AuthorizationMutationFence.h"
 
 #include <optional>
 
@@ -111,6 +112,7 @@ public:
 
     CurrentSessionResult currentSession(CurrentSessionRequest request);
     LogoutResult logout(LogoutRequest request);
+    void setAuthorizationMutationFence(AuthorizationMutationFence fence) { m_mutationFence = std::move(fence); }
 
 private:
     CurrentSessionResult invalid(CurrentSessionDiagnostic diagnostic) const;
@@ -126,6 +128,7 @@ private:
     QVector<WorkspaceDefinition> m_registeredWorkspaces;
     SessionTokenService m_sessionTokens;
     WorkspaceAccess m_workspaceAccess;
+    AuthorizationMutationFence m_mutationFence;
 };
 
 }  // namespace powercommscada::identity

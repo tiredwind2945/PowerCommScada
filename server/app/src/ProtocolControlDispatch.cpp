@@ -9,6 +9,14 @@
 #include <QTimer>
 #include <atomic>
 namespace powercommscada::app {
+namespace {
+bool guardedEnqueue(const transport::OutboundGuard &guard,const std::function<bool()> &enqueue) {
+    bool sent=false;
+    try { if(guard){if(!guard([&]{sent=enqueue();}))return false;}else sent=enqueue(); }
+    catch(...){return false;}
+    return sent;
+}
+}
 QJsonObject dispatchProtocolControl(QObject *host,
     std::function<QPointer<integration::forward_::ForwardTlsSession>()> resolve,
     std::function<bool()> current,const control::ControlCommand &command,std::function<bool()> authorize){
@@ -56,7 +64,7 @@ QJsonObject dispatchProtocolControl(QObject *host,
             if(r["commandId"]==QJsonValue(command.commandId)&&r["projectId"]==QJsonValue(command.projectId))finish(r);
         });
         QTimer::singleShot(8000,scope,[=]{finish({});if(session)session->revoke();});
-        if(!session->queryProtocolControlContext(query))finish(notSent);
+        if(!guardedEnqueue(outboundGuard,[&]{return session->queryProtocolControlContext(query);}))finish(notSent);
     },Qt::QueuedConnection);
     QDeadlineTimer deadline(10000);
     while(!contextFuture.isFinished()&&!future.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
@@ -74,7 +82,7 @@ QJsonObject dispatchProtocolControl(QObject *host,
         if(*cancelled)return;
         if(!session||!session->welcome()||session->welcome()->sessionEpoch!=command.executionGeneration
             ||session->welcome()->instanceId!=runtime["instanceId"].toString())return;
-        if(!current()||!session->sendProtocolControl(request))session->revoke();
+        if(!guardedEnqueue(outboundGuard,[&]{return current()&&session->sendProtocolControl(request);}))session->revoke();
     },Qt::QueuedConnection);
     while(!future.isFinished()&&!deadline.hasExpired()){
         const auto check=checks->take();
@@ -85,7 +93,7 @@ QJsonObject dispatchProtocolControl(QObject *host,
         QMetaObject::invokeMethod(host,[=]{if(*cancelled)return;auto session=resolve();
             if(!session||!session->welcome()||session->welcome()->sessionEpoch!=command.executionGeneration
                 ||session->welcome()->instanceId!=runtime["instanceId"].toString())return;
-            if(!current()||!session->sendProtocolControlAuthorization(grant))session->revoke();
+            if(!guardedEnqueue(outboundGuard,[&]{return current()&&session->sendProtocolControlAuthorization(grant);}))session->revoke();
         },Qt::QueuedConnection);
     }
     if(!future.isFinished()){abort();return {};}

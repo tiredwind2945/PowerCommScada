@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/app/ScopeReadAccess.h"
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/SessionHttpSecurity.h"
@@ -13,6 +14,7 @@ RuntimeCatalogBackendFactory createMySqlRuntimeCatalogBackendFactory(
     AppConfig::IdentitySettings settings, std::shared_ptr<const ISecretProvider> secrets);
 class RuntimeCatalogHttpApi final {
 public:
+    void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     static constexpr qsizetype MaximumInFlight = 16;
     static constexpr qsizetype MaximumScannedProjects = 1000;
     static constexpr qsizetype MaximumResponseBytes = 2 * 1024 * 1024;
@@ -26,6 +28,7 @@ public:
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
+    ScopeReadAccess m_scopeAccess;
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &request, int kind);
     identity::BoundedAuthenticationWorker &m_auth;
     RuntimeCatalogBackendFactory m_backend;

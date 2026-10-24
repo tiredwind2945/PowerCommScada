@@ -144,6 +144,23 @@ public:
                && policy.shutdownTimeoutMilliseconds <= 60 * 1000;
     }
 
+    void leaseLost()
+    {
+        leaseProof->invalidate();
+        std::function<void()> notify;
+        { QMutexLocker locker(&mutex);if(state==State::Stopping||state==State::Stopped)return;notify=leaseLostHandler; }
+        if(notify){try{notify();}catch(...){}}
+    }
+
+    bool verifyLease(IIdentityBackend &backend)
+    {
+        const auto started=AuthorizationLeaseProof::observationStarted();
+        try {
+            if(backend.verifyAuthorizationLease() && leaseProof->renewFrom(started))return true;
+        } catch (...) {}
+        leaseLost();return false;
+    }
+
     void run() override
     {
         QString factoryError;
@@ -156,6 +173,12 @@ public:
             factoryError = QStringLiteral("认证后端初始化异常");
         }
 
+        if(backend) {
+            backend->setAuthorizationLeaseLostHandler([this]{leaseLost();});
+            if(!verifyLease(*backend)) {
+                backend.reset();factoryError=QStringLiteral("身份实例租约不可用");
+            }
+        }
         {
             QMutexLocker locker(&mutex);
             if (!backend) {
@@ -175,13 +198,16 @@ public:
         }
 
         for (;;) {
+            const bool leaseOkay=verifyLease(*backend);
             Pending current;
             bool hasCurrent = false;
             std::deque<Pending> rejected;
             {
                 QMutexLocker locker(&mutex);
-                while (state == State::Running && pending.empty())
-                    workAvailable.wait(&mutex);
+                if(state==State::Running&&!leaseOkay)state=State::Failed;
+                if (state == State::Running && pending.empty())
+                    workAvailable.wait(&mutex,AuthorizationLeaseProof::ProbeIntervalMilliseconds);
+                if(state==State::Running&&pending.empty())continue;
                 if (state != State::Running) {
                     rejected.swap(pending);
                     inFlight -= static_cast<qsizetype>(rejected.size());
@@ -237,10 +263,13 @@ public:
             if (!hasCurrent)
                 break;
 
-            std::visit([&backend](auto &operation) {
+            AuthorizationMutationFence mutationFence;
+            { QMutexLocker locker(&mutex); mutationFence = this->mutationFence; }
+            std::visit([&backend, &mutationFence](auto &operation) {
                 using Operation = std::decay_t<decltype(operation)>;
                 operation.request.nowUtc = QDateTime::currentDateTimeUtc();
                 try {
+                    backend->setAuthorizationMutationFence(mutationFence);
                     if constexpr (std::is_same_v<Operation,
                                                  AuthenticationPending>) {
                         operation.completion->addResult(
@@ -336,6 +365,7 @@ public:
             }
         }
 
+        leaseProof->invalidate();
         backend.reset();
         QMutexLocker locker(&mutex);
         if (state == State::Stopping)
@@ -349,6 +379,9 @@ public:
     }
 
     AuthenticationBackendFactory factory;
+    AuthorizationMutationFence mutationFence;
+    std::function<void()> leaseLostHandler;
+    std::shared_ptr<AuthorizationLeaseProof> leaseProof=std::make_shared<AuthorizationLeaseProof>();
     AuthenticationWorkerPolicy policy;
     mutable QMutex mutex;
     QWaitCondition initialized;
@@ -388,6 +421,7 @@ bool BoundedAuthenticationWorker::start(QString *error)
         return false;
     }
     m_impl->state = Impl::State::Starting;
+    m_impl->leaseProof->beginEpoch();
     m_impl->initializationError.clear();
     m_impl->QThread::start();
     if (!m_impl->initialized.wait(
@@ -617,6 +651,7 @@ bool BoundedAuthenticationWorker::stop(QString *error)
         }
         if (m_impl->state != Impl::State::Failed)
             m_impl->state = Impl::State::Stopping;
+        m_impl->leaseProof->invalidate();
         m_impl->workAvailable.wakeAll();
         m_impl->initialized.wakeAll();
     }
@@ -633,6 +668,25 @@ bool BoundedAuthenticationWorker::stop(QString *error)
 bool BoundedAuthenticationWorker::isRunning() const
 {
     return m_impl && m_impl->stateSnapshot() == Impl::State::Running;
+}
+
+void BoundedAuthenticationWorker::setAuthorizationMutationFence(AuthorizationMutationFence fence)
+{
+    QMutexLocker locker(&m_impl->mutex);
+    m_impl->mutationFence = std::move(fence);
+}
+
+void BoundedAuthenticationWorker::setAuthorizationLeaseLostHandler(std::function<void()> handler)
+{
+    bool lost=false;
+    { QMutexLocker locker(&m_impl->mutex);m_impl->leaseLostHandler=handler;
+      lost=m_impl->state==Impl::State::Failed; }
+    if(lost&&handler)handler();
+}
+
+std::shared_ptr<const AuthorizationLeaseProof> BoundedAuthenticationWorker::authorizationLeaseProof() const
+{
+    return m_impl->leaseProof;
 }
 
 }  // namespace powercommscada::identity

@@ -6,8 +6,15 @@
 #include <QPair>
 #include <QString>
 #include <QVector>
+#include <functional>
 
 namespace powercommscada::transport {
+
+// The application owns authorization/scope/request-generation evidence. The
+// transport only supplies the actual enqueue operation. A false result means
+// that enqueue was not called. Implementations must hold their short-lived
+// security gate across both the final evidence check and this operation.
+using OutboundGuard = std::function<bool(const std::function<void()> &enqueue)>;
 
 /// 传输无关的请求视图。
 ///
@@ -38,6 +45,7 @@ struct HttpResponse
     QByteArray body;
     /// 允许同名响应头（例如多个 Set-Cookie）；名称和值必须是合法 HTTP 字节。
     QVector<QPair<QByteArray, QByteArray>> headers;
+    OutboundGuard outboundGuard;
 
     static HttpResponse json(const QJsonObject &payload, int status = 200);
 };

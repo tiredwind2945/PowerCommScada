@@ -1,4 +1,5 @@
 #include "MySqlDriverRegistration.h"
+#include "MySqlScopeBindingValidation.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 
 #include "powercommscada/identity/PermissionCatalog.h"
@@ -254,6 +255,10 @@ MySqlAuthorizationRepository::createBinding(
             DbErrorCode::InvalidData, validation,
             QStringLiteral("AUTHORIZATION_BINDING_CREATE_INVALID")));
     }
+    if (binding.scopeMatchPolicy != identity::ScopeMatchPolicy::ExactV1)
+        return DbResult<identity::SubjectRoleScopeBinding>::failure(fixedError(
+            DbErrorCode::PermissionDenied, QStringLiteral("继承授权须通过当前会话与委派核验入口"),
+            QStringLiteral("AUTHORIZATION_INHERITED_GRANT_REQUIRES_IAM")));
     if (binding.subjectType != identity::SubjectType::HumanUser) {
         return DbResult<identity::SubjectRoleScopeBinding>::failure(fixedError(
             DbErrorCode::InvalidData,
@@ -267,6 +272,15 @@ MySqlAuthorizationRepository::createBinding(
             QStringLiteral("MYSQL_BINDING_TRANSACTION_BEGIN_FAILED")));
     }
 
+    QSqlQuery lockProject(m_impl->database);
+    lockProject.prepare(QStringLiteral("SELECT project_id FROM projects WHERE project_id=? FOR UPDATE"));
+    lockProject.addBindValue(binding.projectId);
+    if (!lockProject.exec() || !lockProject.next()) {
+        m_impl->database.rollback();
+        return DbResult<identity::SubjectRoleScopeBinding>::failure(fixedError(DbErrorCode::Conflict,
+            QStringLiteral("授权工程不存在或不可锁定"),QStringLiteral("AUTHORIZATION_PROJECT_UNAVAILABLE")));
+    }
+    lockProject.finish();
     QSqlQuery lockUser(m_impl->database);
     lockUser.prepare(QStringLiteral(
         "SELECT authz_version FROM iam_users WHERE user_id=? FOR UPDATE"));
@@ -285,12 +299,23 @@ MySqlAuthorizationRepository::createBinding(
             QStringLiteral("AUTHORIZATION_USER_NOT_FOUND")));
     }
 
+    auto targetValid = validateScopeBindingTargetInTransaction(m_impl->database,binding,
+        binding.scopeMatchPolicy == identity::ScopeMatchPolicy::DescendantReadV1);
+    if (!targetValid) {
+        m_impl->database.rollback();
+        return DbResult<identity::SubjectRoleScopeBinding>::failure(targetValid.error());
+    }
+    auto advanced = MySqlEquipmentScopeRepository::advanceIamVersionInTransaction(m_impl->database,binding.projectId);
+    if (!advanced) {
+        m_impl->database.rollback();
+        return DbResult<identity::SubjectRoleScopeBinding>::failure(advanced.error());
+    }
     QSqlQuery insert(m_impl->database);
     insert.prepare(QStringLiteral(
         "INSERT INTO iam_subject_role_scope_bindings "
         "(binding_id, subject_type, subject_id, role_id, project_id, scope_type, "
-        "scope_id, valid_from, valid_until, enabled, row_version, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+        "scope_id, valid_from, valid_until, enabled, row_version, created_at, updated_at, scope_match_policy) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?)"));
     insert.addBindValue(binding.bindingId);
     insert.addBindValue(identity::subjectTypeName(binding.subjectType));
     insert.addBindValue(binding.subjectId);
@@ -305,6 +330,7 @@ MySqlAuthorizationRepository::createBinding(
                             ? QVariant(binding.validUntilUtc)
                             : QVariant(QMetaType::fromType<QDateTime>()));
     insert.addBindValue(binding.enabled ? 1 : 0);
+    insert.addBindValue(identity::scopeMatchPolicyName(binding.scopeMatchPolicy));
     if (!insert.exec()) {
         const DbError error = sqlError(QStringLiteral("无法创建授权绑定"),
                                        insert.lastError(),
@@ -363,7 +389,7 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
     query.prepare(QStringLiteral(
         "SELECT u.authz_version, b.binding_id, b.subject_id, b.role_id, b.project_id, b.scope_type, "
         "b.scope_id, b.valid_from, b.valid_until, b.enabled, b.row_version, "
-        "b.created_at, b.updated_at, r.enabled, p.permission_key, p.is_delegable "
+        "b.created_at, b.updated_at, r.enabled, p.permission_key, p.is_delegable, b.scope_match_policy "
         "FROM iam_users u "
         "LEFT JOIN iam_subject_role_scope_bindings b "
         "ON b.subject_type='human_user' AND b.subject_id=u.user_id "
@@ -425,6 +451,9 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
             persistent.rowVersion = query.value(10).toULongLong();
             persistent.createdAtUtc = optionalUtcDateTime(query.value(11));
             persistent.updatedAtUtc = optionalUtcDateTime(query.value(12));
+            if (!identity::parseScopeMatchPolicy(query.value(16).toString(), &persistent.scopeMatchPolicy))
+                return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(DbErrorCode::InvalidData,
+                    QStringLiteral("数据库授权匹配策略无效"), QStringLiteral("AUTHORIZATION_SCOPE_POLICY_INVALID")));
             QString validation;
             if (!identity::validateSubjectRoleScopeBinding(persistent, &validation)) {
                 return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
@@ -439,6 +468,7 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
             projected.projectId = persistent.projectId;
             projected.scopeType = persistent.scopeType;
             projected.scopeId = persistent.scopeId;
+            projected.scopeMatchPolicy = persistent.scopeMatchPolicy;
             projected.validFrom = persistent.validFromUtc;
             projected.validUntil = persistent.validUntilUtc;
             projected.enabled = persistent.enabled && query.value(13).toInt() == 1;
@@ -484,7 +514,7 @@ MySqlAuthorizationRepository::loadForInternalSystem(QStringView userId, QStringV
     query.prepare(QStringLiteral(
         "SELECT u.authz_version, b.binding_id, b.subject_id, b.role_id, b.project_id, b.scope_type, "
         "b.scope_id, b.valid_from, b.valid_until, b.enabled, b.row_version, "
-        "b.created_at, b.updated_at, r.enabled, p.permission_key, p.is_delegable "
+        "b.created_at, b.updated_at, r.enabled, p.permission_key, p.is_delegable, b.scope_match_policy "
         "FROM iam_system_subjects u "
         "LEFT JOIN iam_subject_role_scope_bindings b "
         "ON b.subject_type='system' AND b.subject_id=u.system_id AND b.project_id=u.project_id "
@@ -546,6 +576,9 @@ MySqlAuthorizationRepository::loadForInternalSystem(QStringView userId, QStringV
             persistent.rowVersion = query.value(10).toULongLong();
             persistent.createdAtUtc = optionalUtcDateTime(query.value(11));
             persistent.updatedAtUtc = optionalUtcDateTime(query.value(12));
+            if (!identity::parseScopeMatchPolicy(query.value(16).toString(), &persistent.scopeMatchPolicy))
+                return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(DbErrorCode::InvalidData,
+                    QStringLiteral("数据库授权匹配策略无效"), QStringLiteral("AUTHORIZATION_SCOPE_POLICY_INVALID")));
             QString validation;
             if (!identity::validateSubjectRoleScopeBinding(persistent, &validation)) {
                 return DbResult<identity::AuthorizationSnapshot>::failure(fixedError(
@@ -560,6 +593,7 @@ MySqlAuthorizationRepository::loadForInternalSystem(QStringView userId, QStringV
             projected.projectId = persistent.projectId;
             projected.scopeType = persistent.scopeType;
             projected.scopeId = persistent.scopeId;
+            projected.scopeMatchPolicy = persistent.scopeMatchPolicy;
             projected.validFrom = persistent.validFromUtc;
             projected.validUntil = persistent.validUntilUtc;
             projected.enabled = persistent.enabled && query.value(13).toInt() == 1;
@@ -776,7 +810,7 @@ MySqlAuthorizationRepository::findBinding(QStringView bindingId)
     query.prepare(QStringLiteral(
         "SELECT binding_id, subject_type, subject_id, role_id, project_id, "
         "scope_type, scope_id, valid_from, valid_until, enabled, row_version, "
-        "created_at, updated_at FROM iam_subject_role_scope_bindings "
+        "created_at, updated_at, scope_match_policy FROM iam_subject_role_scope_bindings "
         "WHERE binding_id=?"));
     query.addBindValue(bindingId.toString());
     if (!query.exec()) {
@@ -812,6 +846,9 @@ MySqlAuthorizationRepository::findBinding(QStringView bindingId)
     binding.rowVersion = query.value(10).toULongLong();
     binding.createdAtUtc = optionalUtcDateTime(query.value(11));
     binding.updatedAtUtc = optionalUtcDateTime(query.value(12));
+    if (!identity::parseScopeMatchPolicy(query.value(13).toString(), &binding.scopeMatchPolicy))
+        return DbResult<identity::SubjectRoleScopeBinding>::failure(fixedError(DbErrorCode::InvalidData,
+            QStringLiteral("数据库授权匹配策略无效"), QStringLiteral("AUTHORIZATION_SCOPE_POLICY_INVALID")));
     QString validation;
     if (!identity::validateSubjectRoleScopeBinding(binding, &validation)) {
         return DbResult<identity::SubjectRoleScopeBinding>::failure(fixedError(

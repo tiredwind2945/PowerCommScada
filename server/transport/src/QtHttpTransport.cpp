@@ -52,6 +52,14 @@ QString methodName(QHttpServerRequest::Method method)
     return QStringLiteral("UNKNOWN");
 }
 
+HttpResponse httpError(int status, const QString &code, const QString &message,
+                       const HttpRequest &request)
+{
+    auto response = HttpResponse::json(makeErrorPayload(code, message, request.requestId, request.path), status);
+    response.headers.push_back({QByteArrayLiteral("Cache-Control"), QByteArrayLiteral("no-store")});
+    return response;
+}
+
 }  // namespace
 
 QtHttpTransport::QtHttpTransport(QObject *parent)
@@ -156,7 +164,7 @@ QHttpServerResponse QtHttpTransport::toQtResponse(HttpResponse response)
     return result;
 }
 
-QFuture<QHttpServerResponse> QtHttpTransport::dispatch(
+QFuture<HttpResponse> QtHttpTransport::dispatch(
     const HttpRequest &request)
 {
     bool pathMatched = false;
@@ -172,7 +180,7 @@ QFuture<QHttpServerResponse> QtHttpTransport::dispatch(
 
         if (!route.handler && !route.asyncHandler) {
             qCWarning(lcTransport) << "路由未绑定处理器：" << route.path;
-            return QtFuture::makeReadyFuture(makeErrorResponse(
+            return QtFuture::makeReadyFuture(httpError(
                 500, QStringLiteral("INTERNAL_ERROR"),
                 QStringLiteral("服务内部错误"), request));
         }
@@ -182,32 +190,29 @@ QFuture<QHttpServerResponse> QtHttpTransport::dispatch(
                 QFuture<HttpResponse> response = route.asyncHandler(request);
                 // QFuture::then() 产生的合法待完成 continuation 在源任务结束前
                 // isValid() 可能为 false，不能把该状态误判成无效 future。
-                return response.then(QtFuture::Launch::Sync,
-                                     [](HttpResponse value) {
-                                         return toQtResponse(std::move(value));
-                                     });
+                return response;
             }
-            return QtFuture::makeReadyFuture(toQtResponse(route.handler(request)));
+            return QtFuture::makeReadyFuture(route.handler(request));
         } catch (const std::exception &) {
             qCWarning(lcTransport) << "路由处理器抛出异常：" << route.path;
-            return QtFuture::makeReadyFuture(makeErrorResponse(
+            return QtFuture::makeReadyFuture(httpError(
                 500, QStringLiteral("INTERNAL_ERROR"),
                 QStringLiteral("服务内部错误"), request));
         } catch (...) {
             qCWarning(lcTransport) << "路由处理器抛出未知异常：" << route.path;
-            return QtFuture::makeReadyFuture(makeErrorResponse(
+            return QtFuture::makeReadyFuture(httpError(
                 500, QStringLiteral("INTERNAL_ERROR"),
                 QStringLiteral("服务内部错误"), request));
         }
     }
 
     if (pathMatched) {
-        return QtFuture::makeReadyFuture(makeErrorResponse(
+        return QtFuture::makeReadyFuture(httpError(
             405, QStringLiteral("METHOD_NOT_ALLOWED"),
             QStringLiteral("该资源不支持此请求方法"), request));
     }
 
-    return QtFuture::makeReadyFuture(makeErrorResponse(
+    return QtFuture::makeReadyFuture(httpError(
         404, QStringLiteral("NOT_FOUND"),
         QStringLiteral("请求的资源不存在"), request));
 }
@@ -313,9 +318,39 @@ void QtHttpTransport::registerPathInServer(QHttpServer &server, const QString &p
 {
     // 同一路径只向 Qt 路由注册一次；方法匹配与 405 应答统一由 dispatch 处理。
     server.route(path, QHttpServerRequest::Method::AnyKnown,
-                 [this](const QHttpServerRequest &request) {
-                     return dispatch(toRequestView(request));
-                 });
+                 [this, context = &server](const QHttpServerRequest &request,
+                                           QHttpServerResponder &responder) {
+        const auto view = toRequestView(request);
+        const auto generation = m_requestGeneration;
+        auto target = std::make_shared<QHttpServerResponder>(std::move(responder));
+        dispatch(view).then(context, [this, target, view, generation](HttpResponse value) {
+            if (generation != m_requestGeneration) return;
+            bool enqueued = false;
+            const auto enqueue = [&] {
+                if (enqueued || generation != m_requestGeneration) return;
+                target->sendResponse(toQtResponse(std::move(value)));
+                enqueued = true;
+            };
+            try {
+                const auto guard = value.outboundGuard;
+                if (guard) guard(enqueue);
+                else enqueue();
+            } catch (...) { /* fail closed without disclosing the original body */ }
+            if (!enqueued) {
+                const bool readOnly = view.method == QStringLiteral("GET") || view.method == QStringLiteral("HEAD");
+                target->sendResponse(toQtResponse(httpError(readOnly ? 403 : 503,
+                    readOnly ? QStringLiteral("SCOPE_CHANGED") : QStringLiteral("SCOPE_RESULT_UNKNOWN"),
+                    readOnly ? QStringLiteral("授权范围已变化，请重新读取")
+                             : QStringLiteral("操作结果暂不可披露，请按原操作 ID 核验"), view)));
+            }
+        }).onFailed(context, [target, view] {
+            target->sendResponse(toQtResponse(httpError(503, QStringLiteral("SERVICE_UNAVAILABLE"),
+                QStringLiteral("服务暂不可用"), view)));
+        }).onCanceled(context, [target, view] {
+            target->sendResponse(toQtResponse(httpError(503, QStringLiteral("SERVICE_UNAVAILABLE"),
+                QStringLiteral("服务暂不可用"), view)));
+        });
+    });
 }
 
 bool QtHttpTransport::listen(const QString &address, quint16 port, QString *error)
@@ -381,9 +416,10 @@ bool QtHttpTransport::listen(const QString &address, quint16 port, QString *erro
 
 void QtHttpTransport::stop()
 {
+    ++m_requestGeneration;
     const auto peers = m_webSocketPeers.values();
     for (auto *peer : peers) {
-        peer->close();
+        peer->abort();
         delete peer;
     }
     m_webSocketPeers.clear();

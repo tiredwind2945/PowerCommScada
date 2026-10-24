@@ -77,6 +77,10 @@ add_library(powercommscada_app STATIC
     src/HistoryQueryHttpApi.cpp
     src/RealtimePointWebSocketApi.cpp
     src/PointCheckpointService.cpp
+    src/ScopeRuntime.cpp
+    src/EquipmentScopeHttpApi.cpp
+    include/powercommscada/app/ScopeRuntime.h
+    include/powercommscada/app/EquipmentScopeHttpApi.h
     src/Application.cpp
     src/HealthService.cpp
     src/ModuleRegistry.cpp

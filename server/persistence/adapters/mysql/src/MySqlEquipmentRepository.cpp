@@ -1,3 +1,4 @@
+#include "powercommscada/equipment/EquipmentScope.h"
 #include "MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -282,6 +283,22 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     }
     QSet<QString> equipmentIds;
     for (const auto &item : directory.equipment) equipmentIds.insert(item.equipmentId);
+    // Revisioned primary ownership is separate from UI slot bindings. Removing
+    // its target must first be an explicit ownership change, under the same
+    // project lock, rather than leaving an invalid draft that cannot be repaired
+    // through the bounded per-point API.
+    QSqlQuery primaryOwners(m_impl->database);
+    primaryOwners.prepare(QStringLiteral("SELECT point_id,owner_type,owner_id FROM project_point_assignments WHERE revision_id=? ORDER BY point_id LIMIT 10001 FOR UPDATE"));
+    primaryOwners.addBindValue(candidate.revisionId);
+    if(!primaryOwners.exec())return fail(sqlError(QStringLiteral("无法核对点主归属引用"),primaryOwners.lastError(),QStringLiteral("MYSQL_EQUIPMENT_PRIMARY_OWNER_READ_FAILED")));
+    qsizetype ownerRows=0;
+    while(primaryOwners.next()) {
+        if(++ownerRows>equipment::MaximumPointAssignments||budget.hasExpired())return fail(error(DbErrorCode::CapacityExceeded,QStringLiteral("主归属引用核对超过完整检查预算"),QStringLiteral("EQUIPMENT_PRIMARY_OWNER_LIMIT")));
+        const auto type=primaryOwners.value(1).toString(),owner=primaryOwners.value(2).toString();
+        const bool exists=type==u"unassigned"?owner.isEmpty():type==u"station"?stationIds.contains(owner):type==u"area"?areaIds.contains(owner):type==u"equipment"?equipmentIds.contains(owner):false;
+        if(!exists)return fail(error(DbErrorCode::Conflict,QStringLiteral("目录对象仍是逻辑点主归属，请先明确迁移或取消主归属"),QStringLiteral("EQUIPMENT_PRIMARY_OWNER_REFERENCED")));
+    }
+    primaryOwners.finish();
     QHash<QString, QStringList> removedScopeIds;
     for (const auto &station : previous.stations)
         if (!stationIds.contains(station.stationId)) removedScopeIds[QStringLiteral("station")].append(station.stationId);

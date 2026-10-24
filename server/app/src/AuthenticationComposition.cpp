@@ -130,6 +130,15 @@ public:
     {
     }
 
+    void setAuthorizationMutationFence(identity::AuthorizationMutationFence fence) override {
+        m_sessionService.setAuthorizationMutationFence(fence);
+        m_passwordChange.setAuthorizationMutationFence(fence);
+        m_administration.setAuthorizationMutationFence(std::move(fence));
+    }
+
+    void setAuthorizationLeaseLostHandler(std::function<void()> handler) override { m_leaseLost=std::move(handler); }
+    bool verifyAuthorizationLease() override { return leaseActive(); }
+
     identity::AuthenticationResult authenticate(
         identity::AuthenticationRequest request) override
     {
@@ -239,7 +248,12 @@ public:
     }
 
 private:
-    bool leaseActive(){return bool(m_maintenance->verifyLease());}
+    bool leaseActive(){
+        const bool valid=bool(m_maintenance->verifyLease());
+        if(!valid&&m_leaseLost)m_leaseLost();
+        return valid;
+    }
+    std::function<void()> m_leaseLost;
     std::unique_ptr<persistence::mysql::MySqlIdentityMaintenance> m_maintenance;
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;

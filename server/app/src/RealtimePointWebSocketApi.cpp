@@ -20,6 +20,7 @@ struct RealtimePointWebSocketApi::Client
     bool pending = false;
     bool dirty = false;
     bool resync = false;
+    quint64 generation = 0;
 };
 
 namespace {
@@ -72,6 +73,25 @@ void RealtimePointWebSocketApi::accept(
     refresh(client);
 }
 
+void RealtimePointWebSocketApi::invalidateScopes(QStringView projectId)
+{
+    const auto clients = m_clients.values();
+    for (const auto &client : clients) {
+        if (!projectId.isEmpty() && client->projectId != projectId) continue;
+        ++client->generation;
+        client->resync = true;
+        client->pending = false;
+        client->dirty = false;
+        client->lastState.clear();
+        client->request.headers.clear();
+        if (client->peer) {
+            auto *peer = client->peer.data();
+            m_clients.remove(peer);
+            peer->abort();
+        }
+    }
+}
+
 void RealtimePointWebSocketApi::sendResync(
     const std::shared_ptr<Client> &client, QStringView reason)
 {
@@ -88,12 +108,13 @@ void RealtimePointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
     if (!client->peer || client->resync) return;
     if (client->pending) { client->dirty = true; return; }
     client->pending = true;
+    const auto generation = ++client->generation;
     std::weak_ptr<Client> weak = client;
     m_http.latestPoint(client->request).then(this,
-        [this, weak](transport::HttpResponse result) {
+        [this, weak, generation](transport::HttpResponse result) {
         const auto client = weak.lock();
         if (!client || !client->peer || !m_clients.contains(client->peer)
-            || client->resync) return;
+            || client->resync || client->generation != generation) return;
         client->pending = false;
         if (result.status == 200
             && client->peer->queuedBytes() > MaximumQueuedBytes) {
@@ -115,9 +136,10 @@ void RealtimePointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
             }
         } else if (result.status == 503) {
             sendResync(client, u"authUnavailable");
+            if (client->peer) client->peer->abort();
             return;
         } else {
-            client->peer->close();
+            client->lastState.clear(); client->peer->abort();
             return;
         }
         if (!output.isEmpty()) {
@@ -126,10 +148,14 @@ void RealtimePointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
                 sendResync(client, u"slowClient");
                 return;
             }
-            if (!client->peer->sendText(output)) {
-                client->peer->close();
-                return;
-            }
+            bool sent = false;
+            const auto enqueue = [&] {
+                if (client->generation == generation && client->peer && !client->resync)
+                    sent = client->peer->sendText(output);
+            };
+            try { if (result.outboundGuard) result.outboundGuard(enqueue); else enqueue(); }
+            catch (...) { sent = false; }
+            if (!sent) { client->lastState.clear(); if (client->peer) client->peer->abort(); return; }
         }
         if (client->dirty) {
             client->dirty = false;

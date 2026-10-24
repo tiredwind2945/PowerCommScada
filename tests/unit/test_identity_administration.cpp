@@ -62,6 +62,7 @@ public:
 class Repository final : public IIdentityAdministrationRepository {
 public:
     int reads = 0,mutations = 0,rejections = 0; std::optional<persistence::DbError> error;
+    std::function<void()> beforeMutate;
     bool failAudit = false; bool denyResetPreflight = false; AdministrationContext captured; AdministrationRequest saved;
     DbResult<UserAccount> preparePasswordReset(const AdministrationContext &,QStringView userId) override {
         if (denyResetPreflight) return DbResult<UserAccount>::failure({persistence::DbErrorCode::PermissionDenied,{},QStringLiteral("OTHER_PROJECT_RESET_DENIED"),false});
@@ -72,7 +73,7 @@ public:
         ++reads; captured = c; saved = r; return DbResult<AdministrationResult>::success({AdministrationOutcome::Success});
     }
     DbResult<AdministrationResult> mutate(const AdministrationContext &c,const AdministrationRequest &r,const std::optional<StoredPasswordHash> &) override {
-        ++mutations; captured = c; saved = r;
+        ++mutations; captured = c; saved = r; if (beforeMutate) beforeMutate();
         if (error) return DbResult<AdministrationResult>::failure(*error);
         return DbResult<AdministrationResult>::success({AdministrationOutcome::Success});
     }
@@ -113,6 +114,7 @@ private slots:
     void workspaceEntryIsAnAdditionalScopedRequirement();
     void legacyUserDirectoryRequiresEntryInTheSameProject();
     void rejectsUnsafeAuditAndInvalidSystems();
+    void mutationFenceStartsAfterAuthorizationAndSpansRepositoryOutcome();
 };
 void TestIdentityAdministration::delegationUsesOneBindingPerAction()
 {
@@ -305,5 +307,19 @@ void TestIdentityAdministration::rejectsUnsafeAuditAndInvalidSystems()
     audit.details.remove(QStringLiteral("password")); audit.details.insert(QStringLiteral("scopeId"),QStringLiteral("/private/raw-path")); QVERIFY(!validateIdentityAuditRecord(audit));
     audit.details.remove(QStringLiteral("scopeId")); audit.details.insert(QStringLiteral("permissions"),QJsonArray{QStringLiteral("arbitrary.action")}); QVERIFY(!validateIdentityAuditRecord(audit));
 }
+void TestIdentityAdministration::mutationFenceStartsAfterAuthorizationAndSpansRepositoryOutcome()
+{
+    Fixture f; int starts=0,ends=0; bool closed=false;
+    f.service.setAuthorizationMutationFence([&] { ++starts; closed=true; return std::shared_ptr<void>(new int(1),[&](void *p){delete static_cast<int *>(p);closed=false;++ends;}); });
+    f.repository.beforeMutate=[&]{QVERIFY(closed);};
+    auto read=f.request(AdministrationOperation::ListRoles); QVERIFY(f.service.execute(read).succeeded()); QCOMPARE(starts,0);
+    auto invalid=f.createUser();invalid.password="short";QCOMPARE(f.service.execute(invalid).outcome,AdministrationOutcome::InvalidRequest);QCOMPARE(starts,0);
+    QVERIFY(f.service.execute(f.createUser()).succeeded());QCOMPARE(starts,1);QCOMPARE(ends,1);QVERIFY(!closed);
+    f.repository.error=persistence::DbError{persistence::DbErrorCode::CommitResultUnknown,{},"COMMIT_UNKNOWN",false};
+    QCOMPARE(f.service.execute(f.createUser()).outcome,AdministrationOutcome::ServiceUnavailable);QCOMPARE(starts,2);QCOMPARE(ends,2);QVERIFY(!closed);
+    const auto writes=f.repository.mutations;f.service.setAuthorizationMutationFence([] { return std::shared_ptr<void>{}; });
+    QCOMPARE(f.service.execute(f.createUser()).outcome,AdministrationOutcome::ServiceUnavailable);QCOMPARE(f.repository.mutations,writes);
+}
+
 QTEST_APPLESS_MAIN(TestIdentityAdministration)
 #include "test_identity_administration.moc"

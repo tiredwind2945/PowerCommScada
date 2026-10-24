@@ -158,6 +158,11 @@ LogoutResult SessionService::logout(LogoutRequest request)
     if (!tokenHash)
         return {LogoutOutcome::InvalidRequest, LogoutDiagnostic::RequestInvalid};
 
+    auto present = m_sessions.findByTokenHash(*tokenHash);
+    if (!present) return {LogoutOutcome::ServiceUnavailable, LogoutDiagnostic::SessionRevokeFailed};
+    if (!present.value()) return {LogoutOutcome::Success, LogoutDiagnostic::SessionAlreadyAbsent};
+    auto mutationLease = m_mutationFence ? m_mutationFence() : std::shared_ptr<void>{};
+    if (m_mutationFence && !mutationLease) return {LogoutOutcome::ServiceUnavailable, LogoutDiagnostic::SessionRevokeFailed};
     auto revoked = m_sessions.revokeByTokenHash(
         *tokenHash, request.nowUtc, QStringLiteral("user_logout"));
     if (revoked)

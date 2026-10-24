@@ -1,6 +1,7 @@
 #pragma once
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/control/Control.h"
+#include "powercommscada/transport/HttpTypes.h"
 namespace powercommscada::app {
 // Called from bounded control workers. Socket/state inspection is queued to the
 // ingress owner; this bridge never exposes protocol objects or SQL handles.

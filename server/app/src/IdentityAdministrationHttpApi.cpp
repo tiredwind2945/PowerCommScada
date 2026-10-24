@@ -168,7 +168,7 @@ bool parseMutation(const transport::HttpRequest &http, AdministrationRequest *ou
         }
     } else if (entity==QStringLiteral("binding")) {
         QString subject,scope,from,until;
-        if (!keys(value,{QStringLiteral("bindingId"),QStringLiteral("subjectType"),QStringLiteral("subjectId"),QStringLiteral("roleId"),QStringLiteral("scopeType"),QStringLiteral("scopeId"),QStringLiteral("validFrom"),QStringLiteral("validUntil"),QStringLiteral("enabled")})
+        if (!keys(value,{QStringLiteral("bindingId"),QStringLiteral("subjectType"),QStringLiteral("subjectId"),QStringLiteral("roleId"),QStringLiteral("scopeType"),QStringLiteral("scopeId"),QStringLiteral("scopeMatchPolicy"),QStringLiteral("validFrom"),QStringLiteral("validUntil"),QStringLiteral("enabled")})
             || !id("bindingId",&out->binding.bindingId) || !textField(value,"subjectType",&subject)
             || !identity::parseSubjectType(subject,&out->binding.subjectType)
             || !textField(value,"subjectId",&out->binding.subjectId) || !textField(value,"roleId",&out->binding.roleId)
@@ -177,6 +177,8 @@ bool parseMutation(const transport::HttpRequest &http, AdministrationRequest *ou
             || !textField(value,"validFrom",&from,false) || !textField(value,"validUntil",&until,false)
             || !utc(from,&out->binding.validFromUtc) || !utc(until,&out->binding.validUntilUtc)
             || !booleanField(value,&out->binding.enabled)) return false;
+        const auto policy = value.value(QStringLiteral("scopeMatchPolicy"));
+        if (!policy.isUndefined() && (!policy.isString() || !identity::parseScopeMatchPolicy(policy.toString(), &out->binding.scopeMatchPolicy))) return false;
         out->binding.projectId=out->projectId;
     } else {
         if (!keys(value,{QStringLiteral("systemId"),QStringLiteral("displayName"),QStringLiteral("nodeId"),QStringLiteral("channelId"),QStringLiteral("peerIdentity"),QStringLiteral("trustMode"),QStringLiteral("enabled")})
@@ -198,7 +200,7 @@ QJsonObject serialize(const identity::AdministrationResult &result,const QString
         QJsonArray p; for (const auto &key : sorted) p.append(key);
         roles.append(QJsonObject{{"roleId",r.roleId},{"name",r.name},{"permissions",p},{"delegablePermissions",strings(r.delegablePermissions)},{"enabled",r.enabled},{"rowVersion",QString::number(r.rowVersion)},{"createdAt",timestamp(r.createdAtUtc)},{"updatedAt",timestamp(r.updatedAtUtc)}});
     }
-    for (const auto &b : result.bindings) bindings.append(QJsonObject{{"bindingId",b.bindingId},{"subjectType",identity::subjectTypeName(b.subjectType)},{"subjectId",b.subjectId},{"roleId",b.roleId},{"projectId",b.projectId},{"scopeType",identity::scopeTypeName(b.scopeType)},{"scopeId",b.scopeId},{"validFrom",timestamp(b.validFromUtc)},{"validUntil",timestamp(b.validUntilUtc)},{"enabled",b.enabled},{"rowVersion",QString::number(b.rowVersion)},{"createdAt",timestamp(b.createdAtUtc)},{"updatedAt",timestamp(b.updatedAtUtc)}});
+    for (const auto &b : result.bindings) bindings.append(QJsonObject{{"bindingId",b.bindingId},{"subjectType",identity::subjectTypeName(b.subjectType)},{"subjectId",b.subjectId},{"roleId",b.roleId},{"projectId",b.projectId},{"scopeType",identity::scopeTypeName(b.scopeType)},{"scopeId",b.scopeId},{"scopeMatchPolicy",identity::scopeMatchPolicyName(b.scopeMatchPolicy)},{"validFrom",timestamp(b.validFromUtc)},{"validUntil",timestamp(b.validUntilUtc)},{"enabled",b.enabled},{"rowVersion",QString::number(b.rowVersion)},{"createdAt",timestamp(b.createdAtUtc)},{"updatedAt",timestamp(b.updatedAtUtc)}});
     for (const auto &s : result.systems) systems.append(QJsonObject{{"systemId",s.systemId},{"projectId",s.projectId},{"displayName",s.displayName},{"nodeId",s.nodeId},{"channelId",s.channelId},{"peerIdentity",s.peerIdentity},{"trustMode",s.trustMode},{"enabled",s.enabled},{"authzVersion",QString::number(s.authzVersion)},{"rowVersion",QString::number(s.rowVersion)},{"createdAt",timestamp(s.createdAtUtc)},{"updatedAt",timestamp(s.updatedAtUtc)}});
     for (const auto &a : result.audit) audit.append(QJsonObject{{"auditId",a.auditId},{"projectId",a.projectId},{"actorId",a.actorId},{"action",a.action},{"subjectType",a.subjectType},{"subjectId",a.subjectId},{"outcome",a.outcome},{"occurredAt",timestamp(a.occurredAtUtc)},{"details",a.details},{"moduleId",a.moduleId},{"stableId",a.stableId},{"context",identity::audit::encodeAuditContext(a.auditContext)},{"payloadSha256",QString::fromLatin1(a.payloadSha256)}});
     for (const auto &p : result.permissions) permissions.append(p);
@@ -206,7 +208,7 @@ QJsonObject serialize(const identity::AdministrationResult &result,const QString
     for(const auto &s:result.sessions)sessions.append(QJsonObject{{"sessionId",s.sessionId},{"userId",s.userId},{"issuedAt",timestamp(s.issuedAtUtc)},{"lastActivityAt",timestamp(s.lastActivityAtUtc)},{"idleExpiresAt",timestamp(s.idleExpiresAtUtc)},{"absoluteExpiresAt",timestamp(s.absoluteExpiresAtUtc)},{"revokedAt",timestamp(s.revokedAtUtc)},{"rowVersion",QString::number(s.rowVersion)},{"currentSession",s.currentSession}});
     for(const auto &a:result.effectiveAccess) {
         const auto &b=a.binding;
-        effectiveAccess.append(QJsonObject{{"subjectId",b.subjectId},{"subjectType",identity::subjectTypeName(b.subjectType)},{"bindingId",b.bindingId},{"roleId",b.roleId},{"projectId",b.projectId},{"scopeType",identity::scopeTypeName(b.scopeType)},{"scopeId",b.scopeId},{"validFrom",timestamp(b.validFromUtc)},{"validUntil",timestamp(b.validUntilUtc)},{"permissions",strings(a.role.permissions)},{"delegablePermissions",strings(a.role.delegablePermissions)},{"roleEnabled",a.role.enabled},{"bindingEnabled",b.enabled},{"state",a.state}});
+        effectiveAccess.append(QJsonObject{{"subjectId",b.subjectId},{"subjectType",identity::subjectTypeName(b.subjectType)},{"bindingId",b.bindingId},{"roleId",b.roleId},{"projectId",b.projectId},{"scopeType",identity::scopeTypeName(b.scopeType)},{"scopeId",b.scopeId},{"scopeMatchPolicy",identity::scopeMatchPolicyName(b.scopeMatchPolicy)},{"validFrom",timestamp(b.validFromUtc)},{"validUntil",timestamp(b.validUntilUtc)},{"permissions",strings(a.role.permissions)},{"delegablePermissions",strings(a.role.delegablePermissions)},{"roleEnabled",a.role.enabled},{"bindingEnabled",b.enabled},{"state",a.state}});
     }
     QJsonArray descriptors;
     for(const auto &key:result.permissions) {

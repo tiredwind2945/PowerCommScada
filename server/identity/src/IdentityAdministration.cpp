@@ -358,6 +358,8 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
         break;
     default: break;
     }
+    auto mutationLease = mutation(request.operation) && m_mutationFence ? m_mutationFence() : std::shared_ptr<void>{};
+    if (mutation(request.operation) && m_mutationFence && !mutationLease) return {AdministrationOutcome::ServiceUnavailable};
     auto result = mutation(request.operation) ? m_repository.mutate(context, request, password)
         : m_repository.read(context, request);
     if (!result) return fromError(result.error());

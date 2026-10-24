@@ -65,3 +65,24 @@ restricted = {"schemaVersion": "1", "user": {"userId": "new-user", "username": "
 auth.validate(restricted)
 assert not auth.is_valid({**restricted, "user": {**restricted["user"], "passwordChangeRequired": "true"}})
 print("IAM administration schemas: valid payloads and privilege/credential/version rejection passed")
+
+# Explicit inherited-read policy never passes a legacy package declaration.
+import copy
+stamp = "2026-10-23T00:00:00.000Z"
+binding = dict(bindingId="binding-1", subjectType="human_user", subjectId="user-1", roleId="role-1", projectId="project-1", scopeType="area", scopeId="area-1", validFrom="", validUntil="", enabled=True, rowVersion="1", createdAt=stamp, updatedAt=stamp, scopeMatchPolicy="descendant_read_v1")
+role = dict(roleId="role-1", name="Viewer", permissions=["point.read"], delegablePermissions=[], enabled=True, rowVersion="1", createdAt=stamp, updatedAt=stamp)
+package = dict(recordType="identityAuthorization", schemaVersion=3, roles=[role], bindings=[binding])
+new_package = Draft202012Validator(json.loads((root / "contracts/package/v3/identity-authorization.schema.json").read_text()), format_checker=FormatChecker())
+old_package = Draft202012Validator(json.loads((root / "contracts/package/v2/identity-authorization.schema.json").read_text()), format_checker=FormatChecker())
+Draft202012Validator.check_schema(new_package.schema)
+new_package.validate(package)
+assert not old_package.is_valid(package)
+missing = copy.deepcopy(package); missing["bindings"][0].pop("scopeMatchPolicy"); assert not new_package.is_valid(missing)
+missing["schemaVersion"] = 2; old_package.validate(missing)
+invalid = copy.deepcopy(package); invalid["bindings"][0]["scopeMatchPolicy"] = "descendant_write_v1"; assert not new_package.is_valid(invalid)
+invalid = copy.deepcopy(package); invalid["bindings"][0]["scopeType"] = "point"; assert not new_package.is_valid(invalid)
+request_binding = {key: value for key, value in binding.items() if key not in ("projectId", "rowVersion", "createdAt", "updatedAt")}
+request = dict(schemaVersion=1, projectId="project-1", operation="createBinding", binding=request_binding)
+accept("request", request)
+request["binding"]["scopeMatchPolicy"] = True; reject("request", request)
+print("Inherited-read policy and authorization package v3 compatibility validated")

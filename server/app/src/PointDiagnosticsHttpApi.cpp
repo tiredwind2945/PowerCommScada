@@ -43,18 +43,16 @@ bool validSession(const identity::CurrentSessionResult &session)
             session.success->user, now) == identity::SessionState::Active;
 }
 
-bool allowed(const identity::CurrentSessionResult &session, const Query &query)
+bool allowed(const ScopeReadAccess &scope, const identity::CurrentSessionResult &session, const Query &query)
 {
     if (!validSession(session)) return false;
-    identity::ResourceContext resource;
-    resource.projectId = query.projectId;
-    resource.scopeIds.insert(identity::ScopeType::Point, query.pointId);
+
     const auto now = QDateTime::currentDateTimeUtc();
     for (const auto &binding : session.success->authorization.bindings) {
-        if (identity::AuthorizationEvaluator{}.allows(session.success->user.userId, {binding},
-                u"workspace.diagnostics.enter", resource, now)
-            && identity::AuthorizationEvaluator{}.allows(session.success->user.userId, {binding},
-                u"diagnostics.read", resource, now)) return true;
+        if (scope.allows(session.success->user.userId, {binding},
+                u"workspace.diagnostics.enter", query.projectId, query.pointId, now)
+            && scope.allows(session.success->user.userId, {binding},
+                u"diagnostics.read", query.projectId, query.pointId, now)) return true;
     }
     return false;
 }
@@ -174,6 +172,8 @@ QFuture<transport::HttpResponse> PointDiagnosticsHttpApi::point(const transport:
                 while (!submitted.result.isFinished() && !deadline.hasExpired()) QThread::msleep(2);
                 return submitted.result.isFinished() ? submitted.result.result() : identity::CurrentSessionResult{};
             };
+            QVector<identity::ScopeGraphStamp> scopeStamps;
+            identity::CurrentSessionResult latestScopeSession;
             const auto authorize = [&]() -> std::optional<transport::HttpResponse> {
                 { QMutexLocker lock(&m_mutex); if (m_stopping) return unavailableResponse(context, false); }
                 const auto session = current();
@@ -183,9 +183,11 @@ QFuture<transport::HttpResponse> PointDiagnosticsHttpApi::point(const transport:
                             QStringLiteral("登录会话无效或已过期"));
                     return unavailableResponse(context, false);
                 }
-                if (!allowed(session, query))
+                if (!m_scopeAccess.capture(query.projectId, scopeStamps) || !m_scopeAccess.current(scopeStamps)
+                    || !allowed(m_scopeAccess, session, query))
                     return publicError(context, 403, QStringLiteral("DIAGNOSTICS_ACCESS_DENIED"),
                         QStringLiteral("无权核对该逻辑点来源"));
+                latestScopeSession = session;
                 return std::nullopt;
             };
             if (auto denied = authorize()) return *denied;
@@ -239,6 +241,8 @@ QFuture<transport::HttpResponse> PointDiagnosticsHttpApi::point(const transport:
             if (response.body.size() > MaximumResponseBytes)
                 return storageError(context, {persistence::DbErrorCode::CapacityExceeded, {}, {}, true});
             disableCaching(&response);
+            if (!m_scopeAccess.protect(response, latestScopeSession, scopeStamps))
+                return publicError(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
             return response;
         };
         try { promise->addResult(execute()); }

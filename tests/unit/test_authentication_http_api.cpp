@@ -824,13 +824,13 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
     QCOMPARE(rejected.state(), QAbstractSocket::UnconnectedState);
     QCOMPARE(rejectedConnected.size(), 0);
     QWebSocket unauthenticated(QStringLiteral("https://scada.example.com"));
-    QSignalSpy unauthenticatedConnected(&unauthenticated, &QWebSocket::connected);
     QSignalSpy unauthenticatedClosed(&unauthenticated, &QWebSocket::disconnected);
+    QSignalSpy unauthenticatedError(&unauthenticated, &QWebSocket::errorOccurred);
     QSignalSpy unauthenticatedMessages(&unauthenticated,
                                        &QWebSocket::textMessageReceived);
     unauthenticated.open(url);
-    QTRY_VERIFY_WITH_TIMEOUT(unauthenticatedConnected.size() == 1, 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(unauthenticatedClosed.size() == 1, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!unauthenticatedClosed.isEmpty() || !unauthenticatedError.isEmpty(), 3000);
+    QCOMPARE(unauthenticated.state(), QAbstractSocket::UnconnectedState);
     QCOMPARE(unauthenticatedMessages.size(), 0);
     QTRY_VERIFY_WITH_TIMEOUT(subscriptions.activeSubscriptions() == 0, 3000);
     QWebSocket client(QStringLiteral("https://scada.example.com"));

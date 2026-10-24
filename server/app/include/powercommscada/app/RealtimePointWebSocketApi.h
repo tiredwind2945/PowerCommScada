@@ -26,6 +26,7 @@ public:
                               QObject *parent = nullptr);
     void accept(const transport::HttpRequest &request,
                 transport::IWebSocketPeer *peer);
+    void invalidateScopes(QStringView projectId = {});
     qsizetype activeSubscriptions() const { return m_clients.size(); }
     quint64 resyncCount() const { return m_resyncCount; }
 

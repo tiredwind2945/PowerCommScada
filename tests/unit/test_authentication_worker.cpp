@@ -9,6 +9,7 @@
 
 #include <future>
 #include <memory>
+#include <atomic>
 
 using namespace powercommscada;
 
@@ -89,6 +90,17 @@ private:
     std::shared_ptr<BackendProbe> probe;
 };
 
+struct LeaseProbe { std::atomic<bool> held{true};std::atomic<int> checks{0};std::atomic<QThread*> owner{nullptr}; };
+class LeaseBackend final : public identity::IIdentityBackend {
+public:
+    explicit LeaseBackend(std::shared_ptr<LeaseProbe> probe):m_probe(std::move(probe)){}
+    bool verifyAuthorizationLease() override {m_probe->owner=QThread::currentThread();++m_probe->checks;return m_probe->held;}
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest) override{return {};}
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest) override{return {};}
+    identity::LogoutResult logout(identity::LogoutRequest) override{return {};}
+private: std::shared_ptr<LeaseProbe> m_probe;
+};
+
 identity::AuthenticationRequest request(QString username)
 {
     return {std::move(username), QStringLiteral("secret"),
@@ -106,6 +118,10 @@ private slots:
     void stopCompletesRunningRequestAndRejectsQueuedRequest();
     void executesSessionReadAndLogoutOnSameWorkerThread();
     void reportsInitializationFailureWithoutAcceptingWork();
+    void leaseProofExpiresWithoutRevivingEarlierEvidence();
+    void idleLeaseLossInvalidatesProofWithoutAnHttpRequest();
+    void normalStopInvalidatesProofWithoutReportingLeaseLoss();
+    void delayedLeaseReplyCannotIssueFreshEvidence();
 };
 
 void TestAuthenticationWorker::ownsBackendOnWorkerThreadAndBoundsQueue()
@@ -266,6 +282,45 @@ void TestAuthenticationWorker::reportsInitializationFailureWithoutAcceptingWork(
     const auto rejected = worker.submit(request(QStringLiteral("epacs")));
     QCOMPARE(rejected.status, identity::AuthenticationSubmitStatus::NotRunning);
     QVERIFY(worker.stop());
+}
+
+void TestAuthenticationWorker::leaseProofExpiresWithoutRevivingEarlierEvidence()
+{
+    identity::AuthorizationLeaseProof proof;QVERIFY(!proof.usable());
+    proof.beginEpoch();QVERIFY(proof.renew(10));const auto first=proof.stamp();QVERIFY(proof.usable(first));
+    QTest::qSleep(20);QVERIFY(!proof.usable(first));QVERIFY(!proof.renew());
+    proof.beginEpoch();QVERIFY(proof.renew());QVERIFY(proof.usable());QVERIFY(!proof.usable(first));
+    const auto second=proof.stamp();QVERIFY(proof.invalidate());QVERIFY(!proof.usable(second));QVERIFY(!proof.renew());
+}
+
+void TestAuthenticationWorker::idleLeaseLossInvalidatesProofWithoutAnHttpRequest()
+{
+    const auto lease=std::make_shared<LeaseProbe>();std::atomic<int> lost{0};
+    identity::BoundedAuthenticationWorker worker([lease](QString*){return std::make_unique<LeaseBackend>(lease);});
+    worker.setAuthorizationLeaseLostHandler([&]{++lost;});
+    const auto proof=worker.authorizationLeaseProof();QVERIFY(!proof->usable());QVERIFY(worker.start());
+    const auto stamp=proof->stamp();QVERIFY(proof->usable(stamp));
+    QTRY_VERIFY_WITH_TIMEOUT(lease->checks.load()>=3,2000);QVERIFY(lease->owner.load()!=QThread::currentThread());
+    lease->held=false;
+    QTRY_VERIFY_WITH_TIMEOUT(lost.load()>0,2000);QVERIFY(!proof->usable(stamp));
+    QTRY_VERIFY_WITH_TIMEOUT(!worker.isRunning(),2000);QVERIFY(!worker.submit(request("ignored")).accepted());
+    lease->held=true;QTest::qWait(300);QVERIFY(!proof->usable());QVERIFY(worker.stop());
+}
+
+void TestAuthenticationWorker::normalStopInvalidatesProofWithoutReportingLeaseLoss()
+{
+    const auto lease=std::make_shared<LeaseProbe>();std::atomic<int> lost{0};
+    identity::BoundedAuthenticationWorker worker([lease](QString*){return std::make_unique<LeaseBackend>(lease);});
+    worker.setAuthorizationLeaseLostHandler([&]{++lost;});QVERIFY(worker.start());
+    const auto proof=worker.authorizationLeaseProof();QVERIFY(proof->usable());
+    QVERIFY(worker.stop());QVERIFY(!proof->usable());QCOMPARE(lost.load(),0);
+}
+
+void TestAuthenticationWorker::delayedLeaseReplyCannotIssueFreshEvidence()
+{
+    identity::AuthorizationLeaseProof proof;proof.beginEpoch();
+    const auto started=proof.observationStarted();QTest::qSleep(20);
+    QVERIFY(!proof.renewFrom(started,10));QVERIFY(!proof.usable());QVERIFY(!proof.renew());
 }
 
 QTEST_APPLESS_MAIN(TestAuthenticationWorker)

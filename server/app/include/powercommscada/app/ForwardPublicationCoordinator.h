@@ -33,6 +33,7 @@ public:
                integration::forward_::ForwardTlsSession *session);
 
 signals:
+    void aboutToActivate(const QString &projectId);
     void terminal(const project::PublicationTask &task);
     void blocked(QString diagnosticCode);
 

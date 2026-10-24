@@ -13,6 +13,12 @@
 #include <atomic>
 namespace powercommscada::app {
 namespace {
+bool guardedEnqueue(const transport::OutboundGuard &guard,const std::function<bool()> &enqueue) {
+    bool sent=false;
+    try { if(guard){if(!guard([&]{sent=enqueue();}))return false;}else sent=enqueue(); }
+    catch(...){return false;}
+    return sent;
+}
 std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStringView project,const control::ControlTarget &target) {
     if(!ingress)return {};auto session=ingress->activeSession(target.nodeId);auto snapshot=ingress->pointSnapshot(target.nodeId,project);
     if(!session||!session->welcome()||!snapshot)return {};auto it=snapshot->points.constFind(target.pointId);
@@ -40,19 +46,19 @@ std::optional<control::ControlRuntimeState> readControlRuntime(ForwardIngress *i
     QMetaObject::invokeMethod(ingress,[owner,project=project.toString(),target,p]{p->addResult(owner?runtime(owner,project,target):std::nullopt);p->finish();},Qt::QueuedConnection);
     QDeadlineTimer deadline(2000);while(!f.isFinished()&&!deadline.hasExpired())QThread::msleep(2);return f.isFinished()?f.result():std::nullopt;
 }
-QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlCommand &command,std::function<bool()> authorize) {
+QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlCommand &command,std::function<bool()> authorize,std::function<bool(const control::ControlCommand &,const QJsonObject &)> beforeSend,transport::OutboundGuard outboundGuard) {
     if(!ingress)return {{"notSent",true}};
     if(command.target.executionMode=="protocol"){
         const QPointer<ForwardIngress> owner(ingress);
         return dispatchProtocolControl(ingress,[owner,command]{return owner?owner->activeSession(command.target.nodeId):nullptr;},
             [owner,command]{const auto s=owner?runtime(owner,command.projectId,command.target):std::nullopt;
                 return s&&s->current&&s->goodQuality&&s->supportsProtocol&&s->sessionEpoch==command.executionGeneration
-                    &&s->configRevision==command.target.configRevision&&s->sourceGeneration==command.target.sourceGeneration;},command,std::move(authorize));
+                    &&s->configRevision==command.target.configRevision&&s->sourceGeneration==command.target.sourceGeneration;},command,std::move(authorize),std::move(beforeSend),std::move(outboundGuard));
     }
     auto p=std::make_shared<QPromise<QJsonObject>>();p->start();auto f=p->future();const QPointer<ForwardIngress> owner(ingress);
     auto cancelled=std::make_shared<std::atomic_bool>(false);
     auto checks=std::make_shared<ControlAuthorizationQueue>();
-    QMetaObject::invokeMethod(ingress,[owner,command,p,cancelled,checks]{
+    QMetaObject::invokeMethod(ingress,[owner,command,p,cancelled,checks,outboundGuard]{
         const auto state=owner?runtime(owner,command.projectId,command.target):std::nullopt;
         if(*cancelled || !state || !state->current || !state->goodQuality || !state->supportsSimulation
             ||state->sessionEpoch!=command.executionGeneration||state->sourceGeneration!=command.target.sourceGeneration
@@ -73,14 +79,14 @@ QJsonObject dispatchControl(ForwardIngress *ingress,const control::ControlComman
         QJsonObject envelope{{"protocolVersion",1},{"messageType","ControlRequest"},{"commandId",command.commandId},{"projectId",command.projectId},
             {"nodeId",w->nodeId},{"instanceId",w->instanceId},{"sessionEpoch",QString::number(w->sessionEpoch)},
             {"command",control::controlCommandToJson(command)},{"grantUntil",grant.toString(Qt::ISODateWithMs)}};
-        if(!session->sendControl(envelope))finish(QJsonObject{{"notSent",true}});
+        if(!guardedEnqueue(outboundGuard,[&]{return session->sendControl(envelope);}))finish(QJsonObject{{"notSent",true}});
     },Qt::QueuedConnection);
     QDeadlineTimer deadline(6000);
     while(!f.isFinished()&&!deadline.hasExpired()) {
         auto challenge=checks->take();
         if(!challenge.isEmpty()){
             const bool allowed=authorize&&authorize();challenge["messageType"]="ControlAuthorizationResult";challenge["authorized"]=allowed;
-            QMetaObject::invokeMethod(ingress,[owner,challenge]{if(owner)if(auto session=owner->activeSession(challenge.value("nodeId").toString()))session->sendControlAuthorization(challenge);},Qt::QueuedConnection);
+            QMetaObject::invokeMethod(ingress,[owner,challenge,outboundGuard]{if(owner)if(auto session=owner->activeSession(challenge.value("nodeId").toString()))if(!guardedEnqueue(outboundGuard,[&]{return session->sendControlAuthorization(challenge);}))session->revoke();},Qt::QueuedConnection);
         } else QThread::msleep(2);
     }
     if(!f.isFinished()){*cancelled=true;return {};}

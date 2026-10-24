@@ -1,4 +1,6 @@
 #include "powercommscada/app/Application.h"
+#include "powercommscada/app/ScopeRuntime.h"
+#include "powercommscada/app/EquipmentScopeHttpApi.h"
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
@@ -274,6 +276,26 @@ bool Application::start(QString *error)
         }
     }
 
+    if(m_config.identity.enabled){
+        if(!m_scopeRuntime)m_scopeRuntime=std::make_shared<ScopeRuntime>(m_config.identity,m_secrets);
+        m_scopeRuntime->setAuthorizationLeaseProof(m_authentication->authorizationLeaseProof());
+        m_authentication->setAuthorizationLeaseLostHandler([scopes=m_scopeRuntime]{scopes->invalidateLease();});
+        QObject::disconnect(m_scopeLeaseConnection);
+        m_scopeLeaseConnection=connect(m_scopeRuntime.get(),&ScopeRuntime::leaseLost,this,[this]{
+            qCCritical(lcApp)<<QStringLiteral("独占运行租约失效，关闭中心服务；需要显式重启并重新取得租约");
+            stop();QCoreApplication::exit(4);
+        });
+        if(!m_scopeRuntime->start(error)){m_authentication->stop();m_modules.stopAll();return false;}
+        m_authentication->setAuthorizationMutationFence([scopes=m_scopeRuntime]{return scopes->authorizationMutation();});
+        if(!m_scopeTransportWrapped){m_transport=guardScopeTransport(std::move(m_transport),m_scopeRuntime,*m_authentication);m_scopeTransportWrapped=true;}
+        QObject::disconnect(m_scopeInvalidationConnection);
+        m_scopeInvalidationConnection=connect(m_scopeRuntime.get(),&ScopeRuntime::invalidated,this,[this](const QString &project){
+            if(m_realtimePointWebSocketApi)m_realtimePointWebSocketApi->invalidateScopes(project);
+            if(m_realtimePointSetWebSocketApi)m_realtimePointSetWebSocketApi->invalidateScopes(project);
+            if(m_automaticScenes)m_automaticScenes->invalidate();
+        });
+    }
+
     if (m_config.identity.enabled && !m_alarmPipeline) {
         m_alarmPipeline = std::make_unique<AlarmPipeline>(m_config.identity, m_secrets,
             [this](const QString &projectId, const QString &nodeId) {
@@ -284,11 +306,15 @@ bool Application::start(QString *error)
     if (m_config.forwardIngress.enabled) {
         if (!m_forwardIngress)
             m_forwardIngress = std::make_unique<ForwardIngress>();
+        QObject::disconnect(m_scopeBindingsConnection);
+        if(m_scopeRuntime)m_scopeBindingsConnection=connect(m_forwardIngress.get(),&ForwardIngress::committedBindingsInstalled,this,
+            [this](const QString &project,const QString &revision,bool ready){if(m_scopeRuntime&&ready)m_scopeRuntime->reload(project,true,revision);});
         QObject::disconnect(m_alarmBoundaryConnection);
         QObject::disconnect(m_alarmBatchConnection);
         QObject::disconnect(m_alarmStateConnection);
         m_alarmBoundaryConnection = connect(m_forwardIngress.get(), &ForwardIngress::alarmBoundaryAccepted, this,
             [this](std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot) {
+                if(m_scopeRuntime&&snapshot&&snapshot->availability==realtime::PartitionAvailability::Current)m_scopeRuntime->observeBoundary(snapshot->identity.projectId,snapshot->identity.configRevision);
                 if(m_automaticScenes)m_automaticScenes->invalidate();
                 if(m_controlFeedback&&snapshot)m_controlFeedback->boundary(snapshot->identity.projectId,snapshot->identity.nodeId);
                 if (!snapshot || !m_alarmPipeline) return;
@@ -514,9 +540,14 @@ bool Application::start(QString *error)
             if (!m_publicationDispatch)
                 m_publicationDispatch = std::make_unique<PublicationDispatchService>(
                     *m_authentication, *m_publicationPreparation, *m_forwardIngress);
+            QObject::disconnect(m_scopeActivationConnection);
+            if(m_scopeRuntime)m_scopeActivationConnection=connect(m_publicationDispatch.get(),&PublicationDispatchService::aboutToActivate,
+                this,[this](const QString &project){m_scopeRuntime->closeProject(project);});
             m_publicationDispatch->resume();
         }
     }
+
+    if(m_scopeRuntime)m_scopeRuntime->allowStartup();
 
     if (!m_routesRegistered) {
         registerRoutes();
@@ -539,6 +570,15 @@ bool Application::start(QString *error)
     if (m_pointDiagnosticsHttpApi) m_pointDiagnosticsHttpApi->resume();
     if (m_alarmHttpApi) m_alarmHttpApi->resume();
 
+    if(m_scopeRuntime){
+        const auto access=m_scopeRuntime->readAccess();
+        if(m_runtimeCatalogHttpApi)m_runtimeCatalogHttpApi->setScopeReadAccess(access);
+        if(m_pointDiagnosticsHttpApi)m_pointDiagnosticsHttpApi->setScopeReadAccess(access);
+        if(m_realtimePointHttpApi)m_realtimePointHttpApi->setScopeReadAccess(access);
+        if(m_realtimePointSetHttpApi)m_realtimePointSetHttpApi->setScopeReadAccess(access);
+        if(m_historyQueryHttpApi)m_historyQueryHttpApi->setScopeReadAccess(access);
+        if(m_alarmHttpApi)m_alarmHttpApi->setScopeReadAccess(access);
+    }
     if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
         if (m_publicationDispatch) {
             m_publicationDispatch->stop();
@@ -590,6 +630,8 @@ void Application::stop()
     // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
+    if(m_scopeRuntime)m_scopeRuntime->stop();
+    if(m_equipmentScopeHttpApi)m_equipmentScopeHttpApi->stop();
     if (m_publicationDispatch) {
         m_publicationDispatch->stop();
     }
@@ -863,6 +905,7 @@ void Application::registerRoutes()
         });
         const auto controlRuntime=[this](QStringView project,const control::ControlTarget &target){
             auto state=readControlRuntime(m_forwardIngress.get(),project,target);
+            if(m_scopeRuntime&&!m_scopeRuntime->isOpen(project))return decltype(state){};
             if(state)state->feedbackMonitoring=m_controlFeedback&&m_controlFeedback->healthy();return state;
         };
         m_controlFeedback=std::make_unique<ControlFeedbackPipeline>(createMySqlControlHttpBackendFactory(m_config.identity,m_secrets),controlRuntime,m_config.controlEnabled);
@@ -911,6 +954,16 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("GET","/api/v1/engineering/file",[this](const auto &r){return m_engineeringHttpApi->file(r);});
         m_health.addCheck("engineering-tasks",[this]{return HealthCheckResult{m_engineeringHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
             QStringLiteral("inFlight=%1; rejected=%2").arg(m_engineeringHttpApi->inFlight()).arg(m_engineeringHttpApi->rejectedCount())};});
+        m_equipmentScopeHttpApi=std::make_unique<EquipmentScopeHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,m_scopeRuntime,
+            [this](const project::PublicationTask &task){return m_forwardIngress&&m_forwardIngress->adoptCommittedSingleNode(task);});
+        for(const auto &path:QStringList{"catalog","detail","point-assignments","scope-change-plans","scope-installation","operations"})
+            m_transport->addAsyncRoute("GET","/api/v2/equipment/"+path,[this](const auto&r){return m_equipmentScopeHttpApi->handle(r);});
+        for(const auto &path:QStringList{"scope-change-plans","scope-change-confirmations","scope-installation"})
+            m_transport->addAsyncRoute("POST","/api/v2/equipment/"+path,[this](const auto&r){return m_equipmentScopeHttpApi->handle(r);});
+        m_transport->addAsyncRoute("PUT","/api/v2/equipment/point-assignments",[this](const auto&r){return m_equipmentScopeHttpApi->handle(r);});
+        m_health.addCheck("equipment-scope",[this]{
+            return HealthCheckResult{m_scopeRuntime?QStringLiteral("ok"):QStringLiteral("failed"),QStringLiteral("trusted-scope runtime installed; per-project readiness is reported separately")};
+        });
         m_equipmentHttpApi = std::make_unique<EquipmentHttpApi>(*m_authentication, policy,
             createMySqlEquipmentHttpBackendFactory(m_config.identity, m_secrets));
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/equipment/draft"),

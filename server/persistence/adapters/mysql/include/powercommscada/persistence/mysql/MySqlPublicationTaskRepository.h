@@ -16,6 +16,7 @@ public:
 
     static DbResult<std::unique_ptr<MySqlPublicationTaskRepository>> connect(
         const MySqlProbeConfig &config, QStringView password);
+    void rememberScopeAuthorization(QStringView, const identity::CurrentSessionResult &) override;
     DbResult<project::PublicationRecoverySummary> reconcileInterrupted() override;
     DbResult<QHash<QString, QString>> activeRevisions(
         const QSet<QString> &projectIds) override;

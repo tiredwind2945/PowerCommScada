@@ -421,8 +421,41 @@
               "const": ""
             }
           ]
+        },
+        "scopeMatchPolicy": {
+          "type": "string",
+          "enum": [
+            "exact_v1",
+            "descendant_read_v1"
+          ],
+          "default": "exact_v1"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "scopeMatchPolicy"
+            ],
+            "properties": {
+              "scopeMatchPolicy": {
+                "const": "descendant_read_v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scopeType": {
+                "enum": [
+                  "station",
+                  "area",
+                  "equipment"
+                ]
+              }
+            }
+          }
+        }
+      ]
     },
     "system": {
       "type": "object",
@@ -839,6 +872,14 @@
         },
         "subjectType": {
           "const": "human_user"
+        },
+        "scopeMatchPolicy": {
+          "type": "string",
+          "enum": [
+            "exact_v1",
+            "descendant_read_v1"
+          ],
+          "default": "exact_v1"
         }
       },
       "required": [
@@ -856,6 +897,31 @@
         "state",
         "subjectId",
         "subjectType"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "scopeMatchPolicy"
+            ],
+            "properties": {
+              "scopeMatchPolicy": {
+                "const": "descendant_read_v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scopeType": {
+                "enum": [
+                  "station",
+                  "area",
+                  "equipment"
+                ]
+              }
+            }
+          }
+        }
       ]
     }
   }

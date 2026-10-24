@@ -56,6 +56,9 @@ public:
     void resume();
     PublicationDispatchMetrics metrics() const;
 
+signals:
+    void aboutToActivate(const QString &projectId);
+
 private:
     QFuture<PublicationDispatchStartResult> enqueue(
         project::PublicationTask task, QString rawSessionToken, bool reconcile);

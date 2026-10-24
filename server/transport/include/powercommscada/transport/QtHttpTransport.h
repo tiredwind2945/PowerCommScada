@@ -64,7 +64,7 @@ private:
     static HttpRequest toRequestView(const QWebSocket &socket);
 
     /// 统一的方法匹配与错误应答：路径匹配但方法不符返回 405，无匹配路径返回 404。
-    QFuture<QHttpServerResponse> dispatch(const HttpRequest &request);
+    QFuture<HttpResponse> dispatch(const HttpRequest &request);
 
     static QHttpServerResponse toQtResponse(HttpResponse response);
 
@@ -85,6 +85,7 @@ private:
     std::unique_ptr<QHttpServer> m_server;
     /// 由 m_server 托管生命周期，本指针仅用于查询端口与关闭监听。
     QTcpServer *m_listener = nullptr;
+    quint64 m_requestGeneration = 1;
 };
 
 }  // namespace powercommscada::transport

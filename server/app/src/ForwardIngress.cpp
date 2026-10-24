@@ -346,10 +346,11 @@ bool ForwardIngress::adoptCommittedSingleNode(
             const QString projectId = task.projectId;
             const QString nodeId = it->registration.nodeId;
             const QString revisionId = task.revisionId;
+            const QString publicationNode=task.nodeId;
             const auto loader = m_bindingsLoader;
             const auto policiesLoader = m_historyPoliciesLoader;
             m_bindingPool.start([this, generation, fingerprint, projectId,
-                                 nodeId, revisionId, loader, policiesLoader] {
+                                 nodeId, revisionId, publicationNode, loader, policiesLoader] {
                 QString error;
                 const auto bindings = loader(projectId, nodeId, revisionId, &error);
                 const auto policies = bindings && policiesLoader
@@ -358,7 +359,7 @@ bool ForwardIngress::adoptCommittedSingleNode(
                         QHash<QString, history::HistoryRecordPolicy>{}};
                 QMetaObject::invokeMethod(this,
                     [this, generation, fingerprint, projectId, nodeId,
-                     revisionId, bindings, policies] {
+                     revisionId, publicationNode, bindings, policies] {
                     if (generation != m_bindingGeneration) return;
                     --m_pendingBindingLoads;
                     auto peer = m_trustedPeers.find(fingerprint);
@@ -386,6 +387,7 @@ bool ForwardIngress::adoptCommittedSingleNode(
                         qCWarning(lcForwardIngress).noquote()
                             << QStringLiteral("已发布点位归属刷新失败或容量超限：工程 %1，节点 %2")
                                    .arg(projectId, nodeId);
+                    if(nodeId==publicationNode)emit committedBindingsInstalled(projectId,revisionId,trustedPolicies&&total<=MaximumPublishedPointsPerNode);
                     if (auto session = m_activeNodes.value(nodeId))
                         session->revoke();
                     }, Qt::QueuedConnection);

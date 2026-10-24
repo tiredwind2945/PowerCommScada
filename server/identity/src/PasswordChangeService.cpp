@@ -131,6 +131,8 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
         auditContext.sessionId = fresh.session.sessionId;
         auditContext.authzVersion = fresh.user.authzVersion;
         auditContext.reasonCode = QStringLiteral("PASSWORD_CHANGED");
+        auto mutationLease = m_mutationFence ? m_mutationFence() : std::shared_ptr<void>{};
+        if (m_mutationFence && !mutationLease) return {PasswordChangeOutcome::ServiceUnavailable};
         auto updated = m_identities.changePasswordAudited(
             active.user.userId, identity.user.rowVersion, *generated.record,
             commitTime,auditContext);

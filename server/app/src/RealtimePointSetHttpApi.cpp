@@ -209,13 +209,12 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
                    != identity::SessionState::Active)
             return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                          QStringLiteral("无权读取请求点集"));
+        QVector<identity::ScopeGraphStamp> scopeStamps;
+        if (!m_scopeAccess.capture(query.projectId, scopeStamps))
+            return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
         for (const auto &reference : query.points) {
-            identity::ResourceContext resource;
-            resource.projectId = query.projectId;
-            resource.scopeIds.insert(identity::ScopeType::Point, reference.pointId);
-            if (!identity::AuthorizationEvaluator{}.allows(
-                session.user.userId, session.authorization.bindings,
-                QStringLiteral("point.read"), resource, now))
+            if (!m_scopeAccess.allows(session.user.userId, session.authorization.bindings,
+                u"point.read", query.projectId, reference.pointId, now))
                 return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                              QStringLiteral("无权读取请求点集"));
         }
@@ -248,6 +247,8 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
             return error(context, 503, QStringLiteral("REALTIME_RESPONSE_LIMIT"),
                          QStringLiteral("点集响应超出上限，请缩小页大小"));
         session_http::disableCaching(&response);
+        if (!m_scopeAccess.protect(response, result, scopeStamps))
+            return error(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
         return response;
     }).then(this, [pending](transport::HttpResponse response) {
         pending->complete(std::move(response));

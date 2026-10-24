@@ -38,3 +38,9 @@ role 兼容新增 `delegablePermissions` 数组（省略即空）；这是可授
 审计响应兼容新增 moduleId、stableId、context（requestId/sessionId/sourceId/reasonCode/taskId/commandId/configRevision/authzVersion）、payloadSha256。时标和上下文由服务端生成；sessionId是稳定会话UUID，绝非会话令牌。新增业务subjectType为membership/equipment/alarm/publication_task/package_job/point/node/channel/audit；package_job关联任务、操作、状态和报告摘要，不记录密钥或文件路径。新记录摘要用于归档完整性校验，旧记录空摘要明确标为未验证，不能声称数据库管理员不可篡改。默认新口令策略至少15个Unicode字符，部署可提高最低长度，允许长口令与空格，不强制字符种类组合。
 
 审计可按 moduleId/requestId/taskId/commandId/reasonCode 精确关联筛选；relatedUserId 匹配操作者、human_user直接对象及已持久记录的subjectId/targetUserId关联，保持相同高水位。不能用今天的角色绑定反推出过去每次角色修改的受影响用户；页面须明确关联范围。
+
+## 4.6 可信范围兼容增量
+
+binding 可选 `scopeMatchPolicy=exact_v1|descendant_read_v1`，省略按 `exact_v1`。返回的绑定及有效权限预览带出实际策略；未知值或非字符串拒绝。`descendant_read_v1` 仅接受 station/area/equipment，须在同一管理事务内复核当前已提交安全图对象、同条委派绑定及工程安全版本；待安装期间不接受新增或启用继承，撤权仍可提交。它只扩大明确登记的运行读取，不授予配置、控制、导出或执行诊断资格；详见[设备安全契约](../../equipment/v2/README.md)。
+
+完整工程/备份中的 `identity.authorization` 参与器采用 [schema 3](../../package/v3/identity-authorization.schema.json)，绑定必须声明策略，旧消费者须拒绝必需版本 3。新消费者继续读取 schema 1/2，缺省为精确范围；sourceSchemaVersion<=36 的捕获仍声明并编码版本 2，sourceSchemaVersion>=37 声明并编码版本 3。普通跨身份域导入与克隆清除继承执行资格并停用绑定；恢复归档不构成目标授权。

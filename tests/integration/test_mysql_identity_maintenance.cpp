@@ -1,4 +1,5 @@
 #include "powercommscada/app/AuthenticationComposition.h"
+#include "powercommscada/app/ScopeRuntime.h"
 #include "powercommscada/identity/PermissionCatalog.h"
 #include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/identity/audit/AuditWriter.h"
@@ -16,6 +17,9 @@
 #include <QSqlRecord>
 #include <QTest>
 #include <QUuid>
+#include <QSignalSpy>
+#include <QElapsedTimer>
+#include <atomic>
 
 using namespace powercommscada;
 using namespace powercommscada::persistence::mysql;
@@ -123,6 +127,7 @@ private slots:
     void initTestCase();
     void leaseCasRecoveryAndAuditRollback();
     void publicationTransitionAndInterruptedRecoveryAreAuditedAtomically();
+    void committedScopeGraphLoaderFailureNeverReopensOldView();
 private:
     MySqlProbeConfig m_config;
     QString m_password;
@@ -161,6 +166,9 @@ void TestMySqlIdentityMaintenance::initTestCase() {
 void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     auto worker = app::createMySqlAuthenticationWorker(m_settings, m_secrets);
     QVERIFY(worker); QString error; QVERIFY2(worker->start(&error), qPrintable(error));
+    auto duplicateWorker=app::createMySqlAuthenticationWorker(m_settings,m_secrets);QVERIFY(duplicateWorker);
+    QString duplicateError;QVERIFY(!duplicateWorker->start(&duplicateError));
+    QVERIFY(!duplicateWorker->authorizationLeaseProof()->usable());QVERIFY(duplicateWorker->stop());
     auto bootstrap = login(*worker, bootstrapPassword); QVERIFY(bootstrap.succeeded());
     QVERIFY(bootstrap.success->user.passwordChangeRequired);
     QCOMPARE(changePassword(*worker, bootstrap.success->issuedSession.rawToken,
@@ -274,10 +282,24 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     QVERIFY(sql.exec("SELECT IS_USED_LOCK(CONCAT('powercomm.iam.',LEFT(SHA2(CONCAT(@@server_uuid,':',DATABASE()),256),40))),CONNECTION_ID()"));
     QVERIFY(sql.next()); const auto leaseConnection = sql.value(0).toULongLong();
     QVERIFY(leaseConnection > 0); QVERIFY(leaseConnection != sql.value(1).toULongLong()); sql.finish();
+    const auto leaseProof=worker->authorizationLeaseProof();const auto leaseEpoch=leaseProof->stamp();QVERIFY(leaseProof->usable(leaseEpoch));
+    auto runtime=std::make_shared<app::ScopeRuntime>(m_settings,m_secrets);runtime->setAuthorizationLeaseProof(leaseProof);QVERIFY2(runtime->start(&error),qPrintable(error));runtime->allowStartup();
+    auto preparedResponse=transport::HttpResponse::json({{"fixturePayload","generated-before-lease-loss"}});
+    preparedResponse.outboundGuard=runtime->guard(runtime->generation());bool initiallyEnqueued=false;
+    QVERIFY(preparedResponse.outboundGuard([&]{initiallyEnqueued=true;}));QVERIFY(initiallyEnqueued);
+    std::atomic<int> leaseLossNotifications{0};worker->setAuthorizationLeaseLostHandler([&,runtime]{++leaseLossNotifications;runtime->invalidateLease();});
     QVERIFY(sql.exec(QStringLiteral("KILL CONNECTION %1").arg(leaseConnection)));
+    // No request is submitted: the owner-thread heartbeat must notice the real
+    // killed SQL lock connection, invalidate already-issued proof, and notify.
+    QTRY_VERIFY_WITH_TIMEOUT(leaseLossNotifications.load()>0,2500);
+    QVERIFY(!leaseProof->usable(leaseEpoch));QTRY_VERIFY_WITH_TIMEOUT(!worker->isRunning(),2500);
+    bool obsoleteEnqueued=false;QVERIFY(!preparedResponse.outboundGuard([&]{obsoleteEnqueued=true;}));QVERIFY(!obsoleteEnqueued);
     QCOMPARE(current(*worker, usable.success->issuedSession.rawToken).outcome, identity::CurrentSessionOutcome::ServiceUnavailable);
+    QElapsedTimer quarantine;quarantine.start();
     auto replacementLease = MySqlIdentityMaintenance::acquire(m_config, m_password); QVERIFY(replacementLease);
+    QVERIFY(quarantine.elapsed()>=identity::AuthorizationLeaseProof::LifetimeMilliseconds);
     QVERIFY(replacementLease.value()->inspectAdministrator());
+    runtime->stop();
     QVERIFY(worker->stop());
 }
 
@@ -368,6 +390,42 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
         QCOMPARE(event.details.value("taskState").toString(), QStringLiteral("failed"));
     }
     QCOMPARE(observedEvents, 1);
+}
+
+void TestMySqlIdentityMaintenance::committedScopeGraphLoaderFailureNeverReopensOldView()
+{
+    SqlFixture fixture(m_config,m_password);QVERIFY(fixture.db.isOpen());QSqlQuery sql(fixture.db);
+    QVERIFY(sql.exec("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES('scope-loader-project','装载故障回归','pending_activation',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('scope-loader-revision','scope-loader-project',1,'published','loader fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    QVERIFY(sql.exec("UPDATE projects SET active_revision_id='scope-loader-revision',project_status='active' WHERE project_id='scope-loader-project'"));
+    auto worker=app::createMySqlAuthenticationWorker(m_settings,m_secrets);QVERIFY(worker);QString error;QVERIFY2(worker->start(&error),qPrintable(error));
+    const auto proof=worker->authorizationLeaseProof();
+    auto runtime=std::make_shared<app::ScopeRuntime>(m_settings,m_secrets);runtime->setAuthorizationLeaseProof(proof);
+    QVERIFY2(runtime->start(&error),qPrintable(error));runtime->allowStartup();QVERIFY(runtime->isOpen(u"scope-loader-project"));
+    const auto committed=runtime->currentStamp(u"scope-loader-project");QVERIFY(committed);QCOMPARE(committed->graphVersion,quint64(1));
+    auto oldGuard=runtime->guard(runtime->generation(),"scope-loader-project",true);bool sent=false;QVERIFY(oldGuard([&]{sent=true;}));QVERIFY(sent);
+
+    // The pending marker is a real committed SQL record. A new runtime object
+    // reads it after the old cache has been destroyed; no live node is faked.
+    QVERIFY(sql.exec("UPDATE project_scope_security_heads SET pending_publication_id='scope-loader-publication' WHERE project_id='scope-loader-project'"));
+    runtime->closeProject(u"scope-loader-project");runtime->stop();sent=false;QVERIFY(!oldGuard([&]{sent=true;}));QVERIFY(!sent);oldGuard={};runtime.reset();
+    runtime=std::make_shared<app::ScopeRuntime>(m_settings,m_secrets);runtime->setAuthorizationLeaseProof(proof);
+    QVERIFY2(runtime->start(&error),qPrintable(error));runtime->allowStartup();QVERIFY(!runtime->isOpen(u"scope-loader-project"));
+    QCOMPARE(runtime->installation(u"scope-loader-project")["state"].toString(),QString("actual_unknown"));
+    QVERIFY(!runtime->resolve(u"scope-loader-project",identity::ScopeType::Project,u"scope-loader-project"));
+    QVERIFY(sql.exec("UPDATE project_scope_security_heads SET pending_publication_id=NULL WHERE project_id='scope-loader-project'"));
+    runtime->reload("scope-loader-project",true,"scope-loader-revision");QTRY_VERIFY_WITH_TIMEOUT(runtime->isOpen(u"scope-loader-project"),5000);
+    auto beforeFailure=runtime->guard(runtime->generation(),"scope-loader-project",true);QSignalSpy refreshed(runtime.get(),&app::ScopeRuntime::refreshed);
+    // Corrupt committed evidence on the disposable database, then demand a real
+    // SQL reload. A checksum mismatch must close the existing cache, not retain
+    // an old trusted read view or revive it on restart.
+    QVERIFY(sql.exec("UPDATE project_scope_security_heads SET content_sha256=REPEAT('0',64) WHERE project_id='scope-loader-project'"));
+    runtime->reload("scope-loader-project",false);QTRY_VERIFY_WITH_TIMEOUT(!refreshed.isEmpty(),5000);
+    QVERIFY(!refreshed.last().at(1).toBool());QVERIFY(!runtime->isOpen(u"scope-loader-project"));
+    sent=false;QVERIFY(!beforeFailure([&]{sent=true;}));QVERIFY(!sent);
+    runtime->stop();runtime.reset();
+    auto restarted=std::make_shared<app::ScopeRuntime>(m_settings,m_secrets);restarted->setAuthorizationLeaseProof(proof);
+    QVERIFY(!restarted->start(&error));QVERIFY(!restarted->isOpen(u"scope-loader-project"));restarted->stop();QVERIFY(worker->stop());
 }
 
 QTEST_GUILESS_MAIN(TestMySqlIdentityMaintenance)

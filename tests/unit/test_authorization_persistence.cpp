@@ -76,6 +76,7 @@ private slots:
     void crossDomainRewriteDisablesBindings();
     void explicitDelegationRoundTripsWithoutGainingExecution();
     void legacyRestoreRetainsOnlyOriginalDelegationAuthority();
+    void inheritedPolicyIsVersionedAndCloneDisablesIt();
 };
 
 void TestAuthorizationPersistence::rejectsUnknownPermissionsAndInvalidProjectScope()
@@ -193,10 +194,35 @@ void TestAuthorizationPersistence::legacyRestoreRetainsOnlyOriginalDelegationAut
         auto sourceRole=role();if(manager)sourceRole.permissions.insert(QStringLiteral("iam.role.manage"));
         auto object=QJsonDocument::fromJson(AuthorizationPackageCodec::encode({{sourceRole},{binding()}})).object();object["schemaVersion"]=1;
         auto roles=object["roles"].toArray();auto oldRole=roles[0].toObject();oldRole.remove("delegablePermissions");roles[0]=oldRole;object["roles"]=roles;
+        auto bindings=object["bindings"].toArray();auto oldBinding=bindings[0].toObject();oldBinding.remove("scopeMatchPolicy");bindings[0]=oldBinding;object["bindings"]=bindings;
         AuthorizationPackageRecord restored;QVERIFY(AuthorizationPackageCodec::decode(QJsonDocument(object).toJson(),AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
         if(manager){QVERIFY(restored.roles.front().permissions.contains(QStringLiteral("iam.role.read")));QCOMPARE(restored.roles.front().delegablePermissions,restored.roles.front().permissions);}
         else QVERIFY(restored.roles.front().delegablePermissions.isEmpty());
     }
+}
+
+void TestAuthorizationPersistence::inheritedPolicyIsVersionedAndCloneDisablesIt()
+{
+    auto scoped=binding(); scoped.scopeMatchPolicy=powercommscada::identity::ScopeMatchPolicy::DescendantReadV1;
+    auto bytes=AuthorizationPackageCodec::encode({{role()},{scoped}}); QVERIFY(!bytes.isEmpty());
+    QCOMPARE(QJsonDocument::fromJson(bytes).object()["schemaVersion"].toInt(),3);
+    QVERIFY(AuthorizationPackageCodec::encodeLegacyV2({{role()},{scoped}}).isEmpty());
+    const auto legacyBytes=AuthorizationPackageCodec::encodeLegacyV2({{role()},{binding()}});QVERIFY(!legacyBytes.isEmpty());QCOMPARE(QJsonDocument::fromJson(legacyBytes).object()["schemaVersion"].toInt(),2);
+    AuthorizationPackageRecord restored; QString error;
+    QVERIFY2(AuthorizationPackageCodec::decode(bytes,AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored,&error),qPrintable(error));
+    QCOMPARE(restored.bindings[0].scopeMatchPolicy,powercommscada::identity::ScopeMatchPolicy::DescendantReadV1);
+    auto object=QJsonDocument::fromJson(bytes).object();auto bindings=object["bindings"].toArray();auto item=bindings[0].toObject();
+    item.remove("scopeMatchPolicy");bindings[0]=item;object["bindings"]=bindings;
+    QVERIFY(!AuthorizationPackageCodec::decode(QJsonDocument(object).toJson(),AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
+    object["schemaVersion"]=2;
+    QVERIFY(AuthorizationPackageCodec::decode(QJsonDocument(object).toJson(),AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
+    QCOMPARE(restored.bindings[0].scopeMatchPolicy,powercommscada::identity::ScopeMatchPolicy::ExactV1);
+    object["schemaVersion"]=3;item["scopeMatchPolicy"]="descendant_write_v1";bindings[0]=item;object["bindings"]=bindings;
+    QVERIFY(!AuthorizationPackageCodec::decode(QJsonDocument(object).toJson(),AuthorizationPackageImportMode::SameIdentityDomainRestore,{},&restored));
+    ReferenceRewriteMap rewrites;
+    for(const auto &pair:QVector<QPair<QString,QPair<QString,QString>>>{{"role",{"role-operator","role-target"}},{"roleBinding",{"binding-001","binding-target"}},{"user",{"user-001","user-target"}},{"project",{"project-001","project-target"}},{"station",{"station-001","station-target"}}}) QVERIFY(rewrites.add(pair.first,pair.second.first,pair.second.second));
+    QVERIFY(AuthorizationPackageCodec::decode(bytes,AuthorizationPackageImportMode::Clone,rewrites,&restored));
+    QVERIFY(!restored.bindings[0].enabled); QCOMPARE(restored.bindings[0].scopeMatchPolicy,powercommscada::identity::ScopeMatchPolicy::ExactV1);
 }
 
 QTEST_APPLESS_MAIN(TestAuthorizationPersistence)

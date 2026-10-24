@@ -18,6 +18,7 @@ public:
     bool sendText(const QByteArray &utf8) override;
     qint64 queuedBytes() const override;
     void close() override;
+    void abort() override;
 
 private:
     std::unique_ptr<QWebSocket> m_socket;

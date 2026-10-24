@@ -188,31 +188,37 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
             if (result.outcome == identity::CurrentSessionOutcome::InvalidSession)
                 return error(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
                              QStringLiteral("登录会话无效或已过期"));
+            const auto now = QDateTime::currentDateTimeUtc();
+            const auto age = result.evaluatedAtUtc.msecsTo(now);
             if (!result.succeeded() || !result.evaluatedAtUtc.isValid()
-                || result.evaluatedAtUtc.timeSpec() != Qt::UTC)
+                || result.evaluatedAtUtc.timeSpec() != Qt::UTC || age < 0 || age > 2000)
                 return error(context, 503, QStringLiteral("AUTH_UNAVAILABLE"),
                              QStringLiteral("认证服务暂不可用"));
             const auto &session = *result.success;
-            identity::ResourceContext resource;
-            resource.projectId = query.projectId;
-            resource.scopeIds.insert(identity::ScopeType::Point, query.pointId);
+            QVector<identity::ScopeGraphStamp> scopeStamps;
+            if (!m_scopeAccess.capture(query.projectId, scopeStamps))
+                return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
             if (session.authorization.authzVersion == 0
                 || session.authorization.authzVersion != session.user.authzVersion
                 || identity::SessionTokenService{}.evaluate(
-                       session.session, session.user, result.evaluatedAtUtc)
+                       session.session, session.user, now)
                        != identity::SessionState::Active
-                || !identity::AuthorizationEvaluator{}.allows(
-                    session.user.userId, session.authorization.bindings,
-                    QStringLiteral("point.read"), resource, result.evaluatedAtUtc))
+                || !m_scopeAccess.allows(session.user.userId, session.authorization.bindings,
+                    u"point.read", query.projectId, query.pointId, QDateTime::currentDateTimeUtc()))
                 return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                              QStringLiteral("无权读取该点位"));
+            const auto guarded = [&](transport::HttpResponse value) {
+                if (!m_scopeAccess.protect(value, result, scopeStamps))
+                    return error(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
+                return value;
+            };
             const auto snapshot = m_reader(query.nodeId, query.projectId);
             if (!snapshot || snapshot->identity.nodeId != query.nodeId
                 || snapshot->identity.projectId != query.projectId
                 || !snapshot->points.contains(query.pointId))
-                return error(context, 404, QStringLiteral("POINT_NOT_FOUND"),
-                             QStringLiteral("点值不存在"));
-            return response({{QStringLiteral("schemaVersion"), 1},
+                return guarded(error(context, 404, QStringLiteral("POINT_NOT_FOUND"),
+                             QStringLiteral("点值不存在")));
+            return guarded(response({{QStringLiteral("schemaVersion"), 1},
                 {QStringLiteral("projectId"), snapshot->identity.projectId},
                 {QStringLiteral("nodeId"), snapshot->identity.nodeId},
                 {QStringLiteral("instanceId"), snapshot->identity.instanceId},
@@ -223,7 +229,7 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
                 {QStringLiteral("availability"), snapshot->availability
                     == realtime::PartitionAvailability::Current
                     ? QStringLiteral("current") : QStringLiteral("stale")},
-                {QStringLiteral("point"), pointStateJson(snapshot->points.value(query.pointId))}});
+                {QStringLiteral("point"), pointStateJson(snapshot->points.value(query.pointId))}}));
         });
 }
 
