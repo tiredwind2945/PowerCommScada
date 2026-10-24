@@ -73,7 +73,7 @@ history::HistorySample historyAt(quint64 sequence,QString stream=QStringLiteral(
 }
 QByteArray capture(const QString&directory,bool account=false,bool declarePepper=true,quint32 version=31){
     auto r=registry();
-    if(version<32){PackageParticipantRegistry old;for(const auto &d:r.descriptors())if(d.introducedSourceSchemaVersion<=version)old.add(d);r=old;}
+    {PackageParticipantRegistry old;for(const auto &d:r.descriptors())if(d.introducedSourceSchemaVersion<=version)old.add(d);r=old;}
     QString error;const auto path=QDir(directory).filePath(QStringLiteral("capture-%1-%2-%3").arg(account).arg(declarePepper).arg(version));auto writer=EncryptedPackageCaptureWriter::open(path,CipherKey,r,{},&error);
     if(!writer)return {};const auto payload=projectRecord();if(!writer->append(u"project.metadata",payload,&error))return {};
     QByteArray identity;if(account){identity=accountRecord();if(!writer->append(u"identity.accounts",identity,&error))return {};}

@@ -10,6 +10,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPromise>
@@ -184,6 +186,7 @@ private slots:
     void servesStableErrorPayloads();
     void exposesActualTcpPeerToApplicationRoutes();
     void servesAsynchronousRoutesWithoutBlocking();
+    void finalEnqueueRejectsObsoleteSecurityStamp();
     void admitsOnlyRegisteredForwardAndRevokesPreviousSession();
     void rejectsForwardListenerWithoutCredentials();
 };
@@ -649,6 +652,42 @@ void TestApplication::servesAsynchronousRoutesWithoutBlocking()
     QCOMPARE(statusCode, 200);
     QVERIFY(!response.value(QStringLiteral("requestId")).toString().isEmpty());
     QCOMPARE(asyncHeader, QByteArrayLiteral("ok"));
+    transport.stop();
+}
+
+void TestApplication::finalEnqueueRejectsObsoleteSecurityStamp()
+{
+    using namespace powercommscada;
+    transport::QtHttpTransport transport;
+    QMutex gate; quint64 epoch = 1; int checks = 0; int accepted = 0;
+    const auto delayed = [&](const transport::HttpRequest &) {
+        auto promise = std::make_shared<QPromise<transport::HttpResponse>>(); promise->start();
+        auto future = promise->future();
+        quint64 captured;
+        { QMutexLocker lock(&gate); captured = epoch; }
+        auto response = transport::HttpResponse::json({{"secret", "obsolete-device-payload"}});
+        response.outboundGuard = [&, captured](const std::function<void()> &enqueue) {
+            QMutexLocker lock(&gate); ++checks;
+            if (captured != epoch) return false;
+            enqueue(); ++accepted; return true;
+        };
+        QTimer::singleShot(10, [&, promise, response = std::move(response)]() mutable {
+            promise->addResult(std::move(response));
+            { QMutexLocker lock(&gate); ++epoch; }
+            promise->finish();
+        });
+        return future;
+    };
+    transport.addAsyncRoute("GET", "/guarded", delayed);
+    transport.addAsyncRoute("POST", "/write-guarded", delayed);
+    QString error; QVERIFY2(transport.listen("127.0.0.1", 0, &error), qPrintable(error));
+    QNetworkAccessManager client; int status = 0;
+    const auto body = requestJson(&client, "GET", QUrl(QString("http://127.0.0.1:%1/guarded").arg(transport.boundPort())), &status);
+    QCOMPARE(status, 403); QCOMPARE(body["code"].toString(), QString("SCOPE_CHANGED"));
+    QVERIFY(!body.contains("secret")); QCOMPARE(checks, 1); QCOMPARE(accepted, 0);
+    const auto writeBody = requestJson(&client, "POST", QUrl(QString("http://127.0.0.1:%1/write-guarded").arg(transport.boundPort())), &status);
+    QCOMPARE(status, 503); QCOMPARE(writeBody["code"].toString(), QString("SCOPE_RESULT_UNKNOWN"));
+    QVERIFY(!writeBody.contains("secret")); QCOMPARE(checks, 2); QCOMPARE(accepted, 0);
     transport.stop();
 }
 

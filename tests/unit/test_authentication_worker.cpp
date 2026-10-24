@@ -101,6 +101,39 @@ public:
 private: std::shared_ptr<LeaseProbe> m_probe;
 };
 
+struct ObservedLeaseProbe {
+    std::atomic<int> observations{0};
+    std::atomic<bool> rejected{false};
+    std::atomic<QThread *> owner{nullptr};
+    bool blockBeyondLifetime = false;
+};
+class ObservedLeaseBackend final : public identity::IIdentityBackend {
+public:
+    explicit ObservedLeaseBackend(std::shared_ptr<ObservedLeaseProbe> probe):m_probe(std::move(probe)){}
+    void setAuthorizationLeaseObservation(std::function<bool(std::int64_t)> observer) override { m_observer=std::move(observer); }
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest) override {
+        m_probe->owner=QThread::currentThread();
+        for(int stage=0;stage<2;++stage){
+            QThread::msleep(m_probe->blockBeyondLifetime
+                ? identity::AuthorizationLeaseProof::LifetimeMilliseconds+100 : 850);
+            // This fake backend models an owner-thread successful lease query;
+            // production supplies the actual MySQL query's start timestamp.
+            const auto started=identity::AuthorizationLeaseProof::observationStarted();
+            ++m_probe->observations;
+            if(!m_observer || !m_observer(started)){
+                m_probe->rejected=true;return {};
+            }
+        }
+        return {identity::AuthenticationOutcome::InvalidCredentials,
+            identity::AuthenticationDiagnostic::CredentialsRejected,std::nullopt};
+    }
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest) override{return {};}
+    identity::LogoutResult logout(identity::LogoutRequest) override{return {};}
+private:
+    std::shared_ptr<ObservedLeaseProbe> m_probe;
+    std::function<bool(std::int64_t)> m_observer;
+};
+
 identity::AuthenticationRequest request(QString username)
 {
     return {std::move(username), QStringLiteral("secret"),
@@ -122,6 +155,8 @@ private slots:
     void idleLeaseLossInvalidatesProofWithoutAnHttpRequest();
     void normalStopInvalidatesProofWithoutReportingLeaseLoss();
     void delayedLeaseReplyCannotIssueFreshEvidence();
+    void ownerThreadObservationsKeepLongOperationWithinLease();
+    void lateOwnerObservationCannotReviveBlockedOperation();
 };
 
 void TestAuthenticationWorker::ownsBackendOnWorkerThreadAndBoundsQueue()
@@ -321,6 +356,35 @@ void TestAuthenticationWorker::delayedLeaseReplyCannotIssueFreshEvidence()
     identity::AuthorizationLeaseProof proof;proof.beginEpoch();
     const auto started=proof.observationStarted();QTest::qSleep(20);
     QVERIFY(!proof.renewFrom(started,10));QVERIFY(!proof.usable());QVERIFY(!proof.renew());
+    proof.beginEpoch();QVERIFY(proof.renew());
+    QVERIFY(!proof.renewFrom(0));QVERIFY(!proof.usable());QVERIFY(!proof.renew());
+}
+
+void TestAuthenticationWorker::ownerThreadObservationsKeepLongOperationWithinLease()
+{
+    const auto probe=std::make_shared<ObservedLeaseProbe>();
+    identity::BoundedAuthenticationWorker worker([probe](QString*){return std::make_unique<ObservedLeaseBackend>(probe);});
+    QVERIFY(worker.start());const auto proof=worker.authorizationLeaseProof();const auto epoch=proof->stamp();
+    QElapsedTimer elapsed;elapsed.start();auto submitted=worker.submit(request("operator"));QVERIFY(submitted.accepted());
+    while(!submitted.result.isFinished()&&elapsed.elapsed()<5000){QVERIFY(proof->usable(epoch));QTest::qSleep(10);}
+    QVERIFY(submitted.result.isFinished());QVERIFY(elapsed.elapsed()>=1500);
+    QCOMPARE(submitted.result.result().outcome,identity::AuthenticationOutcome::InvalidCredentials);
+    QCOMPARE(probe->observations.load(),2);QVERIFY(!probe->rejected.load());
+    QVERIFY(probe->owner.load()!=QThread::currentThread());QVERIFY(proof->usable(epoch));QVERIFY(worker.isRunning());
+    QVERIFY(worker.stop());
+}
+
+void TestAuthenticationWorker::lateOwnerObservationCannotReviveBlockedOperation()
+{
+    const auto probe=std::make_shared<ObservedLeaseProbe>();probe->blockBeyondLifetime=true;std::atomic<int> lost{0};
+    identity::BoundedAuthenticationWorker worker([probe](QString*){return std::make_unique<ObservedLeaseBackend>(probe);});
+    worker.setAuthorizationLeaseLostHandler([&]{++lost;});QVERIFY(worker.start());
+    const auto proof=worker.authorizationLeaseProof();const auto epoch=proof->stamp();
+    auto submitted=worker.submit(request("operator"));QVERIFY(submitted.accepted());
+    QTRY_VERIFY_WITH_TIMEOUT(submitted.result.isFinished(),4000);
+    QCOMPARE(submitted.result.result().outcome,identity::AuthenticationOutcome::ServiceUnavailable);
+    QCOMPARE(probe->observations.load(),1);QVERIFY(probe->rejected.load());QVERIFY(!proof->usable(epoch));
+    QTRY_VERIFY_WITH_TIMEOUT(lost.load()>0&&!worker.isRunning(),2000);QVERIFY(worker.stop());
 }
 
 QTEST_APPLESS_MAIN(TestAuthenticationWorker)

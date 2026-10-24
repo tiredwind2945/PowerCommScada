@@ -1,3 +1,4 @@
+#include "ScopeReadTestSupport.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/RealtimePointSetHttpApi.h"
 #include "powercommscada/app/RealtimePointSetWebSocketApi.h"
@@ -153,6 +154,7 @@ class Peer final : public transport::IWebSocketPeer
 public:
     qint64 backlog = 0;
     bool closed = false;
+    bool aborted = false;
     bool sendSucceeds = true;
     QVector<QByteArray> sent;
     bool sendText(const QByteArray &message) override
@@ -162,6 +164,7 @@ public:
         return true;
     }
     qint64 queuedBytes() const override { return backlog; }
+    void abort() override { aborted = true; backlog = 0; close(); }
     void close() override
     {
         if (closed) return;
@@ -175,6 +178,10 @@ class TestRealtimePointSetApi final : public QObject
 {
     Q_OBJECT
 private slots:
+    void ancestorReadRejectsMovedPointAndOldOutboundGuard();
+    void expiringGrantCannotEnqueueOldResponse();
+    void invalidationAbortsQueueAndDiscardsLateCallback();
+    void subscriptionFinalGuardAbortsWithoutSending();
     void rejectsMalformedAndOversizedReferencesBeforeAuthentication();
     void authorizesEntireSetBeforeReadingAndUsesOneSessionRead();
     void preservesStaleTypedValuesAndMissingPointsAcrossNodes();
@@ -188,6 +195,80 @@ private slots:
     void subscriptionWithoutIngressReturnsUnavailable();
 };
 
+void TestRealtimePointSetApi::ancestorReadRejectsMovedPointAndOldOutboundGuard()
+{
+    auto identity = state(); auto binding = grant("area-parent"); binding.scopeType = identity::ScopeType::Area;
+    binding.scopeMatchPolicy = identity::ScopeMatchPolicy::DescendantReadV1;
+    binding.permissions.insert("point.edit"); identity->authorization.bindings = {binding};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start()); int reads = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) { ++reads; return snapshot(); });
+    auto resolver = std::make_shared<scope_read_test::Resolver>(); api.setScopeReadAccess(resolver->access());
+    const auto accepted = await(api.latestPoints(request(identity))); QCOMPARE(accepted.status, 200); QCOMPARE(reads, 1);
+    QVERIFY(accepted.outboundGuard);
+    QVERIFY(!resolver->access().allows(binding.subjectId, {binding}, u"point.edit", u"project-1", u"point-1", QDateTime::currentDateTimeUtc()));
+    bool initiallySent = false; QVERIFY(accepted.outboundGuard([&] { initiallySent = true; })); QVERIFY(initiallySent);
+    resolver->revoke();
+    bool revokedSent = false; QVERIFY(!accepted.outboundGuard([&] { revokedSent = true; })); QVERIFY(!revokedSent);
+    resolver->movePoint(u"point-1", "equipment-2");
+    bool sent = false; QVERIFY(!accepted.outboundGuard([&]{sent = true;})); QVERIFY(!sent);
+    QCOMPARE(await(api.latestPoints(request(identity))).status, 403); QCOMPARE(reads, 1);
+    resolver->close(); QCOMPARE(await(api.latestPoints(request(identity))).status, 403); QCOMPARE(reads, 1);
+    QVERIFY(worker.stop());
+}
+void TestRealtimePointSetApi::invalidationAbortsQueueAndDiscardsLateCallback()
+{
+    auto identity = state(); identity->authorization.bindings = {grant("point-1")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    app::RealtimePointSetHttpApi api(worker, [](QStringView, QStringView) { return snapshot(); });
+    auto resolver = std::make_shared<scope_read_test::Resolver>(); api.setScopeReadAccess(resolver->access());
+    app::RealtimePointSetWebSocketApi subscriptions(api, nullptr, {"https://scada.example.com"});
+    Peer peer; peer.backlog = 4096;
+    identity->hold = true;
+    const auto releaseOnFailure = qScopeGuard([&] { identity->hold = false; identity->release.release(); });
+    subscriptions.accept(request(identity), &peer);
+    QTRY_VERIFY_WITH_TIMEOUT(identity->reads.load() > 0, 2000);
+    subscriptions.invalidateScopes(u"project-1");
+    QVERIFY(peer.aborted); QCOMPARE(peer.backlog, 0); QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    identity->hold = false; identity->release.release();
+    QTest::qWait(100);
+    QVERIFY(peer.sent.isEmpty());
+    QVERIFY(worker.stop());
+}
+void TestRealtimePointSetApi::expiringGrantCannotEnqueueOldResponse()
+{
+    auto identity = state(); auto binding = grant("point-1");
+    binding.validUntil = QDateTime::currentDateTimeUtc().addSecs(2);
+    identity->authorization.bindings = {binding};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    app::RealtimePointSetHttpApi api(worker, [](QStringView, QStringView) { return snapshot(); });
+    auto resolver = std::make_shared<scope_read_test::Resolver>(); api.setScopeReadAccess(resolver->access());
+    const auto accepted = await(api.latestPoints(request(identity)));
+    QCOMPARE(accepted.status, 200); QVERIFY(accepted.outboundGuard);
+    QTest::qWait(qMax<qint64>(0, QDateTime::currentDateTimeUtc().msecsTo(binding.validUntil)) + 10);
+    bool sent = false; QVERIFY(!accepted.outboundGuard([&] { sent = true; })); QVERIFY(!sent);
+    QVERIFY(worker.stop());
+}
+void TestRealtimePointSetApi::subscriptionFinalGuardAbortsWithoutSending()
+{
+    auto identity = state(); identity->authorization.bindings = {grant("point-1")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    auto resolver = std::make_shared<scope_read_test::Resolver>();
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) {
+        resolver->revoke(); // authz changes after authorization, before actual sendText
+        return snapshot();
+    });
+    api.setScopeReadAccess(resolver->access());
+    app::RealtimePointSetWebSocketApi subscriptions(api, nullptr, {"https://scada.example.com"});
+    Peer peer; peer.backlog = 1024;
+    subscriptions.accept(request(identity), &peer);
+    QTRY_VERIFY_WITH_TIMEOUT(peer.aborted, 2000);
+    QVERIFY(peer.sent.isEmpty()); QCOMPARE(peer.backlog, 0); QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
 void TestRealtimePointSetApi::rejectsMalformedAndOversizedReferencesBeforeAuthentication()
 {
     const auto identity = state();

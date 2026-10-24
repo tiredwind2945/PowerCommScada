@@ -140,6 +140,8 @@ class DeployTests(unittest.TestCase):
             unit=deploy.service_unit(record,component)
             self.assertNotIn('Requires=',unit); self.assertNotIn('BindsTo=',unit)
         self.assertIn('Type=simple',deploy.service_unit(record,'Scada'))
+        self.assertIn('RestartPreventExitStatus=4',deploy.service_unit(record,'Scada'))
+        self.assertNotIn('RestartPreventExitStatus=',deploy.service_unit(record,'Forward'))
         self.assertIn('ready --deployment',deploy.service_unit(record,'Scada'))
         self.assertIn('Type=notify',deploy.service_unit(record,'Forward'))
         self.assertIn('Conflicts=powercomm-forwarder.service',deploy.service_unit(record,'Forward'))

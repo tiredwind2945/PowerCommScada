@@ -46,10 +46,17 @@ exports.verifyPublished = async ({page, context, origin, clickApi, until}) => {
   fs.mkdirSync(directory, {recursive: true});
   await panel.screenshot({path: path.join(directory, "current.png")});
   await panel.getByLabel("诊断逻辑点 ID", {exact: true}).fill("missing-point");
-  await clickApi('#point-diagnostics-root button:text-is("查询 / 重新核对")',
-    "/api/v1/diagnostics/point", "GET", [404]);
-  await until(() => panel.textContent(), text => !text.includes("本次连接声明版本") && text.includes("不存在"),
-    "missing point clears previous diagnostic result");
+  const unknownPoint = await clickApi('#point-diagnostics-root button:text-is("查询 / 重新核对")',
+    "/api/v1/diagnostics/point", "GET", [403]);
+  assert.equal(unknownPoint.code, "DIAGNOSTICS_ACCESS_DENIED");
+  for (const key of ["pointId", "published", "runtime", "issues", "availability"])
+    assert.equal(key in unknownPoint, false, "unknown trusted scope exposes no diagnostic business payload");
+  await until(async () => ({text: await panel.textContent(), results: await panel.locator(".pc-diag-result").count(),
+    error: await panel.locator('.pc-diag-message[data-error="true"]').textContent()}),
+    value => value.results === 0 && !value.text.includes("本次连接声明版本")
+      && value.error === "当前会话没有此工程或点位的诊断读取权限。",
+    "unknown scope removes previous diagnostic report and shows the current permission error");
+  evidence.unknownPoint = {status: 403, code: unknownPoint.code, businessPayloadAbsent: true, previousReportRemoved: true};
   await page.goto(`${origin}/ops`);
   await page.waitForURL(url=>url.pathname==="/workspaces");
   await page.locator('#workspace-list a[href="/ops"]').click();

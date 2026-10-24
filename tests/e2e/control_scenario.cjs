@@ -38,14 +38,23 @@ async function createDraft({page,context,origin,clickApi,until}){
   evidence.directTargetId=stored.targetSet.targets.find(target=>!target.approvalRequired).targetId;evidence.dualTargetId=stored.targetSet.targets.find(target=>target.approvalRequired).targetId;
   assert.ok(evidence.saveRequest.operationId);assert.equal(evidence.saveRequest.expectedRowVersion,evidence.draftBefore.targetSet.rowVersion);
   const receipt=await context.request.get(`${origin}/api/v1/control/target-operations?projectId=${projectId}&operationId=${evidence.saveRequest.operationId}`);assert.equal(receipt.status(),200);evidence.saveReceipt=await receipt.json();assert.deepEqual(evidence.saveReceipt.targetSet,stored.targetSet);
-  const unpublished=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(unpublished.status(),404,"target draft save must not activate runtime controls");
-  const commands=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}`);assert.equal(commands.status(),200);assert.equal((await commands.json()).commands.length,0,"draft editing must not create a command");
+  const unpublished=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(unpublished.status(),403,"target draft save has no trusted runtime security graph");
+  const unpublishedBody=await unpublished.json();assert.equal(unpublishedBody.code,"SCOPE_CHANGED");
+  for(const key of ["targetSet","runtime","capabilities","enabled","simulationOnly"])assert.equal(key in unpublishedBody,false,"closed runtime target response exposes no business payload");
+  const commands=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}`);assert.equal(commands.status(),403);
+  const commandsBody=await commands.json();assert.equal(commandsBody.code,"SCOPE_CHANGED");
+  for(const key of ["commands","command","targetSet","runtime"])assert.equal(key in commandsBody,false,"closed runtime command response exposes no business payload");
+  evidence.beforePublication={targets:{status:403,code:unpublishedBody.code},commands:{status:403,code:commandsBody.code},businessPayloadAbsent:true};
   await until(()=>panel.getByRole("button",{name:"保存目标草稿",exact:true}).isEnabled(),value=>!value,"committed target draft has no unsubmitted changes");fs.mkdirSync(artifactDir(),{recursive:true});await panel.getByRole("heading",{name:"控制目标",exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(artifactDir(),"editor.png"),fullPage:false});saveEvidence();
   if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")await require("./automatic_scene_scenario.cjs").configure({context,origin},evidence.directTargetId);
 }
 
 async function verifyPublished({page,context,origin,clickApi,until,control}){
   if(process.env.POWERCOMMSCADA_AUTOMATIC_SCENES==="1")return require("./automatic_scene_scenario.cjs").verify({page,context,origin,until,control});
+  const initialCommands=await context.request.get(`${origin}/api/v1/control/commands?projectId=${projectId}`);
+  assert.equal(initialCommands.status(),200,"the published security graph permits actual command inventory before any request");
+  const initialCommandsBody=await initialCommands.json();assert.deepEqual(initialCommandsBody.commands,[],"draft editing and publication must not create a command");
+  evidence.beforeFirstCommand={status:200,commands:initialCommandsBody.commands};
   const readPublished=async()=>{const response=await context.request.get(`${origin}/api/v1/control/published-targets?projectId=${projectId}`);assert.equal(response.status(),200);return response.json();};
   const published=await until(readPublished,body=>body.runtime.some(item=>item.targetId===evidence.directTargetId && item.current),"published target gets trusted live simulation observation",20000);
   evidence.published=published;assert.equal(published.enabled,true);assert.equal(published.simulationOnly,!protocol);assert.equal(published.targetSet.revisionId,revisionId);
@@ -67,7 +76,71 @@ async function verifyPublished({page,context,origin,clickApi,until,control}){
 
   const me=await(await context.request.get(`${origin}/api/v1/auth/me`)).json();assert.ok(me.csrfToken);
   const temporaryPassword=randomBytes(24).toString("base64url"),reviewerPassword=randomBytes(24).toString("base64url");
-  const administration=async payload=>{const response=await context.request.post(`${origin}/api/v1/iam/administration`,{headers:{Origin:origin,"X-CSRF-Token":me.csrfToken},data:{schemaVersion:1,projectId,...payload}});assert.equal(response.status(),200,`reviewer identity setup: ${await response.text()}`);return response.json();};
+  const administration=async payload=>{
+    const kinds={createUser:["user","users","userId"],createRole:["role","roles","roleId"],createBinding:["binding","bindings","bindingId"]};
+    const [entity,section,idName]=kinds[payload.operation] || [];assert.ok(entity,"only known reviewer setup writes are supported");
+    const expected=payload[entity],id=expected[idName];assert.ok(id);
+    // Exactly one write. An obsolete response stamp requires reading the same
+    // known entity, never issuing the create again or accepting another 503.
+    const response=await context.request.post(`${origin}/api/v1/iam/administration`,{headers:{Origin:origin,"X-CSRF-Token":me.csrfToken},data:{schemaVersion:1,projectId,...payload}});
+    const body=await response.json();
+    if(response.status()!==200){
+      assert.equal(response.status(),503,`reviewer identity setup status: ${response.status()}`);
+      assert.equal(body.code,"SCOPE_RESULT_UNKNOWN");
+      for(const key of ["users","roles","bindings"])assert.equal(key in body,false);
+    }
+    const query=new URLSearchParams({schemaVersion:"1",projectId,section,limit:"100"});
+    if(section==="users")query.set("search",expected.username);
+    if(section==="bindings")query.set("userId",expected.subjectId);
+    const stored=await until(async()=>{
+      const lookup=await context.request.get(`${origin}/api/v1/iam/administration?${query}`),result=await lookup.json();
+      if(lookup.status()!==200){assert.equal(lookup.status(),403);assert.equal(result.code,"SCOPE_CHANGED");return null;}
+      assert.equal(result.schemaVersion,1);assert.equal(result.projectId,projectId);assert.ok(Array.isArray(result[section]));
+      const matches=result[section].filter(item=>item[idName]===id);assert.ok(matches.length<=1);
+      return matches[0] || null;
+    },value=>Boolean(value),`read original ${section}/${id} after one reviewer setup write`,20000);
+    assert.equal(stored[idName],id);assert.equal(stored.rowVersion,"1");assert.equal(stored.enabled,expected.enabled);
+    if(entity==="user"){
+      for(const key of ["username","displayName"])assert.equal(stored[key],expected[key]);
+      assert.equal(stored.authzVersion,"1");assert.equal(stored.passwordChangeRequired,true);
+    }else if(entity==="role"){
+      assert.equal(stored.name,expected.name);
+      assert.deepEqual([...stored.permissions].sort(),[...expected.permissions].sort());
+      assert.deepEqual([...stored.delegablePermissions].sort(),[...expected.delegablePermissions].sort());
+    }else{
+      for(const key of ["subjectType","subjectId","roleId","scopeType","scopeId","validFrom","validUntil"])assert.equal(stored[key],expected[key]);
+      assert.equal(stored.projectId,projectId);assert.equal(stored.scopeMatchPolicy,expected.scopeMatchPolicy || "exact_v1");
+    }
+    evidence.reviewerIdentitySetup ||= [];
+    evidence.reviewerIdentitySetup.push({operation:payload.operation,entityId:id,postCount:1,
+      postStatus:response.status(),resultUnknownVerified:response.status()===503,stored});
+    saveEvidence();return stored;
+  };
+  const waitForScopeReady=()=>until(async()=>{
+    const response=await context.request.get(`${origin}/api/v2/equipment/scope-installation?projectId=${projectId}`),body=await response.json();
+    if(response.status()!==200){assert.equal(response.status(),403);assert.equal(body.code,"SCOPE_CHANGED");return null;}
+    assert.equal(body.schemaVersion,2);assert.equal(body.projectId,projectId);return body;
+  },value=>value?.runtimeReady===true && value.revisionId===revisionId,"current trusted graph is ready after reviewer IAM/password changes",20000);
+  const reopenControl=async targetPage=>{
+    await targetPage.bringToFront();
+    if(!["/ops","/workspaces"].includes(new URL(targetPage.url()).pathname))await targetPage.goto(`${origin}/ops`);
+    await until(async()=>{
+      if(new URL(targetPage.url()).pathname==="/workspaces"){
+        const entry=targetPage.locator('#workspace-list a[href="/ops"]');
+        if(await entry.count()===1)await entry.click();
+        return false;
+      }
+      const revalidate=targetPage.getByRole("button",{name:"重新核验并读取",exact:true});
+      if(await revalidate.isVisible())await revalidate.click();
+      return await targetPage.locator("#ops-tab-control").isVisible();
+    },value=>value,"explicitly revalidated authorized operations workspace",20000);
+    await targetPage.locator("#ops-tab-control").click();
+    const controlPanel=targetPage.locator("#control-runtime-root");
+    await controlPanel.getByLabel("控制工程 ID",{exact:true}).fill(projectId);
+    const load=controlPanel.getByRole("button",{name:"读取工程",exact:true});
+    await until(()=>load.isEnabled(),value=>value,"control directory read is available after context revalidation");
+    await load.click();return controlPanel;
+  };
   await administration({operation:"createUser",user:{userId:"control-reviewer",username:"controlreviewer",displayName:"隔离控制审批员",enabled:true},password:temporaryPassword});
   await administration({operation:"createRole",role:{roleId:"control-reviewer-role",name:"隔离模拟控制审批",permissions:["workspace.ops.enter","control.read","control.approve","point.read"],delegablePermissions:[],enabled:true}});
   await administration({operation:"createBinding",binding:{bindingId:"control-reviewer-binding",subjectType:"human_user",subjectId:"control-reviewer",roleId:"control-reviewer-role",scopeType:"project",scopeId:projectId,validFrom:"",validUntil:"",enabled:true}});
@@ -76,15 +149,19 @@ async function verifyPublished({page,context,origin,clickApi,until,control}){
     const reviewerApi=async(selector,route)=>{const waiting=reviewer.waitForResponse(response=>new URL(response.url()).pathname===route && response.request().method()==="POST");void waiting.catch(()=>{});await reviewer.locator(selector).click();const response=await waiting;assert.equal(response.status(),200,await response.text());return response.json();};
     await reviewer.goto(`${origin}/login`);await reviewer.locator("#username").fill("controlreviewer");await reviewer.locator("#password").fill(temporaryPassword);const restricted=await reviewerApi("#login-button","/api/v1/auth/login");assert.equal(restricted.user.passwordChangeRequired,true);assert.equal(restricted.availableWorkspaces.length,0);
     await reviewer.locator("#current-password").fill(temporaryPassword);await reviewer.locator("#new-password").fill(reviewerPassword);await reviewer.locator("#confirm-password").fill(reviewerPassword);await reviewerApi("#save-password-button","/api/v1/auth/password");await reviewer.locator("#username").fill("controlreviewer");await reviewer.locator("#password").fill(reviewerPassword);const secondLogin=await reviewerApi("#login-button","/api/v1/auth/login");assert.equal(secondLogin.user.userId,"control-reviewer");assert.equal(secondLogin.availableWorkspaces.length,1);
-    await reviewer.goto(`${origin}/ops`);await reviewer.locator("#ops-tab-control").click();const reviewPanel=reviewer.locator("#control-runtime-root");await reviewPanel.getByLabel("控制工程 ID",{exact:true}).fill(projectId);await reviewPanel.getByRole("button",{name:"读取工程",exact:true}).click();
+    await waitForScopeReady();
+    const reviewPanel=await reopenControl(reviewer);
+    await reopenControl(page);
     if(control){await control("update",{value:false});await until(async()=>await(await context.request.get(pointUrl)).json(),state=>state.availability==="current" && state.point?.value.value===false,"fresh independent IEC104 observation before dual approval request");}
     await choose(evidence.dualTargetId);await until(()=>prepare.isEnabled(),value=>value,"dual approval target request is enabled");await prepare.click();const dual=await clickApi('#control-runtime-root button:text-is("确认申请")',"/api/v1/control/commands","POST");assert.equal(dual.command.status,"awaiting_approval");assertSafeView(dual.command);evidence.awaitingApproval=dual.command;
   const selfApproval=await context.request.post(`${origin}/api/v1/control/approve`,{headers:{Origin:origin,"X-CSRF-Token":me.csrfToken},data:{schemaVersion:1,projectId,commandId:dual.command.commandId,expectedRowVersion:dual.command.rowVersion}});assert.equal(selfApproval.status(),403);evidence.selfApproval={status:selfApproval.status(),body:await selfApproval.json()};assert.equal(evidence.selfApproval.body.code,"CONTROL_SELF_APPROVAL_FORBIDDEN");
   await panel.getByLabel("查询控制命令 ID",{exact:true}).fill(dual.command.commandId);await clickApi('#control-runtime-root button:text-is("查询命令")',"/api/v1/control/commands","GET");assert.equal(await panel.getByRole("button",{name:"核对并审批",exact:true}).isEnabled(),false,"requester cannot approve own command in the shipped UI");
+    await reopenControl(reviewer);
     await reviewPanel.getByLabel("查询控制命令 ID",{exact:true}).fill(dual.command.commandId);await reviewPanel.getByRole("button",{name:"查询命令",exact:true}).click();const approvalButton=reviewPanel.getByRole("button",{name:"核对并审批",exact:true});await until(()=>approvalButton.isEnabled(),value=>value,"other current identity receives target-scoped approval capability");await approvalButton.click();await reviewer.getByRole("dialog",{name:"确认审批此命令",exact:true}).waitFor();const approving=reviewer.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/control/approve" && response.request().method()==="POST");void approving.catch(()=>{});await reviewPanel.getByRole("button",{name:"确认审批",exact:true}).click();const approvedResponse=await approving;assert.equal(approvedResponse.status(),200,await approvedResponse.text());evidence.approvalResponse=await approvedResponse.json();assertSafeView(evidence.approvalResponse.command);
     const dualCompleted=await until(()=>readCommand(dual.command.commandId),command=>command.status==="protocol_completed","two distinct authenticated identities produce durable simulation protocol completion",20000);assert.equal(dualCompleted.approver.actorId,"control-reviewer");assert.notEqual(dualCompleted.actor.actorId,dualCompleted.approver.actorId);evidence.dualCompleted=dualCompleted;
     await reviewPanel.locator(".pc-control-state").last().screenshot({path:path.join(artifactDir(),"dual-approval.png")});
     if(control){await control("update",{value:true});await until(async()=>await(await context.request.get(pointUrl)).json(),state=>state.availability==="current" && state.point?.value.value===true,"fresh independent IEC104 observation before cancellation request");}
+    await reopenControl(page);await choose(evidence.dualTargetId);
     await until(()=>prepare.isEnabled(),value=>value,"original requester can create a separate pending command");await prepare.click();const next=await clickApi('#control-runtime-root button:text-is("确认申请")',"/api/v1/control/commands","POST");assert.equal(next.command.status,"awaiting_approval");evidence.pendingCancellation=next.command;
     await panel.getByLabel("查询控制命令 ID",{exact:true}).fill(next.command.commandId);await clickApi('#control-runtime-root button:text-is("查询命令")',"/api/v1/control/commands","GET");
   const cancel=panel.getByRole("button",{name:"取消未发送命令",exact:true});await until(()=>cancel.isEnabled(),value=>value,"currently authorized pending command may be cancelled");await cancel.click();const cancelled=await clickApi('#control-runtime-root button:text-is("确认取消")',"/api/v1/control/cancel","POST");assert.equal(cancelled.command.status,"cancelled");evidence.cancelled=cancelled.command;

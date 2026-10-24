@@ -1,3 +1,4 @@
+#include "ScopeReadTestSupport.h"
 #include "powercommscada/app/AlarmHttpApi.h"
 #include "powercommscada/identity/Session.h"
 #include <QJsonArray>
@@ -154,6 +155,20 @@ QJsonObject json(const transport::HttpResponse&r){return QJsonDocument::fromJson
 class AlarmHttpApiTest:public QObject {
 Q_OBJECT
 private slots:
+void ancestorAlarmReadKeepsWritesAndExportsExact(){
+ Harness h;h.retained();
+ auto inherited=scope_read_test::descendant(binding("alarm.read",identity::ScopeType::Area,"area-parent"));
+ inherited.permissions.unite({"alarm.ack","alarm.export","rule.edit"});h.state->authorization.bindings={inherited};
+ auto resolver=std::make_shared<scope_read_test::Resolver>();h.api.setScopeReadAccess(resolver->access());
+ const auto visible=wait(h.api.states(h.request("states")));QCOMPARE(visible.status,200);QCOMPARE(json(visible)["states"].toArray().size(),1);
+ QCOMPARE(wait(h.api.history(h.historyRequest())).status,200);
+ QCOMPARE(wait(h.api.acknowledge(h.ackRequest())).status,403);QCOMPARE(h.state->acks.load(),0);
+ auto exporting=h.historyRequest();exporting.path="/api/v1/alarms/history-export";QCOMPARE(wait(h.api.historyExport(exporting)).status,403);
+ QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status,403);QCOMPARE(h.state->saves.load(),0);
+ resolver->movePoint(u"point-1","equipment-2",true);
+ bool sent=false;QVERIFY(visible.outboundGuard);QVERIFY(!visible.outboundGuard([&]{sent=true;}));QVERIFY(!sent);
+ QCOMPARE(wait(h.api.history(h.historyRequest())).status,403);
+}
 void requiresCurrentSessionBeforeStorage(){Harness h;auto r=h.request();r.headers.remove("cookie");QCOMPARE(wait(h.api.draft(r)).status,401);QCOMPARE(h.state->factories.load(),0);h.state->revoked=true;QCOMPARE(wait(h.api.draft(h.request())).status,401);QCOMPARE(h.state->factories.load(),0);}
 void requiresOriginAndCsrf(){Harness h;auto r=h.saveRequest();r.headers.insert("origin","https://attacker.example");QCOMPARE(wait(h.api.saveDraft(r)).status,403);r=h.saveRequest();r.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.saveDraft(r)).status,403);QCOMPARE(h.state->saves.load(),0);}
 void rejectsApprovalAndDuplicateQuery(){Harness h;auto r=h.saveRequest();auto body=json(transport::HttpResponse{200,{},r.body});body.insert("approved",true);r.body=QJsonDocument(body).toJson();QCOMPARE(wait(h.api.saveDraft(r)).status,400);r=h.request();r.query+="&projectId=project-1";QCOMPARE(wait(h.api.draft(r)).status,400);QCOMPARE(h.state->factories.load(),0);}

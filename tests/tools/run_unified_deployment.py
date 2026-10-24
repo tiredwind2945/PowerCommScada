@@ -124,6 +124,7 @@ class Acceptance:
         self.installations[key] = (record, release)
         self.validate_schema(release / "manifest.json", key + "-schema")
         manifest = delivery_package.verify_package(release)
+        assert manifest["sourceManifestSha256"] == self.report["sourceManifestSha256"], "Selected installation came from a different source manifest"
         inventory = set(manifest["files"])
         if record["components"] == ["Forward"]:
             assert not any(name.startswith(("bin/powercommscada-", "share/powercommscada/"))
@@ -137,6 +138,8 @@ class Acceptance:
         assert all(not item["processRunning"] for item in status["components"].values())
         self.report["roles"][key] = {"installedComponents": record["components"],
                                      "installDidNotStartServices": True, "selectedManifestValidated": True,
+                                     "selectedManifestSha256": hashlib.sha256((release / "manifest.json").read_bytes()).hexdigest(),
+                                     "sourceManifestSha256": manifest["sourceManifestSha256"],
                                      "runtimeLifecyclePassed": False}
         self.flush()
         if "Scada" in record["components"]:
@@ -351,7 +354,7 @@ class Acceptance:
             count, _ = self.command("mysql-confirm-empty-schema", client,
                                     input_text="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='powercommscada';\n")
             assert count.strip() == "0", "Migration only runs against the verified empty disposable database"
-            yield port, password
+            yield port, password, client
         finally:
             # Use SQL shutdown first: host AppArmor may prohibit signalling mysqld.
             subprocess.run(client, input="SHUTDOWN;\n", text=True, env=self.clean_env,
@@ -382,7 +385,7 @@ class Acceptance:
 
     def managed(self):
         tls, fingerprint = self.certificates()
-        with self.mysql() as (mysql_port, password):
+        with self.mysql() as (mysql_port, password, mysql_client):
             pepper, bootstrap = self.secret(32), self.secret(24)
             combined, combined_release = self.installations["auxiliary-combined"]
             center, _ = self.installations["central-center"]
@@ -391,6 +394,21 @@ class Acceptance:
             environment["POWERCOMMSCADA_MYSQL_PASSWORD"] = password
             self.command("packaged-mysql-migration", [combined_release / "bin/powercommscada-migrate-mysql",
                                                       "--port", mysql_port, "--backup-confirmed"], env=environment, timeout=120)
+            scope_tables = ("project_point_assignment_sets", "project_point_assignments",
+                            "project_scope_security_heads", "project_scope_graphs",
+                            "project_scope_security_points", "project_scope_plans", "project_scope_operations")
+            table_names = ",".join("'" + name + "'" for name in scope_tables)
+            schema, _ = self.command("packaged-schema37-equipment-scope", mysql_client, input_text=(
+                "SELECT COALESCE(MAX(logical_version),0) FROM powercommscada.powercommscada_schema_migrations;\n"
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='powercommscada' "
+                "AND table_name IN (" + table_names + ");\n"
+                "SELECT CONCAT(column_default,':',is_nullable) FROM information_schema.columns "
+                "WHERE table_schema='powercommscada' AND table_name='iam_subject_role_scope_bindings' "
+                "AND column_name='scope_match_policy';\n"))
+            assert schema.strip().splitlines() == ["37", "7", "exact_v1:NO"], "Packaged migrator did not install schema37 and exact-policy equipment scope resources"
+            self.report["packagedSchema"] = {"version": 37, "scopeTables": list(scope_tables),
+                                            "scopeMatchPolicyDefault": "exact_v1", "policyNullable": False}
+            self.flush()
             for record in (combined, center):
                 http, ingress = available_port(), available_port()
                 def update_scada(value):
@@ -483,25 +501,50 @@ class Acceptance:
             env["PATH"] = self.clean_env.get("PATH", "/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin")
             env["POWERCOMM_TEST_SCADA_EXECUTABLE"] = str(scada_release / "bin/powercomm-scada-launch")
             env["POWERCOMM_TEST_FORWARD_EXECUTABLE"] = str(forward_release / "bin/powercomm-launch")
-            self.command(name + "-installed-browser-loop", [sys.executable, ROOT / "tests/tools/run_minimal_loop.py",
-                         "--build-dir", self.args.build_dir, "--browser", self.args.browser, "--only-browser",
-                         "--forwarding", "--alarms", "--reconcile"], env=env, timeout=360)
+            command = [sys.executable, ROOT / "tests/tools/run_minimal_loop.py",
+                       "--build-dir", self.args.build_dir, "--browser", self.args.browser, "--only-browser",
+                       "--forwarding", "--alarms", "--reconcile"]
+            if name == "auxiliary":
+                command.extend(["--equipment-scope", "--screens"])
+                env["POWERCOMMSCADA_LOOP_DIAGNOSTICS"] = "1"
+                artifacts = self.output / "auxiliary-scope-artifacts"
+                artifacts.mkdir(mode=0o700)
+                env["POWERCOMMSCADA_EQUIPMENT_SCOPE_ARTIFACT_DIR"] = str(artifacts)
+            self.command(name + "-installed-browser-loop", command, env=env,
+                         timeout=480 if name == "auxiliary" else 360)
+            if name == "auxiliary":
+                assert (artifacts / "evidence.json").is_file(), "Installed scope browser did not retain its real scenario evidence"
+                self.report["installedEquipmentScope"] = {"passed": True,
+                    "evidence": "auxiliary-scope-artifacts/evidence.json",
+                    "scadaLauncher": str(scada_release / "bin/powercomm-scada-launch"),
+                    "forwardLauncher": str(forward_release / "bin/powercomm-launch")}
             for key in {scada_key, forward_key}:
                 delivery_package.verify_package(self.installations[key][1], check_runtime=False)
                 self.report["roles"][key]["installedBrowserLoopPassed"] = True
             self.flush()
 
     def run(self):
+        package_path = Path(self.args.package)
+        if not package_path.is_file():
+            raise ValueError("Deployment acceptance requires the complete package archive")
+        digest = hashlib.sha256()
+        with package_path.open("rb") as archive:
+            for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+                digest.update(chunk)
+        self.report["packageSha256"] = digest.hexdigest()
         source = self.work / "source"
         source.mkdir(mode=0o755)
-        delivery_package.extract_package(Path(self.args.package), source)
+        delivery_package.extract_package(package_path, source)
         manifest = delivery_package.verify_package(source)
         assert set(manifest["components"]) == {"Forward", "Scada"}
         self.validate_schema(source / "manifest.json", "source-package-schema")
         self.report["packageId"] = manifest["packageId"]
+        self.report["sourceManifestSha256"] = hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest()
+        self.report["sources"] = manifest["sources"]
         self.report["productVersion"] = manifest["productVersion"]
         self.report["compatibility"] = manifest.get("compatibility")
         self.report["releaseEligible"] = manifest.get("releaseEligible", False)
+        self.flush()
         for scenario, role in (("forward", "standalone"), ("auxiliary", "combined"),
                                ("central", "center"), ("central", "node")):
             self.install(scenario, role)

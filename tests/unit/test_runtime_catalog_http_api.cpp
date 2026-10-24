@@ -1,3 +1,4 @@
+#include "ScopeReadTestSupport.h"
 #include "powercommscada/app/RuntimeCatalogHttpApi.h"
 #include "powercommscada/identity/Session.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
@@ -23,6 +24,7 @@ struct State {
     bool budget = false;
     int authenticationAgeMillis = 0;
     std::atomic<bool> wrongThread{false};
+    std::atomic<int> snapshotReads{0};
     QThread *mainThread = QThread::currentThread();
 };
 identity::RoleBinding grant(QString action, identity::ScopeType scope, QString scopeId)
@@ -56,6 +58,7 @@ public:
         return okay(after.isEmpty() ? QList<project::Project>{m_state->snapshot.project} : QList<project::Project>{});
     }
     persistence::DbResult<project::RuntimeCatalogSnapshot> snapshot(QStringView, project::RuntimeCatalogPurpose) override {
+        ++m_state->snapshotReads;
         QMutexLocker lock(&m_state->mutex);
         if (m_state->budget) return persistence::DbResult<project::RuntimeCatalogSnapshot>::failure(
             {persistence::DbErrorCode::CapacityExceeded, {}, {}, false});
@@ -106,6 +109,8 @@ QJsonObject json(const transport::HttpResponse &response) { return QJsonDocument
 class RuntimeCatalogHttpTest final : public QObject {
     Q_OBJECT
 private slots:
+    void ancestorReadFiltersBeforePaginationAndFencesOldResponse();
+    void equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory();
     void pointScopeProjectDiscoveryAndNoScopeUnion();
     void historyOnlyArchivedUnknownPoint();
     void completePaginationAndExactLookup();
@@ -113,6 +118,76 @@ private slots:
     void malformedQueriesAndExplicitBudget();
     void canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource();
 };
+void RuntimeCatalogHttpTest::equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory()
+{
+    auto state = initial(); state->snapshot.points.clear(); state->snapshot.channels.clear();
+    state->snapshot.project.activeRevisionId = "security-current";
+    auto binding = scope_read_test::descendant(grant("equipment.read", identity::ScopeType::Area, "area-parent"));
+    binding.permissions.insert("workspace.ops.enter"); state->auth.bindings = {binding};
+    auto resolver = std::make_shared<scope_read_test::Resolver>();
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); });
+    QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    api.setScopeReadAccess(resolver->access());
+    auto selected = api.projects(request(*state, "purpose=equipment&limit=1")); selected.waitForFinished();
+    QCOMPARE(selected.result().status, 200);
+    QCOMPARE(json(selected.result())["projects"].toArray().size(), 1);
+    QCOMPARE(json(selected.result())["purpose"].toString(), QString("equipment"));
+    QCOMPARE(state->snapshotReads.load(), 0); // an equipment-only user needs no point privilege
+    auto badPoints = api.points(request(*state, "purpose=equipment&projectId=project-1")); badPoints.waitForFinished();
+    QCOMPARE(badPoints.result().status, 400);
+    auto badChannels = api.channels(request(*state, "purpose=equipment&projectId=project-1")); badChannels.waitForFinished();
+    QCOMPARE(badChannels.result().status, 400);
+    auto split = binding; split.permissions = {"workspace.ops.enter"}; binding.permissions = {"equipment.read"};
+    { QMutexLocker lock(&state->mutex); state->auth.bindings = {binding, split}; }
+    auto denied = api.projects(request(*state, "purpose=equipment")); denied.waitForFinished();
+    QCOMPARE(denied.result().status, 200); QVERIFY(json(denied.result())["projects"].toArray().isEmpty());
+    binding.permissions.insert("workspace.ops.enter");
+    { QMutexLocker lock(&state->mutex); state->auth.bindings = {binding}; }
+    auto access = resolver->access(); access.equipmentIds = [](QStringView) { return QStringList{}; };
+    api.setScopeReadAccess(access);
+    auto retired = api.projects(request(*state, "purpose=equipment")); retired.waitForFinished();
+    QCOMPARE(retired.result().status, 200); QVERIFY(json(retired.result())["projects"].toArray().isEmpty());
+    api.setScopeReadAccess(resolver->access());
+    resolver->movePoint(u"point-1", "equipment-2");
+    bool sent = false; QVERIFY(selected.result().outboundGuard);
+    QVERIFY(!selected.result().outboundGuard([&] { sent = true; })); QVERIFY(!sent);
+    resolver->close();
+    auto closed = api.projects(request(*state, "purpose=equipment")); closed.waitForFinished();
+    QCOMPARE(closed.result().status, 403);
+    QVERIFY(auth.stop());
+}
+void RuntimeCatalogHttpTest::ancestorReadFiltersBeforePaginationAndFencesOldResponse()
+{
+    auto state = initial();
+    state->auth.bindings = {scope_read_test::descendant(grant("point.read", identity::ScopeType::Area, "area-parent"))};
+    auto resolver = std::make_shared<scope_read_test::Resolver>();
+    resolver->movePoint(u"point-1", "equipment-2");
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); });
+    QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    api.setScopeReadAccess(resolver->access());
+    auto first = api.points(request(*state, "purpose=realtime&projectId=project-1&limit=1")); first.waitForFinished();
+    QCOMPARE(first.result().status, 200);
+    QCOMPARE(json(first.result())["points"].toArray()[0].toObject()["pointId"].toString(), QString("point-2"));
+    QCOMPARE(json(first.result())["nextAfterPointId"].toString(), QString("point-2"));
+    auto second = api.points(request(*state, "purpose=realtime&projectId=project-1&limit=1&afterPointId=point-2")); second.waitForFinished();
+    QCOMPARE(second.result().status, 200);
+    QCOMPARE(json(second.result())["points"].toArray()[0].toObject()["pointId"].toString(), QString("point-3"));
+    QVERIFY(json(second.result())["nextAfterPointId"].isNull());
+    bool sent = false;
+    QVERIFY(first.result().outboundGuard);
+    resolver->movePoint(u"point-2", "equipment-2", true);
+    QVERIFY(!first.result().outboundGuard([&]{sent = true;}));
+    QVERIFY(!sent);
+    auto moved = api.points(request(*state, "purpose=realtime&projectId=project-1&exactPointId=point-2")); moved.waitForFinished();
+    QVERIFY(json(moved.result())["points"].toArray().isEmpty());
+    resolver->close();
+    { QMutexLocker lock(&state->mutex); state->auth.bindings = {grant("point.read", identity::ScopeType::Project, "project-1")}; }
+    auto closed = api.points(request(*state, "purpose=realtime&projectId=project-1")); closed.waitForFinished();
+    QCOMPARE(closed.result().status, 403);
+    api.stop(); auth.stop();
+}
 void RuntimeCatalogHttpTest::pointScopeProjectDiscoveryAndNoScopeUnion()
 {
     auto state = initial();

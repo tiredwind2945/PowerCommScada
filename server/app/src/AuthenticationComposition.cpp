@@ -3,6 +3,7 @@
 #include "powercommscada/identity/AuthenticationService.h"
 #include "powercommscada/identity/LoginAttemptLimiter.h"
 #include "powercommscada/identity/PasswordVerificationExecutor.h"
+#include "powercommscada/identity/AuthorizationLeaseProof.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityMaintenance.h"
@@ -128,6 +129,7 @@ public:
         , m_administration(*m_administrationRepository, m_sessionService, m_passwords,
                            QDateTime::currentDateTimeUtc,settings.passwordPolicy)
     {
+        m_passwordChange.setAuthorizationLeaseVerifier([this]{return leaseActive();});
     }
 
     void setAuthorizationMutationFence(identity::AuthorizationMutationFence fence) override {
@@ -137,6 +139,7 @@ public:
     }
 
     void setAuthorizationLeaseLostHandler(std::function<void()> handler) override { m_leaseLost=std::move(handler); }
+    void setAuthorizationLeaseObservation(std::function<bool(std::int64_t)> observer) override { m_leaseObservation=std::move(observer); }
     bool verifyAuthorizationLease() override { return leaseActive(); }
 
     identity::AuthenticationResult authenticate(
@@ -249,11 +252,13 @@ public:
 
 private:
     bool leaseActive(){
+        const auto started=identity::AuthorizationLeaseProof::observationStarted();
         const bool valid=bool(m_maintenance->verifyLease());
         if(!valid&&m_leaseLost)m_leaseLost();
-        return valid;
+        return valid&&(!m_leaseObservation||m_leaseObservation(started));
     }
     std::function<void()> m_leaseLost;
+    std::function<bool(std::int64_t)> m_leaseObservation;
     std::unique_ptr<persistence::mysql::MySqlIdentityMaintenance> m_maintenance;
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;

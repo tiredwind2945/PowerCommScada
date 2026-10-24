@@ -79,6 +79,8 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
         || identity.user.passwordChangeRequired != active.user.passwordChangeRequired)
         return {PasswordChangeOutcome::Conflict};
 
+    if (m_leaseVerifier && !m_leaseVerifier())
+        return {PasswordChangeOutcome::ServiceUnavailable};
     auto verification = m_passwords.submit(
         std::move(request.currentPassword), identity.password);
     if (!verification.accepted())
@@ -96,6 +98,11 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
         return {PasswordChangeOutcome::ServiceUnavailable};
     }
 
+    // Both KDF jobs run in the password pool, while this owner thread performs
+    // the real SQL lease observation between them. No elapsed job may revive
+    // an already expired proof.
+    if (m_leaseVerifier && !m_leaseVerifier())
+        return {PasswordChangeOutcome::ServiceUnavailable};
     auto creation = m_passwords.submitCreate(std::move(request.newPassword));
     if (!creation.accepted())
         return {PasswordChangeOutcome::ServiceBusy};
@@ -104,6 +111,8 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
     try {
         auto generated = creation.result.get();
         if (!generated.succeeded())
+            return {PasswordChangeOutcome::ServiceUnavailable};
+        if (m_leaseVerifier && !m_leaseVerifier())
             return {PasswordChangeOutcome::ServiceUnavailable};
         // Password verification and creation can outlast the session or grant validity.
         const QDateTime serverNow = m_now();
@@ -131,6 +140,8 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
         auditContext.sessionId = fresh.session.sessionId;
         auditContext.authzVersion = fresh.user.authzVersion;
         auditContext.reasonCode = QStringLiteral("PASSWORD_CHANGED");
+        if (m_leaseVerifier && !m_leaseVerifier())
+            return {PasswordChangeOutcome::ServiceUnavailable};
         auto mutationLease = m_mutationFence ? m_mutationFence() : std::shared_ptr<void>{};
         if (m_mutationFence && !mutationLease) return {PasswordChangeOutcome::ServiceUnavailable};
         auto updated = m_identities.changePasswordAudited(

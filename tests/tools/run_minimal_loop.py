@@ -20,6 +20,13 @@ import time
 def run(args):
     cad_enabled = getattr(args, "cad", False)
     capture_enabled = getattr(args, "package_capture", False)
+    scope_enabled = getattr(args, "equipment_scope", False)
+    commit_fault = getattr(args, "scope_commit_fault", None)
+    if commit_fault and (not scope_enabled or args.reconcile):
+        raise RuntimeError("COMMIT fault requires --equipment-scope and a separate run without --reconcile")
+    if scope_enabled:
+        args.equipment = True
+        args.forwarding = True
     build = Path(args.build_dir).resolve()
     probe = build / "tests/integration/powercommscada_integration_mysql_probe"
     fixture = build / "tests/integration/powercommscada_minimal_loop_fixture"
@@ -37,6 +44,7 @@ def run(args):
     print(version.strip(), flush=True)
     root = Path(tempfile.mkdtemp(prefix="powercommscada-loop-"))
     server = None
+    commit_proxy = None
     try:
         data = root / "data"
         data.mkdir()
@@ -51,7 +59,7 @@ def run(args):
             args.mysqld, "--no-defaults", f"--datadir={data}",
             "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0",
             f"--socket={root}/mysql.sock", f"--pid-file={root}/mysql.pid",
-            f"--log-error={root}/mysql.log"], stdout=subprocess.DEVNULL,
+            f"--log-error={root}/mysql.log", *(["--skip-ssl"] if commit_fault else [])], stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
         client = [args.mysql, "--no-defaults", f"--socket={root}/mysql.sock", "-uroot"]
         try:
@@ -90,6 +98,17 @@ def run(args):
                 env["POWERCOMMSCADA_LOOP_CAD"] = "1"
             if args.equipment:
                 env["POWERCOMMSCADA_LOOP_EQUIPMENT"] = "1"
+            if scope_enabled:
+                env["POWERCOMMSCADA_LOOP_EQUIPMENT_SCOPE"] = "1"
+            if commit_fault:
+                from mysql_commit_proxy import ScopeCommitProxy
+                destination = Path(args.scope_commit_evidence).resolve()
+                if destination.exists():
+                    raise RuntimeError("COMMIT fault evidence already exists; use a new output path")
+                commit_proxy = ScopeCommitProxy(port, commit_fault, destination, installation=1)
+                env.update(POWERCOMMSCADA_SCOPE_COMMIT_FAULT=commit_fault,
+                           POWERCOMMSCADA_SCOPE_COMMIT_PROXY_PORT=str(commit_proxy.port),
+                           POWERCOMMSCADA_SCOPE_COMMIT_EVIDENCE=str(destination))
             if args.control:
                 env["POWERCOMMSCADA_CONTROL_SIMULATION"] = "1"
             if args.forwarding:
@@ -107,7 +126,13 @@ def run(args):
             env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_loop_browser"
             script = Path(__file__).resolve().parents[1] / "e2e/minimal_loop.cjs"
             subprocess.run([args.node, str(script), str(fixture)], env=env,
-                           check=True, timeout=180)
+                           check=True, timeout=300 if scope_enabled else 180)
+            if commit_fault:
+                result = json.loads(Path(args.scope_commit_evidence).read_text())
+                if not result.get("faultFired") or result.get("acknowledgementDelivered"):
+                    raise RuntimeError("Selected scope COMMIT fault did not fire")
+                if result.get("serverCommitAcknowledged") != (commit_fault == "after_commit"):
+                    raise RuntimeError("COMMIT fault did not prove the selected transaction outcome")
             if capture_enabled:
                 # This new account is confined to the disposable database and
                 # has no write privilege. Neither secret appears in argv/logs.
@@ -116,6 +141,17 @@ def run(args):
                     "CREATE USER 'capture_reader'@'127.0.0.1' IDENTIFIED BY '" + password + "';\n"
                     "GRANT SELECT ON powercommscada_loop_browser.* TO 'capture_reader'@'127.0.0.1';\n"),
                     text=True, check=True, stdout=subprocess.DEVNULL, timeout=10)
+                if commit_fault:
+                    # The classic-protocol fault fixture disables TLS only for
+                    # this disposable MySQL. Warm the caching_sha2_password
+                    # cache through its native RSA authentication path so the
+                    # capture SDK can use normal fast authentication. The
+                    # password is confined to this child environment, not argv.
+                    subprocess.run([args.mysql, "--no-defaults", "--protocol=TCP",
+                        "--host=127.0.0.1", f"--port={port}", "--user=capture_reader",
+                        "--get-server-public-key", "--execute=SELECT 1"],
+                        env={**env, "MYSQL_PWD": password}, check=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
                 capture_env = {key: value for key, value in env.items()
                                if not key.startswith("POWERCOMMSCADA_CAPTURE_")}
                 capture_env.update(POWERCOMMSCADA_CAPTURE_KEY=secrets.token_hex(32),
@@ -129,7 +165,8 @@ def run(args):
                 exported = json.loads(output)
                 verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
                     env=capture_env, text=True, timeout=120))
-                expected_participants = 35 if int(exported["sourceSchemaVersion"]) >= 33 else 33 if int(exported["sourceSchemaVersion"]) >= 32 else 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
+                source_schema = int(exported["sourceSchemaVersion"])
+                expected_participants = 40 if source_schema >= 37 else 36 if source_schema >= 36 else 35 if source_schema >= 33 else 33 if source_schema >= 32 else 32 if source_schema >= 31 else 31
                 if exported != verified or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
                     raise RuntimeError("Full-instance capture metadata/coverage did not round trip")
                 counts = {p["participantId"]: int(p["recordCount"]) for p in exported["participants"]}
@@ -142,6 +179,9 @@ def run(args):
                     required.append("screens.scenes")
                 if args.equipment:
                     required.append("equipment.directory")
+                if scope_enabled:
+                    required.extend(["equipment.pointAssignments", "equipment.scopeSecurity",
+                                     "equipment.scopePlans", "equipment.scopeOperations"])
                 if args.forwarding:
                     required.extend(["project.forwardingConfiguration", "event.inputs", "event.inputStreamCheckpoints"])
                 if args.alarms:
@@ -155,6 +195,8 @@ def run(args):
                 capture_env.pop("POWERCOMMSCADA_CAPTURE_KEY", None)
                 capture_env.pop("POWERCOMMSCADA_CAPTURE_DB_PASSWORD", None)
         finally:
+            if commit_proxy:
+                commit_proxy.close()
             # MySQL may run under an AppArmor profile which rejects signals
             # from this harness. Use the authenticated shutdown command first.
             subprocess.run(client + ["-e", "SHUTDOWN"],
@@ -181,6 +223,11 @@ if __name__ == "__main__":
     parser.add_argument("--package-capture", action="store_true", help="Capture the populated disposable instance using a SELECT-only account and authenticate/count all participants; does not restore")
     parser.add_argument("--control", action="store_true", help="Verify explicit managed control simulator, durable command status and shipped runtime UI")
     parser.add_argument("--equipment", action="store_true", help="Verify shipped station/area/manual-equipment editing, durable draft save, publication and live point navigation")
+    parser.add_argument("--equipment-scope", action="store_true", help="Verify real ancestor-only users, primary ownership, scope plans, response-loss receipts and scope/WS/history invalidation; implies --equipment and --forwarding")
+    parser.add_argument("--scope-commit-fault", choices=("before_commit", "after_commit"),
+                        help="Test-only loopback SQL COMMIT loss; requires --equipment-scope, runs separately from --reconcile")
+    parser.add_argument("--scope-commit-evidence", default=".build/equipment-scope-evidence/commit-fault.json",
+                        help="Fresh output path for secret-free COMMIT fault evidence")
     parser.add_argument("--forwarding", action="store_true", help="Verify shipped center forwarding configuration and real loopback UDP output through publication, replacement and restart")
     parser.add_argument("--alarms", action="store_true", help="Verify draft alarm rules, published point processing, durable transitions, authorization, acknowledgement and stale restart state")
     parser.add_argument("--reconcile", action="store_true", help="Inject failed publication commit and verify authenticated recovery after both processes restart")

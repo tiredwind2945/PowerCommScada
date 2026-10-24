@@ -175,6 +175,10 @@ public:
 
         if(backend) {
             backend->setAuthorizationLeaseLostHandler([this]{leaseLost();});
+            backend->setAuthorizationLeaseObservation([this](std::int64_t started){
+                if(leaseProof->renewFrom(started))return true;
+                leaseLost();return false;
+            });
             if(!verifyLease(*backend)) {
                 backend.reset();factoryError=QStringLiteral("身份实例租约不可用");
             }

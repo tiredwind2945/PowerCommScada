@@ -1,3 +1,4 @@
+#include "ScopeReadTestSupport.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
@@ -362,6 +363,7 @@ void addEndpoints()
 class HistoryQueryHttpTest final : public QObject {
     Q_OBJECT
 private slots:
+    void ancestorHistoryUsesCurrentTombstoneAndFinalEnqueueFence();
     void currentIdentityIsCheckedAfterReading_data();
     void currentIdentityIsCheckedAfterReading();
     void invalidIdentityNeverInvokesReader_data();
@@ -392,6 +394,29 @@ private slots:
     void stopBeforeAuthenticationCompletesDoesNotNeedMainEventLoop();
 };
 
+void HistoryQueryHttpTest::ancestorHistoryUsesCurrentTombstoneAndFinalEnqueueFence()
+{
+    Fixture fixture; QVERIFY(fixture.auth.start());
+    auto inherited = grant("area-parent"); inherited.scopeType = identity::ScopeType::Area;
+    inherited.scopeMatchPolicy = identity::ScopeMatchPolicy::DescendantReadV1;
+    fixture.state->authorization.bindings = {inherited};
+    auto resolver = std::make_shared<scope_read_test::Resolver>();
+    resolver->movePoint(u"point-1", "equipment-1", true);
+    fixture.api.setScopeReadAccess(resolver->access());
+    for (auto endpoint : {Endpoint::Points, Endpoint::Events, Endpoint::RawTrend}) {
+        auto result = endpoint == Endpoint::Events ? fixture.api.queryEvents(request(*fixture.state, endpoint))
+            : endpoint == Endpoint::Points ? fixture.api.query(request(*fixture.state, endpoint))
+            : fixture.api.trends(request(*fixture.state, endpoint));
+        result.waitForFinished(); QCOMPARE(result.result().status, 200);
+        QVERIFY(result.result().outboundGuard);
+    }
+    auto old = fixture.api.queryEvents(request(*fixture.state, Endpoint::Events)); old.waitForFinished();
+    resolver->movePoint(u"point-1", "equipment-2", true);
+    bool sent = false; QVERIFY(!old.result().outboundGuard([&]{sent = true;})); QVERIFY(!sent);
+    auto denied = fixture.api.queryEvents(request(*fixture.state, Endpoint::Events)); denied.waitForFinished();
+    QCOMPARE(denied.result().status, 403);
+    fixture.api.stop(); fixture.auth.stop();
+}
 void HistoryQueryHttpTest::currentIdentityIsCheckedAfterReading_data()
 {
     QTest::addColumn<int>("endpoint");
@@ -707,6 +732,9 @@ void HistoryQueryHttpTest::authenticationWaitIsBounded()
 {
     Fixture fixture;
     QVERIFY(fixture.auth.start());
+    const auto leaseProof = fixture.auth.authorizationLeaseProof();
+    const auto oldEpoch = leaseProof->stamp();
+    QVERIFY(leaseProof->usable(oldEpoch));
     fixture.state->changeDuringRead = Change::HoldAuthentication;
     auto future = fixture.api.query(request(*fixture.state));
     QTRY_VERIFY_WITH_TIMEOUT(fixture.state->authenticationEntered.available() > 0, 2000);
@@ -716,10 +744,19 @@ void HistoryQueryHttpTest::authenticationWaitIsBounded()
     QCOMPARE(response.status, 503);
     QVERIFY(timer.elapsed() < 2600);
     QVERIFY(noSamples(response));
+    // The deliberately blocked owner outlives its 1500 ms lease evidence.
+    // Releasing the backend cannot revive that epoch, even when it succeeds.
+    QVERIFY(!leaseProof->usable(oldEpoch));
     QTRY_COMPARE(fixture.api.inFlight(), qsizetype{0});
     fixture.state->holdAuthentication = false;
     fixture.state->releaseAuthentication.release();
     { QMutexLocker lock(&fixture.state->mutex); fixture.state->changeDuringRead = Change::None; }
+    QCOMPARE(read(fixture).status, 503);
+    QVERIFY(!leaseProof->usable(oldEpoch));
+    QVERIFY(fixture.auth.stop());
+    QVERIFY(fixture.auth.start());
+    QVERIFY(leaseProof->stamp() != oldEpoch);
+    QVERIFY(leaseProof->usable());
     QCOMPARE(read(fixture).status, 200);
     QVERIFY(!fixture.state->holdTimedOut);
 }

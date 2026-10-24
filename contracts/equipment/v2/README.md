@@ -21,7 +21,7 @@ PointAssignment 是唯一持久点主归属：ownerType=unassigned|station|area|
 | GET | /scope-change-plans | projectId、planId；工程配置读取者或 IAM 审核者查询；仅 IAM 权限的响应不包含完整候选图。 |
 | POST | /scope-change-plans | projectId、revisionId、expectedRevisionRowVersion、operationId；对当前安全头与最终草稿生成有界持久影响计划。 |
 | POST | /scope-change-confirmations | projectId、planId、expectedPlanRowVersion、contentSha256、operationId；以当前 IAM 可授予资格确认计划，不接受 approved=true。 |
-| GET | /scope-installation | projectId；分别返回持久版本、进程安装状态及 runtimeReady，不以发布任务 Completed 代替中心就绪。 |
+| GET | /scope-installation | projectId；返回中心已装载快照的安全头版本、待安装引用、进程安装状态及 runtimeReady；不是另一次 SQL 当前头查询，不以发布任务 Completed 代替中心就绪。 |
 | POST | /scope-installation | projectId、publicationId；仅当原任务 Completed、activeRevision 与安全头一致且无待安装任务时，重新装载中心缓存。不发送 Prepare/Activate；受理或响应未知后查询安装状态。 |
 | GET | /operations | projectId、operationId；按当前权限查询原操作回执，不恢复执行资格。 |
 

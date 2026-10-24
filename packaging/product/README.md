@@ -1,6 +1,6 @@
 # 统一产品的 Linux 软件包与场景部署
 
-当前策略见 [ADR-0005](../../docs/architecture/ADR-0005-统一产品构建与场景部署.md)。一个 PowerCommSCADA 版本、一次完整构建、一个包含两组件的归档；安装时选择转发、辅控或集控场景及本机角色。Forward 与 SCADA 保持独立进程和各自运行边界；两套现有 Web 入口本轮不合并。
+当前策略见 [ADR-0005](../../docs/architecture/ADR-0005-统一产品构建与场景部署.md)。一个 PowerCommSCADA 版本、一次完整构建、一个包含两组件的归档；安装时选择转发、辅控或集控场景及本机角色。Forward 与 SCADA 保持独立进程和各自运行边界；Web 使用一个外壳与根依赖锁，一次构建生成两份宿主资源；Forward 静态目录裁剪 SCADA 业务模块，SCADA 嵌入自己的资源。
 
 ## 构建与校验
 

@@ -6,6 +6,9 @@ if(Python3_Interpreter_FOUND)
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
     add_test(NAME powercommscada_contract_equipment_scope
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_equipment_scope_contract.py")
+    add_test(NAME powercommscada_scope_commit_proxy
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_mysql_commit_proxy.py")
+    set_tests_properties(powercommscada_scope_commit_proxy PROPERTIES TIMEOUT 15 LABELS "scope;fault;tcp")
     add_test(NAME powercomm_web_host_contract
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_web_host.py")
     add_test(NAME powercommscada_contract_deployment

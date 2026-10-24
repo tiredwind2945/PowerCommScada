@@ -70,7 +70,7 @@ async function createDraft({page,context,origin,clickApi,until}) {
   assert.equal(receipt.revisionId, revisionId);
   assert.match(receipt.operationId, /^operation-/);
   assert.match(receipt.contentSha256, /^[0-9a-f]{64}$/);
-  await until(() => panel.getByRole("status").textContent(), value => value.includes("已保存"), "equipment save receipt confirmed and directory reloaded");
+  await until(() => panel.getByRole("status").first().textContent(), value => value.includes("已保存"), "equipment save receipt confirmed and directory reloaded");
   const stored = await context.request.get(`${origin}/api/v1/equipment/draft?projectId=${projectId}&revisionId=${revisionId}`);
   assert.equal(stored.status(), 200);
   const body = await stored.json(), equipment = body.directory.equipment.find(item => item.code === "E1-QF");
@@ -90,8 +90,9 @@ async function createDraft({page,context,origin,clickApi,until}) {
   evidence.operationReceipt = await operation.json();
   assert.equal(evidence.operationReceipt.contentSha256, receipt.contentSha256);
   const unpublished = await context.request.get(`${origin}/api/v1/equipment/published?projectId=${projectId}`);
-  assert.equal(unpublished.status(), 404, "saving draft does not install running equipment");
+  assert.equal(unpublished.status(), 403, "saving draft leaves the trusted runtime equipment scope closed");
   evidence.publishedBefore = {status:unpublished.status(),body:await unpublished.json()};
+  assert.equal("directory" in evidence.publishedBefore.body, false);
   saveEvidence();
   fs.mkdirSync(artifactDir(), {recursive:true});
   // The engineering host scrolls .eg-config-main. Element screenshots of a

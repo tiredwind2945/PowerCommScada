@@ -1,3 +1,4 @@
+#include "ScopeReadTestSupport.h"
 #include "powercommscada/app/PointDiagnosticsHttpApi.h"
 #include "powercommscada/identity/Session.h"
 
@@ -313,6 +314,7 @@ bool containsKey(const QJsonValue &value, QStringView key)
 class PointDiagnosticsHttpTest final : public QObject {
     Q_OBJECT
 private slots:
+    void ancestorDiagnosticsRequiresOneBindingAndCurrentGraph();
     void pointScopedDiagnosticDoesNotNeedPointReadOrExposeValues();
     void bindingActionsAndScopeCannotBeCombined_data();
     void bindingActionsAndScopeCannotBeCombined();
@@ -657,6 +659,22 @@ void PointDiagnosticsHttpTest::stopDuringCatalogReadDoesNotReturnCachedResults()
     QVERIFY(fixture.auth.stop());
     QVERIFY(!fixture.state->wrongThread);
     QVERIFY(!fixture.state->holdTimedOut);
+}
+
+void PointDiagnosticsHttpTest::ancestorDiagnosticsRequiresOneBindingAndCurrentGraph()
+{
+    Fixture fixture; QVERIFY(fixture.auth.start());
+    auto inherited = scope_read_test::descendant(grant(diagnosticActions(), identity::ScopeType::Area, "area-parent"));
+    fixture.state->authorization.bindings = {inherited};
+    auto resolver = std::make_shared<scope_read_test::Resolver>(); fixture.api.setScopeReadAccess(resolver->access());
+    auto response = fixture.api.point(request(*fixture.state)); response.waitForFinished(); QCOMPARE(response.result().status, 200);
+    auto onlyEntry = inherited; onlyEntry.permissions = {"workspace.diagnostics.enter"};
+    auto onlyRead = inherited; onlyRead.permissions = {"diagnostics.read"};
+    { QMutexLocker lock(&fixture.state->mutex); fixture.state->authorization.bindings = {onlyEntry, onlyRead}; }
+    auto denied = fixture.api.point(request(*fixture.state)); denied.waitForFinished(); QCOMPARE(denied.result().status, 403);
+    resolver->close();
+    { QMutexLocker lock(&fixture.state->mutex); fixture.state->authorization.bindings = {grant(diagnosticActions(), identity::ScopeType::Project, "project-1")}; }
+    denied = fixture.api.point(request(*fixture.state)); denied.waitForFinished(); QCOMPARE(denied.result().status, 403);
 }
 
 QTEST_GUILESS_MAIN(PointDiagnosticsHttpTest)

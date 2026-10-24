@@ -46,6 +46,7 @@ public:
                           PasswordPolicy policy = {});
     PasswordChangeResult change(PasswordChangeRequest request);
     void setAuthorizationMutationFence(AuthorizationMutationFence fence) { m_mutationFence = std::move(fence); }
+    void setAuthorizationLeaseVerifier(std::function<bool()> verifier) { m_leaseVerifier = std::move(verifier); }
 
 private:
     IIdentityRepository &m_identities;
@@ -54,6 +55,7 @@ private:
     std::function<QDateTime()> m_now;
     PasswordPolicy m_policy;
     AuthorizationMutationFence m_mutationFence;
+    std::function<bool()> m_leaseVerifier;
 };
 
 }  // namespace powercommscada::identity

@@ -35,7 +35,7 @@ async function main() {
   // children. Bootstrap follows the same mandatory password change as users.
   const bootstrapPassword = randomBytes(24).toString("base64url");
   const loginPassword = randomBytes(24).toString("base64url");
-  let fixture, browser, info, fixtureLogs = "";
+  let fixture, browser, info, primaryPage, fixtureLogs = "";
   const sockets = new Set();
   const proxy = tls.createServer(socket => {
     if (!info) return socket.destroy();
@@ -93,6 +93,7 @@ async function main() {
       executablePath: process.env.POWERCOMMSCADA_TEST_BROWSER || undefined});
     const context = await browser.newContext({ignoreHTTPSErrors: true});
     const page = await context.newPage();
+    primaryPage = page;
     const pageErrors = [];
     page.on("pageerror", error => {pageErrors.push(error.message); console.error("Browser page error: " + error.message);});
     const clickApi = async (selector, path, method, statuses = [200]) => {
@@ -104,7 +105,12 @@ async function main() {
       await page.locator(selector).click();
       const response = await waiting;
       const body = await response.json();
-      assert.ok(statuses.includes(response.status()), `${path}: ${response.status()} ${JSON.stringify(body)}`);
+      const fencedDispatch = ["/api/v1/publication-tasks/dispatch", "/api/v1/publication-tasks/reconcile"].includes(path)
+        && statuses.includes(202) && response.status() === 503 && body.code === "SCOPE_RESULT_UNKNOWN";
+      // Dispatch may already have closed the old security epoch. The callers
+      // below query their original task ID; they never repeat this operation.
+      assert.ok(statuses.includes(response.status()) || fencedDispatch,
+        `${path}: ${response.status()} ${JSON.stringify(body)}`);
       return body;
     };
     const textIs = (selector, expected) => until(
@@ -121,6 +127,25 @@ async function main() {
       const details = page.locator(selector);
       if (await details.getAttribute("open") === null)
         await details.locator("summary").first().click();
+    };
+    const waitForReauthorizedCurrentPoint = async (targetPage = page) => {
+      // A process/security epoch change may remove the old monitor. Restore it
+      // only through the shipped explicit context revalidation control.
+      await until(async () => {
+        const revalidate = targetPage.getByRole("button", {name: "重新核验并读取", exact: true});
+        if (await revalidate.isVisible()) {
+          await revalidate.click();
+          await targetPage.locator("#ops-tab-realtime").click();
+          const tools = targetPage.locator("#ops-point-tools");
+          if (await tools.getAttribute("open") === null) await tools.locator("summary").click();
+          await targetPage.locator("#ops-project-id").fill("default-project");
+          await targetPage.locator("#ops-node-id").fill("loop-node");
+          await targetPage.locator("#ops-point-id").fill("loop-point");
+          await targetPage.locator("#ops-monitor-button").click();
+        }
+        const values = await targetPage.locator("#ops-availability").allTextContents();
+        return values[0] ?? null;
+      }, value => value === "当前", "explicitly reauthorized monitor after process restart", 30000);
     };
     const showDetailedEngineering = async () => {
       const detailed=page.getByRole('button',{name:'详细配置',exact:true});
@@ -147,11 +172,15 @@ async function main() {
       await targetPage.waitForURL(url => url.pathname === entryPath);
     };
     const showPublication = async () => {
+      const revalidate = page.getByRole("button", {name:"重新核验并读取", exact:true});
+      if (await revalidate.isVisible()) await revalidate.click();
       await page.locator("#engineering-nav-publication").click();
       await openDetails("#publication-advanced");
     };
     const status = () => control("status");
     const forwardingEnabled=process.env.POWERCOMMSCADA_LOOP_FORWARDING === "1";
+    const equipmentScopeEnabled=process.env.POWERCOMMSCADA_LOOP_EQUIPMENT_SCOPE === "1";
+    const equipmentScope=equipmentScopeEnabled?require("./equipment_scope_scenario.cjs"):null;
     const forwarded = async (expected,after=0) => until(status, value => value.forwardingSamples?.some(sample =>
       sample.ordinal>after && sample.key==="center.forwarded.position" && sample.value===expected
       && sample.sourceTime==="2026-09-26T12:00:00.345Z" && sample.validity===0 && !sample.test && !sample.substituted && !sample.oldData),
@@ -164,12 +193,26 @@ async function main() {
         return {status: response.status(), ...await response.json()};
       } catch { return {status: 0}; }
     };
+    const readPublication = async publicationId => {
+      const response = await context.request.get(`${origin}/api/v1/publication-tasks?projectId=default-project&publicationId=${publicationId}`);
+      const body = await response.json();
+      if (response.status() === 403 && body.code === "SCOPE_CHANGED") {
+        console.log(`READ RETRY ${publicationId}: ${JSON.stringify(body)}`);
+        return "scope_changed"; // reread the same task; never repeat a dispatch
+      }
+      assert.equal(response.status(), 200, `publication ${publicationId}: ${JSON.stringify(body)}`);
+      return body.status;
+    };
 
     const alarmsEnabled = process.env.POWERCOMMSCADA_LOOP_ALARMS === "1";
     const readAlarm = async () => {
       const response = await context.request.get(`${origin}/api/v1/alarms/states?projectId=default-project&ruleId=loop-alarm`);
-      if (response.status() !== 200) return {status: response.status()};
       const body = await response.json();
+      if (response.status() !== 200) {
+        for (const field of ["states", "record", "configRevision", "events", "rules"])
+          assert.equal(Object.hasOwn(body, field), false, `rejected alarm read must omit ${field}`);
+        return {status: response.status(), code: body.code};
+      }
       const health = !body.states.length ? await (await context.request.get(`${origin}/api/v1/health`)).json() : undefined;
       return {status: 200, configRevision: body.configRevision, record: body.states[0], health};
     };
@@ -417,10 +460,11 @@ async function main() {
     assert.equal(afterRefusal.revisionRowVersion, referencedPage.revisionRowVersion);
     assert.equal(afterRefusal.channels.length, 1);
     assert.equal((await status()).clients, 0, "draft must not connect the device");
-    assert.equal((await readPoint()).status, 404);
+    assert.equal((await readPoint()).status, 403, "missing trusted security graph is fail closed");
 
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").createDraft({page, context, origin, clickApi, until});
+      if(equipmentScope)await equipmentScope.createDraft({page,context,origin,clickApi,until});
       assert.equal((await status()).clients, 0, "equipment draft must not start collection");
     }
     if(process.env.POWERCOMMSCADA_CONTROL_SIMULATION==="1")await require("./control_scenario.cjs").createDraft({page,context,origin,clickApi,until});
@@ -448,7 +492,11 @@ async function main() {
       assert.equal(await page.locator("#screen-management-root").getByLabel("绑定逻辑点", {exact: true}).inputValue(), JSON.stringify(["loop-point", "loop-node"]), "saved binding remains selected while picker pages reload");
       assert.equal((await status()).clients, 0, "saving graphics must not start collection");
       const beforePublish = await context.request.get(`${origin}/api/v1/screens/published?projectId=default-project&screenId=loop-screen`);
-      assert.equal(beforePublish.status(), 404, "draft is unavailable as running screen");
+      assert.equal(beforePublish.status(), 403, "a draft has no trusted runtime security graph");
+      const unpublishedScreen = await beforePublish.json();
+      assert.equal(unpublishedScreen.code, "SCOPE_CHANGED");
+      for (const key of ["scene", "screens", "revisionId", "rowVersion", "revisionRowVersion"])
+        assert.equal(key in unpublishedScreen, false, "closed runtime screen response exposes no scene or revision payload");
       await page.getByRole("button", {name: "只读预览", exact: true}).click();
       assert.ok(await page.locator(".sc-preview").isVisible());
       assert.equal(await page.locator(".sc-palette").getByRole("button", {name: "断路器", exact: true}).isDisabled(), true);
@@ -473,10 +521,22 @@ async function main() {
       assert.equal(saved.record.rule.kind, "booleanEquals");
       assert.equal(saved.record.enabled, true);
       assert.equal((await status()).clients, 0, "alarm draft save must not start collection");
-      assert.equal((await readAlarm()).status, 404, "alarm draft is unavailable as current runtime state");
+      const unpublishedAlarm = await readAlarm();
+      assert.deepEqual(unpublishedAlarm, {status: 403, code: "ALARM_ACCESS_DENIED"},
+        "unpublished alarm has no current trusted scope and exposes no runtime state");
+      const installationResponse = await context.request.get(
+        `${origin}/api/v2/equipment/scope-installation?projectId=default-project`);
+      assert.equal(installationResponse.status(), 200);
+      const installation = await installationResponse.json();
+      assert.equal(installation.state, "awaiting_publication");
+      assert.equal(installation.runtimeReady, false);
+      assert.equal(installation.scopeGraphVersion, "0");
+      assert.equal(installation.revisionId, "");
+      assert.equal(installation.pendingPublicationId, "");
       console.log("PASS: real browser alarm draft → typed binding validation → no runtime activation before publish");
     }
 
+    if(equipmentScope)await equipmentScope.preparePublication({page,context,origin,until},"loop-revision","first");
     await showPublication();
     await page.locator("#publication-create-id").fill("loop-publication");
     await page.locator("#publication-create-revision").fill("loop-revision");
@@ -493,11 +553,7 @@ async function main() {
     });
     assert.equal(rejected.status(), 403, "dispatch requires CSRF");
     await clickApi("#publication-dispatch-button", "/api/v1/publication-tasks/dispatch", "POST", [202]);
-    await until(async () => {
-      const response = await context.request.get(`${origin}/api/v1/publication-tasks?projectId=default-project&publicationId=loop-publication`);
-      assert.equal(response.status(), 200);
-      return (await response.json()).status;
-    }, value => value === "completed", "durable publication completion");
+    await until(() => readPublication("loop-publication"), value => value === "completed", "durable publication completion");
     await clickApi("#publication-task-button", "/api/v1/publication-tasks", "GET");
     await until(status, value => value.clients === 1, "exactly one collector");
     const initialValue=process.env.POWERCOMMSCADA_AUTOMATIC_TRIGGER==='alarm'?false:true;
@@ -526,6 +582,7 @@ async function main() {
     if (process.env.POWERCOMMSCADA_LOOP_EQUIPMENT === "1") {
       await require("./equipment_scenario.cjs").verifyPublished({page, context, origin, clickApi, until});
     }
+    if(equipmentScope)await equipmentScope.verifyPublished({page,context,origin,clickApi,until});
     let acknowledgedOccurrence = "";
     let recoveredEvidenceIds = [];
     let retainedAnchorIds = [];
@@ -740,8 +797,9 @@ async function main() {
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#draft-point-history-source").selectOption("events");
     await clickApi("#draft-point-create", "/api/v1/draft-points", "POST", [201]);
+    if(equipmentScope)await equipmentScope.prepareReplacement({page,context,origin,until});
     assert.equal((await readPoint()).configRevision, "loop-revision");
-    assert.equal((await readPoint("loop-point-2")).status, 404);
+    assert.equal((await readPoint("loop-point-2")).status, 403, "an unpublished point has no current trusted scope");
     assert.equal((await status()).clients, 1, "editing must retain the old single collector");
     await control("update", {ioa: 1002, value: false});
 
@@ -768,11 +826,8 @@ async function main() {
     assert.equal(replacement.expectedActualRevision, "loop-revision");
     assert.equal(replacement.activationRequired, false);
     await clickApi("#publication-create-button", "/api/v1/publication-tasks", "POST", [201]);
-    const waitTask = publicationId => until(async () => {
-      const response = await context.request.get(`${origin}/api/v1/publication-tasks?projectId=default-project&publicationId=${publicationId}`);
-      assert.equal(response.status(), 200);
-      return (await response.json()).status;
-    }, value => ["completed", "failed", "rejected", "actual_unknown"].includes(value),
+    const waitTask = publicationId => until(() => readPublication(publicationId),
+      value => ["completed", "failed", "rejected", "actual_unknown"].includes(value),
       `terminal publication ${publicationId}`, 30000);
     await control("snapshot-block");
     try {
@@ -782,8 +837,12 @@ async function main() {
     } finally { await control("snapshot-unblock"); }
     await until(readPoint, value => value.availability === "current"
       && value.configRevision === "loop-revision", "rollback resumes old live revision");
-    assert.equal((await readPoint("loop-point-2")).status, 404);
+    assert.equal((await readPoint("loop-point-2")).status, 403, "rolled back replacement does not install the new point's scope");
     assert.equal((await status()).clients, 1);
+    await showPublication();
+    await page.locator("#publication-create-id").fill("loop-publication-failed");
+    await page.locator("#publication-create-revision").fill("loop-revision-2");
+    await page.locator("#publication-create-node").fill("loop-node");
     await clickApi("#publication-task-button", "/api/v1/publication-tasks", "GET");
     assert.equal(await page.locator("#publication-dispatch-button").isHidden(), true,
       "terminal failed task cannot be dispatched again");
@@ -795,18 +854,36 @@ async function main() {
     await until(readPoint, value => value.availability === "current"
       && value.configRevision === "loop-revision", "failed replacement retains old durable snapshot");
 
+    if (process.env.POWERCOMMSCADA_SCOPE_COMMIT_FAULT) {
+      // Start the proxy only after setup and all password changes. It must
+      // perturb this publication transaction, not add timing to unrelated KDFs.
+      await control("scada-stop");
+      await control("scope-commit-proxy-enable");
+      await control("scada-start");
+      await until(async () => {
+        try { return (await context.request.get(`${origin}/api/v1/health`)).status(); }
+        catch { return 0; }
+      }, value => value === 200, "SCADA restart using isolated COMMIT fault transport");
+      await until(readPoint, value => value.availability === "current"
+        && value.configRevision === "loop-revision", "original graph ready before COMMIT fault publication");
+    }
+    if(equipmentScope)await equipmentScope.preparePublication({page,context,origin,until},"loop-revision-2","replacement");
     await showPublication();
     await page.locator("#publication-create-id").fill("loop-publication-2");
     await clickApi("#publication-source-button", "/api/v1/publication-sources", "GET");
     await clickApi("#publication-create-button", "/api/v1/publication-tasks", "POST", [201]);
-    const reconcileScenario = process.env.POWERCOMMSCADA_LOOP_RECONCILE === "1";
-    if (reconcileScenario) await control("publication-commit-block");
+    const commitFaultMode = process.env.POWERCOMMSCADA_SCOPE_COMMIT_FAULT;
+    const triggerFault = process.env.POWERCOMMSCADA_LOOP_RECONCILE === "1";
+    const reconcileScenario = triggerFault || commitFaultMode === "before_commit";
+    if (triggerFault) await control("publication-commit-block");
     try {
       await clickApi("#publication-dispatch-button", "/api/v1/publication-tasks/dispatch", "POST", [202]);
+      if(commitFaultMode)await require("./scope_commit_faults.cjs")({context,origin,until,control,
+        verifyChangedCursor:equipmentScope?()=>equipmentScope.verifyChangedCursor({context,origin,until}):undefined});
       assert.equal(await waitTask("loop-publication-2"), reconcileScenario ? "actual_unknown" : "completed");
-    } finally { if (reconcileScenario) await control("publication-commit-unblock"); }
+    } finally { if (triggerFault) await control("publication-commit-unblock"); }
     if (reconcileScenario) {
-      assert.equal((await readPoint("loop-point-2")).status, 404, "unconfirmed revision is not trusted");
+      assert.equal((await readPoint("loop-point-2")).status, 403, "unconfirmed revision is not trusted");
       await control("scada-stop");
       await control("forward-stop");
       await control("forward-start");
@@ -816,6 +893,9 @@ async function main() {
         catch { return 0; }
       }, value => value === 200, "SCADA restart before reconciliation");
       await showPublication();
+      await page.locator("#publication-create-id").fill("loop-publication-2");
+      await page.locator("#publication-create-revision").fill("loop-revision-2");
+      await page.locator("#publication-create-node").fill("loop-node");
       await clickApi("#publication-task-button", "/api/v1/publication-tasks", "GET");
       await textIs("#publication-dispatch-button", "核查节点实际配置");
       // The shipped shell transfers an accepted legacy task to the common
@@ -829,16 +909,14 @@ async function main() {
       assert.equal(noCsrf.status(), 403);
       await until(async () => {
         const accepted = await clickApi("#publication-flow-prepare", "/api/v1/publication-tasks/reconcile", "POST", [202, 409]);
-        return accepted.accepted === true;
+        return accepted.accepted === true || accepted.code === "SCOPE_RESULT_UNKNOWN";
       }, value => value, "authenticated read-only reconciliation accepted");
-      await until(async () => {
-        const response = await context.request.get(`${origin}/api/v1/publication-tasks?projectId=default-project&publicationId=loop-publication-2`);
-        return (await response.json()).status;
-      }, value => value === "completed", "reconciliation confirms actual target without reactivation");
+      await until(() => readPublication("loop-publication-2"), value => value === "completed", "reconciliation confirms actual target without reactivation");
       console.log("PASS: failed SCADA commit → actual_unknown → both processes restart → authenticated configuration proof → durable completion");
     }
     await until(() => readPoint("loop-point-2"), value => value.availability === "current"
       && value.configRevision === "loop-revision-2", "second revision includes new point");
+    if(equipmentScope)await equipmentScope.verifyReplacement({page,context,origin,until});
     if (process.env.POWERCOMMSCADA_LOOP_DIAGNOSTICS === "1")
       await require("./point_diagnostics_scenario.cjs").verifyReplacement({context, origin, until});
     if (alarmsEnabled) {
@@ -847,8 +925,21 @@ async function main() {
       assert.equal(inherited.record.rule.configRevision, "loop-revision-2");
     }
 
+    const revalidateMonitor = monitor.getByRole("button", {name:"重新核验并读取", exact:true});
+    if (await revalidateMonitor.isVisible()) {
+      // A scope epoch change aborts the old connection and clears its view.
+      // Explicitly reauthorize the same point through the shipped controls.
+      await monitor.bringToFront(); await revalidateMonitor.click();
+      await monitor.locator("#ops-tab-realtime").click();
+      const tools = monitor.locator("#ops-point-tools");
+      if (await tools.getAttribute("open") === null) await tools.locator("summary").click();
+      await monitor.locator("#ops-project-id").fill("default-project");
+      await monitor.locator("#ops-node-id").fill("loop-node");
+      await monitor.locator("#ops-point-id").fill("loop-point");
+      await monitor.locator("#ops-monitor-button").click();
+    }
     await until(() => monitor.locator("#ops-revision").textContent(),
-      value => value === "loop-revision-2", "existing subscription follows committed revision");
+      value => value === "loop-revision-2", "reauthorized monitor reads the committed revision");
     await control("update", {ioa: 1002, value: true});
     await until(() => readPoint("loop-point-2"), value => value.point?.value.value === true,
       "new point live increment");
@@ -874,7 +965,7 @@ async function main() {
     await control("update", {value: false});
     if(forwardingEnabled)await forwarded(false,forwardingBeforeOutage);
     await control("scada-start");
-    await textIs("#ops-availability", "当前");
+    await waitForReauthorizedCurrentPoint();
     await until(readPoint, value => value.point?.value.value === false
       && value.configRevision === "loop-revision-2", "recovered published revision");
     if (alarmsEnabled && process.env.POWERCOMMSCADA_LOOP_EVENTS === "1") {
@@ -1062,7 +1153,7 @@ async function main() {
     const forwardingBeforeRestart=forwardingEnabled?(await status()).forwardingReceived:0;
     await control("update", {value: true});
     if(forwardingEnabled)await forwarded(true,forwardingBeforeRestart);
-    await textIs("#ops-availability", "当前");
+    await waitForReauthorizedCurrentPoint();
 
     await until(() => readPoint("loop-point-2"), value => value.availability === "current"
       && value.configRevision === "loop-revision-2", "new binding survives both process restarts");
@@ -1174,6 +1265,15 @@ async function main() {
     if (forwardingEnabled)
       console.log("PASS: center forwarding page → real native UDP value/quality/source time → SCADA outage continues forwarding → inherited publication and process restart");
   } catch (error) {
+    const scopeArtifacts = process.env.POWERCOMMSCADA_EQUIPMENT_SCOPE_ARTIFACT_DIR;
+    if (primaryPage && scopeArtifacts) {
+      fs.mkdirSync(scopeArtifacts, {recursive: true});
+      await primaryPage.screenshot({path: path.join(scopeArtifacts, "harness-failure.png")}).catch(() => {});
+      const diagnostic = await primaryPage.evaluate(() => ({path: location.pathname,
+        text: document.body.innerText.slice(0, 6000)})).catch(() => null);
+      fs.writeFileSync(path.join(scopeArtifacts, "harness-failure.json"), JSON.stringify({error: error.message, diagnostic}, null, 2));
+      console.error("Scope harness diagnostic: " + JSON.stringify(diagnostic));
+    }
     console.error(fixtureLogs);
     if (info && fs.existsSync(info.scadaLog)) console.error(fs.readFileSync(info.scadaLog, "utf8").slice(-10000));
     if (info && fs.existsSync(info.forwardLog)) console.error(fs.readFileSync(info.forwardLog, "utf8").slice(-10000));

@@ -121,6 +121,7 @@ int main(int argc, char **argv)
             "http://127.0.0.1:" + QString::number(config.http.port));
     config.identity.mysql.host = connection.host;
     config.identity.mysql.port = connection.port;
+    const int scopeProxyPort=qEnvironmentVariableIntValue("POWERCOMMSCADA_SCOPE_COMMIT_PROXY_PORT");
     config.identity.mysql.databaseName = database;
     config.identity.mysql.username = connection.username;
     if (password.isEmpty()) config.identity.mysql.allowEmptyPassword = true;
@@ -146,7 +147,7 @@ int main(int argc, char **argv)
     config.forwardIngress.registrations = {registration};
     if (!config.http.port || !config.forwardIngress.port) return 1;
 
-    QJsonObject mysql{{"host", connection.host}, {"port", connection.port},
+    QJsonObject mysql{{"host", connection.host}, {"port", config.identity.mysql.port},
         {"databaseName", database}, {"username", connection.username}};
     if (password.isEmpty()) mysql.insert("allowEmptyPassword", true);
     else mysql.insert("passwordSecretRef", "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
@@ -357,6 +358,22 @@ int main(int argc, char **argv)
         } else if (action == "scada-start") {
             if (scada.state() != QProcess::NotRunning || !startScada())
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "scope-commit-proxy-enable" && !qEnvironmentVariable("POWERCOMMSCADA_SCOPE_COMMIT_FAULT").isEmpty()) {
+            // Isolate the SQL fault transport to the second publication. Setup
+            // and password KDFs run against the ordinary direct database path.
+            if(scada.state()!=QProcess::NotRunning||scopeProxyPort<=0||scopeProxyPort>65535)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            QFile source(configuration.fileName());if(!source.open(QIODevice::ReadOnly))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            auto document=QJsonDocument::fromJson(source.readAll()).object();source.close();
+            auto identity=document["identity"].toObject(),mysql=identity["mysql"].toObject();
+            mysql["port"]=scopeProxyPort;identity["mysql"]=mysql;document["identity"]=identity;
+            if(!source.open(QIODevice::WriteOnly|QIODevice::Truncate)||source.write(QJsonDocument(document).toJson())<0)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            source.close();
+        } else if (action == "scada-kill" && !qEnvironmentVariable("POWERCOMMSCADA_SCOPE_COMMIT_FAULT").isEmpty()) {
+            // Only the disposable COMMIT-fault fixture may force this process.
+            if(scada.state()!=QProcess::Running)return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            scada.kill();if(!scada.waitForFinished(5000))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
         } else if (action == "forward-stop") stopForward();
         else if (action == "forward-start") {
             if (forward.state() != QProcess::NotRunning)

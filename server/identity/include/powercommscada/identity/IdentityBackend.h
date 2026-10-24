@@ -7,6 +7,8 @@
 #include "powercommscada/identity/UserLookupService.h"
 #include "powercommscada/identity/ProjectDirectoryService.h"
 
+#include <cstdint>
+
 namespace powercommscada::identity {
 
 /// 身份工作线程中的统一同步后端。实现负责让所持 Repository 的完整生命周期
@@ -17,6 +19,9 @@ public:
     virtual ~IIdentityBackend() = default;
     virtual void setAuthorizationMutationFence(AuthorizationMutationFence fence) { Q_UNUSED(fence); }
     virtual void setAuthorizationLeaseLostHandler(std::function<void()> handler) { Q_UNUSED(handler); }
+    // Only a successful owner-thread lease query may report its monotonic
+    // start time. Returning false forbids continuing the backend operation.
+    virtual void setAuthorizationLeaseObservation(std::function<bool(std::int64_t)> observer) { Q_UNUSED(observer); }
     virtual bool verifyAuthorizationLease() { return true; }
     virtual AuthenticationResult authenticate(AuthenticationRequest request) = 0;
     virtual CurrentSessionResult currentSession(CurrentSessionRequest request) = 0;

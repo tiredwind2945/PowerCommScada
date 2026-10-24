@@ -396,17 +396,6 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{37, QStringLiteral("0037-equipment-scope-safety"), MigrationPhase::Expand,
         scopeStatements, QStringLiteral("保留独立点主归属、当前安全头与墓碑、计划确认和回执；旧绑定保持exact_v1，未确认或安装未知禁止开放新祖先权限"), true});
-    QStringList scopeStatements;
-    for (const auto &file : {QStringLiteral("0037_01_point_assignment_sets.sql"), QStringLiteral("0037_02_point_assignments.sql"),
-        QStringLiteral("0037_03_scope_security_heads.sql"), QStringLiteral("0037_04_scope_graphs.sql"),
-        QStringLiteral("0037_05_scope_plans.sql"), QStringLiteral("0037_06_scope_operations.sql"),
-        QStringLiteral("0037_07_scope_security_points.sql"), QStringLiteral("0037_08_scope_match_policy.sql"), QStringLiteral("0037_09_scope_match_policy_check.sql")}) {
-        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + file);
-        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
-        scopeStatements.append(statement.value());
-    }
-    migrations.push_back(MigrationDefinition{37, QStringLiteral("0037-equipment-scope-safety"), MigrationPhase::Expand,
-        scopeStatements, QStringLiteral("保留独立点主归属、当前安全头与墓碑、计划确认和回执；旧绑定保持exact_v1，未确认或安装未知禁止开放新祖先权限"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 
