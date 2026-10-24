@@ -2,6 +2,7 @@
 #include "powercommscada/identity/UserLookupService.h"
 #include <QJsonArray>
 #include <QTest>
+#include <stdexcept>
 using namespace powercommscada;
 using namespace powercommscada::identity;
 using persistence::DbResult;
@@ -115,6 +116,8 @@ private slots:
     void legacyUserDirectoryRequiresEntryInTheSameProject();
     void rejectsUnsafeAuditAndInvalidSystems();
     void mutationFenceStartsAfterAuthorizationAndSpansRepositoryOutcome();
+    void lostLeaseAtPasswordCreationCannotMutate_data();
+    void lostLeaseAtPasswordCreationCannotMutate();
 };
 void TestIdentityAdministration::delegationUsesOneBindingPerAction()
 {
@@ -319,6 +322,40 @@ void TestIdentityAdministration::mutationFenceStartsAfterAuthorizationAndSpansRe
     QCOMPARE(f.service.execute(f.createUser()).outcome,AdministrationOutcome::ServiceUnavailable);QCOMPARE(starts,2);QCOMPARE(ends,2);QVERIFY(!closed);
     const auto writes=f.repository.mutations;f.service.setAuthorizationMutationFence([] { return std::shared_ptr<void>{}; });
     QCOMPARE(f.service.execute(f.createUser()).outcome,AdministrationOutcome::ServiceUnavailable);QCOMPARE(f.repository.mutations,writes);
+}
+
+void TestIdentityAdministration::lostLeaseAtPasswordCreationCannotMutate_data()
+{
+    QTest::addColumn<bool>("resetPassword");
+    QTest::addColumn<bool>("throws");
+    QTest::newRow("create-user-false") << false << false;
+    QTest::newRow("create-user-exception") << false << true;
+    QTest::newRow("reset-password-false") << true << false;
+    QTest::newRow("reset-password-exception") << true << true;
+}
+void TestIdentityAdministration::lostLeaseAtPasswordCreationCannotMutate()
+{
+    QFETCH(bool, resetPassword);
+    QFETCH(bool, throws);
+    Fixture f; bool leaseHeld=true; int fenceStarts=0,observations=0;
+    f.passwords.afterHash=[&]{leaseHeld=false;};
+    f.service.setAuthorizationLeaseVerifier([&] {
+        ++observations;
+        if (throws) throw std::runtime_error("test lease observation failed");
+        return leaseHeld;
+    });
+    f.service.setAuthorizationMutationFence([&]{++fenceStarts;return std::make_shared<int>(1);});
+    auto request=f.createUser();
+    if (resetPassword) {
+        request=f.request(AdministrationOperation::ResetPassword);
+        request.targetUserId="other-user"; request.expectedRowVersion=2;
+        request.password="Secure-Reset-Password!2026";
+    }
+    const auto result=f.service.execute(request);
+    QCOMPARE(result.outcome,AdministrationOutcome::ServiceUnavailable);
+    QCOMPARE(f.passwords.submissions,1); QVERIFY(observations>0);
+    QVERIFY(!leaseHeld); QCOMPARE(f.repository.mutations,0); QCOMPARE(fenceStarts,0);
+    QVERIFY(!f.sessions.session.revokedAtUtc.isValid());
 }
 
 QTEST_APPLESS_MAIN(TestIdentityAdministration)

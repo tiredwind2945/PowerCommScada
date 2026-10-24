@@ -11,7 +11,9 @@ public:
     ManagedObservationSender(DurableObservationQueue *,ForwardWelcome,QString project,std::function<bool(QByteArrayView)>,QObject *parent=nullptr);
     bool acknowledge(const QJsonObject &);
     void suspend();
-signals:void failed();
+signals:
+    void failed();
+    void transportSuspended(const QString &reason);
 private:
     void pump();void page(const QString &,const QJsonObject &);
     QPointer<DurableObservationQueue> m_queue;ForwardWelcome m_welcome;QString m_project,m_request;QJsonObject m_batch;

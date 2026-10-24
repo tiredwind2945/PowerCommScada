@@ -1,4 +1,5 @@
 #include "powercommscada/identity/IdentityAdministration.h"
+#include "PasswordFutureWait.h"
 #include "powercommscada/identity/PermissionCatalog.h"
 #include "powercommscada/identity/audit/AuditEvent.h"
 #include <QJsonArray>
@@ -279,7 +280,9 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
         if (!m_passwordPolicy.accepts(request.password,passwordUsername))
             return reject(AdministrationOutcome::InvalidRequest,u"failed");
         auto submission = m_passwords.submitCreate(std::move(request.password));
-        if (!submission.accepted() || submission.result.wait_for(std::chrono::seconds(20)) != std::future_status::ready)
+        if (!submission.accepted()
+            || detail::waitForPasswordFuture(submission.result, std::chrono::seconds(20),
+                m_leaseVerifier) != detail::PasswordFutureWaitResult::Ready)
             return {AdministrationOutcome::ServiceUnavailable};
         try { auto created = submission.result.get(); if (!created.succeeded()) return {AdministrationOutcome::ServiceUnavailable}; password = *created.record; }
         catch (...) { return {AdministrationOutcome::ServiceUnavailable}; }

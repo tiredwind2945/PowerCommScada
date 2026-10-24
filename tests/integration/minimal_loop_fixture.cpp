@@ -9,6 +9,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QFileInfo>
 #include <QDir>
 #include <QHttpServer>
 #include <QHttpServerRequest>
@@ -16,8 +17,10 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QSslCertificate>
 #include <QTcpServer>
@@ -30,6 +33,15 @@
 using namespace powercommscada;
 
 namespace {
+QProcessEnvironment productEnvironment()
+{
+    auto environment = QProcessEnvironment::systemEnvironment();
+    for (const auto &key : environment.keys())
+        if (key.startsWith(QStringLiteral("POWERCOMMSCADA_TEST_ADMIN_MYSQL_")))
+            environment.remove(key);
+    return environment;
+}
+
 quint16 unusedPort()
 {
     QTcpServer probe;
@@ -77,9 +89,12 @@ int main(int argc, char **argv)
 {
     QCoreApplication eventLoop(argc, argv);
     const QString database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
-    if (!database.startsWith("powercommscada_loop_")
+    const QString installedMigrator = qEnvironmentVariable("POWERCOMM_TEST_MIGRATE_EXECUTABLE");
+    const bool installedMigration = !installedMigrator.isEmpty();
+    if (!(installedMigration ? database == QStringLiteral("powercommscada")
+                             : database.startsWith("powercommscada_loop_"))
         || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1) {
-        qCritical("Minimal-loop fixture requires an explicitly enabled, empty powercommscada_loop_* test database");
+        qCritical("Minimal-loop fixture requires an explicitly enabled empty disposable database");
         return 77;
     }
     persistence::mysql::MySqlProbeConfig connection;
@@ -95,18 +110,48 @@ int main(int argc, char **argv)
     }
     const auto migrations = persistence::mysql::loadMySqlMigrations();
     if (!migrations) return 1;
-    persistence::mysql::MySqlMigrationOptions options;
-    options.connection = connection;
-    // Only initial migration gets the larger deadline. Runtime repository
-    // connections keep their normal business request timeout.
-    options.connection.connectOptions = QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60");
-    options.actor = "isolated-minimal-loop-test";
-    options.backupConfirmed = true; // Verified empty, disposable test database.
-    const auto migrated = persistence::mysql::MySqlMigrationRunner::apply(
-        options, password, migrations.value());
-    if (!migrated) {
-        qCritical().noquote() << migrated.error().diagnosticCode;
-        return 1;
+    if (installedMigration) {
+        // The shipped migrator deliberately accepts only this fixed local
+        // target. Never loosen its CLI or silently use the linked test runner.
+        const QFileInfo tool(installedMigrator);
+        const QDir packageRoot(tool.absoluteDir().absoluteFilePath(QStringLiteral("..")));
+        if (connection.host != QStringLiteral("127.0.0.1")
+            || connection.username != QStringLiteral("powercommscada_app")
+            || password.isEmpty() || !tool.isAbsolute() || !tool.isFile() || !tool.isExecutable()
+            || !packageRoot.exists(QStringLiteral("lib"))
+            || !packageRoot.exists(QStringLiteral("plugins"))) {
+            qCritical("Installed migration requires the packaged tool and a private fixed-target database");
+            return 1;
+        }
+        QProcess migration;
+        auto environment = productEnvironment();
+        environment.insert(QStringLiteral("POWERCOMMSCADA_MYSQL_PASSWORD"), password);
+        environment.insert(QStringLiteral("LD_LIBRARY_PATH"), packageRoot.absoluteFilePath(QStringLiteral("lib")));
+        environment.insert(QStringLiteral("QT_PLUGIN_PATH"), packageRoot.absoluteFilePath(QStringLiteral("plugins")));
+        migration.setProcessEnvironment(environment);
+        migration.start(installedMigrator, {QStringLiteral("--port"), QString::number(connection.port),
+                                            QStringLiteral("--backup-confirmed")});
+        if (!migration.waitForFinished(120000) || migration.exitStatus() != QProcess::NormalExit
+            || migration.exitCode() != 0) {
+            migration.kill();
+            migration.waitForFinished(5000);
+            qCritical("Packaged migration failed; no linked migration fallback is permitted");
+            return 1;
+        }
+    } else {
+        persistence::mysql::MySqlMigrationOptions options;
+        options.connection = connection;
+        // Only initial migration gets the larger deadline. Runtime repository
+        // connections keep their normal business request timeout.
+        options.connection.connectOptions = QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60");
+        options.actor = "isolated-minimal-loop-test";
+        options.backupConfirmed = true; // Verified empty, disposable test database.
+        const auto migrated = persistence::mysql::MySqlMigrationRunner::apply(
+            options, password, migrations.value());
+        if (!migrated) {
+            qCritical().noquote() << migrated.error().diagnosticCode;
+            return 1;
+        }
     }
 
     const bool calculationsEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CALCULATIONS")==1;
@@ -197,6 +242,7 @@ int main(int argc, char **argv)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
     configuration.close();
     QProcess scada;
+    scada.setProcessEnvironment(productEnvironment());
     scada.setStandardOutputFile(files.filePath("scada.log"), QIODevice::Append);
     scada.setStandardErrorFile(files.filePath("scada.log"), QIODevice::Append);
     auto startScada = [&] {
@@ -237,6 +283,7 @@ int main(int argc, char **argv)
     const quint16 secondaryDevicePort=secondaryEnabled?unusedPort():0;
     if(secondaryEnabled){if(!secondaryDevicePort)return 1;secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);}
     QProcess forward;
+    forward.setProcessEnvironment(productEnvironment());
     // Forward output stays out of the JSON control channel.
     forward.setStandardOutputFile(files.filePath("forward.log"));
     forward.setStandardErrorFile(files.filePath("forward.log"), QIODevice::Append);
@@ -255,6 +302,7 @@ int main(int argc, char **argv)
     if(config.automaticProtocolControlEnabled)forwardArguments.append("--control-protocol-automatic");
     if(config.protocolControlReleaseEnabled)forwardArguments.append("--control-protocol-release");
     QProcess forward2;
+    forward2.setProcessEnvironment(productEnvironment());
     QStringList forward2Arguments;
     if(calculationsEnabled){
         const auto secondData=files.filePath("forward2-data");if(!QDir().mkdir(secondData))return 1;
@@ -366,23 +414,52 @@ int main(int argc, char **argv)
             return result;
         } else if (action == "publication-commit-block" || action == "publication-commit-unblock") {
             // Fault injection is confined to the empty disposable loop database.
+            // MySQL binlog trigger restrictions require this fixture-only admin,
+            // never a global privilege grant to the product's dedicated user.
             const QString name = QStringLiteral("publication-fault-injector");
             bool ok = false;
+            quint32 nativeErrorCode = 0;
+            const auto recordError = [&](const QSqlError &error) {
+                bool numeric = false;
+                const auto code = error.nativeErrorCode().toUInt(&numeric);
+                nativeErrorCode = numeric ? code : 0;
+            };
             {
                 auto db = QSqlDatabase::addDatabase("QMYSQL", name);
-                db.setHostName(connection.host); db.setPort(connection.port);
+                const auto adminSocket = qEnvironmentVariable("POWERCOMMSCADA_TEST_ADMIN_MYSQL_SOCKET");
+                const auto adminUser = qEnvironmentVariable("POWERCOMMSCADA_TEST_ADMIN_MYSQL_USERNAME");
+                const auto adminPassword = qEnvironmentVariable("POWERCOMMSCADA_TEST_ADMIN_MYSQL_PASSWORD");
+                const QFileInfo socketFile(adminSocket);
+                const bool explicitAdmin = connection.host == QStringLiteral("127.0.0.1")
+                    && socketFile.isAbsolute() && !socketFile.isSymLink() && socketFile.exists()
+                    && socketFile.fileName() == QStringLiteral("mysql.sock")
+                    && !adminSocket.contains(u';') && !adminUser.isEmpty()
+                    && qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_ADMIN_MYSQL_PASSWORD");
+                db.setHostName(QStringLiteral("localhost")); db.setPort(connection.port);
                 db.setDatabaseName(connection.databaseName);
-                if (db.open(connection.username, password)) {
+                db.setConnectOptions(QStringLiteral("UNIX_SOCKET=%1;MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5").arg(adminSocket));
+                if (explicitAdmin && db.open(adminUser, adminPassword)) {
                     QSqlQuery q(db);
-                    ok = q.exec("DROP TRIGGER IF EXISTS reject_publication_commit");
+                    const bool queried = q.exec("SELECT @@port,@@socket") && q.next();
+                    const bool sameDaemon = queried && q.value(0).toInt() == connection.port
+                        && QDir::cleanPath(q.value(1).toString()) == QDir::cleanPath(adminSocket);
+                    if (!queried) recordError(q.lastError());
+                    q.finish();
+                    if (sameDaemon) ok = q.exec("DROP TRIGGER IF EXISTS reject_publication_commit");
                     if (ok && action == "publication-commit-block")
                         ok = q.exec("CREATE TRIGGER reject_publication_commit BEFORE UPDATE ON project_publication_tasks "
                             "FOR EACH ROW BEGIN IF NEW.task_status='completed' AND OLD.task_status='node_applied_pending_commit' "
                             "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated commit fault'; END IF; END");
-                }
+                    if (sameDaemon && !ok) recordError(q.lastError());
+                } else if (explicitAdmin) recordError(db.lastError());
+                db.close();
             }
             QSqlDatabase::removeDatabase(name);
-            if (!ok) return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            if (!ok) {
+                qWarning() << "FIXTURE_PUBLICATION_FAULT_SETUP_FAILED" << nativeErrorCode;
+                return QHttpServerResponse(QJsonObject{{"errorCode", "FIXTURE_PUBLICATION_FAULT_SETUP_FAILED"},
+                    {"nativeErrorCode", QString::number(nativeErrorCode)}}, QHttpServerResponder::StatusCode::ServiceUnavailable);
+            }
         } else if (action == "snapshot-block") {
             // Fail QSaveFile replacement without changing the saved bytes.
             if (!QFile::rename(files.filePath("forward-data/applied.json"), files.filePath("forward-data/applied.saved"))

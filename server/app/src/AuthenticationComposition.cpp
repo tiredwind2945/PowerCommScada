@@ -129,7 +129,9 @@ public:
         , m_administration(*m_administrationRepository, m_sessionService, m_passwords,
                            QDateTime::currentDateTimeUtc,settings.passwordPolicy)
     {
+        m_service.setAuthorizationLeaseVerifier([this]{return leaseActive();});
         m_passwordChange.setAuthorizationLeaseVerifier([this]{return leaseActive();});
+        m_administration.setAuthorizationLeaseVerifier([this]{return leaseActive();});
     }
 
     void setAuthorizationMutationFence(identity::AuthorizationMutationFence fence) override {

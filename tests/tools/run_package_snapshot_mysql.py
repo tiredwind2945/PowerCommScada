@@ -6,6 +6,7 @@ loopback, uses an empty temporary datadir and is stopped before data removal.
 No existing MySQL instance, database or physical device is accessed.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,58 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from installed_runtime import product_environment, resolve_product_executable, validate_product_overrides
+
+
+CURRENT_SOURCE_SCHEMA = 45
+# Migration-version additions are explicit: a count alone cannot detect a
+# missing participant replaced by an unrelated or duplicate participant.
+PARTICIPANTS_BY_INTRODUCTION = {
+    30: frozenset({
+        "project.metadata", "project.revisions", "project.channels", "project.logicalPoints",
+        "project.nodeRuntimeArtifacts", "project.publicationTasks", "project.forwardingConfiguration",
+        "project.forwardingOperations", "equipment.directory", "equipment.operations", "screens.scenes",
+        "identity.accounts", "identity.authorization", "identity.systemSubjects", "identity.projectDirectory",
+        "identity.administrationAudit", "realtime.pointCheckpoints", "history.samples", "event.inputStreamCheckpoints",
+        "event.inputs", "event.consumerCheckpoints", "history.eventSamples", "alarm.rules",
+        "alarm.runtimeStates", "alarm.transitions", "alarm.recoveryRecords", "alarm.recoveryAnchors",
+        "alarm.recoveryCheckpoints", "control.targets", "control.commands", "control.targetOperations",
+    }),
+    31: frozenset({"project.packageJobs"}),
+    32: frozenset({"project.recoveryGenerations"}),
+    33: frozenset({"project.engineeringSetups", "project.engineeringOperations"}),
+    36: frozenset({"control.recovery"}),
+    37: frozenset({"equipment.pointAssignments", "equipment.scopeSecurity", "equipment.scopePlans", "equipment.scopeOperations"}),
+    38: frozenset({"project.calculationConfiguration", "project.calculationOperations"}),
+    39: frozenset({"alarm.recoveryObservationStreams", "alarm.recoveryObservations", "alarm.recoveryObservationBoundaries", "alarm.recoveryObservationOperations", "alarm.recoveryObservationInstallations"}),
+    40: frozenset({"history.retention"}),
+    41: frozenset({"history.calculatedSamples"}),
+    43: frozenset({"project.publicationBatches", "project.publicationBatchNodes", "project.publicationBatchOperations"}),
+    44: frozenset({"alarm.observationMonoHeads", "alarm.observationMonoBoundaries"}),
+    45: frozenset({"history.retentionTasks"}),
+}
+
+
+def expected_participants(source_version):
+    if type(source_version) is not int or not 30 <= source_version <= CURRENT_SOURCE_SCHEMA:
+        raise RuntimeError("Unsupported source schema for capture acceptance")
+    return frozenset().union(*(ids for version, ids in PARTICIPANTS_BY_INTRODUCTION.items()
+                               if version <= source_version))
+
+
+def validate_capture_report(exported, verified):
+    if (exported != verified or exported.get("sourceSchemaVersion") != str(CURRENT_SOURCE_SCHEMA)
+            or exported.get("scope") != "instance"):
+        raise RuntimeError("Complete instance metadata did not round trip at the current source schema")
+    participants = exported.get("participants")
+    if not isinstance(participants, list) or any(not isinstance(item, dict) for item in participants):
+        raise RuntimeError("Complete instance participant coverage is invalid")
+    actual = [item.get("participantId") for item in participants]
+    expected = expected_participants(CURRENT_SOURCE_SCHEMA)
+    if (any(not isinstance(item, str) for item in actual) or len(actual) != len(expected)
+            or set(actual) != expected):
+        raise RuntimeError("Complete instance participant coverage did not round trip")
 
 
 def installation_batches(executable, env):
@@ -49,6 +102,8 @@ def unsupported_source_capture(artifact, destination, key_hex, source_version=10
     The record stream/digests are preserved. This distinguishes source-version
     policy rejection from a bad GCM tag. No plaintext/key is printed or saved.
     """
+    if type(source_version) is not int or source_version not in (CURRENT_SOURCE_SCHEMA + 1, 100):
+        raise RuntimeError("Version-policy evidence may only claim an unsupported future source")
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     with artifact.open("rb") as source:
         sealed = source.read(64 * 1024 * 1024 + 1)
@@ -85,6 +140,7 @@ def unsupported_source_capture(artifact, destination, key_hex, source_version=10
 
 
 def run(args):
+    validate_product_overrides()
     if not args.project_installation_only and not args.storage_transaction_only and not args.snapshot_only:
         try:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -97,10 +153,13 @@ def run(args):
     target = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_target"
     transaction = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_transaction"
     installation = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_installation"
-    capture = Path(args.build_dir).resolve() / "server/persistence/adapters/mysql/powercommscada-package-capture"
+    capture = resolve_product_executable("capture", Path(args.build_dir).resolve() / "server/persistence/adapters/mysql/powercommscada-package-capture")
     required = [(binary, "powercommscada_integration_mysql_package_snapshot"),
                 (transaction, "powercommscada_integration_mysql_package_recovery_transaction")]
-    if args.snapshot_only:
+    if args.capture_only:
+        required = [(binary, "powercommscada_integration_mysql_package_snapshot"),
+                    (capture, "powercommscada-package-capture")]
+    elif args.snapshot_only:
         required = [(binary, "powercommscada_integration_mysql_package_snapshot")]
     elif args.project_installation_only:
         required = [(installation, "powercommscada_integration_mysql_package_recovery_installation")]
@@ -113,6 +172,14 @@ def run(args):
     for executable, target_name in required:
         if not executable.is_file():
             raise RuntimeError(f"Build {target_name} first")
+    execution_sources = []
+    for executable, target_name in required:
+        with executable.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        execution_sources.append({"target": target_name, "path": str(executable), "sha256": digest,
+                                  "kind": ("packaged-product" if "POWERCOMM_TEST_CAPTURE_EXECUTABLE" in os.environ else "build-product")
+                                  if executable == capture else "test-fixture"})
+    print("Snapshot execution sources: " + json.dumps(execution_sources, sort_keys=True), flush=True)
     for tool in (args.mysqld, args.mysql):
         if not shutil.which(tool):
             raise RuntimeError(f"Required installed tool missing: {tool}")
@@ -121,7 +188,7 @@ def run(args):
     env.update(POWERCOMMSCADA_TEST_MYSQL_HOST="127.0.0.1",
                POWERCOMMSCADA_TEST_MYSQL_USERNAME="root",
                POWERCOMMSCADA_REQUIRE_QMYSQL="1")
-    batches = [] if args.storage_transaction_only or args.snapshot_only else installation_batches(installation, env)
+    batches = [] if args.storage_transaction_only or args.snapshot_only or args.capture_only else installation_batches(installation, env)
     if args.installation_group:
         batches = [(group, cases) for group, cases in batches if group == args.installation_group]
     version = subprocess.check_output([args.mysqld, "--version"], text=True,
@@ -168,7 +235,7 @@ def run(args):
                    POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1",
                    POWERCOMMSCADA_TEST_RECOVERY_PLAN_REPORT=str(root / "recovery-plan.json"),
                    POWERCOMMSCADA_TEST_ISOLATION_RECEIPT_REPORT=str(root / "isolation-receipt.json"))
-        if args.snapshot_only:
+        if args.snapshot_only or args.capture_only:
             env["POWERCOMMSCADA_TEST_CAPTURE_RETENTION_LEASE"] = "1"
         if args.project_installation_only:
             run_installation_batches(installation, batches, env)
@@ -178,33 +245,34 @@ def run(args):
         if args.snapshot_only:
             print("Focused snapshot regression completed, including SELECT-only capture and both protected cleanup paths; no restore/install workflow run", flush=True)
             return
-        subprocess.run([str(transaction)], check=True, timeout=90, env=env)
-        if args.storage_transaction_only:
-            print("Focused storage transaction regression completed; full isolation/capture workflow not run", flush=True)
-            return
-        subprocess.run([str(target)], check=True, timeout=120, env=env)
-        recovery_schema = Path(__file__).resolve().parents[1] / "contracts/test_recovery_plan.py"
-        subprocess.run([sys.executable, str(recovery_schema), "--report", str(root / "recovery-plan.json")],
-                       check=True, timeout=30, env=env)
-        subprocess.run([str(isolation)], check=True, timeout=180, env=env)
-        isolation_schema = Path(__file__).resolve().parents[1] / "contracts/test_recovery_isolation.py"
-        subprocess.run([sys.executable, str(isolation_schema), "--response", str(root / "isolation-receipt.json")],
-                       check=True, timeout=30, env=env)
-        subprocess.run([str(jobs)], check=True, timeout=120, env=env)
-        inventory_query = "SELECT JSON_OBJECT('generations',(SELECT COUNT(*) FROM recovery_generations),'chunks',(SELECT COUNT(*) FROM recovery_chunks),'writingGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='writing'),'sealedGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='sealed'),'cancelledGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='cancelled'),'interruptedGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='interrupted'),'jobs',(SELECT COUNT(*) FROM package_jobs),'audits',(SELECT COUNT(*) FROM iam_administration_audit),'rawEvents',(SELECT COUNT(*) FROM event_inputs))"
-        inventory = json.loads(subprocess.check_output(client + ["--database", database, "-N", "-B", "-e", inventory_query],
-                                                       text=True, timeout=10, env=env))
-        # Three additional sealed generations exercise stored-source reopening,
-        # authenticated planning, and a real >16 MiB / >16-chunk original.
-        if inventory["generations"] != 13 or inventory["writingGenerations"] != 0 or inventory["sealedGenerations"] != 5:
-            raise RuntimeError("Durable isolation inventory does not match the closed lifecycle fixture")
-        print("SQL isolation inventory: " + json.dumps(inventory, sort_keys=True), flush=True)
+        if not args.capture_only:
+            subprocess.run([str(transaction)], check=True, timeout=90, env=env)
+            if args.storage_transaction_only:
+                print("Focused storage transaction regression completed; full isolation/capture workflow not run", flush=True)
+                return
+            subprocess.run([str(target)], check=True, timeout=120, env=env)
+            recovery_schema = Path(__file__).resolve().parents[1] / "contracts/test_recovery_plan.py"
+            subprocess.run([sys.executable, str(recovery_schema), "--report", str(root / "recovery-plan.json")],
+                           check=True, timeout=30, env=env)
+            subprocess.run([str(isolation)], check=True, timeout=180, env=env)
+            isolation_schema = Path(__file__).resolve().parents[1] / "contracts/test_recovery_isolation.py"
+            subprocess.run([sys.executable, str(isolation_schema), "--response", str(root / "isolation-receipt.json")],
+                           check=True, timeout=30, env=env)
+            subprocess.run([str(jobs)], check=True, timeout=120, env=env)
+            inventory_query = "SELECT JSON_OBJECT('generations',(SELECT COUNT(*) FROM recovery_generations),'chunks',(SELECT COUNT(*) FROM recovery_chunks),'writingGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='writing'),'sealedGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='sealed'),'cancelledGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='cancelled'),'interruptedGenerations',(SELECT COUNT(*) FROM recovery_generations WHERE generation_state='interrupted'),'jobs',(SELECT COUNT(*) FROM package_jobs),'audits',(SELECT COUNT(*) FROM iam_administration_audit),'rawEvents',(SELECT COUNT(*) FROM event_inputs))"
+            inventory = json.loads(subprocess.check_output(client + ["--database", database, "-N", "-B", "-e", inventory_query],
+                                                           text=True, timeout=10, env=env))
+            # Three additional sealed generations exercise stored-source reopening,
+            # authenticated planning, and a real >16 MiB / >16-chunk original.
+            if inventory["generations"] != 13 or inventory["writingGenerations"] != 0 or inventory["sealedGenerations"] != 5:
+                raise RuntimeError("Durable isolation inventory does not match the closed lifecycle fixture")
+            print("SQL isolation inventory: " + json.dumps(inventory, sort_keys=True), flush=True)
         password = secrets.token_hex(24)
         subprocess.run(client, input=(
             "CREATE USER 'capture_reader'@'127.0.0.1' IDENTIFIED BY '" + password + "';\n"
             f"GRANT SELECT ON {database}.* TO 'capture_reader'@'127.0.0.1';\n"),
             text=True, check=True, stdout=subprocess.DEVNULL, timeout=10, env=env)
-        capture_env = dict(env, POWERCOMMSCADA_CAPTURE_KEY=secrets.token_hex(32),
+        capture_env = dict(product_environment("capture", capture, env), POWERCOMMSCADA_CAPTURE_KEY=secrets.token_hex(32),
                            POWERCOMMSCADA_CAPTURE_DB_PASSWORD=password)
         artifact = root / "instance.pcspkg"
         exported = json.loads(subprocess.check_output([str(capture), "export", "--port", str(port),
@@ -213,21 +281,19 @@ def run(args):
             "--key-reference", "test:ephemeral-key"], env=capture_env, text=True, timeout=120))
         verified = json.loads(subprocess.check_output([str(capture), "verify", "--input", str(artifact)],
             env=capture_env, text=True, timeout=120))
-        expected_participants = 36 if int(exported["sourceSchemaVersion"]) >= 36 else 35 if int(exported["sourceSchemaVersion"]) >= 33 else 33 if int(exported["sourceSchemaVersion"]) >= 32 else 32 if int(exported["sourceSchemaVersion"]) >= 31 else 31
-        if exported != verified or exported["sourceSchemaVersion"] != "36" or exported["scope"] != "instance" or len(exported["participants"]) != expected_participants:
-            raise RuntimeError("Complete instance metadata/participant coverage did not round trip")
+        validate_capture_report(exported, verified)
         if exported["accountCount"] != "4" or exported["projectCount"] != 2:
             raise RuntimeError("Capture lost the committed global account or a project")
-        if not any(item["participantId"] == "project.packageJobs" and int(item["recordCount"]) > 0
+        if not args.capture_only and not any(item["participantId"] == "project.packageJobs" and int(item["recordCount"]) > 0
                    for item in exported["participants"]):
             raise RuntimeError("Capture lost archived package-job metadata")
-        if not any(item["participantId"] == "project.recoveryGenerations" and int(item["recordCount"]) > 0
+        if not args.capture_only and not any(item["participantId"] == "project.recoveryGenerations" and int(item["recordCount"]) > 0
                    for item in exported["participants"]):
             raise RuntimeError("Capture lost encrypted recovery generation/header/chunk archives")
         schema_check = Path(__file__).resolve().parents[1] / "contracts/test_package_v2.py"
         subprocess.run([sys.executable, str(schema_check), "--capture", str(artifact)],
                        env=capture_env, check=True, timeout=30)
-        for source_version in (37, 100):
+        for source_version in (CURRENT_SOURCE_SCHEMA + 1, 100):
             unsupported = root / f"unsupported-source-{source_version}.pcspkg"
             unsupported_source_capture(artifact, unsupported, capture_env["POWERCOMMSCADA_CAPTURE_KEY"], source_version)
             refused = subprocess.run([str(capture), "verify", "--input", str(unsupported)],
@@ -235,9 +301,15 @@ def run(args):
             if (refused.returncode != 2 or refused.stdout.strip()
                     or refused.stderr.strip() != "Package capture failed: CAPTURE_SOURCE_SCHEMA_UNSUPPORTED"):
                 raise RuntimeError("Authenticated unknown source schema was not safely rejected")
-        print("Authenticated source-version policy: source36 accepted; source37/100 rejected before report", flush=True)
+        print("Authenticated source-version policy: source45 accepted with exactly 55 participants; source46/100 rejected before report", flush=True)
         print("SELECT-only capture / native verification: " + json.dumps(exported, sort_keys=True), flush=True)
-        run_installation_batches(installation, batches, env)
+        if args.capture_only:
+            print("Archive-only capture acceptance: " + json.dumps({
+                "sourceSchemaVersion": CURRENT_SOURCE_SCHEMA, "participantCount": 55,
+                "captureVerified": True, "restoreEligible": False, "activationEligible": False,
+                "restoreInstallationRun": False, "releaseEligible": False}, sort_keys=True), flush=True)
+        else:
+            run_installation_batches(installation, batches, env)
     finally:
         if server is not None and server.poll() is None:
             if client is not None:
@@ -256,16 +328,20 @@ def run(args):
                     pass
         if server is None or server.poll() is not None:
             shutil.rmtree(root)
+            print("Disposable snapshot cleanup: " + json.dumps({"mysqlStopped": True,
+                  "temporaryDataAndSecretsRemoved": not root.exists()}, sort_keys=True), flush=True)
         else:
             raise RuntimeError(f"MySQL PID {server.pid} is still running; preserved {root}")
 
 
-if __name__ == "__main__":
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
     focus = parser.add_mutually_exclusive_group()
+    focus.add_argument("--capture-only", action="store_true",
+                       help="Verify source45 archive capture, SELECT-only cleanup protection, independent readback and future-version rejection; do not run restore/isolation/installation workflows or grant restore eligibility")
     focus.add_argument("--snapshot-only", action="store_true",
                        help="Run the real snapshot fixture including SELECT-only capture/cleanup-lock/disconnect cases; skip independent restore and installation workflows")
     focus.add_argument("--storage-transaction-only", action="store_true",
@@ -274,6 +350,11 @@ if __name__ == "__main__":
                        help="Test typed project installation and mandatory rollback in its own disposable database")
     parser.add_argument("--installation-group", choices=("core", "configuration", "configuration_sources", "alarm", "alarm_sources", "control", "control_sources", "control_history", "control_history_late", "control_history_conflicts", "control_history_existing"),
                         help="Select one installation batch with --project-installation-only")
+    return parser
+
+
+if __name__ == "__main__":
+    parser = argument_parser()
     try:
         args = parser.parse_args()
         if args.installation_group and not args.project_installation_only:

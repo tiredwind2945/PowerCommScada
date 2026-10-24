@@ -19,6 +19,8 @@ import sys
 import time
 import urllib.request
 
+from installed_runtime import product_environment, resolve_product_executable, validate_product_overrides
+
 REPO = Path(__file__).resolve().parents[2]
 CHILDREN = []
 PROFILES = {
@@ -142,7 +144,8 @@ def launch(command, root, name, env=None):
 def stop_children(mysql=None, client=None):
     # Only children created by this supervisor are eligible for termination.
     # In particular, provisioning must not outlive a failed or cancelled start.
-    for child in reversed(CHILDREN):
+    children = list(CHILDREN)
+    for child in reversed(children):
         if child is mysql or child.poll() is not None:
             continue
         child.terminate()
@@ -162,7 +165,27 @@ def stop_children(mysql=None, client=None):
             except subprocess.TimeoutExpired:
                 mysql.kill()
                 mysql.wait(timeout=5)
-    CHILDREN.clear()
+    cleanup = {'schemaVersion': 1, 'ownedChildProcessesStopped': all(child.poll() is not None for child in children),
+               'mysqlStopped': mysql is None or mysql.poll() is not None,
+               'remainingProcessIds': [child.pid for child in children if child.poll() is None]}
+    cleanup['cleanupCompleted'] = cleanup['ownedChildProcessesStopped'] and cleanup['mysqlStopped']
+    # Never discard the handles for a process that has not been proved stopped.
+    CHILDREN[:] = [child for child in children if child.poll() is None]
+    return cleanup
+
+
+def completed_cleanup(root):
+    """A released supervisor lock alone is not proof that its DB child exited."""
+    path = root / 'cleanup.json'
+    if not path.is_file() or path.is_symlink():
+        return False
+    try:
+        value = json.loads(path.read_text())
+        return (value.get('schemaVersion') == 1 and value.get('cleanupCompleted') is True
+                and value.get('ownedChildProcessesStopped') is True and value.get('mysqlStopped') is True
+                and value.get('remainingProcessIds') == [])
+    except (OSError, ValueError):
+        return False
 
 
 def wait_ready(check, description, timeout=60):
@@ -180,24 +203,32 @@ def wait_ready(check, description, timeout=60):
     raise RuntimeError(description + ' timed out')
 
 
+def runtime_paths(build):
+    validate_product_overrides()
+    paths = {
+        'simulator': build / 'tests/integration/powercommscada_auxiliary_demo_simulator',
+        'server': resolve_product_executable('scada', build / 'server/app/powercommscada-server'),
+        'forward': resolve_product_executable('forward', build / 'server/forward/powercomm-forwarderd'),
+        'migrate': resolve_product_executable('migrate', build / 'server/persistence/adapters/mysql/powercommscada-migrate-mysql'),
+    }
+    for name, executable in paths.items():
+        if not executable.is_file():
+            raise RuntimeError(f'Build the {name} executable first: {executable}')
+    return paths
+
+
 def serve(args):
     os.umask(0o077)
     root, build = args.state_dir, args.build_dir
+    paths = runtime_paths(build)
     root.mkdir(parents=True, exist_ok=True)
     lock = (root / 'lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     (root / 'ready.json').unlink(missing_ok=True)
     (root / 'failure.json').unlink(missing_ok=True)
+    (root / 'cleanup.json').unlink(missing_ok=True)
     write_json(root / 'supervisor.json', {'schemaVersion': 1, 'pid': os.getpid(), 'processStartTime': process_identity(os.getpid())[1]})
-    paths = {
-        'simulator': build / 'tests/integration/powercommscada_auxiliary_demo_simulator',
-        'server': build / 'server/app/powercommscada-server',
-        'forward': build / 'server/forward/powercomm-forwarderd',
-        'migrate': build / 'server/persistence/adapters/mysql/powercommscada-migrate-mysql',
-    }
-    for name, executable in paths.items():
-        if not executable.is_file():
-            raise RuntimeError(f'Build the {name} executable first: {executable}')
+
     for name in ('mysqld', 'mysql', 'openssl', 'node'):
         if not shutil.which(name):
             raise RuntimeError('Missing demo dependency: ' + name)
@@ -282,7 +313,8 @@ def serve(args):
         if not (root / 'migrated').exists():
             migration.append('--backup-confirmed')
         with (root / 'migration.log').open('a') as log:
-            subprocess.run(migration, env=env, stdout=log, stderr=log, check=True, timeout=60)
+            subprocess.run(migration, env=product_environment('migrate', paths['migrate'], env),
+                           stdout=log, stderr=log, check=True, timeout=60)
         (root / 'migrated').touch()
         certs = root / 'certificates'
         certs.mkdir(exist_ok=True)
@@ -328,7 +360,15 @@ def serve(args):
         raise
     finally:
         (root / 'ready.json').unlink(missing_ok=True)
-        stop_children(mysql, client)
+        cleanup = {'schemaVersion': 1, 'cleanupCompleted': False, 'ownedChildProcessesStopped': False,
+                   'mysqlStopped': mysql is None or mysql.poll() is not None,
+                   'remainingProcessIds': [child.pid for child in CHILDREN if child.poll() is None]}
+        try:
+            cleanup = stop_children(mysql, client)
+        finally:
+            # A failed SHUTDOWN/signal must never be mistaken for safe deletion
+            # by an external package acceptance runner.
+            write_json(root / 'cleanup.json', cleanup)
 
 
 def main():
@@ -345,6 +385,7 @@ def main():
     if not 0 <= args.http_port <= 65535:
         parser.error('--http-port must be 0 (allocate loopback port) or a valid port')
     if args.action in ('start', '_serve'):
+        validate_product_overrides()
         check_existing_trial(root, args.scenario_profile)
     elif (root / 'manifest.json').exists():
         validate_trial(json.loads((root / 'manifest.json').read_text()), args.scenario_profile)
@@ -360,7 +401,7 @@ def main():
             return
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (root / 'supervisor.log').open('ab') as log:
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '_serve', '--state-dir', str(root), '--build-dir', str(args.build_dir), '--http-port', str(args.http_port), '--scenario-profile', args.scenario_profile], cwd=REPO, stdout=log, stderr=log, start_new_session=True)
+            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '_serve', '--state-dir', str(root), '--build-dir', str(args.build_dir), '--http-port', str(args.http_port), '--scenario-profile', args.scenario_profile], cwd=REPO, env=os.environ.copy(), stdout=log, stderr=log, start_new_session=True)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             if (root / 'ready.json').exists() and live(root):
@@ -385,6 +426,8 @@ def main():
                 raise RuntimeError('Supervisor identity mismatch; refusing to signal')
             os.kill(metadata['pid'], signal.SIGTERM)
             wait_ready(lambda: not live(root), 'Graceful demo stop')
+        if (root / 'mysql-location.json').exists() and not completed_cleanup(root):
+            raise RuntimeError('Private child cleanup is not proven; preserve the MySQL directory and inspect cleanup.json')
         print('Stopped. Engineering database and Forward state retained.')
     else:
         if not args.scenario or not live(root):

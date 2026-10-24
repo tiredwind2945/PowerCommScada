@@ -1,4 +1,5 @@
 #include "powercommscada/identity/PasswordChangeService.h"
+#include "PasswordFutureWait.h"
 
 #include "powercommscada/identity/Authorization.h"
 
@@ -85,8 +86,8 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
         std::move(request.currentPassword), identity.password);
     if (!verification.accepted())
         return {PasswordChangeOutcome::ServiceBusy};
-    if (verification.result.wait_for(kPasswordJobTimeout)
-        != std::future_status::ready) {
+    if (detail::waitForPasswordFuture(verification.result, kPasswordJobTimeout,
+            m_leaseVerifier) != detail::PasswordFutureWaitResult::Ready) {
         return {PasswordChangeOutcome::ServiceUnavailable};
     }
     try {
@@ -98,15 +99,16 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
         return {PasswordChangeOutcome::ServiceUnavailable};
     }
 
-    // Both KDF jobs run in the password pool, while this owner thread performs
-    // the real SQL lease observation between them. No elapsed job may revive
-    // an already expired proof.
+    // Both KDF jobs run in the password pool. This owner thread observes the
+    // real SQL lease during each wait and again between the jobs; no elapsed
+    // job may revive an already expired proof.
     if (m_leaseVerifier && !m_leaseVerifier())
         return {PasswordChangeOutcome::ServiceUnavailable};
     auto creation = m_passwords.submitCreate(std::move(request.newPassword));
     if (!creation.accepted())
         return {PasswordChangeOutcome::ServiceBusy};
-    if (creation.result.wait_for(kPasswordJobTimeout) != std::future_status::ready)
+    if (detail::waitForPasswordFuture(creation.result, kPasswordJobTimeout,
+            m_leaseVerifier) != detail::PasswordFutureWaitResult::Ready)
         return {PasswordChangeOutcome::ServiceUnavailable};
     try {
         auto generated = creation.result.get();

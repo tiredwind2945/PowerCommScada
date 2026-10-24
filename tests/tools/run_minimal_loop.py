@@ -9,15 +9,127 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
+from installed_runtime import product_environment, resolve_product_executable, validate_product_overrides
+
+
+def complete_arguments(args):
+    """Keep thin scenario wrappers compatible with the common runner's flags."""
+    defaults = vars(create_parser().parse_args(["--build-dir", str(args.build_dir)]))
+    defaults.update(vars(args))
+    return argparse.Namespace(**defaults)
+
+
+def required_capture_participants(args, environ):
+    """Require the populated streams actually exercised by each browser scene.
+
+    Calculation publication exits through its own analog-only scenario before
+    the common SOE flow. LOOP_EVENTS also enables the fixture's transport and
+    must not be mistaken for evidence that this scenario produced SOE rows.
+    """
+    args = complete_arguments(args)
+    required = {"project.metadata", "project.revisions", "project.channels", "project.logicalPoints",
+                "identity.accounts", "identity.authorization", "realtime.pointCheckpoints"}
+    if args.screens or args.cad:
+        required.add("screens.scenes")
+    if args.equipment or args.project_templates or args.calculations or args.equipment_scope:
+        required.add("equipment.directory")
+    if args.project_templates:
+        required.update({"equipment.operations", "alarm.rules"})
+    if args.equipment_scope:
+        required.update({"equipment.pointAssignments", "equipment.scopeSecurity",
+                         "equipment.scopePlans", "equipment.scopeOperations"})
+    if args.calculations:
+        required.update({"history.samples", "history.calculatedSamples",
+                         "project.calculationConfiguration", "project.calculationOperations",
+                         "project.forwardingConfiguration", "project.forwardingOperations",
+                         "project.nodeRuntimeArtifacts", "project.publicationTasks",
+                         "project.publicationBatches", "project.publicationBatchNodes",
+                         "project.publicationBatchOperations", "equipment.operations",
+                         "alarm.rules", "alarm.runtimeStates", "alarm.transitions"})
+    else:
+        required.add("history.eventSamples" if environ.get("POWERCOMMSCADA_LOOP_EVENTS") == "1"
+                     else "history.samples")
+        if args.forwarding:
+            required.update({"project.forwardingConfiguration", "event.inputs", "event.inputStreamCheckpoints"})
+        if args.alarms:
+            required.update({"alarm.rules", "alarm.runtimeStates", "alarm.transitions",
+                             "alarm.recoveryAnchors", "alarm.recoveryCheckpoints"})
+        if args.observation_mono:
+            required.update({"alarm.rules", "alarm.runtimeStates", "alarm.transitions",
+                             "alarm.observationMonoHeads", "alarm.observationMonoBoundaries",
+                             "alarm.recoveryAnchors", "alarm.recoveryObservationBoundaries",
+                             "alarm.recoveryObservationStreams", "alarm.recoveryObservations",
+                             "alarm.recoveryObservationOperations", "alarm.recoveryObservationInstallations"})
+        if args.history_governance:
+            required.update({"history.retention", "history.retentionTasks"})
+    if args.control:
+        required.add("control.commands")
+    return required
+
+
+def validate_populated_capture(counts, args, environ):
+    missing = sorted(participant for participant in required_capture_participants(args, environ)
+                     if counts.get(participant, 0) <= 0)
+    if missing:
+        raise RuntimeError("Expected populated participant was missing from full capture: " + ", ".join(missing))
+
+
+def warm_disposable_password_authentication(mysql, port, username, password):
+    """Prime caching_sha2 through native RSA on the owned non-TLS fault daemon."""
+    result = subprocess.run([mysql, "--no-defaults", "--protocol=TCP", "--host=127.0.0.1",
+                             f"--port={port}", f"--user={username}", "--ssl-mode=DISABLED",
+                             "--get-server-public-key", "--execute=SELECT 1"],
+                            env={**os.environ, "MYSQL_PWD": password},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=10)
+    if result.returncode:
+        match = re.search(r"ERROR\s+(\d+)", result.stderr or "")
+        code = int(match.group(1)) if match else 0
+        raise RuntimeError(f"Disposable MySQL password authentication failed (nativeErrorCode={code})")
+
+
+def cleanup_disposable_runtime(root, server, evidence_path=None):
+    """Never remove an active datadir or report cleanup merely from exit code 0."""
+    stopped = server is None or server.poll() is not None
+    deleted = False
+    try:
+        if stopped:
+            try:
+                shutil.rmtree(root)
+                deleted = not root.exists()
+            except OSError:
+                print("Disposable runtime directory could not be removed; cleanup remains incomplete", flush=True)
+        else:
+            print(f"MySQL PID {server.pid} is still running; preserved {root}", flush=True)
+    finally:
+        if evidence_path is not None:
+            with evidence_path.open("x") as output:
+                os.fchmod(output.fileno(), 0o600)
+                json.dump({"schemaVersion": 1, "mysqlStopped": stopped,
+                           "ephemeralDataAndSecretsDeleted": deleted,
+                           "cleanupCompleted": stopped and deleted}, output, indent=2)
+                output.write("\n")
+    return stopped and deleted
+
 
 def run(args):
+    args = complete_arguments(args)
+    validate_product_overrides()
+    cleanup_evidence = os.environ.get("POWERCOMM_TEST_CLEANUP_EVIDENCE")
+    if cleanup_evidence is not None:
+        cleanup_evidence = Path(cleanup_evidence)
+        if not cleanup_evidence.is_absolute() or cleanup_evidence.exists() or cleanup_evidence.is_symlink() or not cleanup_evidence.parent.is_dir():
+            raise RuntimeError("POWERCOMM_TEST_CLEANUP_EVIDENCE requires a new absolute file in an existing private directory")
+    installed_migration = "POWERCOMM_TEST_MIGRATE_EXECUTABLE" in os.environ
+    browser_database = "powercommscada" if installed_migration else "powercommscada_loop_browser"
     cad_enabled = getattr(args, "cad", False)
     capture_enabled = getattr(args, "package_capture", False)
     scope_enabled = getattr(args, "equipment_scope", False)
@@ -35,7 +147,7 @@ def run(args):
     build = Path(args.build_dir).resolve()
     probe = build / "tests/integration/powercommscada_integration_mysql_probe"
     fixture = build / "tests/integration/powercommscada_minimal_loop_fixture"
-    capture = build / "server/persistence/adapters/mysql/powercommscada-package-capture"
+    capture = resolve_product_executable("capture", build / "server/persistence/adapters/mysql/powercommscada-package-capture")
     if not fixture.is_file() or (not args.only_browser and not probe.is_file()):
         raise RuntimeError("Build the MySQL probe and minimal-loop fixture targets first")
     if capture_enabled and not capture.is_file():
@@ -83,7 +195,24 @@ def run(args):
                 "CREATE DATABASE powercommscada_events_acceptance CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
                 "CREATE DATABASE powercommscada_loop_browser "
                 "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"], check=True, timeout=10)
-            env = os.environ.copy()
+            browser_password = None
+            if installed_migration:
+                # The packaged migrator deliberately uses the product's fixed
+                # database/user names. They remain confined to this new daemon.
+                browser_password = secrets.token_hex(24)
+                subprocess.run(client, input=(
+                    "CREATE DATABASE powercommscada CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;\n"
+                    "CREATE USER 'powercommscada_app'@'127.0.0.1' IDENTIFIED BY '" + browser_password + "';\n"
+                    "GRANT ALL ON powercommscada.* TO 'powercommscada_app'@'127.0.0.1';\n"),
+                    text=True, check=True, stdout=subprocess.DEVNULL, timeout=10)
+                if commit_fault:
+                    # The COMMIT-loss proxy requires this isolated daemon to
+                    # disable TLS. Warm its default caching_sha2 account through
+                    # native RSA before the unchanged Qt empty-database guard
+                    # and packaged migrator connect using fast authentication.
+                    warm_disposable_password_authentication(args.mysql, port, "powercommscada_app", browser_password)
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("POWERCOMMSCADA_TEST_ADMIN_MYSQL_")}
             # Do not inherit an unrelated database password from the host.
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_HOST="127.0.0.1",
@@ -139,7 +268,15 @@ def run(args):
                 env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_events_acceptance"
                 subprocess.run([str(build / "tests/integration/powercommscada_integration_forward_event_delivery")],
                                env=env,check=True,timeout=120)
-            env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_loop_browser"
+            env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = browser_database
+            if installed_migration:
+                env.update(POWERCOMMSCADA_TEST_MYSQL_USERNAME="powercommscada_app",
+                           POWERCOMMSCADA_TEST_MYSQL_PASSWORD=browser_password)
+            # Fault setup is a separate test-only administrator connection to
+            # this daemon's private socket. Never elevate the product account.
+            env.update(POWERCOMMSCADA_TEST_ADMIN_MYSQL_SOCKET=str(root / "mysql.sock"),
+                       POWERCOMMSCADA_TEST_ADMIN_MYSQL_USERNAME="root",
+                       POWERCOMMSCADA_TEST_ADMIN_MYSQL_PASSWORD="")
             script = Path(__file__).resolve().parents[1] / "e2e/minimal_loop.cjs"
             subprocess.run([args.node, str(script), str(fixture)], env=env,
                            check=True, timeout=360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
@@ -155,7 +292,7 @@ def run(args):
                 password = secrets.token_hex(24)
                 subprocess.run(client, input=(
                     "CREATE USER 'capture_reader'@'127.0.0.1' IDENTIFIED BY '" + password + "';\n"
-                    "GRANT SELECT ON powercommscada_loop_browser.* TO 'capture_reader'@'127.0.0.1';\n"),
+                    "GRANT SELECT ON " + browser_database + ".* TO 'capture_reader'@'127.0.0.1';\n"),
                     text=True, check=True, stdout=subprocess.DEVNULL, timeout=10)
                 if commit_fault:
                     # The classic-protocol fault fixture disables TLS only for
@@ -169,12 +306,13 @@ def run(args):
                         env={**env, "MYSQL_PWD": password}, check=True,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
                 capture_env = {key: value for key, value in env.items()
-                               if not key.startswith("POWERCOMMSCADA_CAPTURE_")}
+                               if not key.startswith(("POWERCOMMSCADA_CAPTURE_", "POWERCOMMSCADA_TEST_ADMIN_MYSQL_"))}
                 capture_env.update(POWERCOMMSCADA_CAPTURE_KEY=secrets.token_hex(32),
                                    POWERCOMMSCADA_CAPTURE_DB_PASSWORD=password)
+                capture_env = product_environment("capture", capture, capture_env)
                 artifact = root / "instance.pcspkg"
                 command = [str(capture), "export", "--port", str(port),
-                    "--database", "powercommscada_loop_browser", "--username", "capture_reader",
+                    "--database", browser_database, "--username", "capture_reader",
                     "--output", str(artifact), "--source-deployment", "loop-source",
                     "--source-identity-domain", "loop-identity", "--key-reference", "test:ephemeral-key"]
                 output = subprocess.check_output(command, env=capture_env, text=True, timeout=120)
@@ -187,34 +325,7 @@ def run(args):
                     raise RuntimeError("Full-instance capture metadata/coverage did not round trip")
                 counts = {p["participantId"]: int(p["recordCount"]) for p in exported["participants"]}
                 print("Encrypted full-instance capture: " + output.strip(), flush=True)
-                required = ["project.metadata", "project.revisions", "project.channels", "project.logicalPoints",
-                            "identity.accounts", "identity.authorization", "realtime.pointCheckpoints"]
-                required.append("history.eventSamples" if env.get("POWERCOMMSCADA_LOOP_EVENTS") == "1"
-                                else "history.samples")
-                if args.screens or cad_enabled:
-                    required.append("screens.scenes")
-                if args.equipment:
-                    required.append("equipment.directory")
-                if getattr(args, "project_templates", False):
-                    required.extend(["equipment.operations", "alarm.rules"])
-                if scope_enabled:
-                    required.extend(["equipment.pointAssignments", "equipment.scopeSecurity",
-                                     "equipment.scopePlans", "equipment.scopeOperations"])
-                if args.forwarding:
-                    required.extend(["project.forwardingConfiguration", "event.inputs", "event.inputStreamCheckpoints"])
-                if args.alarms:
-                    required.extend(["alarm.rules", "alarm.runtimeStates", "alarm.transitions",
-                                     "alarm.recoveryAnchors", "alarm.recoveryCheckpoints"])
-                if args.observation_mono:
-                    required.extend(["alarm.rules", "alarm.runtimeStates", "alarm.transitions",
-                                     "alarm.observationMonoHeads", "alarm.observationMonoBoundaries",
-                                     "alarm.recoveryObservationStreams", "alarm.recoveryObservations",
-                                     "alarm.recoveryObservationOperations", "alarm.recoveryObservationInstallations"])
-                if args.control:
-                    required.append("control.commands")
-                missing = [p for p in required if counts.get(p, 0) == 0]
-                if missing:
-                    raise RuntimeError("Expected populated participant was missing from full capture: " + ", ".join(missing))
+                validate_populated_capture(counts, args, env)
                 capture_env.pop("POWERCOMMSCADA_CAPTURE_KEY", None)
                 capture_env.pop("POWERCOMMSCADA_CAPTURE_DB_PASSWORD", None)
         finally:
@@ -230,15 +341,15 @@ def run(args):
                 server.kill()
                 server.wait(timeout=10)
     finally:
-        if server is None or server.poll() is not None:
-            shutil.rmtree(root)
-        else:
-            # Never unlink a live MySQL datadir: shutdown may still need redo
-            # files, and the OS can reject even an owner's termination signal.
-            print(f"MySQL PID {server.pid} is still running; preserved {root}", flush=True)
+        # Preserve the original exception if a scenario already failed; the
+        # receipt still makes a cleanup failure visible to the outer runner.
+        active_error = sys.exc_info()[0] is not None
+        cleaned = cleanup_disposable_runtime(root, server, cleanup_evidence)
+        if not cleaned and not active_error:
+            raise RuntimeError("Disposable MySQL cleanup was incomplete; retained data must be inspected")
 
 
-if __name__ == "__main__":
+def create_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--screens", action="store_true", help="Also verify the shipped graphic editor, authorized point selector, draft save, published runtime and inherited scene")
@@ -265,6 +376,11 @@ if __name__ == "__main__":
     parser.add_argument("--events", action="store_true", help="Also run 200-point durable event TLS/MySQL acceptance")
     parser.add_argument("--only-browser", action="store_true",
                         help="Skip the separate Repository regression during development")
+    return parser
+
+
+if __name__ == "__main__":
+    parser = create_parser()
     try:
         run(parser.parse_args())
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:

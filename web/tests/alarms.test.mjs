@@ -143,12 +143,49 @@ test('recovery validates requested point and unsigned cursor before sending',asy
 });
 const anchorRecord=()=>({ordinal:'1',anchor:{protocolVersion:'1',schemaVersion:1,messageType:'AlarmRecoveryAnchor',anchorId:'anchor-1',projectId:'project-1',nodeId:'node-1',instanceId:'instance-1',configRevision:'revision-original',sessionEpoch:'1',pointStreamId:'point-stream-1',snapshotId:'snapshot-1',pointNextSequence:'5',snapshotChunksSha256:'a'.repeat(64),eventStreamId:'event-stream-1',eventReplayFrom:'2',eventNextSequence:'4',captureId:'capture-1',coverage:'soeOnly'},point:{pointId:'point-1',bindingId:'binding-1',channelId:'channel-1',sourceGeneration:'1',value:{kind:'uint64',value:'18446744073709551615'},quality:{validity:'good',freshness:'fresh',test:false,substituted:false,raw:{protocol:'IEC104',bits:'18446744073709551615'}},sourceTime:{seconds:'100',nanos:123000000,precision:'millisecond',trust:'untrusted'},receivedTime:{seconds:'101',nanos:0}},ruleFingerprints:[{ruleId:'rule-1',ruleVersion:'v1',sha256:'f'.repeat(64)}],receivedNextSequence:'4',consumerNextSequence:'2',inputStatus:'covered'});
 const anchorPage=()=>({schemaVersion:1,projectId:'project-1',pointId:'point-1',complete:false,anchors:[anchorRecord()],nextAfterOrdinal:null});
+const monoAnchorRecord=()=>{
+  const item=anchorRecord(),anchor=item.anchor;
+  Object.assign(anchor,{schemaVersion:2,observationBoundaryId:'observation-boundary-1',observationCursor:{streamId:'observation-stream-1',
+    context:{projectId:anchor.projectId,nodeId:anchor.nodeId,configRevision:anchor.configRevision,captureId:anchor.captureId,monotonicEpoch:'mono-epoch-1'},
+    nextSequence:'9007199254740993',lastStoreSequence:'9007199254740992',storeThroughSequence:'9007199254740992',monotonicNanos:'18446744073709551615'}});
+  return item;
+};
 test('anchor preserves typed snapshot original revision and distinct received and consumer progress',()=>{
   const item=anchorRecord();assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),true);
   assert.equal(anchorInputNames[item.inputStatus],'声明的 SOE 输入已保留');assert.equal(item.consumerNextSequence,'2');
   item.inputStatus='pending';item.receivedNextSequence='3';assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),true);
   item.inputStatus='gap';item.receivedNextSequence='1';item.consumerNextSequence='1';assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),true);
   item.point.value={kind:'decimal',coefficient:'-9223372036854775808',scale:18};item.point.sourceTime=null;assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),true);
+});
+test('schema2 anchor preserves exact original monotonic evidence while the public query stays incomplete SOE-only',async()=>{
+  const original=monoAnchorRecord();assert.equal(validateRecoveryAnchor(original,'project-1','point-1'),true);
+  const legacy=anchorRecord();original.ordinal='2';original.anchor.anchorId='anchor-2';
+  const page={...anchorPage(),anchors:[legacy,original]},unchanged=structuredClone(page);
+  const result=await createAlarmClient({projectId:'project-1'},async()=>response(page)).anchors('point-1');
+  assert.deepEqual(result,unchanged);assert.deepEqual(page,unchanged,'Validation never strips or rewrites v2 evidence');
+  assert.equal(result.schemaVersion,1);assert.equal(result.complete,false);assert.ok(result.anchors.every(item=>item.anchor.coverage==='soeOnly'));
+  assert.equal(Object.hasOwn(result,'installable'),false);assert.equal(result.anchors[1].anchor.observationCursor.nextSequence,'9007199254740993');
+  const baseline=monoAnchorRecord();Object.assign(baseline.anchor.observationCursor,{nextSequence:'1',lastStoreSequence:'0',storeThroughSequence:'0',monotonicNanos:'0'});
+  assert.equal(validateRecoveryAnchor(baseline,'project-1','point-1'),true,'Zero original positions remain explicit rather than inventing an observation');
+});
+test('schema2 anchor rejects missing unknown mismatched or noncanonical observation evidence',async()=>{
+  const corruptions=[
+    item=>{delete item.anchor.observationBoundaryId;},item=>{item.anchor.observationBoundaryId='bad/id';},
+    item=>{delete item.anchor.observationCursor;},item=>{item.anchor.observationCursor=null;},item=>{item.anchor.observationCursor=[];},
+    item=>{item.anchor.observationCursor.extra=true;},item=>{delete item.anchor.observationCursor.monotonicNanos;},
+    item=>{item.anchor.observationCursor.streamId='';},item=>{item.anchor.observationCursor.context.extra=true;},
+    item=>{delete item.anchor.observationCursor.context.monotonicEpoch;},item=>{item.anchor.observationCursor.context.monotonicEpoch='../bad';},
+    ...['projectId','nodeId','configRevision','captureId'].map(key=>item=>{item.anchor.observationCursor.context[key]='other-valid-id';}),
+    ...['nextSequence','lastStoreSequence','storeThroughSequence','monotonicNanos'].flatMap(key=>[
+      item=>{item.anchor.observationCursor[key]=1;},item=>{item.anchor.observationCursor[key]='01';},
+      item=>{item.anchor.observationCursor[key]='-1';},item=>{item.anchor.observationCursor[key]='18446744073709551616';}]),
+    item=>{item.anchor.observationCursor.nextSequence='0';},item=>{item.anchor.observationCursor.storeThroughSequence='9007199254740991';},
+    item=>{item.anchor.observationCursor.storeThroughSequence='9007199254740993';},item=>{item.anchor.coverage='all';},
+    item=>{item.anchor.schemaVersion=3;},item=>{item.anchor.schemaVersion=1;},item=>{item.anchor.installable=true;},
+  ];
+  for(const corrupt of corruptions){const item=monoAnchorRecord();corrupt(item);assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),false);
+    await assert.rejects(createAlarmClient({projectId:'project-1'},async()=>response({...anchorPage(),anchors:[item]})).anchors('point-1'),/未通过校验/);}
+  for(const key of ['observationCursor','observationBoundaryId']){const legacy=anchorRecord();legacy.anchor[key]=monoAnchorRecord().anchor[key];assert.equal(validateRecoveryAnchor(legacy,'project-1','point-1'),false,'Legacy schema1 never accepts a partial schema2 extension');}
 });
 test('anchor query requests target point and immutable ordinal with no revision or installation fields',async()=>{
   const page=anchorPage();page.nextAfterOrdinal='1';let request;

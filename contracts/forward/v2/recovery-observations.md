@@ -47,6 +47,48 @@ snapshot. Both durable boundary acknowledgements remain necessary before live
 point increments are released. Batch/receipt envelope schema 2 is accepted only
 for v2-capable sessions; exact durable-prefix ACK rules are unchanged.
 
+If the FIFO head contains schema-2 records but the authenticated session did not
+negotiate `recoveryObservationsV2`, the observation uploader suspends for that
+session with diagnostic `RECOVERY_OBSERVATIONS_V2_NOT_NEGOTIATED`. It retains the
+complete original FIFO and accepts no receipt for the unsent prefix. It neither
+relabels records as v1 nor repeatedly disconnects the independent current-point
+stream. A later v2-capable session can hand off that prefix using its exact
+durable ACK. Suspended handoff does not restore invalid capture continuity or
+authorize a recovery anchor; a fresh authorized snapshot may establish current
+point availability independently.
+
+An `ActivateConfig` accepted against the original authenticated session first
+suspends point, event and observation sending, anchor/boundary waits and device
+control. Closing the old capture during this controlled configuration change
+still invalidates its proof and retains every unacknowledged FIFO record. This
+expected invalidation does not close the suspended configuration reply channel:
+the same session may receive only the original activation result. It grants no
+new current-point or recovery availability; the new committed revision needs a
+fresh authenticated handshake and snapshot. Late observation/boundary receipts
+from the suspended old stream are ignored without advancing a cursor or deleting
+FIFO rows, just as its late point/anchor receipts are ignored. Outside that accepted activation
+suspension, an unexpected invalidation of a negotiated v2 capture still closes
+the session. Lost results remain subject to original-publication state lookup,
+never automatic activation replay.
+
+The authenticated batch envelope names the session's current approved revision;
+each immutable record keeps its original capture revision. Published historical
+provenance may be verified and its exact raw FIFO prefix persisted under that
+original context. Its durable receipt may then acknowledge only that inbox
+prefix. If the record revision differs from the authenticated envelope revision,
+the handoff does not enqueue live monotonic-alarm work, advance a live consumer,
+reinterpret rules, notify or execute an action. It neither rewrites the original
+context nor grants a current recovery boundary.
+
+A current raw-observation job can become historical while waiting in the live
+FIFO. Only that raw-input job may retire without executing after a successful
+project read proves an active project with a nonempty different active revision.
+Retirement completes no boundary/install callback, advances no checkpoint and
+must not fault the new node session. This exception does not cover database read
+failure, missing/inactive project, empty active revision, disabled processing,
+current-source rejection, snapshot/boundary capture or installation jobs; those
+retain their existing failure gates.
+
 The dedicated SQLite schema migrates 1 to 2 without relabeling old rows or
 discarding old captures. Every unclean old capture receives its own schema's
 processInterrupted gap before a new v2 capture starts. Stop-copy-restore retains

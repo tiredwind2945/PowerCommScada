@@ -9,6 +9,13 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME powercommscada_scope_commit_proxy
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_mysql_commit_proxy.py")
     set_tests_properties(powercommscada_scope_commit_proxy PROPERTIES TIMEOUT 15 LABELS "scope;fault;tcp")
+    set(POWERCOMMSCADA_ACCEPTANCE_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
+        "Python interpreter with cryptography and jsonschema for installed-package acceptance tools")
+    foreach(_closure_tool IN ITEMS installed_runtime package_snapshot_runner unified_deployment_runner)
+        add_test(NAME powercommscada_tool_${_closure_tool}
+            COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_${_closure_tool}.py")
+        set_tests_properties(powercommscada_tool_${_closure_tool} PROPERTIES TIMEOUT 30 LABELS "deployment;tools")
+    endforeach()
     add_test(NAME powercommscada_contract_unbound_point
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_unbound_point.py")
     add_test(NAME powercommscada_contract_calculated_alarm

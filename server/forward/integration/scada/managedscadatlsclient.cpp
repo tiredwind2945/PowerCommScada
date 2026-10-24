@@ -126,6 +126,10 @@ bool ManagedScadaTlsClient::connectToScada(
     });
     m_captureInvalidatedConnection = connect(configService,
         &ManagedConfigService::recoveryCaptureInvalidated, this, [this] {
+            // Accepted activation already suspended every data/control path.
+            // Its deliberate capture replacement must retain the original
+            // configuration reply channel; new data needs a fresh handshake.
+            if (m_dataSuspendedByActivation) return;
             const bool monoFailed=m_welcome&&m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")
                 &&m_configService&&!m_configService->recoveryCaptureValid();
             if (m_anchorCursorPending || m_anchorAwaitingAck || monoFailed) closeWithReason("CAPTURE_INVALIDATED");
@@ -237,6 +241,10 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     }
     const QString messageType = document.object()
         .value(QStringLiteral("messageType")).toString();
+    if (m_dataSuspendedByActivation
+        && (messageType == QStringLiteral("RecoveryObservationAck")
+            || messageType == QStringLiteral("RecoveryObservationBoundaryAck")))
+        return;
     if(messageType=="RecoveryObservationAck"){
         if(!m_observationSender||!m_observationSender->acknowledge(document.object()))closeWithReason("OBSERVATION_ACK_REJECTED");return;
     }

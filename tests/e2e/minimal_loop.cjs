@@ -12,7 +12,10 @@ const {once} = require("node:events");
 const {randomBytes} = require("node:crypto");
 const {setTimeout: delay} = require("node:timers/promises");
 
-if (!process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE?.startsWith("powercommscada_loop_")
+const disposableDatabase = process.env.POWERCOMM_TEST_MIGRATE_EXECUTABLE
+  ? process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE === "powercommscada"
+  : process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE?.startsWith("powercommscada_loop_");
+if (!disposableDatabase
     || process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION !== "1") {
   console.log("SKIP: isolated minimal-loop MySQL database not configured");
   process.exit(process.env.POWERCOMMSCADA_REQUIRE_MINIMAL_LOOP === "1" ? 1 : 77);
@@ -1065,7 +1068,7 @@ async function main() {
       assert.ok(displayedAnchors.anchors.some(item => item.ordinal === pair.start.ordinal));
       assert.ok(displayedAnchors.anchors.some(item => item.ordinal === pair.end.ordinal));
       await until(async () => ({count: await page.locator("#alarm-anchor-root select").count(),
-        message: await page.locator("#alarm-runtime-root [role='status']").textContent()}),
+        messages: await page.locator("#alarm-runtime-root [role='status']").allTextContents()}),
         result => result.count === 2, "paired boundary selectors rendered after authorized query");
       await page.locator("#alarm-anchor-root").getByLabel("起始边界", {exact: true}).selectOption(pair.start.ordinal);
       await page.locator("#alarm-anchor-root").getByLabel("结束边界", {exact: true}).selectOption(pair.end.ordinal);

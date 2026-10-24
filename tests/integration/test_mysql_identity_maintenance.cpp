@@ -19,6 +19,8 @@
 #include <QUuid>
 #include <QSignalSpy>
 #include <QElapsedTimer>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <atomic>
 
 using namespace powercommscada;
@@ -33,6 +35,9 @@ const QString finalPassword = QStringLiteral("Final-Maintenance-Password!2026");
 class TestSecrets final : public app::ISecretProvider {
 public:
     explicit TestSecrets(QString databasePassword) : m_databasePassword(std::move(databasePassword)) {}
+    void blockNextPepperResolution() { m_pepperEntered=false;m_blockPepper=true; }
+    bool pepperResolutionBlocked() const { return m_pepperEntered.load(); }
+    void releasePepperResolution() const { m_releasePepper.release(); }
     app::SecretResolution resolve(QStringView ref) const override {
         if (ref == u"env:MAINTENANCE_TEST_BOOTSTRAP")
             return {app::SecretResolveError::None, app::SecretValue(bootstrapPassword.toUtf8()), {}};
@@ -40,12 +45,16 @@ public:
             return {app::SecretResolveError::None, app::SecretValue(m_databasePassword.toUtf8()), {}};
         if (ref == u"env:MAINTENANCE_TEST_RECOVERY")
             return {app::SecretResolveError::None, app::SecretValue(recoveryPassword.toUtf8()), {}};
-        if (ref == u"env:MAINTENANCE_TEST_PEPPER")
+        if (ref == u"env:MAINTENANCE_TEST_PEPPER") {
+            if(m_blockPepper.exchange(false)){m_pepperEntered=true;m_releasePepper.acquire();m_pepperEntered=false;}
             return {app::SecretResolveError::None, app::SecretValue(QByteArray(32, 'p')), {}};
+        }
         return {app::SecretResolveError::Missing, std::nullopt, QStringLiteral("TEST_SECRET_MISSING")};
     }
 private:
     QString m_databasePassword;
+    mutable std::atomic_bool m_blockPepper{false},m_pepperEntered{false};
+    mutable QSemaphore m_releasePepper;
 };
 
 class TestPeppers final : public identity::IPasswordPepperProvider {
@@ -73,9 +82,14 @@ identity::AuthenticationResult login(identity::BoundedAuthenticationWorker &work
     identity::AuthenticationRequest request;
     request.username = QStringLiteral("admin"); request.password = password;
     request.sourceKey = QStringLiteral("maintenance-test");
+    QElapsedTimer elapsed;elapsed.start();const auto proof=worker.authorizationLeaseProof();const auto stamp=proof->stamp();
     auto submitted = worker.submit(std::move(request));
-    if (!submitted.accepted()) return {};
-    submitted.result.waitForFinished(); return submitted.result.result();
+    identity::AuthenticationResult result;
+    if(submitted.accepted()){submitted.result.waitForFinished();result=submitted.result.result();}
+    qInfo().nospace()<<"IAM_TEST_LOGIN submitStatus="<<int(submitted.status)<<" elapsedMs="<<elapsed.elapsed()
+        <<" outcome="<<int(result.outcome)<<" diagnostic="<<int(result.diagnostic)<<" workerRunning="<<worker.isRunning()
+        <<" proofUsable="<<proof->usable()<<" proofStampBefore="<<qulonglong(stamp)<<" proofStampAfter="<<qulonglong(proof->stamp());
+    return result;
 }
 
 identity::PasswordChangeResult changePassword(identity::BoundedAuthenticationWorker &worker,
@@ -128,6 +142,8 @@ private slots:
     void leaseCasRecoveryAndAuditRollback();
     void publicationTransitionAndInterruptedRecoveryAreAuditedAtomically();
     void committedScopeGraphLoaderFailureNeverReopensOldView();
+    void heldPasswordJobKeepsNativeSqlLeaseProofCurrent();
+    void heldPasswordJobRejectsNativeLeaseLossWithoutRevival();
 private:
     MySqlProbeConfig m_config;
     QString m_password;
@@ -258,7 +274,9 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     QVERIFY(worker); QVERIFY2(worker->start(&error), qPrintable(error));
     QCOMPARE(current(*worker, oldToken).outcome, identity::CurrentSessionOutcome::InvalidSession);
     QCOMPARE(login(*worker, originalPassword).outcome, identity::AuthenticationOutcome::InvalidCredentials);
-    auto restricted = login(*worker, recoveryPassword); QVERIFY(restricted.succeeded());
+    auto restricted = login(*worker, recoveryPassword);
+    QVERIFY2(restricted.succeeded(),qPrintable(QStringLiteral("outcome=%1 diagnostic=%2 workerRunning=%3 proofUsable=%4")
+        .arg(int(restricted.outcome)).arg(int(restricted.diagnostic)).arg(worker->isRunning()).arg(worker->authorizationLeaseProof()->usable())));
     QVERIFY(restricted.success->user.passwordChangeRequired); QVERIFY(restricted.success->authorization.bindings.isEmpty());
     QVERIFY(restricted.success->workspaceAccess.availableWorkspaces.isEmpty());
     QCOMPARE(changePassword(*worker, restricted.success->issuedSession.rawToken, recoveryPassword, finalPassword).outcome,
@@ -301,6 +319,81 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     QVERIFY(replacementLease.value()->inspectAdministrator());
     runtime->stop();
     QVERIFY(worker->stop());
+}
+
+void TestMySqlIdentityMaintenance::heldPasswordJobKeepsNativeSqlLeaseProofCurrent() {
+    // A separate restricted account keeps this slot independent of whether
+    // the existing administrator recovery slot ran in this disposable DB.
+    SqlFixture fixture(m_config,m_password);QVERIFY(fixture.db.isOpen());QSqlQuery sql(fixture.db);
+    TestPeppers peppers;const auto hash=identity::PasswordHasher{}.create(recoveryPassword,peppers);QVERIFY(hash.succeeded());
+    QVERIFY(sql.exec("INSERT INTO iam_users(user_id,username,username_normalized,display_name,enabled,password_change_required,authz_version,row_version,created_at,updated_at) VALUES('held-kdf-user','held-kdf-user','held-kdf-user','Held KDF fixture',1,1,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    sql.prepare("INSERT INTO iam_password_credentials(user_id,algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at) VALUES('held-kdf-user',?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+    for(const auto &value:QVariantList{hash.record->algorithm,hash.record->formatVersion,hash.record->iterations,hash.record->salt,hash.record->derivedKey,hash.record->pepperRef})sql.addBindValue(value);
+    QVERIFY(sql.exec());sql.finish();
+    auto settings=m_settings;settings.bootstrapDefaultAdministrator=false;
+    auto worker=app::createMySqlAuthenticationWorker(settings,m_secrets);QVERIFY(worker);QString error;QVERIFY2(worker->start(&error),qPrintable(error));
+    const auto proof=worker->authorizationLeaseProof();const auto epoch=proof->stamp();QVERIFY(proof->usable(epoch));
+    const QString leaseQuery="SELECT IS_USED_LOCK(CONCAT('powercomm.iam.',LEFT(SHA2(CONCAT(@@server_uuid,':',DATABASE()),256),40))),CONNECTION_ID()";
+    QVERIFY(sql.exec(leaseQuery));QVERIFY(sql.next());const auto owner=sql.value(0).toULongLong();QVERIFY(owner>0);QVERIFY(owner!=sql.value(1).toULongLong());sql.finish();
+    bool released=false;const auto release=qScopeGuard([&]{if(!released)m_secrets->releasePepperResolution();});
+    m_secrets->blockNextPepperResolution();
+    identity::AuthenticationRequest request;request.username="held-kdf-user";request.password=recoveryPassword;request.sourceKey="held-kdf-test";
+    auto submitted=worker->submit(std::move(request));QVERIFY(submitted.accepted());
+    QTRY_VERIFY_WITH_TIMEOUT(m_secrets->pepperResolutionBlocked(),3000);
+    QElapsedTimer held;held.start();int nativeLeaseReads=0;
+    while(held.elapsed()<1800){
+        QTest::qWait(200);
+        QVERIFY(sql.exec(leaseQuery));QVERIFY(sql.next());QCOMPARE(sql.value(0).toULongLong(),owner);sql.finish();++nativeLeaseReads;
+        QVERIFY(!submitted.result.isFinished());
+    }
+    qInfo().nospace()<<"IAM_HELD_KDF elapsedMs="<<held.elapsed()<<" nativeLeaseReads="<<nativeLeaseReads
+        <<" sqlOwnerUnchanged=true authenticationPending="<<!submitted.result.isFinished()
+        <<" proofUsable="<<proof->usable(epoch)<<" sameProofEpoch="<<(proof->stamp()==epoch);
+    // The unchanged real SQL owner must be observed during a bounded KDF wait.
+    // An already expired proof must never be revived to make this assertion pass.
+    QVERIFY(proof->usable(epoch));QCOMPARE(proof->stamp(),epoch);
+    m_secrets->releasePepperResolution();released=true;
+    QTRY_VERIFY_WITH_TIMEOUT(submitted.result.isFinished(),10000);const auto result=submitted.result.result();
+    QVERIFY2(result.succeeded(),qPrintable(QStringLiteral("outcome=%1 diagnostic=%2").arg(int(result.outcome)).arg(int(result.diagnostic))));
+    QVERIFY(result.success->user.passwordChangeRequired);QVERIFY(result.success->authorization.bindings.isEmpty());
+    QVERIFY(proof->usable(epoch));QCOMPARE(proof->stamp(),epoch);QVERIFY(worker->stop());
+}
+
+void TestMySqlIdentityMaintenance::heldPasswordJobRejectsNativeLeaseLossWithoutRevival() {
+    SqlFixture fixture(m_config,m_password);QVERIFY(fixture.db.isOpen());QSqlQuery sql(fixture.db);
+    TestPeppers peppers;const auto hash=identity::PasswordHasher{}.create(recoveryPassword,peppers);QVERIFY(hash.succeeded());
+    QVERIFY(sql.exec("INSERT INTO iam_users(user_id,username,username_normalized,display_name,enabled,password_change_required,authz_version,row_version,created_at,updated_at) VALUES('held-kdf-lost-user','held-kdf-lost-user','held-kdf-lost-user','Held KDF lease loss',1,1,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    sql.prepare("INSERT INTO iam_password_credentials(user_id,algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at) VALUES('held-kdf-lost-user',?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+    for(const auto &value:QVariantList{hash.record->algorithm,hash.record->formatVersion,hash.record->iterations,hash.record->salt,hash.record->derivedKey,hash.record->pepperRef})sql.addBindValue(value);
+    QVERIFY(sql.exec());sql.finish();
+    auto settings=m_settings;settings.bootstrapDefaultAdministrator=false;
+    std::atomic_int leaseLossNotifications{0};auto worker=app::createMySqlAuthenticationWorker(settings,m_secrets);QVERIFY(worker);
+    worker->setAuthorizationLeaseLostHandler([&]{++leaseLossNotifications;});QString error;QVERIFY2(worker->start(&error),qPrintable(error));
+    const auto proof=worker->authorizationLeaseProof();const auto epoch=proof->stamp();QVERIFY(proof->usable(epoch));
+    const QString leaseQuery="SELECT IS_USED_LOCK(CONCAT('powercomm.iam.',LEFT(SHA2(CONCAT(@@server_uuid,':',DATABASE()),256),40))),CONNECTION_ID()";
+    QVERIFY(sql.exec(leaseQuery));QVERIFY(sql.next());const auto owner=sql.value(0).toULongLong();QVERIFY(owner>0);QVERIFY(owner!=sql.value(1).toULongLong());sql.finish();
+    bool released=false;const auto release=qScopeGuard([&]{if(!released)m_secrets->releasePepperResolution();});
+    m_secrets->blockNextPepperResolution();
+    identity::AuthenticationRequest request;request.username="held-kdf-lost-user";request.password=recoveryPassword;request.sourceKey="held-kdf-loss-test";
+    auto submitted=worker->submit(std::move(request));QVERIFY(submitted.accepted());
+    QTRY_VERIFY_WITH_TIMEOUT(m_secrets->pepperResolutionBlocked(),3000);QVERIFY(!submitted.result.isFinished());
+    QElapsedTimer lost;lost.start();QVERIFY(sql.exec(QStringLiteral("KILL CONNECTION %1").arg(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(submitted.result.isFinished(),identity::AuthorizationLeaseProof::LifetimeMilliseconds);
+    const auto result=submitted.result.result();QCOMPARE(result.outcome,identity::AuthenticationOutcome::ServiceUnavailable);QVERIFY(!result.success);
+    // This result must be available before releasing the actual KDF job, so
+    // a late password match cannot become a session after the lease is lost.
+    QVERIFY(m_secrets->pepperResolutionBlocked());QVERIFY(leaseLossNotifications.load()>0);QVERIFY(!proof->usable(epoch));
+    const auto invalidEpoch=proof->stamp();QVERIFY(invalidEpoch!=epoch);
+    const auto activeSessions=[&]{QSqlQuery query(fixture.db);return query.exec("SELECT COUNT(*) FROM iam_sessions WHERE user_id='held-kdf-lost-user' AND revoked_at IS NULL")&&query.next()?query.value(0).toInt():-1;};
+    QCOMPARE(activeSessions(),0);
+    qInfo().nospace()<<"IAM_HELD_KDF_LEASE_LOSS elapsedMs="<<lost.elapsed()<<" authenticationUnavailable=true kdfStillBlocked=true activeSessions="<<activeSessions();
+    m_secrets->releasePepperResolution();released=true;
+    QTRY_VERIFY_WITH_TIMEOUT(!m_secrets->pepperResolutionBlocked(),3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!worker->isRunning(),identity::AuthorizationLeaseProof::LifetimeMilliseconds);
+    QVERIFY(worker->stop()); // Joins the late KDF; no background result remains.
+    QCOMPARE(activeSessions(),0);QVERIFY(!proof->usable(epoch));QVERIFY(!proof->usable());QCOMPARE(proof->stamp(),invalidEpoch);
+    QCOMPARE(submitted.result.result().outcome,identity::AuthenticationOutcome::ServiceUnavailable);
+    QCOMPARE(worker->submit(identity::AuthenticationRequest{}).status,identity::AuthenticationSubmitStatus::NotRunning);
 }
 
 void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAreAuditedAtomically() {

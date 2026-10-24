@@ -23,4 +23,6 @@ SCADA 只接受当前认证会话、当前认可修订、已协商能力、刚�
 
 `GET /api/v1/alarms/anchors?projectId=...&pointId=...&afterOrdinal=0&limit=100`。使用当前同一角色绑定的 `alarm.read` + 稳定点范围，读取前及返回前重新核验；只返回快照实际包含且属于该节点的目标点。返回 `{schemaVersion:1,projectId,pointId,complete:false,anchors:[{ordinal,anchor,point,ruleFingerprints,receivedNextSequence,consumerNextSequence,inputStatus}],nextAfterOrdinal}`。`inputStatus` 为 `pending` / `covered` / `gap`，消费水位和事件入库水位分别呈现；`covered` 只表示边界前声明输入已持久保留，完整性仍为 false。若 SCADA 已保留输入高水位小于 Forward 起始可补发位置，明确 `gap`，不把快照解释为补齐缺失事件。
 
+查询外壳保持 `schemaVersion:1`；每条 `anchor` 原样保留实际 wire 版本，可以是上述严格 v1，或已协商单调观测后的[严格 v2](../../forward/v2/alarm-recovery-anchor.schema.json)。v2 必需增加 `observationBoundaryId` 与六字段 `observationCursor`，不允许未知字段；cursor 的五字段 context 中 `projectId/nodeId/configRevision/captureId` 须逐字段等于原 anchor，`monotonicEpoch`、原始流和边界 ID 均须合法，所有位置须为规范 uint64 字符串，`nextSequence>0`，且 `storeThroughSequence===lastStoreSequence`。缺少、错配或损坏的 v2 证据应拒绝，不能删除新增字段后按 v1 接受。两版本都保持 `coverage=soeOnly`；读取到 v2 不使本查询完整、不授予隔离状态安装资格，恢复仍由独立观测区间接口核验。
+
 完整备份增加 `alarm.recoveryAnchors`，保存边界、快照和原规则映射；普通工程导入/克隆验证后丢弃运行资格，备份仍保持陈旧历史证据，不能恢复会话、源可用性、告警活动执行或控制资格。三库迁移输入同步提供，实库结果只按测试声明。尚无全输入覆盖、隔离状态安装或 `targetCommitted`。

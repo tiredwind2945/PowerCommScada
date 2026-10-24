@@ -77,6 +77,7 @@ private:
         QString projectId, nodeId;
         qsizetype bytes = 0, updates = 0;
         bool boundary = false, stale = false, acknowledgement = false, liveInput = false, elapsed = false, connection = false, channel = false,mono=false;
+        bool observationInput = false; // Raw handoff only; never capture/install work.
         QSet<QString> points;
         quint64 generation = 0;
         std::function<persistence::DbResult<void>(alarm::AlarmRuntimeProcessor &,

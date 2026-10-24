@@ -114,8 +114,13 @@ bool AlarmPipeline::live(realtime::PointPartitionBatch batch)
 }
 bool AlarmPipeline::observeObservationBatch(const QJsonObject &batch){
  namespace R=PowerComm::ForwardWire::Recovery;if(!R::batch(batch))return false;if(batch["schemaVersion"]!=QJsonValue(2))return true;
+ if(!m_settings.enabled||!m_secrets)return false;
  const auto rows=batch["records"].toArray();const auto context=rows.first().toObject()["context"].toObject();const auto through=rows.last().toObject()["sequence"].toString().toULongLong()+1;
- Work work;work.projectId=context["projectId"].toString();work.nodeId=context["nodeId"].toString();work.revisionId=context["configRevision"].toString();work.bytes=R::encode(batch).size()+16*1024;work.mono=true;work.updates=rows.size();
+ // The persister has verified published original provenance and committed the
+ // raw inbox before this handoff. Historical rows earn only that exact inbox
+ // receipt; they never enter current-rule processing under a new session.
+ if(context["configRevision"]!=batch["configRevision"]){QMutexLocker lock(&m_mutex);return !m_stopping;}
+ Work work;work.projectId=context["projectId"].toString();work.nodeId=context["nodeId"].toString();work.revisionId=context["configRevision"].toString();work.bytes=R::encode(batch).size()+16*1024;work.mono=true;work.observationInput=true;work.updates=rows.size();
  work.execute=[this,context,stream=batch["streamId"].toString(),through](alarm::AlarmRuntimeProcessor &processor,const QVector<alarm::AlarmRule> &rules){
   if(std::none_of(rules.cbegin(),rules.cend(),[](const auto &r){return alarm::observationMono(r);}))return DbResult<void>::success();
   const auto sourceKeyValue=sourceKey(context["projectId"].toString(),context["nodeId"].toString());
@@ -484,7 +489,7 @@ void AlarmPipeline::drain()
             if (m_pending.empty()) { m_running = false; return; }
             work = std::move(m_pending.front()); m_pending.pop_front();
         }
-        bool success = false, cancelled = false;
+        bool success = false, cancelled = false, retiredObservation = false;
         QVector<std::pair<alarm::AlarmTransition, quint64>> notifications;
         QHash<QString, QString> notificationConditions;
         bool notificationOverflow = false;
@@ -514,15 +519,22 @@ void AlarmPipeline::drain()
                     bool trusted = work.stale;
                     if (runtime && definitions && projects && !work.stale) {
                         const auto project = projects->findById(work.projectId);
-                        const auto loaded = definitions->list(work.projectId, work.revisionId);
-                        trusted = project && project.value() && project.value()->activeRevisionId == work.revisionId
-                            && project.value()->status == project::ProjectStatus::Active && loaded;
-                        if (trusted) for (const auto &record : loaded.value())
-                            if (record.enabled && record.rule.nodeId == work.nodeId
-                                && (!alarm::observationMono(record.rule)||work.mono||work.acknowledgement)
-                                && (work.channel ? record.rule.kind==alarm::AlarmConditionKind::ChannelConnectionLost
-                                    : work.connection ? record.rule.kind==alarm::AlarmConditionKind::NodeConnectionLost
-                                    : work.mono || work.acknowledgement || !alarm::connectionAlarm(record.rule))) rules.push_back(record.rule);
+                        retiredObservation = work.observationInput && project && project.value()
+                            && project.value()->status == project::ProjectStatus::Active
+                            && !project.value()->activeRevisionId.isEmpty()
+                            && project.value()->activeRevisionId != work.revisionId;
+                        if(retiredObservation)cancelled=true;
+                        else {
+                            const auto loaded = definitions->list(work.projectId, work.revisionId);
+                            trusted = project && project.value() && project.value()->activeRevisionId == work.revisionId
+                                && project.value()->status == project::ProjectStatus::Active && loaded;
+                            if (trusted) for (const auto &record : loaded.value())
+                                if (record.enabled && record.rule.nodeId == work.nodeId
+                                    && (!alarm::observationMono(record.rule)||work.mono||work.acknowledgement)
+                                    && (work.channel ? record.rule.kind==alarm::AlarmConditionKind::ChannelConnectionLost
+                                        : work.connection ? record.rule.kind==alarm::AlarmConditionKind::NodeConnectionLost
+                                        : work.mono || work.acknowledgement || !alarm::connectionAlarm(record.rule))) rules.push_back(record.rule);
+                        }
                     }
                     if (runtime && trusted) {
                         alarm::AlarmRuntimeProcessor processor(*runtime, m_state,
@@ -627,7 +639,7 @@ void AlarmPipeline::drain()
             }
         } catch (...) { if (work.cancel) { work.cancel(); cancelled = true; } }
         // A failed operation must not keep a broken connection for recovery.
-        if (!success) { projects.reset(); definitions.reset(); runtime.reset(); }
+        if (!success && !retiredObservation) { projects.reset(); definitions.reset(); runtime.reset(); }
         if (!success && !cancelled) failed(work.projectId, work.nodeId);
         {
             QMutexLocker lock(&m_mutex);

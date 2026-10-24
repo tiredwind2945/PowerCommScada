@@ -3,6 +3,7 @@
 #include <QTest>
 #include <functional>
 #include <future>
+#include <stdexcept>
 
 using namespace powercommscada;
 namespace {
@@ -66,9 +67,9 @@ public:
 };
 class Passwords final : public identity::IPasswordVerificationExecutor {
 public:
-    int created=0,verified=0;std::function<void()> duringCreation;
+    int created=0,verified=0;std::function<void()> duringVerification,duringCreation;
     identity::PasswordVerificationSubmission submit(QString password,identity::StoredPasswordHash stored)override{
-        ++verified;
+        ++verified;if(duringVerification)duringVerification();
         std::promise<identity::PasswordVerification> p;auto f=p.get_future();
         const auto valid=stored.derivedKey==QByteArray(32,'t')?QStringLiteral("temporary-password"):QStringLiteral("permanent-password");
         p.set_value(password==valid?identity::PasswordVerification::Match:identity::PasswordVerification::Mismatch);
@@ -104,6 +105,8 @@ private slots:
     void passwordMutationFenceStartsAfterVerification();
     void leaseLossStopsPasswordChangeAtEachStage_data();
     void leaseLossStopsPasswordChangeAtEachStage();
+    void lostLeaseAtEitherPasswordResultCannotMutate_data();
+    void lostLeaseAtEitherPasswordResultCannotMutate();
 };
 void TestFirstPasswordChange::restrictedSessionCanChangeOwnPasswordAndMustReauthenticate(){
     Fixture f;const auto first=f.login();const auto other=f.login();QVERIFY(first.succeeded());QVERIFY(other.succeeded());
@@ -167,9 +170,9 @@ void TestFirstPasswordChange::leaseLossStopsPasswordChangeAtEachStage_data()
 {
     QTest::addColumn<int>("failedObservation");
     QTest::newRow("before-old-password-kdf")<<1;
-    QTest::newRow("between-password-kdfs")<<2;
-    QTest::newRow("after-new-password-kdf")<<3;
-    QTest::newRow("before-password-write")<<4;
+    QTest::newRow("between-password-kdfs")<<4;
+    QTest::newRow("after-new-password-kdf")<<7;
+    QTest::newRow("before-password-write")<<8;
 }
 void TestFirstPasswordChange::leaseLossStopsPasswordChangeAtEachStage()
 {
@@ -182,8 +185,45 @@ void TestFirstPasswordChange::leaseLossStopsPasswordChangeAtEachStage()
     QCOMPARE(result.outcome,identity::PasswordChangeOutcome::ServiceUnavailable);
     QCOMPARE(observations,failedObservation);
     QCOMPARE(f.passwords.verified-verifiedBefore,failedObservation==1?0:1);
-    QCOMPARE(f.passwords.created,failedObservation<=2?0:1);
+    QCOMPARE(f.passwords.created,failedObservation<=4?0:1);
     QCOMPARE(f.accounts.changes,0);QCOMPARE(mutations,0);
+    QVERIFY(f.accounts.value.user.passwordChangeRequired);
+    QCOMPARE(f.accounts.value.password.derivedKey,QByteArray(32,'t'));
+    QVERIFY(!f.sessions.records.front().revokedAtUtc.isValid());
+}
+
+void TestFirstPasswordChange::lostLeaseAtEitherPasswordResultCannotMutate_data()
+{
+    QTest::addColumn<bool>("duringCreation");
+    QTest::addColumn<bool>("throws");
+    QTest::newRow("verify-result-false") << false << false;
+    QTest::newRow("verify-result-exception") << false << true;
+    QTest::newRow("create-result-false") << true << false;
+    QTest::newRow("create-result-exception") << true << true;
+}
+void TestFirstPasswordChange::lostLeaseAtEitherPasswordResultCannotMutate()
+{
+    QFETCH(bool, duringCreation);
+    QFETCH(bool, throws);
+    Fixture f; const auto login=f.login(); QVERIFY(login.succeeded());
+    bool leaseHeld=true; int fenceStarts=0;
+    if (duringCreation) f.passwords.duringCreation=[&]{leaseHeld=false;};
+    else f.passwords.duringVerification=[&]{leaseHeld=false;};
+    f.passwordChange.setAuthorizationLeaseVerifier([&] {
+        if (!leaseHeld && throws) throw std::runtime_error("test lease observation failed");
+        return leaseHeld;
+    });
+    f.passwordChange.setAuthorizationMutationFence([&]{++fenceStarts;return std::make_shared<int>(1);});
+    const auto rowVersion=f.accounts.value.user.rowVersion;
+    const auto authzVersion=f.accounts.value.user.authzVersion;
+    const auto result=f.passwordChange.change({login.success->issuedSession.rawToken,
+        "temporary-password","permanent-password",now});
+    QCOMPARE(result.outcome,identity::PasswordChangeOutcome::ServiceUnavailable);
+    QVERIFY(!leaseHeld);
+    QCOMPARE(f.accounts.changes,0); QCOMPARE(fenceStarts,0);
+    QCOMPARE(f.passwords.created,duringCreation?1:0);
+    QCOMPARE(f.accounts.value.user.rowVersion,rowVersion);
+    QCOMPARE(f.accounts.value.user.authzVersion,authzVersion);
     QVERIFY(f.accounts.value.user.passwordChangeRequired);
     QCOMPARE(f.accounts.value.password.derivedKey,QByteArray(32,'t'));
     QVERIFY(!f.sessions.records.front().revokedAtUtc.isValid());

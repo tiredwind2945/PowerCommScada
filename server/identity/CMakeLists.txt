@@ -37,6 +37,7 @@ target_sources(powercommscada_identity PRIVATE
     src/IdentityAdministration.cpp
     src/LoginAttemptLimiter.cpp
     src/PasswordHasher.cpp
+    src/PasswordFutureWait.h
     src/PasswordPolicy.cpp
     src/PasswordChangeService.cpp
     src/PasswordVerificationExecutor.cpp

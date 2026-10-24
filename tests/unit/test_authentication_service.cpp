@@ -1,11 +1,16 @@
 #include "powercommscada/identity/AuthenticationService.h"
+#include "powercommscada/identity/AuthorizationLeaseProof.h"
 
+#include <QElapsedTimer>
 #include <QMutex>
+#include <QThread>
 #include <QMutexLocker>
 #include <QTest>
 #include <QWaitCondition>
 
 #include <future>
+#include <stdexcept>
+#include <thread>
 
 using namespace powercommscada;
 
@@ -198,6 +203,26 @@ public:
     std::shared_ptr<std::promise<identity::PasswordVerification>> promise;
 };
 
+class SlowPasswordExecutor final : public identity::IPasswordVerificationExecutor
+{
+public:
+    ~SlowPasswordExecutor() override { if (job.joinable()) job.join(); }
+    identity::PasswordVerificationSubmission submit(
+        QString, identity::StoredPasswordHash) override
+    {
+        auto promise = std::make_shared<std::promise<identity::PasswordVerification>>();
+        auto future = promise->get_future();
+        job = std::thread([promise] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(
+                identity::AuthorizationLeaseProof::LifetimeMilliseconds + 300));
+            promise->set_value(identity::PasswordVerification::Match);
+        });
+        return {identity::PasswordVerificationSubmitStatus::Accepted, std::move(future)};
+    }
+private:
+    std::thread job;
+};
+
 class BlockingPepperProvider final : public identity::IPasswordPepperProvider
 {
 public:
@@ -256,6 +281,10 @@ private slots:
     void rejectsUnsafeReturnPathAndConcurrentAuthorizationChange();
     void mapsPasswordQueueTimeoutWithoutCreatingSession();
     void boundedPasswordExecutorRejectsWorkAboveCapacity();
+    void slowPasswordFutureKeepsOwnerLeaseProofAndCreatesSession();
+    void leaseFailureBeforePasswordResultCannotCreateSession_data();
+    void leaseFailureBeforePasswordResultCannotCreateSession();
+    void passwordWaitUsesOneDeadlineIncludingLeaseProbeTime();
 };
 
 void TestAuthenticationService::limitsAccountAndSourceWithIndependentBuckets()
@@ -494,6 +523,125 @@ void TestAuthenticationService::boundedPasswordExecutorRejectsWorkAboveCapacity(
     QVERIFY(first.result.wait_for(std::chrono::seconds(5))
             == std::future_status::ready);
     QCOMPARE(first.result.get(), identity::PasswordVerification::PepperUnavailable);
+}
+
+void TestAuthenticationService::slowPasswordFutureKeepsOwnerLeaseProofAndCreatesSession()
+{
+    FakeIdentityRepository identities;
+    FakeAuthorizationRepository authorizations;
+    FakeSessionRepository sessions;
+    SlowPasswordExecutor passwords;
+    identity::LoginAttemptLimiter attempts;
+    identity::AuthenticationPolicy policy;
+    policy.passwordVerificationTimeoutMilliseconds = 4000;
+    identity::AuthenticationService service(identities, authorizations, sessions,
+        passwords, attempts, passwordRecord('d'), workspaces(),
+        identity::PasswordHasher{}, identity::SessionTokenService{}, policy);
+    identity::AuthorizationLeaseProof proof;
+    proof.beginEpoch(); QVERIFY(proof.renew());
+    const auto epoch = proof.stamp();
+    auto *owner = QThread::currentThread();
+    int observations = 0;
+    bool allOnOwner = true;
+    // This domain-service test models successful observations. The real MySQL
+    // held-lock/KILL tests independently verify the production SQL callback.
+    service.setAuthorizationLeaseVerifier([&] {
+        ++observations;
+        allOnOwner = allOnOwner && QThread::currentThread() == owner;
+        return proof.renewFrom(identity::AuthorizationLeaseProof::observationStarted());
+    });
+    QElapsedTimer elapsed; elapsed.start();
+    const auto result = service.authenticate(request());
+    QVERIFY(result.succeeded());
+    QVERIFY(elapsed.elapsed() >= static_cast<qint64>(identity::AuthorizationLeaseProof::LifetimeMilliseconds));
+    QVERIFY(observations > 2);
+    QVERIFY(allOnOwner);
+    QCOMPARE(proof.stamp(), epoch);
+    QVERIFY(proof.usable(epoch));
+    QCOMPARE(sessions.createdCount, 1);
+}
+
+void TestAuthenticationService::leaseFailureBeforePasswordResultCannotCreateSession_data()
+{
+    QTest::addColumn<bool>("alreadyReady");
+    QTest::addColumn<bool>("throws");
+    QTest::addColumn<bool>("failInitially");
+    QTest::newRow("initial-probe-lost-lease") << true << false << true;
+    QTest::newRow("initial-probe-exception") << true << true << true;
+    QTest::newRow("ready-result-lost-lease") << true << false << false;
+    QTest::newRow("ready-result-probe-exception") << true << true << false;
+    QTest::newRow("pending-result-lost-lease") << false << false << false;
+    QTest::newRow("pending-result-probe-exception") << false << true << false;
+}
+
+void TestAuthenticationService::leaseFailureBeforePasswordResultCannotCreateSession()
+{
+    QFETCH(bool, alreadyReady);
+    QFETCH(bool, throws);
+    QFETCH(bool, failInitially);
+    FakeIdentityRepository identities;
+    FakeAuthorizationRepository authorizations;
+    FakeSessionRepository sessions;
+    ImmediatePasswordExecutor immediate;
+    PendingPasswordExecutor pending;
+    identity::IPasswordVerificationExecutor &passwords = alreadyReady
+        ? static_cast<identity::IPasswordVerificationExecutor &>(immediate)
+        : static_cast<identity::IPasswordVerificationExecutor &>(pending);
+    identity::LoginAttemptLimiter attempts;
+    identity::AuthenticationPolicy policy;
+    policy.passwordVerificationTimeoutMilliseconds = 1200;
+    identity::AuthenticationService service(identities, authorizations, sessions,
+        passwords, attempts, passwordRecord('d'), workspaces(),
+        identity::PasswordHasher{}, identity::SessionTokenService{}, policy);
+    int observations = 0;
+    service.setAuthorizationLeaseVerifier([&] {
+        if (++observations == 1 && !failInitially) return true;
+        if (throws) throw std::runtime_error("test lease observation failed");
+        return false;
+    });
+    const auto result = service.authenticate(request());
+    QCOMPARE(result.outcome, identity::AuthenticationOutcome::ServiceUnavailable);
+    QVERIFY(observations >= (failInitially ? 1 : 2));
+    QCOMPARE(sessions.createdCount, 0);
+    QVERIFY(!result.success);
+    if (!alreadyReady) {
+        QVERIFY(pending.promise);
+        pending.promise->set_value(identity::PasswordVerification::Match);
+        // A late successful KDF must not resume an already-rejected request.
+        QCOMPARE(sessions.createdCount, 0);
+    }
+}
+
+void TestAuthenticationService::passwordWaitUsesOneDeadlineIncludingLeaseProbeTime()
+{
+    FakeIdentityRepository identities;
+    FakeAuthorizationRepository authorizations;
+    FakeSessionRepository sessions;
+    PendingPasswordExecutor passwords;
+    identity::LoginAttemptLimiter attempts;
+    identity::AuthenticationPolicy policy;
+    policy.passwordVerificationTimeoutMilliseconds = 380;
+    identity::AuthenticationService service(identities, authorizations, sessions,
+        passwords, attempts, passwordRecord('d'), workspaces(),
+        identity::PasswordHasher{}, identity::SessionTokenService{}, policy);
+    QElapsedTimer elapsed; elapsed.start();
+    int observations = 0;
+    service.setAuthorizationLeaseVerifier([&] {
+        ++observations;
+        QThread::msleep(80);
+        // Bound a broken implementation which restarts its timeout per probe.
+        return elapsed.elapsed() < 1200;
+    });
+    const auto result = service.authenticate(request());
+    QCOMPARE(result.outcome, identity::AuthenticationOutcome::ServiceUnavailable);
+    QCOMPARE(result.diagnostic, identity::AuthenticationDiagnostic::PasswordVerificationTimedOut);
+    QVERIFY(elapsed.elapsed() >= policy.passwordVerificationTimeoutMilliseconds);
+    QVERIFY(elapsed.elapsed() < 1000);
+    QVERIFY(observations > 1);
+    QCOMPARE(sessions.createdCount, 0);
+    QVERIFY(passwords.promise);
+    passwords.promise->set_value(identity::PasswordVerification::Match);
+    QCOMPARE(sessions.createdCount, 0);
 }
 
 QTEST_APPLESS_MAIN(TestAuthenticationService)

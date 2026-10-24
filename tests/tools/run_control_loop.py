@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--mysql", default="mysql")
     parser.add_argument("--node", default="node")
     parser.add_argument("--with-repository-regression", action="store_true")
-    args = parser.parse_args()
+    args = run_minimal_loop.complete_arguments(parser.parse_args())
     batch2 = args.protocol_scenes or args.protocol_automatic or args.protocol_release
     if sum([args.protocol_automatic, args.protocol_release]) > 1:
         parser.error("Run automatic and release modes in separate disposable instances")

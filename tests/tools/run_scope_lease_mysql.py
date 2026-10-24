@@ -13,6 +13,9 @@ import time
 import urllib.error
 import urllib.request
 
+from installed_runtime import (product_environment, resolve_product_executable,
+                               validate_product_overrides)
+
 
 def free_port():
     with socket.socket() as reservation:
@@ -38,8 +41,9 @@ def healthy(port):
 
 
 def run(args):
+    validate_product_overrides()
     build = Path(args.build_dir).resolve()
-    executable = build / "server/app/powercommscada-server"
+    executable = resolve_product_executable("scada", build / "server/app/powercommscada-server")
     fixture = build / "tests/integration/powercommscada_integration_mysql_identity_maintenance"
     for file in (executable, fixture):
         if not file.is_file():
@@ -58,6 +62,7 @@ def run(args):
     logs = []
     mysql_client = None
     evidence = {"mysqlVersion": mysql_version,
+                "serverExecutable": str(executable),
                 "serverSha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
                 "realProcesses": True, "databaseCommitUnknownInjected": False}
     try:
@@ -117,6 +122,7 @@ def run(args):
             config.chmod(0o600)
             child_env = env.copy()
             child_env["SCOPE_LEASE_TEST_PEPPER"] = "p" * 32  # Disposable fixture only.
+            child_env = product_environment("scada", executable, child_env)
             log = (output / f"{label}.log").open("w")
             logs.append(log)
             process = subprocess.Popen([str(executable), "-c", str(config)], env=child_env,
@@ -166,6 +172,7 @@ def run(args):
         (output / "lease-process.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         print("PASS: real MySQL KILL, prepared guard invalidation, independent SCADA conflict, fail-closed exit and normal replacement stop")
     finally:
+        cleanup_completed = True
         for process in services:
             if process.poll() is None:
                 process.terminate()
@@ -174,6 +181,7 @@ def run(args):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=5)
+            cleanup_completed &= process.poll() is not None
         for log in logs:
             log.close()
         if mysql_server is not None and mysql_server.poll() is None:
@@ -185,7 +193,10 @@ def run(args):
             except subprocess.TimeoutExpired:
                 mysql_server.kill()
                 mysql_server.wait(timeout=5)
+        cleanup_completed &= mysql_server is None or mysql_server.poll() is not None
         shutil.rmtree(root)
+        evidence["cleanupCompleted"] = cleanup_completed
+        (output / "lease-process.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

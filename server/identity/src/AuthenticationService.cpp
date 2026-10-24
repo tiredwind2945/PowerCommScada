@@ -1,4 +1,5 @@
 #include "powercommscada/identity/AuthenticationService.h"
+#include "PasswordFutureWait.h"
 
 #include <chrono>
 #include <exception>
@@ -145,11 +146,14 @@ AuthenticationResult AuthenticationService::authenticate(
         return failure(AuthenticationOutcome::ServiceBusy,
                        AuthenticationDiagnostic::PasswordQueueFull);
     }
-    const auto waitStatus = verification.result.wait_for(std::chrono::milliseconds(
-        m_policy.passwordVerificationTimeoutMilliseconds));
-    if (waitStatus != std::future_status::ready) {
+    const auto waitStatus = detail::waitForPasswordFuture(verification.result,
+        std::chrono::milliseconds(m_policy.passwordVerificationTimeoutMilliseconds),
+        m_leaseVerifier);
+    if (waitStatus != detail::PasswordFutureWaitResult::Ready) {
         return failure(AuthenticationOutcome::ServiceUnavailable,
-                       AuthenticationDiagnostic::PasswordVerificationTimedOut);
+            waitStatus == detail::PasswordFutureWaitResult::TimedOut
+                ? AuthenticationDiagnostic::PasswordVerificationTimedOut
+                : AuthenticationDiagnostic::CredentialBackendUnavailable);
     }
 
     PasswordVerification passwordResult = PasswordVerification::DerivationFailed;

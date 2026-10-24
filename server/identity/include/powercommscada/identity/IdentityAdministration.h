@@ -169,6 +169,7 @@ public:
         PasswordPolicy passwordPolicy = {});
     AdministrationResult execute(AdministrationRequest request);
     void setAuthorizationMutationFence(AuthorizationMutationFence fence) { m_mutationFence = std::move(fence); }
+    void setAuthorizationLeaseVerifier(std::function<bool()> verifier) { m_leaseVerifier = std::move(verifier); }
 private:
     IIdentityAdministrationRepository &m_repository;
     SessionService &m_sessions;
@@ -177,6 +178,7 @@ private:
     std::function<QDateTime()> m_now;
     PasswordPolicy m_passwordPolicy;
     AuthorizationMutationFence m_mutationFence;
+    std::function<bool()> m_leaseVerifier;
 };
 
 bool validateSystemSubject(const SystemSubject &subject, QString *error = nullptr);

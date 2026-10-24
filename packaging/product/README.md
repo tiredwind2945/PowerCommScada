@@ -16,7 +16,7 @@ python3 packaging/product/deploy.py verify --package /absolute/path/to/package.t
 
 构建需要 Qt HttpServer/OpenSSL Crypto 等完整依赖，并找到 ABI 匹配的 QMYSQL 插件；可通过既有 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。节点仅安装 Forward 时不需要 SCADA 业务数据库、QMYSQL 或 SCADA 业务可执行文件。目标服务不需要 Node.js；部署工具使用 Python 3.10+ 与 Linux 运行依赖检查工具。
 
-当前 Framework App 0.8 与原发布锁/兼容矩阵 App 0.7 不一致，上例明确选择开发证据模式。`--development-evidence` 仍先执行严格版本/模型/契约摘要检查：严格成功时保留 `status=verified` 与 `releaseCompatibilityVerified=true`；仅在可报告的矩阵/版本/摘要差异时回退，记录实际结构输入、摘要及原因，标记 `status=development-evidence`、`releaseCompatibilityVerified=false`。本机当前 0.8/0.7 差异会走后者。只要传入此开发选项，`releaseEligible` 始终为 false；模型/协议声明或本仓共享包路径/peer关系等基础错误仍拒绝。不加该选项时默认严格兼容检查，该选项与 `--release` 互斥。精确 Framework Git 修订是正式 `--release` 的额外门禁，不与默认结构兼容检查混同。
+2026-10-24 开发包的 Framework App 为0.10，当前匹配矩阵为 `scada-0.1-forward-0.1-app-0.10-external-input1-model6`；实际严格结构检查为 `status=verified`，开发交付仍显式使用上例选项。早期App0.8与矩阵0.7不匹配属于当次环境。`--development-evidence` 仍先执行严格版本/模型/契约摘要检查：严格成功时保留 `status=verified` 与 `releaseCompatibilityVerified=true`；仅在可报告的矩阵/版本/摘要差异时回退，记录实际结构输入、摘要及原因，标记 `status=development-evidence`、`releaseCompatibilityVerified=false`。只要传入此开发选项，`releaseEligible` 始终为 false；模型/协议声明或本仓共享包路径/peer关系等基础错误仍拒绝。不加该选项时默认严格兼容检查，该选项与 `--release` 互斥。精确 Framework Git 修订是正式 `--release` 的额外门禁，不与默认结构兼容检查混同。
 
 正式 `--release` 继续要求完整已提交、干净且稳定的产品与 Framework 源码、精确 Framework 锁、Release 构建、已评审发布基线以及实际兼容/依赖验证，并重新构建 Web 资源。只有显式 `--release` 完成这些检查且使用 Release 配置后，才可能生成 `releaseEligible=true`；普通打包始终为 false。`development-migration` / `development-candidate` 不等于正式发布。签名与可信分发属于部署环境，SHA-256 检查不独立证明发布者身份。
 
@@ -85,3 +85,29 @@ LD_LIBRARY_PATH="$POWERCOMM_RELEASE/lib" QT_PLUGIN_PATH="$POWERCOMM_RELEASE/plug
 默认 `--mode user`，可使用具有相应权限的私有用户目录或临时测试目录。systemd 模式保留 `ProtectHome` / `PrivateTmp` 隔离，因此安装、配置和数据目录均禁止位于 `/home`、`/root`、`/tmp`、`/var/tmp` 或 `/run/user` 下；不通过放松单元隔离绕过路径限制。`--mode systemd` 的安装需要显式 `--provision-system` 才能创建/复用服务账号与注册单元，安装不启动服务；实际主机注册、账号权限、启停与重启本轮仍单列待验证，不因单元文件生成而宣称通过。Windows 仅同步统一预设和角色规则，构建/运行库/安装与服务管理实际待验证。
 
 当前不提供升级、回滚、自动数据库准备、证书签发、场景转换、配置归属接管或工程激活。已有 Forward 的归属维护沿[原流程](../../docs/forward/configuration-authority.md)，新部署入口不自动迁移它。实际结果、失败及未覆盖范围见[验证记录](../../docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。
+
+## 辅控开发包联合验收
+
+`tests/tools/run_unified_deployment.py` 在全新私有目录验收同一个归档的四角色安装，以及范围/租约、模板、双节点计算、离线观测恢复、两种历史来源、三种协议控制和消防/专业只读监视。每组使用独立临时MySQL和回环模拟装置，服务走安装树launcher，迁移及捕获走包内工具；构建目录仅提供测试fixture和模拟器。安装包的默认控制配置不变，隔离控制场景才显式开启。
+
+```sh
+python3 tests/tools/run_unified_deployment.py --package /absolute/path/to/package.tar.gz \
+  --build-dir .build/linux --browser /usr/bin/google-chrome \
+  --output-dir /absolute/new-protected-evidence-directory
+```
+
+执行环境需要原生MySQL8、Chrome、OpenSSL、Node/Playwright和带`cryptography`、`jsonschema`的Python；它不使用现有业务库。可通过`POWERCOMMSCADA_ACCEPTANCE_PYTHON`为CMake工具回归指定对应解释器。`--skip-browser`只生成明确未完成的安装部分报告，不作为联合通过。完整验收必须全部必需场景及进程/数据/秘密清理通过；结果、程序摘要、各轮失败和复验分别留存。
+
+`--cases`接受逗号分隔的场景名，供失败定位后的独立复验；每轮仍重新执行四角色安装。部分选择仅在所选场景、清理及输入稳定检查通过时退出0，报告的整体`passed/complete`仍为false。跨轮汇总必须逐场景绑定同一归档与manifest、各轮工具指纹及实际通过证据，后续通过才能关闭前轮对应失败；不能把部分报告的退出0当作全部通过。
+
+原Completed任务的中心重建与模板跨工程复用使用两个独立附验入口，同样要求实际安装程序和清理成功。`run_unified_deployment.py`的14个主场景通过不能代替这两项附验；本轮最终清单必须同时绑定三份同包结果。基线JSON包含实际归档路径、`sha256`、`manifestSha256`及`releaseEligible=false`；输出目录必须全新，未知结果仅查询原号，不自动重发。
+
+```sh
+python3 tests/tools/run_completed_after_commit_installed.py \
+  --baseline /absolute/path/to/candidate-baseline.json --build-dir .build/linux \
+  --output-dir /absolute/new-completed-evidence
+python3 tests/tools/template-cross-project/run.py --package /absolute/path/to/package.tar.gz \
+  --build-dir .build/linux --output-dir /absolute/new-template-reuse-evidence
+```
+
+全实例备份捕获可单独使用`run_package_snapshot_mysql.py --capture-only`，该入口验证当前schema45、55参与器、SELECT-only捕获及独立认证，不运行或授予全实例恢复/激活。现有完整恢复事务的独立版本门禁仍保持；安装和包认证成功均不能替代恢复资格。具体范围与实际结果见[辅控安装包联合验收记录](../../docs/architecture/辅控开发安装包联合验收-2026-10-24.md)。

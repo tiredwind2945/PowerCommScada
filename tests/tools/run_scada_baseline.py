@@ -57,7 +57,10 @@ def commands(args):
         ("alarm", runner("run_alarm_rule_mysql.py", "--runtime-test", "--recovery-test", "--anchor-test"), 300),
         ("event-history", runner("run_event_history_mysql.py"), 180),
         ("runtime-catalog", runner("run_runtime_catalog_mysql.py"), 180),
-        ("package-snapshot", runner("run_package_snapshot_mysql.py"), 240),
+        # Instance live restore remains a separately gated capability. This
+        # baseline checks the current-schema snapshot/export, not old restore
+        # transaction fixtures whose target schema is intentionally narrower.
+        ("package-snapshot", runner("run_package_snapshot_mysql.py", "--capture-only"), 240),
         ("soe", runner("run_forward_event_delivery_mysql.py"), 180),
         ("joint-browser", runner("run_minimal_loop.py", *browser, "--cad", "--equipment", "--forwarding", "--alarms", "--reconcile", "--package-capture"), 300),
         ("control-browser", runner("run_control_loop.py", *browser), 300),

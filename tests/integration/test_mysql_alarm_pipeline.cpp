@@ -1,6 +1,10 @@
 #include "powercommscada/app/AlarmPipeline.h"
+#include "powercommscada/app/RecoveryObservationComposition.h"
+#include "powercommscada/persistence/mysql/MySqlRecoveryObservationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include "powercommscada/project/Channel.h"
+#include "powercommscada/project/LogicalPoint.h"
 
 #include <QElapsedTimer>
 #include <atomic>
@@ -13,7 +17,9 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QScopeGuard>
 #include <QTest>
+#include <powercomm/forwardwire/RecoveryObservation.h>
 
 using namespace powercommscada;
 using namespace persistence::mysql;
@@ -47,7 +53,112 @@ class MySqlAlarmPipelineTest final : public QObject {
     Q_OBJECT
 private slots:
     void reusesWorkerConnectionsAndRechecksPublishedRevision();
+    void historicalObservationHandoffAndQueuedPublicationRetirement();
 };
+
+void MySqlAlarmPipelineTest::historicalObservationHandoffAndQueuedPublicationRetirement()
+{
+    namespace R=PowerComm::ForwardWire::Recovery;
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_alarm_pipeline_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+        QSKIP("A disposable alarm-pipeline MySQL database is required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="observation-handoff-test";options.backupConfirmed=true;
+    const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    const QString project="observation-handoff-project",node="observation-node",first="observation-v1",second="observation-v2",third="observation-v3";
+    const auto rawBatch=[&](QString envelopeRevision,QString originalRevision,QString stream,quint64 sequence=1){
+        QJsonObject context{{"projectId",project},{"nodeId",node},{"configRevision",originalRevision},{"captureId",stream+"-capture"},{"monotonicEpoch",stream+"-epoch"}};
+        QJsonObject record{{"schemaVersion",2},{"streamId",stream},{"sequence",QString::number(sequence)},{"context",context},{"kind","gap"},
+            {"storeSequence","0"},{"monotonicNanos","0"},{"point",QJsonValue::Null},{"reason",sequence==1?"captureStarted":"captureStopped"},{"fence",QJsonValue::Null}};
+        return QJsonObject{{"protocolVersion","1"},{"schemaVersion",2},{"messageType","RecoveryObservationBatch"},{"projectId",project},{"nodeId",node},
+            {"instanceId","current-forward-session"},{"configRevision",envelopeRevision},{"sessionEpoch","9"},{"streamId",stream},{"records",QJsonArray{record}}};
+    };
+    const QString connectionName="observation-handoff-fixture";
+    {
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName);fixture.setHostName(config.host);fixture.setPort(config.port);fixture.setDatabaseName(database);QVERIFY(fixture.open("root",{}));QSqlQuery sql(fixture);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES('observation-handoff-project','观测历史交接','active','observation-v1',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('observation-v1','observation-handoff-project',NULL,1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v2','observation-handoff-project','observation-v1',2,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v3','observation-handoff-project','observation-v2',3,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        powercommscada::project::Iec104ClientSettings channel;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";
+        alarm::AlarmRule currentRule;currentRule.projectId=project;currentRule.nodeId=node;currentRule.ruleId="handoff-alarm";currentRule.ruleVersion="v1";
+        currentRule.pointId="point-1";currentRule.bindingId="binding-1";currentRule.channelId="channel-1";currentRule.severity="warning";
+        // Published JSON carries an empty string, not a null QString. Match
+        // that exact rule identity when asking the live fingerprint gate.
+        currentRule.guidance=QStringLiteral("");
+        for(const auto &revision:{first,second,third}){
+            sql.prepare("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,'channel-1',?,'acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
+            sql.addBindValue(revision);sql.addBindValue(node);sql.addBindValue(QString::fromUtf8(powercommscada::project::encodeIec104ClientSettings(channel)));QVERIFY(sql.exec());
+            sql.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) VALUES(?,'point-1','single_point','handoff source','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
+            sql.addBindValue(revision);sql.addBindValue(QString::fromUtf8(powercommscada::project::encodeIec104InputBindings({{"binding-1","channel-1",1,1,true}})));QVERIFY(sql.exec());
+            currentRule.configRevision=revision;const auto encodedRule=alarm::encodeAlarmRule(currentRule);alarm::AlarmRule decodedRule;
+            QVERIFY(alarm::decodeAlarmRule(encodedRule,&decodedRule));QCOMPARE(alarm::alarmRuleFingerprint(currentRule),alarm::alarmRuleFingerprint(decodedRule));
+            auto conditions=QJsonDocument::fromJson(encodedRule).object();
+            for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})conditions.remove(key);
+            sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES(?,'handoff-alarm',?,'v1','point-1','binding-1','channel-1',1,1,?)");
+            sql.addBindValue(revision);sql.addBindValue(node);sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        }
+        const auto count=[&](const QString &table){QSqlQuery query(fixture);return query.exec("SELECT COUNT(*) FROM "+table+" WHERE project_id='observation-handoff-project'")&&query.next()?query.value(0).toLongLong():qint64(-1);};
+        app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=config.host;settings.mysql.port=config.port;settings.mysql.databaseName=database;settings.mysql.username="root";settings.mysql.allowEmptyPassword=true;
+        auto secrets=std::make_shared<app::EnvironmentSecretProvider>();int failures=0;std::atomic_int notifications{0};
+        app::AlarmPipeline pipeline(settings,secrets,[&](const QString &p,const QString &n){QCOMPARE(p,project);QCOMPARE(n,node);++failures;},nullptr,[&](const alarm::AlarmTransition &,quint64){++notifications;});
+        const auto persister=app::createMySqlRecoveryObservationPersister(settings,secrets,[&](const QJsonObject &batch){return pipeline.observeObservationBatch(batch);});
+        auto inboxResult=MySqlRecoveryObservationRepository::connect(config,{});QVERIFY(inboxResult);auto inbox=inboxResult.takeValue();
+        const auto initial=rawBatch(first,first,"handoff-old");QVERIFY(R::batch(initial));const auto initialReceipt=persister(R::encode(initial));QVERIFY(initialReceipt);QCOMPARE(initialReceipt->nextSequence,quint64(2));
+        QTRY_COMPARE(pipeline.pendingJobs(),0);QCOMPARE(pipeline.committedCount(),quint64(1));QCOMPARE(pipeline.cancelledCount(),quint64(0));QCOMPARE(failures,0);
+
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='observation-v2' WHERE project_id='observation-handoff-project'"));
+        auto historical=rawBatch(second,first,"handoff-old",2);auto oldObservation=historical["records"].toArray()[0].toObject();
+        oldObservation["kind"]="observation";oldObservation["reason"]="";oldObservation["storeSequence"]="1";oldObservation["monotonicNanos"]="1";
+        oldObservation["point"]=QJsonObject{{"pointId","point-1"},{"bindingId","binding-1"},{"channelId","channel-1"},{"sourceGeneration","1"},{"sequence","1"},{"value",QJsonObject{{"kind","singlePoint"},{"value",true}}},
+            {"quality",QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonObject{{"protocol","iec104"},{"bits","0"}}}}},{"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","100"},{"nanos",0}}}};
+        auto stopped=historical["records"].toArray()[0].toObject();stopped["sequence"]="3";stopped["storeSequence"]="1";stopped["monotonicNanos"]="1";
+        historical["records"]=QJsonArray{oldObservation,stopped};QVERIFY(R::batch(historical));
+        const auto historicalReceipt=persister(R::encode(historical));QVERIFY(historicalReceipt);QCOMPARE(historicalReceipt->streamId,QString("handoff-old"));QCOMPARE(historicalReceipt->nextSequence,quint64(4));QVERIFY(!historicalReceipt->checkpointId.isEmpty());
+        QCOMPARE(pipeline.pendingJobs(),0);QCOMPARE(pipeline.committedCount(),quint64(1));QCOMPARE(pipeline.cancelledCount(),quint64(0));QCOMPARE(pipeline.failureCount(),quint64(0));
+        const auto historicalHead=inbox->stream(u"handoff-old");QVERIFY(historicalHead&&historicalHead.value());QCOMPARE(historicalHead.value()->context,historical["records"].toArray()[0].toObject()["context"].toObject());QVERIFY(historicalHead.value()->captureClosed);QCOMPARE(historicalHead.value()->consumerNextSequence,quint64(0));QCOMPARE(historicalHead.value()->consumerRowVersion,quint64(0));
+        const auto historicalRows=inbox->read(u"handoff-old",0,10);QVERIFY(historicalRows);QCOMPARE(historicalRows.value().size(),3);QCOMPARE(R::encode(historicalRows.value()[1].toObject()),R::encode(oldObservation));QCOMPARE(R::encode(historicalRows.value().last().toObject()),R::encode(stopped));
+        QCOMPARE(count("alarm_transitions"),qint64(0));QCOMPARE(count("observation_mono_heads"),qint64(0));QCOMPARE(count("control_commands"),qint64(0));QCOMPARE(notifications.load(),0);
+        qInfo("Verified historical raw prefix persisted under original context with exact durable receipt and no live job");
+
+        // Persist first, then hold the actual worker's project SELECT until a
+        // different active revision is committed. No scheduler timing guess.
+        const auto queued=rawBatch(second,second,"handoff-queued");const auto archiveOnly=app::createMySqlRecoveryObservationPersister(settings,secrets);const auto queuedReceipt=archiveOnly(R::encode(queued));QVERIFY(queuedReceipt);
+        bool locked=false;const auto unlock=qScopeGuard([&]{if(locked){QSqlQuery release(fixture);(void)release.exec("UNLOCK TABLES");}});
+        QVERIFY(sql.exec("LOCK TABLES projects WRITE"));locked=true;
+        QVERIFY(pipeline.observeObservationBatch(queued));
+        const auto waitingForProject=[&]{QSqlQuery probe(fixture);probe.prepare("SELECT COUNT(*) FROM information_schema.processlist WHERE DB=? AND STATE LIKE '%lock%' AND INFO LIKE '%projects%'");probe.addBindValue(database);return probe.exec()&&probe.next()&&probe.value(0).toInt()>0;};
+        QTRY_VERIFY_WITH_TIMEOUT(waitingForProject(),3000);QCOMPARE(pipeline.pendingJobs(),1);
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='observation-v3' WHERE project_id='observation-handoff-project'"));QVERIFY(sql.exec("UNLOCK TABLES"));locked=false;
+        QTRY_COMPARE(pipeline.pendingJobs(),0);QCOMPARE(pipeline.cancelledCount(),quint64(1));QCOMPARE(pipeline.committedCount(),quint64(1));QCOMPARE(pipeline.failureCount(),quint64(0));QCOMPARE(failures,0);QCOMPARE(notifications.load(),0);
+        const auto queuedHead=inbox->stream(u"handoff-queued");QVERIFY(queuedHead&&queuedHead.value());QCOMPARE(queuedHead.value()->nextSequence,queuedReceipt->nextSequence);QCOMPARE(queuedHead.value()->consumerNextSequence,quint64(0));QCOMPARE(queuedHead.value()->consumerRowVersion,quint64(0));
+        QCOMPARE(count("alarm_transitions"),qint64(0));QCOMPARE(count("observation_mono_heads"),qint64(0));QCOMPARE(count("control_commands"),qint64(0));
+        qInfo("Verified queued raw work retired after an observed publication change without live checkpoint or node failure");
+
+        const auto current=rawBatch(third,third,"handoff-current");QVERIFY(persister(R::encode(current)));QTRY_COMPARE(pipeline.pendingJobs(),0);QCOMPARE(pipeline.committedCount(),quint64(2));QCOMPARE(pipeline.cancelledCount(),quint64(1));
+        // Current trusted point processing still runs the real published rule.
+        // The historical true value above could not produce this activation.
+        auto currentSnapshot=snapshot(third);currentSnapshot.identity.projectId=project;currentSnapshot.identity.nodeId=node;
+        QVERIFY(pipeline.boundary(std::make_shared<realtime::PointPartitionSnapshot>(currentSnapshot)));QTRY_COMPARE(pipeline.pendingJobs(),0);QCOMPARE(pipeline.committedCount(),quint64(3));
+        auto currentLive=batch(1,third);currentLive.identity.projectId=project;currentLive.identity.nodeId=node;currentLive.updates[0].point.value=true;
+        QVERIFY(pipeline.live(currentLive));QTRY_COMPARE(pipeline.pendingJobs(),0);QTRY_COMPARE(notifications.load(),1);QCOMPARE(pipeline.committedCount(),quint64(4));QVERIFY(pipeline.current(currentRule));
+        QCOMPARE(count("alarm_transitions"),qint64(1));QCOMPARE(count("control_commands"),qint64(0));
+        QVERIFY(sql.exec("RENAME TABLE project_alarm_rules TO handoff_unavailable_rules"));
+        const auto unavailable=rawBatch(third,third,"handoff-db-error");QVERIFY(pipeline.observeObservationBatch(unavailable));QTRY_COMPARE(pipeline.pendingJobs(),0);QVERIFY(sql.exec("RENAME TABLE handoff_unavailable_rules TO project_alarm_rules"));QTRY_COMPARE(failures,1);QCOMPARE(pipeline.cancelledCount(),quint64(1));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id=NULL,project_status='pending_activation' WHERE project_id='observation-handoff-project'"));
+        QVERIFY(pipeline.observeObservationBatch(rawBatch(third,third,"handoff-no-active")));QTRY_COMPARE(pipeline.pendingJobs(),0);QTRY_COMPARE(failures,2);QCOMPARE(pipeline.cancelledCount(),quint64(1));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='observation-v2',project_status='disabled' WHERE project_id='observation-handoff-project'"));
+        QVERIFY(pipeline.observeObservationBatch(rawBatch(third,third,"handoff-disabled-project")));QTRY_COMPARE(pipeline.pendingJobs(),0);QTRY_COMPARE(failures,3);QCOMPARE(pipeline.cancelledCount(),quint64(1));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='observation-v3',project_status='active' WHERE project_id='observation-handoff-project'"));
+        auto invalidSource=rawBatch(third,third,"handoff-wrong-source");auto invalidRecord=invalidSource["records"].toArray()[0].toObject();invalidRecord["sequence"]="2";invalidRecord["kind"]="observation";invalidRecord["reason"]="";invalidRecord["storeSequence"]="1";invalidRecord["monotonicNanos"]="1";
+        invalidRecord["point"]=QJsonObject{{"pointId","not-published"},{"bindingId","not-published-binding"},{"channelId","not-published-channel"},{"sourceGeneration","1"},{"sequence","1"},{"value",QJsonObject{{"kind","singlePoint"},{"value",true}}},
+            {"quality",QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonObject{{"protocol","IEC104"},{"bits","0"}}}}},{"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","100"},{"nanos",0}}}};
+        invalidSource["records"]=QJsonArray{invalidRecord};QVERIFY(R::batch(invalidSource));QVERIFY(!persister(R::encode(invalidSource)));QCOMPARE(pipeline.pendingJobs(),0);QCOMPARE(pipeline.cancelledCount(),quint64(1));
+        auto disabledSettings=settings;disabledSettings.enabled=false;app::AlarmPipeline disabled(disabledSettings,secrets,{});QVERIFY(!disabled.observeObservationBatch(historical));QCOMPARE(disabled.pendingJobs(),0);
+        QCOMPARE(count("alarm_transitions"),qint64(1));QCOMPARE(count("observation_mono_heads"),qint64(0));QCOMPARE(count("control_commands"),qint64(0));QCOMPARE(notifications.load(),1);
+        QCOMPARE(pipeline.committedCount(),quint64(4));QCOMPARE(pipeline.failureCount(),quint64(3));pipeline.stop();QVERIFY(!pipeline.observeObservationBatch(historical));inbox.reset();
+        qInfo("Verified current raw path still executes while SQL, no-active, disabled-project and source failures remain closed");
+    }
+    QSqlDatabase::removeDatabase(connectionName);
+}
 
 void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision()
 {

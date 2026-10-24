@@ -7,7 +7,9 @@
 #include "powercommscada/identity/PasswordVerificationExecutor.h"
 #include "powercommscada/identity/WorkspaceAccess.h"
 
+#include <functional>
 #include <optional>
+#include <utility>
 
 namespace powercommscada::identity {
 
@@ -106,6 +108,7 @@ public:
         AuthenticationPolicy policy = {});
 
     AuthenticationResult authenticate(AuthenticationRequest request);
+    void setAuthorizationLeaseVerifier(std::function<bool()> verifier) { m_leaseVerifier = std::move(verifier); }
 
 private:
     bool policyIsValid() const;
@@ -125,6 +128,7 @@ private:
     SessionTokenService m_sessionTokens;
     AuthenticationPolicy m_policy;
     WorkspaceAccess m_workspaceAccess;
+    std::function<bool()> m_leaseVerifier;
 };
 
 }  // namespace powercommscada::identity
