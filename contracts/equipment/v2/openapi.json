@@ -11,7 +11,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/runtimeResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -40,6 +47,46 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parentId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ]
@@ -51,7 +98,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/runtimeResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -80,6 +134,14 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "equipmentId",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ]
@@ -91,7 +153,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/assignmentResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -121,6 +190,38 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
             }
+          },
+          {
+            "in": "query",
+            "name": "revisionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pointId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       },
@@ -129,7 +230,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/operationResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -168,7 +276,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/planResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -199,6 +314,46 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "getScopeChangePlan",
+        "description": "Current project engineering read or project IAM reviewer; IAM-only review excludes full candidate graph.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized review projection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/planResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Plan unavailable"
+          }
+        }
       }
     },
     "/api/v2/equipment/scope-change-confirmations": {
@@ -207,7 +362,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/planResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -246,7 +408,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/installationResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -278,6 +447,38 @@
             }
           }
         ]
+      },
+      "post": {
+        "operationId": "recoverCommittedScopeInstallation",
+        "description": "Reconstruct center caches only after the original publication and matching security head are durably completed. Does not prepare, activate or resend node configuration. Current project.publish, Origin and CSRF required. Poll GET installation after accepted or unknown response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "equipment-scope.schema.json#/$defs/installationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Cache installation queued; runtimeReady remains false until all current snapshots validate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/installationResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Original task/head not committed consistently."
+          },
+          "503": {
+            "description": "Closed, unavailable or response result unknown; query original publication and installation."
+          }
+        }
       }
     },
     "/api/v2/equipment/operations": {
@@ -286,7 +487,14 @@
         "description": "Current Cookie authorization; writes also require exact Origin and X-CSRF-Token. See README.md for complete authorization and bounded query semantics.",
         "responses": {
           "200": {
-            "description": "Current authorized result; no execution qualification"
+            "description": "Current authorized result; no execution qualification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "equipment-scope.schema.json#/$defs/operationResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request"
@@ -315,6 +523,14 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "operationId",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ]

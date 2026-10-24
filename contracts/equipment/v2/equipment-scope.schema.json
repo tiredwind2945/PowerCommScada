@@ -186,6 +186,478 @@
         "loading",
         "unavailable"
       ]
+    },
+    "installationRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "publicationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "publicationId"
+      ]
+    },
+    "installationResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string"
+        },
+        "scopeGraphVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "iamVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "state": {
+          "$ref": "#/$defs/installationState"
+        },
+        "runtimeReady": {
+          "type": "boolean"
+        },
+        "pendingPublicationId": {
+          "type": "string"
+        },
+        "publicationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "accepted": {
+          "const": true
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "scopeGraphVersion",
+        "iamVersion",
+        "state",
+        "runtimeReady",
+        "pendingPublicationId"
+      ]
+    },
+    "assignmentResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "assignmentRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "nextCursor": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "assignments": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pointId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "ownerType": {
+                "enum": [
+                  "unassigned",
+                  "station",
+                  "area",
+                  "equipment"
+                ]
+              },
+              "ownerId": {
+                "type": "string"
+              },
+              "rowVersion": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": [
+              "pointId",
+              "name",
+              "ownerType",
+              "ownerId",
+              "rowVersion"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "revisionRowVersion",
+        "assignmentRowVersion",
+        "nextCursor",
+        "assignments"
+      ]
+    },
+    "operationResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "actorUserId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "kind": {
+          "enum": [
+            "assignments.saved",
+            "plan.prepared",
+            "plan.confirmed",
+            "installed"
+          ]
+        },
+        "planId": {
+          "type": "string"
+        },
+        "assignmentRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "scopeGraphVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "requestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "contentSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "operationId",
+        "actorUserId",
+        "kind",
+        "planId",
+        "assignmentRowVersion",
+        "revisionRowVersion",
+        "scopeGraphVersion",
+        "requestSha256",
+        "contentSha256",
+        "createdAt",
+        "replayed"
+      ]
+    },
+    "planResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "planId",
+        "state",
+        "rowVersion",
+        "contentSha256",
+        "expansionRequired",
+        "expandedPermissions",
+        "expansions",
+        "createdAt",
+        "expiresAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "planId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "actorUserId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "state": {
+          "enum": [
+            "prepared",
+            "confirmed",
+            "installed",
+            "expired"
+          ]
+        },
+        "graph": {
+          "type": "object"
+        },
+        "expansionRequired": {
+          "type": "boolean"
+        },
+        "expandedPermissions": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "string"
+          }
+        },
+        "expansions": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "subjectType": {
+                "type": "string"
+              },
+              "subjectId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              },
+              "bindingId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              },
+              "permission": {
+                "type": "string"
+              },
+              "resourceType": {
+                "type": "string"
+              },
+              "resourceId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              }
+            },
+            "required": [
+              "subjectType",
+              "subjectId",
+              "bindingId",
+              "permission",
+              "resourceType",
+              "resourceId"
+            ]
+          }
+        },
+        "confirmedBy": {
+          "type": "string"
+        },
+        "confirmedSessionId": {
+          "type": "string"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "directoryRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "assignmentRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "iamVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "scopeGraphVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "confirmedAuthzVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "contentSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "runtimeResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        },
+        "scopeGraphVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "projectionOnly": {
+          "const": true
+        },
+        "projectScheme": {
+          "enum": [
+            "custom",
+            "auxiliary",
+            "central"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "directory": {
+          "type": "object",
+          "required": [
+            "schemaVersion",
+            "projectId",
+            "stations",
+            "areas",
+            "equipment"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            "stations": {
+              "type": "array",
+              "maxItems": 2000
+            },
+            "areas": {
+              "type": "array",
+              "maxItems": 2000
+            },
+            "equipment": {
+              "type": "array",
+              "maxItems": 100
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "scopeGraphVersion",
+        "rowVersion",
+        "revisionRowVersion",
+        "projectionOnly",
+        "projectScheme",
+        "items",
+        "nextCursor",
+        "directory"
+      ]
     }
   }
 }

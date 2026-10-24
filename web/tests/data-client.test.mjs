@@ -31,6 +31,15 @@ test('history directory asks for history purpose without edit or realtime grants
   const body = await client.points({projectId: 'project', limit: 8});
   assert.equal(body.points[0].sourceStatus, 'archived');assert.match(calls[0].url, /purpose=history/);assert.equal(calls[0].options.credentials, 'same-origin');assert.equal(calls[0].options.cache, 'no-store');
 });
+test('equipment project discovery uses its own purpose and rejects a point-directory response', async () => {
+  let requested;
+  const body = {schemaVersion: 1, purpose: 'equipment', projects: [{projectId: 'project', name: '设备只读工程', status: 'active', activeRevisionId: 'revision'}], nextAfterProjectId: null};
+  const client = createDataClient({purpose: 'equipment'}, async url => {requested = url; return response(body);});
+  assert.equal((await client.projects()).projects[0].projectId, 'project');
+  assert.match(requested, /purpose=equipment/);
+  body.purpose = 'realtime';
+  await assert.rejects(client.projects(), /范围/);
+});
 test('catalog client rejects wrong project, active version and repeated point identities', async () => {
   const base = {schemaVersion: 1, projectId: 'project', purpose: 'realtime', activeRevisionId: 'revision', points: [metadata], nextAfterPointId: null};
   for (const mutation of [body => {body.projectId = 'other';}, body => {body.activeRevisionId = 'old';}, body => {body.points.push(metadata);}]) {

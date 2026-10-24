@@ -61,7 +61,7 @@ test('updates send exact CAS and retain same-row subject role and scope bindings
   const client = createIdentityClient({projectId, csrfToken: 'csrf'}, async (url, options) => {payload = JSON.parse(options.body); return response(page('bindings', [{...value, rowVersion: '9007199254740994'}]));});
   await client.save('bindings', value, {expectedRowVersion: metadata.rowVersion});
   assert.equal(payload.expectedRowVersion, metadata.rowVersion); assert.equal(payload.operation, 'updateBinding');
-  assert.deepEqual(payload.binding, {bindingId: 'binding-1', subjectType: 'human_user', subjectId: 'user-1', roleId: 'role-1', scopeType: 'station', scopeId: 'station-1', validFrom: '', validUntil: '', enabled: false});
+  assert.deepEqual(payload.binding, {bindingId: 'binding-1', subjectType: 'human_user', subjectId: 'user-1', roleId: 'role-1', scopeType: 'station', scopeId: 'station-1', scopeMatchPolicy: 'exact_v1', validFrom: '', validUntil: '', enabled: false});
   assert.equal(Object.hasOwn(payload, 'password'), false);
 });
 
@@ -314,4 +314,20 @@ test('binding selectors use authorized names and explicitly load real published 
   const missing = render(NamePicker, {label: '角色', value: 'role-original', items: [], currentLabel: '原登记角色', onChange() {}}); assert.match(missing, /原登记角色/);
   const scope = render(ScopePicker, {context: {projectId}, value: binding(), onChange() {}});
   assert.match(scope, /读取已发布资源/); assert.match(scope, /高级：按范围标识核对/); assert.doesNotMatch(scope, /测试站点|模拟设备|设备正常/);
+});
+
+
+test('scope policy is explicit, old responses default exact, and inherited policy is limited to hierarchy scopes', () => {
+  assert.equal(freshEntity('bindings', projectId, 'new-binding').scopeMatchPolicy, 'exact_v1');
+  assert.equal(entityPayload('bindings', binding()).scopeMatchPolicy, 'exact_v1');
+  const inherited = {...binding(), scopeMatchPolicy: 'descendant_read_v1'};
+  assert.equal(entityPayload('bindings', inherited).scopeMatchPolicy, 'descendant_read_v1');
+  assert.equal(validatePage(page('bindings', [inherited]), 'bindings', projectId), true);
+  assert.equal(validateMutation('bindings', inherited, projectId, '', false), '');
+  for (const scopeType of ['project', 'point']) {
+    const invalid = {...inherited, scopeType, scopeId: scopeType === 'project' ? projectId : 'point-1'};
+    assert.equal(validatePage(page('bindings', [invalid]), 'bindings', projectId), false);
+    assert.match(validateMutation('bindings', invalid, projectId, '', false), /祖先只读/);
+  }
+  assert.equal(validatePage(page('bindings', [{...inherited, scopeMatchPolicy: 'descendant_write_v1'}]), 'bindings', projectId), false);
 });

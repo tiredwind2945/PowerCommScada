@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {createEquipmentClient} from '../equipment/client.mjs';
+import {createEquipmentScopeClient} from '../equipment/scope-client.mjs';
 import {EquipmentProjectPicker} from '../equipment/EquipmentUI.jsx';
 import {createDataClient} from '../data/client.mjs';
 import {ScreenRuntime} from '../screens/ScreenRuntime.jsx';
@@ -9,7 +9,7 @@ export function MonitorRuntime({context}){
   const [projectId,setProjectId]=useState(context.projectId||''),[name,setName]=useState(''),[projects,setProjects]=useState(null),[after,setAfter]=useState(''),[trail,setTrail]=useState([]),[projectBusy,setProjectBusy]=useState(false);
   const [profile,setProfile]=useState(null),[choice,setChoice]=useState(''),[refresh,setRefresh]=useState(0),[message,setMessage]=useState(''),[forbidden,setForbidden]=useState(false),[foreground,setForeground]=useState(!globalThis.document?.hidden);
   const callbacks=useRef(context);callbacks.current=context;
-  const visible=context.visible&&foreground,projectClient=useMemo(()=>createDataClient({purpose:'realtime'}),[]),client=useMemo(()=>createEquipmentClient({projectId}),[projectId]);
+  const visible=context.visible&&foreground,projectClient=useMemo(()=>createDataClient({purpose:'equipment'}),[]),client=useMemo(()=>createEquipmentScopeClient({projectId}),[projectId]);
   useEffect(()=>{if(context.projectId!==undefined)setProjectId(context.projectId);},[context.projectId]);
   useEffect(()=>{setProfile(null);setChoice('');setForbidden(false);setMessage('');},[projectId]);
   useEffect(()=>{const change=()=>{setForeground(!globalThis.document.hidden);setProfile(null);};globalThis.document?.addEventListener('visibilitychange',change);return()=>globalThis.document?.removeEventListener('visibilitychange',change);},[]);
@@ -23,7 +23,7 @@ export function MonitorRuntime({context}){
     // module/location selection. Project/visibility changes and read failures
     // still clear the profile; all refresh requests keep their authorization.
     setForbidden(false);if(!visible||!projectId){setProfile(null);return;}let stopped=false,inflight=false;const controller=new AbortController();
-    async function load(){if(stopped||inflight)return;inflight=true;try{const result=await client.published(controller.signal);if(stopped)return;setProfile(previous=>previous?.revisionId===result.revisionId&&previous?.rowVersion===result.rowVersion&&previous?.projectScheme===result.projectScheme?previous:result);setForbidden(false);setMessage('');}
+    async function load(){if(stopped||inflight)return;inflight=true;try{const result=await client.runtimePublished(controller.signal);if(stopped)return;setProfile(previous=>previous?.revisionId===result.revisionId&&previous?.rowVersion===result.rowVersion&&previous?.scopeGraphVersion===result.scopeGraphVersion&&previous?.projectScheme===result.projectScheme?previous:result);setForbidden(false);setMessage('');}
       catch(error){if(!stopped){setProfile(null);setForbidden(error.status===403);setMessage(error.status===403?'当前无权读取设备业务页面，可使用获授权的图元画面。':error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}}finally{inflight=false;}}
     void load();const timer=setInterval(()=>void load(),15000);return()=>{stopped=true;clearInterval(timer);controller.abort();};
   },[client,visible,refresh,context.refreshVersion]);

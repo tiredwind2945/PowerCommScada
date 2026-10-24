@@ -2,17 +2,99 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercommscada.local/contracts/http/v1/runtime-catalog-query.schema.json",
   "title": "Runtime catalog decoded query (route-specific keys constrained by server)",
-  "type": "object", "additionalProperties": false, "required": ["purpose"],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "purpose"
+  ],
   "properties": {
-    "purpose": {"enum": ["realtime", "history"]},
-    "projectId": {"$ref": "realtime-point-set-query.schema.json#/$defs/id"},
-    "q": {"type": "string", "maxLength": 128},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-    "afterProjectId": {"$ref": "realtime-point-set-query.schema.json#/$defs/id"},
-    "afterChannelKey": {"type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_-]+$"},
-    "afterPointId": {"$ref": "realtime-point-set-query.schema.json#/$defs/id"},
-    "exactPointId": {"$ref": "realtime-point-set-query.schema.json#/$defs/id"},
-    "channelKey": {"type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_-]+$"},
-    "expectedActiveRevisionId": {"$ref": "realtime-point-set-query.schema.json#/$defs/id"}
-  }
+    "purpose": {
+      "enum": [
+        "realtime",
+        "history",
+        "equipment"
+      ]
+    },
+    "projectId": {
+      "$ref": "realtime-point-set-query.schema.json#/$defs/id"
+    },
+    "q": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "afterProjectId": {
+      "$ref": "realtime-point-set-query.schema.json#/$defs/id"
+    },
+    "afterChannelKey": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "afterPointId": {
+      "$ref": "realtime-point-set-query.schema.json#/$defs/id"
+    },
+    "exactPointId": {
+      "$ref": "realtime-point-set-query.schema.json#/$defs/id"
+    },
+    "channelKey": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "expectedActiveRevisionId": {
+      "$ref": "realtime-point-set-query.schema.json#/$defs/id"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "equipment"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "projectId"
+              ]
+            },
+            {
+              "required": [
+                "afterChannelKey"
+              ]
+            },
+            {
+              "required": [
+                "afterPointId"
+              ]
+            },
+            {
+              "required": [
+                "exactPointId"
+              ]
+            },
+            {
+              "required": [
+                "channelKey"
+              ]
+            },
+            {
+              "required": [
+                "expectedActiveRevisionId"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
 }

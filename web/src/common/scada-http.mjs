@@ -1,3 +1,4 @@
+import {invalidateAuthorityViews} from '../../app/authority-events.mjs';
 export class ScadaApiError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
@@ -13,7 +14,10 @@ export function createScadaRequester(fetcher = globalThis.fetch, {timeoutMs = 15
       const response = await fetcher(url, {credentials: 'same-origin', cache: 'no-store', ...options, signal: controller.signal});
       let body;
       try {body = await response.json();} catch {throw new ScadaApiError(response.ok ? 502 : response.status, '服务返回格式异常，请重新读取核验。');}
-      if (!response.ok) throw new ScadaApiError(response.status, body.message || '草稿请求失败，请重新读取核验。', body.code);
+      if (!response.ok) {
+        if (['SCOPE_CHANGED','SCOPE_RESULT_UNKNOWN','EQUIPMENT_SCOPE_CLOSED','EQUIPMENT_SCOPE_CURSOR_CHANGED'].includes(body.code)) invalidateAuthorityViews();
+        throw new ScadaApiError(response.status, body.message || '草稿请求失败，请重新读取核验。', body.code);
+      }
       return body;
     } catch (error) {
       if (error instanceof ScadaApiError) throw error;

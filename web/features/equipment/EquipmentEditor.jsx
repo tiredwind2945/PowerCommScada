@@ -1,3 +1,4 @@
+import {EquipmentScopeEditor} from './EquipmentScopeEditor.jsx';
 import {monitoringProfile} from '../auxiliary/monitoring.mjs';
 import {MonitoringImport} from '../auxiliary/MonitoringImport.jsx';
 import {MonitoringEditor} from '../auxiliary/MonitoringEditor.jsx';
@@ -19,6 +20,7 @@ const ids={stations:'stationId',areas:'areaId',equipment:'equipmentId'};
 export function EquipmentEditor({context}){
   const [page,setPage]=useState(null),[directory,setDirectory]=useState(null),[baseline,setBaseline]=useState(''),[selection,setSelection]=useState(null),[points,setPoints]=useState([]),[pointCursor,setPointCursor]=useState(''),[pointVersion,setPointVersion]=useState('');
   const [busy,setBusy]=useState(false),[conflict,setConflict]=useState(false),[unknown,setUnknown]=useState(()=>readPendingEquipmentOperation(context)),[message,setMessage]=useState('选择工程草稿后建立站点与设备。'),[typeChange,setTypeChange]=useState(null);
+  const [scopeDirty,setScopeDirty]=useState(false);
   const [checkEvidence,setCheckEvidence]=useState(null);
   const detailRef=useRef(null),checkingRef=useRef(null);
   const catalogScope=JSON.stringify([context.projectId,context.revisionId,context.actorUserId,context.epoch,context.refreshVersion]);
@@ -28,7 +30,7 @@ export function EquipmentEditor({context}){
   const channelsClient=useMemo(()=>createScadaChannelClient(context),[context.projectId,context.revisionId,context.csrfToken]);
   useEffect(()=>{setCheckEvidence(null);setPoints([]);setPointVersion('');setPointCursor('');if(checkingRef.current){serial.current++;checkingRef.current.abort();checkingRef.current=null;setBusy(false);setPoints([]);setPointVersion('');setPointCursor('');}},[client,context.visible,context.refreshVersion,context.epoch,context.actorUserId]);
   const dirty=!!directory && JSON.stringify(directory)!==baseline;
-  useEffect(()=>{callbacks.current.onPendingChange?.(dirty || !!unknown);},[dirty,unknown]);
+  useEffect(()=>{callbacks.current.onPendingChange?.(dirty || !!unknown || policyDirty || !!policyReference || scopeDirty);},[dirty,unknown,policyDirty,policyReference,scopeDirty]);
   useEffect(()=>()=>{serial.current++;controller.current?.abort();callbacks.current.onPendingChange?.(false);},[]);
   useEffect(()=>{if(!context.visible){serial.current++;controller.current?.abort();setBusy(false);setCheckEvidence(null);setPoints([]);setPointVersion('');setPointCursor('');return;}if(context.projectId && context.revisionId && !dirty && !unknown)void load();},[client,context.visible,context.refreshVersion]);
   useEffect(()=>{if(!dirty && !unknown)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,unknown]);
@@ -92,10 +94,13 @@ export function EquipmentEditor({context}){
     if(definition.type==='bool' || definition.type==='enum')return <select aria-label={`${definition.name}的值`} disabled={!editable} value={value===undefined?'':String(value)} onChange={event=>change(event.target.value===''?undefined:definition.type==='bool'?event.target.value==='true':event.target.value)}><option value="">未填写</option>{definition.type==='bool'?<><option value="false">假</option><option value="true">真</option></>:definition.enumOptions.map(option=><option key={option.key} value={option.key}>{option.label}</option>)}</select>;
     return <div className="pc-equipment-value"><input aria-label={`${definition.name}的值`} disabled={!editable} type={definition.type==='date'?'date':'text'} placeholder={definition.type==='datetime'?'2026-10-13T00:00:00.000Z':record?'':'未填写'} value={value ?? ''} onChange={event=>change(event.target.value)} maxLength={definition.type==='text'?(definition.maxLength || 256):64}/><button type="button" disabled={!editable || !record} onClick={()=>change(undefined)}>清空</button></div>;
   }
-  return <section className="pc-equipment-panel" aria-label="站点与设备草稿"><header><div><h2>站点与设备</h2><p>组织业务设备，复用采集点位；当前切片采用手工设备定义。</p></div><div className="pc-equipment-actions"><button type="button" disabled={busy || dirty || !!unknown || !context.revisionId} onClick={()=>void load()}>刷新目录</button><button type="button" disabled={!editable || !dirty} onClick={()=>void save()}>保存设备草稿</button></div></header>
+  return <section className="pc-equipment-panel" aria-label="站点与设备草稿"><header><div><h2>站点与设备</h2><p>组织业务设备，复用采集点位；支持手工定义和内置模板版本迁移。</p></div><div className="pc-equipment-actions"><button type="button" disabled={busy || dirty || !!unknown || policyDirty || !!policyReference || scopeDirty || !context.revisionId} onClick={()=>void load()}>刷新目录</button><button type="button" disabled={!editable || !dirty} onClick={()=>void save()}>保存设备草稿</button></div></header>
     <p role="status" className={conflict || unknown?'pc-equipment-error':''}>{message}</p>{page && <p className="pc-equipment-muted">草稿 {page.revisionId} · 修订版本 {page.revisionRowVersion} · 目录版本 {page.rowVersion}{dirty?' · 有未保存改动':''}</p>}
     {unknown && <EquipmentUnknownSave operationId={unknown.operationId} busy={busy} onVerify={()=>void verify()} onCopy={()=>{const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原保存操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}/>}
     {(dirty || conflict) && !unknown && <button type="button" disabled={busy} onClick={()=>void load()}>放弃本地改动并读取最新目录</button>}
+    {directory&&page&&context.visible&&<EquipmentScopeEditor context={context} directory={directory} revisionRowVersion={page.revisionRowVersion}
+      editable={!!baseEditable&&!dirty&&!policyDirty&&!policyReference} onPendingChange={setScopeDirty}
+      onSaved={()=>{callbacks.current.onChanged?.(context.revisionId);void load();}}/>}
     {directory&&<AuxiliaryConfiguration directory={directory} revisionId={context.revisionId} editable={editable} onChange={next=>update(()=>next)}/>}
     {directory&&context.visible&&page?.projectId===context.projectId&&page.revisionId===context.revisionId&&<MonitoringDirectoryChecks key={`${context.projectId}:${context.revisionId}`} reports={monitoringReports} directory={directory} busy={busy} canCheck={!conflict&&!unknown} evidence={usableEvidence} onCheck={()=>void checkMonitoringSources()} onOpen={openMonitoringCheck}/>}
     {directory&&context.visible&&page?.projectId===context.projectId&&page.revisionId===context.revisionId&&<MonitoringImport directory={directory} evidence={usableEvidence} editable={editable} scopeKey={catalogScope} onCheck={()=>void checkMonitoringSources()} onApply={next=>{update(()=>next);setTypeChange(null);setMessage('接入清单已应用到本地待组态草稿。核对后保存设备草稿并发布。');}}/>}

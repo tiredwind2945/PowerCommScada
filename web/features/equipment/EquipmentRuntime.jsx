@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {createEquipmentClient} from './client.mjs';
+import {createEquipmentScopeClient} from './scope-client.mjs';
 import {equipmentLocation} from './model.mjs';
 import {createDataClient} from '../data/client.mjs';
 import {EquipmentProjectPicker} from './EquipmentUI.jsx';
@@ -8,8 +8,8 @@ export function EquipmentRuntime({context}){
   const [projectId,setProjectId]=useState(context.projectId || ''),[projectName,setProjectName]=useState(context.projectName || ''),[projects,setProjects]=useState(null),[projectBusy,setProjectBusy]=useState(false),[projectAfter,setProjectAfter]=useState(''),[projectTrail,setProjectTrail]=useState([]);
   const [page,setPage]=useState(null),[selection,setSelection]=useState(''),[query,setQuery]=useState(''),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('选择工程后浏览已发布设备。'),[foreground,setForeground]=useState(!globalThis.document?.hidden);
   const callbacks=useRef(context);callbacks.current=context;
-  const client=useMemo(()=>createEquipmentClient({...context,projectId}),[projectId]);
-  const projectClient=useMemo(()=>createDataClient({purpose:'realtime'}),[]);
+  const client=useMemo(()=>createEquipmentScopeClient({...context,projectId}),[projectId]);
+  const projectClient=useMemo(()=>createDataClient({purpose:'equipment'}),[]);
   useEffect(()=>{setProjectId(context.projectId || '');setProjectName(context.projectName || '');},[context.projectId,context.projectName]);
   const visible=context.visible && foreground;
   useEffect(()=>{const change=()=>{setForeground(!globalThis.document.hidden);setPage(null);setSelection('');};globalThis.document.addEventListener('visibilitychange',change);return()=>globalThis.document.removeEventListener('visibilitychange',change);},[]);
@@ -21,7 +21,7 @@ export function EquipmentRuntime({context}){
   useEffect(()=>{
     setPage(null);setSelection('');if(!visible || !projectId)return;
     let stopped=false,inflight=false;const controller=new AbortController();
-    async function load(){if(stopped || inflight)return;inflight=true;setBusy(true);try{const body=await client.published(controller.signal);if(stopped)return;setPage(body);setMessage('目录来自已发布工程；点击点位后读取当前获授权的真实状态、质量和时间。');}catch(error){if(!stopped){setPage(null);setSelection('');setMessage(error.status===403?'当前设备授权已变化，请重新读取目录。':error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}}finally{inflight=false;if(!stopped)setBusy(false);}}
+    async function load(){if(stopped || inflight)return;inflight=true;setBusy(true);try{const body=await client.runtimePublished(controller.signal);if(stopped)return;setPage(body);setMessage('目录来自已发布工程；点击点位后读取当前获授权的真实状态、质量和时间。');}catch(error){if(!stopped){setPage(null);setSelection('');setMessage(error.status===403?'当前设备授权已变化，请重新读取目录。':error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}}finally{inflight=false;if(!stopped)setBusy(false);}}
     void load();const timer=setInterval(()=>void load(),15000);return()=>{stopped=true;clearInterval(timer);controller.abort();};
   },[client,visible,refresh,context.refreshVersion]);
   const directory=visible?page?.directory:null;

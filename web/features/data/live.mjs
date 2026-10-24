@@ -1,3 +1,4 @@
+import {invalidateAuthorityViews} from '../../app/authority-events.mjs';
 import {createDataClient, validatePointSet} from './client.mjs';
 import {referenceKey, pageReferences} from './model.mjs';
 // A visible page owns one authenticated socket, with a hard 32-reference bound.
@@ -42,7 +43,7 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
           const message = JSON.parse(event.data);
           if (message.schemaVersion !== 1) throw new Error('未知实时消息版本。');
           if (message.messageType === 'PointStates') {apply(validatePointSet(message.states, projectId, references, activeRevisionId, points), true);retries = 0;}
-          else if (message.messageType === 'ResyncRequired') {clear();connection.close();}
+          else if (message.messageType === 'ResyncRequired') {clear();invalidateAuthorityViews();connection.close();}
           else throw new Error('实时消息格式无效。');
         } catch (reason) {fail(reason, true);}
       });
@@ -50,6 +51,7 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
         if (stopped || socket !== connection) return;
         socket = null;
         const denied = event.code === 1008;
+        if (denied || event.code === 1006) invalidateAuthorityViews();
         fail(Object.assign(new Error(denied ? '当前授权已变化，已清除实时数据。' : '实时连接断开，正在重新同步。'), denied ? {status: 403} : {}), denied);
       });
       connection.addEventListener('error', () => connection.close());

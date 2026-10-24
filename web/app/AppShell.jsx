@@ -1,3 +1,4 @@
+import {subscribeAuthorityInvalidation} from './authority-events.mjs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createContextRevalidator, createHostClient, createRequestScope, minimumPasswordCharacters} from './host-client.mjs';
 import {createNativeRouter, resolveRoute, workspaceForPath} from './router.mjs';
@@ -63,6 +64,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(null);
   const [lastWorkspace, setLastWorkspace] = useState(null);
   const [contextNotice, setContextNotice] = useState('');
+  const [authorityPaused,setAuthorityPaused]=useState(false);
   const revalidator = useRef(null);
   const guards = useRef(new Set()), router = useRef(null);
   const canNavigate = useCallback(to => [...guards.current].every(guard => guard(to) !== false), []);
@@ -73,10 +75,12 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   }, [browser, canNavigate]);
   const expire = useCallback((message = '登录已失效，请重新登录。') => {
     scope.advance(); guards.current.clear(); setSelectedWorkspaceId(null); setLastWorkspace(null);
-    setContextNotice('');
+    setContextNotice(''); setAuthorityPaused(false);
     setState(current => ({...current, phase: 'ready', session: null, context: null, message: typeof message === 'string' ? message : '登录已失效，请重新登录。', busy: false}));
     router.current?.navigate('/login', {replace: true, force: true});
   }, [scope]);
+
+  useEffect(()=>subscribeAuthorityInvalidation(()=>{if(registry.authKind!=='sessionCookie')return;scope.advance();guards.current.clear();setAuthorityPaused(true);setContextNotice('工程安全范围已变化，旧数据已清除。重新核验后继续。');}),[registry.authKind,scope]);
 
   useEffect(() => {
     const generation = scope.advance();
@@ -190,7 +194,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
           {state.context.workspaces.length > 1 && <button id="back-to-workspaces" className="pc-workspace-back" onClick={() => navigate('/workspaces')}>← 返回工作区</button>}
           {(navigation || []).filter(item => !item.module || state.context.modules.includes(item.module)).map(item => <a key={item.id} href={item.path} aria-current={path === item.path ? 'page' : undefined} onClick={event => {event.preventDefault(); navigate(item.path);}}>{item.label}</a>)}
         </nav>
-        <main className="pc-workspace-main" aria-label={currentWorkspace?.name || '工作区'}><Workspace key={scope.generation} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/></main>
+        <main className="pc-workspace-main" aria-label={currentWorkspace?.name || '工作区'}>{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" onClick={()=>{scope.advance();setAuthorityPaused(false);refreshAuthorizationContext();}}>重新核验并读取</button></section>:<Workspace key={scope.generation} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

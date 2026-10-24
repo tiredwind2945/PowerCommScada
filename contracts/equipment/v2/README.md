@@ -18,12 +18,14 @@ PointAssignment 是唯一持久点主归属：ownerType=unassigned|station|area|
 | GET | /detail | projectId、equipmentId；返回设备配置运行投影。无 point.read 资格的槽不含实际点身份、名称、来源或无权数量。 |
 | GET | /point-assignments | projectId、revisionId；工程范围配置入口，可按 pointId 定位，分页 cursor/limit 同上。 |
 | PUT | /point-assignments | 双 CAS、operationId、1～100条 changes，只保存草稿。 |
+| GET | /scope-change-plans | projectId、planId；工程配置读取者或 IAM 审核者查询；仅 IAM 权限的响应不包含完整候选图。 |
 | POST | /scope-change-plans | projectId、revisionId、expectedRevisionRowVersion、operationId；对当前安全头与最终草稿生成有界持久影响计划。 |
 | POST | /scope-change-confirmations | projectId、planId、expectedPlanRowVersion、contentSha256、operationId；以当前 IAM 可授予资格确认计划，不接受 approved=true。 |
 | GET | /scope-installation | projectId；分别返回持久版本、进程安装状态及 runtimeReady，不以发布任务 Completed 代替中心就绪。 |
+| POST | /scope-installation | projectId、publicationId；仅当原任务 Completed、activeRevision 与安全头一致且无待安装任务时，重新装载中心缓存。不发送 Prepare/Activate；受理或响应未知后查询安装状态。 |
 | GET | /operations | projectId、operationId；按当前权限查询原操作回执，不恢复执行资格。 |
 
-主归属修改要求同一工程范围绑定覆盖 project.edit、project.structure.edit、point.edit、equipment.edit。草稿配置读取保持原工程范围要求。范围扩张确认要求当前 iam.role.manage、明确的 delegablePermissions、目标范围和期限；角色权限、绑定及对象存在性在共享安全头锁内重核。无扩张计划仍经过发布校验，但不凭空要求额外 IAM 扩权确认。
+主归属修改要求同一工程范围绑定覆盖 workspace.engineering.enter、project.edit、project.structure.edit、point.edit、equipment.edit。草稿配置读取保持原工程范围要求。范围扩张确认要求同条工程绑定的 workspace.engineering.enter、iam.role.manage、明确的 delegablePermissions、目标范围和期限；角色权限、绑定及对象存在性在共享安全头锁内重核。无扩张计划仍经过发布校验，但不凭空要求额外 IAM 扩权确认。
 
 请求/响应 schema 见 equipment-scope.schema.json，完整路由见 openapi.json。响应至少携带 schemaVersion、projectId、相关 revisionId、scopeGraphVersion 与自身用途的必要字段；运行投影与配置请求是不同类型。游标为服务端不透明版本化值，绑定主体、用途、查询、authzVersion、scopeGraphVersion；变化返回 409 并要求重新加载。
 
@@ -42,3 +44,6 @@ Preparing/Prepared 仍用旧图。Activate 前关闭工程敏感出站和动作�
 新增主归属配置参与 FullProject/FullBackup 与克隆引用重写；安全目录/墓碑、计划、确认、回执参与 FullBackup。普通导入/克隆只导入配置意图，不安装源图、不保留确认或执行资格，来源 IAM 继承策略必须重新审核。旧记录、旧绑定及缺少设备内容的旧包显式兼容为未归属/exact_v1；新必需参与器或未知策略不允许静默丢弃。脱敏模板仍沿既有显式拒绝边界。
 
 公开错误至少区分 400 参数/类型无效，401 会话无效，403 无权，404 不存在/不可见，409 CAS/游标/计划过期，503 预算、存储、安装闭锁或提交未知；不输出 SQL、秘密或内部路径。缺失环境及跳过不记为通过。
+
+
+当前实例额外持有数据库独占租约。认证线程每250ms核验，原子出站证明至多有效1500ms；失锁或超期后永久失效并关闭中心，需显式重启。后台线程阻塞不延长证明，正常停机与失锁退出分别记录。新持锁者先等待完整1500ms，再次验证仍持锁后才建立出站证明；证明截止按探测开始时刻计算，延迟的成功回复不能给旧证明续命。该门闩不授予多实例或高可用资格。
