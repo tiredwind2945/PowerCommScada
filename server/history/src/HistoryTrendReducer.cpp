@@ -5,6 +5,7 @@
 #include <limits>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <variant>
@@ -205,12 +206,15 @@ TrendReductionOutcome HistoryTrendReducer::aggregate(const QVector<HistorySample
     const qint64 count=seconds/bucketSeconds+((seconds%bucketSeconds||through.nanos>from.nanos)?1:0);
     if(count<1||count>MaximumAggregateBuckets)return TrendReductionOutcome::InsufficientBudget;
     QVector<HistoryAggregateBucket> buckets;
+    buckets.reserve(count);
     for(qint64 i=0;i<count;++i) {
         const realtime::UtcInstant start{from.seconds+i*bucketSeconds,from.nanos};
         const auto end=i+1==count?through:realtime::UtcInstant{from.seconds+(i+1)*bucketSeconds,from.nanos};
         buckets.append({start,end,0,{}});
     }
-    struct Work { QVector<qsizetype> indexes; qsizetype first=0,last=0,minimum=0,maximum=0; };
+    // Only the count and four representative positions are consumed below.
+    // Keeping every input position duplicated the raw window for no semantic gain.
+    struct Work { quint64 count=0; qsizetype first=0,last=0,minimum=0,maximum=0; };
     QVector<QVector<Work>> work(count);
     qsizetype segments=0;
     for(qsizetype i=0;i<samples.size();++i) {
@@ -227,23 +231,29 @@ TrendReductionOutcome HistoryTrendReducer::aggregate(const QVector<HistorySample
         auto &rows=work[bucket];
         if(rows.isEmpty()||aggregateBreak(samples[rows.last().last],sample,maximumGapSeconds)) {
             if(++segments>MaximumAggregateSegments)return TrendReductionOutcome::InsufficientBudget;
-            rows.append({{},i,i,i,i});
+            rows.append({0,i,i,i,i});
         }
-        auto &current=rows.last();current.last=i;current.indexes.append(i);
+        auto &current=rows.last();current.last=i;++current.count;
         if(aggregateNumericSample(sample)) {
             if(exactNumericCompare(sample.point.value,samples[current.minimum].point.value)<0)current.minimum=i;
             if(exactNumericCompare(sample.point.value,samples[current.maximum].point.value)>0)current.maximum=i;
         }
         ++buckets[bucket].count;
     }
-    for(qsizetype i=0;i<buckets.size();++i)for(const auto &row:work[i]) {
-        QSet<qsizetype> selected{row.first,row.last};const bool numeric=aggregateNumericSample(samples[row.first]);
-        if(numeric) {selected.insert(row.minimum);selected.insert(row.maximum);}
-        QList<qsizetype> ordered=selected.values();std::sort(ordered.begin(),ordered.end());
-        HistoryAggregateSegment segment;segment.count=row.indexes.size();segment.numeric=numeric;
-        if(numeric){segment.minimum=samples[row.minimum];segment.maximum=samples[row.maximum];}
-        for(auto index:ordered)segment.representatives.append(samples[index]);
-        buckets[i].segments.append(std::move(segment));
+    for(qsizetype i=0;i<buckets.size();++i) {
+        buckets[i].segments.reserve(work[i].size());
+        for(const auto &row:work[i]) {
+            const bool numeric=aggregateNumericSample(samples[row.first]);
+            std::array<qsizetype,4> selected{row.first,row.last,row.minimum,row.maximum};
+            const auto end=selected.begin()+(numeric?4:2);
+            std::sort(selected.begin(),end);
+            const auto uniqueEnd=std::unique(selected.begin(),end);
+            HistoryAggregateSegment segment;segment.count=row.count;segment.numeric=numeric;
+            segment.representatives.reserve(uniqueEnd-selected.begin());
+            if(numeric){segment.minimum=samples[row.minimum];segment.maximum=samples[row.maximum];}
+            for(auto it=selected.begin();it!=uniqueEnd;++it)segment.representatives.append(samples[*it]);
+            buckets[i].segments.append(std::move(segment));
+        }
     }
     *output=std::move(buckets);return TrendReductionOutcome::Reduced;
 }

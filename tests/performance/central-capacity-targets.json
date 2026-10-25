@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "scope": "product-engineering-targets",
+  "status": "unverified",
+  "systemAcceptance": false,
+  "purpose": "集控是正式产品场景；下列为开发与找瓶颈的初始目标，不是已通过容量或现场SLA",
+  "rateSemantics": "正常段全部逻辑点每秒更新一次；A为输入观测率，U为接受的有效更新率，数值不变但时间或质量变化仍计更新；Upeak为峰值段总速率而非额外增量",
+  "profiles": [
+    {"id":"central-100k-1hz","N":100000,"A":100000,"U":100000,"Upeak":300000,"peakSeconds":60,"E":500,"Epeak":2000,"H":10000,"C":10,"S":2000,"F":2,"R":{"rawRetentionDays":30,"queryWindowsDays":[1,30,365]},"steadySeconds":1800,"soakHours":72},
+    {"id":"central-500k-1hz","N":500000,"A":500000,"U":500000,"Upeak":1000000,"peakSeconds":60,"E":1000,"Epeak":5000,"H":20000,"C":20,"S":2000,"F":2,"R":{"rawRetentionDays":30,"queryWindowsDays":[1,30,365]},"steadySeconds":1800,"soakHours":72},
+    {"id":"central-1m-1hz","N":1000000,"A":1000000,"U":1000000,"Upeak":2000000,"peakSeconds":60,"E":2000,"Epeak":10000,"H":30000,"C":30,"S":2000,"F":2,"R":{"rawRetentionDays":30,"queryWindowsDays":[1,30,365]},"steadySeconds":1800,"soakHours":72}
+  ],
+  "proposedGates": {
+    "serverAcceptedToBrowserP95Milliseconds":1000,
+    "ordinaryQueryP95Milliseconds":2000,
+    "peakDrainSeconds":60,
+    "criticalEvents": "按声明的持久确认边界，无未报告丢失、无重复业务记录；故障和满队列不能默默合并",
+    "resources": "预热后队列及RSS不持续增长；CPU/内存/磁盘/网络预算随硬件、版本、分区和数据分布冻结",
+    "recovery": "每个分区重连/重启/总召后的旧值保持陈旧，完成可信快照及消费者边界后才报当前"
+  },
+  "requiredAdditionalCases": [
+    "低变更率但高观测率，分别计A/U/数值变化率",
+    "全部点同步总召、来源换代、一个分区断线重连，其余分区持续运行",
+    "历史H独立阶梯升压；另外盘点H=U全量留存的磁盘与持久化成本，不静默降采样",
+    "实际SOE/告警转换/跨分区计算与订阅撤权同时发生",
+    "历史密集查询、备份/导出同时运行及数据库不可写",
+    "热点集中于少数分区、不同值型/坏质量/缺失源时标、慢浏览器"
+  ],
+  "freezeBeforeProductAcceptance": ["精确CPU/内存/磁盘/网络与节点布局","三库的独立实际结果","值型/报文尺寸/质量时标分布","计算规则及告警覆盖比例","H和保留/归档策略与真实密集历史数据集","端到端p99和恢复时限","正式现场SLA"],
+  "componentProbeIsNotAcceptance": "realtime-sustained-matrix.json仅为短时进程内存储组件探针；本文件的E/H/C/S/F/R和产品链路不会由该探针执行"
+}

@@ -292,7 +292,11 @@ bool ForwardTlsSession::completeEventInput(QString checkpointId, quint64 nextSeq
 
 bool ForwardTlsSession::completeRecoveryObservationInput(QString checkpointId,quint64 nextSequence){
     namespace R=PowerComm::ForwardWire::Recovery;
-    if(m_stage!=Stage::Ready||m_observationPending.isEmpty()||!m_guard.welcome()
+    // A durable archival receipt can finish after publication has started.
+    // Current runtime and anchor/boundary gates remain Ready-only below.
+    const bool acceptsRaw=m_stage==Stage::Ready||m_stage==Stage::Preparing
+        ||m_stage==Stage::Prepared||m_stage==Stage::Activating;
+    if(!acceptsRaw||m_observationPending.isEmpty()||!m_guard.welcome()
         ||m_observationPending["nextSequence"]!=QJsonValue(QString::number(nextSequence)))return false;
     auto ack=m_observationPending;ack["checkpointId"]=checkpointId;
     if(!R::ack(ack)||!m_connection||!m_connection->send(R::encode(ack)))return false;
@@ -429,7 +433,9 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     if(type=="RecoveryObservationBatch"){
         namespace R=PowerComm::ForwardWire::Recovery;
         const auto w=m_guard.welcome();
-        if(m_stage!=Stage::Ready||!m_observationPending.isEmpty()||!w||!w->negotiatedCapabilities.contains("recoveryObservationsV1")
+        const bool acceptsRaw=m_stage==Stage::Ready||m_stage==Stage::Preparing
+            ||m_stage==Stage::Prepared||m_stage==Stage::Activating;
+        if(!acceptsRaw||!m_observationPending.isEmpty()||!w||!w->negotiatedCapabilities.contains("recoveryObservationsV1")
             ||(object["schemaVersion"]==QJsonValue(2)&&!w->negotiatedCapabilities.contains("recoveryObservationsV2"))||!R::batch(object)||object["sessionEpoch"]!=QJsonValue(QString::number(m_sessionEpoch))||payload.size()>w->maxBatchBytes
             ||!m_guard.allowsPointStream({object["projectId"].toString(),object["nodeId"].toString(),object["instanceId"].toString(),object["configRevision"].toString(),object["streamId"].toString()})){
             close();return;

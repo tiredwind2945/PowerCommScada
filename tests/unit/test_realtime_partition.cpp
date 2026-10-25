@@ -56,6 +56,11 @@ private slots:
     void replacesStaleStreamOnlyFromNewSession();
     void restoresCheckpointOnlyAsStaleAndWaitsForFreshSnapshot();
     void checkpointCodecRoundTripsTypesAndRejectsCorruption();
+    void updatesRemainIsolatedAcrossStoresAndRetainedViews();
+    void rejectsInvalidBatchPayloadAtomically_data();
+    void rejectsInvalidBatchPayloadAtomically();
+    void rejectsChangedPointOwnershipAtomically_data();
+    void rejectsChangedPointOwnershipAtomically();
 };
 
 void TestRealtimePartition::replacesWholeSnapshotAndPreservesOldViews()
@@ -170,6 +175,138 @@ void TestRealtimePartition::rejectsHalfBatchAndStalesPriorGeneration()
     store.markStale();
     auto afterStale = batchFor(base, 43);
     QVERIFY(!store.applyUpdates(std::move(afterStale)));
+}
+
+void TestRealtimePartition::updatesRemainIsolatedAcrossStoresAndRetainedViews()
+{
+    auto base = snapshot();
+    auto secondPoint = base.points.value(QStringLiteral("point-1"));
+    secondPoint.pointId = QStringLiteral("point-2");
+    base.points.insert(secondPoint.pointId, secondPoint);
+    PointPartitionStore first;
+    PointPartitionStore second;
+    QVERIFY(first.installSnapshot(base));
+    QVERIFY(second.installSnapshot(base));
+    const auto firstOld = first.readSnapshot();
+    const auto secondOld = second.readSnapshot();
+
+    auto firstUpdate = batchFor(base, 42);
+    firstUpdate.updates[0].point.sourceGeneration = 4;
+    firstUpdate.updates[0].point.value = DoublePointState::Off;
+    QVERIFY(first.applyUpdates(std::move(firstUpdate)));
+    const auto firstNew = first.readSnapshot();
+    QCOMPARE(firstNew->nextSequence, quint64{43});
+    QCOMPARE(firstNew->sourceGenerations.value(QStringLiteral("binding-1")), quint64{4});
+    QCOMPARE(firstNew->points.value(QStringLiteral("point-2")).quality.freshness,
+             Freshness::Stale);
+    for (const auto &old : {firstOld, secondOld}) {
+        QCOMPARE(old->nextSequence, quint64{42});
+        QCOMPARE(old->sourceGenerations.value(QStringLiteral("binding-1")), quint64{3});
+        QCOMPARE(old->points.value(QStringLiteral("point-2")).quality.freshness,
+                 Freshness::Fresh);
+        QCOMPARE(std::get<DoublePointState>(old->points.value(QStringLiteral("point-1")).value),
+                 DoublePointState::On);
+    }
+    QVERIFY(second.readSnapshot() == secondOld);
+    QCOMPARE(base.sourceGenerations.value(QStringLiteral("binding-1")), quint64{3});
+    QCOMPARE(base.points.value(QStringLiteral("point-2")).quality.freshness, Freshness::Fresh);
+
+    auto secondUpdate = batchFor(base, 42);
+    secondUpdate.updates[0].point.quality.validity = Validity::Bad;
+    QVERIFY(second.applyUpdates(std::move(secondUpdate)));
+    QCOMPARE(first.readSnapshot()->points.value(QStringLiteral("point-1")).quality.validity,
+             Validity::Good);
+    first.markStale();
+    QCOMPARE(firstNew->availability, PartitionAvailability::Current);
+    QCOMPARE(second.readSnapshot()->availability, PartitionAvailability::Current);
+}
+
+void TestRealtimePartition::rejectsInvalidBatchPayloadAtomically_data()
+{
+    QTest::addColumn<QString>("mutation");
+    for (const auto *mutation : {"nonFinite", "decimalScale", "emptyEnumeration",
+                                "oversizedText", "receivedNanos", "sourceNanos",
+                                "sourcePrecision", "validity", "freshness", "rawProtocol"})
+        QTest::newRow(mutation) << QString::fromLatin1(mutation);
+}
+
+void TestRealtimePartition::rejectsInvalidBatchPayloadAtomically()
+{
+    QFETCH(QString, mutation);
+    PointPartitionStore store;
+    const auto base = snapshot();
+    QVERIFY(store.installSnapshot(base));
+    const auto previous = store.readSnapshot();
+    auto invalid = batchFor(base, 42);
+    invalid.updates[0].point.sourceGeneration = 4;
+    invalid.updates[0].point.value = DoublePointState::Off;
+    auto malformed = invalid.updates[0];
+    malformed.sequence = 43;
+    if (mutation == QStringLiteral("nonFinite"))
+        malformed.point.value = std::numeric_limits<double>::infinity();
+    else if (mutation == QStringLiteral("decimalScale"))
+        malformed.point.value = DecimalValue{12, 19};
+    else if (mutation == QStringLiteral("emptyEnumeration"))
+        malformed.point.value = EnumerationValue{};
+    else if (mutation == QStringLiteral("oversizedText"))
+        malformed.point.value = QString(4097, QLatin1Char('x'));
+    else if (mutation == QStringLiteral("receivedNanos"))
+        malformed.point.receivedTime.nanos = 1000000000;
+    else if (mutation == QStringLiteral("sourceNanos"))
+        malformed.point.sourceTime->instant.nanos = 1000000000;
+    else if (mutation == QStringLiteral("sourcePrecision"))
+        malformed.point.sourceTime->instant.nanos = 4000001;
+    else if (mutation == QStringLiteral("validity"))
+        malformed.point.quality.validity = static_cast<Validity>(99);
+    else if (mutation == QStringLiteral("freshness"))
+        malformed.point.quality.freshness = static_cast<Freshness>(99);
+    else if (mutation == QStringLiteral("rawProtocol"))
+        malformed.point.quality.raw->protocol = QStringLiteral("bad/protocol");
+    invalid.updates.push_back(std::move(malformed));
+    QVERIFY(!store.applyUpdates(std::move(invalid)));
+    QVERIFY(store.readSnapshot() == previous);
+    QCOMPARE(previous->nextSequence, quint64{42});
+    QCOMPARE(previous->sourceGenerations.value(QStringLiteral("binding-1")), quint64{3});
+    QCOMPARE(std::get<DoublePointState>(previous->points.value(QStringLiteral("point-1")).value),
+             DoublePointState::On);
+    // A rejected batch must not consume its sequence or install its generation.
+    QVERIFY(store.applyUpdates(batchFor(base, 42)));
+    QCOMPARE(store.readSnapshot()->nextSequence, quint64{43});
+}
+
+void TestRealtimePartition::rejectsChangedPointOwnershipAtomically_data()
+{
+    QTest::addColumn<QString>("field");
+    QTest::addColumn<QString>("replacement");
+    QTest::newRow("invalid-point") << QStringLiteral("point") << QStringLiteral("bad/point");
+    QTest::newRow("unknown-point") << QStringLiteral("point") << QStringLiteral("point-2");
+    QTest::newRow("invalid-binding") << QStringLiteral("binding") << QStringLiteral("bad/binding");
+    QTest::newRow("other-binding") << QStringLiteral("binding") << QStringLiteral("binding-2");
+    QTest::newRow("invalid-channel") << QStringLiteral("channel") << QStringLiteral("bad/channel");
+    QTest::newRow("other-channel") << QStringLiteral("channel") << QStringLiteral("channel-2");
+}
+
+void TestRealtimePartition::rejectsChangedPointOwnershipAtomically()
+{
+    QFETCH(QString, field);
+    QFETCH(QString, replacement);
+    PointPartitionStore store;
+    const auto base = snapshot();
+    QVERIFY(store.installSnapshot(base));
+    const auto previous = store.readSnapshot();
+    auto invalid = batchFor(base, 42);
+    invalid.updates[0].point.value = DoublePointState::Off;
+    auto changed = invalid.updates[0];
+    changed.sequence = 43;
+    if (field == QStringLiteral("point")) changed.point.pointId = replacement;
+    if (field == QStringLiteral("binding")) changed.point.bindingId = replacement;
+    if (field == QStringLiteral("channel")) changed.point.channelId = replacement;
+    invalid.updates.push_back(std::move(changed));
+    QVERIFY(!store.applyUpdates(std::move(invalid)));
+    QVERIFY(store.readSnapshot() == previous);
+    QCOMPARE(previous->nextSequence, quint64{42});
+    QCOMPARE(std::get<DoublePointState>(previous->points.value(QStringLiteral("point-1")).value),
+             DoublePointState::On);
 }
 
 void TestRealtimePartition::rejectsUpdatesAfterSequenceExhaustion()

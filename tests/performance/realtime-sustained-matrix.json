@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "scope": "component-sustained",
+  "systemAcceptance": false,
+  "durationPurpose": "10秒仅用于验证开放环计量及发现积压，不能代替1800秒稳态或72小时长稳",
+  "cases": [
+    {"id":"100k-100kps-w1-r2","args":["--partitions","25","--points-per-partition","4000","--updates-per-batch","256","--writers","1","--readers","2","--duration-ms","10000","--rate","100000","--backlog-batches","64","--drain-ms","1000","--latency-budget-ms","20"]},
+    {"id":"500k-500kps-w1-r2","args":["--partitions","125","--points-per-partition","4000","--updates-per-batch","256","--writers","1","--readers","2","--duration-ms","10000","--rate","500000","--backlog-batches","64","--drain-ms","1000","--latency-budget-ms","20"]},
+    {"id":"1m-200kps-w1-r2","args":["--partitions","250","--points-per-partition","4000","--updates-per-batch","256","--writers","1","--readers","2","--duration-ms","10000","--rate","200000","--backlog-batches","64","--drain-ms","1000","--latency-budget-ms","20"]},
+    {"id":"1m-1mps-w1-r2","args":["--partitions","250","--points-per-partition","4000","--updates-per-batch","256","--writers","1","--readers","2","--duration-ms","10000","--rate","1000000","--backlog-batches","64","--drain-ms","1000","--latency-budget-ms","20"]},
+    {"id":"1m-1mps-2mpeak-w4-r2","args":["--partitions","250","--points-per-partition","4000","--updates-per-batch","256","--writers","4","--readers","2","--duration-ms","10000","--rate","1000000","--peak-rate","2000000","--peak-start-ms","4000","--peak-duration-ms","2000","--backlog-batches","64","--drain-ms","1000","--latency-budget-ms","20"]}
+  ],
+  "notExercised": ["Framework采集与发布准入","实际Ingress队列和TLS/ACK","生产节点内多分区装配","计算/告警/SOE","历史写入和长期趋势","HTTP/浏览器及授权","本机跨进程mmap","长稳"],
+  "writerSemantics": "组件固定分区属主的并行实验；当前生产Ingress并未因此并行化；队列为虚拟开放环计划积压，不是真实Ingress载荷队列"
+}

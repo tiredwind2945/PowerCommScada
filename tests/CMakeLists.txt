@@ -2,6 +2,15 @@ add_subdirectory(forward)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_tool_capacity_baseline
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_capacity_baseline_runner.py")
+    set_tests_properties(powercommscada_tool_capacity_baseline PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
+    add_test(NAME powercommscada_tool_capacity_mysql
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_capacity_mysql_runner.py")
+    set_tests_properties(powercommscada_tool_capacity_mysql PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
+    add_test(NAME powercommscada_tool_realtime_sustained
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_realtime_sustained_runner.py")
+    set_tests_properties(powercommscada_tool_realtime_sustained PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
     set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
     add_test(NAME powercommscada_contract_equipment_scope

@@ -120,6 +120,29 @@ private slots:
         QTest::qWait(60);QVERIFY(!runtime.point(u"project",u"maximum")->result.succeeded());
         runtime.stop();runtime.start();QTRY_VERIFY(runtime.healthy());QVERIFY(runtime.point(u"project",u"maximum")->result.succeeded());
     }
+    void reconciledScopeCreatesNewExecutionWithoutRevivingOldQueuedInput() {
+        auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);bool admitted=true;
+        auto configuration=config();for(auto &definition:configuration.definitions)for(auto &input:definition.inputs)input.maxAgeMillis=10000;
+        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+            [&](QStringView,QStringView){return admitted;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
+        const auto original=*runtime.point(u"project",u"maximum");
+        const auto oldProof=runtime.executionGuard(u"project",u"revision",original.executionId);QVERIFY(oldProof());
+        auto late=a->points["a"];late.value=99.0;runtime.observe({a->identity,1,{{1,late}}});
+        admitted=false;runtime.invalidate(u"project");QVERIFY(!oldProof());
+        b->identity.streamId="reconnected";b->sessionEpoch=2;b->snapshotId="new-source-proof";
+        QTest::qWait(1100);QVERIFY(!runtime.point(u"project",u"maximum"));
+        QVERIFY(!oldProof());
+        admitted=true;
+        QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
+        const auto current=*runtime.point(u"project",u"maximum");
+        QVERIFY(current.result.succeeded());QCOMPARE(std::get<double>(*current.result.value),25.0);
+        QVERIFY(current.executionId!=original.executionId);QVERIFY(!oldProof());
+        QVERIFY(runtime.executionGuard(u"project",u"revision",current.executionId)());
+        QCOMPARE(current.result.evidence["b"].streamId,QString("reconnected"));
+        QCOMPARE(current.result.evidence["b"].sequence,b->nextSequence);
+        runtime.stop();
+    }
 };
 QTEST_GUILESS_MAIN(CalculationRuntimeTest)
 #include "test_calculation_runtime.moc"

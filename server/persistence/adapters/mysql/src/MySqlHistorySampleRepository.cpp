@@ -4,6 +4,7 @@
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSqlDatabase>
@@ -170,7 +171,29 @@ DbResult<void> MySqlHistorySampleRepository::appendBatch(
             m_impl->database.lastError(), QStringLiteral("HISTORY_BEGIN_FAILED")));
     const auto retentionGuard = history_retention::lockGuard(m_impl->database);
     if (!retentionGuard) { m_impl->database.rollback(); return Result::failure(retentionGuard.error()); }
-    for (const auto &sample : samples) {
+    // The instance guard above serializes retention-head changes for this
+    // transaction. A head can therefore be checked once per (project, point):
+    // if its earliest received time is retained, every later item is retained.
+    // Keep this grouping local to the transaction, and preserve first-key order.
+    // Never cache a head across appendBatch calls or skip validation of its bytes.
+    QHash<QString, qsizetype> retentionPositions;
+    QVector<qsizetype> earliestSamples;
+    retentionPositions.reserve(samples.size());
+    earliestSamples.reserve(samples.size());
+    for (qsizetype index = 0; index < samples.size(); ++index) {
+        const auto &sample = samples.at(index);
+        const QString key = sample.identity.projectId + QChar(u'\x1f') + sample.point.pointId;
+        const auto position = retentionPositions.constFind(key);
+        if (position == retentionPositions.constEnd()) {
+            retentionPositions.insert(key, earliestSamples.size());
+            earliestSamples.push_back(index);
+        } else if (before(sample.point.receivedTime,
+                          samples.at(earliestSamples.at(*position)).point.receivedTime)) {
+            earliestSamples[*position] = index;
+        }
+    }
+    for (const auto index : earliestSamples) {
+        const auto &sample = samples.at(index);
         const auto allowed = history_retention::allowAppend(m_impl->database,
             {sample.identity.projectId,sample.point.pointId,QStringLiteral("history")}, sample.point.receivedTime);
         if (!allowed) { m_impl->database.rollback(); return Result::failure(allowed.error()); }

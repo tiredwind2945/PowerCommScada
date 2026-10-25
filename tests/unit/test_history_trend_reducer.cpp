@@ -34,6 +34,8 @@ class TestHistoryTrendReducer : public QObject
 private slots:
     void aggregatesExactIntegersDecimalsAndDiscontinuities();
     void aggregateRejectsExcessiveBoundariesWithoutPartialOutput();
+    void aggregatePreservesRepresentativesAtMaximumInput();
+    void aggregateDeduplicatesRepresentativesAndPreservesEmptyBuckets();
     void preservesExtremaAndQualityBreaks();
     void rejectsInsufficientBudgetWithoutPartialOutput();
     void preservesDiscreteTransitionsAndPrecision();
@@ -162,6 +164,60 @@ void TestHistoryTrendReducer::aggregateRejectsExcessiveBoundariesWithoutPartialO
     QVector<history::HistoryAggregateBucket> buckets;
     QCOMPARE(history::HistoryTrendReducer::aggregate(rows,{0,0},{2000,0},2000,10,&buckets),history::TrendReductionOutcome::InsufficientBudget);
     QVERIFY(buckets.isEmpty());
+}
+
+void TestHistoryTrendReducer::aggregatePreservesRepresentativesAtMaximumInput()
+{
+    QVector<history::HistorySample> rows;
+    rows.reserve(history::HistoryTrendReducer::MaximumAggregateInputSamples);
+    for (qsizetype i = 0; i < history::HistoryTrendReducer::MaximumAggregateInputSamples; ++i)
+        rows.append(sample(i, quint64{9007199254740993ULL}));
+    rows[100].point.value = quint64{9007199254740992ULL};
+    rows[25000].point.value = quint64{9007199254740995ULL};
+    QVector<history::HistoryAggregateBucket> buckets;
+    QCOMPARE(history::HistoryTrendReducer::aggregate(rows, {0, 0}, {32000, 0}, 32000, 5, &buckets),
+             history::TrendReductionOutcome::Reduced);
+    QCOMPARE(buckets.size(), 1);
+    QCOMPARE(buckets[0].count, quint64{32000});
+    QCOMPARE(buckets[0].segments.size(), 1);
+    const auto &segment = buckets[0].segments[0];
+    QCOMPARE(segment.count, quint64{32000});
+    QVERIFY(segment.numeric);
+    QCOMPARE(std::get<quint64>(segment.minimum->point.value), quint64{9007199254740992ULL});
+    QCOMPARE(std::get<quint64>(segment.maximum->point.value), quint64{9007199254740995ULL});
+    QVector<quint64> sequences;
+    for (const auto &row : segment.representatives) sequences.append(row.sequence);
+    QCOMPARE(sequences, (QVector<quint64>{1, 101, 25001, 32000}));
+}
+
+void TestHistoryTrendReducer::aggregateDeduplicatesRepresentativesAndPreservesEmptyBuckets()
+{
+    const QVector<history::HistorySample> rows{sample(0, true), sample(1, true),
+        sample(20, 7.0), sample(21, 7.0), sample(40, 2.0)};
+    QVector<history::HistoryAggregateBucket> buckets;
+    QCOMPARE(history::HistoryTrendReducer::aggregate(rows, {0, 0}, {50, 0}, 10, 5, &buckets),
+             history::TrendReductionOutcome::Reduced);
+    QCOMPARE(buckets.size(), 5);
+    for (auto index : {1, 3}) {
+        QCOMPARE(buckets[index].count, quint64{0});
+        QVERIFY(buckets[index].segments.isEmpty());
+    }
+    const auto &discrete = buckets[0].segments[0];
+    QCOMPARE(discrete.count, quint64{2});
+    QVERIFY(!discrete.numeric);
+    QVERIFY(!discrete.minimum && !discrete.maximum);
+    QCOMPARE(discrete.representatives.size(), 2);
+    QCOMPARE(discrete.representatives.first().sequence, quint64{1});
+    QCOMPARE(discrete.representatives.last().sequence, quint64{2});
+    const auto &constant = buckets[2].segments[0];
+    QCOMPARE(constant.count, quint64{2});
+    QCOMPARE(constant.representatives.size(), 2);
+    QCOMPARE(constant.minimum->sequence, quint64{21});
+    QCOMPARE(constant.maximum->sequence, quint64{21});
+    QCOMPARE(constant.representatives.first().sequence, quint64{21});
+    QCOMPARE(constant.representatives.last().sequence, quint64{22});
+    QCOMPARE(buckets[4].segments[0].representatives.size(), 1);
+    QCOMPARE(buckets[4].segments[0].count, quint64{1});
 }
 
 QTEST_GUILESS_MAIN(TestHistoryTrendReducer)

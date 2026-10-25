@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "scope": "component",
+  "systemAcceptance": false,
+  "cases": [
+    {"id":"realtime-1k-single","component":"realtime","args":["--partitions","1","--points-per-partition","1000","--updates-per-batch","1","--batches","500","--warmup-batches","50"]},
+    {"id":"realtime-4k-batch64","component":"realtime","args":["--partitions","1","--points-per-partition","4096","--updates-per-batch","64","--batches","500","--warmup-batches","50"]},
+    {"id":"realtime-100k-batch256","component":"realtime","args":["--partitions","25","--points-per-partition","4000","--updates-per-batch","256","--batches","500","--warmup-batches","50"]},
+    {"id":"realtime-1m-batch256","component":"realtime","args":["--partitions","250","--points-per-partition","4000","--updates-per-batch","256","--batches","4000","--warmup-batches","250"]},
+    {"id":"realtime-held-snapshots","component":"realtime","args":["--partitions","4","--points-per-partition","4096","--updates-per-batch","64","--batches","400","--warmup-batches","20","--retained-snapshots","2"]},
+    {"id":"trend-float-32k-256","component":"trend","args":["--mode","aggregate","--samples","32000","--buckets","256","--kind","float","--iterations","30","--warmup","5"]},
+    {"id":"trend-uint64-32k-512","component":"trend","args":["--mode","aggregate","--samples","32000","--buckets","512","--kind","uint64","--iterations","30","--warmup","5"]},
+    {"id":"trend-quality-breaks","component":"trend","args":["--mode","aggregate","--samples","32000","--buckets","256","--kind","float","--boundary-every","97","--boundary-kind","quality","--iterations","30","--warmup","5"]},
+    {"id":"trend-source-breaks","component":"trend","args":["--mode","aggregate","--samples","32000","--buckets","256","--kind","float","--boundary-every","97","--boundary-kind","source","--iterations","30","--warmup","5"]},
+    {"id":"trend-ten-year-sparse-window","component":"trend","args":["--mode","aggregate","--samples","32000","--buckets","512","--kind","float","--window-seconds","315360000","--iterations","30","--warmup","5"]},
+    {"id":"trend-budget-rejection","component":"trend","args":["--mode","aggregate","--samples","32000","--buckets","256","--kind","float","--boundary-every","1","--boundary-kind","quality","--iterations","10","--warmup","1"]},
+    {"id":"trend-select-999","component":"trend","args":["--mode","select","--samples","999","--buckets","128","--kind","float","--iterations","100","--warmup","10"]}
+  ],
+  "notExercised": ["protocolIngress", "authorizationAndPublication", "alarmAndSoePersistence", "browserFanout", "longSteadyState", "crossProcessSharedMemory"],
+  "offeredUpdateRate": "unpaced; measured throughput is not a sustained service SLA"
+}

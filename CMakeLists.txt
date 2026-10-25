@@ -37,6 +37,8 @@ file(WRITE "${CMAKE_BINARY_DIR}/.cmake/api/v1/query/codemodel-v2" "")
 
 # Every build produces both independent services; deployment selects components.
 option(POWERCOMMSCADA_BUILD_TESTS "构建统一产品的单元、契约与集成测试" ON)
+option(POWERCOMMSCADA_BUILD_CAPACITY_BENCHMARKS
+    "构建显式运行的容量组件基准（不安装、不加入普通CTest）" OFF)
 option(POWERCOMM_BUILD_SIMULATORS "构建独立开发模拟装置（不安装到产品组件）" OFF)
 option(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION
     "链接 PowerCommFramework/app 校验 Forward 运行模型" ON)
@@ -75,6 +77,10 @@ include(packaging/product/PowerCommPackaging.cmake)
 
 if(POWERCOMMSCADA_BUILD_TESTS)
     add_subdirectory(tests)
+endif()
+
+if(POWERCOMMSCADA_BUILD_CAPACITY_BENCHMARKS)
+    add_subdirectory(tests/performance)
 endif()
 
 if(POWERCOMM_BUILD_SIMULATORS)

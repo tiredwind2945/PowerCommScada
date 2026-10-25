@@ -53,10 +53,11 @@ void DerivedOutputCoordinator::invalidate(QStringView project){
     for(auto it=m_streams.begin();it!=m_streams.end();++it){if(!project.isEmpty()&&!it.key().startsWith(project.toString()+QLatin1Char('/')))continue;
         // Explicit invalidation is always allowed to remove an old value; a
         // failed network write still expires on the node's monotonic lease.
-        if(it->session&&!it->pending&&!it->last.isEmpty()&&it->sequence<std::numeric_limits<quint64>::max()){
+        if(!it->blocked&&it->session&&!it->pending&&!it->last.isEmpty()&&it->sequence<std::numeric_limits<quint64>::max()){
             auto invalid=it->last;invalid["sequence"]=QString::number(++it->sequence);invalid["value"]=QJsonValue::Null;
             auto quality=invalid["quality"].toObject();quality["validity"]="bad";quality["freshness"]="unknown";invalid["quality"]=quality;
-            it->session->sendDerivedPoint(invalid);
+            it->pending=it->session->sendDerivedPoint(invalid);
+            it->last=invalid;
         }it->blocked=true;
     }
 }
@@ -84,7 +85,8 @@ void DerivedOutputCoordinator::tick(){
                 found->pending=false;if(receipt["status"]!=QJsonValue("accepted")){found->blocked=true;if(receipt["status"]==QJsonValue("rejected"))++m_rejected;}
             });
         }
-        if(stream.blocked||stream.pending||stream.authorizationRound==m_authorizationRound)continue;
+        if(stream.pending)continue;
+        if(stream.authorizationRound==m_authorizationRound)continue;
         const auto view=m_runtime.point(route.projectId,route.pointId);bool allowed=view&&view->revisionId==route.revisionId&&view->result.definitionSha256==route.definitionSha256&&m_scopes->isOpen(route.projectId);
         const auto access=m_scopes->readAccess();const auto now=QDateTime::currentDateTimeUtc();QDateTime grantUntil;bool sameGrant=false;
         if(allowed)for(const auto &binding:route.authorization.bindings){
@@ -94,11 +96,26 @@ void DerivedOutputCoordinator::tick(){
             if(all){sameGrant=true;grantUntil=binding.validUntil;break;}
         }
         allowed=allowed&&sameGrant;
+        const auto executionGuard=view?m_runtime.executionGuard(route.projectId,route.revisionId,view->executionId):std::function<bool()>{};
+        allowed=allowed&&executionGuard&&executionGuard();
+        // A source can reconnect while the output node's TLS session stays
+        // unchanged. Explicit scope reconciliation and a new complete input
+        // baseline create a new calculation execution; the old output lease
+        // must remain closed, but must not permanently block that new proof.
+        // A cached grant, unchanged execution or late old receipt cannot reopen it.
+        const bool replacement=allowed&&view->result.succeeded()&&!stream.last.isEmpty()
+            &&stream.last["calculationExecutionId"]!=QJsonValue(view->executionId);
+        if(stream.blocked&&!replacement)continue;
+        if(replacement){
+            stream.executionId=QUuid::createUuid().toString(QUuid::WithoutBraces);
+            stream.sequence=0;stream.blocked=false;stream.last={};
+        }
         if(!view&&!stream.last.isEmpty()){stream.authorizationRound=m_authorizationRound;auto invalid=stream.last;invalid["value"]=QJsonValue::Null;invalid["sequence"]=QString::number(++stream.sequence);stream.pending=session->sendDerivedPoint(invalid);stream.blocked=true;continue;}
         if(!view)continue;
         // An unavailable initial calculation has no accepted value to revoke.
         // Wait for its first complete baseline before opening a lease stream.
         if(stream.last.isEmpty()&&!view->result.succeeded())continue;
+        if(stream.last.isEmpty()&&!allowed)continue;
         if(stream.sequence==std::numeric_limits<quint64>::max()){stream.blocked=true;++m_rejected;continue;}
         // Each completed fresh authorization read permits at most one send per route.
         // Timer ticks cannot reuse a cached grant to renew a lease.
@@ -108,9 +125,9 @@ void DerivedOutputCoordinator::tick(){
             {"projectId",route.projectId},{"configRevision",route.revisionId},{"routeId",route.routeId},{"pointId",route.pointId},{"executionId",stream.executionId},{"sequence",QString::number(++stream.sequence)},
             {"leaseMillis",1000},{"definitionSha256",route.definitionSha256},{"calculationExecutionId",view->executionId},{"calculationSequence",QString::number(view->sequence)},
             {"value",allowed?encoded["value"]:QJsonValue::Null},{"quality",encoded["quality"]},{"sourceTime",QJsonValue::Null},{"receivedTime",encoded["calculatedAt"]}};
-        if(!allowed){session->sendDerivedPoint(input);stream.blocked=true;continue;}
+        if(!allowed){stream.pending=session->sendDerivedPoint(input);stream.last=input;stream.blocked=true;continue;}
         bool sent=false;const auto guard=m_scopes->guard(m_scopeGeneration,route.projectId,true);
-        if(guard)guard([&]{if(!grantUntil.isValid()||QDateTime::currentDateTimeUtc()<grantUntil)sent=session->sendDerivedPoint(input);});
+        if(guard)guard([&]{if(executionGuard&&executionGuard()&&(!grantUntil.isValid()||QDateTime::currentDateTimeUtc()<grantUntil))sent=session->sendDerivedPoint(input);});
         stream.pending=sent;stream.last=input;if(!sent){stream.blocked=true;++m_rejected;}
     }
 }
