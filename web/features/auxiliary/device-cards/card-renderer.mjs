@@ -1,7 +1,7 @@
 import {renderDeviceVisual,motionDescriptions} from './device-visuals.mjs';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function displayValue(value){return typeof value==='number'?String(Number(value.toFixed(2))):String(value??'—');}
-export function renderDeviceCard(type,s,{interactive=true,asset=name=>new URL('../aux-control-review/assets/'+name,import.meta.url).href,deviceId='',className=''}={}){
+export function renderDeviceCard(type,s,{interactive=true,asset=name=>new URL('../assets/'+name,import.meta.url).href,deviceId='',className=''}={}){
  const role=id=>type.roles.find(r=>r.id===id),raw=id=>s.unknown||role(id)?.current===false?null:s.values[id]??null;
  const threshold=(id,label='上限')=>{const v=s.thresholds?.[id];return v?`${label} ${displayValue(v.value)}${v.unit}`:'';};
  const number=(id,css='')=>{const r=role(id),value=raw(id),shown=type.id==='sensor'&&['temperature','humidity'].includes(id)&&typeof value==='number'?Number(value.toFixed(1)):value;return `<strong class="reading ${css}" title="${esc(r?.name)}：${esc(value===null?'当前未知':displayValue(value)+(r?.unit||''))}">${type.id==='ups'&&['outputVoltage','load'].includes(id)&&typeof value==='number'?`<span class="card-number-full">${esc(displayValue(shown))}</span><span class="card-number-compact">${esc(displayValue(Number(value.toFixed(id==='outputVoltage'?1:0))))}</span>`:esc(displayValue(shown))}<small>${esc(r?.unit)}</small></strong>`;};

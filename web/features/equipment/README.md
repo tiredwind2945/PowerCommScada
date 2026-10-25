@@ -1,5 +1,7 @@
 # 站点与设备公共组件
 
+2026-10-25 跨业务编辑组合已移至 `web/workspaces/engineering/EquipmentWorkspace.jsx`，组件名为 `EquipmentWorkspace`；本目录保留公共设备模型、客户端、模板编辑/迁移及兼容校验。专属监视投影和页面归辅控模块，公共设备不反向导入它们。下列 `EquipmentEditor` 记录为迁移前名称，接口上下文与行为保持。
+
 `EquipmentEditor({context})` 为同工程授权的手工设备首切片。上下文复用工程编辑器的 `epoch`、`visible`、`projectId`、`revisionId`、`csrfToken`、`actorUserId`、`editable`、`refreshVersion`、`onPendingChange`、`onChanged` 和 `onSessionExpired`。保存全目录同时提交工程修订版本、目录版本和稳定操作 ID；发送前只在 sessionStorage 保存 `{projectId,revisionId,operationId,actorUserId}` 待查证引用，不保存目录或凭据；同一操作者、工程和修订重进时恢复保存锁，保存结果未知时只查询原操作凭证，不自动重发或替换版本覆盖。保存成功后重新读取真实目录，草稿不会改运行配置。
 
 属性表单保存布尔和精确字符串值；整数、定点和累计量不经 JavaScript 浮点转换。槽选择器读取现有 `/api/v1/draft-points/list` 分页，并匹配类型、单位及草稿版本。槽引用不迁移逻辑点主归属，不创建新采集源。内置模板版本/升级增量见末段；当前仍没有点主归属或设备范围授权传播入口。

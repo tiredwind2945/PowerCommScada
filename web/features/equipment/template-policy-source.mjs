@@ -5,7 +5,7 @@ import {createScadaPointClient} from '../../src/points/scada-client.mjs';
 import {createScadaChannelClient} from '../../src/channels/scada-client.mjs';
 import {findRecord,alarmKindsForSource} from '../alarms/source.mjs';
 import {validateClient} from '@powercomm/channel-ui/model';
-import {cardTemplateDefinition,templateDeviceErrors,compatibleTemplateSlot} from '../auxiliary/device-cards/template-model.mjs';
+import {cardTemplateDefinition,templateDeviceErrors,compatibleTemplateSlot} from './card-template-model.mjs';
 
 export function canonical(value){
   if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';

@@ -1,4 +1,4 @@
-#include "powercommscada/project/EngineeringSetup.h"
+#include "EngineeringPrivate.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -8,8 +8,8 @@
 #include <algorithm>
 #include <cmath>
 
-namespace powercommscada::project {
-bool completeAuxiliarySchematic(const EngineeringSnapshot &,const QJsonObject &,const QJsonArray &,EngineeringProjection *,QJsonArray *);
+namespace powercommscada::business::auxiliary {
+using namespace project;
 namespace {
 QString stableId(const QString &seed,const QString &kind,const QStringList &keys) {
     return kind+"-"+QString::fromLatin1(engineeringDigest({{"seed",seed},{"kind",kind},{"keys",QJsonArray::fromStringList(keys)}}).left(40));

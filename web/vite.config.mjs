@@ -2,7 +2,8 @@ import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {scopeAuxiliaryPrototype} from './features/auxiliary/scope-prototype-css.mjs';
+import {scopeAuxiliaryStyles} from './features/auxiliary/scope-native-css.mjs';
+import {assertProductionModules} from './scripts/module-boundaries.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const normalizedRoot = root.replaceAll('\\', '/');
 
@@ -28,16 +29,11 @@ export function hostConfig(host, outDir) {
           if (item.type === 'chunk') for (const id of Object.keys(item.modules)) modules.add(id.replaceAll('\\', '/'));
         }
         const relative = [...modules].map(id => id.startsWith(normalizedRoot + '/') ? id.slice(normalizedRoot.length + 1) : id).sort();
-        const forbiddenDemo = /(?:prototypeData|demo-data|demoData|(?:^|\/)dev-preview\/|\/engineering-review\/(?:main|fixtures)|\/forward\/src\/App\.jsx)/;
-        for (const id of relative) {
-          if (forbiddenDemo.test(id)) this.error('Developer demo included in production: ' + id);
-          if (host === 'forward' && /^(?:hosts\/scada\/|src\/(?:channels|points|bindings|engineering)\/|features\/(?!common\/)[^/]+\/|prototypes\/)/.test(id))
-            this.error('SCADA module included in Forward graph: ' + id);
-        }
+        assertProductionModules(host, relative);
         this.emitFile({type: 'asset', fileName: 'module-graph.json', source: JSON.stringify({schemaVersion: '1', hostKind: host === 'forward' ? 'forwardLocal' : 'scada', modules: relative, assets: assets.sort()}, null, 2)});
       }
     }],
-    css: {postcss: {plugins: [scopeAuxiliaryPrototype()]}},
+    css: {postcss: {plugins: [scopeAuxiliaryStyles()]}},
     worker: {format: 'es', rollupOptions: {output: {entryFileNames: 'assets/cad-layout-worker.js', inlineDynamicImports: true}}},
     build: {emptyOutDir: true, outDir, manifest: true, sourcemap: false}
   });

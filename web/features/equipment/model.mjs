@@ -1,6 +1,6 @@
 import {projectTemplateErrors} from './project-templates.mjs';
-import {templateDeviceErrors} from '../auxiliary/device-cards/template-model.mjs';
-import {validateMonitoringDirectory} from '../auxiliary/monitoring.mjs';
+import {templateDeviceErrors} from './card-template-model.mjs';
+import {validateMonitoringDirectory} from './monitoring-schema.mjs';
 export const areaTypes = Object.freeze({general:'一般区域',voltageLevel:'电压等级',bay:'间隔',building:'楼宇',floor:'楼层',room:'房间'});
 export const attributeTypes = Object.freeze({bool:'布尔',int64:'整数',decimal:'定点数',text:'文本',enum:'枚举',date:'日期',datetime:'UTC 日期时间'});
 export const pointTypes = Object.freeze({single_point:'单点状态',double_point:'双点状态',analog:'模拟量',counter:'累计量',enumeration:'枚举',text:'文本'});

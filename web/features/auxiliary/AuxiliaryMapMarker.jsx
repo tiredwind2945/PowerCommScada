@@ -1,5 +1,5 @@
 import React from 'react';
-import {prototypeAsset} from './native-assets.mjs';
+import {auxiliaryAsset} from './native-assets.mjs';
 
 // One marker markup and the original prototype assets in preview, operation and
 // placement. Position uncertainty is explained by the map hint / title, never
@@ -11,7 +11,7 @@ export function AuxiliaryMapMarker({marker,device,view,chosen=false,x,y,side='ri
     aria-pressed={chosen} data-label={marker.groupLabel||device.name} data-telemetry-side={side}
     title={[marker.memberCount?`${marker.groupLabel} · ${marker.memberCount} 台设备`:device.name,device.code,marker.placementStatus==='provisional'?'临时位置 · 待拖动调整':'人工位置',view.status,...view.fields.map(f=>f.label+'：'+f.value)].join('\n')}
     onClick={onClick} onPointerDown={onPointerDown}>
-    <img className="icon" src={prototypeAsset(view.icon+'.svg')} alt=""/>
+    <img className="icon" src={auxiliaryAsset(view.icon+'.svg')} alt=""/>
     {marker.memberCount>1&&<span className="marker-group-count">{marker.memberCount}</span>}
     {marker.alarmCount>0&&<span className="marker-alarm-count">{marker.alarmCount} 告警</span>}
     {view.readings.length?<span className="marker-telemetry"><span className="marker-telemetry-head"><span className="marker-code">{marker.label||view.code}</span>{chosen&&!marker.memberCount&&<span className="marker-name">{device.displayName||device.name}</span>}</span><span className="marker-values">{view.readings.map(r=><span className="marker-reading" key={r.label} aria-label={r.label}><strong>{r.value}</strong><small>{r.unit}</small></span>)}</span>{view.tone==='offline'&&<span className="marker-quality">数据未知 · 待同步</span>}</span>:<><span className="marker-code">{marker.label||view.code}</span>{chosen&&!marker.memberCount&&<span className="marker-name">{device.displayName||device.name}</span>}</>}

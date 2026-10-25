@@ -18,7 +18,7 @@ import {createConfigurationWorkbench} from './configuration-workbench.mjs';
 import {isPendingAlarm,summarizeAuxiliaryAlarms} from './alarm-summary.mjs';
 import {installPlacementWorkbench} from './placement-workbench.js';
 import {compactSignalLabel,binarySignalPresentation,compactPointTime} from './summary-presentation.mjs';
-import {renderDeviceCard} from '../aux-device-cards-review/card-renderer.mjs';
+import {renderDeviceCard} from '../../features/auxiliary/device-cards/card-renderer.mjs';
 import {locationDevicePresentation} from './location-presentation.mjs';
 import {writeAuxiliaryHTML} from './dom-update.mjs';
 import {auxiliaryPointIds} from '../../features/auxiliary/point-budget.mjs';

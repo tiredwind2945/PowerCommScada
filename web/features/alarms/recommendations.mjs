@@ -1,5 +1,5 @@
 import {cardDefinitionForCategory} from '../auxiliary/device-cards/definitions.mjs';
-import {templateRoleSlotId} from '../auxiliary/device-cards/template-model.mjs';
+import {templateRoleSlotId} from '../equipment/card-template-model.mjs';
 import {monitoringProfile,compatibleMonitoringSlot} from '../auxiliary/monitoring.mjs';
 // Product configuration prompts, not mandatory standard clauses or site settings.
 const analogPolicies=Object.freeze({

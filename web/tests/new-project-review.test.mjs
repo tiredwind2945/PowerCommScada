@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,newProjectIssues,reviewFileMetadata,mergeReviewFiles,serializeNewProject,restoreNewProject,activeForwardingTargets} from '../src/engineering-review/new-project-model.mjs';
+import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,newProjectIssues,reviewFileMetadata,mergeReviewFiles,serializeNewProject,restoreNewProject,activeForwardingTargets} from '../features/auxiliary/engineering/new-project-model.mjs';
 globalThis.crypto ||= webcrypto;
 const initial=()=>{const d=newAuxiliaryProject();d.name='单站辅控工程';d.stationName='本站';d.acquisitionMode='collect';return d;};
 test('unselected protocol blocks import, missing connection parameters defer to publication',()=>{

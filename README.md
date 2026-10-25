@@ -278,6 +278,7 @@ PowerCommSCADA/
 │   ├── app/                    # 组合根、生命周期
 │   ├── identity/               # 认证、角色、数据范围、会话
 │   ├── project/                # 工程、版本、发布、工程包任务
+│   ├── business/auxiliary/     # 辅控专属规划；集控/EMS 按实际需求增加
 │   ├── realtime/               # 数据分区、实时状态、订阅
 │   ├── equipment/              # 设备、模板、点属性绑定
 │   ├── alarm/  event/  history/
@@ -298,7 +299,7 @@ PowerCommSCADA/
 │   ├── forward/                # Forward 本地业务模块与专项回归
 │   ├── dev-preview/            # 独立开发演示，不进入正式产物
 │   ├── shared/                 # 同仓版本化共享输入与 UI 组件
-│   └── features/               # 通道 / 点表 / 转发 / 图元等共享业务组件
+│   └── features/               # 公共能力及 auxiliary 专属模块/正式资源
 ├── config/                     # 脱敏示例配置（本仓库补充，需求文档未单列）
 ├── tests/                      # SCADA 单元、契约、集成、E2E、故障、性能
 │   └── forward/                # Forward 专项测试
@@ -307,6 +308,8 @@ PowerCommSCADA/
 ```
 
 公共代码通过有版本的依赖或包复用接入，禁止复制 Framework 后分叉。SCADA 业务与 Forward 的协议/运行编排隔离，不直接调用其运行对象。Forward 分为 storage、configuration、runtime、scada_protocol、scada、application、transport 编译目标，根组合统一构建两服务并按部署组件选择安装；共享 Web 包在本仓内复用。管理契约位于 `contracts/forward/management/v1`，SCADA/Forward 内部契约继续位于 `contracts/forward/v1`。
+
+共享能力按领域归档，辅控、集控与后续 EMS 的专属流程和页面按业务归档；宿主/工作区负责组合，公共能力不反向依赖专属业务。首轮已提取辅控规划编译目标，并将正式 Web 渲染器、资源及向导移出原型目录，详见 [ADR-0008](docs/architecture/ADR-0008-共享能力与业务目录边界.md)。
 
 Forward 管理 SQL、连接和事务在 `server/forward/infrastructure/repositories` 的 SQLite 仓储中处理，ManagementService 与自动维护层使用领域值与仓储操作；SCADA 业务仍保持 Repository/UnitOfWork 三库边界。合仓后的必要模块化不改写原 CLI、队列格式或恢复确认语义。
 

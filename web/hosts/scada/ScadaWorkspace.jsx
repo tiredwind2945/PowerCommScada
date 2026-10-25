@@ -1,6 +1,6 @@
 import React, {useEffect, useRef} from 'react';
 import workspaceTemplate from './workspace.html?raw';
-import {createScadaViews} from '../../src/channels/entry.jsx';
+import {createScadaViews} from './views.jsx';
 import {mountScadaController} from './controller.js';
 import {mountOwnedScadaSurface} from './lifecycle.mjs';
 import './scada.css';

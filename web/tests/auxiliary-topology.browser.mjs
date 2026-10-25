@@ -1,7 +1,7 @@
 // Real projection/native runtime in an isolated browser, no equipment, database or API calls.
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
 import {createMonitoring} from '../features/auxiliary/monitoring.mjs';
-import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
 import {topologyToken} from '../features/auxiliary/topology.mjs';
 const host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
 const check=(name,pass)=>{checks.push({name,pass:!!pass});if(!pass)throw Error(name);};
@@ -27,7 +27,7 @@ add('door','门禁反馈','access','open',false,{zoneAreaId:'z1'});add('intrusio
 let visible=[],context;
 const alarms=[{id:'a-alarm',device:'a',title:'一号烟感模拟告警',time:'记录',severity:'danger',state:'active',ack:false},{id:'b-alarm',device:'b',title:'二号烟感模拟告警',time:'记录',severity:'danger',state:'active',ack:false}];
 const snapshot=(options={})=>({...projectAuxiliarySnapshot({directory,revisionId:'r',projectName:'第三批消防安防业务分组验证',points,readings,alarms:[],...options}),alarms});
-const page=mountAuxiliaryPrototype(host,{snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(ids){visible=ids;},onRendered(root,next){context=next;}});
+const page=mountAuxiliarySurface(host,{snapshot:snapshot(),asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(ids){visible=ids;},onRendered(root,next){context=next;}});
 const click=selector=>{const el=host.querySelector(selector);if(!el)throw Error('Missing '+selector);el.click();};
 const change=(field,value)=>{const el=host.querySelector(`[data-topology-field="${field}"]`);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
 const rowIds=()=>[...host.querySelectorAll('table[aria-label="消防系统设备列表"] tbody tr[data-dom-key]')].map(row=>row.dataset.domKey);

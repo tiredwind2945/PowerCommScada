@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {EquipmentEditor} from '../features/equipment/EquipmentEditor.jsx';
+import {EquipmentWorkspace} from '../workspaces/engineering/EquipmentWorkspace.jsx';
 import {createMonitoring} from '../features/auxiliary/monitoring.mjs';
 import {defaultClientSettings} from '@powercomm/channel-ui/model';
 import {validateDirectory} from '../features/equipment/model.mjs';
@@ -42,6 +42,6 @@ globalThis.fetch=async(input,options={})=>{
  }
  throw Error(`夹具拒绝未定义请求 ${url.pathname}`);
 };
-function Fixture(){const [visible,setVisible]=useState(true),[refresh,setRefresh]=useState(0);return <><div className="fixture-controls"><button onClick={()=>{deny='channels';}}>下次通道读取撤权</button><button onClick={()=>{conflict=true;}}>下次点表分页版本冲突</button><button onClick={()=>{delay=!delay;delayMs=3500;status();}}>切换点表延迟</button><button onClick={()=>{delay=true;delayMs=35000;status();}}>下次点表单请求超时</button><button onClick={()=>{delay=true;delayMs=11000;status();}}>下次核验总超时</button><button onClick={()=>setVisible(v=>!v)}>切换编辑器可见</button><button onClick={()=>setRefresh(v=>v+1)}>刷新编辑上下文</button></div><div hidden={!visible}><EquipmentEditor context={{projectId:'p',revisionId:'d',actorUserId:'fixture',csrfToken:'fixture',editable:true,visible,refreshVersion:refresh,openReference:{equipmentId:'device-01'}}}/></div></>;}
+function Fixture(){const [visible,setVisible]=useState(true),[refresh,setRefresh]=useState(0);return <><div className="fixture-controls"><button onClick={()=>{deny='channels';}}>下次通道读取撤权</button><button onClick={()=>{conflict=true;}}>下次点表分页版本冲突</button><button onClick={()=>{delay=!delay;delayMs=3500;status();}}>切换点表延迟</button><button onClick={()=>{delay=true;delayMs=35000;status();}}>下次点表单请求超时</button><button onClick={()=>{delay=true;delayMs=11000;status();}}>下次核验总超时</button><button onClick={()=>setVisible(v=>!v)}>切换编辑器可见</button><button onClick={()=>setRefresh(v=>v+1)}>刷新编辑上下文</button></div><div hidden={!visible}><EquipmentWorkspace context={{projectId:'p',revisionId:'d',actorUserId:'fixture',csrfToken:'fixture',editable:true,visible,refreshVersion:refresh,openReference:{equipmentId:'device-01'}}}/></div></>;}
 const root=createRoot(document.getElementById('editor'));root.render(<Fixture/>);status();
 if(import.meta.hot)import.meta.hot.dispose(()=>root.unmount());

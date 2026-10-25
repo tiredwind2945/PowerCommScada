@@ -5,7 +5,7 @@ import {validateScene} from '../../../web/features/screens/model.mjs';
 
 // Convert the repository's fixed prototype SVG geometry to native Scene v1.
 // This preserves the original source assets and avoids a second floor plan.
-function floorElements(floor){return floorElementsFromSvg(fs.readFileSync(fileURLToPath(new URL(`../../../web/prototypes/aux-control-review/assets/station-floor-${floor}.svg`,import.meta.url)),'utf8'));}
+function floorElements(floor){return floorElementsFromSvg(fs.readFileSync(fileURLToPath(new URL(`../../../web/features/auxiliary/assets/station-floor-${floor}.svg`,import.meta.url)),'utf8'));}
 export function locationScenes(manifest,directory,pointMap){
   const output=[];
   for(const [module,label] of Object.entries(manifest.modules))for(const floor of [1,2]){

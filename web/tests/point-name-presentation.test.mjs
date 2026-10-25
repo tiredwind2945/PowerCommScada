@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {equipmentNamePresentation as naming} from '../shared/point-recognition/presentation.mjs';
 import {projectDeviceCard} from '../features/auxiliary/device-cards/projection.mjs';
-import {renderDeviceCard} from '../prototypes/aux-device-cards-review/card-renderer.mjs';
+import {renderDeviceCard} from '../features/auxiliary/device-cards/card-renderer.mjs';
 
 test('legacy air and SF6 names show endpoint numbers separately from source locations',()=>{
  for(const [name,shortName,context] of [

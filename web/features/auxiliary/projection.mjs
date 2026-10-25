@@ -3,7 +3,7 @@ import {equipmentLocation} from '../equipment/model.mjs';
 import {uniqueSource,formatPointTime,qualityLabel} from '../data/model.mjs';
 import {auxiliaryModules,moduleFor,slotRows,slotReading,scopedAlarms,enabledModulesFor} from './model.mjs';
 import {conditionNames,severityLabel} from '../alarms/model.mjs';
-import {compactSignalLabel,binarySignalPresentation} from '../../prototypes/aux-control-review/summary-presentation.mjs';
+import {compactSignalLabel,binarySignalPresentation} from './native/summary-presentation.mjs';
 import {projectDeviceCard} from './device-cards/projection.mjs';
 import {createLocationContext} from './environment-overview.mjs';
 export function projectAuxiliarySnapshot({directory,revisionId,projectName='',points=[],readings={},alarms=null,alarmMessage='',message='',preview=false}){

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {cardDefinitions,configureCardType} from '../features/auxiliary/device-cards/definitions.mjs';
 import {projectDeviceCard} from '../features/auxiliary/device-cards/projection.mjs';
 import {moduleFor} from '../features/auxiliary/model.mjs';
-import {renderDeviceCard} from '../prototypes/aux-device-cards-review/card-renderer.mjs';
-import {motionFor} from '../prototypes/aux-device-cards-review/device-visuals.mjs';
+import {renderDeviceCard} from '../features/auxiliary/device-cards/card-renderer.mjs';
+import {motionFor} from '../features/auxiliary/device-cards/device-visuals.mjs';
 import {equipmentCardVisual} from '../features/auxiliary/device-cards/visuals.mjs';
 function fixture(id,values={}){
  const type=cardDefinitions.find(t=>t.id===id),device={category:type.category,name:'任意改名设备',attributeDefinitions:[],attributeValues:[]};

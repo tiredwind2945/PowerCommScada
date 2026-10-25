@@ -9,15 +9,15 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require=createRequire(import.meta.url);
-const compiled=await build({entryPoints:[...['EquipmentEditor','EquipmentRuntime','EquipmentUI'].map(name=>new URL(`../features/equipment/${name}.jsx`,import.meta.url).pathname),...['MonitoringEditor','MonitoringChecks','MonitoringImport'].map(name=>new URL(`../features/auxiliary/${name}.jsx`,import.meta.url).pathname)],outdir:'unused-equipment-render',bundle:true,write:false,define:{'import.meta.glob':'auxiliaryTestGlob'},banner:{js:'const auxiliaryTestGlob=()=>({});'},format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty','.svg':'text'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
+const compiled=await build({entryPoints:[new URL('../workspaces/engineering/EquipmentWorkspace.jsx',import.meta.url).pathname,...['EquipmentRuntime','EquipmentUI'].map(name=>new URL(`../features/equipment/${name}.jsx`,import.meta.url).pathname),...['MonitoringEditor','MonitoringChecks','MonitoringImport'].map(name=>new URL(`../features/auxiliary/${name}.jsx`,import.meta.url).pathname)],outdir:'unused-equipment-render',bundle:true,write:false,define:{'import.meta.glob':'auxiliaryTestGlob'},banner:{js:'const auxiliaryTestGlob=()=>({});'},format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty','.svg':'text'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
 const temporary=await mkdtemp(join(tmpdir(),'powercomm-equipment-render-'));
-let EquipmentEditor,EquipmentRuntime,EquipmentProjectPicker,EquipmentUnknownSave,MonitoringEditor,MonitoringRoleChecks,MonitoringDirectoryChecks,MonitoringImport;
+let EquipmentWorkspace,EquipmentRuntime,EquipmentProjectPicker,EquipmentUnknownSave,MonitoringEditor,MonitoringRoleChecks,MonitoringDirectoryChecks,MonitoringImport;
 try{
   for(const output of compiled.outputFiles.filter(file=>file.path.endsWith('.js')))await writeFile(join(temporary,basename(output.path).replace(/\.js$/,'.mjs')),output.text);
   ({MonitoringImport}=await import(pathToFileURL(join(temporary,'MonitoringImport.mjs')).href));
   ({MonitoringRoleChecks,MonitoringDirectoryChecks}=await import(pathToFileURL(join(temporary,'MonitoringChecks.mjs')).href));
   ({MonitoringEditor}=await import(pathToFileURL(join(temporary,'MonitoringEditor.mjs')).href));
-  ({EquipmentEditor}=await import(pathToFileURL(join(temporary,'EquipmentEditor.mjs')).href));
+  ({EquipmentWorkspace}=await import(pathToFileURL(join(temporary,'EquipmentWorkspace.mjs')).href));
   ({EquipmentRuntime}=await import(pathToFileURL(join(temporary,'EquipmentRuntime.mjs')).href));
   ({EquipmentProjectPicker,EquipmentUnknownSave}=await import(pathToFileURL(join(temporary,'EquipmentUI.mjs')).href));
 }finally{await rm(temporary,{recursive:true,force:true});}
@@ -36,7 +36,7 @@ test('unknown save renders the original operation lookup and no resend or new op
   assert.match(markup,/operation-original/);assert.match(markup,/查询原保存操作/);assert.doesNotMatch(markup,/重新保存|重发|新操作|type="submit"/);
 });
 test('editor starts with explicit draft scope and does not manufacture a running device',()=>{
-  const markup=render(EquipmentEditor,{context:{visible:true,editable:true,projectId:'p1',revisionId:'draft-1'}});
+  const markup=render(EquipmentWorkspace,{context:{visible:true,editable:true,projectId:'p1',revisionId:'draft-1'}});
   assert.match(markup,/站点与设备草稿/);assert.match(markup,/保存设备草稿/);assert.match(markup,/选择工程草稿后/);assert.doesNotMatch(markup,/当前有效|设备整体正常/);
 });
 
@@ -46,9 +46,9 @@ test('an editor epoch reset restores only the same actor scope pending receipt l
   const key='powercomm.equipment.pending:'+JSON.stringify(['user-1','p1','draft-1']);
   Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:input=>input===key?JSON.stringify(reference):null}});
   try{
-    const markup=render(EquipmentEditor,{context:{visible:true,editable:true,epoch:2,projectId:'p1',revisionId:'draft-1',actorUserId:'user-1'}});
+    const markup=render(EquipmentWorkspace,{context:{visible:true,editable:true,epoch:2,projectId:'p1',revisionId:'draft-1',actorUserId:'user-1'}});
     assert.match(markup,/operation-original/);assert.match(markup,/查询原保存操作/);assert.doesNotMatch(markup,/新建站点|额定电流|password|csrfToken/);
-    const other=render(EquipmentEditor,{context:{visible:true,editable:true,epoch:3,projectId:'p1',revisionId:'draft-1',actorUserId:'other'}});
+    const other=render(EquipmentWorkspace,{context:{visible:true,editable:true,epoch:3,projectId:'p1',revisionId:'draft-1',actorUserId:'other'}});
     assert.doesNotMatch(other,/operation-original|查询原保存操作/);
   }finally{if(existing)Object.defineProperty(globalThis,'sessionStorage',existing);else delete globalThis.sessionStorage;}
 });

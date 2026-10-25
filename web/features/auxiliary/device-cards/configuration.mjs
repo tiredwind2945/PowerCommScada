@@ -1,5 +1,5 @@
 import {cardDefinitionForCategory,cardDefinitions} from './definitions.mjs';
-import {templateRoleSlotId,compatibleTemplateSlot} from './template-model.mjs';
+import {templateRoleSlotId,compatibleTemplateSlot} from '../../equipment/card-template-model.mjs';
 // Reports use stable slot/point IDs. Labels identify versioned display roles only.
 export function cardBindingReport(device,points=[],{complete=false,category=device.category}={}){
   const definition=cardDefinitionForCategory(category);

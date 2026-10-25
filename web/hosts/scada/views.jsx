@@ -1,29 +1,29 @@
 import {PublicationBatchEditor} from '../../features/publication/PublicationBatchEditor.jsx';
-import {EquipmentPlacement} from '../engineering/EquipmentPlacement.jsx';
-import {ProjectSetup} from '../engineering/ProjectSetup.jsx';
-import {PublishedConfiguration} from '../engineering/PublishedConfiguration.jsx';
+import {EquipmentPlacement} from '../../src/engineering/EquipmentPlacement.jsx';
+import {ProjectSetup} from '../../src/engineering/ProjectSetup.jsx';
+import {PublishedConfiguration} from '../../src/engineering/PublishedConfiguration.jsx';
 import {ControlEditor} from '../../features/control/ControlEditor.jsx';
 import {ControlRuntime} from '../../features/control/ControlRuntime.jsx';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ScadaChannels} from './ScadaChannels.jsx';
-import {ScadaPoints} from '../points/ScadaPoints.jsx';
-import {ScadaBindings} from '../bindings/ScadaBindings.jsx';
+import {ScadaChannels} from '../../src/channels/ScadaChannels.jsx';
+import {ScadaPoints} from '../../src/points/ScadaPoints.jsx';
+import {ScadaBindings} from '../../src/bindings/ScadaBindings.jsx';
 import {ScreenEditor} from '../../features/screens/ScreenEditor.jsx';
-import {MonitorRuntime} from '../../features/auxiliary/MonitorRuntime.jsx';
+import {MonitorWorkspace} from '../../workspaces/ops/MonitorWorkspace.jsx';
 import {AlarmEditor} from '../../features/alarms/AlarmEditor.jsx';
 import {WorkspaceAlarmReminder} from '../../features/alarms/WorkspaceAlarmReminder.jsx';
 import {AlarmRuntime} from '../../features/alarms/AlarmRuntime.jsx';
 import {DataBrowser} from '../../features/data/DataBrowser.jsx';
 import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
-import {EquipmentEditor} from '../../features/equipment/EquipmentEditor.jsx';
+import {EquipmentWorkspace} from '../../workspaces/engineering/EquipmentWorkspace.jsx';
 import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
 import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
-import {ScadaAcquisition} from '../engineering/ScadaAcquisition.jsx';
+import {ScadaAcquisition} from '../../src/engineering/ScadaAcquisition.jsx';
 import {PointDiagnostics} from '../../features/diagnostics/PointDiagnostics.jsx';
-import '../engineering-review/engineering-review.css';
-import {engineeringIcons as icons} from '../common/engineering-ui.jsx';
-import {createEngineeringWorkflow} from '../engineering/workflow.mjs';
+import '../../workspaces/engineering/engineering.css';
+import {engineeringIcons as icons} from '../../src/common/engineering-ui.jsx';
+import {createEngineeringWorkflow} from '../../src/engineering/workflow.mjs';
 export {icons, createEngineeringWorkflow};
 
 /** Scoped business-view adapters. Identity and routing belong to AppShell. */
@@ -61,13 +61,13 @@ export function createScadaViews(container) {
     updateIdentity(context) { render("identity-management-root", IdentityAdmin, context, `${context.epoch}:${context.projectId}`); },
     updateIdentityAudit(context) { render("identity-audit-root", IdentityAuditWorkspace, context, context.epoch); },
     updateForwarding(context) { render("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
-    updateEquipment(context) { render("equipment-management-root", EquipmentEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateEquipment(context) { render("equipment-management-root", EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipmentRuntime(context) { render("equipment-runtime-root", EquipmentRuntime, context, context.epoch); },
     updateDataBrowser(context) { render("data-browser-root", DataBrowser, context, context.epoch); },
     updateAlarms(context) { render("alarm-management-root", AlarmEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateAlarmRuntime(context) { render("alarm-runtime-root", AlarmRuntime, context, `${context.epoch}:${context.projectId||""}`); },
     updateScreens(context) { render("screen-management-root", ScreenEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
-    updateScreenRuntime(context) { render("screen-runtime-root", MonitorRuntime, context, context.epoch); },
+    updateScreenRuntime(context) { render("screen-runtime-root", MonitorWorkspace, context, context.epoch); },
     updateAcquisition(context) { render("acquisition-management-root", ScadaAcquisition, context, `${context.channel.epoch}:${context.channel.projectId}:${context.channel.revisionId}`); },
     update(context) { render("channel-management-root", ScadaChannels, context, `${context.epoch}:${context.projectId}`); },
     updatePoints(context) { render("point-management-root", ScadaPoints, context, `${context.epoch}:${context.projectId}`); },

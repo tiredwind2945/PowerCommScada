@@ -261,6 +261,7 @@ set_tests_properties(powercommscada_integration_mysql_screen_scene PROPERTIES TI
 add_executable(powercommscada_integration_mysql_equipment test_mysql_equipment.cpp)
 add_executable(powercommscada_integration_mysql_engineering test_mysql_engineering.cpp)
 target_link_libraries(powercommscada_integration_mysql_engineering PRIVATE
+    powercommscada_auxiliary_engineering
     powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_engineering COMMAND powercommscada_integration_mysql_engineering)
 set_tests_properties(powercommscada_integration_mysql_engineering PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;engineering")

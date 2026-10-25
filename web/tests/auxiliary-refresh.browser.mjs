@@ -2,8 +2,8 @@
 // It uses an in-memory directory only; no login, API calls or device actions.
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
 import {cardDefinitions} from '../features/auxiliary/device-cards/definitions.mjs';
-import {writeAuxiliaryHTML} from '../prototypes/aux-control-review/dom-update.mjs';
-import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+import {writeAuxiliaryHTML} from '../features/auxiliary/native/dom-update.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
 const host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
 const check=(name,pass)=>checks.push({name,pass:!!pass});
 try{
@@ -17,7 +17,7 @@ try{
   const directory={projectId:'p',stations:[{stationId:'s',code:'S',name:'刷新回归站'}],areas:[],equipment};
   const snapshot=()=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
   let rendered=0,visibleChanges=0;
-  const page=mountAuxiliaryPrototype(host,{linkageRuntime:true,snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onRendered(){rendered++;},onVisiblePoints(){visibleChanges++;}});
+  const page=mountAuxiliarySurface(host,{linkageRuntime:true,snapshot:snapshot(),asset:name=>'/features/auxiliary/assets/'+name,onRendered(){rendered++;},onVisiblePoints(){visibleChanges++;}});
   host.querySelector('[data-view="fire"]').click();host.querySelector('[data-mode="cards"]').click();
   const header=host.querySelector('.topbar'),nav=host.querySelector('.bottom-navigation'),input=host.querySelector('[data-input="device-search"]'),row=host.querySelector('tbody tr'),detail=row.querySelector('[data-device]');
   const observer=new MutationObserver(()=>{});observer.observe(host,{subtree:true,childList:true});
@@ -127,7 +127,7 @@ try{
   });
   const largeDirectory={projectId:'p',stations:[{stationId:'s',code:'S',name:'大点表回归站'}],areas:[],equipment:largeEquipment};let visible=[];
   const largeSnapshot=()=>projectAuxiliarySnapshot({directory:largeDirectory,revisionId:'large-r',points:largePoints,readings:largeReadings,alarms:[]});
-  const largePage=mountAuxiliaryPrototype(host,{snapshot:largeSnapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(ids){visible=ids;}});
+  const largePage=mountAuxiliarySurface(host,{snapshot:largeSnapshot(),asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(ids){visible=ids;}});
   check('253台581点全部纳入总览订阅，不截取前128点',visible.length===581&&visible.includes('p-580'));
   check('581点当前有效时全站可用率为100且未知为0',host.querySelector('.health-ring strong').textContent==='100%'&&host.querySelectorAll('.health-indicator b')[2].textContent==='0');
   const largeHeader=host.querySelector('.topbar'),largeCard=host.querySelector('.environment-type-tile');

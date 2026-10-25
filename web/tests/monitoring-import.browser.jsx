@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {EquipmentEditor} from '../features/equipment/EquipmentEditor.jsx';
+import {EquipmentWorkspace} from '../workspaces/engineering/EquipmentWorkspace.jsx';
 import {defaultClientSettings} from '@powercomm/channel-ui/model';
 import {validateDirectory} from '../features/equipment/model.mjs';
 let revision='9007199254740993',directoryVersion='1',writes=0,reads=0,deny=false;
@@ -32,5 +32,5 @@ globalThis.fetch=async(input,options={})=>{
  }
  throw Error(`隔离夹具拒绝未定义请求 ${url.pathname}`);
 };
-function Fixture(){const [visible,setVisible]=useState(true),[actor,setActor]=useState('fixture'),[epoch,setEpoch]=useState(1),[editable,setEditable]=useState(true);return <><div className="fixture-controls"><button onClick={()=>{deny=true;}}>下次核验撤权</button><button onClick={()=>setVisible(v=>!v)}>切换可见</button><button onClick={()=>setEditable(v=>!v)}>切换只读</button><button onClick={()=>{setActor(a=>a==='fixture'?'second':'fixture');setEpoch(v=>v+1);}}>切换操作者</button><button onClick={()=>setEpoch(v=>v+1)}>刷新授权上下文</button></div><div hidden={!visible}><EquipmentEditor context={{projectId:'p',revisionId:'d',actorUserId:actor,epoch,csrfToken:'fixture',editable,visible,openReference:{equipmentId:'detector'}}}/></div></>;}
+function Fixture(){const [visible,setVisible]=useState(true),[actor,setActor]=useState('fixture'),[epoch,setEpoch]=useState(1),[editable,setEditable]=useState(true);return <><div className="fixture-controls"><button onClick={()=>{deny=true;}}>下次核验撤权</button><button onClick={()=>setVisible(v=>!v)}>切换可见</button><button onClick={()=>setEditable(v=>!v)}>切换只读</button><button onClick={()=>{setActor(a=>a==='fixture'?'second':'fixture');setEpoch(v=>v+1);}}>切换操作者</button><button onClick={()=>setEpoch(v=>v+1)}>刷新授权上下文</button></div><div hidden={!visible}><EquipmentWorkspace context={{projectId:'p',revisionId:'d',actorUserId:actor,epoch,csrfToken:'fixture',editable,visible,openReference:{equipmentId:'detector'}}}/></div></>;}
 const root=createRoot(document.getElementById('editor'));root.render(<Fixture/>);status();if(import.meta.hot)import.meta.hot.dispose(()=>root.unmount());

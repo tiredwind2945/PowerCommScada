@@ -1,6 +1,6 @@
 // Memory-only regression; no authentication, APIs, configuration or controls.
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
-import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
 const host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
 const check=(name,pass)=>checks.push({name,pass:!!pass});
 try{
@@ -14,7 +14,7 @@ try{
  add('l','照明回路','','lighting');add('p','排水泵','','water');add('g','未知终端','','general');add('fire','烟感','','fire');add('security','门磁','','security');
  const directory={projectId:'p',stations:[{stationId:'s',name:'分类回归站',code:'S'}],areas:[{areaId:'r110',stationId:'s',parentAreaId:'',name:'110kVGIS室',type:'room'},{areaId:'r220',stationId:'s',parentAreaId:'',name:'220kV主控室',type:'room'}],equipment:items};
  const original=JSON.stringify(directory),snapshot=()=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});let visible=[],context;
- const page=mountAuxiliaryPrototype(host,{snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(ids){visible=ids;},onRendered(_root,next){context=next;}});
+ const page=mountAuxiliarySurface(host,{snapshot:snapshot(),asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(ids){visible=ids;},onRendered(_root,next){context=next;}});
  host.querySelector('[data-overview-layout="station"]').click();
  const tiles=()=>[...host.querySelectorAll('.environment-type-tile')],rows=()=>[...host.querySelectorAll('tbody tr')];
  const choose=(name,value)=>{const picker=host.querySelector('[data-change="'+name+'"]');picker.value=value;picker.dispatchEvent(new Event('change',{bubbles:true}));};

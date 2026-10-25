@@ -1,11 +1,11 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {createEquipmentScopeClient} from '../equipment/scope-client.mjs';
-import {EquipmentProjectPicker} from '../equipment/EquipmentUI.jsx';
-import {createDataClient} from '../data/client.mjs';
-import {ScreenRuntime} from '../screens/ScreenRuntime.jsx';
-import {AuxiliaryRuntime} from './AuxiliaryRuntime.jsx';
-import './auxiliary.css';
-export function MonitorRuntime({context}){
+import {createEquipmentScopeClient} from '../../features/equipment/scope-client.mjs';
+import {EquipmentProjectPicker} from '../../features/equipment/EquipmentUI.jsx';
+import {createDataClient} from '../../features/data/client.mjs';
+import {ScreenRuntime} from '../../features/screens/ScreenRuntime.jsx';
+import {AuxiliaryRuntime} from '../../features/auxiliary/AuxiliaryRuntime.jsx';
+import '../../features/auxiliary/auxiliary.css';
+export function MonitorWorkspace({context}){
   const [projectId,setProjectId]=useState(context.projectId||''),[name,setName]=useState(''),[projects,setProjects]=useState(null),[after,setAfter]=useState(''),[trail,setTrail]=useState([]),[projectBusy,setProjectBusy]=useState(false);
   const [profile,setProfile]=useState(null),[choice,setChoice]=useState(''),[refresh,setRefresh]=useState(0),[message,setMessage]=useState(''),[forbidden,setForbidden]=useState(false),[foreground,setForeground]=useState(!globalThis.document?.hidden);
   const callbacks=useRef(context);callbacks.current=context;

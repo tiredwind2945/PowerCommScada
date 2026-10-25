@@ -1,18 +1,15 @@
 import {readFile, readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
+import {assertProductionModules} from './module-boundaries.mjs';
 const output = path.resolve(process.argv[2] || 'web/dist');
-const forbidden = /^(?:hosts\/scada\/|src\/(?:channels|points|bindings|engineering)\/|features\/(?!common\/)[^/]+\/|prototypes\/)/;
 for (const host of ['forward','scada']) {
   const dir = path.join(output, host);
   const info = JSON.parse(await readFile(path.join(dir, 'web-build.json')));
   const graph = JSON.parse(await readFile(path.join(dir, 'module-graph.json')));
   if (info.hostKind !== (host === 'forward' ? 'forwardLocal' : 'scada') || info.webContractVersion !== '1') throw new Error('Wrong host/version');
   if (!graph.modules.some(name => name === 'app/AppShell.jsx')) throw new Error('Missing canonical AppShell');
-  for (const name of graph.modules) {
-    if (/(?:prototypeData|demo-data|demoData|(?:^|\/)dev-preview\/)/.test(name)) throw new Error('Production demo dependency: ' + name);
-    if (host === 'forward' && forbidden.test(name)) throw new Error('Forward SCADA dependency: ' + name);
-  }
+  assertProductionModules(host, graph.modules);
   const listed = new Set();
   for (const item of info.assets) {
     if (!/^\/(?!\/)(?!.*(?:\.\.|\\))[^?#]+$/.test(item.url) || listed.has(item.url) || !item.mimeType) throw new Error('Invalid/duplicate asset');

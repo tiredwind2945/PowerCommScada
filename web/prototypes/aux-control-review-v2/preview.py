@@ -17,6 +17,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         relative = Path(super().translate_path(path)).relative_to(WEB_ROOT)
+        if relative.parts and relative.parts[0] == "contracts":
+            return str(WEB_ROOT.parent / relative)
         if relative.parts and relative.parts[0] in {"prototypes", "features", "shared"}:
             return str(WEB_ROOT / relative)
         if relative.parts and relative.parts[0] == "aux-device-cards-review":

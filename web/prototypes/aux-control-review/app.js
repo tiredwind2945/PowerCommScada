@@ -1,3 +1,3 @@
-import {mountAuxiliaryPrototype} from './runtime.mjs';
+import {mountAuxiliarySurface} from '../../features/auxiliary/native/runtime.mjs';
 import {SITES,DEVICES,ALARMS} from './demo-data.mjs';
-mountAuxiliaryPrototype(document.body,{demo:{SITES,DEVICES,ALARMS}});
+mountAuxiliarySurface(document.body,{demo:{SITES,DEVICES,ALARMS}});

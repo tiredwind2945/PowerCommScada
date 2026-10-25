@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
-import {cardTemplateDefinition,compatibleTemplateSlot,templateDeviceErrors} from '../auxiliary/device-cards/template-model.mjs';
-import {templateChoices,defaultTemplateMappings,previewTemplateMigration,applyTemplateMigration} from '../auxiliary/device-cards/template-migration.mjs';
+import {cardTemplateDefinition,compatibleTemplateSlot,templateDeviceErrors} from './card-template-model.mjs';
+import {templateChoices,defaultTemplateMappings,previewTemplateMigration,applyTemplateMigration} from './card-template-migration.mjs';
 
 export function CardTemplateEditor({device,editable,scopeKey,onChange}){
   const [choice,setChoice]=useState(''),[mappings,setMappings]=useState({}),[preview,setPreview]=useState(null),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState('');

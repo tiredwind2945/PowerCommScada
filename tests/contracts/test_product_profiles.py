@@ -77,8 +77,16 @@ def check(build: Path, source: Path, configuration: str = "") -> None:
             assert executable is not None, f"Build the executable first: {name} ({configured['name']})"
             if name == "powercommforwarder":
                 check_forward_control_options(executable.resolve())
+        shared = {"powercommscada_" + module for module in (
+            "project", "equipment", "identity", "realtime", "alarm", "event",
+            "history", "control", "rules", "screens", "diagnostics", "persistence")}
         for target in targets.values():
-            if not target["name"].startswith("powercommforwarder"):
+            forward = target["name"].startswith("powercommforwarder")
+            owner = json.loads((reply / target["jsonFile"]).read_text()).get("paths", {}).get("source", "")
+            common = owner.replace("\\", "/").startswith("server/") and (
+                target["name"] in shared or target["name"].startswith((
+                    "powercommscada_persistence_", "powercommscada_integration_")))
+            if not forward and not common:
                 continue
             pending = [target["id"]]
             visited = set()
@@ -88,11 +96,15 @@ def check(build: Path, source: Path, configuration: str = "") -> None:
                     continue
                 visited.add(current)
                 metadata = targets[current]
-                assert not metadata["name"].startswith("powercommscada"), (target["name"], metadata["name"])
+                if forward:
+                    assert not metadata["name"].startswith("powercommscada"), (target["name"], metadata["name"])
+                else:
+                    assert not metadata["name"].startswith(("powercommscada_auxiliary_",
+                        "powercommscada_central_", "powercommscada_ems_")), (target["name"], metadata["name"])
                 details = json.loads((reply / metadata["jsonFile"]).read_text())
                 pending.extend(d["id"] for d in details.get("dependencies", []) if d["id"] in targets)
     check_removed_build_inputs(source)
-    print("Unified product: both executables, Forward dependency isolation, explicit control CLI prerequisites, and legacy-input rejection passed")
+    print("Unified product: both executables, Forward/shared-business dependency isolation, explicit control CLI prerequisites, and legacy-input rejection passed")
 
 
 if __name__ == "__main__":

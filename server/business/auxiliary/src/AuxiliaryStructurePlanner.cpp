@@ -1,4 +1,4 @@
-#include "powercommscada/project/EngineeringSetup.h"
+#include "EngineeringPrivate.h"
 #include "powercommscada/project/PointNameRecognition.h"
 #include "powercomm/pointtable/PointTableImport.h"
 #include "powercomm/pointtable/XlsxPointTable.h"
@@ -9,7 +9,8 @@
 #include <QSet>
 #include <algorithm>
 
-namespace powercommscada::project {
+namespace powercommscada::business::auxiliary {
+using namespace project;
 namespace {
 using Import=powercomm::pointtable::PointTableImport;
 QString normalized(QString text){return text.remove(QRegularExpression("\\s+")).replace("KV","kV").replace("kv","kV").replace("：",":");}
@@ -150,7 +151,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
  const auto previous=input.value("generated").toObject();const auto inputHash=engineeringDigest(engineeringEditableSetup(input));
  const bool repeat=!previous.isEmpty(),runtime=options.contains("runtime");
  if(regenerateLayout&&!repeat)issue("LAYOUT_STRUCTURE_REQUIRED",QStringLiteral("请先建立设备结构草稿，再生成轮廓布局"));
- if(regenerateLayout&&!previous["structureInputSha256"].toString().isEmpty()&&previous["structureInputSha256"].toString().toLatin1()!=auxiliaryStructureDigest(input))issue("STRUCTURE_SOURCE_CHANGED",QStringLiteral("原始结构资料已变化，请先核对身份及人工修改"));
+ if(regenerateLayout&&!previous["structureInputSha256"].toString().isEmpty()&&previous["structureInputSha256"].toString().toLatin1()!=engineeringStructureDigest(input))issue("STRUCTURE_SOURCE_CHANGED",QStringLiteral("原始结构资料已变化，请先核对身份及人工修改"));
  if(repeat){
   if(!runtime&&previous.value("inputSha256").toString().toLatin1()!=inputHash)issue("STRUCTURE_REIMPORT_REVIEW_REQUIRED",QStringLiteral("结构草稿已生成；输入已变化，需要先核对身份与人工差异，不能覆盖原目录"));
   equipment::EquipmentDirectory existing;if(!equipment::decodeEquipmentDirectory(snapshot.directory.directoryJson,&existing))issue("DIRECTORY_INVALID",QStringLiteral("已保存目录无法核验"));else plan.projection.directory=existing;
@@ -159,7 +160,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
   if(snapshot.directory.rowVersion||!snapshot.channels.isEmpty()||!snapshot.points.isEmpty()||!snapshot.screens.isEmpty())issue("STRUCTURE_NONEMPTY_DRAFT",QStringLiteral("结构首次生成只用于空草稿，不能覆盖已有人工工程"));
   for(auto it=scenes.begin();it!=scenes.end();++it)plan.projection.screens.append({projectId,revisionId,it.key(),1,QJsonDocument(it.value().toObject()).toJson(QJsonDocument::Compact)});
   plan.projection.generated={{"templateVersion",EngineeringTemplateVersion},{"channels",QJsonObject{}},{"points",QJsonObject{}},{"equipment",baselineDevices},{"screens",scenes},{"origins",QJsonObject{}},{"screenKeys",QJsonObject{}},{"inputSha256",QString::fromLatin1(inputHash)},{"revisionRowVersion",QString::number(snapshot.revision.rowVersion+1)}};
-  plan.projection.generated["structureInputSha256"]=QString::fromLatin1(auxiliaryStructureDigest(input));
+  plan.projection.generated["structureInputSha256"]=QString::fromLatin1(engineeringStructureDigest(input));
  }
  bool hasOutline=false;for(const auto &document:pdfDocuments)for(const auto &page:document.toObject()["pages"].toArray())hasOutline|=page.toObject().contains("outlinePlan");
  if(regenerateLayout||(!repeat&&hasOutline))completeAuxiliaryLayout(snapshot,input,pdfDocuments,&plan.projection,&issues);

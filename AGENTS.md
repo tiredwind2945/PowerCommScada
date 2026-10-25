@@ -42,11 +42,14 @@
 
 ## 3. 目录职责
 
+共享能力与专属业务的归属按 [ADR-0008](docs/architecture/ADR-0008-共享能力与业务目录边界.md)：公共领域不反向依赖专属业务；辅控、集控和后续 EMS 复用同一能力内核。正式 Web 模块不得依赖原型/工程评审/演示目录，演示入口复用正式实现。
+
 | 路径 | 职责 |
 | --- | --- |
 | `server/app` | `QCoreApplication`、组合根、模块装配、生命周期、受控停止 |
 | `server/identity` | 认证、角色、数据范围、会话、工作区注册与选择 |
 | `server/project` | 工程、草稿 / 版本 / 发布、导入导出与完整备份任务 |
+| `server/business` | 专属业务组合；当前 `auxiliary` 为辅控工程规划独立静态目标，后续集控/EMS 按实际需求增加 |
 | `server/realtime` | 数据分区、实时状态（值 / 质量 / 时间）、查询与订阅 |
 | `server/equipment` | 设备、模板、属性与点位绑定 |
 | `server/alarm` | 告警规则判定与激活 / 恢复 / 确认状态 |
@@ -70,12 +73,12 @@
 | `server/forward/runtime` | Framework/app 运行装配、转发恢复、线程与 Watchdog |
 | `server/forward/integration/scada` | Forward 侧内部契约、纳管 TLS、点流与事件交接 |
 | `web/app` | 唯一 React 外壳、登录、工作区选择、账号、路由与请求代次 |
-| `web/hosts` | 静态宿主注册、身份/配置权威适配及业务模块挂载 |
+| `web/hosts` | 静态宿主注册、身份/配置权威适配及业务模块挂载；SCADA 挂载器位于 `scada/views.jsx` |
 | `web/shell/assets` | 两宿主公共外壳的现有导航图片及图标授权 |
 | `web/workspaces/ops` | 运行监控工作区 |
 | `web/workspaces/engineering` | 工程配置工作区 |
 | `web/workspaces/diagnostics` | 调试维护工作区 |
-| `web/features` | 通道 / 点表 / 转发 / 图元等共享业务组件 |
+| `web/features` | 设备 / 转发 / 图元等共享能力及 `auxiliary` 专属模块；公共设备模块不反向依赖专属页面 |
 | `web/forward` | Forward 本地业务模块/适配与专项测试，不再拥有独立 npm 入口或应用外壳 |
 | `web/dev-preview` | 独立开发演示，排除于正式资源与安装包 |
 | `web/shared` | 统一 Web 复用的版本化输入与 UI 组件；过渡期间供现有入口共同使用 |

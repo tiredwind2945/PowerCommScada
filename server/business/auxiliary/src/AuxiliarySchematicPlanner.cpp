@@ -1,4 +1,4 @@
-#include "powercommscada/project/EngineeringSetup.h"
+#include "EngineeringPrivate.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
@@ -9,7 +9,8 @@
 #include <algorithm>
 #include <cmath>
 
-namespace powercommscada::project {
+namespace powercommscada::business::auxiliary {
+using namespace project;
 namespace {
 QString stable(const QString &seed,const QString &kind,const QStringList &keys) {
     return kind+"-"+QString::fromLatin1(engineeringDigest({{"seed",seed},{"kind",kind},{"keys",QJsonArray::fromStringList(keys)}}).left(40));

@@ -7,7 +7,7 @@ import {createScreenClient} from '../../web/features/screens/client.mjs';
 import {createSetupClient} from '../../web/src/engineering/setup-client.mjs';
 import {createEngineeringWorkflow} from '../../web/src/engineering/workflow.mjs';
 import {projectAuxiliarySnapshot} from '../../web/features/auxiliary/projection.mjs';
-import {locationMarkers} from '../../web/prototypes/aux-control-review/location-presentation.mjs';
+import {locationMarkers} from '../../web/features/auxiliary/native/location-presentation.mjs';
 import {overviewRoomMarkers} from '../../web/features/auxiliary/overview-room-markers.mjs';
 
 const root=path.resolve('runtime/auxiliary-creation-20261017'),out=path.join(root,'room-publication-review');

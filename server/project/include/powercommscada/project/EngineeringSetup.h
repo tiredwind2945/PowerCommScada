@@ -61,13 +61,8 @@ bool validateEngineeringOperationRecord(const EngineeringOperationRecord &, QStr
 QJsonObject engineeringSetupSummary(const EngineeringSetupRecord &);
 QJsonObject engineeringEditableSetup(const QJsonObject &);
 QByteArray engineeringDigest(const QJsonObject &);
-QByteArray auxiliaryStructureDigest(const QJsonObject &);
-bool completeAuxiliaryRuntime(const EngineeringSnapshot &, const QJsonObject &input,
-    const QJsonArray &records, const QStringList &nodes, EngineeringProjection *, QJsonArray *issues);
+// Structural fingerprint used by engineering package reference rewriting.
+QByteArray engineeringStructureDigest(const QJsonObject &);
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {});
-// PDF evidence is supplied only by the server-owned, isolated reader.
-EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &, const QJsonArray &pdfDocuments,
-    const QStringList &defaultNodeIds = {}, bool regenerateLayout = false);
-bool completeAuxiliaryLayout(const EngineeringSnapshot &,const QJsonObject &,const QJsonArray &,EngineeringProjection *,QJsonArray *);
 
 } // namespace powercommscada::project

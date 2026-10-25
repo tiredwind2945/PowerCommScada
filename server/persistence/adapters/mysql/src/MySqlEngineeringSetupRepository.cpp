@@ -206,7 +206,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
         if(previous.contains("auxiliaryDraft")&&!baseline.isEmpty()&&!baseline.contains("structureInputSha256")){
             if(baseline.value("inputSha256").toString().toLatin1()!=engineeringDigest(engineeringEditableSetup(previous)))
                 reject(DbErrorCode::Conflict,QStringLiteral("旧结构来源已变化，请先核对原件"),QStringLiteral("ENGINEERING_STRUCTURE_PROVENANCE_REQUIRED"));
-            baseline["structureInputSha256"]=QString::fromLatin1(auxiliaryStructureDigest(previous));input["generated"]=baseline;
+            baseline["structureInputSha256"]=QString::fromLatin1(engineeringStructureDigest(previous));input["generated"]=baseline;
         }
         const auto storedData=QJsonDocument(input).toJson(QJsonDocument::Compact);
         Transaction transaction(m_impl->db);m_impl->projectRecord(snapshot.project.projectId,true);

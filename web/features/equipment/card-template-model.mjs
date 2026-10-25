@@ -1,4 +1,4 @@
-import catalog from '../../../../contracts/equipment/v1/card-template-catalog.json' with {type:'json'};
+import catalog from '../../../contracts/equipment/v1/card-template-catalog.json' with {type:'json'};
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 export const cardTemplateCatalog=freeze(catalog.templates);
 export const cardTemplateDefinition=(id,version)=>cardTemplateCatalog.find(t=>t.id===id&&t.version===version)||null;

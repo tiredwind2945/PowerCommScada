@@ -1,8 +1,8 @@
 import {cardDefinitionForCategory} from './definitions.mjs';
-import {templateRoleSlotId,templateDeviceErrors} from './template-model.mjs';
+import {templateRoleSlotId,templateDeviceErrors} from '../../equipment/card-template-model.mjs';
 import {equipmentCardVisual} from './visuals.mjs';
 import {equipmentNamePresentation} from '../../../shared/point-recognition/presentation.mjs';
-import {compactSignalLabel} from '../../../prototypes/aux-control-review/summary-presentation.mjs';
+import {compactSignalLabel} from '../native/summary-presentation.mjs';
 const numericKinds=new Set(['float32','float64','int64','uint64','decimal']);
 function typedValue(row,type){
  const value=row?.typedValue;

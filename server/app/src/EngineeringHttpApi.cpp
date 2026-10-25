@@ -1,3 +1,4 @@
+#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
@@ -300,7 +301,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     if(result.status!=200)return publicError(context,result.status,result.code,QStringLiteral("PDF解析未完成：文件可能损坏、超限或当前解析服务不可用；原始资料仍保留"));
                     result.document["fileId"]=file.value("fileId");result.document["sourceSha256"]=file.value("sha256");documents.append(result.document);
                 }
-                plan=planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
+                plan=business::auxiliary::planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
                 if(runtimeStage&&!data.value("auxiliaryDraft").toObject().contains("runtime")){
                     auto issues=plan.report.value("issues").toArray();issues.append(QJsonObject{{"code","RUNTIME_MAPPING_REQUIRED"},{"message",QStringLiteral("请补齐采集节点、连接和地址类型映射")},{"target","sources"},{"channelId",""},{"fileId",""},{"row",0},{"field","runtime"},{"resolutionKey",""}});
                     plan.ready=false;plan.report["ready"]=false;plan.report["issues"]=issues;plan.report["issueCount"]=issues.size();plan.report["generationKind"]="auxiliary_runtime";

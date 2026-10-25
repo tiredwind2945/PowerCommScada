@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {prepareAuxiliaryInput,draftFromAuxiliarySetup} from '../src/engineering/auxiliary-creation.mjs';
-import {newAuxiliaryProject,newForwardingTarget} from '../src/engineering-review/new-project-model.mjs';
+import {newAuxiliaryProject,newForwardingTarget} from '../features/auxiliary/engineering/new-project-model.mjs';
 globalThis.crypto ||= webcrypto;
 function draft(){const d=newAuxiliaryProject();d.name='Test project';d.stationName='本站';d.acquisitionMode='collect';d.sources[0].protocolId='iec104';return d;}
 test('real preparation preserves source and file identity and only uses a unique configured node',async()=>{

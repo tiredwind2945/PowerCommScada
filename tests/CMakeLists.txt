@@ -89,6 +89,10 @@ if(TARGET powercommscada_test_point_names AND POWERCOMMSCADA_NODE_EXECUTABLE)
     set_tests_properties(powercommscada_point_name_parity PROPERTIES TIMEOUT 60)
 endif()
 if(POWERCOMMSCADA_NODE_EXECUTABLE)
+    add_test(NAME powercomm_web_module_boundaries
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/module-boundaries.test.mjs")
+    set_tests_properties(powercomm_web_module_boundaries PROPERTIES TIMEOUT 30 LABELS "architecture;web")
     add_test(NAME powercommscada_web_monitoring_import
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/monitoring-import.test.mjs"

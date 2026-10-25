@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {NewProjectWizard} from '../engineering-review/NewProject.jsx';
+import {NewProjectWizard} from '../../features/auxiliary/engineering/NewProjectWizard.jsx';
 import {createSetupClient,readSetupFile} from './setup-client.mjs';
 import {draftFromAuxiliarySetup,prepareAuxiliaryInput} from './auxiliary-creation.mjs';
 

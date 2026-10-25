@@ -2,7 +2,7 @@
 // production CSS/runtime. No credentials, API calls or preference writes.
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
 import {auxiliarySections} from '../features/auxiliary/navigation.mjs';
-import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
 const fixed=auxiliarySections.map(section=>section.id);
 const all=['fire','security','monitoring','environment','lighting','water','power','general'];
 const cases=[...Array.from({length:9},(_,count)=>all.slice(0,count)),['fire','security','environment','lighting','water','general'],all.slice(3)];
@@ -12,7 +12,7 @@ const check=(pass,name,modules,style)=>{if(!pass)failures.push({width:innerWidth
 try{
   for(const modules of cases){
     snapshot.sites.s.modules=modules;
-    const page=mountAuxiliaryPrototype(host,{snapshot,asset:name=>'/prototypes/aux-control-review/assets/'+name});
+    const page=mountAuxiliarySurface(host,{snapshot,asset:name=>'/features/auxiliary/assets/'+name});
     for(const style of ['angled','segmented','capsule','circuit']){
       host.dataset.navStyle=style;layouts++;
       const footer=host.querySelector('.bottom-navigation').getBoundingClientRect(),nav=host.querySelector('.bottom-nav-shell'),overview=nav.querySelector('.bottom-overview').getBoundingClientRect();

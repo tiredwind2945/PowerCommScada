@@ -5,8 +5,8 @@ add_subdirectory(shared/controlwire)
 add_subdirectory(shared/forwardwire)
 add_subdirectory(forward)
 
-# SCADA 后端模块（需求文档 §18）。每个业务目标当前只导出模块工厂，
-# 不包含尚未实现的领域服务。组合根通过模块描述验证依赖和生命周期。
+# SCADA 公共能力模块（需求文档 §18）；业务专属用例在 business 中组合。
+# 组合根通过模块描述验证依赖和生命周期，成熟度以专项验收记录为准。
 include(cmake/AddPowerCommScadaModule.cmake)
 
 add_library(powercommscada_module_api STATIC
@@ -30,4 +30,5 @@ add_subdirectory(control)
 add_subdirectory(rules)
 add_subdirectory(screens)
 add_subdirectory(diagnostics)
+add_subdirectory(business)
 add_subdirectory(app)

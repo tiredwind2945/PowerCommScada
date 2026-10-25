@@ -1,5 +1,7 @@
 # 辅控设备专属卡片评审原型
 
+2026-10-25 正式卡片渲染器、动画与样式已归 `web/features/auxiliary/device-cards`，资产归 `features/auxiliary/assets`，此处仅保留评审入口和示例数据。当前预览应以整个 `web` 为根目录，才能引用同一正式模块。
+
 本目录包含独立、可交互的设计评审页，不调用工程、点值、告警或控制 API。正式 `/ops` 共用纯显示组件 `card-renderer.mjs`、`card-styles.css` 与 `device-visuals.*`，不导入 `review-data.mjs`、模拟操作和本地评审存储。页面沿用 `aux-control-review` 的主题变量、品牌和已有 Phosphor 图标；图标许可保留在其原目录。
 
 ## 范围与盘点
@@ -22,10 +24,10 @@
 从仓库根目录执行：
 
 ```sh
-python3 -m http.server 18081 --bind 127.0.0.1 --directory web/prototypes
+python3 -m http.server 18081 --bind 127.0.0.1 --directory web
 ```
 
-访问 `http://127.0.0.1:18081/aux-device-cards-review/`。本次预览由独立本机静态进程托管，进程信息及截图位于忽略目录 `runtime/aux-device-cards-review/`。正式演示仍在18080端口。
+访问 `http://127.0.0.1:18081/prototypes/aux-device-cards-review/`。本次预览由独立本机静态进程托管，进程信息及截图位于忽略目录 `runtime/aux-device-cards-review/`。正式演示仍在18080端口。
 
 ## 交互和数据边界
 

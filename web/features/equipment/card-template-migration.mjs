@@ -1,4 +1,4 @@
-import {cardTemplateDefinition,cardTemplateCatalog,compatibleTemplateSlot,templateRoleSlotId,templateDeviceErrors} from './template-model.mjs';
+import {cardTemplateDefinition,cardTemplateCatalog,compatibleTemplateSlot,templateRoleSlotId,templateDeviceErrors} from './card-template-model.mjs';
 
 export function templateChoices(device){
   if(device.auxiliaryMonitoring)return [];

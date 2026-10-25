@@ -1,11 +1,11 @@
 import {monitoringLinksFixture} from './monitoring-links-fixture.mjs';
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
 import {createMonitoringLinkIndex,monitoringLinkContext,monitoringLinkPointIds} from '../features/auxiliary/monitoring-links.mjs';
-import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
 const {directory,points,readings}=monitoringLinksFixture(),host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
 const check=(name,pass)=>{checks.push({name,pass:!!pass});if(!pass)throw Error(name);};
 let ids=[],context,snapshot=projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
-const page=mountAuxiliaryPrototype(host,{snapshot,linkedMonitoring:true,asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(next){ids=next;},onRendered(root,next){context=next;}});
+const page=mountAuxiliarySurface(host,{snapshot,linkedMonitoring:true,asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(next){ids=next;},onRendered(root,next){context=next;}});
 const scope=(id='fire1')=>monitoringLinkContext(createMonitoringLinkIndex(snapshot.devices),id,{stationId:'s',enabledModules:snapshot.sites.s.modules});
 const reference=(id='fire1',number=0)=>({projectId:'p',revisionId:'r',equipmentId:id,request:context.drawerLinkedRequest,scopeKey:scope(id).key,page:number,pointIds:monitoringLinkPointIds(scope(id),number,{open:true})});
 try{

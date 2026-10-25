@@ -29,7 +29,7 @@ export function motionFor(type,sample){
  if(type.id==='infrared')return v.armed===true?'active':'idle';
  return 'active';
 }
-export function renderDeviceVisual(type,sample,asset=name=>new URL('../aux-control-review/assets/'+name,import.meta.url).href){
+export function renderDeviceVisual(type,sample,asset=name=>new URL('../assets/'+name,import.meta.url).href){
  const visual=type.id==='generic'?type.visual:null,visualId=visual?.id||type.id;
  const image=name=>`<img class="motif-icon" src="${asset(name+'.svg')}" alt="">`;
  const led='<i class="status-led motion-part"></i>';

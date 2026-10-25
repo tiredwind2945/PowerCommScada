@@ -1,11 +1,12 @@
-#include "powercommscada/project/EngineeringSetup.h"
+#include "EngineeringPrivate.h"
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QMap>
 #include <QSet>
 #include <algorithm>
 
-namespace powercommscada::project {
+namespace powercommscada::business::auxiliary {
+using namespace project;
 namespace {
 QJsonObject channelJson(const Channel &c) {
     return {{"nodeId",c.nodeId},{"protocolId",c.protocolId},{"enabled",c.enabled},
@@ -22,18 +23,6 @@ QString rowKey(const QJsonObject &v) {
 }
 }
 
-QByteArray auxiliaryStructureDigest(const QJsonObject &input) {
-    auto structural=engineeringEditableSetup(input);
-    auto options=structural.value("auxiliaryDraft").toObject();options.remove("runtime");
-    structural["auxiliaryDraft"]=options;structural.remove("resolutions");
-    auto files=[](QJsonArray values){for(int i=0;i<values.size();++i){auto f=values[i].toObject();f.remove("contentBase64");f.remove("size");f.remove("uploadId");
-        auto defaults=f.value("defaults").toObject();for(const auto &key:{"nodeId","remoteAddress","port","commonAddress"})defaults.remove(key);f["defaults"]=defaults;values[i]=f;}return values;};
-    auto sources=structural.value("sources").toArray();
-    for(int i=0;i<sources.size();++i){auto s=sources[i].toObject();for(const auto &key:{"nodeId","remoteAddress","port","commonAddress","stationTimeZone"})s.remove(key);s["files"]=files(s.value("files").toArray());sources[i]=s;}
-    structural["sources"]=sources;structural["drawings"]=files(structural.value("drawings").toArray());
-    return engineeringDigest(structural);
-}
-
 bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObject &input,
     const QJsonArray &records,const QStringList &nodes,EngineeringProjection *projection,QJsonArray *issues) {
     const auto initialIssues=issues->size();
@@ -43,7 +32,7 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
     if(runtime.isEmpty()||!runtime.value("confirmed").toBool())issue("RUNTIME_MAPPING_CONFIRMATION_REQUIRED",QStringLiteral("请核对并确认采集映射，不能将结构槽直接当作运行点"));
     if(options.value("acquisitionMode")!="collect")issue("FORWARDING_MAPPING_REQUIRED",QStringLiteral("上送意图尚需实际转发映射，本次只生成仅采集运行配置"));
     const auto old=input.value("generated").toObject();
-    if(old.isEmpty()||old.value("structureInputSha256").toString().toLatin1()!=auxiliaryStructureDigest(input))
+    if(old.isEmpty()||old.value("structureInputSha256").toString().toLatin1()!=engineeringStructureDigest(input))
         issue("STRUCTURE_SOURCE_CHANGED",QStringLiteral("原件或结构来源已变化，请先核对结构差异，不能直接套用采集映射"));
     if(!snapshot.directory.rowVersion||projection->directory.equipment.isEmpty())issue("STRUCTURE_REQUIRED",QStringLiteral("请先生成并保存设备结构"));
 
@@ -144,7 +133,7 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
     QJsonObject devices;
     for(const auto &value:equipment::equipmentDirectoryToJson(projection->directory).value("equipment").toArray()){auto device=value.toObject();device["areaId"]="";device.remove("auxiliaryMonitoring");devices[device.value("equipmentId").toString()]=device;}
     generated["equipment"]=devices;generated["inputSha256"]=QString::fromLatin1(engineeringDigest(engineeringEditableSetup(input)));
-    generated["structureInputSha256"]=QString::fromLatin1(auxiliaryStructureDigest(input));projection->generated=generated;
+    generated["structureInputSha256"]=QString::fromLatin1(engineeringStructureDigest(input));projection->generated=generated;
     QString error;if(!equipment::validateEquipmentDirectory(projection->directory,&error)||!validateEngineeringGenerated(snapshot.project.projectId,u"auxiliary",generated,&error))issue("RUNTIME_PROJECTION_INVALID",QStringLiteral("采集运行配置的类型或引用闭包校验未通过"));
     return issues->size()==initialIssues;
 }

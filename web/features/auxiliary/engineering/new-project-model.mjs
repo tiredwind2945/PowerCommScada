@@ -1,5 +1,5 @@
-// Local interaction-review model only. Never sent to SCADA or Forward APIs.
-import {reviewHostValid} from './review-model.mjs';
+// Wizard form state. The engineering adapter creates the versioned API input.
+import {hostValid as reviewHostValid} from '../../../shared/validation/host.mjs';
 export const NEW_PROJECT_STORAGE = 'powercomm.new-auxiliary-project-review.v1';
 export const acquisitionProtocols = Object.freeze([
   {id:'iec104',label:'IEC 60870-5-104',note:'当前正式自动组态支持 IEC104 输入。'},

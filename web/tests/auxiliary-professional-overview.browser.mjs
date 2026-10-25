@@ -1,12 +1,12 @@
 import {professionalFixture} from './fixtures/professional-monitoring.mjs';
 import {professionalRoleKey} from '../features/auxiliary/professional-overview.mjs';
-import {mountAuxiliaryPrototype} from '../prototypes/aux-control-review/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
 const host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[],f=professionalFixture();
 const check=(name,pass)=>{checks.push({name,pass:!!pass});if(!pass)throw Error(name);};
 let visible=[],context;
 const alarms=[{id:'a',device:'transformer',title:'变压器模拟告警',time:'记录',severity:'danger',state:'active',ack:false},{id:'b',device:'gis',title:'GIS 模拟告警',time:'记录',severity:'danger',state:'active',ack:false}];
 const snapshot=(options={})=>({...f.snapshot(options),alarms});
-const page=mountAuxiliaryPrototype(host,{snapshot:snapshot(),asset:name=>'/prototypes/aux-control-review/assets/'+name,onVisiblePoints(ids){visible=ids;},onRendered(root,next){context=next;}});
+const page=mountAuxiliarySurface(host,{snapshot:snapshot(),asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(ids){visible=ids;},onRendered(root,next){context=next;}});
 const click=selector=>{const element=host.querySelector(selector);if(!element)throw Error('Missing '+selector);element.click();};
 const change=(field,value)=>{const element=host.querySelector(`[data-professional-field="${field}"]`);element.value=value;element.dispatchEvent(new Event('change',{bubbles:true}));};
 const filterRole=(profile,role,state)=>{const button=[...host.querySelectorAll('[data-professional-role]')].find(button=>button.dataset.professionalRole===professionalRoleKey(profile,role)&&button.dataset.professionalState===state);if(!button)throw Error('Missing role');button.click();};

@@ -13,7 +13,8 @@ target_sources(powercommscada_project PRIVATE src/PointNameRecognition.cpp
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/EngineeringSetup.h
     include/powercommscada/project/IEngineeringSetupRepository.h
-    src/EngineeringSetup.cpp src/EngineeringPlanner.cpp src/EngineeringGenerated.cpp src/AuxiliaryStructurePlanner.cpp src/AuxiliaryRuntimePlanner.cpp src/AuxiliaryLayoutPlanner.cpp src/AuxiliarySchematicPlanner.cpp
+    src/EngineeringSetup.cpp src/EngineeringPlanner.cpp src/EngineeringGenerated.cpp
+    src/EngineeringStructureDigest.cpp
     src/EngineeringSetupPackageCodec.cpp)
 target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable Qt6::Network)
 

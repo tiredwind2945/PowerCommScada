@@ -1,3 +1,4 @@
+#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
@@ -14,6 +15,7 @@
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/PackageRecoverySourceCatalog.h"
+using powercommscada::business::auxiliary::planAuxiliaryStructure;
 using namespace powercommscada;
 using namespace persistence;
 using namespace persistence::mysql;

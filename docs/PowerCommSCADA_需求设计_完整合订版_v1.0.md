@@ -637,6 +637,7 @@ PowerCommSCADA/
 │  │  └─ integration/scada/     Forward 侧纳管契约与传输
 │  ├─ identity/                 认证、角色、数据范围、会话
 │  ├─ project/                  工程、版本、发布、包任务
+│  ├─ business/auxiliary/       辅控专属规划；后续集控/EMS按实际需求增加
 │  ├─ realtime/                 数据分区、状态、订阅
 │  ├─ equipment/                设备、模板、点属性绑定
 │  ├─ alarm/  event/  history/
@@ -653,20 +654,21 @@ PowerCommSCADA/
 │     ├─ adapters/dameng/
 │     └─ migrations/
 ├─ web/
-│  ├─ shell/                    登录、选择页、公共布局、任务中心
+│  ├─ app/                      唯一登录、工作区、账号与路由
+│  ├─ hosts/                    Forward/SCADA宿主适配与业务装配
 │  ├─ workspaces/ops/
 │  ├─ workspaces/engineering/
 │  ├─ workspaces/diagnostics/
-│  ├─ forward/                  独立转发 React/Vite 管理端
+│  ├─ forward/                  Forward本地宿主业务模块，不拥有独立外壳
 │  ├─ shared/                   同仓版本化输入与 UI 组件
-│  └─ features/                 通道/点表/转发/图元等共享业务组件
+│  └─ features/                 公共能力及auxiliary专属页面、向导与正式资源
 ├─ tests/                       SCADA 单元、契约、集成、E2E、故障、性能
 │  └─ forward/                  Forward 专项测试
 └─ packaging/                   Windows/Linux 打包与部署检查
    └─ forward/                  Forward 依赖锁、打包、安装升级与恢复
 ```
 
-生产模块中的 SqlAdapter、接口名字和目录均为建议，不是对现有仓库结构的宣称。
+生产模块中的 SqlAdapter、接口名字和目录均为建议，不是对现有仓库结构的宣称。共享能力与专属业务的实际归属及依赖约束见 [ADR-0008](architecture/ADR-0008-共享能力与业务目录边界.md)，目录调整不产生新的业务内核或工程格式。
 
 Forward 本地管理契约位于 `contracts/forward/management/v1`，SCADA/Forward 内部契约位于 `contracts/forward/v1`；两者不能互相替代授权或混用确认语义。SCADA 业务持久化仍按 Repository/UnitOfWork 与三库规则实现；迁入 Forward 的专用 SQLite 配置/队列保留自身事务和迁移边界，不要求转换为 SCADA 三库实体。
 

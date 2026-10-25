@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Badge, Dialog, EmptyState, Field, Icon} from './components.jsx';
 import {DevicesView} from './Devices.jsx';
-import {NewProjectWizard} from './NewProject.jsx';
+import {NewProjectWizard} from '../../features/auxiliary/engineering/NewProjectWizard.jsx';
 import {PointsView, ForwardingView} from './DataViews.jsx';
 import {cloneProject, createReviewProject, validateReviewProject} from './review-model.mjs';
 

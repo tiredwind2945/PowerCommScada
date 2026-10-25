@@ -12,7 +12,7 @@ import {auxiliaryModules,moduleFor} from '../../features/auxiliary/model.mjs';
 import {projectAuxiliarySnapshot} from '../../features/auxiliary/projection.mjs';
 import {AuxiliaryMapMarker} from '../../features/auxiliary/AuxiliaryMapMarker.jsx';
 import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame} from '../../features/auxiliary/overview-room-markers.mjs';
-import {locationMarkers,locationDevicePresentation} from '../../prototypes/aux-control-review/location-presentation.mjs';
+import {locationMarkers,locationDevicePresentation} from '../../features/auxiliary/native/location-presentation.mjs';
 import './cad-engineering.css';
 
 export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange}) {

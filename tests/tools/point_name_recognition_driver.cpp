@@ -1,3 +1,4 @@
+#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/PointNameRecognition.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include <QCoreApplication>
@@ -5,6 +6,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+using powercommscada::business::auxiliary::planAuxiliaryStructure;
 using namespace powercommscada::project;
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);QFile input,output;if(!input.open(stdin,QIODevice::ReadOnly)||!output.open(stdout,QIODevice::WriteOnly))return 2;

@@ -1,4 +1,4 @@
-import {cardTemplateCatalog} from './template-model.mjs';
+import {cardTemplateCatalog} from '../../equipment/card-template-model.mjs';
 export const cardDefinitions=Object.freeze(cardTemplateCatalog.filter(t=>t.version===1));
 export const cardDefinitionForCategory=category=>cardTemplateCatalog.find(type=>type.category===category)||null;
 export function configureCardType(device,typeId,makeId=()=>`slot-${crypto.randomUUID()}`){

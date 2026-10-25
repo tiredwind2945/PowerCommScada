@@ -1,7 +1,7 @@
 import {types,modules,scenarioNames,scenarioFor,reviewFindings} from './review-data.mjs';
-import {motionDescriptions} from './device-visuals.mjs';
-import {renderDeviceCard} from './card-renderer.mjs';
-const $=s=>document.querySelector(s),assets='../aux-control-review/assets/',esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+import {motionDescriptions} from '../../features/auxiliary/device-cards/device-visuals.mjs';
+import {renderDeviceCard} from '../../features/auxiliary/device-cards/card-renderer.mjs';
+const $=s=>document.querySelector(s),assets='../../features/auxiliary/assets/',esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=name=>`<img src="${assets+name}.svg" alt="" aria-hidden="true">`;
 const moduleName=id=>modules.find(m=>m.id===id)?.label||id;
 const state={view:'gallery',module:'all',search:'',size:'standard',scenario:'normal',matrix:'air',selected:null,overrides:{},reviews:{}};

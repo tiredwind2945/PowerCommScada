@@ -1,8 +1,8 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {mountAuxiliaryPrototype} from '../../prototypes/aux-control-review/runtime.mjs';
+import {mountAuxiliarySurface} from './native/runtime.mjs';
 import {projectAuxiliarySnapshot} from './projection.mjs';
-import {prototypeAsset} from './native-assets.mjs';
+import {auxiliaryAsset} from './native-assets.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 import {AuxiliaryOverviewLocation} from './AuxiliaryOverviewLocation.jsx';
 import {EquipmentMonitoringLinks} from './EquipmentMonitoringLinks.jsx';
@@ -10,19 +10,19 @@ import {EquipmentRecords} from './EquipmentRecords.jsx';
 import {ControlRuntime} from '../control/ControlRuntime.jsx';
 import nativeSurfaceStyles from './native-surface.css?url';
 import './auxiliary.css';
-import '../../prototypes/aux-device-cards-review/card-styles.css';
-import '../../prototypes/aux-device-cards-review/device-visuals.css';
-// React owns the data lifecycle. The original native prototype owns its DOM,
+import './device-cards/card-styles.css';
+import './device-cards/device-visuals.css';
+// React owns the data lifecycle. The native business surface owns its DOM,
 // layout, appearance dialog, navigation and detail drawer in both entry points.
 export function AuxiliaryView(props){
   const root=useRef(null),surface=useRef(null),page=useRef(null),callbacks=useRef(props),[targets,setTargets]=useState({location:null,picker:null});callbacks.current=props;
   const overviewChoices=useRef([]),onOverviewChoices=useRef(choices=>{overviewChoices.current=choices;page.current?.setOverviewLocations(choices);});
   const snapshot=useMemo(()=>projectAuxiliarySnapshot(props),[props.directory,props.revisionId,props.projectName,props.points,props.readings,props.alarms,props.alarmMessage,props.message,props.preview]);
-  const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:prototypeAsset,onVisiblePoints:invoke('onVisiblePoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onAcknowledge:invoke('onAcknowledge'),onOpenGraphic:invoke('onOpenGraphic'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:(host,context)=>{const next={context,contextKey:JSON.stringify(context),location:host.querySelector('[data-aux-location-root]'),overview:host.querySelector('[data-aux-overview-root]'),picker:host.querySelector('[data-aux-project-picker]'),events:host.querySelector('[data-aux-events-root]'),linkage:host.querySelector('[data-aux-linkage-root]')};setTargets(previous=>previous.location===next.location&&previous.overview===next.overview&&previous.picker===next.picker&&previous.events===next.events&&previous.linkage===next.linkage&&previous.contextKey===next.contextKey?previous:next);}};}
+  const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:auxiliaryAsset,onVisiblePoints:invoke('onVisiblePoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onAcknowledge:invoke('onAcknowledge'),onOpenGraphic:invoke('onOpenGraphic'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:(host,context)=>{const next={context,contextKey:JSON.stringify(context),location:host.querySelector('[data-aux-location-root]'),overview:host.querySelector('[data-aux-overview-root]'),picker:host.querySelector('[data-aux-project-picker]'),events:host.querySelector('[data-aux-events-root]'),linkage:host.querySelector('[data-aux-linkage-root]')};setTargets(previous=>previous.location===next.location&&previous.overview===next.overview&&previous.picker===next.picker&&previous.events===next.events&&previous.linkage===next.linkage&&previous.contextKey===next.contextKey?previous:next);}};}
   useEffect(()=>{
     let disposed=false;const shadow=root.current.shadowRoot||root.current.attachShadow({mode:'open'}),styles=document.createElement('link'),host=document.createElement('section');
     styles.rel='stylesheet';styles.href=nativeSurfaceStyles;host.className='aux-app aux-native';host.dataset.preview=String(props.preview===true);host.setAttribute('aria-label',props.preview?'辅控业务页面草稿预览':'辅控运行监控');surface.current=host;shadow.replaceChildren(styles,host);
-    const mount=()=>{if(disposed)return;page.current=mountAuxiliaryPrototype(host,{...options.current,embeddedShell:callbacks.current.embeddedShell===true,linkedMonitoring:true,linkageRuntime:!!callbacks.current.controlContext,snapshot:callbacks.current.snapshot||projectAuxiliarySnapshot(callbacks.current),userName:callbacks.current.userName,onOpenEngineering:callbacks.current.onOpenEngineering?((...args)=>callbacks.current.onOpenEngineering?.(...args)):undefined,onOpenDiagnostics:callbacks.current.onOpenDiagnostics?((...args)=>callbacks.current.onOpenDiagnostics?.(...args)):undefined});page.current.setOverviewLocations(overviewChoices.current);if(callbacks.current.openReference)page.current.restoreReference(callbacks.current.openReference);};
+    const mount=()=>{if(disposed)return;page.current=mountAuxiliarySurface(host,{...options.current,embeddedShell:callbacks.current.embeddedShell===true,linkedMonitoring:true,linkageRuntime:!!callbacks.current.controlContext,snapshot:callbacks.current.snapshot||projectAuxiliarySnapshot(callbacks.current),userName:callbacks.current.userName,onOpenEngineering:callbacks.current.onOpenEngineering?((...args)=>callbacks.current.onOpenEngineering?.(...args)):undefined,onOpenDiagnostics:callbacks.current.onOpenDiagnostics?((...args)=>callbacks.current.onOpenDiagnostics?.(...args)):undefined});page.current.setOverviewLocations(overviewChoices.current);if(callbacks.current.openReference)page.current.restoreReference(callbacks.current.openReference);};
     styles.addEventListener('load',mount,{once:true});styles.addEventListener('error',()=>{if(!disposed)host.textContent='辅控页面样式加载失败，请重新读取。';},{once:true});
     return()=>{disposed=true;page.current?.destroy();page.current=null;surface.current=null;shadow.replaceChildren();};
   },[props.directory.projectId,props.revisionId,props.preview]);

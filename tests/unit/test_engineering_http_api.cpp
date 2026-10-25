@@ -1,3 +1,4 @@
+#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/identity/Session.h"
 #include <QCryptographicHash>
@@ -6,6 +7,7 @@
 #include <QTest>
 #include <QThread>
 #include <atomic>
+using powercommscada::business::auxiliary::planAuxiliaryStructure;
 using namespace powercommscada;
 using namespace project;
 namespace {

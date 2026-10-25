@@ -1,12 +1,11 @@
-// Share the original styles without copying a second design or leaking generic
-// prototype selectors into login, engineering, diagnostics or graphic screens.
-export function scopeAuxiliaryPrototype(){return {
-  postcssPlugin:'powercomm-scope-auxiliary-prototype',
+// Contain the native business surface without affecting other workspaces.
+export function scopeAuxiliaryStyles(){return {
+  postcssPlugin:'powercomm-scope-auxiliary-native',
   Once(root){
     root.walkRules(rule=>{
       const source=rule.source?.input?.file?.replaceAll('\\','/')||'';
-      const cards=/\/prototypes\/aux-device-cards-review\/(?:card-styles|device-visuals)\.css$/.test(source);
-      if(!source.includes('/prototypes/aux-control-review/')&&!cards)return;
+      const cards=/\/features\/auxiliary\/device-cards\/(?:card-styles|device-visuals)\.css$/.test(source);
+      if(!source.includes('/features/auxiliary/native/')&&!cards)return;
       if(rule.parent?.type==='atrule'&&/keyframes$/i.test(rule.parent.name))return;
       rule.selectors=rule.selectors.map(selector=>{
         const scoped=selector.replace(/:root|(?<![\w-])(?:html|body)(?![\w-])|#app\b/g,'.aux-app').replace(/\.aux-app\s+\.aux-app/g,'.aux-app');

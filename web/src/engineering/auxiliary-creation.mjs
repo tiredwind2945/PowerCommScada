@@ -1,5 +1,5 @@
 import {emptySetup,newSource,readSetupFile} from './setup-client.mjs';
-import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,activeForwardingTargets} from '../engineering-review/new-project-model.mjs';
+import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,activeForwardingTargets} from '../../features/auxiliary/engineering/new-project-model.mjs';
 
 export function draftFromAuxiliarySetup(summary,projectName=''){
  const draft=newAuxiliaryProject();draft.name=projectName;draft.stationName=summary?.auxiliaryDraft?.stationName||'';draft.acquisitionMode=summary?.auxiliaryDraft?.acquisitionMode||'';

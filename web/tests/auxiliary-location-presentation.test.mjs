@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {floorBackgroundKey,floorElementsFromSvg} from '../features/auxiliary/floor-geometry.mjs';
-import {locationDevicePresentation,locationMarkers} from '../prototypes/aux-control-review/location-presentation.mjs';
+import {locationDevicePresentation,locationMarkers} from '../features/auxiliary/native/location-presentation.mjs';
 import {locationPointIds} from '../features/auxiliary/location-model.mjs';
 
 test('source artwork requires the complete persisted background, independent of object key order or element IDs',()=>{
- const svg=fs.readFileSync(new URL('../prototypes/aux-control-review/assets/station-floor-1.svg',import.meta.url),'utf8');
+ const svg=fs.readFileSync(new URL('../features/auxiliary/assets/station-floor-1.svg',import.meta.url),'utf8');
  const scene={width:960,height:560,background:'#ffffff',elements:floorElementsFromSvg(svg),resources:[]};
  const key=floorBackgroundKey(scene);
  const reordered={...scene,elements:scene.elements.map(element=>Object.fromEntries(Object.entries({...element,id:'different'}).reverse()))};

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isPendingAlarm, summarizeAuxiliaryAlarms} from '../prototypes/aux-control-review/alarm-summary.mjs';
+import {isPendingAlarm, summarizeAuxiliaryAlarms} from '../features/auxiliary/native/alarm-summary.mjs';
 const alarm = (state, ack, extra = {}) => ({state, ack, severity: 'warning', ...extra});
 test('recovery retains pending confirmation and contributes to the same overview and module total', () => {
   const records = Array.from({length: 5}, () => alarm('recovered', false));

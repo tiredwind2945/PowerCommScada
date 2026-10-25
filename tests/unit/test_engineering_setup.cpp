@@ -1,3 +1,4 @@
+#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include <QCryptographicHash>
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
@@ -11,6 +12,7 @@
 #include <QImage>
 #include <QTest>
 #include <QSet>
+using powercommscada::business::auxiliary::planAuxiliaryStructure;
 using namespace powercommscada;
 using namespace powercommscada::project;
 namespace {
@@ -265,7 +267,7 @@ private slots:
         const auto before=input["auxiliaryDraft"].toObject()["runtime"].toObject()["mappings"].toArray()[0].toObject(),after=runtime["mappings"].toArray()[0].toObject();
         QCOMPARE(after["pointId"].toString(),rewrites.rewrite(u"logicalPoint",before["pointId"].toString()));QCOMPARE(after["slotId"].toString(),rewrites.rewrite(u"equipmentSlot",EquipmentDirectoryPackageCodec::scopedLocalId(before["equipmentId"].toString(),before["slotId"].toString())));
         QCOMPARE(after["sourceKey"],before["sourceKey"]);QCOMPARE(cloned["sources"].toArray()[0].toObject()["files"],input["sources"].toArray()[0].toObject()["files"]);
-        QCOMPARE(cloned["generated"].toObject()["structureInputSha256"].toString().toLatin1(),auxiliaryStructureDigest(cloned));
+        QCOMPARE(cloned["generated"].toObject()["structureInputSha256"].toString().toLatin1(),engineeringStructureDigest(cloned));
     }
     void onlyUniquePdfEquipmentLabelsProduceProvisionalCoordinates() {
         auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
