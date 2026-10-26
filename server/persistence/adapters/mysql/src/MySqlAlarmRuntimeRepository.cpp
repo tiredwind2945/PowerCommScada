@@ -16,6 +16,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QSet>
 
 #include <limits>
 
@@ -336,13 +337,78 @@ DbResult<alarm::AlarmTransitionSnapshot> MySqlAlarmRuntimeRepository::exportTran
 DbResult<void> MySqlAlarmRuntimeRepository::replaceState(const alarm::AlarmRuntimeRecord &candidate,
     quint64 expectedRowVersion, const std::optional<alarm::AlarmTransition> &transition)
 {
-    return writeState(candidate,expectedRowVersion,transition,{});
+    return replaceStatesGuarded({{candidate, expectedRowVersion, transition}}, {});
 }
 DbResult<void> MySqlAlarmRuntimeRepository::replaceStateGuarded(const alarm::AlarmRuntimeRecord &candidate,quint64 expectedRowVersion,
     const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard)
-{ return writeState(candidate,expectedRowVersion,transition,guard); }
+{ return replaceStatesGuarded({{candidate, expectedRowVersion, transition}}, guard); }
+DbResult<void> MySqlAlarmRuntimeRepository::replaceStatesGuarded(
+    const QVector<alarm::AlarmRuntimeWrite> &writes, const std::function<bool()> &guard)
+{
+    using Result = DbResult<void>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (writes.isEmpty() || writes.size() > maximumAtomicWrites()) return Result::failure(error(
+        DbErrorCode::CapacityExceeded, QStringLiteral("告警原子组超过容量"), QStringLiteral("ALARM_ATOMIC_GROUP_LIMIT")));
+    const auto &scope = writes.first().candidate.rule;
+    QSet<QString> rules;
+    QSet<QString> transitionIds;
+    bool needsRetentionGuard = false;
+    for (qsizetype index = 0; index < writes.size(); ++index) {
+        const auto &write = writes[index];
+        const auto &rule = write.candidate.rule;
+        if (rule.projectId != scope.projectId || rule.configRevision != scope.configRevision || rule.nodeId != scope.nodeId
+            || alarm::encodeAlarmRuntimeRecord(write.candidate).isEmpty()
+            || write.expectedRowVersion == std::numeric_limits<quint64>::max()
+            || write.candidate.state.rowVersion != write.expectedRowVersion + 1
+            || (write.transition && (alarm::encodeAlarmTransitionRecord({0, rule, *write.transition}).isEmpty()
+                || transitionIds.contains(write.transition->transitionId))))
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("告警原子组内容或归属无效"), QStringLiteral("ALARM_ATOMIC_GROUP_INVALID")));
+        // One rule has one head/digest receipt. Repeating it in a group would
+        // erase the proof needed to reject an altered intermediate retry.
+        if (rules.contains(rule.ruleId)) return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("告警原子组不能重复规则"), QStringLiteral("ALARM_ATOMIC_GROUP_DUPLICATE_RULE")));
+        if (write.transition) transitionIds.insert(write.transition->transitionId);
+        rules.insert(rule.ruleId);
+        needsRetentionGuard = needsRetentionGuard || alarm::observationMono(rule);
+    }
+    const auto begin = [&]() -> Result {
+        if (guard && !guard()) return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("告警输入证据已失效"), QStringLiteral("ALARM_EVIDENCE_EXPIRED")));
+        if (!m_impl->database.transaction()) return Result::failure(sqlError(QStringLiteral("无法开始告警事务"),
+            m_impl->database.lastError(), QStringLiteral("MYSQL_ALARM_BEGIN_FAILED")));
+        return Result::success();
+    };
+    const auto fail = [&](DbError reason) { m_impl->database.rollback(); return Result::failure(std::move(reason)); };
+    const auto started = begin(); if (!started) return started;
+    // Preserve retention -> project lock order even if a caller supplies a
+    // mixed group whose first write is an ordinary rule.
+    if (needsRetentionGuard && writes.size() > 1) {
+        const auto locked = history_retention::lockGuard(m_impl->database);
+        if (!locked) return fail(locked.error());
+    }
+    std::optional<bool> replayedGroup;
+    for (const auto &write : writes) {
+        bool replayed = false;
+        const auto saved = writeState(write.candidate, write.expectedRowVersion, write.transition, guard, &replayed);
+        if (!saved) return fail(saved.error());
+        if (replayedGroup && *replayedGroup != replayed) return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("告警原子组不能仅有部分已提交"), QStringLiteral("ALARM_ATOMIC_GROUP_PARTIALLY_APPLIED")));
+        replayedGroup = replayed;
+    }
+    if (guard && !guard()) return fail(error(DbErrorCode::Conflict,
+        QStringLiteral("告警输入证据在提交前失效"), QStringLiteral("ALARM_EVIDENCE_EXPIRED")));
+    if (!m_impl->database.commit()) {
+        m_impl->database.rollback();
+        m_impl->database.close();
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("告警事务提交结果未知，需要重新同步并核查"), QStringLiteral("MYSQL_ALARM_COMMIT_UNKNOWN")));
+    }
+    return Result::success();
+}
 DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntimeRecord &candidate,quint64 expectedRowVersion,
-    const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard)
+    const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard,bool *replayed)
 {
     using Result = DbResult<void>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-repository"));
@@ -379,14 +445,13 @@ DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntime
     }
     const QString digest = QString::fromLatin1(QCryptographicHash::hash(
         stateBytes + '\0' + transitionBytes, QCryptographicHash::Sha256).toHex());
-    if (!m_impl->database.transaction()) return Result::failure(sqlError(QStringLiteral("无法开始告警事务"),
-        m_impl->database.lastError(), QStringLiteral("MYSQL_ALARM_BEGIN_FAILED")));
-    const auto fail = [this](DbError reason) { m_impl->database.rollback(); return Result::failure(std::move(reason)); };
+    const auto fail = [](DbError reason) { return Result::failure(std::move(reason)); };
     const auto &rule = candidate.rule;
     if(alarm::observationMono(rule)){const auto locked=history_retention::lockGuard(m_impl->database);if(!locked)return fail(locked.error());}
-    // Publication and alarm writes share project -> revision -> rule order.
+    // A locking shared read fences publication until the enclosing commit,
+    // while allowing history's project foreign-key checks to proceed.
     QSqlQuery project(m_impl->database);
-    project.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects WHERE project_id=? FOR UPDATE"));
+    project.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects WHERE project_id=? FOR SHARE"));
     project.addBindValue(rule.projectId);
     if (!project.exec()) return fail(sqlError(QStringLiteral("无法锁定告警工程"), project.lastError(), QStringLiteral("MYSQL_ALARM_PROJECT_LOCK_FAILED")));
     if (!project.next() || project.value(0).toString() != "active" || project.value(1).toString() != rule.configRevision)
@@ -442,13 +507,16 @@ DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntime
         current.finish();
         if (transition) {
             QSqlQuery event(m_impl->database);
-            event.prepare(QStringLiteral("SELECT transition_json FROM alarm_transitions WHERE transition_id=?"));
+            event.prepare(QStringLiteral("SELECT transition_json FROM alarm_transitions WHERE transition_id=? FOR SHARE"));
             event.addBindValue(transition->transitionId);
             if (!event.exec()) return fail(sqlError(QStringLiteral("无法核查已提交告警转换"), event.lastError(), QStringLiteral("MYSQL_ALARM_RETRY_VERIFY_FAILED")));
             if (!event.next() || event.value(0).toByteArray() != transitionBytes) return fail(error(DbErrorCode::InvalidData,
                 QStringLiteral("告警幂等转换缺失或损坏"), QStringLiteral("ALARM_IDEMPOTENT_TRANSITION_INVALID")));
         }
-        m_impl->database.rollback(); return Result::success();
+        if (guard && !guard()) return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("告警输入证据在核查后失效"), QStringLiteral("ALARM_EVIDENCE_EXPIRED")));
+        *replayed = true;
+        return Result::success();
     }
     if (version != expectedRowVersion || (!exists && expectedRowVersion != 0))
         return fail(error(DbErrorCode::Conflict, QStringLiteral("告警状态并发版本冲突"), QStringLiteral("ALARM_STATE_VERSION_CONFLICT")));
@@ -612,11 +680,6 @@ DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntime
         const auto saved=appendAuditWithinTransaction(m_impl->database,audit);if(!saved)return fail(saved.error());
     }
     if(guard && !guard())return fail(error(DbErrorCode::Conflict,QStringLiteral("告警输入证据在提交前失效"),QStringLiteral("ALARM_EVIDENCE_EXPIRED")));
-    if (!m_impl->database.commit()) {
-        m_impl->database.rollback();
-        return Result::failure(error(DbErrorCode::CommitResultUnknown,
-            QStringLiteral("告警事务提交结果未知，需要重新同步并核查"), QStringLiteral("MYSQL_ALARM_COMMIT_UNKNOWN")));
-    }
     return Result::success();
 }
 } // namespace powercommscada::persistence::mysql

@@ -2,104 +2,314 @@
 #include "powercommscada/app/CalculationHistoryWriter.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include <QJsonDocument>
 #include <QMutexLocker>
 #include <QRunnable>
 #include <QUuid>
 #include <QDateTime>
 #include <QThread>
-#include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
+#include <QElapsedTimer>
+#include <QLoggingCategory>
+#include <QScopeGuard>
+#include <algorithm>
+
 namespace powercommscada::app {
+Q_LOGGING_CATEGORY(calculationHistoryTiming,"powercommscada.history.calculationTiming",QtWarningMsg)
 namespace {
 using WriteResult=persistence::DbResult<void>;
+using Producer=persistence::mysql::MySqlRetentionTaskRepository;
 WriteResult unavailable(){return WriteResult::failure({persistence::DbErrorCode::Unavailable,{},"CALCULATED_HISTORY_UNAVAILABLE",true});}
 bool retryable(const persistence::DbError &error){
     return error.retryable||error.code==persistence::DbErrorCode::Unavailable
         ||error.code==persistence::DbErrorCode::Timeout||error.code==persistence::DbErrorCode::CommitResultUnknown;
+}
+bool admissionBoundaryFailure(const persistence::DbError &error){
+    // These errors precede per-sample enqueue validation. Combining the two
+    // SQL operations must not turn a broken barrier into a rejected RAM item.
+    const auto &code=error.diagnosticCode;
+    return code.startsWith("RETENTION_PRODUCER_WATERMARK_")
+        ||code.startsWith("RETENTION_PRODUCER_RECEIPT")
+        ||code.startsWith("HISTORY_RETENTION_GUARD_")
+        ||code==u"RETENTION_PRODUCER_RUN_CHANGED"||code==u"RETENTION_RECORD_INVALID"
+        ||code==u"RETENTION_RECORD_UNAVAILABLE"||code==u"RETENTION_THREAD_INVALID"
+        ||code==u"RETENTION_BEGIN_FAILED";
+}
+realtime::UtcInstant calculatedAt(const QJsonObject &value){
+    const auto at=value["calculatedAt"].toObject();return {at["seconds"].toString().toLongLong(),quint32(at["nanos"].toInt())};
+}
+bool before(realtime::UtcInstant a,realtime::UtcInstant b){return std::tie(a.seconds,a.nanos)<std::tie(b.seconds,b.nanos);}
+qint64 ageMilliseconds(const QJsonObject &value){
+    const auto at=calculatedAt(value);
+    return qMax(qint64(0),QDateTime::currentMSecsSinceEpoch()-at.seconds*1000-qint64(at.nanos/1000000));
 }
 }
 
 CalculationHistoryWriter::CalculationHistoryWriter(AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets,QObject *parent,Writer writer)
     :QObject(parent),m_settings(std::move(settings)),m_secrets(std::move(secrets)),m_writer(std::move(writer)),m_runId(QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     m_pool.setMaxThreadCount(1);m_pool.setExpiryTimeout(-1);m_retry.setInterval(1000);
-    connect(&m_retry,&QTimer::timeout,this,&CalculationHistoryWriter::dispatch);m_retry.start();
+    connect(&m_retry,&QTimer::timeout,this,&CalculationHistoryWriter::scheduleDispatch);m_retry.start();
 }
 CalculationHistoryWriter::~CalculationHistoryWriter(){stop();}
 bool CalculationHistoryWriter::submit(QJsonObject value){
     if(QThread::currentThread()!=thread()){QMutexLocker lock(&m_mutex);++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode="CALCULATED_HISTORY_WRONG_THREAD";m_lastFailureCode=m_localLossCode;return false;}
     history::HistorySample sample;const auto size=QJsonDocument(value).toJson(QJsonDocument::Compact).size();
     if(!history::HistorySampleCodec::fromCalculated(value,&sample)){QMutexLocker lock(&m_mutex);++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode="CALCULATED_HISTORY_SAMPLE_INVALID";m_lastFailureCode=m_localLossCode;return false;}
-    {QMutexLocker lock(&m_mutex);if(m_stopping||std::tie(sample.point.receivedTime.seconds,sample.point.receivedTime.nanos)<std::tie(m_minimumAcceptedAt.seconds,m_minimumAcceptedAt.nanos)||m_queue.size()>=MaximumRecords||size>MaximumBytes-m_bytes){++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode=m_stopping?"CALCULATED_HISTORY_SUBMIT_WHILE_STOPPED":std::tie(sample.point.receivedTime.seconds,sample.point.receivedTime.nanos)<std::tie(m_minimumAcceptedAt.seconds,m_minimumAcceptedAt.nanos)?"CALCULATED_HISTORY_TIME_BEFORE_BARRIER":"CALCULATED_HISTORY_RAM_CAPACITY";m_lastFailureCode=m_localLossCode;return false;}
-        m_queue.enqueue(std::move(value));m_bytes+=size;}
-    dispatch();return true;
+    {QMutexLocker lock(&m_mutex);
+        if(m_stopping||before(sample.point.receivedTime,m_minimumAcceptedAt)||m_queue.size()>=MaximumRecords||size>MaximumBytes-m_bytes){
+            ++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode=m_stopping?"CALCULATED_HISTORY_SUBMIT_WHILE_STOPPED":before(sample.point.receivedTime,m_minimumAcceptedAt)?"CALCULATED_HISTORY_TIME_BEFORE_BARRIER":"CALCULATED_HISTORY_RAM_CAPACITY";m_lastFailureCode=m_localLossCode;return false;
+        }
+        m_queue.enqueue(std::move(value));m_bytes+=size;++m_accepted;
+    }
+    scheduleDispatch();return true;
+}
+void CalculationHistoryWriter::scheduleDispatch(){
+    {QMutexLocker lock(&m_mutex);if(m_stopping||m_busy||m_dispatchScheduled)return;m_dispatchScheduled=true;}
+    // One owner-turn handoff groups a graph emission without adding a timer or
+    // changing the samples, their order, or their acceptance-time evidence.
+    QMetaObject::invokeMethod(this,&CalculationHistoryWriter::dispatch,Qt::QueuedConnection);
 }
 void CalculationHistoryWriter::dispatch(){
-    std::optional<QJsonObject> next;{QMutexLocker lock(&m_mutex);if(m_stopping||m_busy||(m_writer&&m_queue.isEmpty()))return;
-        // The ordered QObject thread freezes the oldest RAM value's time.
-        // Values produced later in the same whole-graph emission may share it.
-        // Only an empty-queue barrier can use wall time; a worker never does.
-        if(!m_writer){realtime::UtcInstant safe;if(m_queue.isEmpty()){const auto now=QDateTime::currentDateTimeUtc();safe={now.toSecsSinceEpoch(),quint32(now.time().msec()*1000000)};}else{const auto at=m_queue.head()["calculatedAt"].toObject();safe={at["seconds"].toString().toLongLong(),quint32(at["nanos"].toInt())};}if(std::tie(safe.seconds,safe.nanos)<std::tie(m_minimumAcceptedAt.seconds,m_minimumAcceptedAt.nanos)){m_clockRegressed=true;m_failed=true;m_lastFailureCode="CALCULATED_HISTORY_CLOCK_REGRESSED";}else m_minimumAcceptedAt=safe;}
-        m_busy=true;if(!m_queue.isEmpty())next=m_queue.head();}
-    m_pool.start(QRunnable::create([this,next]{
-        if(!m_writer){const auto cycle=durableCycle(next);const bool permanent=!cycle.rejected.isEmpty();
-            {QMutexLocker lock(&m_mutex);m_busy=false;m_failed=!cycle.result||!m_localLossCode.isEmpty();if(!m_localLossCode.isEmpty())m_lastFailureCode=m_localLossCode;else if(!cycle.result)m_lastFailureCode=cycle.result.error().diagnosticCode;if(permanent)++m_rejected;if(cycle.accepted&&next&&!m_queue.isEmpty()){m_bytes-=QJsonDocument(m_queue.dequeue()).toJson(QJsonDocument::Compact).size();}}
-            if(permanent)QMetaObject::invokeMethod(this,[this,value=cycle.rejected,code=cycle.result.error().diagnosticCode]{emit sampleRejected(value["projectId"].toString(),value["pointId"].toString(),code);},Qt::QueuedConnection);
-            if(cycle.accepted)QMetaObject::invokeMethod(this,&CalculationHistoryWriter::dispatch,Qt::QueuedConnection);return;
+    QVector<QJsonObject> next;
+    {QMutexLocker lock(&m_mutex);m_dispatchScheduled=false;if(m_stopping||m_busy||(m_writer&&m_queue.isEmpty()))return;
+        // Only the ordered QObject thread advances the admission barrier. A
+        // whole graph can emit several results with exactly the same time.
+        if(!m_writer){
+            const auto now=QDateTime::currentDateTimeUtc();
+            const auto safe=m_queue.isEmpty()?realtime::UtcInstant{now.toSecsSinceEpoch(),quint32(now.time().msec()*1000000)}:calculatedAt(m_queue.head());
+            if(before(safe,m_minimumAcceptedAt)){m_clockRegressed=true;m_failed=true;m_lastFailureCode="CALCULATED_HISTORY_CLOCK_REGRESSED";}
+            else m_minimumAcceptedAt=safe;
         }
-        const auto result=m_writer(*next);const bool permanent=!result&&!retryable(result.error());const bool retired=bool(result)||permanent;
-        {QMutexLocker lock(&m_mutex);m_busy=false;m_failed=!result;if(!result)m_lastFailureCode=result.error().diagnosticCode;if(permanent)++m_rejected;if(retired&&!m_queue.isEmpty()){m_bytes-=QJsonDocument(m_queue.dequeue()).toJson(QJsonDocument::Compact).size();}}
-        if(permanent)QMetaObject::invokeMethod(this,[this,value=*next,code=result.error().diagnosticCode]{emit sampleRejected(value["projectId"].toString(),value["pointId"].toString(),code);},Qt::QueuedConnection);
-        if(retired)QMetaObject::invokeMethod(this,&CalculationHistoryWriter::dispatch,Qt::QueuedConnection);
+        m_busy=true;const auto count=qMin(MaximumBatch,m_queue.size());next.reserve(count);
+        for(qsizetype i=0;i<count;++i)next.append(m_queue[i]);
+    }
+    m_pool.start(QRunnable::create([this,next]{
+        DurableCycle cycle{WriteResult::success()};
+        if(!m_writer)cycle=durableCycle(next);
+        else for(const auto &value:next){
+            const auto written=m_writer(value);
+            if(!written&&retryable(written.error())){cycle.result=written;break;}
+            ++cycle.accepted;++cycle.removed;++cycle.retired;
+            if(written)++cycle.committed;
+            else {cycle.result=written;cycle.rejected.append({value,written.error().diagnosticCode});}
+        }
+        finishCycle(cycle);
+        bool more=false;{QMutexLocker lock(&m_mutex);more=!m_stopping&&(cycle.more||!m_queue.isEmpty());}
+        // A failed head retries on the bounded timer/new input. Successful SQL
+        // retirement continues even with no RAM input, so old inboxes drain.
+        if(more&&(cycle.accepted||cycle.retired||cycle.removed))
+            QMetaObject::invokeMethod(this,&CalculationHistoryWriter::scheduleDispatch,Qt::QueuedConnection);
     }));
 }
-CalculationHistoryWriter::DurableCycle CalculationHistoryWriter::durableCycle(const std::optional<QJsonObject> &value,bool seal){
-    DurableCycle cycle{unavailable(),false,{}};if(!m_settings.enabled||!m_secrets)return cycle;QString password;struct Wipe{QString&p;~Wipe(){p.fill(QChar{});}}wipe{password};if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded())return cycle;password=QString::fromUtf8(secret.value->bytes());}
-    persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
-    auto connected=persistence::mysql::MySqlRetentionTaskRepository::connect(config,password);if(!connected){cycle.result=WriteResult::failure(connected.error());return cycle;}auto &repository=*connected.value();auto begun=repository.producerBegin(m_runId);if(!begun){cycle.result=WriteResult::failure(begun.error());return cycle;}
-    const auto rememberPermanent=[&](const persistence::DbError &failure){if(!retryable(failure))(void)repository.producerFault(m_runId,failure.diagnosticCode);};
-    QString localLoss;{QMutexLocker lock(&m_mutex);localLoss=m_localLossCode;if(localLoss.isEmpty()&&m_clockRegressed)localLoss="CALCULATED_HISTORY_CLOCK_REGRESSED";}if(!localLoss.isEmpty()){const auto fault=repository.producerFault(m_runId,localLoss);if(!fault){cycle.result=fault;return cycle;}}
-
-    if(localLoss.isEmpty()){realtime::UtcInstant floor;{QMutexLocker lock(&m_mutex);floor=m_minimumAcceptedAt;}const auto barrier=repository.producerBarrier(m_runId,floor);if(!barrier){rememberPermanent(barrier.error());cycle.result=barrier;return cycle;}}
-    std::optional<persistence::DbError> enqueueFailure;
-    if(value){auto enqueued=repository.producerEnqueue(m_runId,*value);if(!enqueued){cycle.result=WriteResult::failure(enqueued.error());if(!retryable(enqueued.error())){repository.producerFault(m_runId,enqueued.error().diagnosticCode);cycle.rejected=*value;cycle.accepted=true;return cycle;}enqueueFailure=enqueued.error();}else cycle.accepted=true;}
-    auto pending=repository.producerPending(1);if(!pending){rememberPermanent(pending.error());cycle.result=WriteResult::failure(pending.error());return cycle;}
-    if(!pending.value().isEmpty()){const auto record=pending.value().first();const auto sample=record["payload"].toObject()["sample"].toObject();const auto written=write(sample);if(!written&&retryable(written.error())){cycle.result=written;return cycle;}const auto retired=repository.producerRetire(m_runId,record["recordId"].toString(),written?(m_lastWriteFiltered?u"filtered":u"committed"):u"rejected",written?QString{}:written.error().diagnosticCode);if(!retired){rememberPermanent(retired.error());cycle.result=retired;return cycle;}if(!written){cycle.result=written;cycle.rejected=sample;return cycle;}}
-    auto remaining=repository.producerPending(1);if(!remaining){rememberPermanent(remaining.error());cycle.result=WriteResult::failure(remaining.error());return cycle;}if(remaining.value().isEmpty()){
-        realtime::UtcInstant watermark;bool quiet=false;{QMutexLocker lock(&m_mutex);quiet=m_queue.isEmpty()||(cycle.accepted&&value&&m_queue.size()==1);if(quiet)watermark=m_minimumAcceptedAt;}
-        if(quiet&&localLoss.isEmpty()){auto advanced=repository.producerAdvance(m_runId,watermark,seal);if(!advanced){rememberPermanent(advanced.error());cycle.result=advanced;return cycle;}}
+void CalculationHistoryWriter::finishCycle(const DurableCycle &cycle){
+    {
+        QMutexLocker lock(&m_mutex);m_busy=false;
+        if(!cycle.result){m_failed=true;++m_failedCycles;m_lastFailureCode=cycle.result.error().diagnosticCode;}
+        if(!m_localLossCode.isEmpty()){m_failed=true;m_lastFailureCode=m_localLossCode;}
+        m_rejected+=quint64(cycle.rejected.size());m_durablyAccepted+=quint64(cycle.accepted);
+        m_retired+=quint64(cycle.retired);m_committed+=quint64(cycle.committed);m_filtered+=quint64(cycle.filtered);
+        m_durableStatusKnown=cycle.statusKnown;m_durablePending=cycle.pending;m_durableBytes=cycle.pendingBytes;
+        m_oldestDurableMilliseconds=cycle.oldestDurableMilliseconds;
+        for(qsizetype i=0;i<cycle.removed&&!m_queue.isEmpty();++i)m_bytes-=QJsonDocument(m_queue.dequeue()).toJson(QJsonDocument::Compact).size();
     }
-    if(!localLoss.isEmpty()||begun.value()["payload"].toObject()["state"]==QJsonValue("interrupted")){const auto original=begun.value()["payload"].toObject()["lastFailureCode"].toString();cycle.result=WriteResult::failure({persistence::DbErrorCode::Conflict,{},!localLoss.isEmpty()?localLoss:original.isEmpty()?QStringLiteral("CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED"):original,false});return cycle;}cycle.result=enqueueFailure?WriteResult::failure(*enqueueFailure):WriteResult::success();return cycle;
+    for(const auto &rejected:cycle.rejected)
+        QMetaObject::invokeMethod(this,[this,rejected]{emit sampleRejected(rejected.sample["projectId"].toString(),rejected.sample["pointId"].toString(),rejected.code);},Qt::QueuedConnection);
 }
 
-persistence::DbResult<void> CalculationHistoryWriter::write(const QJsonObject &value){
-    m_lastWriteFiltered=false;history::HistorySample sample;if(!history::HistorySampleCodec::fromCalculated(value,&sample)||!m_settings.enabled||!m_secrets)return unavailable();
-    QString password;struct Wipe {QString &p;~Wipe(){p.fill(QChar{});}} wipe{password};
-    if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded())return unavailable();password=QString::fromUtf8(secret.value->bytes());}
-    persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
-    auto points=persistence::mysql::MySqlLogicalPointRepository::connect(config,password);if(!points)return WriteResult::failure(points.error());
-    const auto metadata=points.value()->find(sample.identity.configRevision,sample.point.pointId);if(!metadata)return WriteResult::failure(metadata.error());
-    if(!metadata.value()||!metadata.value()->historyPolicy||metadata.value()->historyPolicy->inputSource!=history::HistoryInputSource::Realtime){m_previous.remove(sample.identity.projectId+QLatin1Char('/')+sample.point.pointId);m_lastWriteFiltered=true;return WriteResult::success();}
-    const auto policy=*metadata.value()->historyPolicy;const auto key=sample.identity.projectId+QLatin1Char('/')+sample.point.pointId;
-    const auto previous=m_previous.constFind(key);
-    const bool record=previous==m_previous.cend()||previous->policy!=policy
-        ||previous->sample.identity.configRevision!=sample.identity.configRevision
-        ||previous->sample.calculated->value("executionId")!=value["executionId"]
-        ||previous->sample.calculated->value("definitionSha256")!=value["definitionSha256"]
-        ||previous->sample.calculated->value("value").isNull()!=value["value"].isNull()
-        ||history::historyRecordRequired(previous->sample.point,sample.point,policy);
-    if(!record){m_lastWriteFiltered=true;return WriteResult::success();}
-    auto repository=persistence::mysql::MySqlHistorySampleRepository::connect(config,password);if(!repository)return WriteResult::failure(repository.error());
-    const auto appended=repository.value()->appendBatch({sample});if(!appended)return WriteResult::failure(appended.error());
-    if(!m_previous.contains(key)&&m_previous.size()>=rules::Calculations::MaximumDefinitions)m_previous.erase(m_previous.begin());
-    m_previous.insert(key,{std::move(sample),policy});return WriteResult::success();
+persistence::DbResult<CalculationHistoryWriter::WritePlan> CalculationHistoryWriter::prepareWrite(
+    const QVector<QJsonObject> &records,const persistence::mysql::MySqlProbeConfig &config,QStringView password)
+{
+    using R=persistence::DbResult<WritePlan>;WritePlan plan;plan.records=records;plan.previous=m_previous;
+    auto points=persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
+    if(!points)return R::failure(points.error());
+    for(const auto &record:records){
+        const auto value=record["payload"].toObject()["sample"].toObject();history::HistorySample sample;
+        if(!history::HistorySampleCodec::fromCalculated(value,&sample))return R::failure({persistence::DbErrorCode::InvalidData,{},"RETENTION_PRODUCER_SAMPLE_INVALID",false});
+        const auto inputId=record["recordId"].toString();const auto key=sample.identity.projectId+QLatin1Char('/')+sample.point.pointId;
+        const auto metadata=points.value()->find(sample.identity.configRevision,sample.point.pointId);
+        if(!metadata){
+            if(retryable(metadata.error()))return R::failure(metadata.error());
+            plan.retirements.append({inputId,"rejected",metadata.error().diagnosticCode});plan.rejected.append({value,metadata.error().diagnosticCode});continue;
+        }
+        if(!metadata.value()||!metadata.value()->historyPolicy||metadata.value()->historyPolicy->inputSource!=history::HistoryInputSource::Realtime){
+            plan.previous.remove(key);plan.retirements.append({inputId,"filtered",{}});continue;
+        }
+        const auto policy=*metadata.value()->historyPolicy;const auto previous=plan.previous.constFind(key);
+        const bool recordRequired=previous==plan.previous.cend()||previous->policy!=policy
+            ||previous->sample.identity.configRevision!=sample.identity.configRevision
+            ||previous->sample.calculated->value("executionId")!=value["executionId"]
+            ||previous->sample.calculated->value("definitionSha256")!=value["definitionSha256"]
+            ||previous->sample.calculated->value("value").isNull()!=value["value"].isNull()
+            ||history::historyRecordRequired(previous->sample.point,sample.point,policy);
+        if(!recordRequired){plan.retirements.append({inputId,"filtered",{}});continue;}
+        plan.retirements.append({inputId,"committed",{}});plan.samples.append(sample);
+        if(!plan.previous.contains(key)&&plan.previous.size()>=rules::Calculations::MaximumDefinitions)plan.previous.erase(plan.previous.begin());
+        plan.previous.insert(key,{std::move(sample),policy});
+    }
+    return R::success(std::move(plan));
 }
-void CalculationHistoryWriter::resume(){{QMutexLocker lock(&m_mutex);if(m_busy)return;if(m_stopping)m_runId=QUuid::createUuid().toString(QUuid::WithoutBraces);m_stopping=false;}m_retry.start();}
-void CalculationHistoryWriter::stop(){m_retry.stop();{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();
-    if(!m_writer){m_pool.start(QRunnable::create([this]{for(qsizetype i=0;i<MaximumRecords;++i){std::optional<QJsonObject> next;{QMutexLocker lock(&m_mutex);if(!m_queue.isEmpty())next=m_queue.head();}if(!next)break;const auto cycle=durableCycle(next);{QMutexLocker lock(&m_mutex);if(cycle.accepted&&!m_queue.isEmpty()){m_bytes-=QJsonDocument(m_queue.dequeue()).toJson(QJsonDocument::Compact).size();}if(!cycle.result){m_failed=true;m_lastFailureCode=cycle.result.error().diagnosticCode;}if(!cycle.accepted)break;}}const auto final=durableCycle({},true);if(!final.result){QMutexLocker lock(&m_mutex);m_failed=true;m_lastFailureCode=final.result.error().diagnosticCode;}}));m_pool.waitForDone();}
-    QMutexLocker lock(&m_mutex);if(!m_queue.isEmpty()){m_failed=true;m_lastFailureCode="CALCULATED_HISTORY_STOPPED_WITH_PENDING";}
+
+CalculationHistoryWriter::DurableCycle CalculationHistoryWriter::durableCycle(const QVector<QJsonObject> &values,bool seal){
+    DurableCycle cycle{unavailable()};
+    const bool reportTiming=calculationHistoryTiming().isDebugEnabled();QElapsedTimer clock;clock.start();QJsonObject stages;
+    const auto measured=[&](const char *stage,auto operation){
+        const auto start=clock.nsecsElapsed();auto result=operation();
+        if(reportTiming)stages[QLatin1String(stage)]=QString::number(stages[QLatin1String(stage)].toString().toLongLong()+(clock.nsecsElapsed()-start)/1000);
+        return result;
+    };
+    const auto timingReport=qScopeGuard([&]{
+        if(!reportTiming)return;
+        stages["totalMicros"]=QString::number(clock.nsecsElapsed()/1000);
+        stages["inputRecords"]=qint64(values.size());stages["acceptedRecords"]=qint64(cycle.accepted);
+        stages["retiredRecords"]=qint64(cycle.retired);stages["committedRecords"]=qint64(cycle.committed);
+        stages["filteredRecords"]=qint64(cycle.filtered);stages["succeeded"]=bool(cycle.result);
+        qCDebug(calculationHistoryTiming).noquote()<<"CALCULATION_HISTORY_TIMING"<<QJsonDocument(stages).toJson(QJsonDocument::Compact);
+    });
+    if(!m_settings.enabled||!m_secrets)return cycle;
+    QString password;struct Wipe{QString&p;~Wipe(){p.fill(QChar{});}}wipe{password};
+    if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded())return cycle;password=QString::fromUtf8(secret.value->bytes());}
+    persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
+    // All connections are owned and destroyed in this serial worker invocation.
+    // Batching amortizes them; none is borrowed across threads or callbacks.
+    auto connected=measured("connectMicros",[&]{return Producer::connect(config,password);});if(!connected){cycle.result=WriteResult::failure(connected.error());return cycle;}
+    auto &repository=*connected.value();auto begun=measured("beginMicros",[&]{return repository.producerBegin(m_runId);});
+    if(!begun){cycle.result=WriteResult::failure(begun.error());return cycle;}
+    const auto state=begun.value()["payload"].toObject();cycle.statusKnown=true;
+    cycle.pending=state["pendingCount"].toString().toULongLong();cycle.pendingBytes=state["pendingBytes"].toString().toULongLong();
+    const auto refreshStatus=[&]{
+        const auto current=repository.producerState(m_runId);
+        if(!current){cycle.statusKnown=false;return;}
+        const auto payload=current.value()["payload"].toObject();cycle.statusKnown=true;
+        cycle.pending=payload["pendingCount"].toString().toULongLong();cycle.pendingBytes=payload["pendingBytes"].toString().toULongLong();cycle.more=cycle.pending>0;
+        if(cycle.pending){
+            const auto oldest=repository.producerPending(1);
+            if(!oldest||oldest.value().isEmpty()){cycle.statusKnown=false;return;}
+            cycle.oldestDurableMilliseconds=ageMilliseconds(oldest.value().first()["payload"].toObject()["sample"].toObject());
+        }else cycle.oldestDurableMilliseconds=0;
+    };
+    const auto fail=[&](const persistence::DbError &error){
+        cycle.result=WriteResult::failure(error);if(!retryable(error))(void)repository.producerFault(m_runId,error.diagnosticCode);
+        refreshStatus();return cycle;
+    };
+    const auto finishPlan=[&]() -> WriteResult {
+        if(!m_writePlan)return WriteResult::success();
+        if(!m_writePlan->appended&&!m_writePlan->samples.isEmpty()){
+            auto history=measured("connectMicros",[&]{return persistence::mysql::MySqlHistorySampleRepository::connect(config,password);});
+            if(!history)return WriteResult::failure(history.error());
+            auto appended=measured("appendMicros",[&]{return history.value()->appendBatch(m_writePlan->samples);});
+            if(!appended){
+                if(retryable(appended.error()))return appended; // Keep the exact original batch for unknown commit.
+                if(m_writePlan->records.size()>1){
+                    // A permanent per-sample error must not discard the other
+                    // projects' samples. Retry the first FIFO record alone.
+                    const auto first=m_writePlan->records.first();m_writePlan.reset();
+                    auto prepared=measured("prepareMicros",[&]{return prepareWrite({first},config,password);});if(!prepared)return WriteResult::failure(prepared.error());
+                    m_writePlan=prepared.takeValue();return appended;
+                }
+                const auto value=m_writePlan->records.first()["payload"].toObject()["sample"].toObject();
+                m_writePlan->samples.clear();m_writePlan->previous=m_previous;
+                m_writePlan->retirements[0].disposition="rejected";m_writePlan->retirements[0].errorCode=appended.error().diagnosticCode;
+                m_writePlan->rejected={{value,appended.error().diagnosticCode}};
+            }
+        }
+        m_writePlan->appended=true;
+        QVector<Producer::ProducerRetirement> retirements;retirements.reserve(m_writePlan->retirements.size());
+        for(const auto &input:m_writePlan->retirements)retirements.append({input.inputId,input.disposition,input.errorCode});
+        const auto retired=measured("retireMicros",[&]{return repository.producerRetireBatch(m_runId,retirements);});
+        if(!retired)return retired; // In particular, never rebuild committed as filtered after unknown retirement.
+        cycle.retired+=m_writePlan->retirements.size();cycle.rejected+=m_writePlan->rejected;
+        for(const auto &input:m_writePlan->retirements){if(input.disposition==u"committed")++cycle.committed;else if(input.disposition==u"filtered")++cycle.filtered;}
+        m_previous=std::move(m_writePlan->previous);m_writePlan.reset();return WriteResult::success();
+    };
+    // Reconcile the exact old plan BEFORE a new barrier can expire its receipts.
+    // previousPlanMicros includes its nested append/retire measurements.
+    if(m_writePlan){auto finished=measured("previousPlanMicros",finishPlan);if(!finished)return fail(finished.error());}
+    QString localLoss;realtime::UtcInstant floor;
+    {QMutexLocker lock(&m_mutex);localLoss=m_localLossCode;if(localLoss.isEmpty()&&m_clockRegressed)localLoss="CALCULATED_HISTORY_CLOCK_REGRESSED";floor=m_minimumAcceptedAt;}
+    if(!localLoss.isEmpty()){auto fault=repository.producerFault(m_runId,localLoss);if(!fault)return fail(fault.error());}
+    else if(values.isEmpty()){auto barrier=measured("barrierEnqueueMicros",[&]{return repository.producerBarrier(m_runId,floor);});if(!barrier)return fail(barrier.error());}
+    std::optional<persistence::DbError> enqueueFailure;
+    if(!values.isEmpty()){
+        auto enqueued=measured("barrierEnqueueMicros",[&]{return localLoss.isEmpty()
+            ?repository.producerBarrierAndEnqueueBatch(m_runId,floor,values)
+            :repository.producerEnqueueBatch(m_runId,values);});
+        if(!enqueued){
+            if(enqueued.error().code==persistence::DbErrorCode::CommitResultUnknown)return fail(enqueued.error());
+            if(localLoss.isEmpty()&&admissionBoundaryFailure(enqueued.error()))return fail(enqueued.error());
+            if(!retryable(enqueued.error())){
+                // The batch was rolled back. Identify and retire only its first
+                // invalid RAM item, preserving all later samples for another run.
+                const auto first=measured("barrierEnqueueMicros",[&]{return localLoss.isEmpty()
+                    ?repository.producerBarrierAndEnqueueBatch(m_runId,floor,{values.first()})
+                    :repository.producerEnqueueBatch(m_runId,{values.first()});});
+                if(first){cycle.accepted=1;cycle.removed=1;}
+                else if(retryable(first.error())||(localLoss.isEmpty()&&admissionBoundaryFailure(first.error())))return fail(first.error());
+                else {cycle.removed=1;cycle.rejected.append({values.first(),first.error().diagnosticCode});return fail(first.error());}
+            }else enqueueFailure=enqueued.error(); // A full inbox can still drain below.
+        }else {cycle.accepted=values.size();cycle.removed=values.size();}
+    }
+    if(!cycle.retired){
+        auto pending=repository.producerPending(MaximumBatch);if(!pending)return fail(pending.error());
+        if(!pending.value().isEmpty()){
+            cycle.oldestDurableMilliseconds=ageMilliseconds(pending.value().first()["payload"].toObject()["sample"].toObject());
+            auto prepared=measured("prepareMicros",[&]{return prepareWrite(pending.value(),config,password);});if(!prepared)return fail(prepared.error());
+            m_writePlan=prepared.takeValue();const auto finished=finishPlan();if(!finished)return fail(finished.error());
+        }
+    }
+    refreshStatus();
+    if(!cycle.statusKnown)return fail({persistence::DbErrorCode::Unavailable,{},"RETENTION_PRODUCER_STATUS_UNAVAILABLE",true});
+    if(!cycle.pending){
+        bool quiet=false;{QMutexLocker lock(&m_mutex);quiet=m_queue.size()==cycle.removed;}
+        if(quiet&&!m_writePlan&&localLoss.isEmpty()){
+            auto advanced=measured("advanceMicros",[&]{return repository.producerAdvance(m_runId,floor,seal);});if(!advanced)return fail(advanced.error());
+        }
+        cycle.oldestDurableMilliseconds=0;
+    }
+    if(!localLoss.isEmpty()||state["state"]==QJsonValue("interrupted")){
+        const auto original=state["lastFailureCode"].toString();
+        cycle.result=WriteResult::failure({persistence::DbErrorCode::Conflict,{},!localLoss.isEmpty()?localLoss:original.isEmpty()?QStringLiteral("CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED"):original,false});
+    }else if(enqueueFailure)cycle.result=WriteResult::failure(*enqueueFailure);
+    else if(!cycle.rejected.isEmpty())cycle.result=WriteResult::failure({persistence::DbErrorCode::Conflict,{},cycle.rejected.first().code,false});
+    else cycle.result=WriteResult::success();
+    return cycle;
+}
+
+void CalculationHistoryWriter::resume(){
+    {QMutexLocker lock(&m_mutex);if(m_busy)return;if(m_stopping)m_runId=QUuid::createUuid().toString(QUuid::WithoutBraces);m_stopping=false;}
+    m_retry.start();scheduleDispatch();
+}
+void CalculationHistoryWriter::stop(){
+    m_retry.stop();{QMutexLocker lock(&m_mutex);if(m_stopping)return;m_stopping=true;}m_pool.waitForDone();
+    if(!m_writer){
+        m_pool.start(QRunnable::create([this]{
+            // The fixed existing RAM + durable capacities bound stop work.
+            constexpr qsizetype attempts=MaximumRecords+qsizetype(history::RetentionTaskBudget::ProducerPendingRecords)+2;
+            for(qsizetype i=0;i<attempts;++i){
+                QVector<QJsonObject> next;{QMutexLocker lock(&m_mutex);const auto count=qMin(MaximumBatch,m_queue.size());for(qsizetype j=0;j<count;++j)next.append(m_queue[j]);}
+                const auto cycle=durableCycle(next);finishCycle(cycle);
+                bool empty=false;{QMutexLocker lock(&m_mutex);empty=m_queue.isEmpty();}
+                if(empty&&cycle.statusKnown&&!cycle.pending&&!m_writePlan)break;
+                if(!cycle.accepted&&!cycle.retired&&!cycle.removed)break;
+            }
+            const auto final=durableCycle({},true);finishCycle(final);
+        }));m_pool.waitForDone();
+    }
+    QMutexLocker lock(&m_mutex);
+    if(!m_queue.isEmpty()||(!m_writer&&(!m_durableStatusKnown||m_durablePending||m_writePlan))){m_failed=true;m_lastFailureCode="CALCULATED_HISTORY_STOPPED_WITH_PENDING";}
 }
 
 bool CalculationHistoryWriter::healthy()const{QMutexLocker lock(&m_mutex);return !m_stopping&&!m_failed&&!m_rejected;}
 QString CalculationHistoryWriter::lastFailureCode()const{QMutexLocker lock(&m_mutex);return m_lastFailureCode;}
 quint64 CalculationHistoryWriter::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
+QJsonObject CalculationHistoryWriter::statistics()const{
+    QMutexLocker lock(&m_mutex);qint64 oldest=m_oldestDurableMilliseconds;
+    if(!m_queue.isEmpty())oldest=qMax(oldest,ageMilliseconds(m_queue.head()));
+    return {{"ramPending",QString::number(m_queue.size())},{"ramBytes",QString::number(m_bytes)},
+        {"durablePending",QString::number(m_durablePending)},{"durableBytes",QString::number(m_durableBytes)},
+        {"durableStatusKnown",m_durableStatusKnown},{"accepted",QString::number(m_accepted)},
+        {"durablyAccepted",QString::number(m_durablyAccepted)},{"retired",QString::number(m_retired)},
+        {"committed",QString::number(m_committed)},{"filtered",QString::number(m_filtered)},
+        {"rejected",QString::number(m_rejected)},{"failedCycles",QString::number(m_failedCycles)},
+        {"oldestPendingMilliseconds",QString::number(oldest)},{"busy",m_busy}};
+}
 }

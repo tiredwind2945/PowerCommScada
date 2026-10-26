@@ -15,6 +15,7 @@
 #include <QTest>
 #include <future>
 #include <limits>
+#include <vector>
 
 using namespace powercommscada;
 using namespace persistence;
@@ -49,6 +50,7 @@ private slots:
     void atomicStateTransitionCasAuditRestoreAndPublishedGuard();
     void retainedPointHistoryAcrossRevisionsAndBoundedScan();
     void calculatedSourcesHaveNullAcquisitionIdentityAndAtomicTransitions();
+    void boundedGroupsAreAtomicExactAndFencePublication();
 };
 void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuard()
 {
@@ -391,6 +393,182 @@ void MySqlAlarmRuntimeTest::calculatedSourcesHaveNullAcquisitionIdentityAndAtomi
         }
         fixture.close();
     }QSqlDatabase::removeDatabase(connectionName);
+}
+void MySqlAlarmRuntimeTest::boundedGroupsAreAtomicExactAndFencePublication()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_alarm_runtime_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable alarm-runtime MySQL database is required");
+    MySqlProbeConfig config; config.host="127.0.0.1"; config.username="root"; config.databaseName=database;
+    config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    config.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=15;MYSQL_OPT_WRITE_TIMEOUT=5";
+    const auto migrations=loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection=config; options.actor="alarm-group-test"; options.backupConfirmed=true;
+    QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    const QString name="alarm-group-fixture";
+    {
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",name); fixture.setHostName(config.host);
+        fixture.setPort(config.port); fixture.setDatabaseName(database); QVERIFY(fixture.open("root",{}));
+        QSqlQuery sql(fixture);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES ('alarm-group-project','group','active','alarm-group-revision',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions (revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES ('alarm-group-revision','alarm-group-project',NULL,1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('alarm-group-next','alarm-group-project','alarm-group-revision',2,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVector<alarm::AlarmRule> rules;
+        std::vector<std::unique_ptr<alarm::AlarmStateMachine>> machines;
+        QVector<alarm::AlarmRuntimeWrite> baselines, activations;
+        auto identity=snapshot().identity; identity.projectId="alarm-group-project"; identity.configRevision="alarm-group-revision";
+        for (int index=0; index<32; ++index) {
+            auto r=rule(); r.projectId=identity.projectId; r.configRevision=identity.configRevision;
+            r.ruleId=QStringLiteral("group-rule-%1").arg(index); rules.append(r);
+            auto conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(r)).object();
+            for (const auto field:{"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"}) conditions.remove(field);
+            sql.prepare("INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES (?,?,?,?,?,?,?,1,1,?)");
+            sql.addBindValue(r.configRevision); sql.addBindValue(r.ruleId); sql.addBindValue(r.nodeId); sql.addBindValue(r.ruleVersion);
+            sql.addBindValue(r.pointId); sql.addBindValue(r.bindingId); sql.addBindValue(r.channelId);
+            sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact)); QVERIFY(sql.exec());
+            auto machine=std::make_unique<alarm::AlarmStateMachine>(r);
+            auto prepared=machine->prepareBoundary({identity,0,"group-boundary",alarm::AlarmInputOrigin::Live,point(false)});
+            baselines.append({{r,prepared.state,machine->checkpoint(prepared)},prepared.expectedRowVersion,prepared.transition});
+            QVERIFY(machine->commit(prepared));
+            prepared=machine->prepareLive({identity,1,"group-activate",alarm::AlarmInputOrigin::Live,point(true,101)},{200,123});
+            QVERIFY(prepared.transition);
+            activations.append({{r,prepared.state,machine->checkpoint(prepared)},prepared.expectedRowVersion,prepared.transition});
+            QVERIFY(machine->commit(prepared)); machines.push_back(std::move(machine));
+        }
+        auto connected=MySqlAlarmRuntimeRepository::connect(config,{}); QVERIFY(connected); auto repository=connected.takeValue();
+        QCOMPARE(repository->maximumAtomicWrites(),qsizetype(32));
+        QVERIFY(!repository->replaceStatesGuarded({}));
+        QVector<alarm::AlarmRuntimeWrite> oversized(33,baselines.first());
+        auto refused=repository->replaceStatesGuarded(oversized); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_ATOMIC_GROUP_LIMIT"));
+        refused=repository->replaceStatesGuarded({baselines[0],baselines[0]}); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_ATOMIC_GROUP_DUPLICATE_RULE"));
+        auto mixed=baselines; mixed[1].candidate.rule.projectId="another-project";
+        QVERIFY(!repository->replaceStatesGuarded(mixed));
+        QVERIFY(repository->replaceStatesGuarded(baselines));
+        const auto versionsAre=[&](quint64 version) {
+            for (const auto &r:rules) { auto saved=repository->findState(r); if (!saved || !saved.value() || saved.value()->state.rowVersion!=version) return false; }
+            return true;
+        };
+        const auto count=[&](const QString &table) {
+            QSqlQuery query(fixture);
+            if (!query.exec("SELECT COUNT(*) FROM "+table+" WHERE project_id='alarm-group-project'") || !query.next()) return -1;
+            return query.value(0).toInt();
+        };
+        // The final audit failure rolls back the first state, transition and
+        // shared audit together with every later candidate.
+        QVERIFY(sql.exec("CREATE TRIGGER alarm_group_audit_fault BEFORE INSERT ON iam_administration_audit FOR EACH ROW BEGIN IF NEW.subject_id='group-rule-31' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='last group audit fails'; END IF; END"));
+        QVERIFY(!repository->replaceStatesGuarded(activations));
+        QVERIFY(versionsAre(1)); QCOMPARE(count("alarm_transitions"),0); QCOMPARE(count("iam_administration_audit"),0);
+        QVERIFY(sql.exec("DROP TRIGGER alarm_group_audit_fault"));
+        auto lateConflict=activations;
+        auto next=machines.back()->prepareLive({identity,2,"premature-recovery",alarm::AlarmInputOrigin::Live,point(false,101)},{200,123});
+        lateConflict.last()={{rules.last(),next.state,machines.back()->checkpoint(next)},next.expectedRowVersion,next.transition};
+        refused=repository->replaceStatesGuarded(lateConflict); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_STATE_VERSION_CONFLICT"));
+        QVERIFY(versionsAre(1)); QCOMPARE(count("alarm_transitions"),0); QCOMPARE(count("iam_administration_audit"),0);
+        int guardCalls=0;
+        QVERIFY(!repository->replaceStatesGuarded(activations,[&] { return ++guardCalls<3; }));
+        QVERIFY(versionsAre(1)); QCOMPARE(count("alarm_transitions"),0); QCOMPARE(count("iam_administration_audit"),0);
+        QVERIFY(repository->replaceStatesGuarded(activations)); QVERIFY(versionsAre(2));
+        QCOMPARE(count("alarm_transitions"),32); QCOMPARE(count("iam_administration_audit"),32);
+        // A fresh connection verifies every complete state+transition receipt.
+        // This test exercises exact retries, not loss of a real COMMIT reply.
+        repository.reset(); connected=MySqlAlarmRuntimeRepository::connect(config,{}); QVERIFY(connected); repository=connected.takeValue();
+        QVERIFY(repository->replaceStatesGuarded(activations));
+        QCOMPARE(count("alarm_transitions"),32); QCOMPARE(count("iam_administration_audit"),32);
+        auto altered=activations; altered[0].transition.reset();
+        QVERIFY(!repository->replaceStatesGuarded(altered)); QVERIFY(versionsAre(2));
+        altered=activations; altered[0].transition->processedTime.nanos++;
+        QVERIFY(!repository->replaceStatesGuarded(altered));
+        const auto originalEvent=alarm::encodeAlarmTransitionRecord({0,rules[0],*activations[0].transition});
+        sql.prepare("UPDATE alarm_transitions SET transition_json=? WHERE transition_id=?");
+        sql.addBindValue(originalEvent+' '); sql.addBindValue(activations[0].transition->transitionId); QVERIFY(sql.exec());
+        QVERIFY(!repository->replaceStatesGuarded(activations));
+        sql.prepare("UPDATE alarm_transitions SET transition_json=? WHERE transition_id=?");
+        sql.addBindValue(originalEvent); sql.addBindValue(activations[0].transition->transitionId); QVERIFY(sql.exec());
+        QVERIFY(repository->replaceStatesGuarded(activations));
+
+        QVector<alarm::AlarmRuntimeWrite> recoveries;
+        for (int index=0; index<32; ++index) {
+            auto prepared=machines[index]->prepareLive({identity,2,"group-recover",alarm::AlarmInputOrigin::Live,point(false,101)},{200,123});
+            QVERIFY(prepared.transition);
+            recoveries.append({{rules[index],prepared.state,machines[index]->checkpoint(prepared)},prepared.expectedRowVersion,prepared.transition});
+            QVERIFY(machines[index]->commit(prepared));
+        }
+        // Hold the group's first project shared lock while another connection
+        // tries a publication UPDATE. An independent shared reader succeeds;
+        // performance_schema must show the publisher waiting on projects.
+        std::promise<void> entered, release; auto enteredFuture=entered.get_future(); auto released=release.get_future().share();
+        auto writer=std::async(std::launch::async,[&,recoveries] {
+            auto worker=MySqlAlarmRuntimeRepository::connect(config,{});
+            if (!worker) { entered.set_value(); return false; }
+            int checks=0;
+            return bool(worker.value()->replaceStatesGuarded(recoveries,[&] {
+                if (++checks==2) { entered.set_value(); released.wait(); }
+                return true;
+            }));
+        });
+        const bool writerEntered=enteredFuture.wait_for(std::chrono::seconds(5))==std::future_status::ready;
+        auto sharedReader=std::async(std::launch::async,[&] {
+            const QString connection="alarm-group-shared-reader"; bool ok=false;
+            { auto db=QSqlDatabase::addDatabase("QMYSQL",connection); db.setHostName(config.host); db.setPort(config.port); db.setDatabaseName(database);
+              if (db.open("root",{})) { QSqlQuery query(db); query.exec("SET SESSION innodb_lock_wait_timeout=2");
+                  ok=db.transaction() && query.exec("SELECT active_revision_id FROM projects WHERE project_id='alarm-group-project' FOR SHARE") && query.next();
+                  query.finish(); db.rollback(); } db.close(); }
+            QSqlDatabase::removeDatabase(connection); return ok;
+        });
+        const bool sharedSucceeded=sharedReader.get();
+        std::promise<quint64> publisherId; auto publisherReady=publisherId.get_future();
+        auto publisher=std::async(std::launch::async,[&] {
+            const QString connection="alarm-group-publisher"; bool ok=false;
+            { auto db=QSqlDatabase::addDatabase("QMYSQL",connection); db.setHostName(config.host); db.setPort(config.port); db.setDatabaseName(database);
+              if (db.open("root",{})) { QSqlQuery query(db); query.exec("SET SESSION innodb_lock_wait_timeout=10");
+                  quint64 id=0; if (query.exec("SELECT CONNECTION_ID()") && query.next()) id=query.value(0).toULongLong(); query.finish(); publisherId.set_value(id);
+                  ok=query.exec("UPDATE projects SET active_revision_id='alarm-group-next',row_version=row_version+1 WHERE project_id='alarm-group-project'");
+              } else publisherId.set_value(0); db.close(); }
+            QSqlDatabase::removeDatabase(connection); return ok;
+        });
+        quint64 connectionId=0;
+        if (publisherReady.wait_for(std::chrono::seconds(5))==std::future_status::ready) connectionId=publisherReady.get();
+        bool publicationWaiting=false;
+        for (int attempt=0; attempt<200 && connectionId; ++attempt) {
+            sql.prepare("SELECT COUNT(*) FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks l ON l.ENGINE=w.ENGINE AND l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID JOIN performance_schema.threads t ON t.THREAD_ID=w.REQUESTING_THREAD_ID WHERE t.PROCESSLIST_ID=? AND l.OBJECT_NAME='projects' AND l.LOCK_TYPE='RECORD'");
+            sql.addBindValue(connectionId);
+            if (sql.exec() && sql.next() && sql.value(0).toInt()>0) { publicationWaiting=true; sql.finish(); break; }
+            sql.finish(); QTest::qWait(5);
+        }
+        const bool stillBlocked=publisher.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout;
+        // Always unblock and join workers before any assertion can return.
+        release.set_value(); const bool writerCommitted=writer.get(); const bool publisherCommitted=publisher.get();
+        QVERIFY(writerEntered); QVERIFY(sharedSucceeded); QVERIFY(publicationWaiting); QVERIFY(stillBlocked);
+        QVERIFY(writerCommitted); QVERIFY(publisherCommitted); QVERIFY(versionsAre(3));
+        QCOMPARE(count("alarm_transitions"),64); QCOMPARE(count("iam_administration_audit"),64);
+        refused=repository->replaceStatesGuarded(recoveries); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_ACTIVE_REVISION_CHANGED"));
+        QVERIFY(versionsAre(3)); QCOMPARE(count("alarm_transitions"),64);
+        // A set assembled from separately applied writes is not an atomic
+        // retry: neither old/new nor new/old order may fill in the remainder.
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='alarm-group-revision' WHERE project_id='alarm-group-project'"));
+        QVector<alarm::AlarmRuntimeWrite> further;
+        for (int index=0; index<32; ++index) {
+            auto prepared=machines[index]->prepareLive({identity,3,"group-next-activate",alarm::AlarmInputOrigin::Live,point(true,101)},{200,123});
+            further.append({{rules[index],prepared.state,machines[index]->checkpoint(prepared)},prepared.expectedRowVersion,prepared.transition});
+        }
+        QVERIFY(repository->replaceStatesGuarded({further.first()}));
+        refused=repository->replaceStatesGuarded(further); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_ATOMIC_GROUP_PARTIALLY_APPLIED"));
+        std::swap(further[0],further[1]);
+        refused=repository->replaceStatesGuarded(further); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_ATOMIC_GROUP_PARTIALLY_APPLIED"));
+        for (int index=0; index<32; ++index) {
+            auto saved=repository->findState(rules[index]); QVERIFY(saved && saved.value());
+            QCOMPARE(saved.value()->state.rowVersion,quint64(index==0?4:3));
+        }
+        QCOMPARE(count("alarm_transitions"),65); QCOMPARE(count("iam_administration_audit"),65);
+        fixture.close();
+    }
+    QSqlDatabase::removeDatabase(name);
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRuntimeTest)
 #include "test_mysql_alarm_runtime.moc"

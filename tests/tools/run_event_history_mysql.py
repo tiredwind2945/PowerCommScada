@@ -55,25 +55,39 @@ def run(args):
             subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"], check=True, timeout=10)
             env = os.environ.copy()
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
+            env.pop("POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT", None)
+            env.pop("POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                        POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
             subprocess.run([str(binary)], env=env, check=True, timeout=180)
             evidence_dir = Path(args.evidence_dir).resolve() if args.evidence_dir else root / "commit-evidence"
             evidence_dir.mkdir(parents=True, exist_ok=True)
-            for mode in ("before_commit", "after_commit"):
-                evidence = evidence_dir / ("retention_" + mode + ".json")
-                if evidence.exists():
-                    raise RuntimeError("Use a fresh retention COMMIT evidence directory")
-                proxy = ScopeCommitProxy(port, mode, evidence, installation=1, selection="retention_chunks")
-                try:
-                    fault_env = dict(env, POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT=str(proxy.port), POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE=mode)
-                    subprocess.run([str(binary), "realMySqlRetentionCommitUnknownUsesOriginalChunk"], env=fault_env, check=True, timeout=90)
-                    proof = json.loads(evidence.read_text())
-                    if not proof.get("faultFired") or proof.get("acknowledgementDelivered") or proof.get("serverCommitAcknowledged") != (mode == "after_commit"):
-                        raise RuntimeError("Retention COMMIT outcome was not proved")
-                    print(json.dumps({"phase": "retention_" + mode, "proof": proof}), flush=True)
-                finally:
-                    proxy.close()
+            cases = (
+                ("retention", "retention_chunks", "realMySqlRetentionCommitUnknownUsesOriginalChunk"),
+                ("producer_enqueue", "producer_inputs", "realMySqlProducerBatchEnqueueCommitUnknown"),
+                ("producer_retire", "producer_inputs", "realMySqlProducerBatchRetireCommitUnknown"),
+                ("producer_barrier_enqueue", "producer_inputs", "realMySqlProducerBarrierEnqueueCommitUnknown"),
+            )
+            for phase, selection, test_slot in cases:
+                for mode in ("before_commit", "after_commit"):
+                    evidence = evidence_dir / (phase + "_" + mode + ".json")
+                    if evidence.exists():
+                        raise RuntimeError("Use a fresh retention COMMIT evidence directory")
+                    # Producer slots perform setup through the direct port and
+                    # expose only the target batch transaction to this proxy.
+                    proxy = ScopeCommitProxy(port, mode, evidence, installation=1, selection=selection)
+                    try:
+                        fault_env = dict(env, POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT=str(proxy.port), POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE=mode)
+                        subprocess.run([str(binary), test_slot], env=fault_env, check=True, timeout=90)
+                        proof = json.loads(evidence.read_text())
+                        if (proof.get("selection") != selection or not proof.get("faultFired")
+                                or proof.get("acknowledgementDelivered")
+                                or proof.get("commitForwarded") != (mode == "after_commit")
+                                or proof.get("serverCommitAcknowledged") != (mode == "after_commit")):
+                            raise RuntimeError(phase + " COMMIT outcome was not proved")
+                        print(json.dumps({"phase": phase + "_" + mode, "proof": proof}), flush=True)
+                    finally:
+                        proxy.close()
 
         finally:
             subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,

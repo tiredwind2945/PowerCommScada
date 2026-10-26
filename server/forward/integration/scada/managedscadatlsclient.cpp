@@ -239,7 +239,9 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
             || messageType == QStringLiteral("RecoveryObservationBoundaryAck")))
         return;
     if(messageType=="RecoveryObservationAck"){
-        if(!m_observationSender||!m_observationSender->acknowledge(document.object()))closeWithReason("OBSERVATION_ACK_REJECTED");return;
+        if(!m_observationSender||!m_observationSender->acknowledge(document.object()))closeWithReason("OBSERVATION_ACK_REJECTED");
+        else schedulePointPump();
+        return;
     }
     if(messageType=="RecoveryObservationBoundaryAck"){
         const auto ack=document.object();
@@ -451,7 +453,9 @@ void ManagedScadaTlsClient::startPointStream()
         }
     }
     if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")&&!m_configService->enableObservationMono()){closeWithReason("MONO_ENABLE_FAILED");return;}
-    if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2"))m_observationBoundaryDeadline.start();
+    // Raw backlog may need many individually acknowledged windows before a
+    // snapshot can freeze. Its sender owns those deadlines; the new boundary
+    // deadline begins below only when its exact cursor is requested.
     m_streamIdentity = {projectId, m_hello.nodeId, m_hello.instanceId,
                         revision,
                         QUuid::createUuid().toString(QUuid::WithoutBraces),
@@ -538,6 +542,18 @@ void ManagedScadaTlsClient::pumpPointStream()
     if (m_pointJournal.state() == PointStreamJournal::State::Collecting) {
         if (m_pointSource->latest().size() != m_pointSource->bindings().size())
             return;
+        // Keep a bounded latest-value baseline while the independent raw
+        // sender drains older durable input. Check the current source and SQL
+        // queue tails each time: a previously acknowledged probe is not proof
+        // that a moving source is near the current head. The one-frame margin
+        // is only permission to freeze; the exact new boundary ACK below is
+        // still mandatory before any live update can leave the journal.
+        if (m_welcome->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")) {
+            if (!m_configService || !m_configService->observationQueue() || !m_observationSender
+                || !m_observationSender->snapshotTailWithinBudget(m_configService->observationQueue()->status(),
+                    m_configService->captureId(), m_configService->lastObservedInputStoreSequence())) return;
+        }
+        if (m_observationSender) m_observationSender->pauseTransport(true);
         EncodedPointSnapshot snapshot;
         QString error;
         if (!m_pointJournal.freezeSnapshot(limit, &snapshot, &error)) {
@@ -604,6 +620,10 @@ void ManagedScadaTlsClient::pumpPointStream()
                 m_pointAckDeadline.start(m_pointAckTimeoutMs);
                 m_recoveryFence.anchor.sent();
                 m_recoveryFence.observation.sent();
+                // Snapshot/anchor/boundary bytes now precede raw bytes on the
+                // socket. Raw must resume here, not after boundary ACK: that
+                // ACK itself requires the remaining raw prefix to be durable.
+                if (m_observationSender) m_observationSender->pauseTransport(false);
             }
             continue;
         }

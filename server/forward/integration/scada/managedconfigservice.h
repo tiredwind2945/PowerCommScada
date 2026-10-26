@@ -62,6 +62,9 @@ public:
     bool recoveryCaptureValid()const noexcept{return m_captureValid;}
     quint64 observationMonotonicNanos()const{return m_observationClock.isValid()?quint64(m_observationClock.nsecsElapsed()):0;}
     QString captureId() const { return m_captureId; }
+    // Raw inputs accepted in this capture, including the bounded pre-SQL
+    // batch. The shared Store sequence also contains unrelated derived output.
+    quint64 lastObservedInputStoreSequence() const { return m_lastObservedInputStoreSequence; }
     quint64 captureFailureGeneration() const { return m_captureFailureGeneration; }
     bool canRecoveryAnchor() const;
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_forwardQueue=std::move(queue);m_host.setForwardQueue(m_forwardQueue); }
@@ -116,6 +119,7 @@ private:
     QVector<DurableObservationQueue::Observation> m_pendingObservations;
     qint64 m_pendingObservationBytes=0;
     quint64 m_observationFlushes=0,m_observationFlushRejections=0;
+    quint64 m_lastObservedInputStoreSequence=0;
     bool m_observationMonoEnabled=false;
     QHash<QString,QJsonObject> m_observationSourceTimes;
     QString m_monotonicEpoch;

@@ -38,6 +38,22 @@ QJsonObject input(quint64 n,bool gap=false){return {{"schemaVersion",1},{"stream
     {"point",gap?QJsonValue(QJsonValue::Null):QJsonValue(QJsonObject{{"pointId","point-1"},{"bindingId","binding-1"},{"channelId","channel-1"},{"sourceGeneration","1"},{"sequence",QString::number(n)},
         {"value",QJsonObject{{"kind","int64"},{"value","-9223372036854775808"}}},{"quality",QJsonObject{{"validity","bad"},{"freshness","stale"},{"test",false},{"substituted",true},{"raw",QJsonObject{{"protocol","iec104"},{"bits","255"}}}}},
         {"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","1720000000"},{"nanos",123456789}}}})}, {"reason",gap?"captureStarted":""}};}
+QJsonArray groupRecords(const QString &stream,quint64 first,quint64 count){
+    QJsonArray rows;for(quint64 n=first;n<first+count;++n){auto r=input(n,n==1);r["streamId"]=stream;
+        auto c=r["context"].toObject();c["captureId"]=stream+"-capture";r["context"]=c;rows.append(r);}return rows;
+}
+std::optional<R::ValidatedGroup> validatedGroup(const QJsonArray &records){
+    if(records.isEmpty()||records.size()>R::MaximumGroupRecords)return std::nullopt;
+    const auto first=records.first().toObject(),ctx=first["context"].toObject();std::optional<R::ValidatedGroup> result;
+    for(qsizetype offset=0;offset<records.size();offset+=R::MaximumBatchRecords){QJsonArray rows;
+        for(qsizetype index=offset;index<qMin(offset+R::MaximumBatchRecords,records.size());++index)rows.append(records[index]);
+        const auto frame=R::ValidatedBatch::fromObject({{"protocolVersion","1"},{"schemaVersion",first["schemaVersion"]},
+            {"messageType","RecoveryObservationBatch"},{"projectId",ctx["projectId"]},{"nodeId",ctx["nodeId"]},
+            {"instanceId","group-test-instance"},{"configRevision",ctx["configRevision"]},{"sessionEpoch","1"},
+            {"streamId",first["streamId"]},{"records",rows}});
+        if(!frame)return std::nullopt;if(!result)result.emplace(*frame);else if(!result->append(*frame))return std::nullopt;
+    }return result;
+}
 alarm::AlarmRule isolationRule(){return {"project-1","node-1","rule-1","v1","revision-1","point-1","binding-1","channel-1"};}
 QJsonObject isolationInput(quint64 n,bool value=false){auto r=input(n,n==1);r["streamId"]="isolation-stream";auto c=context();c["captureId"]="isolation-capture";r["context"]=c;
     if(n!=1){auto p=r["point"].toObject();p["sourceGeneration"]="5";p["value"]=QJsonObject{{"kind","singlePoint"},{"value",value}};p["quality"]=QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};p["receivedTime"]=QJsonObject{{"seconds",QString::number(100+n)},{"nanos",0}};r["point"]=p;}return r;}
@@ -100,6 +116,8 @@ class MySqlRecoveryObservationTests:public QObject {
     Q_OBJECT
 private slots:void transactionsOverlapTamperAndRoundTrip();void boundariesAndDurableIsolation();void commitUnknownRequiresFreshConnection();void installationCommitUnknownUsesOriginalReceipt();void concurrentAcknowledgementAndCurrentFence();void monoDelayTailAcknowledgementAndNonemptyCapture();void monoRuleFamiliesAndGaps();void monoRetentionAndFreshCaptureFromCompleteCheckpoint();void monoRawCommitUnknownRequiresFreshConnection();void monoInstallationCommitUnknownUsesOriginalReceipt();
     void retentionGuardSerializesTwoRawNodesAndCalculatedHistory();
+    void groupTransactionsRollbackAndExactReplay();
+    void groupCommitUnknownRequiresFreshConnection();
 };
 void MySqlRecoveryObservationTests::transactionsOverlapTamperAndRoundTrip(){
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_recovery_observations_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable recovery-observations MySQL database required");
@@ -141,6 +159,56 @@ void MySqlRecoveryObservationTests::transactionsOverlapTamperAndRoundTrip(){
     auto excessive=largeGroup;excessive.append(input(1028));QVERIFY(!repo->persist("stream-1",excessive));
     QCOMPARE(repo->stream(u"stream-1").value()->nextSequence,quint64(1028));
     qInfo()<<"RAW_TRANSACTION_PHASE complete";
+}
+void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
+    auto c=monoConfig();if(!c.databaseName.startsWith("powercommscada_recovery_observations_")||!c.databaseName.endsWith("_groups")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Separate disposable four-frame group database required");
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=c;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";options.actor="raw-four-frame-group";options.backupConfirmed=true;
+    const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    auto connected=MySqlRecoveryObservationRepository::connect(c,{});QVERIFY(connected);auto repo=connected.takeValue();
+    const QString stream="four-frame-stream";const auto records=groupRecords(stream,1,4096);const auto group=validatedGroup(records);QVERIFY(group);
+    QCOMPARE(group->frameCount(),qsizetype(4));QCOMPARE(group->recordCount(),qsizetype(4096));
+    QVERIFY(!repo->persist(stream,records));QVERIFY(repo->stream(stream));QVERIFY(!repo->stream(stream).value());
+    // This is structurally valid wire data, but the fourth frame regresses the
+    // source order. No prefix from the first three frames may be installed.
+    auto invalidRows=records;auto invalid=invalidRows[3500].toObject();invalid["storeSequence"]="2";invalidRows[3500]=invalid;
+    const auto invalidGroup=validatedGroup(invalidRows);QVERIFY(invalidGroup);const auto rejected=repo->persistGroup(*invalidGroup);
+    QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QString("RECOVERY_OBSERVATION_STORE_ORDER_MISMATCH"));
+    QVERIFY(!repo->stream(stream).value());QVERIFY(repo->read(stream,0,100).value().isEmpty());
+    const QString name="four-frame-group-faults";{
+        auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(c.host);db.setPort(c.port);db.setDatabaseName(c.databaseName);QVERIFY(db.open("root",{}));QSqlQuery q(db);
+        QVERIFY(q.exec("CREATE TRIGGER reject_group_member BEFORE INSERT ON recovery_observation_inputs FOR EACH ROW SET NEW.payload_bytes=IF(NEW.sequence=3501,NULL,NEW.payload_bytes)"));
+        QVERIFY(!repo->persistGroup(*group));QVERIFY(!repo->stream(stream).value());QVERIFY(repo->read(stream,0,100).value().isEmpty());
+        QVERIFY(q.exec("DROP TRIGGER reject_group_member"));
+        QVERIFY(q.exec("CREATE TRIGGER reject_group_head BEFORE UPDATE ON recovery_observation_streams FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated four-frame rejection'"));
+        QVERIFY(!repo->persistGroup(*group));QVERIFY(!repo->stream(stream).value());QVERIFY(repo->read(stream,0,100).value().isEmpty());
+        QVERIFY(q.exec("DROP TRIGGER reject_group_head"));db.close();
+    }QSqlDatabase::removeDatabase(name);
+    const auto committed=repo->persistGroup(*group);QVERIFY2(committed,committed?"":qPrintable(committed.error().diagnosticCode));QCOMPARE(committed.value().nextSequence,quint64(4097));
+    const auto replayed=repo->persistGroup(*group);QVERIFY(replayed);QCOMPARE(replayed.value().checkpointId,committed.value().checkpointId);QCOMPARE(replayed.value().rowVersion,committed.value().rowVersion);
+    auto changedRows=records;auto changed=changedRows[3500].toObject();auto point=changed["point"].toObject();point["value"]=QJsonObject{{"kind","int64"},{"value","-9223372036854775807"}};changed["point"]=point;changedRows[3500]=changed;
+    const auto changedGroup=validatedGroup(changedRows);QVERIFY(changedGroup);const auto mismatched=repo->persistGroup(*changedGroup);QVERIFY(!mismatched);QCOMPARE(mismatched.error().diagnosticCode,QString("RECOVERY_OBSERVATION_DUPLICATE_MISMATCH"));
+    QCOMPARE(repo->stream(stream).value()->nextSequence,quint64(4097));
+    const auto overlap=validatedGroup(groupRecords(stream,2049,4096));QVERIFY(overlap);const auto advanced=repo->persistGroup(*overlap);QVERIFY(advanced);QCOMPARE(advanced.value().nextSequence,quint64(6145));
+    // A retry returns its own frame tail while keeping the newer durable head.
+    const auto prefix=repo->persistGroup(*group);QVERIFY(prefix);QCOMPARE(prefix.value().nextSequence,quint64(4097));QCOMPARE(prefix.value().checkpointId,advanced.value().checkpointId);QCOMPARE(prefix.value().rowVersion,advanced.value().rowVersion);
+    QCOMPARE(repo->stream(stream).value()->nextSequence,quint64(6145));
+    QJsonArray actual;for(quint64 after=0;after<6144;){const auto page=repo->read(stream,after,100);QVERIFY(page);QVERIFY(!page.value().isEmpty());for(const auto &row:page.value())actual.append(row);after=page.value().last().toObject()["sequence"].toString().toULongLong();}
+    QCOMPARE(actual,groupRecords(stream,1,6144));
+}
+void MySqlRecoveryObservationTests::groupCommitUnknownRequiresFreshConnection(){
+    auto direct=monoConfig();const auto proxy=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVATION_PROXY_PORT");
+    if(!direct.databaseName.startsWith("powercommscada_recovery_observations_")||!direct.databaseName.endsWith("_groups")||!proxy)QSKIP("Separate disposable four-frame COMMIT fault proxy required");
+    const bool committed=qEnvironmentVariable("POWERCOMMSCADA_TEST_OBSERVATION_COMMIT_MODE")=="after_commit";
+    const QString stream=committed?"group-fault-after":"group-fault-before";const auto records=groupRecords(stream,1,4096);const auto group=validatedGroup(records);QVERIFY(group);QCOMPARE(group->frameCount(),qsizetype(4));
+    auto proxied=direct;proxied.port=quint16(proxy);auto connection=MySqlRecoveryObservationRepository::connect(proxied,{});QVERIFY(connection);auto repo=connection.takeValue();
+    const auto result=repo->persistGroup(*group);QVERIFY(!result);QCOMPARE(result.error().code,DbErrorCode::CommitResultUnknown);
+    QVERIFY(!repo->stream(stream));QVERIFY(!repo->read(stream,0,100));QVERIFY(!repo->persistGroup(*group));
+    auto fresh=MySqlRecoveryObservationRepository::connect(direct,{});QVERIFY(fresh);const auto before=fresh.value()->stream(stream);QVERIFY(before);QCOMPARE(bool(before.value()),committed);
+    if(before.value())QCOMPARE(before.value()->nextSequence,quint64(4097));else QVERIFY(fresh.value()->read(stream,0,100).value().isEmpty());
+    const auto retry=fresh.value()->persistGroup(*group);QVERIFY2(retry,retry?"":qPrintable(retry.error().diagnosticCode));QCOMPARE(retry.value().nextSequence,quint64(4097));
+    if(before.value()){QCOMPARE(retry.value().checkpointId,before.value()->checkpointId);QCOMPARE(retry.value().rowVersion,before.value()->rowVersion);}
+    const auto again=fresh.value()->persistGroup(*group);QVERIFY(again);QCOMPARE(again.value().checkpointId,retry.value().checkpointId);QCOMPARE(again.value().rowVersion,retry.value().rowVersion);
+    QJsonArray actual;for(quint64 after=0;after<4096;){const auto page=fresh.value()->read(stream,after,100);QVERIFY(page);QVERIFY(!page.value().isEmpty());for(const auto &row:page.value())actual.append(row);after=page.value().last().toObject()["sequence"].toString().toULongLong();}QCOMPARE(actual,records);
 }
 void MySqlRecoveryObservationTests::retentionGuardSerializesTwoRawNodesAndCalculatedHistory(){
     auto c=monoConfig();if(!c.databaseName.startsWith("powercommscada_recovery_observations_")||!c.databaseName.endsWith("_guard")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Explicit separate disposable guard-regression database required");

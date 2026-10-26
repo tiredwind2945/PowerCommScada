@@ -68,7 +68,13 @@ bool AlarmPipeline::submit(Work work)
     QMutexLocker lock(&m_mutex);
     if (m_stopping || !work.execute || work.bytes < 0 || work.bytes > MaximumPendingBytes
         || m_jobs >= MaximumPendingJobs || m_bytes + work.bytes > MaximumPendingBytes
-        || m_updates + work.updates > MaximumPendingUpdates) { ++m_rejected; return false; }
+        || m_updates + work.updates > MaximumPendingUpdates) {
+        if (++m_rejected == 1)
+            qWarning("ALARM_PIPELINE_REJECTED jobs=%lld updates=%lld bytes=%lld incomingUpdates=%lld incomingBytes=%lld stopping=%d",
+                qlonglong(m_jobs), qlonglong(m_updates), qlonglong(m_bytes),
+                qlonglong(work.updates), qlonglong(work.bytes), int(m_stopping));
+        return false;
+    }
     const auto source=sourceKey(work.projectId,work.nodeId);
     if(work.channel && std::any_of(m_pending.cbegin(),m_pending.cend(),[&](const Work &queued){return queued.channel&&queued.projectId==work.projectId&&queued.nodeId==work.nodeId&&queued.revisionId==work.revisionId;}))return true;
     if(work.connection&&!m_connectionGenerations.contains(source)&&m_connectionGenerations.size()>=ForwardNodeConnectionMonitor::MaximumNodes){++m_rejected;return false;}
@@ -536,7 +542,22 @@ void AlarmPipeline::drain()
                                         : work.mono || work.acknowledgement || !alarm::connectionAlarm(record.rule))) rules.push_back(record.rule);
                         }
                     }
-                    if (runtime && trusted) {
+                    // Publication and the complete rule directory were read
+                    // above for this work item. An unrelated live batch cannot
+                    // change a point machine, its composite inputs or its
+                    // inhibition source. Keep the FIFO acknowledgement and
+                    // input-pending fence, but avoid recomputing every machine
+                    // and action gate for these observations.
+                    const bool unrelatedLive = work.liveInput && std::none_of(rules.cbegin(), rules.cend(),
+                        [&](const alarm::AlarmRule &rule) {
+                            if (work.points.contains(rule.pointId)) return true;
+                            const auto references = alarm::alarmRuleReferences(rule);
+                            return std::any_of(references.cbegin(), references.cend(),
+                                [&](const auto &reference) { return work.points.contains(reference.pointId); });
+                        });
+                    if (runtime && trusted && unrelatedLive) {
+                        success = true;
+                    } else if (runtime && trusted) {
                         alarm::AlarmRuntimeProcessor processor(*runtime, m_state,
                             [&](const auto &transition, quint64 epoch) {
                                 if (!m_observer || notificationOverflow) return;

@@ -47,6 +47,7 @@ public:
     // validated values through the worker boundary without encoding them again.
     bool setRecoveryObservationPersister(RecoveryObservationPersister);
     bool setValidatedRecoveryObservationPersister(ValidatedRecoveryObservationPersister);
+    bool setRecoveryObservationGroupPersister(ValidatedRecoveryObservationGroupPersister);
     using ObservationBoundaryPersister=std::function<persistence::DbResult<bool>(const QJsonObject &)>;
     bool setObservationBoundaryPersister(ObservationBoundaryPersister);
     using AlarmAnchorPersister = std::function<bool(const integration::forward_::AlarmRecoveryAnchor &,
@@ -122,12 +123,14 @@ private:
     std::function<void(const QString &,const QString &,const QString &)> m_channelObserver;
     ConnectionObserver m_connectionObserver;
     EventPersister m_eventPersister;
-    ValidatedRecoveryObservationPersister m_observationPersister;
+    ValidatedRecoveryObservationGroupPersister m_observationPersister;
+    bool m_groupedObservationPersistence=false;
     qsizetype m_pendingObservations=0;
     struct PendingObservation {
         QPointer<integration::forward_::ForwardTlsSession> session;
         QString node;PowerComm::ForwardWire::Recovery::ValidatedBatch batch;
         qsizetype bytes=0;QDeadlineTimer readyAfter;
+        qint64 enqueuedMonotonicNanos=0;
     };
     QList<PendingObservation> m_observationQueue;
     QTimer m_observationFlush;

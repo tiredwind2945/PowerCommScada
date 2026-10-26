@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "logicalPoints": 4096,
+  "sourcePoints": 4080,
+  "sourceHertzPerPoint": 1,
+  "sourceFrameSchedule": "uniform-full-frames-v1",
+  "sourceFramesPerCycle": 47,
+  "sourceMaximumCatchupObservations": 512,
+  "sourceGroupFramesPerCycle": {"boolAlarm": 1, "bool": 24, "analog": 21, "soe": 1},
+  "alarmRules": 32,
+  "physicalHistoryPoints": 64,
+  "calculatedPoints": 16,
+  "calculatedHistoryPoints": 16,
+  "soePoints": 1,
+  "browserClients": 2,
+  "subscribedPointsPerClient": 32,
+  "modes": {
+    "smoke": {"onlineSeconds": 45, "offlineSeconds": 15, "recoverySeconds": 120},
+    "qualified": {"onlineSeconds": 1800, "offlineSeconds": 300, "recoverySeconds": 600},
+    "overflow": {"onlineSeconds": 15, "offlineSeconds": 30, "recoverySeconds": 120}
+  },
+  "retention": {"maximumRecords": 2097152, "maximumBytes": 2147483648},
+  "limits": {"browserP95Milliseconds": 1000, "forwardRssMiB": 512, "scadaRssMiB": 1024}
+}

@@ -2,6 +2,8 @@
 #include "powercommscada/app/RecoveryObservationComposition.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/persistence/mysql/MySqlRecoveryObservationRepository.h"
+#include "powercommscada/persistence/mysql/MySqlObservationMonoRepository.h"
+#include "powercommscada/alarm/ObservationMonoMachine.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/project/Channel.h"
@@ -66,7 +68,7 @@ void MySqlAlarmPipelineTest::historicalObservationHandoffAndQueuedPublicationRet
     MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
     const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="observation-handoff-test";options.backupConfirmed=true;
     const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
-    const QString project="observation-handoff-project",node="observation-node",first="observation-v1",second="observation-v2",third="observation-v3";
+    const QString project="observation-handoff-project",node="observation-node",first="observation-v1",second="observation-v2",third="observation-v3",fourth="observation-v4";
     const auto rawBatch=[&](QString envelopeRevision,QString originalRevision,QString stream,quint64 sequence=1){
         QJsonObject context{{"projectId",project},{"nodeId",node},{"configRevision",originalRevision},{"captureId",stream+"-capture"},{"monotonicEpoch",stream+"-epoch"}};
         QJsonObject record{{"schemaVersion",2},{"streamId",stream},{"sequence",QString::number(sequence)},{"context",context},{"kind","gap"},
@@ -78,18 +80,19 @@ void MySqlAlarmPipelineTest::historicalObservationHandoffAndQueuedPublicationRet
     {
         auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName);fixture.setHostName(config.host);fixture.setPort(config.port);fixture.setDatabaseName(database);QVERIFY(fixture.open("root",{}));QSqlQuery sql(fixture);
         QVERIFY(sql.exec("INSERT INTO projects VALUES('observation-handoff-project','观测历史交接','active','observation-v1',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
-        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('observation-v1','observation-handoff-project',NULL,1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v2','observation-handoff-project','observation-v1',2,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v3','observation-handoff-project','observation-v2',3,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('observation-v1','observation-handoff-project',NULL,1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v2','observation-handoff-project','observation-v1',2,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v3','observation-handoff-project','observation-v2',3,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),('observation-v4','observation-handoff-project','observation-v3',4,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
         powercommscada::project::Iec104ClientSettings channel;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";
         alarm::AlarmRule currentRule;currentRule.projectId=project;currentRule.nodeId=node;currentRule.ruleId="handoff-alarm";currentRule.ruleVersion="v1";
         currentRule.pointId="point-1";currentRule.bindingId="binding-1";currentRule.channelId="channel-1";currentRule.severity="warning";
         // Published JSON carries an empty string, not a null QString. Match
         // that exact rule identity when asking the live fingerprint gate.
         currentRule.guidance=QStringLiteral("");
-        for(const auto &revision:{first,second,third}){
+        for(const auto &revision:{first,second,third,fourth}){
             sql.prepare("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,'channel-1',?,'acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
             sql.addBindValue(revision);sql.addBindValue(node);sql.addBindValue(QString::fromUtf8(powercommscada::project::encodeIec104ClientSettings(channel)));QVERIFY(sql.exec());
             sql.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) VALUES(?,'point-1','single_point','handoff source','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
             sql.addBindValue(revision);sql.addBindValue(QString::fromUtf8(powercommscada::project::encodeIec104InputBindings({{"binding-1","channel-1",1,1,true}})));QVERIFY(sql.exec());
+            if(revision==fourth)continue; // Reserved for the independent mono group fixture below.
             currentRule.configRevision=revision;const auto encodedRule=alarm::encodeAlarmRule(currentRule);alarm::AlarmRule decodedRule;
             QVERIFY(alarm::decodeAlarmRule(encodedRule,&decodedRule));QCOMPARE(alarm::alarmRuleFingerprint(currentRule),alarm::alarmRuleFingerprint(decodedRule));
             auto conditions=QJsonDocument::fromJson(encodedRule).object();
@@ -211,6 +214,71 @@ void MySqlAlarmPipelineTest::historicalObservationHandoffAndQueuedPublicationRet
         QCOMPARE(count("alarm_transitions"),qint64(1));QCOMPARE(count("observation_mono_heads"),qint64(0));QCOMPARE(count("control_commands"),qint64(0));QCOMPARE(notifications.load(),1);
         QCOMPARE(pipeline.committedCount(),quint64(4));QCOMPARE(pipeline.failureCount(),quint64(3));pipeline.stop();QVERIFY(!pipeline.observeObservationBatch(historical));inbox.reset();
         qInfo("Verified current raw path still executes while SQL, no-active, disabled-project and source failures remain closed");
+
+        // A committed four-frame raw group can fail during consumer handoff.
+        // The production composition must withhold its receipt, then replay
+        // original frames through the real mono consumer without duplicate
+        // transitions for an already-consumed prefix.
+        auto monoRule=currentRule;monoRule.ruleId="group-handoff-alarm";monoRule.configRevision=fourth;
+        monoRule.timingPolicy="observationMonoV1";monoRule.activationDelayMillis=0;monoRule.recoveryDelayMillis=0;
+        auto monoConditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(monoRule)).object();
+        for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})monoConditions.remove(key);
+        // Preserve the prior revision and its referenced runtime/history rows.
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='observation-v4' WHERE project_id='observation-handoff-project'"));
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES(?,'group-handoff-alarm',?,'v1','point-1','binding-1','channel-1',1,1,?)");
+        sql.addBindValue(fourth);sql.addBindValue(node);sql.addBindValue(QJsonDocument(monoConditions).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        const QString groupStream="handoff-group";auto seed=rawBatch(fourth,fourth,groupStream);const auto groupContext=seed["records"].toArray().first().toObject()["context"].toObject();
+        auto groupSnapshot=snapshot(fourth);groupSnapshot.identity={project,node,"group-instance",fourth,"group-point-stream"};
+        groupSnapshot.availability=realtime::PartitionAvailability::Current;groupSnapshot.sessionEpoch=9;groupSnapshot.snapshotId="group-snapshot";
+        groupSnapshot.points["point-1"].quality.raw=realtime::RawQuality{"iec104",0};
+        const auto observation=[&](quint64 sequence,quint64 store,quint64 nanos,bool value){
+            auto p=groupSnapshot.points["point-1"];p.value=value;p.receivedTime.nanos=quint32(nanos);
+            return QJsonObject{{"schemaVersion",2},{"streamId",groupStream},{"sequence",QString::number(sequence)},{"context",groupContext},
+                {"kind","observation"},{"storeSequence",QString::number(store)},{"monotonicNanos",QString::number(nanos)},
+                {"point",alarm::observationMonoPointWire(p,store)},{"reason",""},{"fence",QJsonValue::Null}};
+        };
+        const QJsonObject sourcePosition{{"pointId","point-1"},{"bindingId","binding-1"},{"channelId","channel-1"},{"sourceGeneration","1"},
+            {"lastRawSequence","2"},{"lastStoreSequence","1"},{"lastMonotonicNanos","0"},{"validity","valid"}};
+        const QJsonObject fence{{"schemaVersion",2},{"streamId",groupStream},{"sequence","3"},{"context",groupContext},{"kind","clockFence"},
+            {"storeSequence","1"},{"monotonicNanos","0"},{"point",QJsonValue::Null},{"reason",""},
+            {"fence",QJsonObject{{"schemaVersion",1},{"observedTime",QJsonObject{{"seconds","100"},{"nanos",0}}},
+                {"previousSequence","0"},{"previousMonotonicNanos","0"},{"nodeState","running"},{"sources",QJsonArray{sourcePosition}},
+                {"channels",QJsonArray{QJsonObject{{"channelId","channel-1"},{"generation","1"},{"state","running"}}}}}}};
+        seed["records"]=QJsonArray{seed["records"].toArray().first(),observation(2,1,0,false),fence};QVERIFY(R::batch(seed));QVERIFY(archiveOnly(R::encode(seed)));
+        integration::forward_::AlarmRecoveryAnchor anchor;anchor.anchorId="group-anchor";
+        anchor.identity={project,node,"group-instance",fourth,"group-point-stream"};anchor.sessionEpoch=9;anchor.snapshotId=groupSnapshot.snapshotId;
+        anchor.pointNextSequence=1;anchor.chunksSha256=QByteArray(32,'g');anchor.eventStreamId="group-events";anchor.eventReplayFrom=anchor.eventNextSequence=1;
+        anchor.captureId=groupContext["captureId"].toString();anchor.observationBoundaryId="group-boundary";
+        anchor.observationCursor=QJsonObject{{"streamId",groupStream},{"context",groupContext},{"nextSequence","4"},
+            {"lastStoreSequence","1"},{"storeThroughSequence","1"},{"monotonicNanos","0"}};
+        int groupFailures=0;std::atomic_int groupNotifications=0;
+        app::AlarmPipeline groupPipeline(settings,secrets,[&](const QString &,const QString &){++groupFailures;},nullptr,[&](const alarm::AlarmTransition &,quint64){++groupNotifications;});
+        QVERIFY(groupPipeline.boundary(std::make_shared<realtime::PointPartitionSnapshot>(groupSnapshot)));QTRY_COMPARE(groupPipeline.pendingJobs(),0);
+        auto captured=groupPipeline.captureBoundary(std::make_shared<realtime::PointPartitionSnapshot>(groupSnapshot),anchor);captured.waitForFinished();QVERIFY2(captured.result(),captured.result()?"":qPrintable(captured.result().error().diagnosticCode));
+        std::optional<R::ValidatedGroup> group;
+        for(quint64 frameIndex=0;frameIndex<4;++frameIndex){auto object=seed;QJsonArray rows;
+            for(quint64 index=0;index<1024;++index){const auto offset=frameIndex*1024+index;rows.append(observation(offset+4,offset+2,offset+1,frameIndex%2==0));}
+            object["records"]=rows;const auto member=R::ValidatedBatch::fromObject(object);QVERIFY(member);
+            if(!group)group.emplace(*member);else QVERIFY(group->append(*member));}
+        QVERIFY(group);QCOMPARE(group->recordCount(),qsizetype(4096));
+        QVector<quint64> delivered;bool rejectSecond=true,validFrames=true;
+        const auto grouped=app::createMySqlRecoveryObservationGroupPersister(settings,secrets,[&](const QJsonObject &member){
+            validFrames=validFrames&&R::batch(member)&&member["records"].toArray().size()==1024;
+            const auto firstSequence=member["records"].toArray().first().toObject()["sequence"].toString().toULongLong();delivered.append(firstSequence);
+            if(rejectSecond&&firstSequence==1028)return false;return groupPipeline.observeObservationBatch(member);
+        });
+        QVERIFY(grouped);const auto partial=grouped(*group);QVERIFY(!partial);QCOMPARE(delivered,QVector<quint64>({4,1028}));
+        QTRY_COMPARE(groupPipeline.pendingJobs(),0);QCOMPARE(groupFailures,0);QCOMPARE(groupNotifications.load(),1);
+        auto raw=MySqlRecoveryObservationRepository::connect(config,{});QVERIFY(raw);const auto durable=raw.value()->stream(groupStream);QVERIFY(durable&&durable.value());QCOMPARE(durable.value()->nextSequence,quint64(4100));
+        auto mono=MySqlObservationMonoRepository::connect(config,{});QVERIFY(mono);const auto prefixHead=mono.value()->head(groupStream);QVERIFY(prefixHead&&prefixHead.value());QCOMPARE(prefixHead.value()->nextSequence,quint64(1028));
+        rejectSecond=false;delivered.clear();const auto completed=grouped(*group);QVERIFY(completed);QVERIFY(validFrames);
+        QCOMPARE(delivered,QVector<quint64>({4,1028,2052,3076}));QCOMPARE(completed->nextSequence,quint64(4100));QCOMPARE(completed->checkpointId,durable.value()->checkpointId);QCOMPARE(completed->rowVersion,durable.value()->rowVersion);
+        QTRY_COMPARE(groupPipeline.pendingJobs(),0);QCOMPARE(groupFailures,0);QCOMPARE(groupNotifications.load(),4);
+        const auto finalHead=mono.value()->head(groupStream);QVERIFY(finalHead&&finalHead.value());QCOMPARE(finalHead.value()->nextSequence,quint64(4100));
+        auto runtime=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(runtime);const auto transitions=runtime.value()->listTransitions(project,fourth,monoRule.ruleId,100);QVERIFY(transitions);QCOMPARE(transitions.value().size(),4);
+        delivered.clear();QVERIFY(grouped(*group));QTRY_COMPARE(groupPipeline.pendingJobs(),0);QCOMPARE(groupNotifications.load(),4);QCOMPARE(groupFailures,0);
+        const auto retriedTransitions=runtime.value()->listTransitions(project,fourth,monoRule.ruleId,100);QVERIFY(retriedTransitions);QCOMPARE(retriedTransitions.value().size(),4);groupPipeline.stop();
+        qInfo("Verified four-frame SQL commit precedes original-frame consumer handoff; rejected second frame has no receipt and exact replay emits no duplicate mono transition");
     }
     QSqlDatabase::removeDatabase(connectionName);
 }
@@ -602,6 +670,83 @@ void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision
         QVERIFY(channelSample("disconnected",2));QVERIFY(channelRestart.observeChannels(channelRule.projectId,channelRule.configRevision,channelRule.nodeId));
         QTRY_COMPARE(channelRestart.pendingJobs(),0);QVERIFY(channelState()->state.indeterminate);QVERIFY(!channelState()->state.active);QCOMPARE(channelEvents().size(),5);
         channelRestart.stop();channelReader.reset();
+
+        // Non-empty published rules: unrelated live work must retain fresh SQL
+        // checks while preserving every related value and quality observation.
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('revision-5','pipeline-project','revision-4',5,'published','mixed FIFO',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='revision-5' WHERE project_id='pipeline-project'"));
+        auto mixedBoolean=delayed;mixedBoolean.ruleId="mixed-boolean";mixedBoolean.configRevision="revision-5";
+        mixedBoolean.activationDelayMillis=0;mixedBoolean.recoveryDelayMillis=0;
+        auto mixedQuality=mixedBoolean;mixedQuality.ruleId="mixed-quality";mixedQuality.kind=alarm::AlarmConditionKind::QualityAbnormal;
+        for(const auto &r:{mixedBoolean,mixedQuality}){
+            auto object=QJsonDocument::fromJson(alarm::encodeAlarmRule(r)).object();
+            for(const auto &key:{"projectId","nodeId","ruleId","ruleVersion","configRevision","pointId","bindingId","channelId"})object.remove(key);
+            sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,row_version) VALUES(?,?,?,?,?,?,?,1,?,1)");
+            sql.addBindValue(r.configRevision);sql.addBindValue(r.ruleId);sql.addBindValue(r.nodeId);sql.addBindValue(r.ruleVersion);
+            sql.addBindValue(r.pointId);sql.addBindValue(r.bindingId);sql.addBindValue(r.channelId);
+            sql.addBindValue(QJsonDocument(object).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        }
+        auto mixedSnapshot=snapshot("revision-5");auto unrelatedPoint=mixedSnapshot.points["point-1"];
+        unrelatedPoint.pointId="unrelated-point";unrelatedPoint.bindingId="unrelated-binding";
+        mixedSnapshot.points.insert(unrelatedPoint.pointId,unrelatedPoint);mixedSnapshot.sourceGenerations.insert(unrelatedPoint.bindingId,1);
+        auto mixedReaderResult=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(mixedReaderResult);auto mixedReader=mixedReaderResult.takeValue();
+        app::AlarmPipeline mixed(settings,std::make_shared<app::EnvironmentSecretProvider>(),{});
+        QVERIFY(mixed.boundary(std::make_shared<realtime::PointPartitionSnapshot>(mixedSnapshot)));QTRY_COMPARE(mixed.pendingJobs(),0);
+        const auto beforeBoolean=mixedReader->findState(mixedBoolean),beforeQuality=mixedReader->findState(mixedQuality);
+        QVERIFY(beforeBoolean&&beforeBoolean.value());QVERIFY(beforeQuality&&beforeQuality.value());
+        QVERIFY(mixed.current(mixedBoolean));QVERIFY(mixed.current(mixedQuality));
+        realtime::PointPartitionBatch unrelated{mixedSnapshot.identity,mixedSnapshot.sessionEpoch,{}};
+        for(quint64 sequence=1;sequence<=512;++sequence)unrelated.updates.append({sequence,unrelatedPoint});
+        QVERIFY(mixed.live(unrelated));QTRY_COMPARE(mixed.pendingJobs(),0);
+        const auto afterUnrelated=mixedReader->findState(mixedBoolean);QVERIFY(afterUnrelated&&afterUnrelated.value());
+        QCOMPARE(afterUnrelated.value()->state.rowVersion,beforeBoolean.value()->state.rowVersion);
+        QVERIFY(mixed.current(mixedBoolean));QVERIFY(mixed.current(mixedQuality));
+        realtime::PointPartitionBatch related{mixedSnapshot.identity,mixedSnapshot.sessionEpoch,{}};
+        const auto appendRelated=[&](quint64 sequence,bool value,bool bad=false){
+            auto p=mixedSnapshot.points["point-1"];p.value=value;if(bad)p.quality.validity=realtime::Validity::Bad;
+            related.updates.append({sequence,p});
+        };
+        related.updates.append({513,unrelatedPoint});appendRelated(514,true);
+        related.updates.append({515,unrelatedPoint});appendRelated(516,false);
+        related.updates.append({517,unrelatedPoint});appendRelated(518,true,true);
+        appendRelated(519,true);appendRelated(520,false);
+        QVERIFY(mixed.live(related));QTRY_COMPARE(mixed.pendingJobs(),0);
+        const auto booleanEvents=mixedReader->listTransitions(u"pipeline-project",u"revision-5",u"mixed-boolean",100);
+        const auto qualityEvents=mixedReader->listTransitions(u"pipeline-project",u"revision-5",u"mixed-quality",100);
+        QVERIFY(booleanEvents);QVERIFY(qualityEvents);QCOMPARE(booleanEvents.value().size(),4);QCOMPARE(qualityEvents.value().size(),2);
+        const QVector<quint64> booleanSequences{514,516,519,520};
+        for(qsizetype i=0;i<booleanSequences.size();++i){
+            QCOMPARE(booleanEvents.value()[i].transition.sequence,booleanSequences[i]);
+            QCOMPARE(booleanEvents.value()[i].transition.kind,i%2?alarm::AlarmTransitionKind::Recovered:alarm::AlarmTransitionKind::Activated);
+        }
+        QCOMPARE(qualityEvents.value()[0].transition.sequence,quint64(518));
+        QCOMPARE(qualityEvents.value()[0].transition.kind,alarm::AlarmTransitionKind::Activated);
+        QCOMPARE(qualityEvents.value()[0].transition.point.quality.validity,realtime::Validity::Bad);
+        QCOMPARE(qualityEvents.value()[1].transition.sequence,quint64(519));
+        QCOMPARE(qualityEvents.value()[1].transition.kind,alarm::AlarmTransitionKind::Recovered);
+        for(const auto &entry:{std::make_pair(mixedBoolean,beforeBoolean.value()->state.rowVersion),
+                              std::make_pair(mixedQuality,beforeQuality.value()->state.rowVersion)}){
+            const auto stored=mixedReader->findState(entry.first);QVERIFY(stored&&stored.value());
+            QCOMPARE(stored.value()->state.rowVersion,entry.second+5);
+            QCOMPARE(stored.value()->state.lastSequence,quint64(520));QVERIFY(!stored.value()->state.active);
+            QVERIFY(stored.value()->state.synchronized);QVERIFY(!stored.value()->state.indeterminate);
+        }
+        QCOMPARE(mixed.failureCount(),quint64(0));QCOMPARE(mixed.rejectedCount(),quint64(0));
+        QCOMPARE(mixed.committedCount(),quint64(3));
+        // The non-empty directory is now decoded/cached. Even wholly unrelated
+        // work must still detect a real rules-table failure and close current.
+        bool mixedRulesRenamed=false;
+        auto restoreMixedRules=qScopeGuard([&]{if(mixedRulesRenamed)sql.exec("RENAME TABLE mixed_unavailable_rules TO project_alarm_rules");});
+        QVERIFY(sql.exec("RENAME TABLE project_alarm_rules TO mixed_unavailable_rules"));mixedRulesRenamed=true;
+        unrelated.updates={{521,unrelatedPoint}};QVERIFY(mixed.live(unrelated));QTRY_COMPARE(mixed.pendingJobs(),0);
+        QVERIFY(sql.exec("RENAME TABLE mixed_unavailable_rules TO project_alarm_rules"));mixedRulesRenamed=false;
+        QCOMPARE(mixed.failureCount(),quint64(1));QVERIFY(!mixed.current(mixedBoolean));QVERIFY(!mixed.current(mixedQuality));
+        QCOMPARE(mixed.committedCount(),quint64(3));
+        mixedSnapshot.nextSequence=521;
+        QVERIFY(mixed.boundary(std::make_shared<realtime::PointPartitionSnapshot>(mixedSnapshot)));QTRY_COMPARE(mixed.pendingJobs(),0);
+        QVERIFY(mixed.current(mixedBoolean));QVERIFY(mixed.current(mixedQuality));
+        mixed.stop();mixedReader.reset();
+        qInfo("Verified unrelated SQL rechecks and related value/quality FIFO under non-empty published rules");
 
         fixture.close();
     }

@@ -2,6 +2,7 @@
 #include "ChannelState.h"
 #include <QCryptographicHash>
 #include <QMetaType>
+#include <QVector>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -12,6 +13,9 @@ inline constexpr qsizetype MaximumRecordBytes=64*1024;
 inline constexpr qsizetype MaximumBatchBytes=1024*1024;
 inline constexpr qsizetype MaximumBatchRecords=1024;
 inline constexpr qsizetype MaximumInFlightFrames=4;
+inline constexpr qsizetype MaximumGroupFrames=4;
+inline constexpr qsizetype MaximumGroupRecords=MaximumGroupFrames*MaximumBatchRecords;
+inline constexpr qsizetype MaximumGroupBytes=MaximumGroupFrames*MaximumBatchBytes;
 inline constexpr qsizetype MaximumInFlightBytes=4*MaximumBatchBytes;
 inline constexpr qsizetype MaximumPendingFrames=16;
 inline constexpr qsizetype MaximumPendingBytes=16*MaximumBatchBytes;
@@ -184,6 +188,42 @@ private:
     qsizetype m_encodedBytes=0,m_emptyEnvelopeBytes=0,m_count=0;
     quint64 m_firstSequence=0,m_nextSequence=0;
 };
+
+// Center-only transaction input. It has no wire decoder/encoder and cannot be
+// converted to ValidatedBatch: each original frame keeps its admission budget.
+class ValidatedGroup final {
+public:
+    explicit ValidatedGroup(const ValidatedBatch &first)
+        :m_frames{first},m_records(first.object()["records"].toArray()),
+         m_envelope(first.object()),m_context(m_records.first().toObject()["context"].toObject()),
+         m_nextSequence(m_records.last().toObject()["sequence"].toString().toULongLong()+1),
+         m_encodedBytes(first.encodedSize()) {m_envelope.remove("records");}
+    bool append(const ValidatedBatch &additional) {
+        const auto &object=additional.object();auto envelope=object;envelope.remove("records");
+        const auto rows=object["records"].toArray();
+        if(m_frames.size()>=MaximumGroupFrames||m_records.size()+rows.size()>MaximumGroupRecords
+            ||m_encodedBytes+additional.encodedSize()>MaximumGroupBytes||envelope!=m_envelope
+            ||rows.first().toObject()["context"].toObject()!=m_context
+            ||rows.first().toObject()["sequence"].toString().toULongLong()!=m_nextSequence)return false;
+        for(const auto &record:rows)m_records.append(record);
+        m_frames.append(additional);m_encodedBytes+=additional.encodedSize();
+        m_nextSequence=rows.last().toObject()["sequence"].toString().toULongLong()+1;
+        return true;
+    }
+    const QVector<ValidatedBatch> &frames()const{return m_frames;}
+    const QJsonArray &records()const{return m_records;}
+    QString streamId()const{return m_envelope["streamId"].toString();}
+    qsizetype frameCount()const{return m_frames.size();}
+    qsizetype recordCount()const{return m_records.size();}
+    qsizetype encodedSize()const{return m_encodedBytes;}
+private:
+    QVector<ValidatedBatch> m_frames;
+    QJsonArray m_records;
+    QJsonObject m_envelope,m_context;
+    quint64 m_nextSequence=0;
+    qsizetype m_encodedBytes=0;
+};
+
 inline QJsonObject receipt(const QJsonObject &batch,const QString &checkpoint,quint64 next){auto o=batch;o.remove("records");o["messageType"]="RecoveryObservationAck";o["nextSequence"]=QString::number(next);o["checkpointId"]=checkpoint;o["level"]="locallyPersisted";return o;}
 inline bool ack(const QJsonObject &o){if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","nextSequence","checkpointId","level"})
     ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationAck")||o["level"]!=QJsonValue("locallyPersisted")||!uint64(o["sessionEpoch"])||!uint64(o["nextSequence"]))return false;

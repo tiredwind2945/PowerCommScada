@@ -2,6 +2,7 @@
 #include "powercommscada/history/RetentionTask.h"
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include <memory>
+#include <optional>
 namespace powercommscada::persistence::mysql {
 class MySqlRetentionTaskRepository final:public history::IRetentionTaskRepository {
 public:
@@ -17,9 +18,18 @@ public:
     DbResult<history::RetentionCommandResult> transitionCommand(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString operationId={}) override;
     DbResult<QJsonObject> command(QStringView,QStringView) override;
     DbResult<QJsonObject> producerBegin(QString runId);
+    static constexpr qsizetype MaximumProducerBatch = 32;
+    struct ProducerRetirement { QString inputId, disposition, errorCode; };
     DbResult<QJsonObject> producerEnqueue(QStringView runId,const QJsonObject &sample);
+    DbResult<QVector<QJsonObject>> producerEnqueueBatch(QStringView runId,const QVector<QJsonObject> &samples);
+    // The ordered admission floor, receipt expiry, and this bounded input
+    // batch commit together. This never advances protectedFrom.
+    DbResult<QVector<QJsonObject>> producerBarrierAndEnqueueBatch(QStringView runId,
+        realtime::UtcInstant minimumAcceptedAt,const QVector<QJsonObject> &samples);
     DbResult<QVector<QJsonObject>> producerPending(int limit=256);
     DbResult<void> producerRetire(QStringView runId,QStringView inputId,QStringView disposition,QString errorCode={});
+    DbResult<void> producerRetireBatch(QStringView runId,const QVector<ProducerRetirement> &inputs);
+    DbResult<QJsonObject> producerState(QStringView runId);
     // Admission barrier comes from the ordered QObject thread, never a worker wall clock.
     DbResult<void> producerBarrier(QStringView runId,realtime::UtcInstant minimumAcceptedAt);
     DbResult<void> producerAdvance(QStringView runId,realtime::UtcInstant minimumAcceptedAt,bool seal=false);
@@ -27,6 +37,8 @@ public:
     DbResult<void> pin(QString pinId,const history::RetentionTarget &,QString ownerKind,QString ownerId,QJsonValue from,QJsonValue through);
     DbResult<void> releasePin(QStringView pinId,QStringView ownerId);
 private:
+    DbResult<QVector<QJsonObject>> producerEnqueueBatchImpl(QStringView,const QVector<QJsonObject> &,
+        std::optional<realtime::UtcInstant> minimumAcceptedAt);
     DbResult<QJsonObject> transitionImpl(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString,bool *replayed);
     class Impl;
     explicit MySqlRetentionTaskRepository(std::unique_ptr<Impl>);

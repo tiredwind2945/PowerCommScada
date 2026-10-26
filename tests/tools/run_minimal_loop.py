@@ -7,11 +7,13 @@ after the processes stop. Dependencies and commands are documented in README.md.
 """
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -120,11 +122,119 @@ def cleanup_disposable_runtime(root, server, evidence_path=None):
     return stopped and deleted
 
 
+def mixed_environment(environ):
+    """Select the mixed scenario from its flags, never stale shell switches."""
+    excluded = ("POWERCOMMSCADA_LOOP_", "POWERCOMMSCADA_CONTROL_",
+                "POWERCOMMSCADA_AUTOMATIC_", "POWERCOMMSCADA_SCOPE_COMMIT_")
+    return {key: value for key, value in environ.items() if not key.startswith(excluded)}
+
+
+def run_mixed_browser(command, env, timeout):
+    """Give this owned Node session time to clean its native children on cancel."""
+    child = subprocess.Popen(command, env=env, start_new_session=True)
+    try:
+        code = child.wait(timeout=timeout)
+    except BaseException:
+        # SIGTERM reaches Node alone first: its mixed-only handler closes the
+        # browser and asks the fixture to stop products and delete its secrets.
+        if child.poll() is None:
+            try:
+                child.send_signal(signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        try:
+            child.wait(timeout=45)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            # This PGID is exactly the session created above, never a host or
+            # database group. Escalation is limited to its remaining children.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=10)
+        raise
+    if code:
+        raise subprocess.CalledProcessError(code, command)
+
+
+def validate_auxiliary_mixed_evidence(filename, mode, targets):
+    """Require the selected frozen workload and real durations after exit 0."""
+    path = Path(filename)
+    try:
+        cleanup = json.loads(Path(str(path) + ".runtime-cleanup.json").read_text())
+        evidence = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise RuntimeError("Auxiliary mixed success requires readable result and runtime cleanup evidence") from error
+    if not isinstance(cleanup, dict) or cleanup.get("schemaVersion") != 1 \
+            or cleanup.get("interrupted") is not False \
+            or any(cleanup.get(field) is not True for field in (
+                "browserClosed", "fixtureStopped", "fixtureExitedNormally",
+                "fixtureFilesDeleted", "cleanupCompleted")):
+        raise RuntimeError("Auxiliary mixed runtime cleanup was not proven complete")
+    if not isinstance(evidence, dict) or evidence.get("schemaVersion") != 1 \
+            or evidence.get("scope") != "auxiliary-mixed-real-chain" \
+            or evidence.get("complete") is not True or "failure" in evidence:
+        raise RuntimeError("Auxiliary mixed result is not complete")
+    if evidence.get("mode") != mode or evidence.get("qualified") is not (mode == "qualified"):
+        raise RuntimeError("Auxiliary mixed result mode or qualification does not match this run")
+    profile = targets["modes"][mode]
+    if evidence.get("targets") != targets or evidence.get("profile") != profile:
+        raise RuntimeError("Auxiliary mixed result does not match the frozen workload profile")
+    durations = evidence.get("durations")
+    if not isinstance(durations, dict):
+        raise RuntimeError("Auxiliary mixed result lacks measured phase durations")
+    for phase in ("online", "offline"):
+        measured = durations.get(phase + "Milliseconds")
+        if isinstance(measured, bool) or not isinstance(measured, (int, float)) \
+                or not math.isfinite(measured) or measured < profile[phase + "Seconds"] * 1000:
+            raise RuntimeError("Auxiliary mixed measured " + phase + " phase was shorter than its frozen target")
+    recovery = durations.get("recoveryMilliseconds")
+    if isinstance(recovery, bool) or not isinstance(recovery, (int, float)) \
+            or not math.isfinite(recovery) or recovery < 0:
+        raise RuntimeError("Auxiliary mixed recovery duration is invalid")
+    if mode != "overflow":
+        catchup = evidence.get("liveCatchup")
+        if not isinstance(catchup, dict) or catchup.get("offlinePrefixPersisted") is not True \
+                or catchup.get("sourceRunning") is not True \
+                or catchup.get("pendingMaximum") != 32768 \
+                or type(catchup.get("steadySamples")) is not int or catchup["steadySamples"] < 3:
+            raise RuntimeError("Auxiliary mixed catch-up during continuing source traffic was not proven")
+        pending = catchup.get("pendingSequenceSpan")
+        frontier = catchup.get("offlineFrontier")
+        if not isinstance(pending, str) or not re.fullmatch(r"[0-9]+", pending) or int(pending) > 32768 \
+                or not isinstance(frontier, str) or not re.fullmatch(r"[1-9][0-9]*", frontier):
+            raise RuntimeError("Auxiliary mixed live backlog or offline frontier is invalid")
+        caught_up = catchup.get("actualCatchupMilliseconds")
+        budget = profile["recoverySeconds"] * 1000
+        if isinstance(caught_up, bool) or not isinstance(caught_up, (int, float)) \
+                or not math.isfinite(caught_up) or caught_up < 0 or caught_up > budget or recovery > budget:
+            raise RuntimeError("Auxiliary mixed recovery exceeded its frozen time budget")
+    elif not isinstance(evidence.get("overflow"), dict) \
+            or not isinstance(evidence["overflow"].get("tail"), dict) \
+            or evidence["overflow"]["tail"].get("kind") != "gap" \
+            or evidence["overflow"]["tail"].get("reason") != "capacityExceeded":
+        raise RuntimeError("Auxiliary mixed overflow requires an explicit durable capacity gap")
+    return evidence
+
+
 def run(args):
     args = complete_arguments(args)
     if not 1 <= args.auxiliary_rtdb_seconds <= 1800:
         raise RuntimeError("auxiliary RTDB duration must be 1..1800 seconds")
-    if args.mysql_capacity_profile and not args.auxiliary_rtdb_points:
+    mixed_profile = None
+    if args.auxiliary_mixed:
+        incompatible = ("auxiliary_rtdb_points", "screens", "cad", "package_capture", "control",
+                        "equipment", "project_templates", "calculations", "observation_mono",
+                        "history_governance", "equipment_scope", "forwarding", "alarms", "reconcile", "events")
+        if any(getattr(args, name) for name in incompatible):
+            raise RuntimeError("The auxiliary mixed workload runs as a separate isolated scenario")
+        targets = json.loads((Path(__file__).resolve().parents[1] / "performance/auxiliary-mixed-targets.json").read_text())
+        mixed_profile = targets["modes"][args.auxiliary_mixed]
+        evidence_path = Path(args.auxiliary_mixed_evidence)
+        cleanup_path = Path(str(evidence_path) + ".runtime-cleanup.json")
+        if any(path.exists() or path.is_symlink() for path in (evidence_path, cleanup_path)):
+            raise RuntimeError("Auxiliary mixed evidence already exists; use a new output path")
+    if args.mysql_capacity_profile and not (args.auxiliary_rtdb_points or args.auxiliary_mixed):
         raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary scene")
     validate_product_overrides()
     cleanup_evidence = os.environ.get("POWERCOMM_TEST_CLEANUP_EVIDENCE")
@@ -223,6 +333,8 @@ def run(args):
                     warm_disposable_password_authentication(args.mysql, port, "powercommscada_app", browser_password)
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith("POWERCOMMSCADA_TEST_ADMIN_MYSQL_")}
+            if mixed_profile:
+                env = mixed_environment(env)
             # Do not inherit an unrelated database password from the host.
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_HOST="127.0.0.1",
@@ -293,9 +405,21 @@ def run(args):
                 env["POWERCOMMSCADA_LOOP_RTDB_SECONDS"] = str(args.auxiliary_rtdb_seconds)
                 env["POWERCOMMSCADA_LOOP_LIFETIME_MS"] = str((args.auxiliary_rtdb_seconds + 900) * 1000)
                 env["POWERCOMMSCADA_LOOP_RTDB_EVIDENCE"] = str(Path(args.auxiliary_rtdb_evidence).resolve())
+            if mixed_profile:
+                mixed_seconds = sum(mixed_profile.values()) + 60
+                env.update(POWERCOMMSCADA_LOOP_AUX_MIXED="1", POWERCOMMSCADA_LOOP_AUX_MODE=args.auxiliary_mixed,
+                           POWERCOMMSCADA_LOOP_MYSQL_CLIENT=args.mysql, POWERCOMMSCADA_LOOP_RTDB_POINTS="4096",
+                           POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
+                           POWERCOMMSCADA_LOOP_LIFETIME_MS=str((mixed_seconds + 1800) * 1000),
+                           POWERCOMMSCADA_LOOP_RTDB_EVIDENCE=str(Path(args.auxiliary_mixed_evidence).resolve()))
             script = Path(__file__).resolve().parents[1] / "e2e/minimal_loop.cjs"
-            subprocess.run([args.node, str(script), str(fixture)], env=env,
-                           check=True, timeout=args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
+            browser_command = [args.node, str(script), str(fixture)]
+            if mixed_profile:
+                run_mixed_browser(browser_command, env, mixed_seconds + 1800)
+                validate_auxiliary_mixed_evidence(args.auxiliary_mixed_evidence, args.auxiliary_mixed, targets)
+            else:
+                subprocess.run(browser_command, env=env, check=True,
+                               timeout=args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -388,6 +512,9 @@ def create_parser():
     parser.add_argument("--auxiliary-rtdb-points", type=int, choices=(1000,4096), help="Opt-in real IEC104/Forward/TLS/RTDB/browser paced capacity scene")
     parser.add_argument("--auxiliary-rtdb-seconds", type=int, default=1800)
     parser.add_argument("--auxiliary-rtdb-evidence", default=".build/auxiliary-rtdb-capacity.json")
+    parser.add_argument("--auxiliary-mixed", choices=("smoke", "qualified", "overflow"),
+                        help="Isolated 4096 logical-point mixed workload: alarm/history/calculation/SOE, two formal browser clients and center outage")
+    parser.add_argument("--auxiliary-mixed-evidence", default=".build/auxiliary-mixed-evidence.json")
     parser.add_argument("--mysql-capacity-profile", action="store_true",
                         help="Opt-in Linux disposable diagnostic profile: 512MiB/256MiB, IO 2000/4000, dirty 15/25 percent, O_DIRECT/fdatasync; durable commit and binlog remain 1/1")
     parser.add_argument("--mysqld", default="mysqld")

@@ -389,6 +389,7 @@ private slots:
     void managedPointSourceStreamsInputsWhileDerivedEventsAdvanceStoreCursor();
     void managedPointSourceDoesNotSilentlySkipUnsupportedEnabledInputs();
     void protocolControlCliGuards();
+    void observationRetentionCliGuards();
     void managedProtocolControl_data();
     void managedProtocolControl();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
@@ -580,6 +581,29 @@ void RuntimeTests::protocolControlCliGuards(){
         {"--management-port","0","--scada-host","localhost","--control-protocol-journal",file}};
     for(const auto &args:cases){QProcess process;process.start(QStringLiteral(FORWARDER_EXECUTABLE),args);QVERIFY(process.waitForFinished(5000));
         QCOMPARE(process.exitCode(),2);QVERIFY(process.readAllStandardError().contains("Protocol control requires"));QVERIFY(!QFile::exists(file));}
+}
+
+void RuntimeTests::observationRetentionCliGuards(){
+    QTemporaryDir dir;QVERIFY(dir.isValid());const auto snapshot=dir.filePath("applied.json");
+    const QStringList managed{"--managed-snapshot",snapshot,"--managed-node-id","node-1","--managed-authority-id","scada-test"};
+    const QList<QStringList> wrongModes{
+        {"--observation-max-records","2097152"},
+        {"--project",snapshot,"--observation-max-bytes","2147483648"},
+        managed+QStringList{"--authority-action","status","--observation-max-records","1"},
+        managed+QStringList{"--management-port","0","--observation-max-bytes","65536"}};
+    for(const auto &args:wrongModes){QProcess process;process.start(QStringLiteral(FORWARDER_EXECUTABLE),args);
+        QVERIFY(process.waitForFinished(5000));QCOMPARE(process.exitCode(),2);
+        QVERIFY(process.readAllStandardError().contains("Observation retention options require"));}
+    const QList<QStringList> invalidBudgets{
+        {"--observation-max-records","0"},{"--observation-max-records","2097153"},
+        {"--observation-max-records","999999999999999999999999999999"},
+        {"--observation-max-records","+1"},{"--observation-max-records"," 1"},
+        {"--observation-max-bytes","65535"},{"--observation-max-bytes","2147483649"},
+        {"--observation-max-bytes","-1"},{"--observation-max-bytes","2GiB"}};
+    for(const auto &budget:invalidBudgets){QProcess process;process.start(QStringLiteral(FORWARDER_EXECUTABLE),managed+budget);
+        QVERIFY(process.waitForFinished(5000));QCOMPARE(process.exitCode(),2);
+        QVERIFY(process.readAllStandardError().contains("Observation retention budget is invalid"));}
+    QVERIFY(!QFile::exists(snapshot));QVERIFY(!QFile::exists(dir.filePath("authority.json")));
 }
 
 void RuntimeTests::managedProtocolControl_data(){
@@ -1590,6 +1614,21 @@ void RuntimeTests::encodesBoundedPointSnapshotWithDigest()
     QJsonObject allChunk = QJsonDocument::fromJson(full.chunks.first()).object();
     const QJsonArray allPoints = allChunk.value(QStringLiteral("points")).toArray();
     QCOMPARE(allPoints.size(), 3);
+    Scada::EncodedPointSnapshot exact;
+    QVERIFY2(Scada::PointSnapshotEncoder::encode(
+        identity, bindings, observations, 42, full.chunks.first().size(), &exact, &error),
+        qPrintable(error));
+    QCOMPARE(exact.chunks, full.chunks);
+    QCOMPARE(exact.end, full.end);
+    Scada::EncodedPointSnapshot oneByteLess;
+    QVERIFY2(Scada::PointSnapshotEncoder::encode(
+        identity, bindings, observations, 42, full.chunks.first().size() - 1,
+        &oneByteLess, &error), qPrintable(error));
+    QCOMPARE(oneByteLess.chunks.size(), 2);
+    QJsonObject firstTwo = allChunk;
+    firstTwo.insert(QStringLiteral("points"), QJsonArray{allPoints[0], allPoints[1]});
+    QCOMPARE(oneByteLess.chunks.first(),
+        QJsonDocument(firstTwo).toJson(QJsonDocument::Compact));
     allChunk.insert(QStringLiteral("points"), QJsonArray{allPoints.first()});
     const int onePointBytes = QJsonDocument(allChunk).toJson(QJsonDocument::Compact).size();
     const int maxBytes = (onePointBytes + int(full.chunks.first().size())) / 2;
@@ -1659,10 +1698,15 @@ void RuntimeTests::maximumPointSnapshotFitsAdvertisedBudget()
     QCOMPARE(QJsonDocument::fromJson(encoded.cursor).object().value(
         QStringLiteral("sourceGenerations")).toArray().size(), bindings.size());
     qsizetype points = 0;
-    for (const QByteArray &chunk : encoded.chunks) {
+    QCOMPARE(encoded.chunks.size(), 16);
+    for (qsizetype index = 0; index < encoded.chunks.size(); ++index) {
+        const QByteArray &chunk = encoded.chunks[index];
         QVERIFY(chunk.size() <= declaration.maxBatchBytes);
-        points += QJsonDocument::fromJson(chunk).object().value(
-            QStringLiteral("points")).toArray().size();
+        const QJsonObject object = QJsonDocument::fromJson(chunk).object();
+        QCOMPARE(object.value(QStringLiteral("chunkIndex")).toInteger(), index);
+        const auto chunkPoints = object.value(QStringLiteral("points")).toArray();
+        QCOMPARE(chunkPoints.size(), 256);
+        points += chunkPoints.size();
     }
     QCOMPARE(points, bindings.size());
     const QByteArray unchangedCursor = encoded.cursor;
@@ -2444,17 +2488,18 @@ void RuntimeTests::configStateProofRequiresScopedQueryAndCommittedRuntime()
 
 
 void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls_data(){
-    QTest::addColumn<bool>("capacityFailure");QTest::addColumn<bool>("analog");QTest::addColumn<bool>("replaceConfig");QTest::addColumn<QString>("pauseCursor");
-    QTest::newRow("schema1-to-schema2-bool-derived-while-pending")<<false<<false<<false<<QString{};
-    QTest::newRow("schema1-to-schema2-analog-derived-while-pending")<<false<<true<<false<<QString{};
-    QTest::newRow("asynchronous-schema2-capture-limit-closes-session")<<true<<false<<false<<QString{};
-    QTest::newRow("schema2-replacement-retains-config-session-and-original-fifo")<<false<<false<<true<<QString{};
-    QTest::newRow("activation-discards-queued-event-cursor-and-source-callbacks")<<false<<false<<false<<QString("event");
-    QTest::newRow("activation-discards-queued-observation-cursor-and-source-callbacks")<<false<<false<<false<<QString("observation");
+    QTest::addColumn<bool>("capacityFailure");QTest::addColumn<bool>("analog");QTest::addColumn<bool>("replaceConfig");QTest::addColumn<QString>("pauseCursor");QTest::addColumn<bool>("delayRawReceipt");
+    QTest::newRow("schema1-to-schema2-bool-derived-while-pending")<<false<<false<<false<<QString{}<<false;
+    QTest::newRow("schema1-to-schema2-analog-derived-while-pending")<<false<<true<<false<<QString{}<<false;
+    QTest::newRow("asynchronous-schema2-capture-limit-closes-session")<<true<<false<<false<<QString{}<<false;
+    QTest::newRow("schema2-replacement-retains-config-session-and-original-fifo")<<false<<false<<true<<QString{}<<false;
+    QTest::newRow("activation-discards-queued-event-cursor-and-source-callbacks")<<false<<false<<false<<QString("event")<<false;
+    QTest::newRow("activation-discards-queued-observation-cursor-and-source-callbacks")<<false<<false<<false<<QString("observation")<<false;
+    QTest::newRow("raw-catchup-does-not-start-new-snapshot-boundary-deadline")<<false<<false<<false<<QString{}<<true;
 }
 void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(){
     namespace R=PowerComm::ForwardWire::Recovery;
-    QFETCH(bool,capacityFailure);QFETCH(bool,analog);QFETCH(bool,replaceConfig);QFETCH(QString,pauseCursor);
+    QFETCH(bool,capacityFailure);QFETCH(bool,analog);QFETCH(bool,replaceConfig);QFETCH(QString,pauseCursor);QFETCH(bool,delayRawReceipt);
     if(!QSslSocket::supportsSsl()||QStandardPaths::findExecutable("openssl").isEmpty())QSKIP("TLS/OpenSSL unavailable");
     QTemporaryDir directory;QVERIFY(directory.isValid());QVERIFY(makeTestCertificate(directory.path(),"localhost"));QVERIFY(makeTestCertificate(directory.path(),"client"));
     PowerCommForwarder::DurableEventQueue events;QSignalSpy eventReady(&events,&PowerCommForwarder::DurableEventQueue::ready);QVERIFY(events.open(directory.filePath("events.db")));QTRY_COMPARE(eventReady.size(),1);QVERIFY(eventReady[0][0].toBool());
@@ -2463,12 +2508,25 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
     auto factory=std::make_shared<SimulatedFactory>();Scada::ManagedConfigService service(5000,path);service.setEventQueue(&events);service.setObservationQueue(&observations);QSignalSpy restored(&service,&Scada::ManagedConfigService::restored);QVERIFY(service.restore(u"node-1",factory));QTRY_COMPARE(restored.size(),1);QVERIFY(restored[0][0].toBool());QTRY_VERIFY(observations.status()["captureActive"].toBool());
     QSignalSpy projected(service.pointSource(),&Scada::ManagedPointSource::projectedObserved);
     const auto capture1=service.captureId(),stream1=observations.status()["streamId"].toString();QCOMPARE(observations.status()["recordSchemaVersion"],QJsonValue(1));const auto generation=service.runtime().channelManager()->statistics(binding.channelId).value().generation;auto original=streamEvent(binding,1,generation,false);if(analog)original.current.value=17.5;QVERIFY(service.runtime().pointStore()->update(original.current,original.propagation));QTRY_COMPARE(service.pointSource()->latest().size(),1);QTRY_VERIFY(observations.status()["nextSequence"].toString().toULongLong()>=3);
+    if(!analog&&!capacityFailure&&!replaceConfig&&pauseCursor.isEmpty()){
+        // Non-input derived events advance the shared Store FIFO but do not
+        // add original observations. A later snapshot must not wait forever
+        // for an ACK covering records that never belonged to this capture.
+        const auto inputStore=service.lastObservedInputStoreSequence();QVERIFY(inputStore>0);
+        auto derived=original.current;const auto &output=model.bindings.last();derived.pointId=output.pointId;
+        PropagationContext provenance;provenance.originBindingId=output.id;provenance.originChannelId=output.channelId;
+        provenance.originGeneration=generation;provenance.hopCount=1;
+        for(int i=0;i<1025;++i){derived.value=bool(i%2);QVERIFY(service.runtime().pointStore()->update(derived,provenance));
+            if(i%64==63)QCoreApplication::processEvents();}
+        QTRY_VERIFY(service.pointSource()->lastStoreSequence()>=inputStore+1025);
+        QCOMPARE(service.lastObservedInputStoreSequence(),inputStore);
+    }
     observations.requestPage("before-upgrade",stream1);QTRY_COMPARE(pages.size(),1);const auto preserved=pages[0][1].toJsonObject()["records"].toArray();QCOMPARE(preserved.size(),2);const QJsonValue epoch1=preserved[0].toObject().value("context").toObject().value("monotonicEpoch");
     if(capacityFailure){QSignalSpy started(&observations,&PowerCommForwarder::DurableObservationQueue::captureStarted);for(int i=0;i<63;++i){auto context=preserved[0].toObject()["context"].toObject();context["captureId"]=QStringLiteral("capacity-%1").arg(i);context["monotonicEpoch"]=QStringLiteral("capacity-epoch-%1").arg(i);QVERIFY(observations.beginCapture(context,1));}QTRY_COMPARE(started.size(),63);QCOMPARE(failed.size(),0);}
     QSslServer server;server.setSslConfiguration(testTlsConfiguration(directory.path(),"localhost","client"));QVERIFY(server.listen(QHostAddress::LocalHost,0));QPointer<QSslSocket> socket;QObject::connect(&server,&QTcpServer::pendingConnectionAvailable,&server,[&]{socket=qobject_cast<QSslSocket *>(server.nextPendingConnection());});
     auto hello=handshakeHello();hello.appliedConfigRevision="revision-4";hello.maxBatchBytes=64*1024;hello.supportedValueKinds.unite({"singlePoint","float64"});hello.capabilities.unite({"configReplace","alarmRecoveryAnchorV1","capabilityNegotiationV1","recoveryObservationBoundariesV1","recoveryObservationTransportV2","recoveryObservationsV1","recoveryObservationsV2"});
     auto welcome=QJsonDocument::fromJson(encodedWelcome()).object();welcome["maxBatchBytes"]=64*1024;auto projects=welcome["projects"].toArray();auto registered=projects[0].toObject();registered["expectedConfigRevision"]="revision-4";projects[0]=registered;welcome["projects"]=projects;welcome["negotiatedCapabilities"]=QJsonArray{"alarmRecoveryAnchorV1","capabilityNegotiationV1","recoveryObservationBoundariesV1","recoveryObservationTransportV2","recoveryObservationsV1","recoveryObservationsV2"};
-    Scada::ManagedScadaTlsClient client(nullptr,5000);
+    Scada::ManagedScadaTlsClient client(nullptr,delayRawReceipt?1000:5000);
     bool cursorPauseInjected=false;QString cursorPauseError;
     auto pauseBeforeCursorDelivery=[&](const QString &kind,const QString &id) {
         if(pauseCursor!=kind||cursorPauseInjected)return;
@@ -2507,7 +2565,12 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
         for(int i=0;i<24&&reply.isEmpty();++i) {
             const auto frame=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
             if(frame["messageType"]==QJsonValue("ConfigResult"))reply=frame;
-            else QCOMPARE(frame["messageType"],QJsonValue("RecoveryObservationBatch"));
+            else {
+                QCOMPARE(frame["messageType"],QJsonValue("RecoveryObservationBatch"));
+                const auto records=frame["records"].toArray();QVERIFY(!records.isEmpty());
+                const auto next=records.last().toObject()["sequence"].toString().toULongLong()+1;
+                socket->write(tlsFrame(R::encode(R::receipt(frame,QStringLiteral("cursor-prefix-%1").arg(i),next))));
+            }
         }
         QVERIFY2(cursorPauseError.isEmpty(),qPrintable(cursorPauseError));QVERIFY(cursorPauseInjected);
         QCOMPARE(reply["messageType"],QJsonValue("ConfigResult"));QCOMPARE(reply["phase"],QJsonValue("applied"));
@@ -2516,12 +2579,16 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
         client.disconnectFromScada();QVERIFY(service.runtime().stop());return;
     }
     if(capacityFailure){QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(),2000);QCOMPARE(failed[0][0].toString(),QStringLiteral("OBSERVATION_CAPTURE_LIMIT"));QVERIFY(!service.recoveryCaptureValid());QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(),1000);QVERIFY(!service.observationMonoAvailable());QCOMPARE(observations.status()["recordSchemaVersion"],QJsonValue(1));QVERIFY(service.runtime().stop());return;}
-    QMap<QString,QString> captureStreams;QJsonArray oldSent;QJsonObject anchor,boundary;bool oldClosed=false,newFence=false,derivedWhilePending=false;int receipts=0;
+    QMap<QString,QString> captureStreams;QJsonArray oldSent;QJsonObject anchor,boundary;bool oldClosed=false,newFence=false,derivedWhilePending=false,currentCaptureAcknowledged=false;int receipts=0;
     for(int i=0;i<24&&(!oldClosed||!newFence||anchor.isEmpty()||boundary.isEmpty());++i){const auto wire=takeTlsFrame(socket,&buffer);QVERIFY(!wire.isEmpty());const auto message=QJsonDocument::fromJson(wire).object();const auto type=message["messageType"].toString();
         if(type==u"RecoveryObservationBatch"){QVERIFY(R::batch(message));const auto stream=message["streamId"].toString();const auto rows=message["records"].toArray();for(const auto &v:rows){const auto r=v.toObject();const auto context=r["context"].toObject();const auto capture=context["captureId"].toString();if(captureStreams.contains(capture))QCOMPARE(captureStreams[capture],stream);else captureStreams[capture]=stream;
             if(r["schemaVersion"]==QJsonValue(1)){QCOMPARE(capture,capture1);QCOMPARE(stream,stream1);QVERIFY(!r.contains("fence"));oldSent.append(r);if(r["kind"]==QJsonValue("gap")&&r["reason"]==QJsonValue("captureStopped"))oldClosed=true;}
             else{QCOMPARE(r["schemaVersion"],QJsonValue(2));QVERIFY(capture!=capture1);QVERIFY(stream!=stream1);QCOMPARE(capture,service.captureId());QVERIFY(context["monotonicEpoch"]!=epoch1);if(r["kind"]==QJsonValue("clockFence"))newFence=true;}}
+            if(delayRawReceipt&&!receipts){QTest::qWait(1200);QVERIFY2(client.isReady(),"Collecting raw catchup uses raw deadlines, not the future snapshot boundary deadline");}
             const auto next=rows.last().toObject()["sequence"].toString().toULongLong()+1;const auto ack=R::receipt(message,QStringLiteral("accepted-%1").arg(++receipts),next);QVERIFY(R::ack(ack));socket->write(tlsFrame(R::encode(ack)));
+            if(rows.last().toObject()["context"].toObject()["captureId"]==QJsonValue(service.captureId()))currentCaptureAcknowledged=true;
+        }else if(type==u"BeginPointSnapshot"){
+            QVERIFY2(currentCaptureAcknowledged,"Snapshot cannot freeze before an ACK for the current raw capture");
         }else if(type==u"EndPointSnapshot"){QJsonObject ack{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","DataAck"},{"projectId","project-a"},{"nodeId","node-1"},{"instanceId",hello.instanceId},{"configRevision","revision-4"},{"streamId",message["streamId"]},{"streamKind","point"},{"sessionEpoch","7"},{"nextSequence","1"},{"level","received"},{"checkpointId",QJsonValue::Null},{"committedConsumers",QJsonArray{}}};socket->write(tlsFrame(R::encode(ack)));}
         else if(type==u"AlarmRecoveryAnchor"){anchor=message;
             // A derived/output Store event advances the shared FIFO while this
@@ -2539,13 +2606,30 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
         // the revision. No transport pause may erase or relabel these bytes.
         const auto held=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
         QCOMPARE(held["messageType"],QJsonValue("RecoveryObservationBatch"));QVERIFY(R::batch(held));QCOMPARE(held["schemaVersion"],QJsonValue(2));QCOMPARE(held["streamId"],QJsonValue(stream2));
+        QJsonArray unacknowledgedSent=held["records"].toArray();qsizetype unacknowledgedFrames=1;
+        const auto takeConfigResult=[&](QJsonObject *result){
+            for(qsizetype i=0;i<=R::MaximumInFlightFrames;++i){
+                const auto message=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+                if(message["messageType"]==QJsonValue("ConfigResult")){*result=message;return true;}
+                if(!R::batch(message)||message["streamId"]!=QJsonValue(stream2)
+                    ||message["schemaVersion"]!=QJsonValue(2)||message["configRevision"]!=QJsonValue("revision-4")
+                    ||++unacknowledgedFrames>R::MaximumInFlightFrames)return false;
+                for(const auto &value:message["records"].toArray()){
+                    const auto record=value.toObject();
+                    if(record["context"].toObject()["captureId"]!=QJsonValue(capture2)
+                        ||record["sequence"].toString().toULongLong()!=unacknowledgedSent.last().toObject()["sequence"].toString().toULongLong()+1)return false;
+                    unacknowledgedSent.append(value);
+                }
+            }
+            return false;
+        };
         QJsonArray beforeReplacement;auto readBefore=QObject::connect(&observations,&PowerCommForwarder::DurableObservationQueue::pageReady,&service,[&](const QString &id,const QJsonObject &page){if(id=="before-replacement")beforeReplacement=page["records"].toArray();});
         observations.requestPage("before-replacement",stream2);QTRY_VERIFY(!beforeReplacement.isEmpty());QObject::disconnect(readBefore);
         const auto deletesBefore=deleted.size();QSignalSpy disconnected(&client,&Scada::ManagedScadaTlsClient::disconnected);
         auto replacement=QJsonDocument::fromJson(preparePayload(encoded.value())).object();replacement["publicationId"]="publication-replace-v2";replacement["configRevision"]="revision-5";replacement["expectedActualRevision"]="revision-4";replacement["requiredCapabilities"]=QJsonArray{"configReplace"};
         const auto replacementBytes=QJsonDocument(replacement).toJson(QJsonDocument::Compact);
-        socket->write(tlsFrame(replacementBytes));const auto preparedReply=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();QCOMPARE(preparedReply["phase"],QJsonValue("prepared"));QCOMPARE(preparedReply["publicationId"],replacement["publicationId"]);
-        auto wrong=QJsonDocument::fromJson(activatePayload(replacementBytes)).object();wrong["sessionEpoch"]="8";socket->write(tlsFrame(R::encode(wrong)));const auto denied=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();QCOMPARE(denied["phase"],QJsonValue("rejected"));QCOMPARE(denied["errorCode"],QJsonValue("STALE_SESSION"));QVERIFY(!service.isApplying());QCOMPARE(service.actualRevision(),QString("revision-4"));
+        socket->write(tlsFrame(replacementBytes));QJsonObject preparedReply;QVERIFY(takeConfigResult(&preparedReply));QCOMPARE(preparedReply["phase"],QJsonValue("prepared"));QCOMPARE(preparedReply["publicationId"],replacement["publicationId"]);
+        auto wrong=QJsonDocument::fromJson(activatePayload(replacementBytes)).object();wrong["sessionEpoch"]="8";socket->write(tlsFrame(R::encode(wrong)));QJsonObject denied;QVERIFY(takeConfigResult(&denied));QCOMPARE(denied["phase"],QJsonValue("rejected"));QCOMPARE(denied["errorCode"],QJsonValue("STALE_SESSION"));QVERIFY(!service.isApplying());QCOMPARE(service.actualRevision(),QString("revision-4"));
         const auto heldRows=held["records"].toArray();const auto heldReceipt=R::receipt(held,"late-old-receipt",heldRows.last().toObject()["sequence"].toString().toULongLong()+1);QVERIFY(R::ack(heldReceipt));
         auto lateBoundary=boundary;for(const auto key:{"pointStreamId","snapshotId","snapshotChunksSha256","cursor"})lateBoundary.remove(key);lateBoundary["messageType"]="RecoveryObservationBoundaryAck";lateBoundary["status"]="locallyPersisted";
         QJsonObject latePoint{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","DataAck"},
@@ -2556,8 +2640,7 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
         lateAnchor["schemaVersion"]=1;lateAnchor["messageType"]="AlarmRecoveryAnchorAck";lateAnchor["status"]="locallyPersisted";
         socket->write(tlsFrame(activatePayload(replacementBytes))+tlsFrame(R::encode(heldReceipt))
             +tlsFrame(R::encode(lateBoundary))+tlsFrame(R::encode(latePoint))+tlsFrame(R::encode(lateAnchor)));
-        const auto appliedBytes=takeTlsFrame(socket,&buffer);QVERIFY2(!appliedBytes.isEmpty(),"Controlled V2 capture replacement must preserve the authenticated configuration reply channel");
-        const auto applied=QJsonDocument::fromJson(appliedBytes).object();
+        QJsonObject applied;QVERIFY2(takeConfigResult(&applied),"Controlled V2 capture replacement must preserve the authenticated configuration reply channel");
         const QJsonObject expectedApplied{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ConfigResult"},
             {"projectId",replacement["projectId"]},{"nodeId",replacement["nodeId"]},{"instanceId",replacement["instanceId"]},
             {"sessionEpoch",replacement["sessionEpoch"]},{"publicationId",replacement["publicationId"]},
@@ -2570,6 +2653,7 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
         QJsonArray afterReplacement;auto readAfter=QObject::connect(&observations,&PowerCommForwarder::DurableObservationQueue::pageReady,&service,[&](const QString &id,const QJsonObject &page){if(id=="after-replacement")afterReplacement=page["records"].toArray();});
         observations.requestPage("after-replacement",stream2);QTRY_VERIFY(!afterReplacement.isEmpty());QObject::disconnect(readAfter);
         QVERIFY(afterReplacement.size()>beforeReplacement.size());for(qsizetype i=0;i<beforeReplacement.size();++i)QCOMPARE(R::encode(afterReplacement[i].toObject()),R::encode(beforeReplacement[i].toObject()));
+        for(const auto &record:unacknowledgedSent)QVERIFY(afterReplacement.contains(record));
         QCOMPARE(afterReplacement.last().toObject()["kind"],QJsonValue("gap"));QCOMPARE(afterReplacement.last().toObject()["schemaVersion"],QJsonValue(2));QCOMPARE(deleted.size(),deletesBefore);
         // The suspended old session never resumes point/recovery traffic for
         // the new revision. A fresh handshake must establish that authority.
@@ -3066,6 +3150,8 @@ void RuntimeTests::processRestoresAppliedManagedSnapshot()
     }
     QVERIFY2(output.contains("Managed runtime restored at revision revision-4"),
              output.constData());
+    QVERIFY(output.contains("Observation retention budget records=65536"));
+    QVERIFY(output.contains("encodedBytes=67108864"));
     process.terminate();
     QVERIFY(process.waitForFinished(5000));
     QCOMPARE(process.exitCode(), 0);
@@ -3248,6 +3334,8 @@ void RuntimeTests::managedProcessFirstActivationThroughTls()
     QProcess process;
     QStringList allowedArguments = managedArguments;
     allowedArguments.append(QStringLiteral("--allow-first-activation"));
+    allowedArguments.append({QStringLiteral("--observation-max-records"),QStringLiteral("2097152"),
+                             QStringLiteral("--observation-max-bytes"),QStringLiteral("2147483648")});
     QProcess beforeActivation;
     beforeActivation.start(QStringLiteral(FORWARDER_EXECUTABLE), allowedArguments);
     QVERIFY(beforeActivation.waitForStarted(5000));
@@ -3265,6 +3353,9 @@ void RuntimeTests::managedProcessFirstActivationThroughTls()
     QVERIFY(beforeActivation.waitForFinished(5000));
     QCOMPARE(beforeActivation.exitStatus(), QProcess::NormalExit);
     QCOMPARE(beforeActivation.exitCode(), 0);
+    const auto budgetOutput=beforeActivation.readAllStandardError();
+    QVERIFY2(budgetOutput.contains("Observation retention budget records=2097152"),budgetOutput.constData());
+    QVERIFY(budgetOutput.contains("encodedBytes=2147483648"));
     serverSocket->deleteLater();
     serverSocket = nullptr;
 
@@ -3335,6 +3426,14 @@ void RuntimeTests::managedProcessFirstActivationThroughTls()
     process.terminate();
     QVERIFY(process.waitForFinished(5000));
     QCOMPARE(process.exitCode(), 0);
+    const auto observationFiles=QDir(directory.path()).entryList({"observations-authority-*.db"},QDir::Files);
+    QCOMPARE(observationFiles.size(),1);const auto observationPath=directory.filePath(observationFiles[0]);
+    QVERIFY(QFile::rename(observationPath,observationPath+".preserved"));
+    QVERIFY(QDir().mkdir(observationPath)); // an unusable queue cannot silently bypass an explicit budget
+    QProcess unavailable;unavailable.start(QStringLiteral(FORWARDER_EXECUTABLE),allowedArguments);
+    QVERIFY(unavailable.waitForFinished(5000));QCOMPARE(unavailable.exitCode(),3);
+    QVERIFY(unavailable.readAllStandardError().contains("Explicit observation retention queue unavailable"));
+    QVERIFY(QFile::exists(observationPath+".preserved"));
 #endif
 }
 

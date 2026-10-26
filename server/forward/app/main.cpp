@@ -86,6 +86,10 @@ int main(int argc, char *argv[])
         QStringLiteral("Configured local node ID for snapshot ownership check"),
         QStringLiteral("id"));
     parser.addOption(managedNodeOption);
+    parser.addOption({QStringLiteral("observation-max-records"),
+        QStringLiteral("Managed raw observation retention count (1..2097152; default 65536)"),QStringLiteral("count")});
+    parser.addOption({QStringLiteral("observation-max-bytes"),
+        QStringLiteral("Managed raw observation encoded retention bytes (65536..2147483648; default 67108864; excludes SQLite overhead)"),QStringLiteral("bytes")});
     parser.addOption({QStringLiteral("control-protocol-journal"), QStringLiteral("Explicit IEC104 protocol control SQLite journal for an authorized isolated environment"), QStringLiteral("path")});
     parser.addOption({QStringLiteral("control-protocol-automatic"),QStringLiteral("Explicit finite automatic protocol scenes; requires protocol journal")});
     parser.addOption({QStringLiteral("control-protocol-release"),QStringLiteral("Explicit audited protocol interlock release; requires protocol journal")});
@@ -112,6 +116,30 @@ int main(int argc, char *argv[])
              QStringLiteral("authority-actor"),QStringLiteral("authority-reason")})
         parser.addOption({name,QStringLiteral("Offline configuration authority %1").arg(name),QStringLiteral("value")});
     parser.process(app);
+    PowerCommForwarder::DurableObservationQueue::Limits observationLimits;
+    const bool explicitObservationLimits=parser.isSet("observation-max-records")||parser.isSet("observation-max-bytes");
+    if(explicitObservationLimits){
+        if(!parser.isSet(managedSnapshotOption)||parser.isSet(projectOption)
+            ||parser.isSet("management-port")||parser.isSet("authority-action")){
+            qCritical()<<"Observation retention options require managed snapshot runtime mode";return 2;
+        }
+        const auto positiveDecimal=[&](const char *name,qint64 fallback,bool *ok){
+            if(!parser.isSet(name))return fallback;
+            const auto value=parser.value(name);
+            if(value.isEmpty()||!std::all_of(value.begin(),value.end(),[](QChar c){return c>='0'&&c<='9';})){*ok=false;return qint64(0);}
+            bool parsed=false;const auto result=value.toLongLong(&parsed);*ok=*ok&&parsed;return result;
+        };
+        bool valid=true;
+        const auto records=positiveDecimal("observation-max-records",observationLimits.maximumObservations,&valid);
+        observationLimits.maximumBytes=positiveDecimal("observation-max-bytes",observationLimits.maximumBytes,&valid);
+        if(!valid||records<1||records>PowerCommForwarder::DurableObservationQueue::MaximumRetainedObservations){
+            qCritical()<<"Observation retention budget is invalid";return 2;
+        }
+        observationLimits.maximumObservations=int(records);
+        if(!PowerCommForwarder::DurableObservationQueue::validLimits(observationLimits)){
+            qCritical()<<"Observation retention budget is invalid";return 2;
+        }
+    }
     if((parser.isSet("control-protocol-automatic")||parser.isSet("control-protocol-release"))&&!parser.isSet("control-protocol-journal")){qCritical()<<"Automatic protocol and release require explicit protocol journal";return 2;}
     if(parser.isSet("control-protocol-journal")){
         const QFileInfo protocol(parser.value("control-protocol-journal"));
@@ -287,10 +315,19 @@ int main(int argc, char *argv[])
         eventQueue->open(QDir(dataDirectory).filePath(authority.eventDatabase));deadline.start(10000);readyLoop.exec();
         QObject::disconnect(connection);
         if (!ready) {qCritical()<<"Managed durable event queue unavailable";return 3;}
-        observationQueue=std::make_unique<PowerCommForwarder::DurableObservationQueue>();
+        observationQueue=std::make_unique<PowerCommForwarder::DurableObservationQueue>(observationLimits);
         ready=false;const auto observationReady=QObject::connect(observationQueue.get(),&PowerCommForwarder::DurableObservationQueue::ready,&readyLoop,[&](bool ok){ready=ok;readyLoop.quit();});
         observationQueue->open(QDir(dataDirectory).filePath(QString("observations-authority-%1.db").arg(authority.generation)));deadline.start(10000);readyLoop.exec();QObject::disconnect(observationReady);
-        if(!ready){qWarning()<<"Recoverable observation capture unavailable";observationQueue.reset();}
+        if(!ready){
+            if(explicitObservationLimits){qCritical()<<"Explicit observation retention queue unavailable";return 3;}
+            qWarning()<<"Recoverable observation capture unavailable";observationQueue.reset();
+        }else{
+            const auto budget=observationQueue->status();
+            qInfo().noquote()<<"Observation retention budget records="+QString::number(observationLimits.maximumObservations)
+                <<"encodedBytes="+QString::number(observationLimits.maximumBytes)
+                <<"maximumDatabaseBytes="+budget["maximumDatabaseBytes"].toString()
+                <<"retentionOverBudget="+(budget["retentionOverBudget"].toBool()?QStringLiteral("true"):QStringLiteral("false"));
+        }
         forwardQueue=std::make_shared<PowerCommForwarder::DurableForwardQueue>();
         if(!forwardQueue->open(QDir(dataDirectory).filePath(QString("forwarding-authority-%1.db").arg(authority.generation)),&authorityError)) {
             qCritical().noquote()<<authorityError;return 3;

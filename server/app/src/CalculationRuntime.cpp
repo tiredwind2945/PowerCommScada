@@ -101,7 +101,7 @@ std::function<bool()> CalculationRuntime::executionGuard(QStringView projectId,Q
     return [fence]{return fence->load();};
 }
 void CalculationRuntime::stop(){invalidate();m_running=false;m_loaded=false;++m_generation;m_reloadTimer.stop();m_expiryTimer.stop();
-    m_pending.clear();m_pendingUpdates=0;m_pendingBytes=0;m_inputs.clear();m_results.clear();m_baselines.clear();m_baselineNext.clear();}
+    m_pending.clear();m_pendingUpdates=0;m_pendingBytes=0;m_dependencies.clear();m_inputs.clear();m_results.clear();m_baselines.clear();m_baselineNext.clear();}
 void CalculationRuntime::reload(){
     if(!m_running||m_loading)return;m_loading=true;const auto generation=m_generation;
     auto promise=std::make_shared<QPromise<LoadResult>>();promise->start();
@@ -110,18 +110,21 @@ void CalculationRuntime::reload(){
         auto loaded=watcher->result();watcher->deleteLater();m_loading=false;
         if(!m_running||generation!=m_generation)return;
         if(!loaded){m_loaded=false;invalidate();return;}
-        QHash<QString,rules::CalculationConfiguration> next;qsizetype definitionCount=0;
+        QHash<QString,rules::CalculationConfiguration> next;
+        QHash<QString,QHash<QString,QSet<QString>>> dependencies;qsizetype definitionCount=0;
         for(const auto &config:loaded.value()) {
             if(!rules::Calculations::validate(config)||next.contains(config.projectId)
                 || (definitionCount+=config.definitions.size())>rules::Calculations::MaximumDefinitions){m_loaded=false;invalidate();return;}
             next.insert(config.projectId,config);
+            for(const auto &definition:config.definitions)for(const auto &input:definition.inputs)
+                if(!input.nodeId.isEmpty())dependencies[config.projectId][input.nodeId].insert(input.pointId);
         }
         for(auto it=m_configs.cbegin();it!=m_configs.cend();++it)
             if(!next.contains(it.key())||rules::Calculations::encode(next[it.key()])!=rules::Calculations::encode(it.value())){
                 invalidate(it.key());
                 for(auto key=m_baselines.begin();key!=m_baselines.end();)
                     if(key.key().startsWith(it.key()+QLatin1Char('/')))key=m_baselines.erase(key);else ++key;}
-        m_configs=std::move(next);m_loaded=true;
+        m_configs=std::move(next);m_dependencies=std::move(dependencies);m_loaded=true;
         for(auto it=m_configs.cbegin();it!=m_configs.cend();++it)if(!m_executionFences.contains(it.key())){
             m_executionFences.insert(it.key(),std::make_shared<std::atomic_bool>(true));
             m_projectExecutions.insert(it.key(),QUuid::createUuid().toString(QUuid::WithoutBraces));m_baselineProjects.insert(it.key());}
@@ -184,12 +187,25 @@ void CalculationRuntime::observe(const realtime::PointPartitionBatch &batch){
     if(config.revisionId!=batch.identity.configRevision||!m_admit||!m_admit(config.projectId,config.revisionId))return;
     if(!m_executionFences.contains(config.projectId))return;
     if(m_overflow)return; // Only a new published configuration/start may clear a lost FIFO proof.
-    const auto bytes=batchBytes(batch);
-    if(m_pending.size()>=128||batch.updates.size()>8192-m_pendingUpdates||bytes>16*1024*1024-m_pendingBytes){
+    realtime::PointPartitionBatch selected{batch.identity,batch.sessionEpoch,{}};
+    const auto projectInputs=m_dependencies.constFind(config.projectId);
+    if(projectInputs!=m_dependencies.cend()){
+        const auto sourceInputs=projectInputs->constFind(batch.identity.nodeId);
+        if(sourceInputs!=projectInputs->cend())for(const auto &update:batch.updates)
+            if(sourceInputs->contains(update.point.pointId))selected.updates.append(update);
+    }
+    // Unrelated inputs cannot change this calculation graph. Preserve every
+    // related observation (including repeated values and quality changes) in
+    // its original order and sequence. Explicit empty batches still request
+    // the existing baseline refresh; the periodic refresh also remains active.
+    if(!batch.updates.isEmpty()&&selected.updates.isEmpty())return;
+    const auto bytes=batchBytes(selected);
+    if(m_pending.size()>=128||selected.updates.size()>8192-m_pendingUpdates||bytes>16*1024*1024-m_pendingBytes){
         ++m_rejected;m_overflow=true;for(const auto &fence:m_executionFences)fence->store(false);m_pending.clear();m_pendingUpdates=0;m_pendingBytes=0;
         for(auto &points:m_inputs)for(auto &sample:points)sample.current=false;
         for(auto it=m_configs.cbegin();it!=m_configs.cend();++it)calculate(it.key());return;}
-    m_pending.enqueue({batch,m_clock.elapsed(),bytes});m_pendingUpdates+=batch.updates.size();m_pendingBytes+=bytes;
+    m_pendingUpdates+=selected.updates.size();m_pendingBytes+=bytes;
+    m_pending.enqueue({std::move(selected),m_clock.elapsed(),bytes});
     if(!m_draining){m_draining=true;QMetaObject::invokeMethod(this,&CalculationRuntime::drain,Qt::QueuedConnection);}
 }
 void CalculationRuntime::drain(){
@@ -217,9 +233,10 @@ void CalculationRuntime::drain(){
         if(previous.nodeId==batch.identity.nodeId&&previous.streamId==batch.identity.streamId
             &&previous.sourceGeneration==update.point.sourceGeneration&&!previous.snapshotBoundary
             &&update.sequence<=previous.sequence)continue;
-        bool used=false;for(const auto &definition:config->definitions)for(const auto &input:definition.inputs)
-            used=used||(input.pointId==update.point.pointId&&input.nodeId==batch.identity.nodeId);
-        if(!used)continue;
+        const auto projectInputs=m_dependencies.constFind(config->projectId);
+        if(projectInputs==m_dependencies.cend())continue;
+        const auto sourceInputs=projectInputs->constFind(batch.identity.nodeId);
+        if(sourceInputs==projectInputs->cend()||!sourceInputs->contains(update.point.pointId))continue;
         m_inputs[config->projectId].insert(update.point.pointId,{update.point.value,update.point.quality,config->revisionId,
             batch.identity.nodeId,batch.identity.streamId,update.point.sourceGeneration,update.sequence,queued.acceptedAt,true,
             update.point.sourceTime,update.point.receivedTime,false});

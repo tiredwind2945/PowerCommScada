@@ -3,6 +3,9 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QMutexLocker>
+#include <QDeadlineTimer>
+#include <QThread>
+#include <QEvent>
 #include <atomic>
 using namespace powercommscada;
 namespace {
@@ -43,7 +46,45 @@ private slots:
   QTRY_VERIFY(attempted.load()>=1);QTest::qWait(20);QCOMPARE(second.load(),0);ready=true;
   QTRY_COMPARE_WITH_TIMEOUT(second.load(),1,3000);
   {QMutexLocker lock(&mutex);QCOMPARE(delivered.size(),2);QCOMPARE(delivered[0],first);QCOMPARE(delivered[1],next);}
-  QCOMPARE(writer.rejectedCount(),quint64(0));QTRY_VERIFY(writer.healthy());writer.stop();
+  QCOMPARE(writer.rejectedCount(),quint64(0));
+  // Delivery recovers, but evidence of an unknown/failed commit remains visible.
+  QVERIFY(!writer.healthy());QVERIFY(writer.statistics()["failedCycles"].toString().toULongLong()>0);
+  QCOMPARE(writer.statistics()["retired"].toString(),QString("2"));writer.stop();
+ }
+ void oneOwnerTurnUsesBoundedFifoBatchesAndKeepsEveryIntermediateValue(){
+  QMutex mutex;QVector<QJsonObject> delivered;QVector<QJsonObject> offered;
+  app::CalculationHistoryWriter writer({}, {},nullptr,[&](const QJsonObject &value){
+   QMutexLocker lock(&mutex);delivered.append(value);return persistence::DbResult<void>::success();
+  });
+  for(int i=1;i<=96;++i){
+   auto value=sample(QString::number(i));
+   value["value"]=QJsonObject{{"kind","int64"},{"value",QString::number(i%2)}};
+   if(i%7==0){auto quality=value["quality"].toObject();quality["validity"]="bad";value["quality"]=quality;}
+   offered.append(value);QVERIFY(writer.submit(value));
+  }
+  {QMutexLocker lock(&mutex);QVERIFY(delivered.isEmpty());}
+  QCoreApplication::sendPostedEvents(&writer,QEvent::MetaCall);
+  QDeadlineTimer deadline(3000);
+  while(writer.statistics()["retired"].toString()!=QString("32")&&!deadline.hasExpired())QThread::msleep(1);
+  QCOMPARE(writer.statistics()["retired"].toString(),QString("32"));
+  QCOMPARE(writer.statistics()["ramPending"].toString(),QString("64"));
+  QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("96"));
+  {QMutexLocker lock(&mutex);QCOMPARE(delivered,offered);}
+  QCOMPARE(writer.statistics()["accepted"].toString(),QString("96"));
+  QCOMPARE(writer.statistics()["ramPending"].toString(),QString("0"));
+  QCOMPARE(writer.statistics()["failedCycles"].toString(),QString("0"));QVERIFY(writer.healthy());writer.stop();
+ }
+ void originalRamCapacityRejectsExplicitlyAndPreservesAcceptedPrefix(){
+  std::atomic_int written=0;
+  app::CalculationHistoryWriter writer({}, {},nullptr,[&](const QJsonObject &){++written;return persistence::DbResult<void>::success();});
+  for(int i=1;i<=app::CalculationHistoryWriter::MaximumRecords;++i)QVERIFY(writer.submit(sample(QString::number(i))));
+  QVERIFY(!writer.submit(sample("257")));
+  QCOMPARE(writer.statistics()["ramPending"].toString(),QString("256"));
+  QCOMPARE(writer.statistics()["accepted"].toString(),QString("256"));
+  QCOMPARE(writer.rejectedCount(),quint64(1));QVERIFY(!writer.healthy());
+  QTRY_COMPARE(written.load(),256);
+  QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("256"));
+  QCOMPARE(writer.lastFailureCode(),QString("CALCULATED_HISTORY_RAM_CAPACITY"));writer.stop();
  }
 };
 QTEST_GUILESS_MAIN(CalculationHistoryWriterTest)

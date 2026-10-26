@@ -21,6 +21,85 @@ std::shared_ptr<realtime::PointPartitionSnapshot> snapshot(QString node,QString 
 class CalculationRuntimeTest:public QObject {
     Q_OBJECT
 private slots:
+    void unrelatedInputsDoNotConsumeBudgetOrDropRelatedIntermediateValues() {
+        auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
+        auto configuration=config();for(auto &d:configuration.definitions){d.maxSkewMillis=10000;for(auto &input:d.inputs)input.maxAgeMillis=10000;}
+        auto derived=configuration.definitions.first();derived.pointId="twice";
+        derived.inputs={{"maximum","",rules::CalculationValueType::Float64,"C",10000}};
+        derived.expression=QJsonDocument::fromJson(R"({"op":"add","args":[{"op":"ref","pointId":"maximum"},{"op":"ref","pointId":"maximum"}]})").object();
+        configuration.definitions.append(derived);int reads=0;
+        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){++reads;return node==u"node-a"?a:b;},
+            [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
+        QVector<double> values,derivedValues;QVector<quint64> sequences;
+        connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &id){
+            const auto view=runtime.point(project,id);if(!view||view->boundary||!view->result.succeeded())return;
+            if(id==u"maximum"){values.append(std::get<double>(*view->result.value));sequences.append(view->result.evidence["a"].sequence);}
+            if(id==u"twice")derivedValues.append(std::get<double>(*view->result.value));
+        });
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"twice").has_value());reads=0;
+        auto unrelated=a->points["a"];unrelated.pointId="not-a-dependency";
+        a->points["a"].value=33.0;a->nextSequence=32769;
+        for(int batch=0;batch<32;++batch){realtime::PointPartitionBatch input{a->identity,1,{}};
+            for(int i=0;i<1024;++i){auto point=unrelated;
+                if(i==500&&(batch==0||batch==15||batch==31)){point=a->points["a"];point.value=batch==0?31.0:batch==15?32.0:33.0;}
+                input.updates.append({quint64(batch*1024+i+1),point});}
+            runtime.observe(input);
+        }
+        QVERIFY(runtime.healthy());QCOMPARE(runtime.rejectedCount(),quint64(0));
+        QTRY_COMPARE(values.size(),3);QTRY_COMPARE(derivedValues.size(),3);
+        QCOMPARE(values,QVector<double>({31,32,33}));QCOMPARE(derivedValues,QVector<double>({62,64,66}));
+        QCOMPARE(sequences,QVector<quint64>({501,15861,32245}));
+        QVERIFY(reads<128); // unrelated updates never enter per-sample baseline/reader work
+        runtime.stop();
+    }
+    void nodeQualifiedDependenciesKeepEveryQualityObservation() {
+        auto a=snapshot("node-a","a",31),b=snapshot("node-b","b",25);
+        auto configuration=config();for(auto &d:configuration.definitions)for(auto &input:d.inputs)input.maxAgeMillis=10000;
+        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+            [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
+        QVector<bool> current;QVector<quint64> sequences;
+        connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &id){
+            const auto view=runtime.point(project,id);if(!view||view->boundary)return;
+            current.append(view->result.succeeded());sequences.append(view->result.evidence["a"].sequence);
+        });
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
+        auto wrong=a->points["a"];wrong.value=QString(9*1024*1024,QLatin1Char('x'));
+        runtime.observe({b->identity,1,{{1,wrong}}}); // same logical ID from the wrong node is irrelevant
+        QVERIFY(runtime.healthy());QCOMPARE(runtime.rejectedCount(),quint64(0));
+        auto good=a->points["a"],bad=good;bad.quality.validity=realtime::Validity::Bad;
+        a->nextSequence=4;
+        runtime.observe({a->identity,1,{{1,good},{2,bad},{3,good}}});
+        QTRY_COMPARE(current.size(),3);QCOMPARE(current,QVector<bool>({true,false,true}));
+        QCOMPARE(sequences,QVector<quint64>({1,2,3}));
+        QCOMPARE(std::get<double>(*runtime.point(u"project",u"maximum")->result.value),31.0);
+        runtime.stop();
+    }
+    void replacementConfigurationRetiresItsOldPhysicalDependencies() {
+        auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
+        auto original=config();for(auto &d:original.definitions){d.maxSkewMillis=10000;for(auto &input:d.inputs)input.maxAgeMillis=10000;}
+        auto replacement=original;replacement.revisionId="revision-2";
+        replacement.definitions[0].inputs[0].pointId="c";
+        replacement.definitions[0].expression=QJsonDocument::fromJson(R"({"op":"max","args":[{"op":"ref","pointId":"c"},{"op":"ref","pointId":"b"}]})").object();
+        std::atomic_bool replace{false};
+        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+            [](QStringView,QStringView){return true;},[&]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({replace.load()?replacement:original});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
+        const auto previous=*runtime.point(u"project",u"maximum");
+        const auto proof=runtime.executionGuard(u"project",u"revision",previous.executionId);
+        auto c=a->points["a"];c.pointId="c";c.bindingId="binding-c";c.value=40.0;
+        a->points.insert("c",c);a->sourceGenerations.insert(c.bindingId,1);
+        a->identity.configRevision="revision-2";b->identity.configRevision="revision-2";replace=true;
+        QTRY_VERIFY_WITH_TIMEOUT(runtime.point(u"project",u"maximum")&&runtime.point(u"project",u"maximum")->revisionId==u"revision-2",2500);
+        QVERIFY(!proof());QCOMPARE(std::get<double>(*runtime.point(u"project",u"maximum")->result.value),40.0);
+        auto removed=a->points["a"];removed.value=QString(9*1024*1024,QLatin1Char('x'));
+        for(int i=0;i<129;++i)runtime.observe({a->identity,1,{{quint64(i+1),removed}}});
+        QVERIFY(runtime.healthy());QCOMPARE(runtime.rejectedCount(),quint64(0));
+        c.value=41.0;a->points["c"]=c;a->nextSequence=2;runtime.observe({a->identity,1,{{1,c}}});
+        QTRY_COMPARE(std::get<double>(*runtime.point(u"project",u"maximum")->result.value),41.0);
+        runtime.stop();runtime.start();QTRY_VERIFY(runtime.healthy());
+        runtime.observe({a->identity,1,{{2,removed}}});QVERIFY(runtime.healthy());
+        QCOMPARE(runtime.rejectedCount(),quint64(0));runtime.stop();
+    }
     void baselineExpiryDoesNotRefreshFromUnchangedSnapshot() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);bool admitted=true;
         app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},

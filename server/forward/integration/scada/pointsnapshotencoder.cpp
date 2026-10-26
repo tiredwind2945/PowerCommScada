@@ -105,34 +105,40 @@ bool PointSnapshotEncoder::encode(
     EncodedPointSnapshot encoded;
     QCryptographicHash digest(QCryptographicHash::Sha256);
     QJsonArray points;
-    auto flushChunk = [&]() -> bool {
-        if (points.isEmpty()) return true;
+    auto emptyChunk = [&]() {
         QJsonObject chunk = commonFields(identity, QStringLiteral("PointSnapshotChunk"));
         chunk.insert(QStringLiteral("chunkIndex"), encoded.chunks.size());
+        chunk.insert(QStringLiteral("points"), QJsonArray{});
+        return chunk;
+    };
+    QJsonObject chunk = emptyChunk();
+    qsizetype chunkBytes = bytes(chunk).size();
+    auto flushChunk = [&]() -> bool {
+        if (points.isEmpty()) return true;
         chunk.insert(QStringLiteral("points"), points);
         const QByteArray payload = bytes(chunk);
-        if (!within(payload, maxBatchBytes)) return false;
+        if (payload.size() != chunkBytes || !within(payload, maxBatchBytes)) return false;
         addChunkDigest(&digest, payload);
         encoded.chunks.push_back(payload);
         points = {};
+        chunk = emptyChunk();
+        chunkBytes = bytes(chunk).size();
         return true;
     };
     for (const QString &pointId : pointIds) {
-        points.append(projected.value(pointId));
-        QJsonObject candidate = commonFields(identity, QStringLiteral("PointSnapshotChunk"));
-        candidate.insert(QStringLiteral("chunkIndex"), encoded.chunks.size());
-        candidate.insert(QStringLiteral("points"), points);
-        if (points.size() > MaximumPointsPerChunk
-            || bytes(candidate).size() > maxBatchBytes) {
-            points.removeLast();
+        const QJsonObject &point = *projected.constFind(pointId);
+        // Compact JSON has no array whitespace. Count each point and separator
+        // once instead of serializing the growing chunk on every observation.
+        const qsizetype pointBytes = bytes(point).size();
+        if (points.size() == MaximumPointsPerChunk
+            || chunkBytes + pointBytes + !points.isEmpty() > maxBatchBytes) {
             if (!flushChunk())
                 return fail(error, QStringLiteral("SNAPSHOT_CHUNK_TOO_LARGE"));
-            points.append(projected.value(pointId));
-            candidate.insert(QStringLiteral("chunkIndex"), encoded.chunks.size());
-            candidate.insert(QStringLiteral("points"), points);
-            if (bytes(candidate).size() > maxBatchBytes)
+            if (chunkBytes + pointBytes > maxBatchBytes)
                 return fail(error, QStringLiteral("SNAPSHOT_POINT_TOO_LARGE"));
         }
+        chunkBytes += pointBytes + !points.isEmpty();
+        points.append(point);
     }
     if (!flushChunk())
         return fail(error, QStringLiteral("SNAPSHOT_CHUNK_TOO_LARGE"));

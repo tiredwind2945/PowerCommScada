@@ -31,6 +31,11 @@
 #include <QSet>
 #include <QUdpSocket>
 #include <QNetworkDatagram>
+#include <QDateTime>
+#include <QVector>
+#ifdef Q_OS_LINUX
+#include <unistd.h>
+#endif
 
 using namespace powercommscada;
 
@@ -84,6 +89,82 @@ bool emptyDatabase(const persistence::mysql::MySqlProbeConfig &config,
     }
     QSqlDatabase::removeDatabase("minimal-loop-empty-check");
     return empty;
+}
+
+QJsonObject processResources(qint64 processId)
+{
+    QJsonObject result{{"running",processId>0},{"available",false}};
+    if(processId<=0)return result;
+#ifdef Q_OS_LINUX
+    // Read only the fixture's own child processes; never return /proc paths.
+    const QString root=QStringLiteral("/proc/%1/").arg(processId);
+    QFile status(root+QStringLiteral("status"));
+    if(!status.open(QIODevice::ReadOnly))return result;
+    const auto lines=status.readAll().split('\n');
+    for(const auto &line:lines){
+        const auto separator=line.indexOf(':');if(separator<0)continue;
+        const auto key=line.first(separator),value=line.mid(separator+1).trimmed().split(' ').first();
+        if(key=="VmRSS")result["rssBytes"]=QString::number(value.toULongLong()*1024);
+        else if(key=="VmHWM")result["peakRssBytes"]=QString::number(value.toULongLong()*1024);
+        else if(key=="Threads")result["threads"]=value.toInt();
+    }
+    QFile stat(root+QStringLiteral("stat"));
+    if(stat.open(QIODevice::ReadOnly)){
+        const auto bytes=stat.readAll();const auto fields=bytes.mid(bytes.lastIndexOf(')')+2).split(' ');
+        if(fields.size()>12){result["cpuTicks"]=QString::number(fields[11].toULongLong()+fields[12].toULongLong());
+            result["cpuTicksPerSecond"]=int(sysconf(_SC_CLK_TCK));}
+    }
+    result["openFiles"]=QDir(root+QStringLiteral("fd")).entryList(QDir::AllEntries|QDir::NoDotAndDotDot).size();
+    result["available"]=true;
+#endif
+    return result;
+}
+
+QJsonObject localObservationStatus(const QString &dataDirectory,bool inventory)
+{
+    QJsonObject result{{"available",false}};QJsonArray databases;
+    const auto entries=QDir(dataDirectory).entryInfoList({QStringLiteral("observations-authority-*.db")},QDir::Files,QDir::Name);
+    if(entries.isEmpty()||entries.size()>64)return result;
+    bool allAvailable=true;quint64 pendingSpan=0;
+    for(const auto &entry:entries){
+        if(entry.isSymLink()){allAvailable=false;continue;}
+        QJsonObject item{{"databaseBytes",QString::number(entry.size())},
+            {"walBytes",QString::number(QFileInfo(entry.absoluteFilePath()+QStringLiteral("-wal")).size())},
+            {"available",false}};
+        const QString name=QStringLiteral("mixed-observation-readonly");
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",name);db.setDatabaseName(entry.absoluteFilePath());
+            db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=50"));
+            if(db.open()){
+                QSqlQuery q(db);QJsonArray streams;
+                bool ok=q.exec("SELECT stream_id,next_sequence,ack_next_sequence,last_store_sequence,record_schema_version,unclean FROM recovery_observation_streams ORDER BY stream_id LIMIT 65");
+                while(ok&&q.next()){
+                    if(streams.size()>=64){ok=false;break;}
+                    const auto next=q.value(1).toULongLong(),ack=q.value(2).toULongLong();
+                    if(next<ack){ok=false;break;}pendingSpan+=next-ack;
+                    streams.append(QJsonObject{{"streamId",q.value(0).toString()},{"nextSequence",QString::number(next)},
+                        {"ackNextSequence",QString::number(ack)},{"lastStoreSequence",q.value(3).toString()},
+                        {"recordSchemaVersion",q.value(4).toInt()},{"captureOpen",q.value(5).toBool()}});
+                }
+                q.finish();item["streams"]=streams;
+                // The regular sample only reads tiny stream heads. A requested
+                // final inventory explicitly scans retained rows and gap reasons.
+                if(ok&&inventory){
+                    ok=q.exec("SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM recovery_observations")&&q.next();
+                    if(ok){item["retainedRows"]=q.value(0).toString();item["retainedPayloadBytes"]=q.value(1).toString();}
+                    q.finish();QJsonArray gaps;
+                    if(ok)ok=q.exec("SELECT json_extract(record_bytes,'$.reason'),COUNT(*) FROM recovery_observations WHERE json_extract(record_bytes,'$.kind')='gap' GROUP BY json_extract(record_bytes,'$.reason')");
+                    while(ok&&q.next())gaps.append(QJsonObject{{"reason",q.value(0).toString()},{"count",q.value(1).toString()}});
+                    item["retainedGaps"]=gaps;q.finish();
+                }
+                item["available"]=ok;if(!ok)allAvailable=false;
+                db.close();
+            }else allAvailable=false;
+        }
+        QSqlDatabase::removeDatabase(name);databases.append(item);
+    }
+    result["available"]=allAvailable;result["databases"]=databases;
+    result["pendingSequenceSpan"]=QString::number(pendingSpan);return result;
 }
 } // namespace
 
@@ -157,6 +238,10 @@ int main(int argc, char **argv)
     }
 
     const bool calculationsEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CALCULATIONS")==1;
+    const bool auxiliaryMixed=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_AUX_MIXED")==1;
+    if(auxiliaryMixed&&(calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_RTDB_POINTS")!=4096)){
+        qCritical("Auxiliary mixed fixture requires exactly 4096 total points and its single-node calculation scenario");return 1;
+    }
     QTemporaryDir files;
     if (!files.isValid() || !certificate(files.path(), "localhost")
         || !certificate(files.path(), "client")
@@ -299,6 +384,8 @@ int main(int argc, char **argv)
         "--scada-peer-name", "localhost", "--scada-client-cert", files.filePath("client.crt"),
         "--scada-client-key", files.filePath("client.key"),
         "--scada-ca", files.filePath("localhost.crt"), "--allow-first-activation"};
+    if(auxiliaryMixed&&qEnvironmentVariable("POWERCOMMSCADA_LOOP_AUX_MODE")!=QStringLiteral("overflow"))
+        forwardArguments.append({"--observation-max-records","2097152","--observation-max-bytes","2147483648"});
     if(config.controlEnabled) forwardArguments.append({"--control-simulation-journal",files.filePath("forward-data/control-simulation.sqlite")});
     if(config.protocolControlEnabled) forwardArguments.append({"--control-protocol-journal",files.filePath("forward-data/control-protocol.sqlite")});
     if(config.automaticProtocolControlEnabled)forwardArguments.append("--control-protocol-automatic");
@@ -357,39 +444,148 @@ int main(int argc, char **argv)
     // Explicit capacity fixture only; source scheduling is independent of
     // consumer speed, and every rejected/unfinished request remains evidence.
     const int capacityPoints = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_RTDB_POINTS");
+    const int capacitySourcePoints=auxiliaryMixed?4080:capacityPoints;
+    struct SourceGroup {
+        QString name;int first=0,count=0,ioa=0,type=1,maximumBatch=127;
+        quint64 offered=0,accepted=0,completed=0,rejected=0,errors=0;
+        int firstFrame=0,framesPerCycle=0;
+        quint64 framesOffered=0,framesAccepted=0,framesCompleted=0,framesRejected=0,framesErrors=0;
+    };
+    QVector<SourceGroup> capacityGroups;
+    if(auxiliaryMixed)capacityGroups={{"boolAlarm",0,32,1001,1,127},
+        {"bool",32,3040,1033,1,127},{"analog",3072,1007,4073,13,48},
+        {"soe",4079,1,6001,30,1}};
+    else capacityGroups={{"bool",0,capacityPoints,1001,1,127}};
+    struct SourceFrame {int group=0,first=0,count=0;};
+    QVector<SourceFrame> capacityFrames;
+    QVector<quint64> capacityFramePrefixes{0};
+    if(auxiliaryMixed)for(int groupIndex=0;groupIndex<capacityGroups.size();++groupIndex){
+        auto &group=capacityGroups[groupIndex];group.firstFrame=capacityFrames.size();
+        for(int offset=0;offset<group.count;offset+=group.maximumBatch){
+            const int count=qMin(group.maximumBatch,group.count-offset);
+            capacityFrames.append({groupIndex,group.first+offset,count});
+            capacityFramePrefixes.append(capacityFramePrefixes.last()+quint64(count));
+            ++group.framesPerCycle;
+        }
+    }
     QTimer capacityTimer; capacityTimer.setTimerType(Qt::PreciseTimer); capacityTimer.setInterval(25);
-    QElapsedTimer capacityClock;
+    QElapsedTimer capacityClock,capacityWallClock;
+    qint64 capacityActiveMilliseconds=0;bool capacityPaused=false;
+    QDateTime capacitySourceTime;
     quint64 capacityOffered=0, capacityAccepted=0, capacityCompleted=0, capacityRejected=0, capacityErrors=0;
+    quint64 capacityFramesOffered=0,capacityFramesAccepted=0,capacityFramesCompleted=0,capacityFramesRejected=0,capacityFramesErrors=0;
     int capacitySeconds=0;
-    QHash<quint64,int> capacityPending;QString capacityFirstError;
+    struct PendingSource {int group=0,count=0;};
+    QHash<quint64,PendingSource> capacityPending;QString capacityFirstError;
+    const auto sourceGroupIndex=[&](quint64 ordinal){
+        const int index=int(ordinal%quint64(capacitySourcePoints));
+        for(int group=0;group<capacityGroups.size();++group)
+            if(index>=capacityGroups[group].first&&index<capacityGroups[group].first+capacityGroups[group].count)return group;
+        return -1;
+    };
+    const auto sourceValue=[&](int group,quint64 cycle)->QJsonValue{
+        const auto &g=capacityGroups[group];
+        if(g.type==13)return double(float(10.0+double(cycle%1000)/4.0));
+        return bool((g.name==QStringLiteral("boolAlarm")?cycle/10:cycle)%2);
+    };
+    const auto sourceElapsed=[&]{return capacityActiveMilliseconds+(capacityTimer.isActive()?capacityClock.elapsed():0);};
+    const auto sourceGroupsJson=[&]{QJsonArray groups;
+        for(const auto &g:capacityGroups){QJsonObject group{{"name",g.name},{"firstPointIndex",g.first},
+            {"points",g.count},{"firstIoa",g.ioa},{"typeId",g.type},{"offered",QString::number(g.offered)},
+            {"accepted",QString::number(g.accepted)},{"completed",QString::number(g.completed)},
+            {"rejected",QString::number(g.rejected)},{"errors",QString::number(g.errors)}};
+            if(auxiliaryMixed){group["framesPerCycle"]=g.framesPerCycle;
+                group["framesOffered"]=QString::number(g.framesOffered);group["framesAccepted"]=QString::number(g.framesAccepted);
+                group["framesCompleted"]=QString::number(g.framesCompleted);group["framesRejected"]=QString::number(g.framesRejected);
+                group["framesErrors"]=QString::number(g.framesErrors);}
+            groups.append(group);
+        }
+        return groups;};
+    const auto rejectSourceRange=[&](quint64 from,quint64 through){
+        // Account even very long stalls without an unbounded catch-up loop.
+        for(auto &g:capacityGroups){
+            const auto before=[&](quint64 end){return end/quint64(capacitySourcePoints)*quint64(g.count)
+                +quint64(qBound(0,int(end%quint64(capacitySourcePoints))-g.first,g.count));};
+            const auto count=before(through)-before(from);g.offered+=count;g.rejected+=count;
+        }
+        capacityRejected+=through-from;capacityOffered=through;
+    };
+    const auto frameObservationPrefix=[&](quint64 frames){return frames/quint64(capacityFrames.size())*quint64(capacitySourcePoints)
+        +capacityFramePrefixes.at(int(frames%quint64(capacityFrames.size())));};
+    const auto rejectSourceFrames=[&](quint64 through){
+        const auto from=capacityFramesOffered;
+        rejectSourceRange(capacityOffered,frameObservationPrefix(through));
+        for(auto &group:capacityGroups){
+            const auto before=[&](quint64 end){return end/quint64(capacityFrames.size())*quint64(group.framesPerCycle)
+                +quint64(qBound(0,int(end%quint64(capacityFrames.size()))-group.firstFrame,group.framesPerCycle));};
+            const auto count=before(through)-before(from);group.framesOffered+=count;group.framesRejected+=count;
+        }
+        capacityFramesRejected+=through-from;capacityFramesOffered=through;
+    };
     QObject::connect(&device,&PowerComm::Iec104::Iec104Server::pointUpdateFinished,&eventLoop,
         [&](quint64 id,const PowerComm::Error &error){
-            const auto count=capacityPending.take(id);if(!count)return;
-            if(error){capacityErrors+=count;if(capacityFirstError.isEmpty())capacityFirstError=error.message;}else capacityCompleted+=count;
+            const auto pending=capacityPending.take(id);if(!pending.count)return;
+            auto &group=capacityGroups[pending.group];
+            if(error){capacityErrors+=pending.count;group.errors+=pending.count;
+                if(auxiliaryMixed){++capacityFramesErrors;++group.framesErrors;}
+                if(capacityFirstError.isEmpty())capacityFirstError=error.message;}
+            else{capacityCompleted+=pending.count;group.completed+=pending.count;
+                if(auxiliaryMixed){++capacityFramesCompleted;++group.framesCompleted;}}
         });
-    const auto capacityStatus=[&]{return QJsonObject{{"points",capacityPoints},{"seconds",capacitySeconds},
+    const auto capacityStatus=[&]{QJsonObject status{{"points",capacityPoints},{"seconds",capacitySeconds},
+        {"sourcePoints",capacitySourcePoints},{"auxMixed",auxiliaryMixed},{"paused",capacityPaused},
         {"running",capacityTimer.isActive()},{"offered",QString::number(capacityOffered)},
         {"accepted",QString::number(capacityAccepted)},{"completed",QString::number(capacityCompleted)},
         {"rejected",QString::number(capacityRejected)},{"errors",QString::number(capacityErrors)},
-        {"firstError",capacityFirstError},{"pending",capacityPending.size()},{"elapsedMs",capacityClock.isValid()?capacityClock.elapsed():0}};};
+        {"firstError",capacityFirstError},{"pending",capacityPending.size()},{"groups",sourceGroupsJson()},
+        {"elapsedMs",sourceElapsed()},{"wallElapsedMs",capacityWallClock.isValid()?capacityWallClock.elapsed():0}};
+        if(auxiliaryMixed){status["framesPerCycle"]=int(capacityFrames.size());status["frameSchedule"]="uniform-full-frames-v1";
+            status["maximumCatchupObservations"]=512;status["framesOffered"]=QString::number(capacityFramesOffered);
+            status["framesAccepted"]=QString::number(capacityFramesAccepted);status["framesCompleted"]=QString::number(capacityFramesCompleted);
+            status["framesRejected"]=QString::number(capacityFramesRejected);status["framesErrors"]=QString::number(capacityFramesErrors);}
+        return status;};
     QObject::connect(&capacityTimer,&QTimer::timeout,&eventLoop,[&]{
-        const auto elapsed=qMin(qint64(capacitySeconds)*1000,capacityClock.elapsed());
-        const quint64 due=quint64(capacityPoints)*quint64(elapsed)/1000;
-        // A source scheduling stall must not become an unbounded catch-up loop.
-        if(due>capacityOffered+512){capacityRejected+=due-capacityOffered-512;capacityOffered=due-512;}
+        const auto elapsed=qMin(qint64(capacitySeconds)*1000,sourceElapsed());
+        const quint64 dueFrames=auxiliaryMixed?quint64(capacityFrames.size())*quint64(elapsed)/1000:0;
+        const quint64 due=auxiliaryMixed?frameObservationPrefix(dueFrames):quint64(capacitySourcePoints)*quint64(elapsed)/1000;
+        // Mixed input schedules 47 complete ASDUs per second independently of
+        // receiver speed. Cutting each 25 ms tick at 102 points would create
+        // 62 ASDUs/second and concentrate three analog frames into each tick.
+        // After a scheduling stall, reject whole old frames until the remaining
+        // observation count is bounded by 512; never defer to downstream speed.
+        if(due>capacityOffered+512){
+            if(auxiliaryMixed){
+                const quint64 cutoff=due-512,cycle=cutoff/quint64(capacitySourcePoints);
+                const quint64 offset=cutoff%quint64(capacitySourcePoints);
+                int first=0;while(capacityFramePrefixes.at(first)<offset)++first;
+                rejectSourceFrames(cycle*quint64(capacityFrames.size())+quint64(first));
+            }else rejectSourceRange(capacityOffered,due-512);
+        }
         while(capacityOffered<due){
             const auto ordinal=capacityOffered;
-            const int count=int(qMin(quint64(127),qMin(due-ordinal,quint64(capacityPoints)-ordinal%quint64(capacityPoints))));
-            capacityOffered+=count;
-            PowerComm::Iec104::DataUpdate update;update.ioa=1001+int(ordinal%quint64(capacityPoints));
+            const SourceFrame frame=auxiliaryMixed?capacityFrames.at(int(capacityFramesOffered%quint64(capacityFrames.size()))):SourceFrame{};
+            const int groupIndex=auxiliaryMixed?frame.group:sourceGroupIndex(ordinal);auto &group=capacityGroups[groupIndex];
+            const quint64 pointIndex=auxiliaryMixed?quint64(frame.first):ordinal%quint64(capacitySourcePoints);
+            const auto cycle=ordinal/quint64(capacitySourcePoints);
+            const int count=auxiliaryMixed?frame.count:int(qMin(quint64(group.maximumBatch),qMin(due-ordinal,quint64(group.first+group.count)-pointIndex)));
+            capacityOffered+=count;group.offered+=count;
+            if(auxiliaryMixed){++capacityFramesOffered;++group.framesOffered;}
+            PowerComm::Iec104::DataUpdate update;update.ioa=group.ioa+int(pointIndex)-group.first;
             update.objectCount=count;update.sequence=true;
-            update.typeId=1;update.value=bool((ordinal/quint64(capacityPoints))%2);
-            if(capacityPending.size()>=512){capacityRejected+=count;continue;}
+            update.typeId=group.type;const auto value=sourceValue(groupIndex,cycle);
+            update.value=group.type==13?QVariant(float(value.toDouble())):QVariant(value.toBool());
+            if(group.type==30){const auto timestamp=capacitySourceTime.addSecs(qint64(cycle));
+                update.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;
+                update.timestamp.date=timestamp.date();update.timestamp.time=timestamp.time();}
+            if(capacityPending.size()>=512){capacityRejected+=count;group.rejected+=count;
+                if(auxiliaryMixed){++capacityFramesRejected;++group.framesRejected;}continue;}
             const auto id=device.requestPointUpdate(update);
-            if(!id){capacityRejected+=count;continue;}
-            capacityPending.insert(id,count);capacityAccepted+=count;
+            if(!id){capacityRejected+=count;group.rejected+=count;
+                if(auxiliaryMixed){++capacityFramesRejected;++group.framesRejected;}continue;}
+            capacityPending.insert(id,{groupIndex,count});capacityAccepted+=count;group.accepted+=count;
+            if(auxiliaryMixed){++capacityFramesAccepted;++group.framesAccepted;}
         }
-        if(elapsed>=qint64(capacitySeconds)*1000)capacityTimer.stop();
+        if(elapsed>=qint64(capacitySeconds)*1000){capacityActiveMilliseconds=elapsed;capacityTimer.stop();capacityPaused=false;}
     });
 
     // Simulator controls are test-only, loopback-bound and keyed. The product UI
@@ -410,14 +606,40 @@ int main(int argc, char **argv)
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Forbidden);
             if(action=="capacity-start"){
                 const int seconds=input["seconds"].toInt();
-                if(seconds<1||seconds>1800||capacityTimer.isActive()||!capacityPending.isEmpty())
+                if(seconds<1||seconds>(auxiliaryMixed?3600:1800)||capacityTimer.isActive()||!capacityPending.isEmpty())
                     return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
                 capacityFirstError.clear();capacitySeconds=seconds;capacityOffered=capacityAccepted=capacityCompleted=capacityRejected=capacityErrors=0;
-                capacityClock.restart();capacityTimer.start();
-            }else if(action=="capacity-pause")capacityTimer.stop();
+                capacityFramesOffered=capacityFramesAccepted=capacityFramesCompleted=capacityFramesRejected=capacityFramesErrors=0;
+                for(auto &g:capacityGroups){g.offered=g.accepted=g.completed=g.rejected=g.errors=0;
+                    g.framesOffered=g.framesAccepted=g.framesCompleted=g.framesRejected=g.framesErrors=0;}
+                capacityActiveMilliseconds=0;capacityPaused=false;capacitySourceTime=QDateTime::currentDateTimeUtc();
+                capacityClock.restart();capacityWallClock.restart();capacityTimer.start();
+            }else if(action=="capacity-pause"){
+                if(capacityTimer.isActive()){capacityActiveMilliseconds=sourceElapsed();capacityTimer.stop();capacityPaused=true;}
+            }else if(action=="capacity-resume"){
+                if(!capacityPaused||capacityTimer.isActive()||capacityActiveMilliseconds>=qint64(capacitySeconds)*1000)
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+                capacityPaused=false;capacityClock.restart();capacityTimer.start();
+            }else if(action=="capacity-expected"){
+                const int index=input["pointIndex"].toInt(-1);
+                if(index<0||index>=capacitySourcePoints||capacityOffered<=quint64(index))
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+                const int groupIndex=sourceGroupIndex(quint64(index));const auto &group=capacityGroups[groupIndex];
+                const auto cycle=(capacityOffered-1-quint64(index))/quint64(capacitySourcePoints);
+                QJsonObject expected{{"pointIndex",index},{"ioa",group.ioa+index-group.first},{"typeId",group.type},
+                    {"group",group.name},{"cycle",QString::number(cycle)},{"offeredCount",QString::number(cycle+1)},
+                    {"value",sourceValue(groupIndex,cycle)},
+                    {"complete",!capacityTimer.isActive()&&capacityPending.isEmpty()&&capacityRejected==0&&capacityErrors==0}};
+                if(group.type==30)expected["sourceTime"]=capacitySourceTime.addSecs(qint64(cycle)).toString(Qt::ISODateWithMs);
+                return expected;
+            }
             else if(action!="capacity-status")return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
             return capacityStatus();
         }
+        if(action=="aux-runtime-status"&&auxiliaryMixed)
+            return QJsonObject{{"source",capacityStatus()},{"forward",processResources(forward.processId())},
+                {"scada",processResources(scada.processId())},
+                {"observations",localObservationStatus(forwardData,input["inventory"].toBool(false))}};
         if (action == "update") {
             PowerComm::Iec104::DataUpdate update;
             update.ioa = input.value("ioa").toInt(1001);
@@ -531,6 +753,19 @@ int main(int argc, char **argv)
             if(!forward2.waitForStarted(5000))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
         } else if (action == "device-stop") device.stop();
         else if (action == "device-start") device.start("127.0.0.1", devicePort, 1);
+        else if(action=="scada-stop-async"&&auxiliaryMixed){
+            if(scada.state()!=QProcess::Running)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            // Mixed-load source scheduling shares this event loop. Observe the
+            // eventual exit through status instead of blocking source ticks.
+            scada.terminate();
+        }else if(action=="scada-start-async"&&auxiliaryMixed){
+            if(scada.state()!=QProcess::NotRunning)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            scada.start(qEnvironmentVariable("POWERCOMM_TEST_SCADA_EXECUTABLE",
+                                            QStringLiteral(SCADA_SERVER_EXECUTABLE)),
+                        {"-c",configuration.fileName()});
+        }
         else if (action == "scada-stop") {
             if (!stopScada())
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
@@ -576,6 +811,11 @@ int main(int argc, char **argv)
             return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
         return QJsonObject{{"commandFrames",commandFrames},{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
                            {"forwardRunning", forward.state() == QProcess::Running},
+                           {"scadaRunning",scada.state()==QProcess::Running},
+                           {"scadaStopped",scada.state()==QProcess::NotRunning&&scada.exitStatus()==QProcess::NormalExit&&scada.exitCode()==0},
+                           {"scadaState",scada.state()==QProcess::Running?"running":scada.state()==QProcess::Starting?"starting":"stopped"},
+                           {"scadaExitCode",scada.state()==QProcess::NotRunning?QJsonValue(scada.exitCode()):QJsonValue(QJsonValue::Null)},
+                           {"scadaExitNormal",scada.state()==QProcess::NotRunning?QJsonValue(scada.exitStatus()==QProcess::NormalExit):QJsonValue(QJsonValue::Null)},
                            {"secondaryClients",secondaryDevice.clientCount()},{"secondaryForwardRunning",forward2.state()==QProcess::Running},
                            {"forwardingReceived",forwardingReceived},{"forwardingInvalid",forwardingInvalid},{"forwardingSamples",forwardingSamples}};
     });
@@ -586,6 +826,7 @@ int main(int argc, char **argv)
     QTextStream(stdout) << QJsonDocument(QJsonObject{
         {"httpPort", config.http.port}, {"controlPort", controlListener.serverPort()},
         {"devicePort", devicePort}, {"secondaryDevicePort", secondaryDevicePort}, {"controlToken", QString::fromLatin1(controlToken)},
+        {"auxMixed",auxiliaryMixed},{"capacitySourcePoints",capacitySourcePoints},{"capacityGroups",sourceGroupsJson()},
         {"forwardingUdpPort",forwardingReceiver.localPort()},
         {"certificate", config.forwardIngress.serverCertificatePath},
         {"key", config.forwardIngress.serverPrivateKeyPath},

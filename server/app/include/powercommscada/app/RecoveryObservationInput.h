@@ -22,4 +22,6 @@ struct RecoveryObservationInputResult {
 };
 using ValidatedRecoveryObservationPersister=std::function<RecoveryObservationInputResult(
     const PowerComm::ForwardWire::Recovery::ValidatedBatch &)>;
+using ValidatedRecoveryObservationGroupPersister=std::function<RecoveryObservationInputResult(
+    const PowerComm::ForwardWire::Recovery::ValidatedGroup &)>;
 }

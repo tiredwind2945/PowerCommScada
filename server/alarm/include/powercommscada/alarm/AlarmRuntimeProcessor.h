@@ -54,6 +54,8 @@ public:
         quint64 expectedRowVersion, const Authorize &authorize);
 
 private:
+    persistence::DbResult<qsizetype> processBatchDirect(const realtime::PointPartitionBatch &,
+        const QVector<AlarmRule> &, realtime::UtcInstant);
     persistence::DbResult<qsizetype> processComposites(const QVector<AlarmRule> &,QStringView point,
         realtime::UtcInstant,bool boundary=false,bool elapsed=false,QStringView triggerRule={});
     persistence::DbResult<AlarmStateMachine *> machine(const AlarmRule &rule);

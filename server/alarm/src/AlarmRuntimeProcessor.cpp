@@ -48,6 +48,29 @@ AlarmRuntimeRecord record(const AlarmStateMachine &machine)
 {
     return {machine.rule(), machine.state(), machine.checkpoint()};
 }
+// This adapter only stages domain values. The owner commits a bounded group
+// before installing any of these values in the externally visible machines.
+class StagingRepository final : public IAlarmRuntimeRepository
+{
+public:
+    using Write = std::function<persistence::DbResult<void>(const AlarmRuntimeWrite &)>;
+    StagingRepository(IAlarmRuntimeRepository &source, Write write)
+        : m_source(source), m_write(std::move(write)) {}
+    persistence::DbResult<std::optional<AlarmRuntimeRecord>> findState(const AlarmRule &rule) override
+    { return m_source.findState(rule); }
+    persistence::DbResult<QVector<AlarmRuntimeRecord>> listStates(QStringView project, QStringView revision,
+        qsizetype limit, QStringView after) override
+    { return m_source.listStates(project, revision, limit, after); }
+    persistence::DbResult<QVector<AlarmTransitionRecord>> listTransitions(QStringView project, QStringView revision,
+        QStringView rule, qsizetype limit, quint64 after) override
+    { return m_source.listTransitions(project, revision, rule, limit, after); }
+    persistence::DbResult<void> replaceState(const AlarmRuntimeRecord &candidate, quint64 expected,
+        const std::optional<AlarmTransition> &transition) override
+    { return m_write({candidate, expected, transition}); }
+private:
+    IAlarmRuntimeRepository &m_source;
+    Write m_write;
+};
 }
 persistence::DbResult<void> AlarmRuntimeProcessor::adoptObservationMono(const ObservationMonoCheckpoint &c,const Authorize &current,const QVector<AlarmTransitionRecord> &events,quint64 epoch){
  using Out=persistence::DbResult<void>;const auto conflict=[](){return Out::failure(failure(persistence::DbErrorCode::Conflict,QStringLiteral("原始计时状态尚未完成精确SQL读回"),QStringLiteral("MONO_ADOPTION_UNCONFIRMED")));};
@@ -188,6 +211,51 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBoundary(
             it = m_state.machines.erase(it);
         } else ++it;
     }
+    const qsizetype capacity = qBound<qsizetype>(1, m_repository.maximumAtomicWrites(), MaximumAlarmAtomicWrites);
+    if (capacity > 1) {
+        // Keep old-revision retirement above on its existing path. Only the
+        // current publication's baselines share a transaction, and every
+        // composite still observes the preceding prepared source baselines.
+        for (const auto &rule : rules) {
+            if (connectionAlarm(rule)) continue;
+            auto loaded = machine(rule);
+            if (!loaded) return Result::failure(loaded.error());
+        }
+        State staged;
+        for (const auto &[identifier, machine] : m_state.machines)
+            staged.machines.emplace(identifier, std::make_unique<AlarmStateMachine>(*machine));
+        QVector<AlarmRuntimeWrite> pending;
+        QSet<QString> pendingRules;
+        pending.reserve(capacity);
+        const auto flush = [&]() -> persistence::DbResult<void> {
+            if (pending.isEmpty()) return persistence::DbResult<void>::success();
+            const auto saved = m_repository.replaceStatesGuarded(pending);
+            if (!saved) return saved;
+            // A failed or unknown COMMIT must not turn a staged baseline into
+            // capture evidence. The FIFO capture job can only see these
+            // confirmed owner states after processBoundary has returned.
+            for (const auto &write : pending)
+                m_state.machines.at(key(write.candidate.rule))->m_state = write.candidate.state;
+            pending.clear(); pendingRules.clear();
+            return persistence::DbResult<void>::success();
+        };
+        StagingRepository repository(m_repository, [&](const AlarmRuntimeWrite &write) {
+            if (pending.size() == capacity || pendingRules.contains(write.candidate.rule.ruleId)) {
+                const auto saved = flush(); if (!saved) return saved;
+            }
+            pending.append(write);
+            pendingRules.insert(write.candidate.rule.ruleId);
+            return persistence::DbResult<void>::success();
+        });
+        // StagingRepository advertises the default single-write capability,
+        // so this reuses the direct boundary semantics below without nesting
+        // another group. Snapshot baselines never emit live transitions.
+        AlarmRuntimeProcessor processor(repository, staged);
+        const auto prepared = processor.processBoundary(snapshot, rules);
+        if (!prepared) return prepared;
+        const auto saved = flush();
+        return saved ? prepared : Result::failure(saved.error());
+    }
     qsizetype changed = 0;
     for (const auto &rule : rules) {
         if(connectionAlarm(rule)||rule.kind==AlarmConditionKind::CrossPoint)continue;
@@ -251,6 +319,75 @@ persistence::DbResult<QVector<AlarmRuntimeRecord>> AlarmRuntimeProcessor::captur
     return Result::success(std::move(records));
 }
 persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
+    const realtime::PointPartitionBatch &batch, const QVector<AlarmRule> &rules, realtime::UtcInstant processedTime)
+{
+    using Result = persistence::DbResult<qsizetype>;
+    using Saved = persistence::DbResult<void>;
+    const qsizetype capacity = qBound<qsizetype>(1, m_repository.maximumAtomicWrites(), MaximumAlarmAtomicWrites);
+    if (capacity == 1) return processBatchDirect(batch, rules, processedTime);
+    if (!batch.sessionEpoch || batch.updates.isEmpty() || batch.updates.size() > 1024
+        || processedTime.nanos >= 1000000000 || !validRules(rules, batch.identity))
+        return Result::failure(failure(persistence::DbErrorCode::InvalidData,
+            QStringLiteral("告警实时批次或规则无效"), QStringLiteral("ALARM_BATCH_INVALID")));
+
+    // Restore only the same persisted baselines the direct path would need.
+    // An unsynchronized restored machine must remain stale after a failed live
+    // input; no staged live state is installed here.
+    QSet<QString> points;
+    for (const auto &update : batch.updates) points.insert(update.point.pointId);
+    for (const auto &rule : rules) {
+        const bool affected = rule.kind == AlarmConditionKind::CrossPoint
+            ? std::any_of(rule.inputs.cbegin(), rule.inputs.cend(), [&](const auto &ref) { return points.contains(ref.pointId); })
+            : !connectionAlarm(rule) && points.contains(rule.pointId);
+        if (affected) { auto loaded = machine(rule); if (!loaded) return Result::failure(loaded.error()); }
+    }
+    State staged;
+    for (const auto &[identifier, machine] : m_state.machines)
+        staged.machines.emplace(identifier, std::make_unique<AlarmStateMachine>(*machine));
+    struct Notification { qsizetype index; AlarmTransition transition; quint64 epoch; };
+    QVector<AlarmRuntimeWrite> pending;
+    QVector<Notification> notifications;
+    QSet<QString> pendingRules;
+    pending.reserve(capacity); notifications.reserve(capacity);
+    const auto flush = [&]() -> Saved {
+        if (pending.isEmpty()) return Saved::success();
+        const auto saved = m_repository.replaceStatesGuarded(pending);
+        if (!saved) return saved;
+        qsizetype notification = 0;
+        for (qsizetype index = 0; index < pending.size(); ++index) {
+            const auto &candidate = pending[index].candidate;
+            // All affected machines were loaded above. Install each committed
+            // step before its observer, preserving inhibition/intermediate
+            // state semantics. Repeated rules start a new group below.
+            m_state.machines.at(key(candidate.rule))->m_state = candidate.state;
+            while (notification < notifications.size() && notifications[notification].index == index) {
+                const auto &event = notifications[notification++];
+                if (m_observer) m_observer(event.transition, event.epoch);
+            }
+        }
+        pending.clear(); notifications.clear(); pendingRules.clear();
+        return Saved::success();
+    };
+    StagingRepository repository(m_repository, [&](const AlarmRuntimeWrite &write) -> Saved {
+        if (pending.size() == capacity || pendingRules.contains(write.candidate.rule.ruleId)) {
+            const auto saved = flush(); if (!saved) return saved;
+        }
+        pending.append(write);
+        pendingRules.insert(write.candidate.rule.ruleId);
+        return Saved::success();
+    });
+    AlarmRuntimeProcessor processor(repository, staged, [&](const AlarmTransition &transition, quint64 epoch) {
+        notifications.append({pending.size() - 1, transition, epoch});
+    });
+    const auto processed = processor.processBatchDirect(batch, rules, processedTime);
+    // The source-generation resync decision itself contains a persisted stale
+    // state. Other failures discard the uncommitted group in its entirety.
+    if (!processed && processed.error().diagnosticCode != u"ALARM_RESYNC_REQUIRED") return processed;
+    const auto saved = flush();
+    if (!saved) return Result::failure(saved.error());
+    return processed;
+}
+persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatchDirect(
     const realtime::PointPartitionBatch &batch, const QVector<AlarmRule> &rules, realtime::UtcInstant processedTime)
 {
     using Result = persistence::DbResult<qsizetype>;

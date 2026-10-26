@@ -2,11 +2,13 @@
 import argparse
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 import subprocess
+import signal
 from unittest.mock import Mock, patch
 
 import installed_runtime as runtime
@@ -84,6 +86,154 @@ class InstalledRuntimeTests(unittest.TestCase):
             output.assert_not_called()
             run.assert_not_called()
             popen.assert_not_called()
+
+    def test_mixed_workload_rejects_overlapping_scenes_and_existing_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary) / "evidence.json"
+            evidence.write_text('{"complete":true}')
+            cleanup_only = Path(temporary) / "cleanup-only.json"
+            Path(str(cleanup_only) + ".runtime-cleanup.json").write_text('{"cleanupCompleted":true}')
+            cases = [(["--calculations"], "separate isolated scenario"),
+                     (["--observation-mono"], "separate isolated scenario"),
+                     (["--auxiliary-rtdb-points", "4096"], "separate isolated scenario"),
+                     (["--auxiliary-mixed-evidence", str(evidence)], "already exists"),
+                     (["--auxiliary-mixed-evidence", str(cleanup_only)], "already exists")]
+            for flags, message in cases:
+                with self.subTest(flags=flags), patch.object(minimal.subprocess, "Popen") as popen:
+                    args = minimal.create_parser().parse_args(["--build-dir", "/unbuilt",
+                        "--auxiliary-mixed", "qualified", *flags])
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        minimal.run(args)
+                    popen.assert_not_called()
+            self.assertEqual(evidence.read_text(), '{"complete":true}')
+
+    def test_mixed_environment_removes_other_scenes_without_losing_runtime_paths(self):
+        kept = {"PATH": "/tools", "QT_PLUGIN_PATH": "/qt/plugins", "LD_LIBRARY_PATH": "/qt/lib",
+                "POWERCOMM_TEST_FORWARD_EXECUTABLE": "/package/forward",
+                "POWERCOMMSCADA_TEST_BROWSER": "/browser",
+                "POWERCOMMSCADA_TEST_MYSQL_HOST": "127.0.0.1"}
+        stale = {"POWERCOMMSCADA_LOOP_CALCULATIONS": "1", "POWERCOMMSCADA_LOOP_EVENTS": "1",
+                 "POWERCOMMSCADA_LOOP_AUX_MODE": "qualified", "POWERCOMMSCADA_CONTROL_PROTOCOL": "1",
+                 "POWERCOMMSCADA_CONTROL_SIMULATION": "1", "POWERCOMMSCADA_AUTOMATIC_TRIGGER": "alarm",
+                 "POWERCOMMSCADA_SCOPE_COMMIT_FAULT": "after_commit"}
+        original = {**kept, **stale}
+        self.assertEqual(minimal.mixed_environment(original), kept)
+        self.assertEqual(original, {**kept, **stale})
+
+    def test_mixed_result_rejects_false_success_wrong_mode_and_shortened_workload(self):
+        targets = json.loads((Path(__file__).resolve().parents[1]
+                              / "performance/auxiliary-mixed-targets.json").read_text())
+        profile = targets["modes"]["qualified"]
+        valid = {"schemaVersion": 1, "scope": "auxiliary-mixed-real-chain", "complete": True,
+                 "mode": "qualified", "qualified": True, "targets": targets, "profile": profile,
+                 "liveCatchup": {"actualCatchupMilliseconds": 250000, "offlinePrefixPersisted": True,
+                                 "sourceRunning": True, "pendingSequenceSpan": "1024", "steadySamples": 3,
+                                 "pendingMaximum": 32768, "offlineFrontier": "1228801"},
+                 "durations": {phase + "Milliseconds": profile[phase + "Seconds"] * 1000
+                               for phase in ("online", "offline", "recovery")}}
+        cleanup = {"schemaVersion": 1, "browserClosed": True, "fixtureStopped": True,
+                   "fixtureExitedNormally": True, "fixtureFilesDeleted": True,
+                   "interrupted": False, "cleanupCompleted": True}
+        cases = [
+            (lambda row: row.update(complete=False), "not complete"),
+            (lambda row: row.update(failure={"message": "late failure"}), "not complete"),
+            (lambda row: row.update(mode="smoke"), "mode or qualification"),
+            (lambda row: row.update(qualified=False), "mode or qualification"),
+            (lambda row: row["profile"].update(offlineSeconds=15), "frozen workload"),
+            (lambda row: row["targets"].update(sourcePoints=1000), "frozen workload"),
+            (lambda row: row["targets"].update(sourceFrameSchedule="tick-prefix-v1"), "frozen workload"),
+            (lambda row: row["targets"].update(sourceFramesPerCycle=48), "frozen workload"),
+            (lambda row: row["targets"].update(sourceMaximumCatchupObservations=513), "frozen workload"),
+            (lambda row: row["targets"]["sourceGroupFramesPerCycle"].update(analog=22), "frozen workload"),
+            (lambda row: row["durations"].update(onlineMilliseconds=1799999), "online phase"),
+            (lambda row: row["durations"].update(offlineMilliseconds=299999), "offline phase"),
+            (lambda row: row["durations"].update(recoveryMilliseconds=600001), "time budget"),
+            (lambda row: row["durations"].update(recoveryMilliseconds=float("nan")), "duration is invalid"),
+            (lambda row: row["liveCatchup"].update(actualCatchupMilliseconds=600001), "time budget"),
+            (lambda row: row["liveCatchup"].update(sourceRunning=False), "continuing source traffic"),
+            (lambda row: row["liveCatchup"].update(offlinePrefixPersisted=False), "continuing source traffic"),
+            (lambda row: row["liveCatchup"].update(steadySamples=2), "continuing source traffic"),
+            (lambda row: row["liveCatchup"].update(pendingSequenceSpan="32769"), "live backlog"),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "mixed.json"
+            receipt = Path(str(path) + ".runtime-cleanup.json")
+            with self.assertRaisesRegex(RuntimeError, "readable result"):
+                minimal.validate_auxiliary_mixed_evidence(path, "qualified", targets)
+            receipt.write_text(json.dumps(cleanup))
+            path.write_text(json.dumps(valid))
+            self.assertEqual(minimal.validate_auxiliary_mixed_evidence(path, "qualified", targets), valid)
+            for change, message in cases:
+                with self.subTest(message=message):
+                    row = json.loads(json.dumps(valid)); change(row); path.write_text(json.dumps(row))
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        minimal.validate_auxiliary_mixed_evidence(path, "qualified", targets)
+            path.write_text(json.dumps(valid))
+            for field, value in (("fixtureStopped", False), ("fixtureFilesDeleted", False),
+                                 ("fixtureExitedNormally", False), ("interrupted", True)):
+                with self.subTest(cleanup=field):
+                    receipt.write_text(json.dumps({**cleanup, field: value}))
+                    with self.assertRaisesRegex(RuntimeError, "cleanup was not proven"):
+                        minimal.validate_auxiliary_mixed_evidence(path, "qualified", targets)
+            receipt.write_text(json.dumps(cleanup))
+            smoke_profile = targets["modes"]["smoke"]
+            smoke = {**valid, "mode": "smoke", "qualified": False, "profile": smoke_profile,
+                     "liveCatchup": {**valid["liveCatchup"], "actualCatchupMilliseconds": 30000},
+                     "durations": {phase + "Milliseconds": smoke_profile[phase + "Seconds"] * 1000
+                                   for phase in ("online", "offline", "recovery")}}
+            path.write_text(json.dumps(smoke))
+            self.assertEqual(minimal.validate_auxiliary_mixed_evidence(path, "smoke", targets), smoke)
+            smoke["qualified"] = True; path.write_text(json.dumps(smoke))
+            with self.assertRaisesRegex(RuntimeError, "mode or qualification"):
+                minimal.validate_auxiliary_mixed_evidence(path, "smoke", targets)
+            overflow = {**smoke, "mode": "overflow", "qualified": False, "profile": targets["modes"]["overflow"],
+                        "overflow": {"tail": {"kind": "gap", "reason": "capacityExceeded"}}}
+            overflow.pop("liveCatchup")
+            overflow["durations"] = {phase + "Milliseconds": targets["modes"]["overflow"][phase + "Seconds"] * 1000
+                                     for phase in ("online", "offline", "recovery")}
+            path.write_text(json.dumps(overflow))
+            self.assertEqual(minimal.validate_auxiliary_mixed_evidence(path, "overflow", targets), overflow)
+            overflow["overflow"]["tail"]["reason"] = "captureStarted"; path.write_text(json.dumps(overflow))
+            with self.assertRaisesRegex(RuntimeError, "explicit durable capacity gap"):
+                minimal.validate_auxiliary_mixed_evidence(path, "overflow", targets)
+
+    def test_mixed_browser_timeout_first_allows_owned_node_cleanup(self):
+        child = Mock(pid=43210)
+        expired = subprocess.TimeoutExpired(["node", "mixed.cjs"], 1)
+        child.wait.side_effect = [expired, 143]
+        child.poll.return_value = None
+        with patch.object(minimal.subprocess, "Popen", return_value=child) as popen, \
+                patch.object(minimal.os, "killpg") as kill_group:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                minimal.run_mixed_browser(["node", "mixed.cjs"], {"PATH": "/tools"}, 1)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        child.send_signal.assert_called_once_with(signal.SIGTERM)
+        self.assertEqual([call.kwargs["timeout"] for call in child.wait.call_args_list], [1, 45])
+        kill_group.assert_not_called()
+
+    def test_mixed_browser_stuck_cleanup_kills_only_its_created_session(self):
+        child = Mock(pid=43211)
+        child.wait.side_effect = [subprocess.TimeoutExpired(["node"], 1),
+                                  subprocess.TimeoutExpired(["node"], 45), -signal.SIGKILL]
+        child.poll.return_value = None
+        with patch.object(minimal.subprocess, "Popen", return_value=child), \
+                patch.object(minimal.os, "killpg") as kill_group:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                minimal.run_mixed_browser(["node"], {}, 1)
+        child.send_signal.assert_called_once_with(signal.SIGTERM)
+        kill_group.assert_called_once_with(child.pid, signal.SIGKILL)
+        self.assertEqual([call.kwargs["timeout"] for call in child.wait.call_args_list], [1, 45, 10])
+
+    def test_mixed_browser_interrupt_cleans_and_cannot_report_success(self):
+        child = Mock(pid=43212)
+        child.wait.side_effect = [KeyboardInterrupt(), 143]
+        child.poll.return_value = None
+        with patch.object(minimal.subprocess, "Popen", return_value=child), \
+                patch.object(minimal.os, "killpg") as kill_group:
+            with self.assertRaises(KeyboardInterrupt):
+                minimal.run_mixed_browser(["node"], {}, 300)
+        child.send_signal.assert_called_once_with(signal.SIGTERM)
+        kill_group.assert_not_called()
 
     def test_private_fault_account_uses_native_rsa_without_password_in_arguments(self):
         password = "private-random-test-password"

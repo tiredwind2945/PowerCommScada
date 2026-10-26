@@ -1,14 +1,241 @@
-DbResult<QJsonObject> MySqlRetentionTaskRepository::producerBegin(QString runId){if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId))return Result::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RUN_INVALID"));auto &db=m_impl->db;if(!db.transaction())return Result::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto fail=[&](DbError e){db.rollback();return Result::failure(e);};auto g=history_retention::lockGuard(db);if(!g)return fail(g.error());auto old=rt::find(db,"producer",u"calculated-history");if(!old)return fail(old.error());Record p;
-    if(old.value()){p=*old.value();if(p.payload["runId"]==QJsonValue(runId)){db.rollback();return Result::success(rt::json(p));}const bool clean=p.payload["state"]==QJsonValue("sealed")&&!p.payload["unclean"].toBool()&&p.payload["pendingCount"]==QJsonValue("0");++p.rowVersion;p.payload["runId"]=runId;p.payload["state"]=clean?"running":"interrupted";p.payload["unclean"]=true;if(!clean&&p.payload["lastFailureCode"].toString().isEmpty())p.payload["lastFailureCode"]="CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED";}
-    else{const auto lower=rt::at({std::numeric_limits<qint64>::min(),0});p={"producer","calculated-history",rt::producerTarget(),1,{{"state","running"},{"runId",runId},{"protectedFrom",lower},{"minimumAcceptedAt",lower},{"nextSequence","1"},{"retiredThrough","0"},{"unclean",true},{"pendingCount","0"},{"pendingBytes","0"},{"lastFailureCode",""}}};}
-    auto s=rt::store(db,p);if(!s)return fail(s.error());s=rt::commit(db);return s?Result::success(rt::json(p)):Result::failure(s.error());
+namespace {
+// The caller already owns the instance retention guard and producer head in
+// its transaction. Receipt expiry and admission must roll back together with
+// a failed input batch. This helper never changes the cleanup protection floor.
+DbResult<bool> applyProducerBarrier(QSqlDatabase &db,Record &producer,realtime::UtcInstant minimum)
+{
+    using R=DbResult<bool>;
+    if(minimum.nanos>=1000000000)return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_WATERMARK_INVALID"));
+    if(rt::before(minimum,rt::instant(producer.payload["minimumAcceptedAt"])))
+        return R::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_WATERMARK_REVERSED"));
+    QSqlQuery q(db);
+    if(!q.exec("SELECT record_bytes FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending' ORDER BY producer_sequence LIMIT 4097 FOR UPDATE"))
+        return R::failure(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));
+    QStringList remove;quint64 count=0,bytes=0;
+    while(q.next()){
+        Record record;const auto encoded=q.value(0).toByteArray();
+        if(!history::decodeRetentionTaskRecord(encoded,&record)||record.recordType!=u"producerInput"||record.payload["state"]==QJsonValue("pending"))
+            return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RECEIPT_INVALID"));
+        const QJsonValue at=record.payload.value("sample").isObject()?record.payload.value("sample").toObject().value("calculatedAt"):record.payload.value("calculatedAt");
+        if(rt::before(rt::instant(at),minimum))remove.append(record.recordId);
+        else{++count;bytes+=quint64(encoded.size());}
+    }
+    q.finish();
+    if(count>history::RetentionTaskBudget::ProducerReceiptRecords||bytes>history::RetentionTaskBudget::ProducerReceiptBytes)
+        return R::failure(error(DbErrorCode::CapacityExceeded,"RETENTION_PRODUCER_RECEIPT_BUDGET"));
+    if(!remove.isEmpty()){
+        QStringList marks;for(qsizetype i=0;i<remove.size();++i)marks.append("?");
+        q.prepare("DELETE FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending' AND input_id IN ("+marks.join(',')+")");
+        for(const auto &id:remove)q.addBindValue(id);
+        if(!q.exec()||q.numRowsAffected()!=remove.size())
+            return R::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RECEIPT_CHANGED"));
+    }
+    const bool changed=!remove.isEmpty()||producer.payload["minimumAcceptedAt"]!=rt::at(minimum);
+    producer.payload["minimumAcceptedAt"]=rt::at(minimum);return R::success(changed);
 }
-DbResult<void> MySqlRetentionTaskRepository::producerBarrier(QStringView runId,realtime::UtcInstant minimum){using R=DbResult<void>;if(!m_impl->owner.verifyAccess(u"retention-producer"))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_THREAD_INVALID"));auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto fail=[&](DbError e){db.rollback();return R::failure(e);};auto g=history_retention::lockGuard(db);if(!g)return fail(g.error());auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));auto p=*head.value();if(rt::before(minimum,rt::instant(p.payload["minimumAcceptedAt"])))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_WATERMARK_REVERSED"));
-    QSqlQuery q(db);if(!q.exec("SELECT record_bytes FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending' ORDER BY producer_sequence LIMIT 4097 FOR UPDATE"))return fail(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));QStringList remove;quint64 count=0,bytes=0;while(q.next()){Record r;const auto encoded=q.value(0).toByteArray();if(!history::decodeRetentionTaskRecord(encoded,&r)||r.recordType!=u"producerInput"||r.payload["state"]==QJsonValue("pending"))return fail(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RECEIPT_INVALID"));const QJsonValue at=r.payload.value("sample").isObject()?r.payload.value("sample").toObject().value("calculatedAt"):r.payload.value("calculatedAt");if(rt::before(rt::instant(at),minimum))remove.append(r.recordId);else{++count;bytes+=quint64(encoded.size());}}q.finish();if(count>history::RetentionTaskBudget::ProducerReceiptRecords||bytes>history::RetentionTaskBudget::ProducerReceiptBytes)return fail(error(DbErrorCode::CapacityExceeded,"RETENTION_PRODUCER_RECEIPT_BUDGET"));if(!remove.isEmpty()){QStringList marks;for(qsizetype i=0;i<remove.size();++i)marks.append("?");q.prepare("DELETE FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending' AND input_id IN ("+marks.join(',')+")");for(const auto &id:remove)q.addBindValue(id);if(!q.exec()||q.numRowsAffected()!=remove.size())return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RECEIPT_CHANGED"));}if(p.payload["minimumAcceptedAt"]!=rt::at(minimum)){++p.rowVersion;p.payload["minimumAcceptedAt"]=rt::at(minimum);auto s=rt::store(db,p);if(!s)return fail(s.error());}return rt::commit(db);
 }
-Result MySqlRetentionTaskRepository::producerEnqueue(QStringView runId,const QJsonObject &sample){history::HistorySample parsed;if(!m_impl->owner.verifyAccess(u"retention-producer")||!history::HistorySampleCodec::fromCalculated(sample,&parsed))return Result::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_SAMPLE_INVALID"));const auto sampleBytes=QJsonDocument(sample).toJson(QJsonDocument::Compact);const auto sha=rt::digest(sampleBytes);const auto inputId=rt::digest(QJsonDocument(QJsonArray{parsed.identity.projectId,sample["executionId"],sample["sequence"],parsed.point.pointId}).toJson(QJsonDocument::Compact));auto &db=m_impl->db;if(!db.transaction())return Result::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto fail=[&](DbError e){db.rollback();return Result::failure(e);};auto g=history_retention::lockGuard(db);if(!g)return fail(g.error());auto old=rt::find(db,"producerInput",inputId);if(!old)return fail(old.error());if(old.value()){if(old.value()->payload["sampleSha256"]!=QJsonValue(sha))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_IDEMPOTENCY_CONFLICT"));auto out=rt::json(*old.value());db.rollback();return Result::success(out);}auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString())||head.value()->payload["state"]==QJsonValue("sealed")||head.value()->payload["state"]==QJsonValue("archived"))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));auto p=*head.value();if(rt::before(parsed.point.receivedTime,rt::instant(p.payload["minimumAcceptedAt"])))return fail(error(DbErrorCode::Conflict,"CALCULATED_PRODUCER_TIME_BEFORE_WATERMARK"));const auto count=p.payload["pendingCount"].toString().toULongLong(),bytes=p.payload["pendingBytes"].toString().toULongLong(),seq=p.payload["nextSequence"].toString().toULongLong();Record input{"producerInput",inputId,{"history",parsed.identity.projectId,parsed.point.pointId,{},{}},1,{{"producerId","calculated-history"},{"sequence",QString::number(seq)},{"state","pending"},{"sample",sample},{"sampleSha256",sha},{"acceptedAt",rt::stamp()},{"errorCode",""}}};const auto inputBytes=quint64(history::encodeRetentionTaskRecord(input).size());if(!inputBytes||count>=history::RetentionTaskBudget::ProducerPendingRecords||bytes+inputBytes>history::RetentionTaskBudget::ProducerPendingBytes||seq==std::numeric_limits<quint64>::max())return fail({DbErrorCode::CapacityExceeded,{},"RETENTION_PRODUCER_INBOX_BUDGET",true});auto s=rt::store(db,input);if(!s)return fail(s.error());++p.rowVersion;p.payload["nextSequence"]=QString::number(seq+1);p.payload["pendingCount"]=QString::number(count+1);p.payload["pendingBytes"]=QString::number(bytes+inputBytes);s=rt::store(db,p);if(!s)return fail(s.error());s=rt::commit(db);return s?Result::success(rt::json(input)):Result::failure(s.error());}
+DbResult<QJsonObject> MySqlRetentionTaskRepository::producerBegin(QString runId)
+{
+    if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId))
+        return Result::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RUN_INVALID"));
+    auto &db=m_impl->db;
+    // An existing run only needs a fresh, fully decoded committed head. This
+    // return is not a write lease: every subsequent mutation locks the guard
+    // and rechecks runId, just as it did after the former read-only rollback.
+    auto current=rt::find(db,"producer",u"calculated-history",false);
+    if(!current)return Result::failure(current.error());
+    if(current.value()&&current.value()->payload["runId"]==QJsonValue(runId))
+        return Result::success(rt::json(*current.value()));
+    if(!db.transaction())return Result::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));
+    auto fail=[&](DbError e){db.rollback();return Result::failure(e);};
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    auto old=rt::find(db,"producer",u"calculated-history");if(!old)return fail(old.error());Record p;
+    if(old.value()){
+        p=*old.value();if(p.payload["runId"]==QJsonValue(runId)){db.rollback();return Result::success(rt::json(p));}
+        const bool clean=p.payload["state"]==QJsonValue("sealed")&&!p.payload["unclean"].toBool()&&p.payload["pendingCount"]==QJsonValue("0");
+        ++p.rowVersion;p.payload["runId"]=runId;p.payload["state"]=clean?"running":"interrupted";p.payload["unclean"]=true;
+        if(!clean&&p.payload["lastFailureCode"].toString().isEmpty())p.payload["lastFailureCode"]="CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED";
+    }else{
+        const auto lower=rt::at({std::numeric_limits<qint64>::min(),0});
+        p={"producer","calculated-history",rt::producerTarget(),1,{{"state","running"},{"runId",runId},{"protectedFrom",lower},{"minimumAcceptedAt",lower},{"nextSequence","1"},{"retiredThrough","0"},{"unclean",true},{"pendingCount","0"},{"pendingBytes","0"},{"lastFailureCode",""}}};
+    }
+    auto saved=rt::store(db,p);if(!saved)return fail(saved.error());saved=rt::commit(db);
+    return saved?Result::success(rt::json(p)):Result::failure(saved.error());
+}
+DbResult<void> MySqlRetentionTaskRepository::producerBarrier(QStringView runId,realtime::UtcInstant minimum)
+{
+    using R=DbResult<void>;
+    if(!m_impl->owner.verifyAccess(u"retention-producer"))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_THREAD_INVALID"));
+    auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));
+    auto fail=[&](DbError e){db.rollback();return R::failure(e);};
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());
+    if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));
+    auto producer=*head.value();const QJsonValue oldMinimum=producer.payload["minimumAcceptedAt"];
+    auto applied=applyProducerBarrier(db,producer,minimum);if(!applied)return fail(applied.error());
+    if(producer.payload["minimumAcceptedAt"]!=oldMinimum){++producer.rowVersion;auto saved=rt::store(db,producer);if(!saved)return fail(saved.error());}
+    return rt::commit(db);
+}
+Result MySqlRetentionTaskRepository::producerEnqueue(QStringView runId,const QJsonObject &sample)
+{
+    auto result=producerEnqueueBatch(runId,{sample});
+    return result?Result::success(result.value().first()):Result::failure(result.error());
+}
+DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerEnqueueBatch(
+    QStringView runId,const QVector<QJsonObject> &samples)
+{
+    return producerEnqueueBatchImpl(runId,samples,std::nullopt);
+}
+DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerBarrierAndEnqueueBatch(
+    QStringView runId,realtime::UtcInstant minimum,const QVector<QJsonObject> &samples)
+{
+    return producerEnqueueBatchImpl(runId,samples,minimum);
+}
+DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerEnqueueBatchImpl(
+    QStringView runId,const QVector<QJsonObject> &samples,std::optional<realtime::UtcInstant> minimum)
+{
+    using R=DbResult<QVector<QJsonObject>>;
+    if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId)
+        ||samples.isEmpty()||samples.size()>MaximumProducerBatch)
+        return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_BATCH_INVALID"));
+    struct Sample {QJsonObject value;history::HistorySample parsed;QString sha,id;};
+    QVector<Sample> validated;QSet<QString> ids;
+    for(const auto &sample:samples){
+        history::HistorySample parsed;
+        if(!history::HistorySampleCodec::fromCalculated(sample,&parsed))
+            return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_SAMPLE_INVALID"));
+        const auto id=rt::digest(QJsonDocument(QJsonArray{parsed.identity.projectId,sample["executionId"],sample["sequence"],parsed.point.pointId}).toJson(QJsonDocument::Compact));
+        if(ids.contains(id))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_BATCH_DUPLICATE"));
+        ids.insert(id);validated.append({sample,std::move(parsed),rt::digest(QJsonDocument(sample).toJson(QJsonDocument::Compact)),id});
+    }
+    auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));
+    const auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());
+    if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))
+        return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));
+    auto producer=*head.value();QVector<QJsonObject> result;bool modified=false,headModified=false;std::optional<quint64> previous;
+    if(minimum){
+        const QJsonValue oldMinimum=producer.payload["minimumAcceptedAt"];
+        auto applied=applyProducerBarrier(db,producer,*minimum);if(!applied)return fail(applied.error());
+        modified=applied.value();headModified=producer.payload["minimumAcceptedAt"]!=oldMinimum;
+    }
+    quint64 count=producer.payload["pendingCount"].toString().toULongLong();
+    quint64 bytes=producer.payload["pendingBytes"].toString().toULongLong();
+    quint64 sequence=producer.payload["nextSequence"].toString().toULongLong();
+    for(const auto &sample:validated){
+        auto old=rt::find(db,"producerInput",sample.id);if(!old)return fail(old.error());
+        if(old.value()){
+            if(old.value()->payload["sampleSha256"]!=QJsonValue(sample.sha))
+                return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_IDEMPOTENCY_CONFLICT"));
+            const auto oldSequence=old.value()->payload["sequence"].toString().toULongLong();
+            if(previous&&oldSequence<=*previous)return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_ENQUEUE_ORDER"));
+            previous=oldSequence;
+            result.append(rt::json(*old.value()));continue;
+        }
+        if(producer.payload["state"]==QJsonValue("sealed")||producer.payload["state"]==QJsonValue("archived"))
+            return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));
+        if(rt::before(sample.parsed.point.receivedTime,rt::instant(producer.payload["minimumAcceptedAt"])))
+            return fail(error(DbErrorCode::Conflict,"CALCULATED_PRODUCER_TIME_BEFORE_WATERMARK"));
+        Record input{"producerInput",sample.id,{"history",sample.parsed.identity.projectId,sample.parsed.point.pointId,{},{}},1,
+            {{"producerId","calculated-history"},{"sequence",QString::number(sequence)},{"state","pending"},
+             {"sample",sample.value},{"sampleSha256",sample.sha},{"acceptedAt",rt::stamp()},{"errorCode",""}}};
+        const auto size=quint64(history::encodeRetentionTaskRecord(input).size());
+        if(!size||count>=history::RetentionTaskBudget::ProducerPendingRecords
+            ||bytes>history::RetentionTaskBudget::ProducerPendingBytes
+            ||size>history::RetentionTaskBudget::ProducerPendingBytes-bytes
+            ||sequence==std::numeric_limits<quint64>::max())
+            return fail({DbErrorCode::CapacityExceeded,{},"RETENTION_PRODUCER_INBOX_BUDGET",true});
+        auto stored=rt::store(db,input);if(!stored)return fail(stored.error());
+        ++count;bytes+=size;previous=sequence;++sequence;modified=headModified=true;result.append(rt::json(input));
+    }
+    if(!modified){db.rollback();return R::success(std::move(result));}
+    if(headModified){
+        ++producer.rowVersion;producer.payload["pendingCount"]=QString::number(count);
+        producer.payload["pendingBytes"]=QString::number(bytes);producer.payload["nextSequence"]=QString::number(sequence);
+        auto stored=rt::store(db,producer);if(!stored)return fail(stored.error());
+    }
+    auto committed=rt::commit(db);return committed?R::success(std::move(result)):R::failure(committed.error());
+}
 DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerPending(int limit){using R=DbResult<QVector<QJsonObject>>;if(!m_impl->owner.verifyAccess(u"retention-producer")||limit<1||limit>256)return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_LIMIT_INVALID"));QSqlQuery q(m_impl->db);q.prepare("SELECT record_bytes FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state='pending' ORDER BY producer_sequence LIMIT ?");q.addBindValue(limit);if(!q.exec())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_PENDING_UNAVAILABLE"));QVector<QJsonObject> rows;while(q.next()){Record r;if(!history::decodeRetentionTaskRecord(q.value(0).toByteArray(),&r)||r.recordType!=u"producerInput"||r.payload["state"]!=QJsonValue("pending"))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_INPUT_INVALID"));rows.append(rt::json(r));}return R::success(rows);}
-DbResult<void> MySqlRetentionTaskRepository::producerRetire(QStringView runId,QStringView inputId,QStringView disposition,QString code){using R=DbResult<void>;if(!m_impl->owner.verifyAccess(u"retention-producer")||(disposition!=u"committed"&&disposition!=u"filtered"&&disposition!=u"rejected"))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_DISPOSITION_INVALID"));auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto fail=[&](DbError e){db.rollback();return R::failure(e);};auto g=history_retention::lockGuard(db);if(!g)return fail(g.error());auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());auto row=rt::find(db,"producerInput",inputId);if(!row)return fail(row.error());if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));if(!row.value())return fail(error(DbErrorCode::NotFound,"RETENTION_PRODUCER_RECEIPT_EXPIRED"));auto p=*head.value(),r=*row.value();if(r.payload["state"]!=QJsonValue("pending")){db.rollback();return r.payload["state"]==QJsonValue(disposition.toString())?R::success():R::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_DISPOSITION_CHANGED"));}const auto seq=r.payload["sequence"].toString().toULongLong();if(seq!=p.payload["retiredThrough"].toString().toULongLong()+1)return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RETIRE_ORDER"));const auto count=p.payload["pendingCount"].toString().toULongLong(),bytes=p.payload["pendingBytes"].toString().toULongLong(),size=quint64(history::encodeRetentionTaskRecord(r).size());if(!count||size>bytes)return fail(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_COUNTER_INVALID"));const auto original=r.payload["sample"].toObject();QJsonObject identity;for(const auto *field:{"executionId","sequence","configRevision","definitionSha256","dependencies"})identity[field]=original[field];++r.rowVersion;r.payload["state"]=disposition.toString();r.payload["errorCode"]=code;r.payload["sample"]=QJsonValue::Null;r.payload["sampleIdentity"]=identity;r.payload["calculatedAt"]=original["calculatedAt"];QSqlQuery receipts(db);if(!receipts.exec("SELECT COUNT(*),COALESCE(SUM(OCTET_LENGTH(record_bytes)),0) FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending'")||!receipts.next())return fail(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));if(receipts.value(0).toULongLong()>=history::RetentionTaskBudget::ProducerReceiptRecords||receipts.value(1).toULongLong()+quint64(history::encodeRetentionTaskRecord(r).size())>history::RetentionTaskBudget::ProducerReceiptBytes)return fail({DbErrorCode::CapacityExceeded,{},"RETENTION_PRODUCER_RECEIPT_BUDGET",true});auto s=rt::store(db,r);if(!s)return fail(s.error());++p.rowVersion;p.payload["retiredThrough"]=QString::number(seq);p.payload["pendingCount"]=QString::number(count-1);p.payload["pendingBytes"]=QString::number(bytes-size);if(disposition==u"rejected"){p.payload["state"]="interrupted";if(p.payload["lastFailureCode"].toString().isEmpty())p.payload["lastFailureCode"]=code;}s=rt::store(db,p);if(!s)return fail(s.error());return rt::commit(db);}
+DbResult<void> MySqlRetentionTaskRepository::producerRetire(QStringView runId,QStringView inputId,QStringView disposition,QString code)
+{
+    return producerRetireBatch(runId,{{inputId.toString(),disposition.toString(),std::move(code)}});
+}
+DbResult<void> MySqlRetentionTaskRepository::producerRetireBatch(
+    QStringView runId,const QVector<ProducerRetirement> &inputs)
+{
+    using R=DbResult<void>;
+    if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId)
+        ||inputs.isEmpty()||inputs.size()>MaximumProducerBatch)
+        return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_BATCH_INVALID"));
+    QSet<QString> ids;
+    for(const auto &input:inputs){
+        if(!event_storage::id(input.inputId)||ids.contains(input.inputId)
+            ||(input.disposition!=u"committed"&&input.disposition!=u"filtered"&&input.disposition!=u"rejected"))
+            return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_DISPOSITION_INVALID"));
+        ids.insert(input.inputId);
+    }
+    auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));
+    const auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
+    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());
+    auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());
+    if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))
+        return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));
+    auto producer=*head.value();quint64 through=producer.payload["retiredThrough"].toString().toULongLong();
+    quint64 count=producer.payload["pendingCount"].toString().toULongLong();
+    quint64 bytes=producer.payload["pendingBytes"].toString().toULongLong();
+    QVector<Record> changed;quint64 receiptBytes=0;std::optional<quint64> previous;
+    for(const auto &input:inputs){
+        auto found=rt::find(db,"producerInput",input.inputId);if(!found)return fail(found.error());
+        if(!found.value())return fail(error(DbErrorCode::NotFound,"RETENTION_PRODUCER_RECEIPT_EXPIRED"));
+        auto record=*found.value();const auto sequence=record.payload["sequence"].toString().toULongLong();
+        if(previous&&sequence!=*previous+1)return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RETIRE_ORDER"));
+        previous=sequence;
+        if(record.payload["state"]!=QJsonValue("pending")){
+            if(record.payload["state"]!=QJsonValue(input.disposition)||record.payload["errorCode"]!=QJsonValue(input.errorCode))
+                return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_DISPOSITION_CHANGED"));
+            continue;
+        }
+        if(sequence!=through+1)return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RETIRE_ORDER"));
+        const auto size=quint64(history::encodeRetentionTaskRecord(record).size());
+        if(!count||size>bytes)return fail(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_COUNTER_INVALID"));
+        const auto original=record.payload["sample"].toObject();QJsonObject identity;
+        for(const auto *field:{"executionId","sequence","configRevision","definitionSha256","dependencies"})identity[field]=original[field];
+        ++record.rowVersion;record.payload["state"]=input.disposition;record.payload["errorCode"]=input.errorCode;
+        record.payload["sample"]=QJsonValue::Null;record.payload["sampleIdentity"]=identity;record.payload["calculatedAt"]=original["calculatedAt"];
+        const auto encoded=history::encodeRetentionTaskRecord(record);
+        if(encoded.isEmpty())return fail(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_INPUT_INVALID"));
+        receiptBytes+=quint64(encoded.size());changed.append(std::move(record));--count;bytes-=size;++through;
+        if(input.disposition==u"rejected"){
+            producer.payload["state"]="interrupted";
+            if(producer.payload["lastFailureCode"].toString().isEmpty())producer.payload["lastFailureCode"]=input.errorCode;
+        }
+    }
+    if(changed.isEmpty()){db.rollback();return R::success();}
+    QSqlQuery receipts(db);
+    if(!receipts.exec("SELECT COUNT(*),COALESCE(SUM(OCTET_LENGTH(record_bytes)),0) FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending'")||!receipts.next())
+        return fail(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));
+    const auto retainedCount=receipts.value(0).toULongLong(),retainedBytes=receipts.value(1).toULongLong();receipts.finish();
+    if(retainedCount+quint64(changed.size())>history::RetentionTaskBudget::ProducerReceiptRecords
+        ||retainedBytes>history::RetentionTaskBudget::ProducerReceiptBytes
+        ||receiptBytes>history::RetentionTaskBudget::ProducerReceiptBytes-retainedBytes)
+        return fail({DbErrorCode::CapacityExceeded,{},"RETENTION_PRODUCER_RECEIPT_BUDGET",true});
+    for(const auto &record:changed){auto stored=rt::store(db,record);if(!stored)return fail(stored.error());}
+    ++producer.rowVersion;producer.payload["retiredThrough"]=QString::number(through);
+    producer.payload["pendingCount"]=QString::number(count);producer.payload["pendingBytes"]=QString::number(bytes);
+    auto stored=rt::store(db,producer);if(!stored)return fail(stored.error());return rt::commit(db);
+}
+DbResult<QJsonObject> MySqlRetentionTaskRepository::producerState(QStringView runId)
+{
+    if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId))
+        return Result::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RUN_INVALID"));
+    auto head=rt::find(m_impl->db,"producer",u"calculated-history",false);
+    if(!head)return Result::failure(head.error());
+    if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))
+        return Result::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));
+    return Result::success(rt::json(*head.value()));
+}
 DbResult<void> MySqlRetentionTaskRepository::producerAdvance(QStringView runId,realtime::UtcInstant minimum,bool seal){using R=DbResult<void>;if(!m_impl->owner.verifyAccess(u"retention-producer"))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_THREAD_INVALID"));auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto fail=[&](DbError e){db.rollback();return R::failure(e);};auto g=history_retention::lockGuard(db);if(!g)return fail(g.error());auto head=rt::find(db,"producer",u"calculated-history");if(!head)return fail(head.error());if(!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString()))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));auto p=*head.value();if(p.payload["pendingCount"]!=QJsonValue("0")||p.payload["pendingBytes"]!=QJsonValue("0")||p.payload["nextSequence"].toString().toULongLong()!=p.payload["retiredThrough"].toString().toULongLong()+1)return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_PENDING"));if(rt::before(minimum,rt::instant(p.payload["minimumAcceptedAt"])))return fail(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_WATERMARK_REVERSED"));++p.rowVersion;p.payload["minimumAcceptedAt"]=rt::at(minimum);if(p.payload["state"]!=QJsonValue("interrupted")&&p.payload["state"]!=QJsonValue("archived")){p.payload["protectedFrom"]=rt::at(minimum);p.payload["state"]=seal?"sealed":"running";p.payload["unclean"]=!seal;}auto s=rt::store(db,p);if(!s)return fail(s.error());return rt::commit(db);}
 DbResult<void> MySqlRetentionTaskRepository::producerFault(QStringView runId,QString code){using R=DbResult<void>;auto &db=m_impl->db;if(!m_impl->owner.verifyAccess(u"retention-producer")||!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto g=history_retention::lockGuard(db);if(!g){db.rollback();return g;}auto head=rt::find(db,"producer",u"calculated-history");if(!head||!head.value()||head.value()->payload["runId"]!=QJsonValue(runId.toString())){db.rollback();return R::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RUN_CHANGED"));}auto p=*head.value();const auto minimum=rt::at({std::numeric_limits<qint64>::min(),0});if(p.payload["state"]==QJsonValue("interrupted")&&p.payload["protectedFrom"]==QJsonValue(minimum)&&!p.payload["lastFailureCode"].toString().isEmpty()){db.rollback();return R::success();}++p.rowVersion;p.payload["state"]="interrupted";p.payload["unclean"]=true;if(p.payload["lastFailureCode"].toString().isEmpty())p.payload["lastFailureCode"]=code;p.payload["protectedFrom"]=rt::at({std::numeric_limits<qint64>::min(),0});auto s=rt::store(db,p);if(!s){db.rollback();return s;}return rt::commit(db);}
 DbResult<void> MySqlRetentionTaskRepository::pin(QString id,const Target &t,QString kind,QString owner,QJsonValue from,QJsonValue through){using R=DbResult<void>;Record pin{"fixedPin",id,t,1,{{"ownerKind",kind},{"ownerId",owner},{"state","active"},{"from",from},{"through",through},{"createdAt",rt::stamp()}}};if(!m_impl->owner.verifyAccess(u"retention-pin")||!history::validateRetentionTaskRecord(pin))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PIN_INVALID"));auto &db=m_impl->db;if(!db.transaction())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_BEGIN_FAILED"));auto g=history_retention::lockGuard(db);if(!g){db.rollback();return g;}auto old=rt::find(db,"fixedPin",id);if(!old){db.rollback();return R::failure(old.error());}if(old.value()){const auto &p=*old.value();const bool same=history::retentionTargetKey(p.target)==history::retentionTargetKey(t)&&p.payload["ownerKind"]==QJsonValue(kind)&&p.payload["ownerId"]==QJsonValue(owner)&&p.payload["from"]==from&&p.payload["through"]==through&&p.payload["state"]==QJsonValue("active");db.rollback();return same?R::success():R::failure(error(DbErrorCode::Conflict,"RETENTION_PIN_ID_CONFLICT"));}auto s=rt::store(db,pin);if(!s){db.rollback();return s;}return rt::commit(db);}

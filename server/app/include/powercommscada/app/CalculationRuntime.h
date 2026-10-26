@@ -54,6 +54,9 @@ private:
     QTimer m_reloadTimer,m_expiryTimer;
     QElapsedTimer m_clock;
     QHash<QString,rules::CalculationConfiguration> m_configs;
+    // Physical leaves from every definition, including definitions referenced
+    // by other calculations. Retired together with the loaded configuration.
+    QHash<QString,QHash<QString,QSet<QString>>> m_dependencies;
     QHash<QString,QHash<QString,rules::CalculationObservation>> m_inputs;
     QHash<QString,QHash<QString,rules::CalculationResult>> m_results;
     QHash<QString,QString> m_baselines;

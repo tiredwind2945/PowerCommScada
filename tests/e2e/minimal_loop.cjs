@@ -62,6 +62,45 @@ async function main() {
     assert.equal(response.status, 200, `fixture ${action}`);
     return response.json();
   };
+  const mixed = process.env.POWERCOMMSCADA_LOOP_AUX_MIXED === "1";
+  let mixedCleanup, interrupted = false;
+  const cleanupMixed = () => mixedCleanup ??= (async () => {
+    let browserClosed = !browser;
+    if (browser) { await browser.close().catch(() => {}); browserClosed = !browser.isConnected(); }
+    const waitFixture = async milliseconds => {
+      if (fixture && fixture.exitCode === null && fixture.signalCode === null)
+        await Promise.race([once(fixture, "exit"), delay(milliseconds, undefined, {ref:false})]);
+    };
+    if (fixture && fixture.exitCode === null && fixture.signalCode === null) {
+      if (info) { try { await control("quit"); } catch {} }
+      await waitFixture(25000);
+      if (fixture.exitCode === null && fixture.signalCode === null) {
+        fixture.kill("SIGTERM"); await waitFixture(3000);
+      }
+      if (fixture.exitCode === null && fixture.signalCode === null) {
+        fixture.kill("SIGKILL"); await waitFixture(3000);
+      }
+    }
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => proxy.close(resolve));
+    const fixtureStopped = Boolean(fixture && (fixture.exitCode !== null || fixture.signalCode !== null));
+    const fixtureExitedNormally = fixture?.exitCode === 0 && fixture?.signalCode === null;
+    const fixtureFilesDeleted = Boolean(info?.certificate && !fs.existsSync(path.dirname(info.certificate)));
+    const receipt = {schemaVersion:1, browserClosed, fixtureStopped, fixtureExitedNormally,
+      fixtureFilesDeleted, interrupted,
+      cleanupCompleted:browserClosed && fixtureStopped && fixtureExitedNormally && fixtureFilesDeleted};
+    const filename = process.env.POWERCOMMSCADA_LOOP_RTDB_EVIDENCE;
+    if (filename) {
+      fs.mkdirSync(path.dirname(filename), {recursive:true});
+      fs.writeFileSync(`${filename}.runtime-cleanup.json`, JSON.stringify(receipt,null,2)+"\n", {flag:"wx",mode:0o600});
+    }
+    if (!receipt.cleanupCompleted) throw new Error("Mixed runtime cleanup incomplete; inspect cleanup receipt");
+  })();
+  const terminateMixed = () => {
+    interrupted = true;
+    cleanupMixed().then(() => process.exit(143), error => {console.error(error.message);process.exit(143);});
+  };
+  if (mixed) process.once("SIGTERM", terminateMixed);
   try {
     fixture = spawn(process.argv[2], [], {
       env: {...process.env, POWERCOMMSCADA_LOOP_ORIGIN: origin,
@@ -402,6 +441,13 @@ async function main() {
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#draft-point-history-source").selectOption("events");
     const createdPoint = await clickApi("#draft-point-create", "/api/v1/draft-points", "POST", [201]);
+    if (process.env.POWERCOMMSCADA_LOOP_AUX_MIXED === "1") {
+      await require("./auxiliary_mixed_scenario.cjs").run({page,context,browser,origin,login,loginPassword,
+        createdPoint,clickApi,showPublication,readPublication,readPoint,status,control,until,
+        openDetails,enterRestoredWorkspace});
+      assert.deepEqual(pageErrors,[]);
+      return;
+    }
     if (process.env.POWERCOMMSCADA_LOOP_RTDB_POINTS) {
       await require("./auxiliary_rtdb_scenario.cjs").run({page,context,origin,login,createdPoint,clickApi,
         showPublication,readPublication,readPoint,status,control,until,openDetails,
@@ -1382,7 +1428,8 @@ async function main() {
       || process.env.POWERCOMMSCADA_PROJECT_TEMPLATE_ARTIFACT_DIR
       || process.env.POWERCOMMSCADA_CALCULATION_ARTIFACT_DIR
       || process.env.POWERCOMMSCADA_OBSERVATION_MONO_ARTIFACT_DIR
-      || process.env.POWERCOMMSCADA_HISTORY_GOVERNANCE_ARTIFACT_DIR;
+      || process.env.POWERCOMMSCADA_HISTORY_GOVERNANCE_ARTIFACT_DIR
+      || (mixed && `${process.env.POWERCOMMSCADA_LOOP_RTDB_EVIDENCE}.diagnostics`);
     if(scopeArtifacts){
       fs.mkdirSync(scopeArtifacts,{recursive:true});
       // Preserve the complete local service diagnostics before the disposable
@@ -1405,6 +1452,22 @@ async function main() {
     if (info && fs.existsSync(info.secondaryForwardLog)) console.error(fs.readFileSync(info.secondaryForwardLog, "utf8").slice(-10000));
     throw error;
   } finally {
+    if (mixed) {
+      // Keep stage timings from successful runs too, before the private
+      // fixture deletes its logs. Existing failure evidence stays untouched.
+      try {
+        const diagnosticDir = `${process.env.POWERCOMMSCADA_LOOP_RTDB_EVIDENCE}.diagnostics`;
+        fs.mkdirSync(diagnosticDir, {recursive: true});
+        for (const [field, name] of [['scadaLog', 'scada.log'], ['forwardLog', 'forward.log']]) {
+          const destination = path.join(diagnosticDir, name);
+          if (info?.[field] && fs.existsSync(info[field]) && !fs.existsSync(destination))
+            fs.copyFileSync(info[field], destination);
+        }
+      } finally {
+        await cleanupMixed();
+        process.removeListener("SIGTERM", terminateMixed);
+      }
+    } else {
     if (browser) await browser.close();
     if (fixture && fixture.exitCode === null) {
       if (info) {
@@ -1416,6 +1479,7 @@ async function main() {
     }
     for (const socket of sockets) socket.destroy();
     await new Promise(resolve => proxy.close(resolve));
+    }
   }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

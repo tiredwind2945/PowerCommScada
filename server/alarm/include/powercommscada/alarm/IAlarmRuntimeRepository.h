@@ -9,6 +9,13 @@
 
 namespace powercommscada::alarm {
 
+struct AlarmRuntimeWrite {
+    AlarmRuntimeRecord candidate;
+    quint64 expectedRowVersion = 0;
+    std::optional<AlarmTransition> transition;
+};
+inline constexpr qsizetype MaximumAlarmAtomicWrites = 32;
+
 class IAlarmRuntimeRepository
 {
 public:
@@ -48,6 +55,21 @@ public:
     virtual persistence::DbResult<void> replaceState(
         const AlarmRuntimeRecord &candidate, quint64 expectedRowVersion,
         const std::optional<AlarmTransition> &transition) = 0;
+    // An adapter must explicitly opt in to atomic groups. The compatibility
+    // path accepts one write only; sequential writes are not an atomic group.
+    // Groups use one project/revision/node and at most one write per rule, so
+    // each persisted head/digest proves the complete candidate and transition.
+    // Repeated samples of one rule must be split without merging their values.
+    virtual qsizetype maximumAtomicWrites() const { return 1; }
+    virtual persistence::DbResult<void> replaceStatesGuarded(
+        const QVector<AlarmRuntimeWrite> &writes, const std::function<bool()> &current = {})
+    {
+        if (writes.size() != 1) return persistence::DbResult<void>::failure({
+            persistence::DbErrorCode::CapacityExceeded, QStringLiteral("告警原子组容量无效"),
+            QStringLiteral("ALARM_ATOMIC_GROUP_LIMIT"), false});
+        const auto &write = writes.first();
+        return replaceStateGuarded(write.candidate, write.expectedRowVersion, write.transition, current);
+    }
 };
 
 } // namespace powercommscada::alarm

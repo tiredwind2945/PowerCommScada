@@ -9,6 +9,8 @@
 
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTest>
 
 using namespace powercommscada;
@@ -20,6 +22,7 @@ class MySqlAlarmRuleTest final : public QObject
     Q_OBJECT
 private slots:
     void mmsSourceKindFiltering();
+    void listDecodeCacheStillReadsExactSqlRowsAndRejectsChangedEvidence();
     void draftCasSourceReferencesImmutablePublicationInheritanceAndRestart();
 };
 void MySqlAlarmRuleTest::mmsSourceKindFiltering()
@@ -50,6 +53,110 @@ void MySqlAlarmRuleTest::mmsSourceKindFiltering()
     input.enabled=false;QVERIFY(!alarm_mms_private::matches(rule,input));input.enabled=true;
     input.sourceProtocol="iec104";QVERIFY(!alarm_mms_private::matches(rule,input));input.sourceProtocol="iec61850";
     input.bindingId="other";QVERIFY(!alarm_mms_private::matches(rule,input));
+}
+void MySqlAlarmRuleTest::listDecodeCacheStillReadsExactSqlRowsAndRejectsChangedEvidence()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_alarm_rule_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable alarm-rule MySQL database is required");
+    MySqlProbeConfig config;
+    config.host="127.0.0.1"; config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    config.databaseName=database; config.username="root";
+    const auto migrations=loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection=config;
+    options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";
+    options.actor="alarm-rule-cache-test"; options.backupConfirmed=true;
+    QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    auto projects=MySqlProjectRepository::connect(config,{}); QVERIFY(projects);
+    project::Project p; p.projectId="alarm-cache-project"; p.name="规则解码缓存";
+    p.status=project::ProjectStatus::PendingActivation; QVERIFY(projects.value()->create(p));
+    auto revisions=MySqlProjectRevisionRepository::connect(config,{}); QVERIFY(revisions);
+    project::ProjectRevision revision; revision.projectId=p.projectId; revision.revisionId="alarm-cache-revision";
+    QVERIFY(revisions.value()->createDraft(revision,1,0));
+    auto connected=MySqlAlarmRuleRepository::connect(config,{}); QVERIFY(connected);
+    auto repository=connected.takeValue();
+    alarm::AlarmRule rule; rule.projectId=p.projectId; rule.configRevision=revision.revisionId;
+    rule.ruleId="status-1"; rule.ruleVersion="v1"; rule.nodeId="node-1";
+    rule.pointId="point-1"; rule.bindingId="binding-1"; rule.channelId="channel-1";
+    const auto conditions=[](const alarm::AlarmRule &value) {
+        auto object=QJsonDocument::fromJson(alarm::encodeAlarmRule(value)).object();
+        for(const auto *field:{"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})object.remove(field);
+        return QJsonDocument(object).toJson(QJsonDocument::Compact);
+    };
+    QVERIFY(alarm::validateAlarmRule(rule));
+    const auto fixtureName=QStringLiteral("alarm-rule-decode-cache-fixture");
+    {
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",fixtureName);
+        fixture.setHostName(config.host); fixture.setPort(config.port); fixture.setDatabaseName(database);
+        QVERIFY(fixture.open(config.username,{})); QSqlQuery query(fixture);
+        // Controlled SQL rows exercise list decoding and corruption detection;
+        // they do not represent an authorized publication or runtime source.
+        query.prepare("INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES (?,?,?,?,?,?,?,1,1,?)");
+        for(const auto &value:{rule.configRevision,rule.ruleId,rule.nodeId,rule.ruleVersion,rule.pointId,rule.bindingId,rule.channelId})query.addBindValue(value);
+        query.addBindValue(conditions(rule)); QVERIFY(query.exec()); query.finish();
+        auto listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().size(),1);
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed);
+        QCOMPARE(alarm::alarmRuleFingerprint(listed.value().first().rule),alarm::alarmRuleFingerprint(rule));
+        const auto replaceConditions=[&](const QByteArray &bytes) {
+            query.prepare("UPDATE project_alarm_rules SET conditions_json=? WHERE revision_id='alarm-cache-revision'");
+            query.addBindValue(bytes); const bool changed=query.exec(); query.finish(); return changed;
+        };
+        // Even unchanged row versions cannot hide changed condition bytes.
+        rule.booleanValue=false; const auto changedConditions=conditions(rule);
+        QVERIFY(replaceConditions(changedConditions)); listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed);
+        QVERIFY(!listed.value().first().rule.booleanValue); QCOMPARE(listed.value().first().rowVersion,quint64(1));
+        QVERIFY(query.exec("UPDATE project_alarm_rules SET node_id='node-2',rule_version='v2',point_id='point-2',binding_id='binding-2',channel_id='channel-2',enabled=0,row_version=2 WHERE revision_id='alarm-cache-revision'")); query.finish();
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed);
+        const auto changed=listed.value().first(); QVERIFY(!changed.enabled); QCOMPARE(changed.rowVersion,quint64(2));
+        QCOMPARE(changed.rule.nodeId,QString("node-2")); QCOMPARE(changed.rule.ruleVersion,QString("v2"));
+        QCOMPARE(changed.rule.pointId,QString("point-2")); QCOMPARE(changed.rule.bindingId,QString("binding-2"));
+        QCOMPARE(changed.rule.channelId,QString("channel-2")); rule=changed.rule;
+        // A valid prior entry never masks malformed JSON or broken dependencies.
+        QVERIFY(replaceConditions("{")); auto invalid=repository->list(p.projectId,revision.revisionId); QVERIFY(!invalid);
+        QCOMPARE(invalid.error().diagnosticCode,QString("MYSQL_ALARM_RULE_INVALID"));
+        QVERIFY(replaceConditions(changedConditions)); QVERIFY(repository->list(p.projectId,revision.revisionId));
+        auto dangling=rule; dangling.severity="warning";
+        dangling.inhibition=alarm::AlarmInhibition{"missing-rule","missing-point","missing-binding","missing-channel"};
+        QVERIFY(alarm::validateAlarmRule(dangling)); QVERIFY(replaceConditions(conditions(dangling)));
+        invalid=repository->list(p.projectId,revision.revisionId); QVERIFY(!invalid);
+        QCOMPARE(invalid.error().diagnosticCode,QString("ALARM_INHIBITION_INVALID"));
+        QVERIFY(replaceConditions(changedConditions)); QVERIFY(repository->list(p.projectId,revision.revisionId));
+        // Count, ordering, identifiers and the query key all participate.
+        QVERIFY(query.exec("INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) SELECT revision_id,'a-first',node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json FROM project_alarm_rules WHERE revision_id='alarm-cache-revision' AND rule_id='status-1'")); query.finish();
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().size(),2);
+        QCOMPARE(listed.value().first().rule.ruleId,QString("a-first"));
+        QVERIFY(query.exec("UPDATE project_alarm_rules SET rule_id='0-first' WHERE revision_id='alarm-cache-revision' AND rule_id='status-1'")); query.finish();
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().first().rule.ruleId,QString("0-first"));
+        QVERIFY(query.exec("DELETE FROM project_alarm_rules WHERE revision_id='alarm-cache-revision' AND rule_id='a-first'")); query.finish();
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().size(),1);
+        auto empty=repository->list(u"other-project",revision.revisionId); QVERIFY(empty); QVERIFY(empty.value().isEmpty());
+        empty=repository->list(p.projectId,u"other-revision"); QVERIFY(empty); QVERIFY(empty.value().isEmpty());
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().size(),1);
+        // Calculated sources require SQL NULL; an empty string must miss the
+        // cache and fail even though both convert to an empty QString.
+        rule.ruleId="0-first"; rule.nodeId.clear(); rule.bindingId.clear(); rule.channelId.clear(); rule.severity="warning";
+        rule.calculation=alarm::AlarmRule::CalculationSource{QString(64,'a'),{"source-dependency"}};
+        QVERIFY(alarm::validateAlarmRule(rule));
+        query.prepare("UPDATE project_alarm_rules SET node_id=NULL,binding_id=NULL,channel_id=NULL,conditions_json=? WHERE revision_id='alarm-cache-revision'");
+        query.addBindValue(conditions(rule)); QVERIFY(query.exec()); query.finish();
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QVERIFY(listed.value().first().rule.calculation);
+        QVERIFY(repository->list(p.projectId,revision.revisionId));
+        QVERIFY(query.exec("UPDATE project_alarm_rules SET node_id='' WHERE revision_id='alarm-cache-revision'")); query.finish();
+        invalid=repository->list(p.projectId,revision.revisionId); QVERIFY(!invalid);
+        QCOMPARE(invalid.error().diagnosticCode,QString("CALCULATED_ALARM_SOURCE_INVALID"));
+        QVERIFY(query.exec("UPDATE project_alarm_rules SET node_id=NULL WHERE revision_id='alarm-cache-revision'")); query.finish();
+        QVERIFY(repository->list(p.projectId,revision.revisionId));
+        // A warm decode cache cannot satisfy the query when SQL is unavailable.
+        QVERIFY(query.exec("RENAME TABLE project_alarm_rules TO alarm_rule_cache_temporarily_hidden")); query.finish();
+        const auto unavailable=repository->list(p.projectId,revision.revisionId);
+        const bool restored=query.exec("RENAME TABLE alarm_rule_cache_temporarily_hidden TO project_alarm_rules"); query.finish();
+        QVERIFY(restored); QVERIFY(!unavailable);
+        QCOMPARE(unavailable.error().diagnosticCode,QString("MYSQL_ALARM_RULE_LIST_FAILED"));
+        listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().size(),1);
+        fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureName);
 }
 void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritanceAndRestart()
 {

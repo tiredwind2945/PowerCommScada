@@ -39,12 +39,19 @@ RecoveryObservationInputPersister createMySqlRecoveryObservationPersister(const 
     };
 }
 ValidatedRecoveryObservationPersister createMySqlValidatedRecoveryObservationPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed){
+    auto persist=createMySqlRecoveryObservationGroupPersister(settings,std::move(secrets),std::move(committed));
+    if(!persist)return {};
+    return [persist=std::move(persist)](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch){
+        return persist(PowerComm::ForwardWire::Recovery::ValidatedGroup(batch));
+    };
+}
+ValidatedRecoveryObservationGroupPersister createMySqlRecoveryObservationGroupPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed){
     if(!settings.enabled||!secrets)return {};
     auto state=std::make_shared<InputWorkerState>();
-    return [settings,secrets=std::move(secrets),committed=std::move(committed),state](const PowerComm::ForwardWire::Recovery::ValidatedBatch &input)->RecoveryObservationInputResult{
+    return [settings,secrets=std::move(secrets),committed=std::move(committed),state](const PowerComm::ForwardWire::Recovery::ValidatedGroup &input)->RecoveryObservationInputResult{
         QElapsedTimer timing;const bool timed=inputTiming().isDebugEnabled();if(timed)timing.start();
         if(!settings.enabled||!secrets){observationRejected("configuration");return std::nullopt;}
-        const auto &batch=input.object();
+        const auto &batch=input.frames().first().object();
         const auto receivedNanos=timed?timing.nsecsElapsed():0;
         if(!state->repositories.hasLocalData())state->repositories.setLocalData(new InputWorkerRepositories);
         auto &worker=*state->repositories.localData();
@@ -60,7 +67,7 @@ ValidatedRecoveryObservationPersister createMySqlValidatedRecoveryObservationPer
         worker.credentialFingerprint=fingerprint;
         const auto connectedNanos=timed?timing.nsecsElapsed():0;
         QHash<QString,QHash<QString,integration::forward_::PublishedInputBinding>> originals;
-        const auto rows=batch["records"].toArray();
+        const auto &rows=input.records();
         for(const auto &v:rows){const auto r=v.toObject(),ctx=r["context"].toObject();const auto revision=ctx["configRevision"].toString();
             if(!originals.contains(revision)){auto bindings=worker.points->publishedForwardInputBindings(batch["projectId"].toString(),revision,batch["nodeId"].toString(),true);if(!bindings){
                 if(bindings.error().diagnosticCode==QStringLiteral("POINT_REVISION_NOT_ACTIVE")){
@@ -86,10 +93,12 @@ ValidatedRecoveryObservationPersister createMySqlValidatedRecoveryObservationPer
             }else{observationRejected("unsupported_source_protocol");return std::nullopt;}
         }
         const auto validatedNanos=timed?timing.nsecsElapsed():0;
-        const auto receipt=worker.inbox->persist(batch["streamId"].toString(),rows);if(!receipt){observationRejected("inbox_persist",receipt.error().diagnosticCode);return std::nullopt;}
+        const auto receipt=worker.inbox->persistGroup(input);if(!receipt){observationRejected("inbox_persist",receipt.error().diagnosticCode);return std::nullopt;}
         const auto persistedNanos=timed?timing.nsecsElapsed():0;
-        if(committed&&!committed(batch)){observationRejected("live_consumer");return std::nullopt;}
-        if(timed)qCDebug(inputTiming)<<"RECOVERY_INPUT_TIMING"<<"records"<<rows.size()
+        // The consumer retains its original single-frame budget and FIFO. An
+        // uncertain/failed handoff cannot acknowledge any part of this group.
+        if(committed)for(const auto &frame:input.frames())if(!committed(frame.object())){observationRejected("live_consumer");return std::nullopt;}
+        if(timed)qCDebug(inputTiming)<<"RECOVERY_INPUT_TIMING"<<"frames"<<input.frameCount()<<"records"<<rows.size()
             <<"handoff_us"<<receivedNanos/1000<<"connect_us"<<(connectedNanos-receivedNanos)/1000<<"validate_us"<<(validatedNanos-connectedNanos)/1000
             <<"persist_us"<<(persistedNanos-validatedNanos)/1000<<"consumer_us"<<(timing.nsecsElapsed()-persistedNanos)/1000;
         reset.success=true;return receipt.value();

@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QProcess>
 #include <QSignalSpy>
@@ -50,6 +51,10 @@ private slots:
     void receiptGroupCommitsOnlyAfterAllPrefixesValidate();
     void senderPassesConfirmedRowsBeforeLocalPruneAndReconnects();
     void senderWindowAndCumulativeReceipts();
+    void senderSnapshotAdmissionChecksCurrentTailAndCapture();
+    void senderSnapshotAdmissionAcceptsClockFenceBeyondLastRawInput();
+    void senderSnapshotAdmissionWithContinuousInputAndDelayedReceipts();
+    void senderSnapshotPriorityRereadsAnOutstandingPage();
     void senderRejectsLegacyTransport();
     void senderSendFailureRetainsOriginals();
     void senderDeferralPreservesBytesAndOtherCaptures();
@@ -58,7 +63,12 @@ private slots:
     void suspendedSenderDrainsOnlyItsOldWindow();
     void pendingByteBudgetRejectsAndReleasesCredits();
     void capacityAccountingSurvivesReceiptsAndRestart();
+    void explicitRetentionBudgetKeepsMemoryBoundsAndAccountsPhysicalPages();
+    void smallerRetentionBudgetKeepsExistingDatabasePageHeadroom();
+    void smallerRetentionBudgetPreservesBacklog_data();
+    void smallerRetentionBudgetPreservesBacklog();
     void capacityAndInvalidInputCloseCaptureWithGap();
+    void capacityGapSurvivesRestartWithoutLosingPrefix();
     void processKillCreatesInterruptionGap();
     void stoppedBackupRestorePreservesCompleteEvidence();
     void validationRejectsLossyValuesAndClockForms();
@@ -177,6 +187,136 @@ void DurableObservationTests::senderWindowAndCumulativeReceipts(){
     QCOMPARE(sent[4]["records"].toArray().first().toObject()["sequence"].toString().toULongLong(),end(sent[3]));
     QVERIFY(!sender.acknowledge(R::receipt(sent[0],"stale",end(sent[0]))));
     sender.suspend();
+}
+void DurableObservationTests::senderSnapshotAdmissionChecksCurrentTailAndCapture(){
+    QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("snapshot-tail.db")));
+    const auto stream=begin(q);QVERIFY(!stream.isEmpty());QSignalSpy stored(&q,&DurableObservationQueue::stored);
+    QVERIFY(q.observe(point(),10,100));QTRY_COMPARE(stored.size(),1);
+    PowerCommForwarder::Scada::ForwardWelcome welcome;welcome.nodeId="node-1";welcome.instanceId="instance-1";
+    welcome.sessionEpoch=7;welcome.maxBatchBytes=1024*1024;welcome.expectedConfigRevisions.insert("project-1","revision-1");
+    welcome.negotiatedCapabilities={R::TransportCapability,"recoveryObservationsV1"};QList<QJsonObject> sent;
+    PowerCommForwarder::Scada::ManagedObservationSender sender(&q,welcome,"project-1",[&](QByteArrayView bytes){sent.append(QJsonDocument::fromJson(bytes.toByteArray()).object());return true;});
+    QTRY_COMPARE(sent.size(),1);sender.pauseTransport(true);
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",10));
+    const auto ack=R::receipt(sent[0],"checkpoint-tail",3);auto wrong=ack;wrong["sessionEpoch"]="8";
+    QVERIFY(!sender.acknowledge(wrong));QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",10));
+    QVERIFY(sender.acknowledge(ack));const auto status=q.status();
+    QVERIFY(sender.snapshotTailWithinBudget(status,u"capture-1",10));
+    QVERIFY(sender.snapshotTailWithinBudget(status,u"capture-1",1034));
+    QVERIFY(!sender.snapshotTailWithinBudget(status,u"capture-1",1035));
+    // Clock fences may acknowledge a global Store position ahead of the last
+    // raw input. Non-input derived updates create no raw input debt.
+    QVERIFY(sender.snapshotTailWithinBudget(status,u"capture-1",0));
+    auto changed=status;changed["nextSequence"]="1027";changed["pendingWrites"]=1024;
+    QVERIFY(sender.snapshotTailWithinBudget(changed,u"capture-1",1034));
+    changed["nextSequence"]="1028";QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));
+    for(const auto &next:{QString("2"),QString("0"),QString("03"),QString("+3"),QString("-3"),QString("18446744073709551616")}){
+        changed=status;changed["nextSequence"]=next;QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));}
+    changed=status;changed["nextSequence"]=3;QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));
+    for(const auto &pending:{QJsonValue(-1),QJsonValue(1025),QJsonValue(0.5),QJsonValue("0"),QJsonValue(QJsonValue::Null)}){
+        changed=status;changed["pendingWrites"]=pending;QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));}
+    changed=status;changed["ready"]=false;QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));
+    changed=status;changed["captureActive"]=false;QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));
+    changed=status;changed["recordSchemaVersion"]=2;QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));
+    changed=status;changed["streamId"]="wrong-stream";QVERIFY(!sender.snapshotTailWithinBudget(changed,u"capture-1",10));
+    QVERIFY(!sender.snapshotTailWithinBudget(status,u"capture-2",10));
+    QVERIFY(!sender.snapshotTailWithinBudget(status,{},10));
+    // An input after a large gap of non-input Store events waits for its own
+    // receipt, even though the SQLite tail contains only one extra record.
+    QVERIFY(q.observe(point(),5000,200));QTRY_COMPARE(stored.size(),2);
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",5000));
+    sender.pauseTransport(false);QTRY_COMPARE(sent.size(),2);sender.pauseTransport(true);
+    QVERIFY(sender.acknowledge(R::receipt(sent[1],"checkpoint-new-input",4)));
+    QVERIFY(sender.snapshotTailWithinBudget(q.status(),u"capture-1",5000));
+    q.invalidate("captureStopped");QTRY_VERIFY(!q.status()["captureActive"].toBool());
+    auto nextContext=context();nextContext["captureId"]="capture-2";nextContext["monotonicEpoch"]="epoch-2";
+    QSignalSpy started(&q,&DurableObservationQueue::captureStarted);QVERIFY(q.beginCapture(nextContext,1));QTRY_COMPARE(started.size(),1);
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-2",0));
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",0));
+    sender.suspend();QVERIFY(!sender.snapshotTailWithinBudget(status,u"capture-1",10));
+    welcome.sessionEpoch=8;PowerCommForwarder::Scada::ManagedObservationSender replacement(&q,welcome,"project-1",[](QByteArrayView){return true;});
+    replacement.pauseTransport(true);QVERIFY(!replacement.snapshotTailWithinBudget(status,u"capture-1",10));
+    QVERIFY(!replacement.acknowledge(ack));replacement.suspend();
+}
+void DurableObservationTests::senderSnapshotAdmissionAcceptsClockFenceBeyondLastRawInput(){
+    QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("snapshot-fence.db")));
+    QVERIFY(!begin(q,2).isEmpty());QSignalSpy stored(&q,&DurableObservationQueue::stored);
+    QVERIFY(q.observe(point(),9,100000000));QVERIFY(q.fence(proof(),4096,200000000));QTRY_COMPARE(stored.size(),2);
+    PowerCommForwarder::Scada::ForwardWelcome welcome;welcome.nodeId="node-1";welcome.instanceId="instance-1";
+    welcome.sessionEpoch=7;welcome.maxBatchBytes=1024*1024;welcome.expectedConfigRevisions.insert("project-1","revision-1");
+    welcome.negotiatedCapabilities={R::TransportCapability,"recoveryObservationsV1","recoveryObservationsV2"};QList<QJsonObject> sent;
+    PowerCommForwarder::Scada::ManagedObservationSender sender(&q,welcome,"project-1",[&](QByteArrayView bytes){sent.append(QJsonDocument::fromJson(bytes.toByteArray()).object());return true;});
+    QTRY_COMPARE(sent.size(),1);QVERIFY(R::batch(sent[0]));
+    const auto tail=sent[0]["records"].toArray().last().toObject();
+    QCOMPARE(tail["kind"],QJsonValue("clockFence"));QCOMPARE(tail["storeSequence"],QJsonValue("4096"));
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",9));
+    QVERIFY(sender.acknowledge(R::receipt(sent[0],"checkpoint-fence",4)));
+    QVERIFY(sender.snapshotTailWithinBudget(q.status(),u"capture-1",9));sender.suspend();
+}
+void DurableObservationTests::senderSnapshotAdmissionWithContinuousInputAndDelayedReceipts(){
+    QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("moving-tail.db")));
+    QVERIFY(!begin(q).isEmpty());QSignalSpy stored(&q,&DurableObservationQueue::stored);
+    quint64 inputStore=0;for(int part=0;part<2;++part){QVector<DurableObservationQueue::Observation> batch;
+        for(int i=0;i<1024;++i){++inputStore;batch.append({point(),inputStore,inputStore*100});}
+        QVERIFY(q.observeBatch(batch));QTRY_COMPARE(stored.size(),(part+1)*1024);}
+    PowerCommForwarder::Scada::ForwardWelcome welcome;welcome.nodeId="node-1";welcome.instanceId="instance-1";
+    welcome.sessionEpoch=7;welcome.maxBatchBytes=1024*1024;welcome.expectedConfigRevisions.insert("project-1","revision-1");
+    welcome.negotiatedCapabilities={R::TransportCapability,"recoveryObservationsV1"};QList<QJsonObject> sent;
+    PowerCommForwarder::Scada::ManagedObservationSender sender(&q,welcome,"project-1",[&](QByteArrayView bytes){sent.append(QJsonDocument::fromJson(bytes.toByteArray()).object());return true;});
+    QTRY_COMPARE(sent.size(),3);
+    const auto end=[](const QJsonObject &b){return b["records"].toArray().last().toObject()["sequence"].toString().toULongLong()+1;};
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",inputStore));
+    int productionTicks=0,receiptTicks=0;bool writesOk=true,receiptsOk=true,admittedWithDebt=false;
+    auto produce=[&]{QVector<DurableObservationQueue::Observation> batch;
+        for(int i=0;i<16;++i){++inputStore;batch.append({point(),inputStore,inputStore*100});}
+        writesOk=q.observeBatch(batch)&&writesOk;++productionTicks;};
+    QTimer producer;producer.setInterval(10);connect(&producer,&QTimer::timeout,this,produce);producer.start();
+    QVERIFY(sender.acknowledge(R::receipt(sent[0],"checkpoint-behind",end(sent[0]))));
+    QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",inputStore));
+    qsizetype acknowledgedFrames=1;quint64 acknowledgedInput=0;
+    QTimer receiptTimer;receiptTimer.setInterval(80);connect(&receiptTimer,&QTimer::timeout,this,[&]{
+        if(sent.size()==acknowledgedFrames)return;
+        const auto batch=sent.last();acknowledgedFrames=sent.size();
+        acknowledgedInput=batch["records"].toArray().last().toObject()["storeSequence"].toString().toULongLong();
+        // Input remains live at receipt time, including data not yet persisted
+        // by SQLite. Exact zero debt is deliberately never required here.
+        produce();receiptsOk=sender.acknowledge(R::receipt(batch,QStringLiteral("checkpoint-live-%1").arg(++receiptTicks),end(batch)))&&receiptsOk;
+        admittedWithDebt=admittedWithDebt||(producer.isActive()&&inputStore>acknowledgedInput
+            &&sender.snapshotTailWithinBudget(q.status(),u"capture-1",inputStore));
+    });receiptTimer.start();
+    QTRY_VERIFY(productionTicks>=6&&receiptTicks>=2&&admittedWithDebt);
+    QVERIFY(producer.isActive());QVERIFY(writesOk);QVERIFY(receiptsOk);
+    // Keeping the old receipt cannot authorize an ever-growing source tail.
+    receiptTimer.stop();sender.pauseTransport(true);
+    QTRY_VERIFY(inputStore-acknowledgedInput>quint64(R::MaximumBatchRecords));
+    QVERIFY(producer.isActive());QVERIFY(!sender.snapshotTailWithinBudget(q.status(),u"capture-1",inputStore));
+    QVERIFY(writesOk);QVERIFY(q.status()["captureActive"].toBool());producer.stop();sender.suspend();
+}
+void DurableObservationTests::senderSnapshotPriorityRereadsAnOutstandingPage(){
+    QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("snapshot-priority.db")));
+    const auto stream=begin(q);QVERIFY(!stream.isEmpty());QSignalSpy stored(&q,&DurableObservationQueue::stored);
+    QVector<DurableObservationQueue::Observation> batch;for(quint64 i=1;i<=64;++i)batch.append({point(),i,i*100});
+    QVERIFY(q.observeBatch(batch));QTRY_COMPARE(stored.size(),64);const auto original=page(q,stream);QCOMPARE(original.size(),65);
+    PowerCommForwarder::Scada::ForwardWelcome welcome;welcome.nodeId="node-1";welcome.instanceId="instance-1";
+    welcome.sessionEpoch=7;welcome.maxBatchBytes=1024*1024;welcome.expectedConfigRevisions.insert("project-1","revision-1");
+    welcome.negotiatedCapabilities={R::TransportCapability,"recoveryObservationsV1"};QList<QJsonObject> sent;
+    PowerCommForwarder::Scada::ManagedObservationSender *active=nullptr;bool intercepted=false;
+    // This receiver precedes the sender's receiver: the already issued read
+    // completes just after snapshot ownership of the shared socket begins.
+    const auto interception=connect(&q,&DurableObservationQueue::pageReady,this,[&](const QString &,const QJsonObject &p){
+        if(active&&!intercepted&&!p["records"].toArray().isEmpty()){intercepted=true;active->pauseTransport(true);}});
+    PowerCommForwarder::Scada::ManagedObservationSender sender(&q,welcome,"project-1",[&](QByteArrayView bytes){sent.append(QJsonDocument::fromJson(bytes.toByteArray()).object());return true;});active=&sender;
+    QTRY_VERIFY(intercepted);disconnect(interception);QTest::qWait(25);QCOMPARE(sent.size(),0);
+    QCOMPARE(page(q,stream),original);QCOMPARE(sender.stats()["inFlightFrames"].toInt(),0);
+    sender.pauseTransport(false);QTRY_COMPARE(sent.size(),1);QCOMPARE(sent[0]["records"].toArray(),original);
+    sender.pauseTransport(true);QVERIFY(sender.acknowledge(R::receipt(sent[0],"checkpoint-paused",66)));
+    QTRY_VERIFY(page(q,stream).isEmpty());
+    QVERIFY(q.observe(point(),65,6500));QTRY_COMPARE(stored.size(),65);QTest::qWait(25);QCOMPARE(sent.size(),1);
+    sender.pauseTransport(false);QTRY_COMPARE(sent.size(),2);
+    QCOMPARE(sent[1]["records"].toArray().first().toObject()["sequence"],QJsonValue("66"));
+    sender.pauseTransport(true);sender.suspend();sender.pauseTransport(false);
+    QVERIFY(q.observe(point(),66,6600));QTRY_COMPARE(stored.size(),66);QTest::qWait(25);QCOMPARE(sent.size(),2);
+    QCOMPARE(page(q,stream).size(),2);
 }
 void DurableObservationTests::senderDeferralPreservesBytesAndOtherCaptures(){
     QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("deferred.db")));const auto first=begin(q);QSignalSpy stored(&q,&DurableObservationQueue::stored),pruned(&q,&DurableObservationQueue::acknowledged);
@@ -330,6 +470,92 @@ void DurableObservationTests::capacityAndInvalidInputCloseCaptureWithGap(){
     QSignalSpy stored(&q,&DurableObservationQueue::stored);QVERIFY(q.observe(point(),1,100));QTRY_COMPARE(stored.size(),1);QVERIFY(q.observe(point(),2,101));QTRY_COMPARE(stored.size(),2);
     auto rows=page(q,stream);QCOMPARE(rows.size(),3);QCOMPARE(rows.last().toObject()["reason"].toString(),QString("capacityExceeded"));QVERIFY(!q.status()["captureActive"].toBool());
     const auto next=begin(q);QVERIFY(!next.isEmpty());QVERIFY(q.observe(point(),2,200));QTRY_VERIFY(!q.status()["captureActive"].toBool());
+}
+void DurableObservationTests::explicitRetentionBudgetKeepsMemoryBoundsAndAccountsPhysicalPages(){
+    QTemporaryDir dir;const auto path=dir.filePath("large-retention.db");
+    const auto connection=QUuid::createUuid().toString();
+    {auto db=QSqlDatabase::addDatabase("QSQLITE",connection);db.setDatabaseName(path);QVERIFY(db.open());
+        QSqlQuery query(db);QVERIFY(query.exec("PRAGMA page_size=1024"));
+        QVERIFY(query.exec("CREATE TABLE page_size_fixture(value INTEGER)"));query.finish();db.close();}
+    QSqlDatabase::removeDatabase(connection);
+    DurableObservationQueue::Limits limits;limits.maximumObservations=2097152;limits.maximumBytes=2147483648LL;
+    QVERIFY(DurableObservationQueue::validLimits(limits));
+    auto invalid=limits;++invalid.maximumObservations;QVERIFY(!DurableObservationQueue::validLimits(invalid));
+    invalid=limits;++invalid.maximumBytes;QVERIFY(!DurableObservationQueue::validLimits(invalid));
+    invalid=limits;invalid.maximumBytes=65535;QVERIFY(!DurableObservationQueue::validLimits(invalid));
+    DurableObservationQueue q(limits);QVERIFY(open(q,path));const auto status=q.status();
+    QCOMPARE(status["maximumRetainedObservations"].toInt(),2097152);
+    QCOMPARE(status["maximumRetainedBytes"].toString(),QString("2147483648"));
+    QCOMPARE(status["maximumPendingWrites"].toInt(),DurableObservationQueue::MaximumPendingObservations);
+    QCOMPARE(status["maximumPendingBytes"].toString(),QString::number(DurableObservationQueue::MaximumPendingBytes));
+    QCOMPARE(status["maximumDatabaseBytes"].toString().toLongLong(),limits.maximumBytes*2+32LL*1024*1024);
+    QVERIFY(!status["retentionOverBudget"].toBool());
+    QVERIFY(QFileInfo(path).size()<1024*1024); // a cap does not preallocate the disk budget
+}
+void DurableObservationTests::capacityGapSurvivesRestartWithoutLosingPrefix(){
+    QTemporaryDir dir;const auto path=dir.filePath("capacity-gap-restart.db");QString stream;QJsonArray original;
+    {DurableObservationQueue q({1,65536,256});QVERIFY(open(q,path));stream=begin(q);QVERIFY(!stream.isEmpty());
+        QSignalSpy stored(&q,&DurableObservationQueue::stored),failed(&q,&DurableObservationQueue::failed);
+        QVERIFY(q.observe(point(),1,100));QTRY_COMPARE(stored.size(),1);
+        QVERIFY(q.observe(point(),2,200));QTRY_COMPARE(failed.size(),1);
+        QCOMPARE(failed[0][0].toString(),QString("OBSERVATION_CAPACITY_EXCEEDED"));
+        original=page(q,stream);QCOMPARE(original.size(),3);
+        QCOMPARE(original.last().toObject()["reason"],QJsonValue("capacityExceeded"));}
+    DurableObservationQueue q({1,65536,256});QVERIFY(open(q,path));QCOMPARE(page(q,stream),original);
+    QCOMPARE(q.status()["retainedCount"].toInt(),1);QVERIFY(!q.status()["captureActive"].toBool());
+    QSignalSpy ack(&q,&DurableObservationQueue::acknowledged);q.acknowledge(stream,4,"capacity-prefix");
+    QTRY_COMPARE(ack.size(),1);QVERIFY(page(q,stream).isEmpty());
+}
+void DurableObservationTests::smallerRetentionBudgetPreservesBacklog_data(){
+    QTest::addColumn<bool>("bytesBind");
+    QTest::newRow("record-budget-shrink")<<false;
+    QTest::newRow("encoded-byte-budget-shrink")<<true;
+}
+void DurableObservationTests::smallerRetentionBudgetKeepsExistingDatabasePageHeadroom(){
+    QTemporaryDir dir;const auto path=dir.filePath("large-existing-pages.db");
+    const auto connection=QUuid::createUuid().toString();
+    {auto db=QSqlDatabase::addDatabase("QSQLITE",connection);db.setDatabaseName(path);QVERIFY(db.open());
+        QSqlQuery query(db);QVERIFY(query.exec("CREATE TABLE page_budget_fixture(value BLOB)"));
+        QVERIFY(query.exec("INSERT INTO page_budget_fixture VALUES(zeroblob(35651584))"));query.finish();db.close();}
+    QSqlDatabase::removeDatabase(connection);const auto originalBytes=QFileInfo(path).size();
+    QVERIFY(originalBytes>32LL*1024*1024+2*65536);
+    {DurableObservationQueue q({4,65536,256});QVERIFY(open(q,path));
+        QVERIFY(q.status()["maximumDatabaseBytes"].toString().toLongLong()>=originalBytes+32LL*1024*1024);
+        QCOMPARE(q.status()["maximumRetainedBytes"].toString(),QString("65536"));
+        QVERIFY(!begin(q).isEmpty());}
+    {auto db=QSqlDatabase::addDatabase("QSQLITE",connection);db.setDatabaseName(path);QVERIFY(db.open());
+        QSqlQuery query(db);QVERIFY(query.exec("SELECT LENGTH(value) FROM page_budget_fixture"));
+        QVERIFY(query.next());QCOMPARE(query.value(0).toLongLong(),35651584LL);query.finish();db.close();}
+    QSqlDatabase::removeDatabase(connection);
+}
+void DurableObservationTests::smallerRetentionBudgetPreservesBacklog(){
+    QFETCH(bool,bytesBind);QTemporaryDir dir;const auto path=dir.filePath("retention-shrink.db");QString stream;
+    auto large=point();large["value"]=QJsonObject{{"kind","text"},{"value",QString(4096,'x')}};
+    QJsonArray original;{
+        DurableObservationQueue q({64,1024*1024,256});QVERIFY(open(q,path));stream=begin(q);QVERIFY(!stream.isEmpty());
+        QVector<DurableObservationQueue::Observation> input;
+        for(quint64 i=1;i<=20;++i)input.append({large,i,i*100});
+        QSignalSpy stored(&q,&DurableObservationQueue::stored);QVERIFY(q.observeBatch(input));QTRY_COMPARE(stored.size(),20);
+        original=page(q,stream);QCOMPARE(original.size(),21);QVERIFY(q.status()["retainedBytes"].toString().toLongLong()>65536);
+    }
+    DurableObservationQueue q({bytesBind?64:4,bytesBind?65536:1024*1024,256});QVERIFY(open(q,path));
+    QCOMPARE(q.status()["retainedCount"].toInt(),20);QVERIFY(q.status()["retentionOverBudget"].toBool());
+    const auto restored=page(q,stream);QCOMPARE(restored.size(),22);
+    for(int i=0;i<original.size();++i)QCOMPARE(restored[i],original[i]);
+    QCOMPARE(restored.last().toObject()["reason"],QJsonValue("captureStopped"));
+    const auto newStream=begin(q);QVERIFY(!newStream.isEmpty());QSignalSpy failed(&q,&DurableObservationQueue::failed);
+    QVERIFY(q.observe(point(),1,100));QTRY_COMPARE(failed.size(),1);
+    QCOMPARE(failed[0][0].toString(),QString("OBSERVATION_CAPACITY_EXCEEDED"));
+    const auto rejected=page(q,newStream);QCOMPARE(rejected.size(),2);
+    QCOMPARE(rejected.last().toObject()["reason"],QJsonValue("capacityExceeded"));
+    QVERIFY(!q.status()["captureActive"].toBool());QCOMPARE(page(q,stream),restored);
+    QSignalSpy ack(&q,&DurableObservationQueue::acknowledged);
+    q.acknowledge(stream,restored.last().toObject()["sequence"].toString().toULongLong()+1,"retained-prefix");
+    QTRY_COMPARE(ack.size(),1);QCOMPARE(q.status()["retainedCount"].toInt(),0);
+    QVERIFY(!q.status()["retentionOverBudget"].toBool());QVERIFY(page(q,stream).isEmpty());
+    const auto fresh=begin(q);QVERIFY(!fresh.isEmpty());QSignalSpy stored(&q,&DurableObservationQueue::stored);
+    QVERIFY(q.observe(point(),1,100));QTRY_COMPARE(stored.size(),1);
+    QCOMPARE(page(q,fresh).size(),2);
 }
 void DurableObservationTests::processKillCreatesInterruptionGap(){
     QTemporaryDir dir;const auto path=dir.filePath("crash.db");QProcess child;child.setProgram(QCoreApplication::applicationFilePath());child.setArguments({"--crash-writer",path});child.start();QVERIFY(child.waitForStarted(3000));

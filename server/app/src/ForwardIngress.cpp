@@ -11,11 +11,23 @@
 #include <QThread>
 #include <QSemaphore>
 #include <QSet>
+#include <QScopeGuard>
+#include <chrono>
 #include <powercomm/forwardwire/RecoveryObservation.h>
 
 namespace powercommscada::app {
 Q_LOGGING_CATEGORY(lcForwardIngress, "scada.forward.ingress")
+Q_LOGGING_CATEGORY(observationDispatchTiming, "powercommscada.recovery.dispatchTiming", QtWarningMsg)
 namespace {
+qint64 observationMonotonicNanos()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+qint64 observationElapsedMicros(qint64 begin,qint64 end)
+{
+    return begin?((end-begin)/1000):qint64(-1);
+}
 void pipelineFailure(QStringView node, QStringView stage, QStringView code)
 {
     qCWarning(lcForwardIngress).noquote()
@@ -59,7 +71,18 @@ bool ForwardIngress::setRecoveryObservationPersister(RecoveryObservationPersiste
     });
 }
 bool ForwardIngress::setValidatedRecoveryObservationPersister(ValidatedRecoveryObservationPersister persist){
-    if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;m_observationPersister=std::move(persist);return true;
+    if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;
+    m_groupedObservationPersistence=false;
+    if(!persist){m_observationPersister={};return true;}
+    m_observationPersister=[persist=std::move(persist)](const PowerComm::ForwardWire::Recovery::ValidatedGroup &group)->RecoveryObservationInputResult{
+        auto batch=group.frames().first();
+        for(qsizetype index=1;index<group.frameCount();++index)if(!batch.append(group.frames()[index]))return std::nullopt;
+        return persist(batch);
+    };return true;
+}
+bool ForwardIngress::setRecoveryObservationGroupPersister(ValidatedRecoveryObservationGroupPersister persist){
+    if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;
+    m_observationPersister=std::move(persist);m_groupedObservationPersistence=true;return true;
 }
 QJsonObject ForwardIngress::observationTransportStats()const{
     qsizetype deferredStreams=0;for(const auto &session:m_activeNodes)if(session)deferredStreams+=session->deferredObservationStreams();
@@ -79,7 +102,13 @@ void ForwardIngress::enqueueObservations(QPointer<integration::forward_::Forward
     ++m_pendingObservations;m_pendingObservationBytes+=wireBytes;
     m_peakObservationFrames=qMax(m_peakObservationFrames,m_pendingObservations);
     m_peakObservationBytes=qMax(m_peakObservationBytes,m_pendingObservationBytes);
-    m_observationQueue.append({session,std::move(node),batch,wireBytes,QDeadlineTimer(R::GroupWaitMilliseconds,Qt::PreciseTimer)});
+    const bool timed=observationDispatchTiming().isDebugEnabled();
+    const auto enqueuedNanos=timed?observationMonotonicNanos():0;
+    m_observationQueue.append({session,std::move(node),batch,wireBytes,QDeadlineTimer(R::GroupWaitMilliseconds,Qt::PreciseTimer),enqueuedNanos});
+    if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_ENQUEUE"<<"mono_ns"<<enqueuedNanos
+        <<"records"<<batch.object()["records"].toArray().size()<<"bytes"<<wireBytes
+        <<"queue_frames"<<m_observationQueue.size()<<"pending_frames"<<m_pendingObservations
+        <<"group_in_flight"<<m_observationGroupInFlight;
     if(!m_observationGroupInFlight&&!m_observationFlush.isActive())m_observationFlush.start(R::GroupWaitMilliseconds);
 }
 void ForwardIngress::dispatchObservations(){
@@ -91,29 +120,76 @@ void ForwardIngress::dispatchObservations(){
         m_pendingObservationBytes-=front.bytes;--m_pendingObservations;m_observationQueue.removeFirst();
     }
     if(m_observationQueue.isEmpty())return;
+    const bool timed=observationDispatchTiming().isDebugEnabled();
     if(!m_observationQueue.first().readyAfter.hasExpired()){
-        m_observationFlush.start(int(qMax(qint64(1),m_observationQueue.first().readyAfter.remainingTime())));return;
+        const auto remaining=int(qMax(qint64(1),m_observationQueue.first().readyAfter.remainingTime()));
+        if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_WAIT"<<"mono_ns"<<observationMonotonicNanos()
+            <<"remaining_ms"<<remaining<<"queue_frames"<<m_observationQueue.size();
+        m_observationFlush.start(remaining);return;
     }
-    auto first=m_observationQueue.takeFirst();auto combined=first.batch;
+    const auto dispatchNanos=timed?observationMonotonicNanos():0;
+    const auto queueBefore=m_observationQueue.size();
+    auto first=m_observationQueue.takeFirst();R::ValidatedGroup combined(first.batch);auto legacyCombined=first.batch;
     qsizetype frames=1,chargedBytes=first.bytes;
+    auto newestEnqueuedNanos=first.enqueuedMonotonicNanos;
+    qsizetype sameSessionBefore=1,otherSessionSkipped=0;
+    if(timed)for(const auto &queued:m_observationQueue)if(queued.session==first.session&&queued.node==first.node)++sameSessionBefore;
+    const char *selectionStop="queue_exhausted";
     // Select only a continuous prefix of this session's FIFO. Other sessions
     // retain their relative position and get the next turn after this group.
     for(qsizetype i=0;i<m_observationQueue.size();){
         const auto &next=m_observationQueue[i];
-        if(next.session!=first.session||next.node!=first.node){++i;continue;}
-        if(!combined.append(next.batch))break;
+        if(next.session!=first.session||next.node!=first.node){++otherSessionSkipped;++i;continue;}
+        if(!m_groupedObservationPersistence&&!legacyCombined.append(next.batch)){selectionStop="legacy_batch_budget_or_context";break;}
+        if(chargedBytes+next.bytes>R::MaximumGroupBytes){selectionStop="wire_byte_budget";break;}
+        if(!combined.append(next.batch)){
+            selectionStop=frames>=R::MaximumGroupFrames?"frame_budget":
+                combined.recordCount()+next.batch.object()["records"].toArray().size()>R::MaximumGroupRecords?"record_budget":
+                combined.encodedSize()+next.batch.encodedSize()>R::MaximumGroupBytes?"canonical_byte_budget":"context_or_sequence";
+            break;
+        }
+        newestEnqueuedNanos=next.enqueuedMonotonicNanos;
         chargedBytes+=next.bytes;++frames;m_observationQueue.removeAt(i);
     }
+    const auto records=combined.recordCount();
+    const auto enqueuedNanos=first.enqueuedMonotonicNanos;
+    if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_SELECTED"<<"mono_ns"<<observationMonotonicNanos()
+        <<"dispatch_ns"<<dispatchNanos<<"first_enqueue_ns"<<enqueuedNanos<<"last_enqueue_ns"<<newestEnqueuedNanos
+        <<"enqueue_to_dispatch_us"<<observationElapsedMicros(enqueuedNanos,dispatchNanos)
+        <<"newest_to_dispatch_us"<<observationElapsedMicros(newestEnqueuedNanos,dispatchNanos)
+        <<"frames"<<frames<<"records"<<records<<"wire_bytes"<<chargedBytes
+        <<"queue_before"<<queueBefore<<"queue_after"<<m_observationQueue.size()<<"same_session_before"<<sameSessionBefore
+        <<"other_session_skipped"<<otherSessionSkipped<<"pending_frames"<<m_pendingObservations<<"stop"<<selectionStop;
     const auto persist=m_observationPersister;const auto generation=m_bindingGeneration;
-    const auto target=first.session;const auto node=first.node;const auto stream=combined.object()["streamId"].toString();
+    const auto target=first.session;const auto node=first.node;const auto stream=combined.streamId();
     m_observationGroupInFlight=true;
-    m_bindingPool.start([this,persist,combined=std::move(combined),generation,target,node,stream,frames,chargedBytes]{
+    m_bindingPool.start([this,persist,combined=std::move(combined),generation,target,node,stream,frames,chargedBytes,records,timed,enqueuedNanos,dispatchNanos]{
+        const auto workerNanos=timed?observationMonotonicNanos():0;
+        if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_WORKER"<<"mono_ns"<<workerNanos<<"dispatch_ns"<<dispatchNanos
+            <<"enqueue_to_worker_us"<<observationElapsedMicros(enqueuedNanos,workerNanos)
+            <<"dispatch_to_worker_us"<<observationElapsedMicros(dispatchNanos,workerNanos)<<"frames"<<frames<<"records"<<records;
         RecoveryObservationInputResult receipt;
+        const auto persistStartNanos=timed?observationMonotonicNanos():0;
         try{receipt=persist(combined);}catch(...){}
-        QMetaObject::invokeMethod(this,[this,receipt,generation,target,node,stream,frames,chargedBytes]{
+        const auto persistEndNanos=timed?observationMonotonicNanos():0;
+        if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_PERSISTED"<<"mono_ns"<<persistEndNanos<<"dispatch_ns"<<dispatchNanos
+            <<"persist_us"<<observationElapsedMicros(persistStartNanos,persistEndNanos)
+            <<"frames"<<frames<<"records"<<records<<"receipt"<<bool(receipt)<<"deferred"<<receipt.publishedSourceUnavailable;
+        QMetaObject::invokeMethod(this,[this,receipt,generation,target,node,stream,frames,chargedBytes,records,timed,enqueuedNanos,dispatchNanos,persistEndNanos]{
+            const auto callbackNanos=timed?observationMonotonicNanos():0;
+            const char *outcome="obsolete_generation";
+            const auto timingScope=qScopeGuard([&]{if(!timed)return;const auto completedNanos=observationMonotonicNanos();
+                qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_COMPLETED"<<"mono_ns"<<completedNanos<<"dispatch_ns"<<dispatchNanos
+                    <<"persist_to_callback_us"<<observationElapsedMicros(persistEndNanos,callbackNanos)
+                    <<"callback_us"<<observationElapsedMicros(callbackNanos,completedNanos)
+                    <<"enqueue_to_complete_us"<<observationElapsedMicros(enqueuedNanos,completedNanos)
+                    <<"dispatch_to_complete_us"<<observationElapsedMicros(dispatchNanos,completedNanos)
+                    <<"frames"<<frames<<"records"<<records<<"queue_after"<<m_observationQueue.size()
+                    <<"pending_frames"<<m_pendingObservations<<"outcome"<<outcome;});
             if(generation!=m_bindingGeneration)return;
             m_pendingObservations-=frames;m_pendingObservationBytes-=chargedBytes;m_observationGroupInFlight=false;
             if(receipt.publishedSourceUnavailable){
+                outcome="deferred";
                 ++m_observationDeferredGroups;m_observationDeferredFrames+=frames;
                 for(qsizetype i=0;i<m_observationQueue.size();){
                     const auto &queued=m_observationQueue[i];
@@ -121,13 +197,17 @@ void ForwardIngress::dispatchObservations(){
                     --m_pendingObservations;m_pendingObservationBytes-=queued.bytes;++m_observationDeferredFrames;m_observationQueue.removeAt(i);
                 }
                 if(target&&m_activeNodes.value(node)==target&&!target->deferRecoveryObservationInput(stream)){
+                    outcome="defer_rejected";
                     ++m_observationFailures;pipelineFailure(node,u"observation.defer",u"OBSERVATION_DEFERRAL_REJECTED");target->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
                 }
                 dispatchObservations();return;
             }
             if(receipt){++m_observationGroups;m_observationFrames+=frames;}else ++m_observationFailures;
+            outcome=receipt?"persisted_old_session":"failed_old_session";
             if(target&&m_activeNodes.value(node)==target){
+                outcome="ack_accepted";
                 if(!receipt||!target->completeRecoveryObservationInput(receipt->checkpointId,receipt->nextSequence)){
+                    outcome=receipt?"ack_rejected":"persist_failed";
                     pipelineFailure(node,receipt?u"observation.input.ack":u"observation.input.persist",receipt?u"OBSERVATION_ACK_REJECTED":u"OBSERVATION_INPUT_REJECTED");
                     target->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
                 }

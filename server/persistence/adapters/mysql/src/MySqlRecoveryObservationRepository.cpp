@@ -41,9 +41,16 @@ DbResult<std::unique_ptr<MySqlRecoveryObservationRepository>> MySqlRecoveryObser
     return Out::success(std::unique_ptr<MySqlRecoveryObservationRepository>(new MySqlRecoveryObservationRepository(std::move(p))));
 }
 DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::persist(const QString &stream,const QJsonArray &records){
+    return persistRecords(stream,records,R::MaximumBatchRecords,R::MaximumBatchBytes);
+}
+DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::persistGroup(const R::ValidatedGroup &group){
+    return persistRecords(group.streamId(),group.records(),R::MaximumGroupRecords,R::MaximumGroupBytes);
+}
+DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::persistRecords(
+    const QString &stream,const QJsonArray &records,qsizetype maximumRecords,qsizetype maximumBytes){
     QElapsedTimer timing;const bool timed=inboxTiming().isDebugEnabled();if(timed)timing.start();
     using Out=DbResult<alarm::RecoveryObservationReceipt>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());
-    if(!W::identifier(stream)||records.isEmpty()||records.size()>R::MaximumBatchRecords||QJsonDocument(records).toJson(QJsonDocument::Compact).size()>R::MaximumBatchBytes)return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_INVALID"));
+    if(!W::identifier(stream)||records.isEmpty()||records.size()>maximumRecords||QJsonDocument(records).toJson(QJsonDocument::Compact).size()>maximumBytes)return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_INVALID"));
     QJsonObject context;quint64 first=0,end=0;int recordVersion=0;
     for(const auto &v:records){if(!v.isObject()||!R::record(v.toObject()))return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_RECORD_INVALID"));const auto r=v.toObject();const auto n=r["sequence"].toString().toULongLong();
         if(r["streamId"]!=QJsonValue(stream)||n==std::numeric_limits<quint64>::max()||(end&&n!=end))return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_SEQUENCE_INVALID"));

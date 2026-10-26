@@ -23,7 +23,7 @@ public:
     DurableObservationQueue *owner;Limits limits;QThread thread;QObject *worker;
     QSqlDatabase db;QString connection,active;QJsonObject context,sourcePositions;bool available=false;
     quint64 next=1,lastStore=0,lastMono=0,lastFenceSequence=0,lastFenceMono=0;int recordSchema=1;std::atomic_int pending{0},requests{0};std::atomic_bool poisoned{false},invalidationQueued{false},openRequested{false};
-    qint64 retainedCount=0,retainedBytes=0;quint64 committedBatches=0;
+    qint64 retainedCount=0,retainedBytes=0,maximumDatabaseBytes=0;quint64 committedBatches=0;
     std::atomic<qint64> pendingBytes{0};std::atomic_int peakPending{0};std::atomic<quint64> pendingRejections{0};
     struct Receipt { QString stream,checkpoint;quint64 end=0; };
     QVector<Receipt> pendingReceipts;QTimer *receiptTimer=nullptr;
@@ -36,7 +36,9 @@ public:
     bool exec(const QString &sql){QSqlQuery q(db);return q.exec(sql);}
     void publish(){QMutexLocker lock(&mutex);snapshot={{"ready",available},{"captureActive",!active.isEmpty()&&!poisoned.load()},{"streamId",active},{"nextSequence",QString::number(next)},{"pendingWrites",pending.load()},{"recordSchemaVersion",recordSchema},{"committedBatches",QString::number(committedBatches)},{"retainedCount",retainedCount},{"retainedBytes",QString::number(retainedBytes)},
         {"pendingReceipts",pendingReceipts.size()},{"receiptCommits",QString::number(receiptCommits)},{"combinedReceiptCommits",QString::number(combinedReceiptCommits)},
-        {"lastWriteMicros",QString::number(lastWriteMicros)},{"maximumWriteMicros",QString::number(maximumWriteMicros)}};}
+        {"lastWriteMicros",QString::number(lastWriteMicros)},{"maximumWriteMicros",QString::number(maximumWriteMicros)},
+        {"maximumDatabaseBytes",QString::number(maximumDatabaseBytes)},
+        {"retentionOverBudget",retainedCount>limits.maximumObservations||retainedBytes>limits.maximumBytes}};}
     bool reserve(int count,qint64 bytes){
         if(pending.fetch_add(count)>limits.maximumPendingWrites-count){pending-=count;++pendingRejections;return false;}
         if(pendingBytes.fetch_add(bytes)>MaximumPendingBytes-bytes){pendingBytes-=bytes;pending-=count;++pendingRejections;return false;}
@@ -70,12 +72,32 @@ public:
     }
     void open(const QString &path){
         if(db.isValid()){fail("OBSERVATION_ALREADY_OPEN");return;}
-        if(limits.maximumObservations<1||limits.maximumObservations>1000000||limits.maximumBytes<R::MaximumRecordBytes||limits.maximumBytes>1024LL*1024*1024||limits.maximumPendingWrites<1||limits.maximumPendingWrites>MaximumPendingObservations){fail("OBSERVATION_LIMITS_INVALID");emit owner->ready(false);return;}
+        if(!DurableObservationQueue::validLimits(limits)){fail("OBSERVATION_LIMITS_INVALID");emit owner->ready(false);return;}
         const QFileInfo f(path);if(path.isEmpty()||f.isSymLink()||!QDir().mkpath(f.absolutePath())){fail("OBSERVATION_PATH_INVALID");emit owner->ready(false);return;}
         connection="forward-observations-"+QUuid::createUuid().toString(QUuid::WithoutBraces);db=QSqlDatabase::addDatabase("QSQLITE",connection);db.setDatabaseName(f.absoluteFilePath());db.setConnectOptions("QSQLITE_BUSY_TIMEOUT=50");
         if(!db.open()||!QFile::setPermissions(f.absoluteFilePath(),QFileDevice::ReadOwner|QFileDevice::WriteOwner)
-            ||!exec("PRAGMA journal_mode=WAL")||!exec("PRAGMA synchronous=FULL")||!exec("PRAGMA foreign_keys=ON")
-            ||!exec(QStringLiteral("PRAGMA max_page_count=%1").arg(limits.maximumBytes/4096+8192))){fail("OBSERVATION_STORAGE_UNAVAILABLE");emit owner->ready(false);return;}
+            ||!exec("PRAGMA journal_mode=WAL")||!exec("PRAGMA synchronous=FULL")||!exec("PRAGMA foreign_keys=ON")){
+            fail("OBSERVATION_STORAGE_UNAVAILABLE");emit owner->ready(false);return;}
+        // Logical payload retention excludes SQLite indexes, page slack and
+        // gap evidence. Bound the main database separately; WAL/SHM and the
+        // filesystem still require deployment headroom. On a smaller budget,
+        // preserve old rows and reserve space to durably close their captures.
+        QSqlQuery pages(db);qint64 pageSize=0,pageCount=0;
+        if(!pages.exec("PRAGMA page_size")||!pages.next()||(pageSize=pages.value(0).toLongLong())<512
+            ||pageSize>65536||(pageSize&(pageSize-1))!=0){
+            fail("OBSERVATION_STORAGE_UNAVAILABLE");emit owner->ready(false);return;}pages.finish();
+        if(!pages.exec("PRAGMA page_count")||!pages.next()||(pageCount=pages.value(0).toLongLong())<0){
+            fail("OBSERVATION_STORAGE_UNAVAILABLE");emit owner->ready(false);return;}pages.finish();
+        constexpr qint64 reservedBytes=32LL*1024*1024;
+        const auto reservedPages=(reservedBytes+pageSize-1)/pageSize;
+        const auto maximumSafePages=std::numeric_limits<qint64>::max()/pageSize;
+        if(pageCount>maximumSafePages-reservedPages){fail("OBSERVATION_STORAGE_UNAVAILABLE");emit owner->ready(false);return;}
+        const auto requestedPages=qMax((limits.maximumBytes*2+reservedBytes+pageSize-1)/pageSize,
+                                      pageCount+reservedPages);
+        if(!pages.exec(QStringLiteral("PRAGMA max_page_count=%1").arg(requestedPages))||!pages.next()
+            ||pages.value(0).toLongLong()<requestedPages||pages.value(0).toLongLong()>maximumSafePages){
+            fail("OBSERVATION_STORAGE_UNAVAILABLE");emit owner->ready(false);return;}
+        maximumDatabaseBytes=pages.value(0).toLongLong()*pageSize;pages.finish();
         QSqlQuery version(db);if(!version.exec("PRAGMA user_version")||!version.next()||version.value(0).toInt()>2){fail("OBSERVATION_SCHEMA_UNSUPPORTED");emit owner->ready(false);return;}const auto oldVersion=version.value(0).toInt();version.finish();
         if(!db.transaction()||!exec("CREATE TABLE IF NOT EXISTS recovery_observation_streams(stream_id TEXT PRIMARY KEY,context_bytes BLOB NOT NULL,next_sequence INTEGER NOT NULL CHECK(next_sequence>0),ack_next_sequence INTEGER NOT NULL DEFAULT 1,checkpoint_id TEXT,last_store_sequence TEXT NOT NULL,last_monotonic_nanos TEXT NOT NULL,unclean INTEGER NOT NULL CHECK(unclean IN(0,1)),record_schema_version INTEGER NOT NULL DEFAULT 1,last_fence_sequence TEXT NOT NULL DEFAULT '0',last_fence_monotonic_nanos TEXT NOT NULL DEFAULT '0',source_positions_bytes BLOB NOT NULL DEFAULT '{}')")
             ||!exec("CREATE TABLE IF NOT EXISTS recovery_observations(stream_id TEXT NOT NULL REFERENCES recovery_observation_streams(stream_id),sequence INTEGER NOT NULL,record_bytes BLOB NOT NULL,record_sha256 TEXT NOT NULL,payload_bytes INTEGER NOT NULL,PRIMARY KEY(stream_id,sequence))")
@@ -243,6 +265,11 @@ public:
             {"lastStoreSequence",QString::number(lastStore)},{"storeThroughSequence",QString::number(through)},{"monotonicNanos",QString::number(mono)}});
     }
 };
+bool DurableObservationQueue::validLimits(const Limits &limits){
+    return limits.maximumObservations>=1&&limits.maximumObservations<=MaximumRetainedObservations
+        &&limits.maximumBytes>=MinimumRetainedBytes&&limits.maximumBytes<=MaximumRetainedBytes
+        &&limits.maximumPendingWrites>=1&&limits.maximumPendingWrites<=MaximumPendingObservations;
+}
 DurableObservationQueue::DurableObservationQueue(QObject *p):DurableObservationQueue(Limits{},p){}
 DurableObservationQueue::DurableObservationQueue(Limits l,QObject *p):QObject(p),m_impl(std::make_unique<Impl>(this,l)){}
 DurableObservationQueue::~DurableObservationQueue()=default;

@@ -16,7 +16,9 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QVariant>
 
+#include <array>
 #include <limits>
 
 namespace powercommscada::persistence::mysql {
@@ -47,10 +49,29 @@ const QString selectRule = QStringLiteral(
     "SELECT r.project_id, a.revision_id, a.rule_id, a.node_id, a.rule_version, "
     "a.point_id, a.binding_id, a.channel_id, a.enabled, a.row_version, a.conditions_json "
     "FROM project_alarm_rules a JOIN project_revisions r ON r.revision_id=a.revision_id ");
-DbResult<alarm::AlarmRuleRecord> readRule(QSqlQuery &query)
+using RuleRow = std::array<QVariant, 11>;
+RuleRow readRow(const QSqlQuery &query)
+{
+    RuleRow row;
+    for (qsizetype index = 0; index < qsizetype(row.size()); ++index) row[index] = query.value(int(index));
+    return row;
+}
+bool sameRows(const QList<RuleRow> &left, const QList<RuleRow> &right)
+{
+    if (left.size() != right.size()) return false;
+    for (qsizetype row = 0; row < left.size(); ++row)
+        for (size_t column = 0; column < left[row].size(); ++column) {
+            const auto &a = left[row][column], &b = right[row][column];
+            // QVariant equality can convert types or equate NULL and an empty
+            // value. Both distinctions are part of the stored rule evidence.
+            if (a.metaType() != b.metaType() || a.isNull() != b.isNull() || a != b) return false;
+        }
+    return true;
+}
+DbResult<alarm::AlarmRuleRecord> readRule(const RuleRow &row)
 {
     using Result = DbResult<alarm::AlarmRuleRecord>;
-    const auto payload = query.value(10).toByteArray();
+    const auto payload = row[10].toByteArray();
     if (payload.isEmpty() || payload.size() > alarm::MaximumAlarmRuleBytes)
         return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("数据库告警规则过大"), QStringLiteral("MYSQL_ALARM_RULE_INVALID")));
     QJsonParseError parse;
@@ -64,11 +85,11 @@ DbResult<alarm::AlarmRuleRecord> readRule(QSqlQuery &query)
             return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("告警规则条件包含重复归属字段"), QStringLiteral("MYSQL_ALARM_RULE_INVALID")));
     }
     const bool calculated=object["schemaVersion"]==QJsonValue(10);
-    for (int index = 0; index < metadata.size(); ++index){if(calculated&&(index==3||index==6||index==7)){if(!query.value(index).isNull())return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("计算规则不能有采集归属"),QStringLiteral("CALCULATED_ALARM_SOURCE_INVALID")));continue;}object[metadata[index]] = query.value(index).toString();}
+    for (int index = 0; index < metadata.size(); ++index){if(calculated&&(index==3||index==6||index==7)){if(!row[index].isNull())return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("计算规则不能有采集归属"),QStringLiteral("CALCULATED_ALARM_SOURCE_INVALID")));continue;}object[metadata[index]] = row[index].toString();}
     alarm::AlarmRuleRecord record;
-    record.enabled = query.value(8).toInt() == 1;
-    record.rowVersion = query.value(9).toULongLong();
-    if ((query.value(8).toInt() != 0 && query.value(8).toInt() != 1)
+    record.enabled = row[8].toInt() == 1;
+    record.rowVersion = row[9].toULongLong();
+    if ((row[8].toInt() != 0 && row[8].toInt() != 1)
         || !alarm::decodeAlarmRule(QJsonDocument(object).toJson(QJsonDocument::Compact), &record.rule)
         || !alarm::validateAlarmRuleRecord(record))
         return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("数据库告警规则校验失败"), QStringLiteral("MYSQL_ALARM_RULE_INVALID")));
@@ -92,6 +113,13 @@ public:
     ThreadBoundResource owner;
     QString connectionName;
     QSqlDatabase database;
+    struct DecodedList {
+        QString projectId, revisionId;
+        QList<RuleRow> rows;
+        QList<alarm::AlarmRuleRecord> records;
+    };
+    // One bounded entry per repository; SQL is always read before reuse.
+    std::optional<DecodedList> decodedList;
 };
 MySqlAlarmRuleRepository::MySqlAlarmRuleRepository(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
 MySqlAlarmRuleRepository::~MySqlAlarmRuleRepository() = default;
@@ -129,7 +157,7 @@ DbResult<std::optional<alarm::AlarmRuleRecord>> MySqlAlarmRuleRepository::find(
     query.addBindValue(projectId.toString()); query.addBindValue(revisionId.toString()); query.addBindValue(ruleId.toString());
     if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取告警规则"), query.lastError(), QStringLiteral("MYSQL_ALARM_RULE_READ_FAILED")));
     if (!query.next()) return Result::success(std::nullopt);
-    auto record = readRule(query); if (!record) return Result::failure(record.error());
+    auto record = readRule(readRow(query)); if (!record) return Result::failure(record.error());
     return Result::success(record.takeValue());
 }
 DbResult<QList<alarm::AlarmRuleRecord>> MySqlAlarmRuleRepository::list(QStringView projectId, QStringView revisionId)
@@ -137,21 +165,39 @@ DbResult<QList<alarm::AlarmRuleRecord>> MySqlAlarmRuleRepository::list(QStringVi
     using Result = DbResult<QList<alarm::AlarmRuleRecord>>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-rule-repository"));
     if (!thread) return Result::failure(thread.error());
+    const auto fail = [this](DbError reason) {
+        m_impl->decodedList.reset(); return Result::failure(std::move(reason));
+    };
     if (!id(projectId) || !id(revisionId))
-        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("告警规则列表标识无效"), QStringLiteral("ALARM_RULE_LIST_INVALID")));
+        return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则列表标识无效"), QStringLiteral("ALARM_RULE_LIST_INVALID")));
     QSqlQuery query(m_impl->database);
     query.prepare(selectRule + QStringLiteral("WHERE r.project_id=? AND a.revision_id=? ORDER BY a.rule_id LIMIT 257"));
     query.addBindValue(projectId.toString()); query.addBindValue(revisionId.toString());
-    if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取告警规则列表"), query.lastError(), QStringLiteral("MYSQL_ALARM_RULE_LIST_FAILED")));
-    QList<alarm::AlarmRuleRecord> records;
+    if (!query.exec()) return fail(sqlError(QStringLiteral("无法读取告警规则列表"), query.lastError(), QStringLiteral("MYSQL_ALARM_RULE_LIST_FAILED")));
+    QList<RuleRow> rows;
     while (query.next()) {
-        if (records.size() >= alarm::MaximumRevisionAlarmRules)
-            return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订超过 256 条告警规则上限"), QStringLiteral("ALARM_RULE_LIST_LIMIT")));
-        auto record = readRule(query); if (!record) return Result::failure(record.error());
+        if (rows.size() >= alarm::MaximumRevisionAlarmRules)
+            return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订超过 256 条告警规则上限"), QStringLiteral("ALARM_RULE_LIST_LIMIT")));
+        auto row = readRow(query);
+        const auto payload = row[10].toByteArray();
+        if (payload.isEmpty() || payload.size() > alarm::MaximumAlarmRuleBytes)
+            return fail(error(DbErrorCode::InvalidData, QStringLiteral("数据库告警规则过大"), QStringLiteral("MYSQL_ALARM_RULE_INVALID")));
+        rows.append(std::move(row));
+    }
+    if (query.lastError().isValid())
+        return fail(sqlError(QStringLiteral("无法读取告警规则列表"), query.lastError(), QStringLiteral("MYSQL_ALARM_RULE_LIST_FAILED")));
+    query.finish();
+    const auto &cached = m_impl->decodedList;
+    if (cached && cached->projectId == projectId && cached->revisionId == revisionId && sameRows(cached->rows, rows))
+        return Result::success(cached->records);
+    QList<alarm::AlarmRuleRecord> records;
+    for (const auto &row : rows) {
+        auto record = readRule(row); if (!record) return fail(record.error());
         records.append(record.takeValue());
     }
     if (!alarm::validateAlarmRuleDependencies(records))
-        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("告警规则依赖无效"), QStringLiteral("ALARM_INHIBITION_INVALID")));
+        return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则依赖无效"), QStringLiteral("ALARM_INHIBITION_INVALID")));
+    m_impl->decodedList = Impl::DecodedList{projectId.toString(), revisionId.toString(), std::move(rows), records};
     return Result::success(std::move(records));
 }
 DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(

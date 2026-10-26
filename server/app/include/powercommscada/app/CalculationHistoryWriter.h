@@ -11,11 +11,12 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <limits>
+namespace powercommscada::persistence::mysql { struct MySqlProbeConfig; }
 namespace powercommscada::app {
 class CalculationHistoryWriter final : public QObject {
     Q_OBJECT
 public:
-    static constexpr qsizetype MaximumRecords=256,MaximumBytes=16*1024*1024;
+    static constexpr qsizetype MaximumRecords=256,MaximumBytes=16*1024*1024,MaximumBatch=32;
     using Writer=std::function<persistence::DbResult<void>(const QJsonObject &)>;
     CalculationHistoryWriter(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>,QObject *parent=nullptr,Writer = {});
     ~CalculationHistoryWriter() override;
@@ -24,20 +25,44 @@ public:
     bool healthy() const;
     quint64 rejectedCount() const;
     QString lastFailureCode() const;
+    QJsonObject statistics() const;
 signals:
     void sampleRejected(const QString &projectId,const QString &pointId,const QString &code);
 private:
     void dispatch();
-    struct DurableCycle {persistence::DbResult<void> result;bool accepted=false;QJsonObject rejected;};
-    DurableCycle durableCycle(const std::optional<QJsonObject> &,bool seal=false);
-    persistence::DbResult<void> write(const QJsonObject &);
+    void scheduleDispatch();
+    struct Rejection {QJsonObject sample;QString code;};
+    struct DurableCycle {
+        persistence::DbResult<void> result;
+        qsizetype accepted=0,removed=0,retired=0,committed=0,filtered=0;
+        QVector<Rejection> rejected;
+        bool more=false,statusKnown=false;
+        quint64 pending=0,pendingBytes=0;
+        qint64 oldestDurableMilliseconds=0;
+    };
+    DurableCycle durableCycle(const QVector<QJsonObject> &,bool seal=false);
+    void finishCycle(const DurableCycle &);
     AppConfig::IdentitySettings m_settings;std::shared_ptr<const ISecretProvider> m_secrets;
-    mutable QMutex m_mutex;QQueue<QJsonObject> m_queue;qsizetype m_bytes=0;bool m_stopping=false,m_busy=false,m_failed=false;
+    mutable QMutex m_mutex;QQueue<QJsonObject> m_queue;qsizetype m_bytes=0;bool m_stopping=false,m_busy=false,m_failed=false,m_dispatchScheduled=false;
     Writer m_writer;QString m_lastFailureCode;
     QString m_runId,m_localLossCode;bool m_clockRegressed=false;realtime::UtcInstant m_minimumAcceptedAt{std::numeric_limits<qint64>::min(),0};
-    quint64 m_rejected=0;QThreadPool m_pool;QTimer m_retry;
+    quint64 m_rejected=0,m_accepted=0,m_durablyAccepted=0,m_retired=0,m_committed=0,m_filtered=0,m_failedCycles=0;
+    quint64 m_durablePending=0,m_durableBytes=0;bool m_durableStatusKnown=false;
+    qint64 m_oldestDurableMilliseconds=0;
+    QThreadPool m_pool;QTimer m_retry;
     struct Previous {history::HistorySample sample;history::HistoryRecordPolicy policy;};
-    bool m_lastWriteFiltered=false;
     QHash<QString,Previous> m_previous; // Accessed only by the one serial writer.
+    struct Retirement { QString inputId,disposition,errorCode; };
+    struct WritePlan {
+        QVector<QJsonObject> records;
+        QVector<history::HistorySample> samples;
+        QVector<Retirement> retirements;
+        QVector<Rejection> rejected;
+        QHash<QString,Previous> previous;
+        bool appended=false;
+    };
+    std::optional<WritePlan> m_writePlan; // Exact retry evidence; worker only.
+    persistence::DbResult<WritePlan> prepareWrite(const QVector<QJsonObject> &,
+        const persistence::mysql::MySqlProbeConfig &,QStringView password);
 };
 }

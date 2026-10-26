@@ -25,7 +25,8 @@ def run(args):
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    for key in ("MYSQL_PWD", "MYSQL_HOME", "POWERCOMMSCADA_TEST_MYSQL_PASSWORD"):
+    for key in ("MYSQL_PWD", "MYSQL_HOME", "POWERCOMMSCADA_TEST_MYSQL_PASSWORD",
+                "POWERCOMMSCADA_TEST_OBSERVATION_PROXY_PORT", "POWERCOMMSCADA_TEST_OBSERVATION_COMMIT_MODE"):
         env.pop(key, None)
     version = subprocess.check_output([args.mysqld, "--version"], env=env, text=True, timeout=10).strip()
     if "Ver 8." not in version or "MariaDB" in version:
@@ -126,6 +127,33 @@ def run(args):
                     result[phase] = proof
                 finally:
                     proxy.close()
+        # Keep the larger group fixtures out of preceding snapshot inventories.
+        result["phase"] = "four_frame_group_transactions"
+        group_database = database + "_groups"
+        subprocess.run(client + ["-e", f"CREATE DATABASE {group_database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"], env=env, check=True, timeout=10)
+        group_env = dict(env, POWERCOMMSCADA_TEST_MYSQL_DATABASE=group_database)
+        with (output / "group_transactions.log").open("w") as log:
+            subprocess.run([str(executable), "groupTransactionsRollbackAndExactReplay"], env=group_env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=120)
+        result["four_frame_group_transactions"] = {"complete": True, "frames": 4, "records": 4096,
+            "memberAndHeadRollback": True, "exactReplayAndOverlap": True, "singleFrameLimitPreserved": True,
+            "isolatedDatabase": True}
+        for mode in ("before_commit", "after_commit"):
+            phase = "group_" + mode
+            result["phase"] = phase
+            evidence = output / (phase + ".json")
+            if evidence.exists():
+                raise RuntimeError("Use a fresh four-frame COMMIT evidence output directory")
+            proxy = ScopeCommitProxy(port, mode, evidence, installation=1, selection="observations")
+            try:
+                fault_env = dict(group_env, POWERCOMMSCADA_TEST_OBSERVATION_PROXY_PORT=str(proxy.port), POWERCOMMSCADA_TEST_OBSERVATION_COMMIT_MODE=mode)
+                with (output / (phase + ".log")).open("w") as log:
+                    subprocess.run([str(executable), "groupCommitUnknownRequiresFreshConnection"], env=fault_env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=120)
+                proof = json.loads(evidence.read_text())
+                if not proof.get("faultFired") or proof.get("acknowledgementDelivered") or proof.get("serverCommitAcknowledged") != (mode == "after_commit"):
+                    raise RuntimeError("Four-frame original operation COMMIT outcome was not proved")
+                result[phase] = dict(proof, frames=4, records=4096, exactRetry=True)
+            finally:
+                proxy.close()
         # Keep the deterministic old-lock reproduction and writer stress in a
         # separate database; it must not enter preceding source-catalog captures.
         result["phase"] = "retention_guard_concurrent_writers"

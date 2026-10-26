@@ -39,13 +39,18 @@ void ManagedObservationSender::armDeadline(){
     if(pending)m_deadline.start(int(qMax(qint64(1),remaining)));
 }
 void ManagedObservationSender::pump(){
-    if(m_suspended||!m_queue||m_waitingForPrune||!m_request.isEmpty()
+    if(m_suspended||m_transportPaused||!m_queue||m_waitingForPrune||!m_request.isEmpty()
         ||m_inFlight.size()>=R::MaximumInFlightFrames||m_inFlightBytes>=R::MaximumInFlightBytes)return;
     m_request=QUuid::createUuid().toString(QUuid::WithoutBraces);m_requestDeadline=QDeadlineTimer(10000);armDeadline();
     if(m_readStream.isEmpty())m_queue->requestNextPage(m_request,int(R::MaximumBatchRecords),m_deferredStreams.keys());else m_queue->requestPage(m_request,m_readStream,m_after);
 }
 void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
-    if(m_suspended||m_request!=id)return;m_request.clear();const auto rows=p["records"].toArray();
+    if(m_suspended||m_request!=id)return;m_request.clear();
+    // A read already queued when snapshot priority began may still return.
+    // Discard this volatile page without moving m_after; resume re-reads the
+    // original durable bytes. No fifth frame or extra page buffer is added.
+    if(m_transportPaused){armDeadline();return;}
+    const auto rows=p["records"].toArray();
     if(rows.isEmpty()){
         if(!m_readStream.isEmpty()&&m_inFlight.isEmpty()){
             if(m_locallyPrunedNext<m_after+1){m_waitingForPrune=true;m_pruneDeadline=QDeadlineTimer(10000);armDeadline();return;}
@@ -57,7 +62,7 @@ void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
     const auto stream=p["streamId"].toString();
     if(m_readStream.isEmpty()){
         m_readStream=stream;m_after=rows.first().toObject()["sequence"].toString().toULongLong()-1;
-        m_locallyPrunedNext=m_after+1;m_lastAck={};
+        m_locallyPrunedNext=m_after+1;m_lastAck={};m_acknowledgedContext={};m_acknowledgedStoreSequence=0;
     }else if(stream!=m_readStream){fail();return;}
     const auto version=rows.first().toObject()["schemaVersion"].toInt();
     QJsonObject b{{"protocolVersion","1"},{"schemaVersion",version},{"messageType","RecoveryObservationBatch"},{"projectId",m_project},{"nodeId",m_welcome.nodeId},{"instanceId",m_welcome.instanceId},{"configRevision",m_welcome.expectedConfigRevisions.value(m_project)},{"sessionEpoch",QString::number(m_welcome.sessionEpoch)},{"streamId",p["streamId"]}};
@@ -94,6 +99,9 @@ bool ManagedObservationSender::acknowledge(const QJsonObject &a){
     // never rewind m_after past later frames already sent on this connection.
     const auto oldestAckMillis=qMax(qint64(0),qint64(10000)-m_inFlight.first().deadline.remainingTime());
     const auto end=a["nextSequence"].toString().toULongLong();
+    const auto tail=m_inFlight[through].batch["records"].toArray().last().toObject();
+    m_acknowledgedContext=tail["context"].toObject();
+    m_acknowledgedStoreSequence=tail["storeSequence"].toString().toULongLong();
     m_queue->acknowledge(a["streamId"].toString(),end,a["checkpointId"].toString());m_lastAck=a;
     m_acknowledgedFrames+=quint64(through+1);
     for(qsizetype i=0;i<=through;++i)m_inFlightBytes-=m_inFlight.takeFirst().bytes;
@@ -116,10 +124,41 @@ bool ManagedObservationSender::defer(const QJsonObject &notice){
     // This cancels only volatile transport work, never the retained bytes or
     // local durable high water. A new connection retries the original stream.
     m_inFlight.clear();m_inFlightBytes=0;m_request.clear();m_waitingForPrune=false;
-    m_readStream.clear();m_after=m_locallyPrunedNext=0;m_lastAck={};armDeadline();
+    m_readStream.clear();m_after=m_locallyPrunedNext=0;m_lastAck={};m_acknowledgedContext={};m_acknowledgedStoreSequence=0;armDeadline();
     qWarning()<<"RECOVERY_OBSERVATION_STREAM_DEFERRED"<<stream;
     QTimer::singleShot(0,this,&ManagedObservationSender::pump);return true;
 }
 void ManagedObservationSender::fail(){m_failed=true;suspend();emit failed();}
+void ManagedObservationSender::pauseTransport(bool paused){
+    if(m_suspended||m_failed||m_transportPaused==paused)return;
+    m_transportPaused=paused;
+    if(!paused)QTimer::singleShot(0,this,&ManagedObservationSender::pump);
+}
+bool ManagedObservationSender::snapshotTailWithinBudget(const QJsonObject &status,
+    QStringView captureId,quint64 lastObservedInputStoreSequence)const{
+    if(m_suspended||m_failed||m_lastAck.isEmpty()||!status["ready"].toBool()
+        ||!status["captureActive"].toBool()||captureId.isEmpty()
+        ||status["streamId"]!=m_lastAck["streamId"]
+        ||status["recordSchemaVersion"]!=m_lastAck["schemaVersion"]
+        ||m_acknowledgedContext["captureId"]!=QJsonValue(captureId.toString())
+        ||m_acknowledgedContext["projectId"]!=QJsonValue(m_project)
+        ||m_acknowledgedContext["nodeId"]!=QJsonValue(m_welcome.nodeId)
+        ||m_acknowledgedContext["configRevision"]!=QJsonValue(m_welcome.expectedConfigRevisions.value(m_project)))return false;
+    const auto canonical=[](const QJsonValue &value,quint64 *number){
+        if(!value.isString())return false;bool ok=false;*number=value.toString().toULongLong(&ok);
+        return ok&&*number>0&&QString::number(*number)==value.toString();
+    };
+    quint64 next=0,ack=0;
+    const qint64 pending=status["pendingWrites"].toInteger(-1);
+    if(!canonical(status["nextSequence"],&next)||!canonical(m_lastAck["nextSequence"],&ack)
+        ||pending<0||QJsonValue(pending)!=status["pendingWrites"]
+        ||quint64(pending)>R::MaximumBatchRecords||next<ack||next-ack>R::MaximumBatchRecords
+        ||(lastObservedInputStoreSequence>m_acknowledgedStoreSequence
+            &&lastObservedInputStoreSequence-m_acknowledgedStoreSequence>R::MaximumBatchRecords))return false;
+    // A schema-2 fence can cover Store events beyond the last raw input.
+    // Derived output never creates raw input debt, and its global sequence
+    // must not prevent a fully acknowledged static source from taking a snapshot.
+    return true;
+}
 void ManagedObservationSender::suspend(){m_suspended=true;m_deadline.stop();m_request.clear();}
 }

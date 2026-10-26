@@ -2,7 +2,7 @@
 
 Only disposable loopback MySQL with TLS explicitly disabled is supported. No
 SQL, credentials, parameter bytes or result rows are logged. It forwards every
-packet unchanged except one selected scope-install COMMIT. Each connection has
+packet unchanged except one selected transaction COMMIT. Each connection has
 two bounded readers; at most 64 connections and 16 MiB per packet are allowed.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _packet(stream):
 
 class ScopeCommitProxy:
     def __init__(self, target_port: int, mode: str, evidence: Path, installation=2, selection="scope"):
-        if mode not in ("before_commit", "after_commit") or installation < 1 or selection not in ("scope", "observations", "observation_installations", "retention_chunks"):
+        if mode not in ("before_commit", "after_commit") or installation < 1 or selection not in ("scope", "observations", "observation_installations", "retention_chunks", "producer_inputs"):
             raise ValueError("Invalid test COMMIT fault")
         self.target_port, self.mode = target_port, mode
         self.evidence, self.installation = Path(evidence), installation
@@ -64,7 +64,7 @@ class ScopeCommitProxy:
 
     def _record(self, **event):
         self.evidence.parent.mkdir(parents=True, exist_ok=True)
-        event.update(schemaVersion=1, mode=self.mode,
+        event.update(schemaVersion=1, mode=self.mode, selection=self.selection,
                      targetInstallation=self.installation,
                      databaseCommitUnknownInjected=True,
                      observedAtMonotonic=time.monotonic())
@@ -98,7 +98,8 @@ class ScopeCommitProxy:
 
     def _connection(self, incoming):
         outgoing = None
-        state = {"selected": False, "commit": False, "queryAttributes": False}
+        state = {"selected": False, "commit": False, "queryAttributes": False,
+                 "producerMarked": False}
         try:
             outgoing = socket.create_connection(("127.0.0.1", self.target_port), timeout=5)
             outgoing.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -192,13 +193,21 @@ class ScopeCommitProxy:
                             or (self.selection == "observation_installations"
                                 and compact.startswith(b"insertintorecovery_observation_installations("))
                             or (self.selection == "retention_chunks"
-                                and compact.startswith(b"deletefromevent_inputswhereproject_id=")))
-                        if selected_statement:
+                                and compact.startswith(b"deletefromevent_inputswhereproject_id="))
+                            or (self.selection == "producer_inputs"
+                                and compact.startswith(b"insertintohistory_retention_producer_inputs(")))
+                        # A producer batch writes up to 32 inbox/receipt rows
+                        # in one transaction. Count the transaction only once;
+                        # a later row must not disarm its selected COMMIT.
+                        if selected_statement and not (self.selection == "producer_inputs" and state["producerMarked"]):
                             with self.lock:
                                 self.installations += 1
                                 state["selected"] = self.installations == self.installation
+                            if self.selection == "producer_inputs":
+                                state["producerMarked"] = True
                         if statement.rstrip(b";\0 ") in (b"rollback", b"rollback work"):
                             state["selected"] = False
+                            state["producerMarked"] = False
                         if state["selected"] and statement.rstrip(b";\0 ") in (b"commit", b"commit work"):
                             with self.lock:
                                 trigger = not self.fired
@@ -211,6 +220,9 @@ class ScopeCommitProxy:
                                     drop = True
                                     break
                                 state["commit"] = True
+                        if self.selection == "producer_inputs" and statement.rstrip(b";\0 ") in (b"commit", b"commit work"):
+                            state["selected"] = False
+                            state["producerMarked"] = False
                     if held:
                         outgoing.sendall(packet)
                 if drop:
@@ -240,7 +252,7 @@ class ScopeCommitProxy:
         for stream in streams:
             self._close(stream)
         self.acceptor.join(timeout=2)
-        diagnostic = {"schemaVersion":1, "payloadLogged":False, "commandCounts":self.commands,
+        diagnostic = {"schemaVersion":1, "selection":self.selection, "payloadLogged":False, "commandCounts":self.commands,
                       "commitCommands":self.commit_commands, "scopeHeadStatements":self.scope_head_statements,
                       "installationMarkers":self.installations, "faultFired":self.fired}
         self.evidence.with_suffix(".diagnostics.json").write_text(json.dumps(diagnostic, indent=2)+"\n")

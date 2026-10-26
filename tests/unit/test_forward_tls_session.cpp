@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <type_traits>
 
 using namespace powercommscada::integration::forward_;
 using powercommscada::transport::QtTlsFrameServer;
@@ -516,6 +517,45 @@ void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
     QCOMPARE(counted->object()["records"].toArray().size(),R::MaximumBatchRecords);
     QCOMPARE(counted->encodedSize(),R::encode(counted->object()).size());
     const auto countLimitObject=counted->object();QVERIFY(!counted->append(*extra));QCOMPARE(counted->object(),countLimitObject);
+
+    static_assert(!std::is_convertible_v<R::ValidatedGroup,R::ValidatedBatch>);
+    R::ValidatedGroup group(*R::ValidatedBatch::fromObject(makeBatch(1,1024,{})));
+    qsizetype groupBytes=group.encodedSize();
+    for(int index=1;index<4;++index){
+        const auto member=R::ValidatedBatch::fromObject(makeBatch(quint64(index*1024+1),1024,{}));QVERIFY(member);
+        groupBytes+=member->encodedSize();QVERIFY(group.append(*member));
+        QCOMPARE(group.frames()[index].object(),member->object());
+    }
+    QCOMPARE(group.frameCount(),R::MaximumGroupFrames);QCOMPARE(group.recordCount(),R::MaximumGroupRecords);
+    QCOMPARE(group.encodedSize(),groupBytes);QVERIFY(groupBytes<R::MaximumGroupBytes);
+    const auto groupRows=group.records();const auto fifth=R::ValidatedBatch::fromObject(makeBatch(4097,1,{}));QVERIFY(fifth);
+    QVERIFY(!group.append(*fifth));QCOMPARE(group.records(),groupRows);QCOMPARE(group.encodedSize(),groupBytes);
+    auto notWire=group.frames().first().object();notWire["records"]=group.records();
+    QVERIFY(!R::batch(notWire));QVERIFY(!R::ValidatedBatch::fromObject(notWire));
+    R::ValidatedGroup identity(*R::ValidatedBatch::fromObject(firstObject));
+    for(const auto &invalid:QVector<R::ValidatedBatch>{*discontinuous,*other,*capture}){
+        QVERIFY(!identity.append(invalid));QCOMPARE(identity.frameCount(),qsizetype(1));
+        QCOMPARE(identity.frames().first().object(),firstObject);QCOMPARE(identity.encodedSize(),first->encodedSize());
+    }
+
+    // The transaction accounts for all four original envelopes, rather than
+    // pretending the concatenated records are a larger wire frame.
+    const auto exactFrame=[&](quint64 first)->std::optional<R::ValidatedBatch>{
+        auto object=makeBatch(first,256,QString::fromUtf8("值\"\\\n")+QString(2400,'x'));
+        auto selected=object["records"].toArray();auto spare=R::MaximumBatchBytes-R::encode(object).size();
+        for(qsizetype index=0;index<selected.size()&&spare>0;++index){
+            auto record=selected[index].toObject();auto p=record["point"].toObject();auto v=p["value"].toObject();auto text=v["value"].toString();
+            const auto added=qMin(spare,qsizetype(4096)-text.size());text+=QString(added,'x');spare-=added;
+            v["value"]=text;p["value"]=v;record["point"]=p;selected[index]=record;
+        }
+        if(spare!=0)return std::nullopt;object["records"]=selected;return R::ValidatedBatch::fromObject(object);
+    };
+    const auto exactFirst=exactFrame(1);QVERIFY(exactFirst);R::ValidatedGroup byteLimited(*exactFirst);
+    for(int index=1;index<4;++index){const auto member=exactFrame(quint64(index*256+1));QVERIFY(member);
+        QCOMPARE(member->encodedSize(),R::MaximumBatchBytes);QVERIFY(byteLimited.append(*member));}
+    QCOMPARE(byteLimited.encodedSize(),R::MaximumGroupBytes);QCOMPARE(byteLimited.frameCount(),R::MaximumGroupFrames);
+    const auto byteLimitRows=byteLimited.records();QVERIFY(!byteLimited.append(*extra));
+    QCOMPARE(byteLimited.records(),byteLimitRows);QCOMPARE(byteLimited.encodedSize(),R::MaximumGroupBytes);
 }
 
 void TestForwardTlsSession::boundsQueuedDispatchAndCancelsOnStop()

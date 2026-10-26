@@ -546,8 +546,8 @@ bool Application::start(QString *error)
         };
         m_forwardIngress->setEventPersister(
             createMySqlEventInputPersister(m_config.identity, m_secrets));
-        if (!m_forwardIngress->setValidatedRecoveryObservationPersister(
-                createMySqlValidatedRecoveryObservationPersister(m_config.identity, m_secrets,
+        if (!m_forwardIngress->setRecoveryObservationGroupPersister(
+                createMySqlRecoveryObservationGroupPersister(m_config.identity, m_secrets,
                     [this](const QJsonObject &batch) {
                         if (!m_alarmPipeline) return false;
                         // The persister has validated and committed this batch.
@@ -1147,7 +1147,9 @@ void Application::registerRoutes()
         });
         m_health.addCheck("calculation-history",[this]{return HealthCheckResult{
             m_calculationHistoryWriter&&m_calculationHistoryWriter->healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),
-            QStringLiteral("rejected=%1; last=%2").arg(m_calculationHistoryWriter?m_calculationHistoryWriter->rejectedCount():0).arg(m_calculationHistoryWriter?m_calculationHistoryWriter->lastFailureCode():QString{})};});
+            QStringLiteral("rejected=%1; last=%2; stats=%3").arg(m_calculationHistoryWriter?m_calculationHistoryWriter->rejectedCount():0)
+                .arg(m_calculationHistoryWriter?m_calculationHistoryWriter->lastFailureCode():QString{})
+                .arg(QString::fromUtf8(QJsonDocument(m_calculationHistoryWriter?m_calculationHistoryWriter->statistics():QJsonObject{}).toJson(QJsonDocument::Compact)))};});
         m_calculatedPointWebSocketApi=std::make_unique<CalculatedPointWebSocketApi>(*m_calculationHttpApi,*m_calculationRuntime,allowedOrigins);
         m_transport->addWebSocketRoute("/api/v1/calculations/subscribe",
             [this](const transport::HttpRequest &r){return m_calculatedPointWebSocketApi->canAccept(r);},

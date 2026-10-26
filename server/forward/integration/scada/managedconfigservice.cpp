@@ -34,6 +34,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         if(m_pendingObservationBytes+bytes>DurableObservationQueue::MaximumBatchBytes&&!flushObservations()){
             invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
         m_pendingObservations.append({point,event.sequence,mono});m_pendingObservationBytes+=bytes;
+        m_lastObservedInputStoreSequence=event.sequence;
         if(m_pendingObservations.size()>=DurableObservationQueue::MaximumBatchObservations){
             if(!flushObservations()){invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
         }else if(!m_observationFlushTimer.isActive())m_observationFlushTimer.start(250);
@@ -169,7 +170,7 @@ void ManagedConfigService::invalidateCapture(const char *reason)
 {
     (void)flushObservations();
     if(m_captureValid||m_observationMonoEnabled)qWarning().noquote()<<"FORWARD_RECOVERY_CAPTURE_ENDED"<<reason;
-    m_observationMonoEnabled=false;m_observationTimer.stop();m_observationSourceTimes.clear();m_observationClock.invalidate();
+    m_observationMonoEnabled=false;m_observationTimer.stop();m_observationSourceTimes.clear();m_observationClock.invalidate();m_lastObservedInputStoreSequence=0;
     if(m_observationQueue)m_observationQueue->invalidate();
     m_captureValid = false;
     if (m_captureFailureGeneration != std::numeric_limits<quint64>::max())
@@ -226,7 +227,7 @@ bool ManagedConfigService::enableObservationMono(){
  // one capture identity must never denote two independently ordered streams.
  if(!flushObservations())return false;
  if(!m_observationQueue->beginCapture({{"projectId",m_activeProjectId},{"nodeId",m_committed?m_committed->context.nodeId:QString{}},{"configRevision",m_actualRevision},{"captureId",capture},{"monotonicEpoch",epoch}},2))return false;
- m_captureId=capture;m_monotonicEpoch=epoch;m_observationSourceTimes.clear();m_observationClock.restart();
+ m_captureId=capture;m_monotonicEpoch=epoch;m_observationSourceTimes.clear();m_observationClock.restart();m_lastObservedInputStoreSequence=0;
  if(m_captureFailureGeneration!=std::numeric_limits<quint64>::max())++m_captureFailureGeneration;
  emit recoveryCaptureInvalidated();
  m_observationMonoEnabled=true;m_observationTimer.start();return true;

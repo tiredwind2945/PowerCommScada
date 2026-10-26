@@ -10,6 +10,7 @@
 #include "powercommscada/project/RetentionCatalogProof.h"
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QScopeGuard>
 #include <QUuid>
 #include <QJsonArray>
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
@@ -48,6 +49,11 @@ private slots:
     void realMySqlPersistentRawCleanupAndProducer();
     void realMySqlRateLimitCapsChunksAndPersistsResumeFence();
     void realMySqlRetentionCommitUnknownUsesOriginalChunk();
+    void realMySqlProducerBatchEnqueueCommitUnknown();
+    void realMySqlProducerBatchRetireCommitUnknown();
+    void realMySqlProducerBarrierEnqueueCommitUnknown();
+private:
+    void producerBatchCommitUnknown(bool retirement,bool withBarrier=false);
 };
 void EventHistoryPersistenceTest::backupParticipantsPreserveEventsAndResetConsumers() {
     using namespace project;
@@ -251,7 +257,102 @@ void EventHistoryPersistenceTest::realMySqlPersistentRawCleanupAndProducer(){
  // full sample after retirement. The admission barrier must safely GC that
  // legal old representation as well as new compact receipts.
  history::RetentionTaskRecord legacyReceipt;QVERIFY(history::decodeRetentionTaskRecord(QJsonDocument(retiredDuplicate.value()).toJson(QJsonDocument::Compact),&legacyReceipt));legacyReceipt.payload.remove("sampleIdentity");legacyReceipt.payload.remove("calculatedAt");legacyReceipt.payload["sample"]=right;const auto legacyBytes=history::encodeRetentionTaskRecord(legacyReceipt);QVERIFY(!legacyBytes.isEmpty());sql.prepare("UPDATE history_retention_producer_inputs SET record_bytes=? WHERE input_id=?");sql.addBindValue(legacyBytes);sql.addBindValue(legacyReceipt.recordId);QVERIFY(sql.exec());QCOMPARE(sql.numRowsAffected(),qint64(1));
- QVERIFY(reopened.value()->producerBarrier(u"new-durable-run",{acceptedSeconds+1,0}));QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE input_state<>'pending'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();auto expiredReceipt=reopened.value()->producerRetire(u"new-durable-run",rightInput.value()["recordId"].toString(),u"filtered");QVERIFY(!expiredReceipt);QCOMPARE(expiredReceipt.error().diagnosticCode,QString("RETENTION_PRODUCER_RECEIPT_EXPIRED"));auto cannotReappear=reopened.value()->producerEnqueue(u"new-durable-run",right);QVERIFY(!cannotReappear);QCOMPARE(cannotReappear.error().diagnosticCode,QString("CALCULATED_PRODUCER_TIME_BEFORE_WATERMARK"));QVERIFY(reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+1,0},true));QVERIFY(repo.value()->producerBegin("faulted-durable-run"));QVERIFY(repo.value()->producerFault(u"faulted-durable-run","SIMULATED_RAM_LOSS"));QVERIFY(repo.value()->producerAdvance(u"faulted-durable-run",{acceptedSeconds+2,0},true));auto legacy=MySqlHistoryRetentionRepository::connect(config,{});QVERIFY(legacy);auto protectedHistory=legacy.value()->inspect({raw.projectId,"point-raw","history"});QVERIFY(protectedHistory);QVERIFY(protectedHistory.value()["blockers"].toArray().contains("calculatedProducerUnsealed"));
+ QVERIFY(reopened.value()->producerBarrier(u"new-durable-run",{acceptedSeconds+1,0}));QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE input_state<>'pending'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();auto expiredReceipt=reopened.value()->producerRetire(u"new-durable-run",rightInput.value()["recordId"].toString(),u"filtered");QVERIFY(!expiredReceipt);QCOMPARE(expiredReceipt.error().diagnosticCode,QString("RETENTION_PRODUCER_RECEIPT_EXPIRED"));auto cannotReappear=reopened.value()->producerEnqueue(u"new-durable-run",right);QVERIFY(!cannotReappear);QCOMPARE(cannotReappear.error().diagnosticCode,QString("CALCULATED_PRODUCER_TIME_BEFORE_WATERMARK"));
+ // A complete 32-sample batch preserves intermediate values and quality,
+ // and replay verifies all original identities before changing any counters.
+ QVector<QJsonObject> samples;QVector<history::HistorySample> historySamples;
+ for(int i=0;i<32;++i){auto sample=calculated;sample["sequence"]=QString::number(i+2);
+     sample["calculatedAt"]=QJsonObject{{"seconds",QString::number(acceptedSeconds+2)},{"nanos",17}};
+     sample["value"]=QJsonObject{{"kind","int64"},{"value",QString::number(i%2)}};
+     if(i==15){auto quality=sample["quality"].toObject();quality["validity"]="bad";sample["quality"]=quality;}
+     samples.append(sample);history::HistorySample decoded;QVERIFY(history::HistorySampleCodec::fromCalculated(sample,&decoded));historySamples.append(decoded);
+ }
+ auto oversized=samples;oversized.append(samples.first());QVERIFY(!reopened.value()->producerEnqueueBatch(u"new-durable-run",oversized));
+ const auto batch=reopened.value()->producerEnqueueBatch(u"new-durable-run",samples);QVERIFY(batch);QCOMPARE(batch.value().size(),32);
+ const auto repeatedBatch=reopened.value()->producerEnqueueBatch(u"new-durable-run",samples);QVERIFY(repeatedBatch);QCOMPARE(repeatedBatch.value(),batch.value());
+ QVERIFY(!reopened.value()->producerEnqueueBatch(u"new-durable-run",{samples[1],samples[0]}));
+ auto head=reopened.value()->producerState(u"new-durable-run");QVERIFY(head);QCOMPARE(head.value()["payload"].toObject()["pendingCount"].toString(),QString("32"));
+ const auto beforeConflict=head.value();auto extra=samples.first();extra["sequence"]="34";
+ auto conflict=samples.last();conflict["value"]=QJsonObject{{"kind","int64"},{"value","100"}};
+ const auto conflictingBatch=reopened.value()->producerEnqueueBatch(u"new-durable-run",{extra,conflict});QVERIFY(!conflictingBatch);
+ QCOMPARE(conflictingBatch.error().diagnosticCode,QString("RETENTION_PRODUCER_IDEMPOTENCY_CONFLICT"));
+ head=reopened.value()->producerState(u"new-durable-run");QVERIFY(head);QCOMPARE(head.value(),beforeConflict);
+ pending=reopened.value()->producerPending(32);QVERIFY(pending);QCOMPARE(pending.value().size(),32);
+ for(int i=0;i<32;++i)QCOMPARE(pending.value()[i]["payload"].toObject()["sample"].toObject(),samples[i]);
+ auto batchHistory=MySqlHistorySampleRepository::connect(config,{});QVERIFY(batchHistory);
+ QVERIFY(batchHistory.value()->appendBatch(historySamples));QVERIFY(batchHistory.value()->appendBatch(historySamples));
+ QVector<MySqlRetentionTaskRepository::ProducerRetirement> retirements;
+ for(const auto &record:batch.value())retirements.append({record["recordId"].toString(),"committed",{}});
+ QVERIFY(!reopened.value()->producerRetireBatch(u"new-durable-run",{retirements[1],retirements[0]}));
+ QVERIFY(reopened.value()->producerRetireBatch(u"new-durable-run",retirements.mid(0,16)));
+ // A previously committed prefix followed by pending suffix is still exactly
+ // one FIFO replay, and neither counters nor receipts are advanced twice.
+ QVERIFY(reopened.value()->producerRetireBatch(u"new-durable-run",retirements));
+ QVERIFY(reopened.value()->producerRetireBatch(u"new-durable-run",retirements));
+ auto changedRetirement=retirements;changedRetirement[15].disposition="filtered";
+ QVERIFY(!reopened.value()->producerRetireBatch(u"new-durable-run",changedRetirement));
+ head=reopened.value()->producerState(u"new-durable-run");QVERIFY(head);QCOMPARE(head.value()["payload"].toObject()["pendingCount"].toString(),QString("0"));
+ QCOMPARE(head.value()["payload"].toObject()["pendingBytes"].toString(),QString("0"));
+ // Controlled valid producer counters exercise each unchanged budget and
+ // whole-transaction rollback without writing thousands of unrelated fixtures.
+ QVERIFY(sql.exec("SELECT record_bytes FROM history_retention_producers WHERE producer_id='calculated-history'"));QVERIFY(sql.next());
+ const auto originalProducer=sql.value(0).toByteArray();sql.finish();history::RetentionTaskRecord capacityHead;
+ QVERIFY(history::decodeRetentionTaskRecord(originalProducer,&capacityHead));
+ const auto replaceHead=[&](const QByteArray &bytes){sql.prepare("UPDATE history_retention_producers SET record_bytes=? WHERE producer_id='calculated-history'");sql.addBindValue(bytes);const bool ok=sql.exec();sql.finish();return ok;};
+ auto restoreCapacityHead=qScopeGuard([&]{replaceHead(originalProducer);});
+ extra["calculatedAt"]=QJsonObject{{"seconds",QString::number(acceptedSeconds+3)},{"nanos",17}};
+ auto extraSecond=extra;extraSecond["sequence"]="35";
+ for(bool byteBudget:{false,true}){
+  auto full=capacityHead;
+  if(byteBudget)full.payload["pendingBytes"]=QString::number(history::RetentionTaskBudget::ProducerPendingBytes-1);
+  else {full.payload["pendingCount"]=QString::number(history::RetentionTaskBudget::ProducerPendingRecords-1);
+   full.payload["nextSequence"]=QString::number(full.payload["retiredThrough"].toString().toULongLong()+history::RetentionTaskBudget::ProducerPendingRecords);}
+  const auto bytes=history::encodeRetentionTaskRecord(full);QVERIFY(!bytes.isEmpty());QVERIFY(replaceHead(bytes));
+  const auto exhausted=reopened.value()->producerBarrierAndEnqueueBatch(u"new-durable-run",{acceptedSeconds+3,0},{extra,extraSecond});QVERIFY(!exhausted);
+  QCOMPARE(exhausted.error().diagnosticCode,QString("RETENTION_PRODUCER_INBOX_BUDGET"));QVERIFY(exhausted.error().retryable);
+  const auto unchanged=reopened.value()->producerState(u"new-durable-run");QVERIFY(unchanged);
+  QCOMPARE(QJsonDocument(unchanged.value()).toJson(QJsonDocument::Compact),bytes);
+  const auto absent=reopened.value()->producerPending(32);QVERIFY(absent);QVERIFY(absent.value().isEmpty());
+  QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE input_state<>'pending'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),32);sql.finish();
+  QVERIFY(replaceHead(originalProducer));
+ }
+ restoreCapacityHead.dismiss();
+ auto stored=batchHistory.value()->query(raw.projectId,u"point-durable",{acceptedSeconds+2,0},{acceptedSeconds+3,0},100);QVERIFY(stored);QCOMPARE(stored.value().size(),32);
+ for(int i=0;i<32;++i){QCOMPARE(stored.value()[i].sequence,quint64(i+2));QCOMPARE(*stored.value()[i].calculated,samples[i]);}
+ // Failure in the last member rolls back earlier inserts, receipt expiry,
+ // and the admission floor as one transaction.
+ const auto combinedBefore=reopened.value()->producerState(u"new-durable-run");QVERIFY(combinedBefore);
+ const QJsonValue protection=combinedBefore.value()["payload"].toObject()["protectedFrom"];
+ QVector<QJsonObject> combinedSamples;
+ for(int i=0;i<32;++i){auto sample=samples[i];sample["sequence"]=QString::number(100+i);
+  sample["calculatedAt"]=QJsonObject{{"seconds",QString::number(acceptedSeconds+3)},{"nanos",17}};combinedSamples.append(sample);}
+ auto badLast=combinedSamples;badLast.last()=samples.last();
+ const auto failedCombined=reopened.value()->producerBarrierAndEnqueueBatch(u"new-durable-run",{acceptedSeconds+3,0},badLast);
+ QVERIFY(!failedCombined);QCOMPARE(failedCombined.error().diagnosticCode,QString("CALCULATED_PRODUCER_TIME_BEFORE_WATERMARK"));
+ const auto rolledBack=reopened.value()->producerState(u"new-durable-run");QVERIFY(rolledBack);QCOMPARE(rolledBack.value(),combinedBefore.value());
+ QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE input_state<>'pending'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),32);sql.finish();
+ const auto noPartial=reopened.value()->producerPending(32);QVERIFY(noPartial);QVERIFY(noPartial.value().isEmpty());
+ const auto combined=reopened.value()->producerBarrierAndEnqueueBatch(u"new-durable-run",{acceptedSeconds+2,0},combinedSamples);QVERIFY(combined);QCOMPARE(combined.value().size(),32);
+ // A wholly repeated pending batch still commits a new floor and expires
+ // older receipts. It retains every original input sequence and typed byte.
+ const auto replayedCombined=reopened.value()->producerBarrierAndEnqueueBatch(u"new-durable-run",{acceptedSeconds+3,0},combinedSamples);
+ QVERIFY(replayedCombined);QCOMPARE(replayedCombined.value(),combined.value());
+ QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE input_state<>'pending'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();
+ const auto afterCombined=reopened.value()->producerState(u"new-durable-run");QVERIFY(afterCombined);
+ QCOMPARE(afterCombined.value()["payload"].toObject()["minimumAcceptedAt"],QJsonValue(QJsonObject{{"seconds",QString::number(acceptedSeconds+3)},{"nanos",0}}));
+ QCOMPARE(afterCombined.value()["payload"].toObject()["protectedFrom"],protection);
+ QCOMPARE(afterCombined.value()["payload"].toObject()["pendingCount"],QJsonValue("32"));
+ const auto sameRun=reopened.value()->producerBegin("new-durable-run");QVERIFY(sameRun);QCOMPARE(sameRun.value(),afterCombined.value());
+ auto altered=combinedSamples;altered[15]["value"]=QJsonObject{{"kind","int64"},{"value","42"}};
+ QVERIFY(!reopened.value()->producerBarrierAndEnqueueBatch(u"new-durable-run",{acceptedSeconds+3,0},altered));
+ QVERIFY(!reopened.value()->producerBarrierAndEnqueueBatch(u"other-run",{acceptedSeconds+3,0},combinedSamples));
+ QVERIFY(!reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+4,0},true));
+ QVector<MySqlRetentionTaskRepository::ProducerRetirement> combinedRetirements;
+ for(const auto &record:combined.value())combinedRetirements.append({record["recordId"].toString(),"filtered",{}});
+ QVERIFY(reopened.value()->producerRetireBatch(u"new-durable-run",combinedRetirements));
+ QVERIFY(reopened.value()->producerBarrier(u"new-durable-run",{acceptedSeconds+4,0}));
+ QVERIFY(!reopened.value()->producerEnqueueBatch(u"new-durable-run",samples));
+ QVERIFY(reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+4,0},true));QVERIFY(repo.value()->producerBegin("faulted-durable-run"));QVERIFY(repo.value()->producerFault(u"faulted-durable-run","SIMULATED_RAM_LOSS"));QVERIFY(repo.value()->producerAdvance(u"faulted-durable-run",{acceptedSeconds+5,0},true));auto legacy=MySqlHistoryRetentionRepository::connect(config,{});QVERIFY(legacy);auto protectedHistory=legacy.value()->inspect({raw.projectId,"point-raw","history"});QVERIFY(protectedHistory);QVERIFY(protectedHistory.value()["blockers"].toArray().contains("calculatedProducerUnsealed"));
 }
 
 void EventHistoryPersistenceTest::realMySqlRateLimitCapsChunksAndPersistsResumeFence()
@@ -349,6 +450,81 @@ void EventHistoryPersistenceTest::realMySqlRetentionCommitUnknownUsesOriginalChu
      const auto early=fresh.value()->commitChunk(raw.projectId,taskId,chunk,auth);QVERIFY(!early);QCOMPARE(early.error().diagnosticCode,QString("RETENTION_RATE_LIMIT"));QTest::qWait(1100);
  }
  task=fresh.value()->commitChunk(raw.projectId,taskId,chunk,auth);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));QCOMPARE(task.value()["record"].toObject()["payload"].toObject()["committedRows"].toString(),QString("2"));auto tail=inbox.value()->read(raw.projectId,raw.nodeId,raw.streamId,2,100);QVERIFY(tail);QCOMPARE(tail.value().size(),1);QCOMPARE(tail.value().first().toObject()["sequence"].toString(),QString("3"));
+}
+
+void EventHistoryPersistenceTest::realMySqlProducerBatchEnqueueCommitUnknown(){producerBatchCommitUnknown(false);}
+void EventHistoryPersistenceTest::realMySqlProducerBatchRetireCommitUnknown(){producerBatchCommitUnknown(true);}
+void EventHistoryPersistenceTest::realMySqlProducerBarrierEnqueueCommitUnknown(){producerBatchCommitUnknown(false,true);}
+void EventHistoryPersistenceTest::producerBatchCommitUnknown(bool retirement,bool withBarrier)
+{
+ const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+ const auto proxy=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT");
+ if(!database.startsWith("powercommscada_event_history_")||!proxy)QSKIP("Explicit disposable producer COMMIT proxy required");
+ const bool committed=qEnvironmentVariable("POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE")==u"after_commit";
+ const QString suffix=QString(retirement?"retire-":withBarrier?"barrier-enqueue-":"enqueue-")+(committed?"after":"before");
+ MySqlProbeConfig direct;direct.host="127.0.0.1";direct.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));direct.databaseName=database;direct.username="root";
+ auto repository=MySqlRetentionTaskRepository::connect(direct,{});QVERIFY(repository);
+ const auto runId="batch-fault-"+suffix;auto begun=repository.value()->producerBegin(runId);QVERIFY(begun);
+ const auto initial=begun.value()["payload"].toObject();QCOMPARE(initial["pendingCount"].toString(),QString("0"));
+ auto start=initial["nextSequence"].toString().toULongLong();
+ const auto now=qMax(QDateTime::currentSecsSinceEpoch()+3600,
+     initial["minimumAcceptedAt"].toObject()["seconds"].toString().toLongLong()+2);
+ QVector<QJsonObject> samples;QVector<history::HistorySample> historySamples;
+ for(int i=0;i<32;++i){
+  QJsonObject sample{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",stream.projectId},{"configRevision","revision-old"},
+   {"pointId","batch-fault-point"},{"definitionSha256",QString(64,'a')},{"executionId","batch-fault-"+suffix},{"sequence",QString::number(i+1)},
+   {"availability","current"},{"value",QJsonObject{{"kind","int64"},{"value",QString::number(i%2)}}},
+   {"quality",QJsonObject{{"validity",i==15?"bad":"good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}}},
+   {"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(now)},{"nanos",17}}},
+   {"dependencies",QJsonArray{"input"}},{"evidence",QJsonArray{}},{"errorCode",""}};
+  samples.append(sample);history::HistorySample decoded;QVERIFY(history::HistorySampleCodec::fromCalculated(sample,&decoded));historySamples.append(decoded);
+ }
+ QString oldReceipt;QJsonValue minimumBefore=initial["minimumAcceptedAt"],protectionBefore=initial["protectedFrom"];
+ if(withBarrier){
+  auto old=samples.first();old["executionId"]="expired-before-"+suffix;
+  old["calculatedAt"]=QJsonObject{{"seconds",QString::number(now-1)},{"nanos",17}};
+  const auto accepted=repository.value()->producerEnqueue(runId,old);QVERIFY(accepted);oldReceipt=accepted.value()["recordId"].toString();
+  QVERIFY(repository.value()->producerRetire(runId,oldReceipt,u"filtered"));++start;
+ }
+ QVector<MySqlRetentionTaskRepository::ProducerRetirement> retirements;
+ if(retirement){
+  auto accepted=repository.value()->producerEnqueueBatch(runId,samples);QVERIFY(accepted);
+  for(const auto &input:accepted.value())retirements.append({input["recordId"].toString(),"committed",{}});
+  auto history=MySqlHistorySampleRepository::connect(direct,{});QVERIFY(history);QVERIFY(history.value()->appendBatch(historySamples));
+ }
+ auto proxyConfig=direct;proxyConfig.port=quint16(proxy);
+ auto proxied=MySqlRetentionTaskRepository::connect(proxyConfig,{});QVERIFY(proxied);
+ if(retirement){const auto unknown=proxied.value()->producerRetireBatch(runId,retirements);QVERIFY(!unknown);QCOMPARE(unknown.error().code,persistence::DbErrorCode::CommitResultUnknown);}
+ else{const auto unknown=withBarrier?proxied.value()->producerBarrierAndEnqueueBatch(runId,{now,0},samples):proxied.value()->producerEnqueueBatch(runId,samples);QVERIFY(!unknown);QCOMPARE(unknown.error().code,persistence::DbErrorCode::CommitResultUnknown);}
+ QVERIFY(!proxied.value()->producerState(runId));
+ auto fresh=MySqlRetentionTaskRepository::connect(direct,{});QVERIFY(fresh);
+ auto state=fresh.value()->producerState(runId);QVERIFY(state);
+ QCOMPARE(state.value()["payload"].toObject()["pendingCount"].toString(),retirement?(committed?QString("0"):QString("32")):(committed?QString("32"):QString("0")));
+ if(withBarrier){
+  QCOMPARE(state.value()["payload"].toObject()["minimumAcceptedAt"],committed?QJsonValue(QJsonObject{{"seconds",QString::number(now)},{"nanos",0}}):minimumBefore);
+  QCOMPARE(state.value()["payload"].toObject()["protectedFrom"],protectionBefore);
+  const auto old=fresh.value()->producerRetire(runId,oldReceipt,u"filtered");
+  if(committed){QVERIFY(!old);QCOMPARE(old.error().diagnosticCode,QString("RETENTION_PRODUCER_RECEIPT_EXPIRED"));}
+  else QVERIFY(old);
+ }
+ if(retirement){
+  auto changed=retirements;changed[0].disposition="filtered";
+  if(committed){QVERIFY(!fresh.value()->producerRetireBatch(runId,changed));}
+  QVERIFY(fresh.value()->producerRetireBatch(runId,retirements));
+  QVERIFY(fresh.value()->producerRetireBatch(runId,retirements));
+ }else{
+  const auto accepted=withBarrier?fresh.value()->producerBarrierAndEnqueueBatch(runId,{now,0},samples):fresh.value()->producerEnqueueBatch(runId,samples);QVERIFY(accepted);QCOMPARE(accepted.value().size(),32);
+  const auto repeated=withBarrier?fresh.value()->producerBarrierAndEnqueueBatch(runId,{now,0},samples):fresh.value()->producerEnqueueBatch(runId,samples);QVERIFY(repeated);QCOMPARE(repeated.value(),accepted.value());
+  for(int i=0;i<32;++i){QCOMPARE(accepted.value()[i]["payload"].toObject()["sequence"].toString(),QString::number(start+quint64(i)));
+   QCOMPARE(accepted.value()[i]["payload"].toObject()["sample"].toObject(),samples[i]);retirements.append({accepted.value()[i]["recordId"].toString(),"committed",{}});}
+  auto history=MySqlHistorySampleRepository::connect(direct,{});QVERIFY(history);QVERIFY(history.value()->appendBatch(historySamples));
+  QVERIFY(fresh.value()->producerRetireBatch(runId,retirements));
+ }
+ state=fresh.value()->producerState(runId);QVERIFY(state);const auto payload=state.value()["payload"].toObject();
+ QCOMPARE(payload["pendingCount"].toString(),QString("0"));QCOMPARE(payload["pendingBytes"].toString(),QString("0"));
+ QCOMPARE(payload["nextSequence"].toString(),QString::number(start+32));QCOMPARE(payload["retiredThrough"].toString(),QString::number(start+31));
+ const auto minimum=payload["minimumAcceptedAt"].toObject();
+ QVERIFY(fresh.value()->producerAdvance(runId,{minimum["seconds"].toString().toLongLong(),quint32(minimum["nanos"].toInt())},true));
 }
 
 QTEST_GUILESS_MAIN(EventHistoryPersistenceTest)

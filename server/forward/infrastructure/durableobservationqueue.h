@@ -18,10 +18,14 @@ public:
     static constexpr int MaximumPendingObservations=16384;
     static constexpr int MaximumPendingReceipts=64;
     static constexpr int ReceiptFlushMilliseconds=250;
-    // 4096 updates/s: four seconds of bounded pending writes, and at most
-    // sixteen seconds retained on disk (the byte budget can bind earlier).
-    // These are independent of the four-frame transport window.
+    static constexpr int MaximumRetainedObservations=2097152;
+    static constexpr qint64 MinimumRetainedBytes=64*1024;
+    static constexpr qint64 MaximumRetainedBytes=2LL*1024*1024*1024;
+    // Defaults retain at most sixteen seconds at 4096 updates/s; deployments
+    // can explicitly enlarge disk retention without changing pending writes
+    // or the four-frame transport window. Encoded bytes are not file bytes.
     struct Limits { int maximumObservations=65536; qint64 maximumBytes=64*1024*1024; int maximumPendingWrites=MaximumPendingObservations; };
+    static bool validLimits(const Limits &limits);
     explicit DurableObservationQueue(QObject *parent=nullptr);
     explicit DurableObservationQueue(Limits,QObject *parent=nullptr);
     ~DurableObservationQueue() override;
