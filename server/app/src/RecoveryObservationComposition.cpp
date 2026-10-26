@@ -30,14 +30,22 @@ void observationRejected(const char *stage,QString code={}){
 }
 
 RecoveryObservationInputPersister createMySqlRecoveryObservationPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed){
+    auto persist=createMySqlValidatedRecoveryObservationPersister(settings,std::move(secrets),std::move(committed));
+    if(!persist)return {};
+    return [persist=std::move(persist)](const QByteArray &payload)->RecoveryObservationInputResult{
+        const auto batch=PowerComm::ForwardWire::Recovery::ValidatedBatch::fromBytes(payload);
+        if(!batch){observationRejected("batch_shape_or_budget");return std::nullopt;}
+        return persist(*batch);
+    };
+}
+ValidatedRecoveryObservationPersister createMySqlValidatedRecoveryObservationPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed){
     if(!settings.enabled||!secrets)return {};
     auto state=std::make_shared<InputWorkerState>();
-    return [settings,secrets=std::move(secrets),committed=std::move(committed),state](const QByteArray &payload)->RecoveryObservationInputResult{
-        namespace R=PowerComm::ForwardWire::Recovery;
+    return [settings,secrets=std::move(secrets),committed=std::move(committed),state](const PowerComm::ForwardWire::Recovery::ValidatedBatch &input)->RecoveryObservationInputResult{
         QElapsedTimer timing;const bool timed=inputTiming().isDebugEnabled();if(timed)timing.start();
-        if(!settings.enabled||!secrets||payload.size()>R::MaximumBatchBytes){observationRejected("configuration_or_budget");return std::nullopt;}
-        const auto batch=QJsonDocument::fromJson(payload).object();if(!R::batch(batch)){observationRejected("batch_shape");return std::nullopt;}
-        const auto decodedNanos=timed?timing.nsecsElapsed():0;
+        if(!settings.enabled||!secrets){observationRejected("configuration");return std::nullopt;}
+        const auto &batch=input.object();
+        const auto receivedNanos=timed?timing.nsecsElapsed():0;
         if(!state->repositories.hasLocalData())state->repositories.setLocalData(new InputWorkerRepositories);
         auto &worker=*state->repositories.localData();
         struct ResetOnFailure { InputWorkerRepositories &worker;bool success=false;~ResetOnFailure(){if(!success)worker.reset();} } reset{worker};
@@ -82,7 +90,7 @@ RecoveryObservationInputPersister createMySqlRecoveryObservationPersister(const 
         const auto persistedNanos=timed?timing.nsecsElapsed():0;
         if(committed&&!committed(batch)){observationRejected("live_consumer");return std::nullopt;}
         if(timed)qCDebug(inputTiming)<<"RECOVERY_INPUT_TIMING"<<"records"<<rows.size()
-            <<"decode_us"<<decodedNanos/1000<<"connect_us"<<(connectedNanos-decodedNanos)/1000<<"validate_us"<<(validatedNanos-connectedNanos)/1000
+            <<"handoff_us"<<receivedNanos/1000<<"connect_us"<<(connectedNanos-receivedNanos)/1000<<"validate_us"<<(validatedNanos-connectedNanos)/1000
             <<"persist_us"<<(persistedNanos-validatedNanos)/1000<<"consumer_us"<<(timing.nsecsElapsed()-persistedNanos)/1000;
         reset.success=true;return receipt.value();
     };

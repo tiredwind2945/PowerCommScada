@@ -8,7 +8,7 @@
   "required": ["status", "service", "version", "startedAt", "uptimeSeconds", "checks"],
   "properties": {
     "status": {
-      "description": "整体状态。任一检查项非 ok 时取该项状态；全为 ok 时为 ok。",
+      "description": "整体状态取已注册检查项的最高严重等级：failed > degraded > ok。",
       "enum": ["ok", "degraded", "failed"]
     },
     "service": {
@@ -32,7 +32,7 @@
       "minimum": 0
     },
     "checks": {
-      "description": "已注册的健康检查项。",
+      "description": "已注册的健康检查项。启用 Forward 入口时，data-pipeline 汇总同次采样的链路阶段及其 detail；不额外探活或提供跨流持久水位证明。",
       "type": "array",
       "items": {
         "type": "object",

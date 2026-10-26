@@ -12,6 +12,7 @@ using RecoveryObservationInputPersister=std::function<RecoveryObservationInputRe
 // Secrets and published provenance are checked on every call; a failure evicts
 // the worker's connections without retrying an unconfirmed transaction.
 RecoveryObservationInputPersister createMySqlRecoveryObservationPersister(const AppConfig::IdentitySettings &,std::shared_ptr<const ISecretProvider>,std::function<bool(const QJsonObject &)> committed={});
+ValidatedRecoveryObservationPersister createMySqlValidatedRecoveryObservationPersister(const AppConfig::IdentitySettings &,std::shared_ptr<const ISecretProvider>,std::function<bool(const QJsonObject &)> committed={});
 using RecoveryObservationBoundaryPersister=std::function<persistence::DbResult<bool>(const QJsonObject &)>;
 RecoveryObservationBoundaryPersister createMySqlRecoveryObservationBoundaryPersister(const AppConfig::IdentitySettings &,std::shared_ptr<const ISecretProvider>);
 }

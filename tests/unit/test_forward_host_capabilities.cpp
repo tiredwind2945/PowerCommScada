@@ -246,17 +246,24 @@ void TestForwardHostCapabilities::rawTransportGlobalBudgetCountsInFlightWork(){
         auto greeting=QJsonDocument::fromJson(hello(false)).object();greeting["nodeId"]=QStringLiteral("node-%1").arg(i);greeting["machineIdentityId"]=QStringLiteral("machine-%1").arg(i);
         auto caps=greeting["capabilities"].toArray();caps.append("recoveryObservationsV1");caps.append(R::TransportCapability);greeting["capabilities"]=caps;
         socket->write(frame(bytes(greeting)));QByteArray received;const auto welcome=QJsonDocument::fromJson(takeFrame(socket.get(),&received)).object();QCOMPARE(welcome["messageType"],QJsonValue("ForwardWelcome"));epochs.append(welcome["sessionEpoch"].toString().toULongLong());clients.push_back(std::move(socket));}
+    qsizetype chargedBytes=0;
     for(int i=0;i<5;++i){QByteArray payloads;const auto node=QStringLiteral("node-%1").arg(i),stream=QStringLiteral("raw-%1").arg(i);
         const QJsonObject context{{"projectId","project-a"},{"nodeId",node},{"configRevision","revision-3"},{"captureId","capture"},{"monotonicEpoch","epoch"}};
         for(quint64 n=1;n<=(i==4?1:4);++n){auto point=QJsonDocument::fromJson(snapshotFrames().payloads[1]).object()["points"].toArray()[0].toObject();point["sequence"]=QString::number(n);
             const QJsonObject record{{"schemaVersion",1},{"streamId",stream},{"sequence",QString::number(n)},{"context",context},{"kind",n==1?"gap":"observation"},{"storeSequence",QString::number(n==1?0:n)},{"monotonicNanos",QString::number(n==1?0:n*100)},{"point",n==1?QJsonValue(QJsonValue::Null):QJsonValue(point)},{"reason",n==1?"captureStarted":""}};
-            const QJsonObject batch{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","RecoveryObservationBatch"},{"projectId","project-a"},{"nodeId",node},{"instanceId","instance-1"},{"configRevision","revision-3"},{"sessionEpoch",QString::number(epochs[i])},{"streamId",stream},{"records",QJsonArray{record}}};QVERIFY(R::batch(batch));payloads+=frame(bytes(batch));}
+            const QJsonObject batch{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","RecoveryObservationBatch"},{"projectId","project-a"},{"nodeId",node},{"instanceId","instance-1"},{"configRevision","revision-3"},{"sessionEpoch",QString::number(epochs[i])},{"streamId",stream},{"records",QJsonArray{record}}};QVERIFY(R::batch(batch));
+            // Charge the actual frame, including whitespace discarded by JSON
+            // decoding, rather than the validated value's compact byte count.
+            const auto payload=QJsonDocument(batch).toJson(QJsonDocument::Indented);
+            QVERIFY(payload.size()>R::encode(batch).size());chargedBytes+=payload.size();payloads+=frame(payload);}
         clients[size_t(i)]->write(payloads);clients[size_t(i)]->flush();
-        if(i<4)QTRY_COMPARE(ingress.observationTransportStats()["pendingFrames"].toInt(),(i+1)*4);
+        if(i<4){QTRY_COMPARE(ingress.observationTransportStats()["pendingFrames"].toInt(),(i+1)*4);
+            QCOMPARE(ingress.observationTransportStats()["pendingBytes"].toInteger(),chargedBytes);}
     }
     QTRY_COMPARE(clients[4]->state(),QAbstractSocket::UnconnectedState);QCOMPARE(ingress.observationTransportStats()["overflows"].toString(),QString("1"));
     QCOMPARE(ingress.observationTransportStats()["peakFrames"].toInt(),16);QVERIFY(ingress.observationTransportStats()["peakBytes"].toInteger()<=R::MaximumPendingBytes);
-    gate.release();QTRY_COMPARE(ingress.observationTransportStats()["pendingFrames"].toInt(),0);QCOMPARE(writes.load(),4);ingress.stop();
+    gate.release();QTRY_COMPARE(ingress.observationTransportStats()["pendingFrames"].toInt(),0);
+    QCOMPARE(ingress.observationTransportStats()["pendingBytes"].toInteger(),0);QCOMPARE(writes.load(),4);ingress.stop();
 }
 
 void TestForwardHostCapabilities::rawTransportWindowsAndGroupCommit_data(){
@@ -278,9 +285,10 @@ void TestForwardHostCapabilities::rawTransportWindowsAndGroupCommit(){
     std::atomic_int writes=0,records=0;std::atomic_bool withinBudget=true;QSemaphore gate;
     // Bounded wait also guarantees teardown can join after an assertion fails.
     app::ForwardIngress ingress;
-    QVERIFY(ingress.setRecoveryObservationPersister([&](const QByteArray &payload)->app::RecoveryObservationInputResult{
-        const auto batch=QJsonDocument::fromJson(payload).object();const auto rows=batch["records"].toArray();
-        withinBudget.store(withinBudget.load()&&R::batch(batch)&&rows.size()<=1024&&payload.size()<=R::MaximumBatchBytes);
+    QVERIFY(ingress.setValidatedRecoveryObservationPersister([&](const R::ValidatedBatch &input)->app::RecoveryObservationInputResult{
+        const auto &batch=input.object();const auto rows=batch["records"].toArray();
+        withinBudget.store(withinBudget.load()&&R::batch(batch)&&rows.size()<=1024
+            &&input.encodedSize()==R::encode(batch).size()&&input.encodedSize()<=R::MaximumBatchBytes);
         ++writes;records+=rows.size();if(mode==0||mode==1||mode==6)gate.tryAcquire(1,2000);
         if(mode==10||(mode==9&&batch["streamId"]==QJsonValue("raw-stream")))return app::RecoveryObservationInputResult::deferPublishedSource();
         if(mode==1)return std::nullopt;

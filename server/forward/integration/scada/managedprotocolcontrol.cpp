@@ -22,7 +22,7 @@ bool ManagedScadaTlsClient::setProtocolControlOptions(bool automaticProtocolEnab
 }
 bool ManagedScadaTlsClient::protocolRequestAllowed(const QJsonObject &request) const {
     using namespace PowerComm::ControlWire;
-    if(!m_active||!m_socket.isEncrypted()||!m_welcome||!m_configService||m_controlStopping||m_dataSuspendedByActivation
+    if(!m_active||!m_socket.isEncrypted()||!m_welcome||!m_configService||m_controlStopping||dataSuspendedByActivation()
         ||m_protocolJournal.isEmpty()||!m_protocolReleaseRequest.isEmpty()||!m_welcome->negotiatedCapabilities.contains("controlProtocolV1")
         ||!m_welcome->negotiatedCapabilities.contains("controlContextV1")||request["nodeId"]!=QJsonValue(m_welcome->nodeId)
         ||request["instanceId"]!=QJsonValue(m_welcome->instanceId)||request["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch)))return false;
@@ -143,7 +143,7 @@ void ManagedScadaTlsClient::receiveProtocolRelease(const QJsonObject &request){
     const auto now=QDateTime::currentDateTimeUtc(),until=QDateTime::fromString(request["deadline"].toString(),Qt::ISODateWithMs);
     if(!validReleaseRequest(request)||!protocolRecoveryContext(request)||!m_protocolReleaseEnabled
         ||!m_welcome->negotiatedCapabilities.contains("controlProtocolReleaseV1")||!m_protocolReleaseRequest.isEmpty()
-        ||!m_protocolRequest.isEmpty()||m_pendingControls||m_protocolExecutor->busy()||m_dataSuspendedByActivation
+        ||!m_protocolRequest.isEmpty()||m_pendingControls||m_protocolExecutor->busy()||dataSuspendedByActivation()
         ||until<=now||until>now.addSecs(120)){close();return;}
     m_protocolReleaseRequest=request;m_protocolReleaseCurrent=std::make_shared<std::atomic_bool>(true);
     const auto current=m_protocolReleaseCurrent;auto watcher=new QFutureWatcher<Infrastructure::ProtocolJournalResult>(this);

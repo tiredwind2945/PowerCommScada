@@ -53,6 +53,12 @@ bool ForwardIngress::setAlarmAnchorPersister(AlarmAnchorPersister persist)
     return true;
 }
 bool ForwardIngress::setRecoveryObservationPersister(RecoveryObservationPersister persist){
+    if(!persist)return setValidatedRecoveryObservationPersister({});
+    return setValidatedRecoveryObservationPersister([persist=std::move(persist)](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch){
+        return persist(PowerComm::ForwardWire::Recovery::encode(batch.object()));
+    });
+}
+bool ForwardIngress::setValidatedRecoveryObservationPersister(ValidatedRecoveryObservationPersister persist){
     if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;m_observationPersister=std::move(persist);return true;
 }
 QJsonObject ForwardIngress::observationTransportStats()const{
@@ -62,17 +68,18 @@ QJsonObject ForwardIngress::observationTransportStats()const{
         {"committedGroups",QString::number(m_observationGroups)},{"committedFrames",QString::number(m_observationFrames)},
         {"deferredGroups",QString::number(m_observationDeferredGroups)},{"deferredFrames",QString::number(m_observationDeferredFrames)},{"failures",QString::number(m_observationFailures)},{"overflows",QString::number(m_observationOverflows)}};
 }
-void ForwardIngress::enqueueObservations(QPointer<integration::forward_::ForwardTlsSession> session,QString node,const QByteArray &payload){
+void ForwardIngress::enqueueObservations(QPointer<integration::forward_::ForwardTlsSession> session,QString node,
+    const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch,qsizetype wireBytes){
     namespace R=PowerComm::ForwardWire::Recovery;
     if(!session||m_activeNodes.value(node)!=session||!m_observationPersister)return;
-    if(m_pendingObservations>=R::MaximumPendingFrames||m_pendingObservationBytes+payload.size()>R::MaximumPendingBytes){
+    if(m_pendingObservations>=R::MaximumPendingFrames||m_pendingObservationBytes+wireBytes>R::MaximumPendingBytes){
         ++m_observationOverflows;pipelineFailure(node,u"observation.enqueue",u"OBSERVATION_PENDING_BUDGET");
         session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;
     }
-    ++m_pendingObservations;m_pendingObservationBytes+=payload.size();
+    ++m_pendingObservations;m_pendingObservationBytes+=wireBytes;
     m_peakObservationFrames=qMax(m_peakObservationFrames,m_pendingObservations);
     m_peakObservationBytes=qMax(m_peakObservationBytes,m_pendingObservationBytes);
-    m_observationQueue.append({session,std::move(node),QJsonDocument::fromJson(payload).object(),payload.size(),QDeadlineTimer(R::GroupWaitMilliseconds,Qt::PreciseTimer)});
+    m_observationQueue.append({session,std::move(node),batch,wireBytes,QDeadlineTimer(R::GroupWaitMilliseconds,Qt::PreciseTimer)});
     if(!m_observationGroupInFlight&&!m_observationFlush.isActive())m_observationFlush.start(R::GroupWaitMilliseconds);
 }
 void ForwardIngress::dispatchObservations(){
@@ -88,27 +95,21 @@ void ForwardIngress::dispatchObservations(){
         m_observationFlush.start(int(qMax(qint64(1),m_observationQueue.first().readyAfter.remainingTime())));return;
     }
     auto first=m_observationQueue.takeFirst();auto combined=first.batch;
-    auto rows=combined["records"].toArray();const auto context=rows.first().toObject()["context"].toObject();
     qsizetype frames=1,chargedBytes=first.bytes;
     // Select only a continuous prefix of this session's FIFO. Other sessions
     // retain their relative position and get the next turn after this group.
     for(qsizetype i=0;i<m_observationQueue.size();){
         const auto &next=m_observationQueue[i];
         if(next.session!=first.session||next.node!=first.node){++i;continue;}
-        const auto additional=next.batch["records"].toArray();bool same=additional.first().toObject()["context"].toObject()==context;
-        for(const auto key:{"schemaVersion","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId"})same=same&&next.batch[key]==combined[key];
-        if(!same||rows.size()+additional.size()>R::MaximumBatchRecords)break;
-        auto candidateRows=rows;for(const auto &v:additional)candidateRows.append(v);
-        auto candidate=combined;candidate["records"]=candidateRows;
-        if(R::encode(candidate).size()>R::MaximumBatchBytes)break;
-        rows=std::move(candidateRows);combined=std::move(candidate);chargedBytes+=next.bytes;++frames;m_observationQueue.removeAt(i);
+        if(!combined.append(next.batch))break;
+        chargedBytes+=next.bytes;++frames;m_observationQueue.removeAt(i);
     }
     const auto persist=m_observationPersister;const auto generation=m_bindingGeneration;
-    const auto target=first.session;const auto node=first.node;const auto stream=combined["streamId"].toString();const auto payload=R::encode(combined);
+    const auto target=first.session;const auto node=first.node;const auto stream=combined.object()["streamId"].toString();
     m_observationGroupInFlight=true;
-    m_bindingPool.start([this,persist,payload,generation,target,node,stream,frames,chargedBytes]{
+    m_bindingPool.start([this,persist,combined=std::move(combined),generation,target,node,stream,frames,chargedBytes]{
         RecoveryObservationInputResult receipt;
-        try{receipt=persist(payload);}catch(...){}
+        try{receipt=persist(combined);}catch(...){}
         QMetaObject::invokeMethod(this,[this,receipt,generation,target,node,stream,frames,chargedBytes]{
             if(generation!=m_bindingGeneration)return;
             m_pendingObservations-=frames;m_pendingObservationBytes-=chargedBytes;m_observationGroupInFlight=false;
@@ -116,7 +117,7 @@ void ForwardIngress::dispatchObservations(){
                 ++m_observationDeferredGroups;m_observationDeferredFrames+=frames;
                 for(qsizetype i=0;i<m_observationQueue.size();){
                     const auto &queued=m_observationQueue[i];
-                    if(queued.session!=target||queued.batch["streamId"]!=QJsonValue(stream)){++i;continue;}
+                    if(queued.session!=target||queued.batch.object()["streamId"]!=QJsonValue(stream)){++i;continue;}
                     --m_pendingObservations;m_pendingObservationBytes-=queued.bytes;++m_observationDeferredFrames;m_observationQueue.removeAt(i);
                 }
                 if(target&&m_activeNodes.value(node)==target&&!target->deferRecoveryObservationInput(stream)){
@@ -647,7 +648,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 });
             });
         connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationBatchReceived,this,
-            [this,session,nodeId](const QByteArray &payload){enqueueObservations(session,nodeId,payload);});
+            [this,session,nodeId](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch,qsizetype wireBytes){enqueueObservations(session,nodeId,batch,wireBytes);});
         connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationBoundaryReceived,this,[this,session,nodeId](const QJsonObject &boundary){
             if(m_activeNodes.value(nodeId)!=session||!m_observationBoundaryPersister||m_pendingObservationBoundaries>=16){session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;}
             ++m_pendingObservationBoundaries;persistObservationBoundary(session,nodeId,boundary,m_bindingGeneration,QDeadlineTimer(8000));

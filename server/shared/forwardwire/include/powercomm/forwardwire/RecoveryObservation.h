@@ -1,8 +1,11 @@
 #pragma once
 #include "ChannelState.h"
 #include <QCryptographicHash>
+#include <QMetaType>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <utility>
 
 namespace PowerComm::ForwardWire::Recovery {
 inline constexpr qsizetype MaximumRecordBytes=64*1024;
@@ -122,16 +125,65 @@ inline bool record(const QJsonObject &o) {
 }
 inline QByteArray encode(const QJsonObject &o){return QJsonDocument(o).toJson(QJsonDocument::Compact);}
 inline QByteArray digest(const QJsonObject &o){return QCryptographicHash::hash(encode(o),QCryptographicHash::Sha256).toHex();}
-inline bool batch(const QJsonObject &o){
+inline bool batch(const QJsonObject &o,qsizetype *canonicalBytes=nullptr){
     if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","records"})
         ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationBatch")||!uint64(o["sessionEpoch"])||!o["records"].isArray())return false;
     for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId"})if(!identifier(o[k].toString()))return false;
-    const auto rows=o["records"].toArray();if(rows.isEmpty()||rows.size()>MaximumBatchRecords||encode(o).size()>MaximumBatchBytes)return false;quint64 next=0;
+    const auto rows=o["records"].toArray();if(rows.isEmpty()||rows.size()>MaximumBatchRecords)return false;
+    const auto bytes=encode(o).size();if(bytes>MaximumBatchBytes)return false;quint64 next=0;
     const auto expectedContext=rows.first().toObject()["context"].toObject();
     for(const auto &v:rows){if(!v.isObject()||!record(v.toObject()))return false;const auto r=v.toObject(),c=r["context"].toObject();const auto n=r["sequence"].toString().toULongLong();
         if(c!=expectedContext||r["schemaVersion"]!=o["schemaVersion"]||r["streamId"]!=o["streamId"]||c["projectId"]!=o["projectId"]||c["nodeId"]!=o["nodeId"]||n==std::numeric_limits<quint64>::max()||(next&&n!=next))return false;next=n+1;}
+    if(canonicalBytes)*canonicalBytes=bytes;
     return true;
 }
+// This value can only contain a fully validated batch. Sharing it within a
+// process preserves the validation boundary without parsing/encoding the same
+// frame at every handoff. Wire-byte accounting remains the receiver's concern.
+class ValidatedBatch final {
+public:
+    static std::optional<ValidatedBatch> fromObject(const QJsonObject &object) {
+        qsizetype bytes=0;
+        if(!batch(object,&bytes))return std::nullopt;
+        return ValidatedBatch(object,bytes);
+    }
+    static std::optional<ValidatedBatch> fromBytes(const QByteArray &payload) {
+        if(payload.size()>MaximumBatchBytes)return std::nullopt;
+        QJsonParseError error;
+        const auto document=QJsonDocument::fromJson(payload,&error);
+        if(error.error!=QJsonParseError::NoError||!document.isObject())return std::nullopt;
+        return fromObject(document.object());
+    }
+    const QJsonObject &object()const{return m_object;}
+    qsizetype encodedSize()const{return m_encodedBytes;}
+    // All member frames have the same compact envelope. Joining two nonempty
+    // record arrays adds exactly one comma and removes one copy of that empty
+    // envelope; this remains exact for escaped and UTF-8 record contents.
+    bool append(const ValidatedBatch &additional) {
+        if(m_envelope!=additional.m_envelope||m_context!=additional.m_context
+            ||m_nextSequence!=additional.m_firstSequence
+            ||m_count+additional.m_count>MaximumBatchRecords)return false;
+        const auto bytes=m_encodedBytes+additional.m_encodedBytes-m_emptyEnvelopeBytes+1;
+        if(bytes>MaximumBatchBytes)return false;
+        auto rows=m_object["records"].toArray();
+        for(const auto &record:additional.m_object["records"].toArray())rows.append(record);
+        m_object["records"]=std::move(rows);
+        m_count+=additional.m_count;m_nextSequence=additional.m_nextSequence;m_encodedBytes=bytes;
+        return true;
+    }
+private:
+    ValidatedBatch(QJsonObject object,qsizetype bytes):m_object(std::move(object)),m_envelope(m_object),m_encodedBytes(bytes) {
+        const auto rows=m_object["records"].toArray();
+        m_envelope.remove("records");
+        auto empty=m_envelope;empty["records"]=QJsonArray{};m_emptyEnvelopeBytes=encode(empty).size();
+        m_context=rows.first().toObject()["context"].toObject();m_count=rows.size();
+        m_firstSequence=rows.first().toObject()["sequence"].toString().toULongLong();
+        m_nextSequence=rows.last().toObject()["sequence"].toString().toULongLong()+1;
+    }
+    QJsonObject m_object,m_envelope,m_context;
+    qsizetype m_encodedBytes=0,m_emptyEnvelopeBytes=0,m_count=0;
+    quint64 m_firstSequence=0,m_nextSequence=0;
+};
 inline QJsonObject receipt(const QJsonObject &batch,const QString &checkpoint,quint64 next){auto o=batch;o.remove("records");o["messageType"]="RecoveryObservationAck";o["nextSequence"]=QString::number(next);o["checkpointId"]=checkpoint;o["level"]="locallyPersisted";return o;}
 inline bool ack(const QJsonObject &o){if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","nextSequence","checkpointId","level"})
     ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationAck")||o["level"]!=QJsonValue("locallyPersisted")||!uint64(o["sessionEpoch"])||!uint64(o["nextSequence"]))return false;
@@ -159,3 +211,4 @@ inline bool boundary(const QJsonObject &o){
     return encode(o).size()<=16*1024;
 }
 } // namespace PowerComm::ForwardWire::Recovery
+Q_DECLARE_METATYPE(PowerComm::ForwardWire::Recovery::ValidatedBatch)

@@ -43,7 +43,10 @@ public:
     using EventPersister = std::function<std::optional<event::EventReceipt>(const QByteArray &)>;
     void setEventPersister(EventPersister persist) { m_eventPersister = std::move(persist); }
     using RecoveryObservationPersister=std::function<RecoveryObservationInputResult(const QByteArray &)>;
+    // Byte callbacks are retained for older integrations. Production passes
+    // validated values through the worker boundary without encoding them again.
     bool setRecoveryObservationPersister(RecoveryObservationPersister);
+    bool setValidatedRecoveryObservationPersister(ValidatedRecoveryObservationPersister);
     using ObservationBoundaryPersister=std::function<persistence::DbResult<bool>(const QJsonObject &)>;
     bool setObservationBoundaryPersister(ObservationBoundaryPersister);
     using AlarmAnchorPersister = std::function<bool(const integration::forward_::AlarmRecoveryAnchor &,
@@ -100,7 +103,8 @@ signals:
         const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
-    void enqueueObservations(QPointer<integration::forward_::ForwardTlsSession>,QString node,const QByteArray &);
+    void enqueueObservations(QPointer<integration::forward_::ForwardTlsSession>,QString node,
+        const PowerComm::ForwardWire::Recovery::ValidatedBatch &,qsizetype wireBytes);
     void dispatchObservations();
     void persistObservationBoundary(QPointer<integration::forward_::ForwardTlsSession>,QString node,QJsonObject,quint64 generation,QDeadlineTimer);
     void onPeer(transport::QtTlsFrameConnection *connection);
@@ -118,11 +122,12 @@ private:
     std::function<void(const QString &,const QString &,const QString &)> m_channelObserver;
     ConnectionObserver m_connectionObserver;
     EventPersister m_eventPersister;
-    RecoveryObservationPersister m_observationPersister;
+    ValidatedRecoveryObservationPersister m_observationPersister;
     qsizetype m_pendingObservations=0;
     struct PendingObservation {
         QPointer<integration::forward_::ForwardTlsSession> session;
-        QString node;QJsonObject batch;qsizetype bytes=0;QDeadlineTimer readyAfter;
+        QString node;PowerComm::ForwardWire::Recovery::ValidatedBatch batch;
+        qsizetype bytes=0;QDeadlineTimer readyAfter;
     };
     QList<PendingObservation> m_observationQueue;
     QTimer m_observationFlush;

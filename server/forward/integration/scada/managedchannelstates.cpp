@@ -11,7 +11,7 @@ void ManagedScadaTlsClient::pumpChannelStates(const QJsonObject &request)
 {
     using namespace PowerComm::ForwardWire;
     using State=PowerComm::App::ChannelState;
-    if(!m_active||!m_welcome||!m_configService||m_dataSuspendedByActivation
+    if(!m_active||!m_welcome||!m_configService||dataSuspendedByActivation()
         ||!m_welcome->negotiatedCapabilities.contains("channelStateV1"))return;
     if(QThread::currentThread()!=thread()||m_configService->thread()!=thread()||m_configService->runtime().thread()!=thread())return;
     const auto project=m_configService->activeProjectId(),revision=m_configService->actualRevision();

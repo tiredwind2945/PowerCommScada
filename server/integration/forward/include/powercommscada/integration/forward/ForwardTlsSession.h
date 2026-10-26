@@ -10,6 +10,7 @@
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
+#include <powercomm/forwardwire/RecoveryObservation.h>
 
 #include <QObject>
 #include <QTimer>
@@ -85,7 +86,8 @@ signals:
     void channelStatesUnavailable();
     void admitted();
     void eventBatchReceived(const QByteArray &payload);
-    void recoveryObservationBatchReceived(const QByteArray &payload);
+    void recoveryObservationBatchReceived(
+        const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch,qsizetype wireBytes);
     void recoveryObservationWindowOverflow();
     void recoveryObservationDeferredFrameReceived();
     void recoveryObservationBoundaryReceived(const QJsonObject &boundary);

@@ -33,6 +33,11 @@ private slots:
     void failingCheckDegradesOverallStatus();
     void degradedCheckIsReportedWithDetail();
     void missingCheckImplementationIsNotTreatedAsHealthy();
+    void failedCheckOutranksEarlierDegradedCheck();
+    void pipelineSummaryReusesSamplesAndIdentifiesStage();
+    void pipelineSummaryRequiresEveryDeclaredStage();
+    void pipelineSummaryExcludesUnrelatedChecks();
+    void emptyPipelineSummaryIsNotHealthy();
     void startedAtIsIsoUtcTimestamp();
     void uptimeIsNotNegative();
 };
@@ -108,6 +113,83 @@ void TestHealthService::missingCheckImplementationIsNotTreatedAsHealthy()
                  .value(QStringLiteral("status"))
                  .toString(),
              QStringLiteral("degraded"));
+}
+
+void TestHealthService::failedCheckOutranksEarlierDegradedCheck()
+{
+    HealthService service(QStringLiteral("svc"), QStringLiteral("1"));
+    service.addCheck(QStringLiteral("history"), [] {
+        return HealthCheckResult{QStringLiteral("degraded"), QStringLiteral("pending=3")};
+    });
+    service.addCheck(QStringLiteral("ingress"), [] {
+        return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("not listening")};
+    });
+    QCOMPARE(service.buildReport().value(QStringLiteral("status")).toString(),
+             QStringLiteral("failed"));
+}
+
+void TestHealthService::pipelineSummaryReusesSamplesAndIdentifiesStage()
+{
+    HealthService service(QStringLiteral("svc"), QStringLiteral("1"));
+    // Registration order must not make an enabled stage appear missing.
+    service.addSummary(QStringLiteral("data-pipeline"),
+                       {QStringLiteral("realtime"), QStringLiteral("raw")});
+    int realtimeReads = 0, rawReads = 0;
+    service.addCheck(QStringLiteral("realtime"), [&] {
+        ++realtimeReads;
+        return HealthCheckResult{QStringLiteral("ok"), QStringLiteral("pages=64")};
+    });
+    service.addCheck(QStringLiteral("raw"), [&] {
+        ++rawReads;
+        return HealthCheckResult{QStringLiteral("degraded"),
+                                 QStringLiteral("pendingFrames=4; maxPendingFrames=16; failures=1")};
+    });
+    const auto report = service.buildReport();
+    QCOMPARE(realtimeReads, 1);
+    QCOMPARE(rawReads, 1);
+    const auto summary = report[QStringLiteral("checks")].toArray().last().toObject();
+    QCOMPARE(summary[QStringLiteral("name")].toString(), QStringLiteral("data-pipeline"));
+    QCOMPARE(summary[QStringLiteral("status")].toString(), QStringLiteral("degraded"));
+    const auto detail = summary[QStringLiteral("detail")].toString();
+    QVERIFY(detail.startsWith(QStringLiteral("attentionStages=raw;")));
+    QVERIFY(detail.contains(QStringLiteral("realtime=ok{pages=64}")));
+    QVERIFY(detail.contains(QStringLiteral("pendingFrames=4; maxPendingFrames=16; failures=1")));
+}
+
+void TestHealthService::pipelineSummaryRequiresEveryDeclaredStage()
+{
+    HealthService service(QStringLiteral("svc"), QStringLiteral("1"));
+    service.addCheck(QStringLiteral("raw"), [] { return HealthCheckResult{}; });
+    service.addSummary(QStringLiteral("data-pipeline"),
+                       {QStringLiteral("raw"), QStringLiteral("history")});
+    const auto report = service.buildReport();
+    const auto summary = report[QStringLiteral("checks")].toArray().last().toObject();
+    QCOMPARE(report[QStringLiteral("status")].toString(), QStringLiteral("failed"));
+    QCOMPARE(summary[QStringLiteral("status")].toString(), QStringLiteral("failed"));
+    QVERIFY(summary[QStringLiteral("detail")].toString().contains(
+        QStringLiteral("attentionStages=history;")));
+}
+
+void TestHealthService::pipelineSummaryExcludesUnrelatedChecks()
+{
+    HealthService service(QStringLiteral("svc"), QStringLiteral("1"));
+    service.addCheck(QStringLiteral("raw"), [] { return HealthCheckResult{}; });
+    service.addCheck(QStringLiteral("engineering"), [] {
+        return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("unavailable")};
+    });
+    service.addSummary(QStringLiteral("data-pipeline"), {QStringLiteral("raw")});
+    const auto report = service.buildReport();
+    const auto summary = report[QStringLiteral("checks")].toArray().last().toObject();
+    QCOMPARE(report[QStringLiteral("status")].toString(), QStringLiteral("failed"));
+    QCOMPARE(summary[QStringLiteral("status")].toString(), QStringLiteral("ok"));
+    QVERIFY(!summary[QStringLiteral("detail")].toString().contains(QStringLiteral("engineering")));
+}
+
+void TestHealthService::emptyPipelineSummaryIsNotHealthy()
+{
+    HealthService service(QStringLiteral("svc"), QStringLiteral("1"));
+    service.addSummary(QStringLiteral("data-pipeline"), {});
+    QCOMPARE(service.buildReport()[QStringLiteral("status")].toString(), QStringLiteral("degraded"));
 }
 
 void TestHealthService::startedAtIsIsoUtcTimestamp()

@@ -24,6 +24,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSignalSpy>
 #include <QProcess>
 #include <QSslCertificate>
 #include <QSslKey>
@@ -410,6 +411,7 @@ private slots:
     void monoAnchorWaitsForExactDurablePrefix();
     void rawDurableAckPreservesPublicationReplyChannel_data();
     void rawDurableAckPreservesPublicationReplyChannel();
+    void validatedObservationGroupsKeepExactBudgets();
     void rejectsWrongClaimAndUnknownCertificate();
 
 private:
@@ -425,6 +427,95 @@ void TestForwardTlsSession::initTestCase()
     QVERIFY(certificate(m_directory.path(), QStringLiteral("localhost")));
     QVERIFY(certificate(m_directory.path(), QStringLiteral("client")));
     QVERIFY(certificate(m_directory.path(), QStringLiteral("unknown")));
+}
+
+void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
+{
+    namespace R=PowerComm::ForwardWire::Recovery;
+    const QJsonObject context{{"projectId","project-a"},{"nodeId","node-1"},
+        {"configRevision","revision-3"},{"captureId","capture"},{"monotonicEpoch","epoch"}};
+    const auto makeBatch=[&](quint64 first,int count,const QString &text){
+        const auto source=pointSnapshotFixture().frames[1]["points"].toArray()[0].toObject();
+        QJsonArray rows;
+        for(int index=0;index<count;++index){
+            const auto sequence=first+quint64(index);auto point=source;
+            point["sequence"]=QString::number(sequence);
+            point["value"]=QJsonObject{{"kind","text"},{"value",text}};
+            rows.append(QJsonObject{{"schemaVersion",1},{"streamId","raw-stream"},
+                {"sequence",QString::number(sequence)},{"context",context},{"kind","observation"},
+                {"storeSequence",QString::number(sequence)},{"monotonicNanos",QString::number(sequence)},
+                {"point",point},{"reason",""}});
+        }
+        return QJsonObject{{"protocolVersion","1"},{"schemaVersion",1},
+            {"messageType","RecoveryObservationBatch"},{"projectId","project-a"},
+            {"nodeId","node-1"},{"instanceId","instance-1"},{"configRevision","revision-3"},
+            {"sessionEpoch","7"},{"streamId","raw-stream"},{"records",rows}};
+    };
+    const auto firstObject=makeBatch(1,1,QString::fromUtf8("值\"\\\n"));
+    auto first=R::ValidatedBatch::fromObject(firstObject);QVERIFY(first);
+    QCOMPARE(first->encodedSize(),R::encode(firstObject).size());
+    const auto pretty=QJsonDocument(firstObject).toJson(QJsonDocument::Indented);
+    const auto decoded=R::ValidatedBatch::fromBytes(pretty);QVERIFY(decoded);
+    QCOMPARE(decoded->object(),firstObject);
+    QVERIFY(pretty.size()>decoded->encodedSize());
+    QVERIFY(!R::ValidatedBatch::fromBytes(QByteArray("{")));
+    QVERIFY(!R::ValidatedBatch::fromBytes(QByteArray("[]")));
+    QVERIFY(!R::ValidatedBatch::fromBytes(R::encode(firstObject)+QByteArray(R::MaximumBatchBytes,' ')));
+    auto malformed=firstObject;malformed["extra"]=true;QVERIFY(!R::ValidatedBatch::fromObject(malformed));
+    malformed=makeBatch(1,2,{});auto malformedRows=malformed["records"].toArray();
+    auto row=malformedRows[1].toObject();auto otherContext=context;otherContext["captureId"]="other-capture";
+    row["context"]=otherContext;malformedRows[1]=row;malformed["records"]=malformedRows;
+    QVERIFY(!R::ValidatedBatch::fromObject(malformed));
+    auto discontinuous=R::ValidatedBatch::fromObject(makeBatch(3,1,{}));QVERIFY(discontinuous);
+    QVERIFY(!first->append(*discontinuous));QCOMPARE(first->object(),firstObject);
+    auto otherEnvelope=makeBatch(2,1,{});otherEnvelope["sessionEpoch"]="8";
+    const auto other=R::ValidatedBatch::fromObject(otherEnvelope);QVERIFY(other);
+    QVERIFY(!first->append(*other));QCOMPARE(first->object(),firstObject);
+    auto otherCapture=makeBatch(2,1,{});auto otherRows=otherCapture["records"].toArray();
+    row=otherRows[0].toObject();row["context"]=otherContext;otherRows[0]=row;otherCapture["records"]=otherRows;
+    const auto capture=R::ValidatedBatch::fromObject(otherCapture);QVERIFY(capture);
+    QVERIFY(!first->append(*capture));QCOMPARE(first->object(),firstObject);
+
+    // Fill a group to exactly 1 MiB, including non-ASCII and escaped contents.
+    // Both source frames fit independently; adding one more ASCII byte must
+    // reject the merge without modifying its first frame.
+    auto exact=makeBatch(1,256,QString::fromUtf8("值\"\\\n")+QString(2400,'x'));
+    auto rows=exact["records"].toArray();
+    auto remaining=R::MaximumBatchBytes-R::encode(exact).size();QVERIFY(remaining>0);
+    qsizetype adjustable=-1;
+    for(qsizetype index=0;index<rows.size()&&remaining>0;++index){
+        auto record=rows[index].toObject();auto point=record["point"].toObject();
+        auto value=point["value"].toObject();auto text=value["value"].toString();
+        const auto added=qMin(remaining,qsizetype(4096)-text.size());
+        text+=QString(added,'x');remaining-=added;
+        if(text.size()<4096)adjustable=index;
+        value["value"]=text;point["value"]=value;record["point"]=point;rows[index]=record;
+    }
+    QCOMPARE(remaining,0);QVERIFY(adjustable>=0);exact["records"]=rows;
+    QCOMPARE(R::encode(exact).size(),R::MaximumBatchBytes);QVERIFY(R::ValidatedBatch::fromObject(exact));
+    const auto half=[&](const QJsonObject &whole,bool second){
+        auto object=whole;const auto all=whole["records"].toArray();QJsonArray selected;
+        for(qsizetype index=second?128:0;index<(second?256:128);++index)selected.append(all[index]);
+        object["records"]=selected;return R::ValidatedBatch::fromObject(object);
+    };
+    auto prefix=half(exact,false);const auto suffix=half(exact,true);QVERIFY(prefix);QVERIFY(suffix);
+    QVERIFY(prefix->append(*suffix));QCOMPARE(prefix->encodedSize(),R::MaximumBatchBytes);
+    QCOMPARE(prefix->object(),exact);QVERIFY(R::batch(prefix->object()));
+    row=rows[adjustable].toObject();auto point=row["point"].toObject();auto value=point["value"].toObject();
+    value["value"]=value["value"].toString()+u'x';point["value"]=value;row["point"]=point;rows[adjustable]=row;
+    auto oversized=exact;oversized["records"]=rows;QCOMPARE(R::encode(oversized).size(),R::MaximumBatchBytes+1);
+    QVERIFY(!R::ValidatedBatch::fromObject(oversized));
+    prefix=half(oversized,false);const auto oversizedSuffix=half(oversized,true);QVERIFY(prefix);QVERIFY(oversizedSuffix);
+    const auto unchanged=prefix->object();const auto unchangedSize=prefix->encodedSize();
+    QVERIFY(!prefix->append(*oversizedSuffix));QCOMPARE(prefix->object(),unchanged);QCOMPARE(prefix->encodedSize(),unchangedSize);
+
+    auto counted=R::ValidatedBatch::fromObject(makeBatch(1,512,{}));
+    const auto next=R::ValidatedBatch::fromObject(makeBatch(513,512,{}));
+    const auto extra=R::ValidatedBatch::fromObject(makeBatch(1025,1,{}));
+    QVERIFY(counted);QVERIFY(next);QVERIFY(extra);QVERIFY(counted->append(*next));
+    QCOMPARE(counted->object()["records"].toArray().size(),R::MaximumBatchRecords);
+    QCOMPARE(counted->encodedSize(),R::encode(counted->object()).size());
+    const auto countLimitObject=counted->object();QVERIFY(!counted->append(*extra));QCOMPARE(counted->object(),countLimitObject);
 }
 
 void TestForwardTlsSession::boundsQueuedDispatchAndCancelsOnStop()
@@ -653,6 +744,7 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
         configuration(m_directory.path(), "localhost", {clientCertificate})));
     QPointer<ForwardTlsSession> session;
     QVector<QJsonObject> batches;
+    std::unique_ptr<QSignalSpy> batchSignals;
     QVector<ForwardConfigPhase> results;
     int anchors = 0, boundaries = 0;
     const auto partition = std::make_shared<powercommscada::realtime::PointPartitionStore>();
@@ -670,9 +762,16 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
                     peer.pointPartitions.insert("project-a", partition);
                     return peer;
                 }, 7, &server);
+            batchSignals=std::make_unique<QSignalSpy>(session,&ForwardTlsSession::recoveryObservationBatchReceived);
             QObject::connect(session, &ForwardTlsSession::recoveryObservationBatchReceived,
-                &server, [&](const QByteArray &payload) {
-                    batches.append(QJsonDocument::fromJson(payload).object());
+                &server, [&](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch,qsizetype wireBytes) {
+                    QVERIFY(batchSignals->isValid());QVERIFY(!batchSignals->isEmpty());
+                    const auto &arguments=batchSignals->last();
+                    const auto *observed=get_if<PowerComm::ForwardWire::Recovery::ValidatedBatch>(&arguments[0]);
+                    QVERIFY(observed);QCOMPARE(observed->object(),batch.object());QCOMPARE(arguments[1].toLongLong(),wireBytes);
+                    QCOMPARE(batch.encodedSize(),PowerComm::ForwardWire::Recovery::encode(batch.object()).size());
+                    QVERIFY(wireBytes>=batch.encodedSize());
+                    batches.append(batch.object());
                     // Deliberately leave the durable SQL completion pending.
                 });
             QObject::connect(session, &ForwardTlsSession::configResultReceived,

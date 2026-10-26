@@ -456,11 +456,12 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     }
     if(type=="RecoveryObservationBatch"){
         namespace R=PowerComm::ForwardWire::Recovery;
+        const auto validated=R::ValidatedBatch::fromObject(object);
         const auto w=m_guard.welcome();
         const bool acceptsRaw=m_stage==Stage::Ready||m_stage==Stage::Preparing
             ||m_stage==Stage::Prepared||m_stage==Stage::Activating;
         if(!acceptsRaw||!w||!w->negotiatedCapabilities.contains(R::TransportCapability)||!w->negotiatedCapabilities.contains("recoveryObservationsV1")
-            ||!R::batch(object)||object["sessionEpoch"]!=QJsonValue(QString::number(m_sessionEpoch))||payload.size()>w->maxBatchBytes
+            ||!validated||object["sessionEpoch"]!=QJsonValue(QString::number(m_sessionEpoch))||payload.size()>w->maxBatchBytes
             ||!m_guard.allowsPointStream({object["projectId"].toString(),object["nodeId"].toString(),object["instanceId"].toString(),object["configRevision"].toString(),object["streamId"].toString()})){
             close();return;
         }
@@ -489,7 +490,7 @@ void ForwardTlsSession::receive(const QByteArray &payload)
             if(!same){closeWithReason(ForwardSessionCloseReason::ProtocolRejected);return;}
         }
         m_observationPending.append({R::receipt(object,"pending",end),context,payload.size()});
-        m_observationPendingBytes+=payload.size();emit recoveryObservationBatchReceived(payload);return;
+        m_observationPendingBytes+=payload.size();emit recoveryObservationBatchReceived(*validated,payload.size());return;
     }
     if(type=="ChannelStateBatch"){if(payload.size()>PowerComm::ForwardWire::MaximumChannelStateBytes){closeWithReason(ForwardSessionCloseReason::ProtocolRejected);return;}receiveChannelStates(object);return;}
     if(type=="ProtocolControlJournalResult"){

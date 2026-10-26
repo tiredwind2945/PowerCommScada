@@ -546,8 +546,8 @@ bool Application::start(QString *error)
         };
         m_forwardIngress->setEventPersister(
             createMySqlEventInputPersister(m_config.identity, m_secrets));
-        if (!m_forwardIngress->setRecoveryObservationPersister(
-                createMySqlRecoveryObservationPersister(m_config.identity, m_secrets,
+        if (!m_forwardIngress->setValidatedRecoveryObservationPersister(
+                createMySqlValidatedRecoveryObservationPersister(m_config.identity, m_secrets,
                     [this](const QJsonObject &batch) {
                         if (!m_alarmPipeline) return false;
                         // The persister has validated and committed this batch.
@@ -993,12 +993,13 @@ void Application::registerRoutes()
             const bool rejected = m_pointCheckpointService->rejectedCount() > 0;
             return HealthCheckResult{backlogAfterFailure || rejected
                     ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("saved=%1; pending=%2; failures=%3; rejected=%4; coalesced=%5")
+                QStringLiteral("saved=%1; pending=%2; failures=%3; rejected=%4; coalesced=%5; maxPendingStreams=%6")
                     .arg(m_pointCheckpointService->savedCount())
                     .arg(m_pointCheckpointService->pendingStreams())
                     .arg(m_pointCheckpointService->failureCount())
                     .arg(m_pointCheckpointService->rejectedCount())
-                    .arg(m_pointCheckpointService->coalescedCount())};
+                    .arg(m_pointCheckpointService->coalescedCount())
+                    .arg(PointCheckpointService::MaximumPendingStreams)};
         });
         m_health.addCheck(QStringLiteral("history-batches"), [this]() {
             if (!m_historyBatchQueue)
@@ -1009,14 +1010,32 @@ void Application::registerRoutes()
                     && m_historyBatchQueue->pendingBatches() > 0);
             return HealthCheckResult{
                 degraded ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("committedBatches=%1; samples=%2; pendingBatches=%3; pendingUpdates=%4; failures=%5; rejected=%6")
+                QStringLiteral("committedBatches=%1; samples=%2; pendingBatches=%3; pendingUpdates=%4; failures=%5; rejected=%6; maxPendingBatches=%7; maxPendingUpdates=%8")
                     .arg(m_historyBatchQueue->committedBatches())
                     .arg(m_historyBatchQueue->committedSamples())
                     .arg(m_historyBatchQueue->pendingBatches())
                     .arg(m_historyBatchQueue->pendingUpdates())
                     .arg(m_historyBatchQueue->failureCount())
-                    .arg(m_historyBatchQueue->rejectedCount())};
+                    .arg(m_historyBatchQueue->rejectedCount())
+                    .arg(history::HistoryBatchQueue::MaximumPendingBatches)
+                    .arg(history::HistoryBatchQueue::MaximumPendingUpdates)};
         });
+        QStringList stages{QStringLiteral("forward-ingress"),
+                           QStringLiteral("forward-channel-states"),
+                           QStringLiteral("realtime-storage"),
+                           QStringLiteral("raw-observation-transport"),
+                           QStringLiteral("point-checkpoints"),
+                           QStringLiteral("history-batches")};
+        if (m_config.identity.enabled)
+            stages.append({QStringLiteral("alarm-anchor-ingress"),
+                           QStringLiteral("alarm-pipeline"),
+                           QStringLiteral("event-history-recovery"),
+                           QStringLiteral("alarm-event-recovery"),
+                           QStringLiteral("calculations"),
+                           QStringLiteral("calculation-history"),
+                           QStringLiteral("calculated-alarms"),
+                           QStringLiteral("derived-outputs")});
+        m_health.addSummary(QStringLiteral("data-pipeline"), std::move(stages));
     }
 
     if (m_config.identity.enabled) {

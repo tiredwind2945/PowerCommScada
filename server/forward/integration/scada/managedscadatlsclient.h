@@ -54,12 +54,42 @@ signals:
     void pointStreamFailed(const QString &code);
 
 private:
+    enum class DataPhase { Inactive, Streaming, SuspendedByActivation };
+    struct RecoveryBoundary {
+        enum class Phase { Disabled, AwaitingCursor, Frozen, Queued, AwaitingAck, Persisted };
+        Phase phase = Phase::Disabled;
+        QString requestId;
+        QJsonObject cursor;
+
+        void begin(QString id) { requestId = std::move(id); phase = Phase::AwaitingCursor; }
+        bool matches(const QString &id) const {
+            return phase == Phase::AwaitingCursor && requestId == id;
+        }
+        void freeze(QJsonObject value) {
+            requestId.clear(); cursor = std::move(value); phase = Phase::Frozen;
+        }
+        bool pending() const { return phase != Phase::Disabled && phase != Phase::Persisted; }
+        bool awaitingCursor() const { return phase == Phase::AwaitingCursor; }
+        bool awaitingAck() const { return phase == Phase::AwaitingAck; }
+        void sent() { if (phase == Phase::Queued) phase = Phase::AwaitingAck; }
+    };
+    struct RecoveryFence {
+        RecoveryBoundary anchor, observation;
+        QString anchorId, observationBoundaryId, captureId, snapshotChunksSha256;
+        quint64 captureFailureGeneration = 0;
+        quint64 storeSequence = 0;
+        QHash<QString, quint64> sourceGenerations;
+    };
     static constexpr qsizetype MaximumFrameBytes = 12 * 1024 * 1024;
     bool send(QByteArrayView payload);
     void readFrames();
     void parseFrames();
     void receive(const QByteArray &payload);
     void startPointStream();
+    void stopDataSession(DataPhase phase);
+    bool dataSuspendedByActivation() const { return m_dataPhase == DataPhase::SuspendedByActivation; }
+    bool pointContextCurrent(quint64 generation) const;
+    void queueRecoveryFrames();
     void pumpChannelStates(const QJsonObject &request);
     void schedulePointPump();
     void pumpPointStream();
@@ -109,10 +139,6 @@ private:
     QMetaObject::Connection m_pointInvalidatedConnection;
     QMetaObject::Connection m_recoveryCursorConnection;
     QMetaObject::Connection m_observationCursorConnection;
-    QString m_observationCursorRequest,m_observationBoundaryId;
-    QByteArray m_observationBoundaryBytes;
-    QJsonObject m_observationFrozenCursor,m_eventFrozenCursor;
-    bool m_observationCursorPending=false,m_observationBoundaryAwaitingAck=false;
     QMetaObject::Connection m_captureInvalidatedConnection;
     QPointer<ManagedPointSource> m_pointSource;
     PointStreamJournal m_pointJournal;
@@ -121,20 +147,12 @@ private:
     int m_nextSnapshotFrame = 0;
     quint64 m_highestQueuedNextSequence = 0;
     quint64 m_receivedAckNextSequence = 0;
-    QString m_anchorId;
-    QString m_anchorRequestId;
-    QString m_anchorCaptureId;
-    quint64 m_anchorCaptureFailureGeneration = 0;
-    quint64 m_anchorStoreSequence = 0;
-    QHash<QString, quint64> m_anchorSourceGenerations;
-    QString m_snapshotChunksSha256;
-    bool m_anchorCursorPending = false;
-    bool m_anchorAwaitingAck = false;
-    bool m_anchorSent = false;
+    RecoveryFence m_recoveryFence;
+    DataPhase m_dataPhase = DataPhase::Inactive;
+    quint64 m_dataGeneration = 0;
     int m_pointAckTimeoutMs = 10000;
     bool m_active = false;
     bool m_used = false;
-    bool m_dataSuspendedByActivation = false;
     QString m_protocolJournal;
     std::unique_ptr<ProtocolControlExecutor> m_protocolExecutor;
     QJsonObject m_protocolRequest,m_protocolCheck;

@@ -1,5 +1,7 @@
 #pragma once
 #include "powercommscada/alarm/IRecoveryObservationRepository.h"
+#include <powercomm/forwardwire/RecoveryObservation.h>
+#include <functional>
 #include <optional>
 #include <utility>
 namespace powercommscada::app {
@@ -18,4 +20,6 @@ struct RecoveryObservationInputResult {
     const alarm::RecoveryObservationReceipt *operator->()const{return &receipt.value();}
     const alarm::RecoveryObservationReceipt &value()const{return receipt.value();}
 };
+using ValidatedRecoveryObservationPersister=std::function<RecoveryObservationInputResult(
+    const PowerComm::ForwardWire::Recovery::ValidatedBatch &)>;
 }
