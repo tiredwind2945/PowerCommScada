@@ -1,3 +1,4 @@
+#include "powercommscada/app/HistoryInputRouting.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/PointCheckpointService.h"
 
@@ -10,6 +11,7 @@
 #include <QThread>
 #include <QSemaphore>
 #include <QSet>
+#include <powercomm/forwardwire/RecoveryObservation.h>
 
 namespace powercommscada::app {
 Q_LOGGING_CATEGORY(lcForwardIngress, "scada.forward.ingress")
@@ -35,6 +37,9 @@ QByteArray credential(const QString &path)
 
 ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
 {
+    m_observationFlush.setSingleShot(true);
+    m_observationFlush.setTimerType(Qt::PreciseTimer);
+    connect(&m_observationFlush,&QTimer::timeout,this,&ForwardIngress::dispatchObservations);
     m_bindingPool.setMaxThreadCount(1);
     m_bindingPool.setExpiryTimeout(-1);
     connect(&m_server, &transport::QtTlsFrameServer::peerConnected,
@@ -49,6 +54,86 @@ bool ForwardIngress::setAlarmAnchorPersister(AlarmAnchorPersister persist)
 }
 bool ForwardIngress::setRecoveryObservationPersister(RecoveryObservationPersister persist){
     if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;m_observationPersister=std::move(persist);return true;
+}
+QJsonObject ForwardIngress::observationTransportStats()const{
+    qsizetype deferredStreams=0;for(const auto &session:m_activeNodes)if(session)deferredStreams+=session->deferredObservationStreams();
+    return {{"deferredStreams",qint64(deferredStreams)},{"pendingFrames",qint64(m_pendingObservations)},{"pendingBytes",qint64(m_pendingObservationBytes)},
+        {"peakFrames",qint64(m_peakObservationFrames)},{"peakBytes",qint64(m_peakObservationBytes)},
+        {"committedGroups",QString::number(m_observationGroups)},{"committedFrames",QString::number(m_observationFrames)},
+        {"deferredGroups",QString::number(m_observationDeferredGroups)},{"deferredFrames",QString::number(m_observationDeferredFrames)},{"failures",QString::number(m_observationFailures)},{"overflows",QString::number(m_observationOverflows)}};
+}
+void ForwardIngress::enqueueObservations(QPointer<integration::forward_::ForwardTlsSession> session,QString node,const QByteArray &payload){
+    namespace R=PowerComm::ForwardWire::Recovery;
+    if(!session||m_activeNodes.value(node)!=session||!m_observationPersister)return;
+    if(m_pendingObservations>=R::MaximumPendingFrames||m_pendingObservationBytes+payload.size()>R::MaximumPendingBytes){
+        ++m_observationOverflows;pipelineFailure(node,u"observation.enqueue",u"OBSERVATION_PENDING_BUDGET");
+        session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;
+    }
+    ++m_pendingObservations;m_pendingObservationBytes+=payload.size();
+    m_peakObservationFrames=qMax(m_peakObservationFrames,m_pendingObservations);
+    m_peakObservationBytes=qMax(m_peakObservationBytes,m_pendingObservationBytes);
+    m_observationQueue.append({session,std::move(node),QJsonDocument::fromJson(payload).object(),payload.size(),QDeadlineTimer(R::GroupWaitMilliseconds,Qt::PreciseTimer)});
+    if(!m_observationGroupInFlight&&!m_observationFlush.isActive())m_observationFlush.start(R::GroupWaitMilliseconds);
+}
+void ForwardIngress::dispatchObservations(){
+    namespace R=PowerComm::ForwardWire::Recovery;
+    if(m_observationGroupInFlight)return;
+    while(!m_observationQueue.isEmpty()){
+        const auto &front=m_observationQueue.first();
+        if(front.session&&m_activeNodes.value(front.node)==front.session)break;
+        m_pendingObservationBytes-=front.bytes;--m_pendingObservations;m_observationQueue.removeFirst();
+    }
+    if(m_observationQueue.isEmpty())return;
+    if(!m_observationQueue.first().readyAfter.hasExpired()){
+        m_observationFlush.start(int(qMax(qint64(1),m_observationQueue.first().readyAfter.remainingTime())));return;
+    }
+    auto first=m_observationQueue.takeFirst();auto combined=first.batch;
+    auto rows=combined["records"].toArray();const auto context=rows.first().toObject()["context"].toObject();
+    qsizetype frames=1,chargedBytes=first.bytes;
+    // Select only a continuous prefix of this session's FIFO. Other sessions
+    // retain their relative position and get the next turn after this group.
+    for(qsizetype i=0;i<m_observationQueue.size();){
+        const auto &next=m_observationQueue[i];
+        if(next.session!=first.session||next.node!=first.node){++i;continue;}
+        const auto additional=next.batch["records"].toArray();bool same=additional.first().toObject()["context"].toObject()==context;
+        for(const auto key:{"schemaVersion","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId"})same=same&&next.batch[key]==combined[key];
+        if(!same||rows.size()+additional.size()>R::MaximumBatchRecords)break;
+        auto candidateRows=rows;for(const auto &v:additional)candidateRows.append(v);
+        auto candidate=combined;candidate["records"]=candidateRows;
+        if(R::encode(candidate).size()>R::MaximumBatchBytes)break;
+        rows=std::move(candidateRows);combined=std::move(candidate);chargedBytes+=next.bytes;++frames;m_observationQueue.removeAt(i);
+    }
+    const auto persist=m_observationPersister;const auto generation=m_bindingGeneration;
+    const auto target=first.session;const auto node=first.node;const auto stream=combined["streamId"].toString();const auto payload=R::encode(combined);
+    m_observationGroupInFlight=true;
+    m_bindingPool.start([this,persist,payload,generation,target,node,stream,frames,chargedBytes]{
+        RecoveryObservationInputResult receipt;
+        try{receipt=persist(payload);}catch(...){}
+        QMetaObject::invokeMethod(this,[this,receipt,generation,target,node,stream,frames,chargedBytes]{
+            if(generation!=m_bindingGeneration)return;
+            m_pendingObservations-=frames;m_pendingObservationBytes-=chargedBytes;m_observationGroupInFlight=false;
+            if(receipt.publishedSourceUnavailable){
+                ++m_observationDeferredGroups;m_observationDeferredFrames+=frames;
+                for(qsizetype i=0;i<m_observationQueue.size();){
+                    const auto &queued=m_observationQueue[i];
+                    if(queued.session!=target||queued.batch["streamId"]!=QJsonValue(stream)){++i;continue;}
+                    --m_pendingObservations;m_pendingObservationBytes-=queued.bytes;++m_observationDeferredFrames;m_observationQueue.removeAt(i);
+                }
+                if(target&&m_activeNodes.value(node)==target&&!target->deferRecoveryObservationInput(stream)){
+                    ++m_observationFailures;pipelineFailure(node,u"observation.defer",u"OBSERVATION_DEFERRAL_REJECTED");target->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
+                }
+                dispatchObservations();return;
+            }
+            if(receipt){++m_observationGroups;m_observationFrames+=frames;}else ++m_observationFailures;
+            if(target&&m_activeNodes.value(node)==target){
+                if(!receipt||!target->completeRecoveryObservationInput(receipt->checkpointId,receipt->nextSequence)){
+                    pipelineFailure(node,receipt?u"observation.input.ack":u"observation.input.persist",receipt?u"OBSERVATION_ACK_REJECTED":u"OBSERVATION_INPUT_REJECTED");
+                    target->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
+                }
+            }
+            dispatchObservations();
+        },Qt::QueuedConnection);
+    });
 }
 bool ForwardIngress::setObservationBoundaryPersister(ObservationBoundaryPersister persist){
     if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;m_observationBoundaryPersister=std::move(persist);return true;
@@ -212,7 +297,10 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         }
         integration::forward_::TrustedForwardPeer peer;
         peer.supportedOptionalCapabilities = m_supportedOptionalCapabilities;
-        if(m_observationPersister)peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationsV1"));
+        // Transport support belongs to this binary even without a raw writer.
+        // The durable-input capabilities still require their actual persisters.
+        peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));
+        if(m_observationPersister){peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationsV1"));peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));peer.requiredCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));}
         else peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationsV1"));
         if(m_observationPersister&&m_observationBoundaryPersister&&m_alarmAnchorPersister){peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationBoundariesV1"));peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationsV2"));}
         else {peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationBoundariesV1"));peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationsV2"));}
@@ -309,6 +397,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
 void ForwardIngress::stop()
 {
     ++m_bindingGeneration;
+    m_observationFlush.stop();m_observationQueue.clear();
     const auto sessions = m_activeNodes.values();
     for (const auto &session : sessions)
         if (session) session->revoke(integration::forward_::ForwardSessionCloseReason::ServiceStopped);
@@ -324,7 +413,7 @@ void ForwardIngress::stop()
     m_bindingPool.waitForDone();
     m_pendingBindingLoads = 0;
     m_pendingEvents = 0;
-    m_pendingObservations=0;
+    m_pendingObservations=0;m_pendingObservationBytes=0;m_observationGroupInFlight=false;
     m_pendingObservationBoundaries=0;
     m_pendingAnchors = 0;
 }
@@ -336,6 +425,31 @@ ForwardIngress::activeSession(QStringView nodeId) const
     const auto session = m_activeNodes.value(nodeId.toString());
     return session && session->welcome() ? session
                                          : QPointer<integration::forward_::ForwardTlsSession>{};
+}
+
+realtime::PointPartitionMetrics ForwardIngress::pointStoreMetrics() const
+{
+    realtime::PointPartitionMetrics total;
+    if (QThread::currentThread() != thread()) return total;
+    for (const auto &peer : m_trustedPeers) for (const auto &partition : peer.pointPartitions) {
+        if (!partition) continue;
+        const auto metrics = partition->metrics();
+        total.residentRoots += metrics.residentRoots; total.residentPages += metrics.residentPages;
+        total.copiedPages += metrics.copiedPages; total.capacityRejections += metrics.capacityRejections;
+        total.materializations += metrics.materializations;
+    }
+    return total;
+}
+
+realtime::PointPartitionView ForwardIngress::pointView(QStringView nodeId, QStringView projectId) const
+{
+    if (QThread::currentThread() != thread()) return {};
+    for (auto it = m_trustedPeers.cbegin(); it != m_trustedPeers.cend(); ++it) {
+        if (it->registration.nodeId != nodeId) continue;
+        const auto partition = it->pointPartitions.value(projectId.toString());
+        return partition ? partition->readView() : realtime::PointPartitionView{};
+    }
+    return {};
 }
 
 std::shared_ptr<const realtime::PointPartitionSnapshot>
@@ -478,6 +592,8 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
             return it == m_trustedPeers.cend() ? std::nullopt
                                                : std::optional{it.value()};
         }, epoch, this);
+    connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationWindowOverflow,this,[this]{++m_observationOverflows;});
+    connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationDeferredFrameReceived,this,[this]{++m_observationDeferredFrames;});
     auto observedRevisions=std::make_shared<QHash<QString,QString>>();
     connect(session, &integration::forward_::ForwardTlsSession::admitted,
             this, [this, session, epoch, observedRevisions] {
@@ -530,17 +646,8 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                     }, Qt::QueuedConnection);
                 });
             });
-        connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationBatchReceived,this,[this,session,nodeId](const QByteArray &payload){
-            if(m_activeNodes.value(nodeId)!=session||!m_observationPersister||m_pendingObservations>=16){session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;}
-            ++m_pendingObservations;const auto persist=m_observationPersister;const auto generation=m_bindingGeneration;
-            const QPointer<integration::forward_::ForwardTlsSession> target(session);
-            m_bindingPool.start([this,persist,payload,generation,target,nodeId]{const auto receipt=persist(payload);
-                QMetaObject::invokeMethod(this,[this,receipt,generation,target,nodeId]{if(generation!=m_bindingGeneration)return;--m_pendingObservations;
-                    if(!target||m_activeNodes.value(nodeId)!=target)return;
-                    if(!receipt||!target->completeRecoveryObservationInput(receipt->checkpointId,receipt->nextSequence)){pipelineFailure(nodeId,receipt?u"observation.input.ack":u"observation.input.persist",receipt?u"OBSERVATION_ACK_REJECTED":u"OBSERVATION_INPUT_REJECTED");target->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);}
-                },Qt::QueuedConnection);
-            });
-        });
+        connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationBatchReceived,this,
+            [this,session,nodeId](const QByteArray &payload){enqueueObservations(session,nodeId,payload);});
         connect(session,&integration::forward_::ForwardTlsSession::recoveryObservationBoundaryReceived,this,[this,session,nodeId](const QJsonObject &boundary){
             if(m_activeNodes.value(nodeId)!=session||!m_observationBoundaryPersister||m_pendingObservationBoundaries>=16){session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;}
             ++m_pendingObservationBoundaries;persistObservationBoundary(session,nodeId,boundary,m_bindingGeneration,QDeadlineTimer(8000));
@@ -572,8 +679,8 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 &integration::forward_::ForwardTlsSession::pointStateChanged,
                 this, [this, session, nodeId](const QString &projectId) {
             if (m_activeNodes.value(nodeId) == session) {
-                const auto snapshot = session->pointSnapshot(projectId);
-                if (snapshot && snapshot->availability
+                const auto snapshot = session->pointView(projectId);
+                if (snapshot && snapshot.availability()
                         == realtime::PartitionAvailability::Current
                     && m_checkpointService
                     && !m_checkpointService->submit(snapshot)) {
@@ -597,7 +704,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 if (peer->registration.nodeId != nodeId) continue;
                 const auto policies = peer->publishedHistoryPolicies.value(
                     batch.identity.projectId);
-                if (!policies.isEmpty()) emit pointBatchAccepted(batch, policies);
+                if (hasRealtimeHistoryInput(batch, policies)) emit pointBatchAccepted(batch, policies);
                 return;
             }
         });
@@ -622,7 +729,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 if (peer->registration.nodeId != nodeId) continue;
                 for (auto partition = peer->pointPartitions.cbegin();
                      partition != peer->pointPartitions.cend(); ++partition)
-                    if (partition.value() && partition.value()->readSnapshot()) {
+                    if (partition.value() && partition.value()->readView()) {
                         emit pointStateChanged(nodeId, partition.key());
                         emit pointPartitionChanged(nodeId, partition.key());
                     }

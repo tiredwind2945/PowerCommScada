@@ -20,10 +20,47 @@ private slots:
     void rejectsWhenUnavailableOrInvalid();
     void buildsInputOnlyModelAndRejectsSourceConflicts();
     void buildsCounterModelsWithoutAnalogOrPartialTimeCoercion();
+    void inputProjectionCacheIsImmutableContentAddressedAndBounded();
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     void validatesCanonicalModelWithFramework();
 #endif
 };
+
+void TestForwardRuntimeModelValidator::inputProjectionCacheIsImmutableContentAddressedAndBounded()
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    using namespace powercommscada::integration::forward_;
+    RuntimeModelSource source;RuntimeIec104ChannelSource channel;
+    channel.channelId="cache-channel";channel.nodeId="cache-node";channel.name="Cache";
+    channel.protocolId="iec104";channel.acquisitionRole=true;channel.enabled=true;
+    channel.configured=true;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";
+    source.channels.append(channel);
+    RuntimePointSource point;point.pointId="cache-point";point.name="Cache";point.type=RuntimePointType::SinglePoint;
+    point.inputs.append({"cache-binding","cache-channel",100,1,true});source.points.append(point);
+    FrameworkAppRuntimeModelValidator validator;QByteArray last;
+    const auto before=validator.inputBindingCacheMetrics();
+    for(int i=0;i<24;++i){
+        source.points[0].inputs[0].ioa=100+i;
+        const auto built=FrameworkAppRuntimeModelBuilder{}.build(source);QVERIFY2(built.valid(),qPrintable(built.diagnosticCode));
+        QHash<QString,PublishedInputBinding> projected;QVERIFY(validator.inputBindings(built.modelJson,&projected));
+        QCOMPARE(projected["cache-point"].ioa,quint32(100+i));projected["cache-point"].bindingId="modified-reader-copy";
+        QVERIFY(validator.inputBindings(built.modelJson,&projected));QCOMPARE(projected["cache-point"].bindingId,QString("cache-binding"));
+        last=built.modelJson;
+    }
+    const auto after=validator.inputBindingCacheMetrics();QVERIFY(after.entries<=16);QVERIFY(after.chargedBytes<=32*1024*1024);
+    QVERIFY(after.hits>=before.hits+24);QVERIFY(after.evictions>before.evictions);
+    // Valid JSON whitespace changes exact bytes without adding model points;
+    // this exercises the byte budget independently of the entry-count budget.
+    const auto small=last;
+    for(int i=0;i<5;++i){
+        last=small+QByteArray(4*1024*1024+i,' ');QHash<QString,PublishedInputBinding> projected;
+        QVERIFY(validator.inputBindings(last,&projected));QCOMPARE(projected["cache-point"].ioa,quint32(123));
+    }
+    const auto large=validator.inputBindingCacheMetrics();QVERIFY(large.entries<16);
+    QVERIFY(large.chargedBytes<=32*1024*1024);QVERIFY(large.evictions>after.evictions);
+    last[0]='[';QHash<QString,PublishedInputBinding> rejected;QVERIFY(!validator.inputBindings(last,&rejected));QVERIFY(rejected.isEmpty());
+#endif
+}
 
 void TestForwardRuntimeModelValidator::buildsCounterModelsWithoutAnalogOrPartialTimeCoercion()
 {

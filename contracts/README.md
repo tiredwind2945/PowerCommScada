@@ -1,5 +1,7 @@
 # contracts
 
+2026-10-26 原始观测要求 `recoveryObservationTransportV2`，两端同时升级；1024条/1MiB帧、4帧窗口、中心组提交和累计持久ACK见[契约](forward/transport-v2/recovery-observations.md)。记录schema1/2与数据库格式保留。
+
 2026-10-24 设备范围读取采用[设备 v2](equipment/v2/README.md)，新增独立主归属、安全计划、确认和安装状态；v1 完整目录保持工程级语义。策略缺省 exact_v1，显式祖先读取白名单与入口限制见[入口清单](../docs/architecture/设备可信范围入口清单.md)。
 
 跨进程与前后端契约的唯一来源（需求文档 §18）。契约先冻结、再实现：任何接口载荷字段的增删都先改本目录，再改 `server/` 与 `web/`，最后同步 `docs/interfaces`。

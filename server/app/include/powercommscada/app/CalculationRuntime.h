@@ -24,7 +24,7 @@ QJsonObject calculatedPointJson(const CalculatedPointView &);
 class CalculationRuntime final : public QObject {
     Q_OBJECT
 public:
-    using Reader = std::function<std::shared_ptr<const realtime::PointPartitionSnapshot>(QStringView,QStringView)>;
+    using Reader = std::function<realtime::PointPartitionView(QStringView,QStringView)>;
     using Admission = std::function<bool(QStringView,QStringView)>;
     using Loader = std::function<persistence::DbResult<QVector<rules::CalculationConfiguration>>() >;
     CalculationRuntime(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>,Reader,Admission,Loader = {},QObject *parent=nullptr);

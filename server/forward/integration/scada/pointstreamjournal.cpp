@@ -122,6 +122,17 @@ bool PointStreamJournal::seed(
 bool PointStreamJournal::observe(const PowerComm::App::PointStoreEvent &event,
                                  QString *error)
 {
+    return observeImpl(event, nullptr, error);
+}
+
+bool PointStreamJournal::observe(const ProjectedPointObservation &observation, QString *error)
+{
+    return observeImpl(observation.event(), &observation, error);
+}
+
+bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &event,
+                                    const ProjectedPointObservation *projected, QString *error)
+{
     if (m_state != State::Collecting && m_state != State::SnapshotReady)
         return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
     if (event.sequence != m_nextStoreSequence)
@@ -147,9 +158,16 @@ bool PointStreamJournal::observe(const PowerComm::App::PointStoreEvent &event,
 
     QJsonObject update;
     QString projectionError;
-    if (!PointObservationProjector::projectUpdate(
-            event, *binding, m_nextStreamSequence, &update, &projectionError))
+    if (projected) {
+        update = projected->update(m_nextStreamSequence);
+        if (update.isEmpty() || update.value("pointId").toString() != binding->pointId.value
+            || update.value("bindingId").toString() != binding->id.value
+            || update.value("channelId").toString() != binding->channelId.value)
+            return resync(QStringLiteral("SOURCE_BINDING_MISMATCH"), error);
+    } else if (!PointObservationProjector::projectUpdate(
+                   event, *binding, m_nextStreamSequence, &update, &projectionError)) {
         return resync(projectionError, error);
+    }
     m_generations.insert(binding->id.value,
                          event.propagation.originGeneration);
     m_latest.insert(pointId, event);

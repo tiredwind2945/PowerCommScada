@@ -112,7 +112,7 @@ target_link_libraries(powercommscada_unit_event_input_stream_package PRIVATE pow
 powercommscada_add_unit_test(powercommscada_unit_point_checkpoint_service
     test_point_checkpoint_service.cpp)
 target_link_libraries(powercommscada_unit_point_checkpoint_service PRIVATE
-    powercommscada_realtime)
+    powercommscada_realtime powercommscada_history)
 powercommscada_add_unit_test(powercommscada_unit_history_record_selector
     test_history_record_selector.cpp)
 target_link_libraries(powercommscada_unit_history_record_selector PRIVATE

@@ -31,7 +31,7 @@ public:
         std::chrono::milliseconds stopDrainBudget = std::chrono::seconds(10),
         std::chrono::milliseconds minimumWriteInterval = std::chrono::milliseconds(0));
     ~PointCheckpointService() override;
-    bool submit(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
+    bool submit(realtime::PointPartitionView snapshot);
     void stop();
     qsizetype pendingStreams() const;
     quint64 savedCount() const;
@@ -46,7 +46,7 @@ private:
 
     Persist m_persist;
     mutable QMutex m_mutex;
-    QHash<QString, std::shared_ptr<const realtime::PointPartitionSnapshot>> m_pending;
+    QHash<QString, realtime::PointPartitionView> m_pending;
     QString m_inFlightKey;
     QThreadPool m_pool;
     QWaitCondition m_available;

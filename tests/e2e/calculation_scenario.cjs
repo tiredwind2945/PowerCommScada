@@ -201,7 +201,12 @@ async function verifyPublished({page,context,origin,clickApi,until,control,statu
  for(const id of Object.keys(evidence.reconnectedCurrent))assert.notEqual(evidence.reconnectedCurrent[id].executionId,evidence.updated[id].executionId,'reconciliation requires a new complete calculation execution');
  saveEvidence();
  const goodBeforeStop=(await status()).forwardingReceived;
- evidence.reconnectedOutput=await until(status,body=>body.forwardingSamples.some(sample=>sample.ordinal>goodBeforeStop&&sample.key==='center.derived.temperature-average'&&sample.value===35&&sample.validity===0),'derived output is actively good immediately before SCADA stops',10000);
+ try {
+  evidence.reconnectedOutput=await until(status,body=>body.forwardingSamples.some(sample=>sample.ordinal>goodBeforeStop&&sample.key==='center.derived.temperature-average'&&sample.value===35&&sample.validity===0),'derived output is actively good immediately before SCADA stops',10000);
+ } catch(error) {
+  evidence.outputFailure={health:await (await context.request.get(`${origin}/api/v1/health`,{timeout:5000})).json(),current:await latest('temperature-average')};
+  saveEvidence();throw error;
+ }
  saveEvidence();
  await control("scada-stop");const before=(await status()).forwardingReceived;await control("update",{value:false});
  evidence.rawDuringCenterStop=await until(status,body=>body.forwardingSamples.some(sample=>sample.ordinal>before&&sample.key==="center.forwarded.position"&&sample.value===false&&sample.validity===0),"physical forwarding continues while center is stopped",10000);

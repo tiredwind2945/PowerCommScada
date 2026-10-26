@@ -41,18 +41,18 @@ PointBatchApplyOutcome PointBatchApplier::apply(
     if (!session.allowsPointBatch(decoded, payload.size()))
         return reject(u"当前会话不允许该点值批次", error);
     const ForwardWelcome *welcome = session.welcome();
-    const auto current = partition->readSnapshot();
+    const auto current = partition->readView();
     if (!welcome || !current) {
         wire::fail(u"尚无当前快照分区", error);
         return PointBatchApplyOutcome::AwaitingSnapshot;
     }
-    if (current->sessionEpoch != welcome->sessionEpoch
-        || current->availability != realtime::PartitionAvailability::Current) {
+    if (current.sessionEpoch() != welcome->sessionEpoch
+        || current.availability() != realtime::PartitionAvailability::Current) {
         partition->markStale();
         wire::fail(u"实时分区会话已变化或待同步", error);
         return PointBatchApplyOutcome::AwaitingSnapshot;
     }
-    if (!sameIdentity(current->identity, decoded))
+    if (!sameIdentity(current.identity(), decoded))
         return reject(u"点值批次不属于当前实时分区", error);
 
     PointBatchSequenceGate candidateGate = *sequenceGate;
@@ -76,7 +76,7 @@ PointBatchApplyOutcome PointBatchApplier::apply(
     }
 
     realtime::PointPartitionBatch batch;
-    batch.identity = current->identity;
+    batch.identity = current.identity();
     batch.sessionEpoch = welcome->sessionEpoch;
     batch.updates.reserve(decoded.updates.size());
     for (PointUpdate &input : decoded.updates) {

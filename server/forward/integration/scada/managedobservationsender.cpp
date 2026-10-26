@@ -1,34 +1,125 @@
 #include "managedobservationsender.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <QDebug>
+#include <QLoggingCategory>
 #include <QUuid>
 namespace PowerCommForwarder::Scada {
 namespace R=PowerComm::ForwardWire::Recovery;
+Q_LOGGING_CATEGORY(observationTiming,"powercomm.forward.observationTiming",QtWarningMsg)
 ManagedObservationSender::ManagedObservationSender(DurableObservationQueue *q,ForwardWelcome w,QString p,std::function<bool(QByteArrayView)> send,QObject *parent)
     :QObject(parent),m_queue(q),m_welcome(std::move(w)),m_project(std::move(p)),m_send(std::move(send)){
-    m_deadline.setSingleShot(true);m_deadline.setInterval(10000);connect(&m_deadline,&QTimer::timeout,this,&ManagedObservationSender::failed);
-    connect(q,&DurableObservationQueue::pageReady,this,&ManagedObservationSender::page);connect(q,&DurableObservationQueue::stored,this,[this]{pump();});
-    connect(q,&DurableObservationQueue::acknowledged,this,[this](const QString &s,quint64 n){if(m_suspended||!m_deleting||s!=m_batch["streamId"].toString()||n!=m_end)return;m_busy=m_deleting=false;m_batch={};m_deadline.stop();QTimer::singleShot(0,this,&ManagedObservationSender::pump);});
+    m_deadline.setSingleShot(true);connect(&m_deadline,&QTimer::timeout,this,[this]{++m_timeouts;fail();});
+    connect(q,&DurableObservationQueue::pageReady,this,&ManagedObservationSender::page);
+    connect(q,&DurableObservationQueue::stored,this,[this]{pump();});
+    connect(q,&DurableObservationQueue::acknowledged,this,[this](const QString &s,quint64 n){
+        if(m_suspended||s!=m_readStream)return;
+        m_locallyPrunedNext=qMax(m_locallyPrunedNext,n);
+        if(m_waitingForPrune&&m_inFlight.isEmpty()&&n>=m_after+1){
+            m_waitingForPrune=false;m_readStream.clear();m_after=m_locallyPrunedNext=0;
+            armDeadline();QTimer::singleShot(0,this,&ManagedObservationSender::pump);
+        }
+    });
+    QTimer::singleShot(0,this,[this]{
+        if(!m_welcome.negotiatedCapabilities.contains(R::TransportCapability)){fail();return;}
+        pump();
+    });
+}
+QJsonObject ManagedObservationSender::stats()const{
+    return {{"deferredStreams",qint64(m_deferredStreams.size())},{"inFlightFrames",qint64(m_inFlight.size())},{"inFlightBytes",qint64(m_inFlightBytes)},
+        {"peakFrames",qint64(m_peakFrames)},{"peakBytes",qint64(m_peakBytes)},
+        {"sentFrames",QString::number(m_sentFrames)},{"acknowledgedFrames",QString::number(m_acknowledgedFrames)},
+        {"rejectedDeferrals",QString::number(m_rejectedDeferrals)},{"rejectedReceipts",QString::number(m_rejectedReceipts)},{"timeouts",QString::number(m_timeouts)}};
+}
+void ManagedObservationSender::armDeadline(){
+    m_deadline.stop();if(m_suspended)return;
+    qint64 remaining=10000;bool pending=false;
+    if(!m_request.isEmpty()){remaining=qMin(remaining,m_requestDeadline.remainingTime());pending=true;}
+    if(!m_inFlight.isEmpty()){remaining=qMin(remaining,m_inFlight.first().deadline.remainingTime());pending=true;}
+    if(m_waitingForPrune){remaining=qMin(remaining,m_pruneDeadline.remainingTime());pending=true;}
+    if(pending)m_deadline.start(int(qMax(qint64(1),remaining)));
+}
+void ManagedObservationSender::pump(){
+    if(m_suspended||!m_queue||m_waitingForPrune||!m_request.isEmpty()
+        ||m_inFlight.size()>=R::MaximumInFlightFrames||m_inFlightBytes>=R::MaximumInFlightBytes)return;
+    m_request=QUuid::createUuid().toString(QUuid::WithoutBraces);m_requestDeadline=QDeadlineTimer(10000);armDeadline();
+    if(m_readStream.isEmpty())m_queue->requestNextPage(m_request,int(R::MaximumBatchRecords),m_deferredStreams.keys());else m_queue->requestPage(m_request,m_readStream,m_after);
+}
+void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
+    if(m_suspended||m_request!=id)return;m_request.clear();const auto rows=p["records"].toArray();
+    if(rows.isEmpty()){
+        if(!m_readStream.isEmpty()&&m_inFlight.isEmpty()){
+            if(m_locallyPrunedNext<m_after+1){m_waitingForPrune=true;m_pruneDeadline=QDeadlineTimer(10000);armDeadline();return;}
+            m_readStream.clear();m_after=m_locallyPrunedNext=0;
+            QTimer::singleShot(0,this,&ManagedObservationSender::pump);
+        }
+        armDeadline();return;
+    }
+    const auto stream=p["streamId"].toString();
+    if(m_readStream.isEmpty()){
+        m_readStream=stream;m_after=rows.first().toObject()["sequence"].toString().toULongLong()-1;
+        m_locallyPrunedNext=m_after+1;m_lastAck={};
+    }else if(stream!=m_readStream){fail();return;}
+    const auto version=rows.first().toObject()["schemaVersion"].toInt();
+    QJsonObject b{{"protocolVersion","1"},{"schemaVersion",version},{"messageType","RecoveryObservationBatch"},{"projectId",m_project},{"nodeId",m_welcome.nodeId},{"instanceId",m_welcome.instanceId},{"configRevision",m_welcome.expectedConfigRevisions.value(m_project)},{"sessionEpoch",QString::number(m_welcome.sessionEpoch)},{"streamId",p["streamId"]}};
+    const auto limit=qMin(qsizetype(m_welcome.maxBatchBytes),R::MaximumBatchBytes);
+    QJsonArray selected=rows;b["records"]=selected;QByteArray bytes=R::encode(b);
+    if(bytes.size()>limit){
+        int lower=1,upper=int(rows.size())-1;selected={};bytes.clear();
+        while(lower<=upper){const int count=lower+(upper-lower)/2;QJsonArray candidate;
+            for(int i=0;i<count;++i)candidate.append(rows[i]);b["records"]=candidate;const auto encoded=R::encode(b);
+            if(encoded.size()<=limit){selected=std::move(candidate);bytes=encoded;lower=count+1;}else upper=count-1;}
+    }
+    b["records"]=selected;
+    if(bytes.isEmpty()||!R::batch(b)||m_inFlight.size()>=R::MaximumInFlightFrames
+        ||m_inFlightBytes+bytes.size()>R::MaximumInFlightBytes){fail();return;}
+    m_after=selected.last().toObject()["sequence"].toString().toULongLong();
+    m_inFlight.append({b,bytes.size(),QDeadlineTimer(10000)});m_inFlightBytes+=bytes.size();++m_sentFrames;m_peakFrames=qMax(m_peakFrames,m_inFlight.size());m_peakBytes=qMax(m_peakBytes,m_inFlightBytes);armDeadline();
+    if(!m_send(bytes)){fail();return;}
     QTimer::singleShot(0,this,&ManagedObservationSender::pump);
 }
-void ManagedObservationSender::pump(){if(m_suspended||m_busy||!m_queue)return;m_busy=true;m_request=QUuid::createUuid().toString(QUuid::WithoutBraces);m_deadline.start();m_queue->requestNextPage(m_request);}
-void ManagedObservationSender::page(const QString &id,const QJsonObject &p){if(m_suspended||!m_busy||m_request!=id)return;m_request.clear();const auto rows=p["records"].toArray();if(rows.isEmpty()){m_busy=false;m_deadline.stop();return;}
-    const auto version=rows.first().toObject()["schemaVersion"].toInt();
-    if(version==2&&!m_welcome.negotiatedCapabilities.contains("recoveryObservationsV2")){
-        // A lost capture can remove V2 from the next Hello while its original
-        // durable rows remain pending. Keep that FIFO intact without taking
-        // down the independent new current-point snapshot on every reconnect.
-        suspend();m_busy=false;
-        const QString reason=QStringLiteral("RECOVERY_OBSERVATIONS_V2_NOT_NEGOTIATED");
-        qWarning().noquote()<<"FORWARD_RECOVERY_OBSERVATION_UPLOAD_SUSPENDED"<<reason;
-        emit transportSuspended(reason);return;
+bool ManagedObservationSender::acknowledge(const QJsonObject &a){
+    const auto reject=[this]{++m_rejectedReceipts;return false;};
+    if(m_failed||!R::ack(a))return reject();
+    if(a==m_lastAck)return true;
+    qsizetype through=-1;
+    for(qsizetype i=0;i<m_inFlight.size();++i){
+        const auto &batch=m_inFlight[i].batch;
+        const auto end=batch["records"].toArray().last().toObject()["sequence"].toString().toULongLong()+1;
+        if(a["nextSequence"]!=QJsonValue(QString::number(end)))continue;
+        for(const auto k:{"schemaVersion","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId"})if(a[k]!=batch[k])return reject();
+        through=i;break;
     }
-    QJsonObject b{{"protocolVersion","1"},{"schemaVersion",version},{"messageType","RecoveryObservationBatch"},{"projectId",m_project},{"nodeId",m_welcome.nodeId},{"instanceId",m_welcome.instanceId},{"configRevision",m_welcome.expectedConfigRevisions.value(m_project)},{"sessionEpoch",QString::number(m_welcome.sessionEpoch)},{"streamId",p["streamId"]}};
-    QJsonArray selected;QByteArray bytes;for(const auto &v:rows){auto candidate=selected;candidate.append(v);b["records"]=candidate;const auto raw=R::encode(b);if(raw.size()>m_welcome.maxBatchBytes||raw.size()>R::MaximumBatchBytes)break;selected=std::move(candidate);bytes=raw;}
-    b["records"]=selected;if(bytes.isEmpty()||!R::batch(b)||!m_send(bytes)){emit failed();return;}m_batch=std::move(b);m_end=selected.last().toObject()["sequence"].toString().toULongLong()+1;m_deadline.start();
+    if(through<0)return reject();
+    // Cumulative persistence frees a prefix of the transport window. It must
+    // never rewind m_after past later frames already sent on this connection.
+    const auto oldestAckMillis=qMax(qint64(0),qint64(10000)-m_inFlight.first().deadline.remainingTime());
+    const auto end=a["nextSequence"].toString().toULongLong();
+    m_queue->acknowledge(a["streamId"].toString(),end,a["checkpointId"].toString());m_lastAck=a;
+    m_acknowledgedFrames+=quint64(through+1);
+    for(qsizetype i=0;i<=through;++i)m_inFlightBytes-=m_inFlight.takeFirst().bytes;
+    if(observationTiming().isDebugEnabled()){
+        auto counters=stats();counters["oldestAckMillis"]=oldestAckMillis;const auto queue=m_queue->status();
+        for(const auto k:{"pendingWrites","pendingBytes","pendingReceipts","receiptCommits","combinedReceiptCommits","retainedCount","retainedBytes","committedBatches","lastWriteMicros","maximumWriteMicros","maximumPendingWrites","maximumPendingBytes","maximumRetainedObservations","maximumRetainedBytes"})counters[k]=queue[k];
+        qCDebug(observationTiming).noquote()<<"OBSERVATION_TRANSPORT_TIMING"<<R::encode(counters);
+    }
+    armDeadline();QTimer::singleShot(0,this,&ManagedObservationSender::pump);return true;
 }
-bool ManagedObservationSender::acknowledge(const QJsonObject &a){if(m_suspended||!m_busy||m_deleting||!m_request.isEmpty()||m_batch.isEmpty()||!R::ack(a)||a["nextSequence"]!=QJsonValue(QString::number(m_end)))return false;
-    for(const auto k:{"schemaVersion","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId"})if(a[k]!=m_batch[k])return false;
-    m_deleting=true;m_queue->acknowledge(a["streamId"].toString(),m_end,a["checkpointId"].toString());return true;}
+bool ManagedObservationSender::defer(const QJsonObject &notice){
+    const auto reject=[this]{++m_rejectedDeferrals;return false;};
+    if(m_failed||!R::validDeferred(notice))return reject();
+    const auto stream=notice["streamId"].toString();
+    if(m_deferredStreams.contains(stream))return m_deferredStreams.value(stream)==notice||reject();
+    if(m_inFlight.isEmpty()||m_deferredStreams.size()>=R::MaximumDeferredStreams)return reject();
+    const auto &batch=m_inFlight.first().batch;
+    for(const auto k:{"schemaVersion","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId"})if(notice[k]!=batch[k])return reject();
+    m_deferredStreams.insert(stream,notice);
+    // This cancels only volatile transport work, never the retained bytes or
+    // local durable high water. A new connection retries the original stream.
+    m_inFlight.clear();m_inFlightBytes=0;m_request.clear();m_waitingForPrune=false;
+    m_readStream.clear();m_after=m_locallyPrunedNext=0;m_lastAck={};armDeadline();
+    qWarning()<<"RECOVERY_OBSERVATION_STREAM_DEFERRED"<<stream;
+    QTimer::singleShot(0,this,&ManagedObservationSender::pump);return true;
+}
+void ManagedObservationSender::fail(){m_failed=true;suspend();emit failed();}
 void ManagedObservationSender::suspend(){m_suspended=true;m_deadline.stop();m_request.clear();}
 }

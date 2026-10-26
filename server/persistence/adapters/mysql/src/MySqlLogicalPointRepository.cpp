@@ -12,6 +12,7 @@
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 
 #include <QSqlDatabase>
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -214,7 +215,13 @@ MySqlLogicalPointRepository::publishedForwardInputBindings(
     if (!artifact.exec()) return Result::failure(sqlError("无法查询已发布节点工件",artifact.lastError(),"PUBLISHED_SOURCE_READ_FAILED"));
     if (artifact.next()) {
         const auto model=artifact.value(0).toByteArray();
-        if (!project::validateForwardRuntimeModelArtifact(model,artifact.value(1).toString().toLatin1()))
+        const auto digest=artifact.value(1).toString().toLatin1();
+        // The decoder below verifies schema 6 on a cache miss, and its cache
+        // contains only projections of successfully decoded exact model bytes.
+        // Keep the actual-byte digest check on every source query, while
+        // avoiding a second full JSON parse before a projection-cache hit.
+        if (model.isEmpty() || model.size()>8*1024*1024 || digest.size()!=64
+            || QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex()!=digest)
             return Result::failure(error(DbErrorCode::InvalidData,"已发布节点工件摘要损坏","PUBLISHED_SOURCE_DIGEST_INVALID"));
         QHash<QString,integration::forward_::PublishedInputBinding> bindings;
         if (!integration::forward_::FrameworkAppRuntimeModelValidator{}.inputBindings(model,&bindings))

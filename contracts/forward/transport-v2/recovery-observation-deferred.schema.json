@@ -1,0 +1,14 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://powercomm.local/contracts/forward/transport-v2/recovery-observation-deferred.schema.json",
+  "title":"RecoveryObservationDeferred transport v2 (not a durability receipt)",
+  "type":"object","additionalProperties":false,
+  "required":["protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","reason"],
+  "properties":{
+    "protocolVersion":{"const":"1"},"schemaVersion":{"enum":[1,2]},"messageType":{"const":"RecoveryObservationDeferred"},
+    "projectId":{"$ref":"../v1/point-update-batch.schema.json#/$defs/id"},"nodeId":{"$ref":"../v1/point-update-batch.schema.json#/$defs/id"},
+    "instanceId":{"$ref":"../v1/point-update-batch.schema.json#/$defs/id"},"configRevision":{"$ref":"../v1/point-update-batch.schema.json#/$defs/id"},
+    "sessionEpoch":{"type":"string","pattern":"^[1-9][0-9]*$"},"streamId":{"$ref":"../v1/point-update-batch.schema.json#/$defs/id"},
+    "reason":{"const":"publishedSourceUnavailable"}
+  }
+}

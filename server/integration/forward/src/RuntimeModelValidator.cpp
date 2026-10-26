@@ -9,6 +9,8 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QXmlStreamReader>
+#include <QMutex>
+#include <QMutexLocker>
 #include <functional>
 #include <powercomm/forwardwire/DerivedPoint.h>
 
@@ -20,6 +22,33 @@
 
 namespace powercommscada::integration::forward_ {
 namespace {
+// Only pure projections of exact model bytes are retained. No SQL handles,
+// authorization or project-active evidence enters this content-addressed cache.
+struct InputBindingProjectionCache {
+    struct Entry { QHash<QString,PublishedInputBinding> bindings; quint64 charge=0; };
+    static constexpr quint64 MaximumEntries=16, MaximumChargedBytes=32*1024*1024;
+    QMutex mutex;
+    QHash<QByteArray,Entry> entries;
+    QList<QByteArray> order;
+    InputBindingProjectionCacheMetrics metrics;
+    bool find(const QByteArray &key,QHash<QString,PublishedInputBinding> *output) {
+        QMutexLocker lock(&mutex);const auto found=entries.constFind(key);
+        if(found==entries.cend()){++metrics.misses;return false;}
+        *output=found->bindings;order.removeAll(key);order.append(key);++metrics.hits;return true;
+    }
+    void insert(const QByteArray &key,qsizetype bytes,const QHash<QString,PublishedInputBinding> &bindings) {
+        if(bindings.isEmpty())return; // source-less models require current full validation
+        const auto charge=quint64(bytes)*2+quint64(bindings.size())*256;
+        if(charge>MaximumChargedBytes)return;
+        QMutexLocker lock(&mutex);if(entries.contains(key))return;
+        while(!order.isEmpty()&&(entries.size()>=qsizetype(MaximumEntries)||metrics.chargedBytes+charge>MaximumChargedBytes)){
+            const auto oldest=order.takeFirst();metrics.chargedBytes-=entries.value(oldest).charge;
+            entries.remove(oldest);++metrics.evictions;
+        }
+        entries.insert(key,{bindings,charge});order.append(key);metrics.chargedBytes+=charge;metrics.entries=entries.size();
+    }
+};
+InputBindingProjectionCache &inputBindingCache(){static InputBindingProjectionCache cache;return cache;}
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 bool safeXml(const QByteArray &bytes)
 {
@@ -250,7 +279,9 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
 bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash<QString,PublishedInputBinding> *output,QString *error) const
 {
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
-    if (!output) return false;
+    if (!output || input.isEmpty() || input.size()>8*1024*1024) return false;
+    const auto key=QCryptographicHash::hash(input.toByteArray(),QCryptographicHash::Sha256);
+    if(inputBindingCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
     if (!decoded || decoded.value().schemaVersion!=6) return false;
     using namespace PowerComm::App;
@@ -285,12 +316,16 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
         const auto extension = QJsonDocument::fromJson(input.toByteArray()).object().value("scadaDerivedInputs");
         if (!PowerComm::ForwardWire::derivedModelEnvelope(extension) || !validate(input).valid) return false;
     }
+    inputBindingCache().insert(key,input.size(),result);
     *output=std::move(result);if(error)error->clear();return true;
 #else
     Q_UNUSED(input) Q_UNUSED(output)
     if(error)*error="FRAMEWORK_APP_VALIDATOR_UNAVAILABLE";
     return false;
 #endif
+}
+InputBindingProjectionCacheMetrics FrameworkAppRuntimeModelValidator::inputBindingCacheMetrics(){
+    auto &cache=inputBindingCache();QMutexLocker lock(&cache.mutex);return cache.metrics;
 }
 bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
     RuntimeCatalogModelMetadata *output, QString *error) const

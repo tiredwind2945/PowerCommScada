@@ -168,6 +168,7 @@ private slots:
     void legacyWelcomeKeepsManagedHandshake_data();
     void legacyWelcomeKeepsManagedHandshake();
     void negotiatedWelcomeKeepsIdentityAndCapacityChecks();
+    void rawTransportRequiresNewCapabilityOnBothPeers();
     void negotiatedWelcomeKeepsVersionAndAuthorityChecks_data();
     void negotiatedWelcomeKeepsVersionAndAuthorityChecks();
     void prepareRejectsAdvertisedButUnnegotiatedExtension_data();
@@ -297,6 +298,14 @@ void CapabilityNegotiationTests::legacyWelcomeKeepsManagedHandshake()
     // A project with no active revision remains a valid managed handshake.
     welcome.expectedConfigRevisions[QStringLiteral("project")].clear();
     QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+}
+
+void CapabilityNegotiationTests::rawTransportRequiresNewCapabilityOnBothPeers(){
+    auto hello=managedHello();hello.capabilities.unite({"capabilityNegotiationV1","recoveryObservationsV1","recoveryObservationTransportV2"});
+    auto welcome=welcomeFor(hello);welcome.negotiatedCapabilities={"capabilityNegotiationV1","recoveryObservationsV1"};
+    QVERIFY(!ForwardHandshakeCodec::matchesHello(hello,welcome));
+    welcome.negotiatedCapabilities.insert("recoveryObservationTransportV2");QVERIFY(ForwardHandshakeCodec::matchesHello(hello,welcome));
+    hello.capabilities.remove("recoveryObservationTransportV2");QVERIFY(!ForwardHandshakeCodec::matchesHello(hello,welcome));
 }
 
 void CapabilityNegotiationTests::negotiatedWelcomeKeepsIdentityAndCapacityChecks()

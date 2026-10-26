@@ -1,5 +1,6 @@
 #include "powercommscada/app/AlarmPipeline.h"
 #include "powercommscada/app/RecoveryObservationComposition.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/persistence/mysql/MySqlRecoveryObservationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -99,6 +100,60 @@ void MySqlAlarmPipelineTest::historicalObservationHandoffAndQueuedPublicationRet
         const auto count=[&](const QString &table){QSqlQuery query(fixture);return query.exec("SELECT COUNT(*) FROM "+table+" WHERE project_id='observation-handoff-project'")&&query.next()?query.value(0).toLongLong():qint64(-1);};
         app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=config.host;settings.mysql.port=config.port;settings.mysql.databaseName=database;settings.mysql.username="root";settings.mysql.allowEmptyPassword=true;
         auto secrets=std::make_shared<app::EnvironmentSecretProvider>();int failures=0;std::atomic_int notifications{0};
+        // Reused worker sessions must still recheck publication and resolve
+        // credentials on every call. A failed call discards both sessions.
+        struct RotatingSecrets final : app::ISecretProvider {
+            QByteArray password;
+            app::SecretResolution resolve(QStringView) const override {
+                return {app::SecretResolveError::None,app::SecretValue(password),{}};
+            }
+        };
+        auto rotating=std::make_shared<RotatingSecrets>();auto cachedSettings=settings;
+        cachedSettings.mysql.allowEmptyPassword=false;cachedSettings.mysql.passwordSecretRef="test:rotation";
+        const auto cacheProbe=app::createMySqlRecoveryObservationPersister(cachedSettings,rotating);
+        const auto cachedBatch=R::encode(rawBatch(first,first,"handoff-session-cache"));
+        QVERIFY(cacheProbe(cachedBatch));QVERIFY(cacheProbe(cachedBatch));
+        // A projection-cache hit never substitutes a fresh actual-byte digest
+        // or successful schema decode. Exercise the artifact path, rather than
+        // only the legacy logical-point fallback used by the rest of this test.
+        integration::forward_::RuntimeModelSource source;
+        integration::forward_::RuntimeIec104ChannelSource inputChannel;
+        inputChannel.channelId="channel-1";inputChannel.nodeId=node;inputChannel.name="Input";
+        inputChannel.protocolId="iec104";inputChannel.acquisitionRole=true;inputChannel.enabled=true;
+        inputChannel.configured=true;inputChannel.remoteAddress="127.0.0.1";inputChannel.stationTimeZone="UTC";
+        source.channels.append(inputChannel);
+        integration::forward_::RuntimePointSource inputPoint;inputPoint.pointId="point-1";inputPoint.name="Input";
+        inputPoint.type=integration::forward_::RuntimePointType::SinglePoint;
+        inputPoint.inputs.append({"binding-1","channel-1",1,1,true});source.points.append(inputPoint);
+        const auto model=integration::forward_::FrameworkAppRuntimeModelBuilder{}.build(source);QVERIFY(model.valid());
+        sql.prepare("INSERT INTO project_node_runtime_artifacts VALUES(?,?,1,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(first);sql.addBindValue(node);sql.addBindValue(model.modelJson);
+        sql.addBindValue(QCryptographicHash::hash(model.modelJson,QCryptographicHash::Sha256).toHex());QVERIFY(sql.exec());
+        QVERIFY(cacheProbe(cachedBatch));QVERIFY(cacheProbe(cachedBatch));
+        const auto replaceArtifact=[&](const QByteArray &bytes,const QByteArray &digest){
+            sql.prepare("UPDATE project_node_runtime_artifacts SET model_json=?,model_sha256=? WHERE revision_id=? AND node_id=?");
+            sql.addBindValue(bytes);sql.addBindValue(digest);sql.addBindValue(first);sql.addBindValue(node);return sql.exec();};
+        const auto goodDigest=QCryptographicHash::hash(model.modelJson,QCryptographicHash::Sha256).toHex();
+        QVERIFY(replaceArtifact("{",goodDigest));QVERIFY(!cacheProbe(cachedBatch));
+        auto wrongSchema=QJsonDocument::fromJson(model.modelJson).object();wrongSchema["schemaVersion"]=5;
+        const auto wrongBytes=R::encode(wrongSchema);
+        QVERIFY(replaceArtifact(wrongBytes,QCryptographicHash::hash(wrongBytes,QCryptographicHash::Sha256).toHex()));
+        QVERIFY(!cacheProbe(cachedBatch));
+        QVERIFY(replaceArtifact(model.modelJson,goodDigest));QVERIFY(cacheProbe(cachedBatch));
+        sql.prepare("DELETE FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=?");
+        sql.addBindValue(first);sql.addBindValue(node);QVERIFY(sql.exec());
+        QVERIFY(sql.exec("UPDATE projects SET project_status='disabled' WHERE project_id='observation-handoff-project'"));
+        const auto disabledInput=cacheProbe(cachedBatch);QVERIFY(!disabledInput);QVERIFY(disabledInput.publishedSourceUnavailable);
+        QVERIFY(sql.exec("UPDATE projects SET project_status='active' WHERE project_id='observation-handoff-project'"));
+        QVERIFY(cacheProbe(cachedBatch));
+        QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='draft' WHERE revision_id='observation-v1'"));
+        const auto unpublishedBatch=R::encode(rawBatch(first,first,"handoff-unpublished-source"));const auto unpublished=cacheProbe(unpublishedBatch);QVERIFY(!unpublished);QVERIFY(unpublished.publishedSourceUnavailable);
+        auto unpublishedInbox=persistence::mysql::MySqlRecoveryObservationRepository::connect(config,{});QVERIFY(unpublishedInbox);const auto absent=unpublishedInbox.value()->stream(u"handoff-unpublished-source");QVERIFY(absent);QVERIFY(!absent.value());
+        QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='observation-v1'"));QVERIFY(cacheProbe(unpublishedBatch));
+        rotating->password="invalid-rotated-test-password";
+        QVERIFY(!cacheProbe(cachedBatch));
+        rotating->password.clear();QVERIFY(cacheProbe(cachedBatch));
+        qInfo("Verified worker sessions recheck publication/credentials and reconnect only on a later explicit call");
         app::AlarmPipeline pipeline(settings,secrets,[&](const QString &p,const QString &n){QCOMPARE(p,project);QCOMPARE(n,node);++failures;},nullptr,[&](const alarm::AlarmTransition &,quint64){++notifications;});
         const auto persister=app::createMySqlRecoveryObservationPersister(settings,secrets,[&](const QJsonObject &batch){return pipeline.observeObservationBatch(batch);});
         auto inboxResult=MySqlRecoveryObservationRepository::connect(config,{});QVERIFY(inboxResult);auto inbox=inboxResult.takeValue();

@@ -561,6 +561,7 @@ void TestForwardTlsSession::monoAnchorWaitsForExactDurablePrefix_data()
     QTest::newRow("other-capture-cannot-release-anchor")<<3;
     QTest::newRow("other-monotonic-epoch-cannot-release-anchor")<<4;
     QTest::newRow("schema1-receipt-cannot-release-mono-anchor")<<5;
+    QTest::newRow("cumulative-commit-releases-only-durable-schema2-prefix")<<6;
 }
 
 void TestForwardTlsSession::monoAnchorWaitsForExactDurablePrefix()
@@ -571,7 +572,7 @@ void TestForwardTlsSession::monoAnchorWaitsForExactDurablePrefix()
     QtTlsFrameServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost,0,configuration(m_directory.path(),"localhost",{clientCert})));
     QPointer<ForwardTlsSession> session;int anchors=0,boundaries=0,batches=0;
-    const QSet<QString> capabilities{"alarmRecoveryAnchorV1","recoveryObservationsV1","recoveryObservationsV2","recoveryObservationBoundariesV1","channelStateV1"};
+    const QSet<QString> capabilities{"recoveryObservationTransportV2","alarmRecoveryAnchorV1","recoveryObservationsV1","recoveryObservationsV2","recoveryObservationBoundariesV1","channelStateV1"};
     auto partition=std::make_shared<powercommscada::realtime::PointPartitionStore>();
     QObject::connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *connection){
         session=new ForwardTlsSession(connection,[fingerprint,capabilities,partition](QByteArrayView actual)->std::optional<TrustedForwardPeer>{
@@ -611,7 +612,13 @@ void TestForwardTlsSession::monoAnchorWaitsForExactDurablePrefix()
     QVERIFY(send(AlarmRecoveryAnchorCodec::json(anchor)));QTest::qWait(80);QVERIFY(session);QCOMPARE(anchors,mode==1?1:0);
     QJsonObject boundary{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","RecoveryObservationBoundary"},{"boundaryId","boundary-1"},{"anchorId","anchor-1"},{"projectId","project-a"},{"nodeId","node-1"},{"instanceId","instance-1"},{"configRevision","revision-3"},{"sessionEpoch","7"},{"pointStreamId","point-stream"},{"snapshotId","snapshot-1"},{"snapshotChunksSha256",QString::fromLatin1(digest.toHex())},{"cursor",cursor}};
     QVERIFY(R::boundary(boundary));QVERIFY(send(boundary));QTest::qWait(80);QVERIFY(session);QCOMPARE(boundaries,0);QVERIFY(!session->completeRecoveryObservationBoundary(u"boundary-1"));
-    if(mode!=1){QVERIFY(!session->completeAlarmAnchor(u"project-a",u"anchor-1"));if(mode>=2){QVERIFY(durable(mode,false));QVERIFY(durable(mode,true));QCOMPARE(anchors,0);}QVERIFY(durable(0,false));QCOMPARE(anchors,0);QVERIFY(durable(0,true));QCOMPARE(anchors,1);}
+    if(mode==6){
+        QVERIFY(send(raw(0,false)));QVERIFY(send(raw(0,true)));QTRY_COMPARE(batches,2);QCOMPARE(anchors,0);
+        QVERIFY(!session->completeAlarmAnchor(u"project-a",u"anchor-1"));QVERIFY(!session->completeRecoveryObservationInput("uncommitted",4));
+        QVERIFY(session->completeRecoveryObservationInput("durable-group",3));
+        QCOMPARE(nextFrame()["messageType"],QJsonValue("RecoveryObservationAck"));QCOMPARE(anchors,1);
+    }
+    else if(mode!=1){QVERIFY(!session->completeAlarmAnchor(u"project-a",u"anchor-1"));if(mode>=2){QVERIFY(durable(mode,false));QVERIFY(durable(mode,true));QCOMPARE(anchors,0);}QVERIFY(durable(0,false));QCOMPARE(anchors,0);QVERIFY(durable(0,true));QCOMPARE(anchors,1);}
     QCOMPARE(boundaries,0);QVERIFY(session->completeAlarmAnchor(u"project-a",u"anchor-1"));QCOMPARE(boundaries,1);
     QCOMPARE(nextFrame()["messageType"],QJsonValue("AlarmRecoveryAnchorAck"));
     QVERIFY(session->completeRecoveryObservationBoundary(u"boundary-1"));QCOMPARE(nextFrame()["messageType"],QJsonValue("RecoveryObservationBoundaryAck"));
@@ -624,7 +631,7 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel_data()
     QTest::addColumn<int>("rejection");
     const QStringList stages{"preparing", "prepared", "activating"};
     const QStringList outcomes{"original-applied-received", "wrong-wire-revision",
-                               "wrong-session", "second-batch-while-pending"};
+                               "wrong-session", "overlapping-second-batch"};
     for (int stage = 0; stage < stages.size(); ++stage)
         for (int outcome = 0; outcome < outcomes.size(); ++outcome)
             QTest::newRow(qPrintable(stages[stage] + u'-' + outcomes[outcome]))
@@ -639,7 +646,7 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
     const auto clientCertificate = cert(m_directory.path(), "client");
     const auto fingerprint = QCryptographicHash::hash(
         clientCertificate.toDer(), QCryptographicHash::Sha256).toHex();
-    const QSet<QString> capabilities{"recoveryObservationsV1", "recoveryObservationsV2",
+    const QSet<QString> capabilities{"recoveryObservationTransportV2","recoveryObservationsV1", "recoveryObservationsV2",
         "recoveryObservationBoundariesV1", "alarmRecoveryAnchorV1", "channelStateV1"};
     QtTlsFrameServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost, 0,

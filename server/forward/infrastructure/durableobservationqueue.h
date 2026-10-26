@@ -1,6 +1,8 @@
 #pragma once
 #include <QJsonObject>
 #include <QObject>
+#include <QVector>
+#include <QStringList>
 #include <memory>
 
 namespace PowerCommForwarder {
@@ -9,7 +11,17 @@ namespace PowerCommForwarder {
 class DurableObservationQueue final:public QObject {
     Q_OBJECT
 public:
-    struct Limits { int maximumObservations=10000; qint64 maximumBytes=64*1024*1024; int maximumPendingWrites=256; };
+    struct Observation { QJsonObject point; quint64 storeSequence=0, monotonicNanos=0; };
+    static constexpr int MaximumBatchObservations=1024;
+    static constexpr qint64 MaximumBatchBytes=1024*1024;
+    static constexpr qint64 MaximumPendingBytes=32*1024*1024;
+    static constexpr int MaximumPendingObservations=16384;
+    static constexpr int MaximumPendingReceipts=64;
+    static constexpr int ReceiptFlushMilliseconds=250;
+    // 4096 updates/s: four seconds of bounded pending writes, and at most
+    // sixteen seconds retained on disk (the byte budget can bind earlier).
+    // These are independent of the four-frame transport window.
+    struct Limits { int maximumObservations=65536; qint64 maximumBytes=64*1024*1024; int maximumPendingWrites=MaximumPendingObservations; };
     explicit DurableObservationQueue(QObject *parent=nullptr);
     explicit DurableObservationQueue(Limits,QObject *parent=nullptr);
     ~DurableObservationQueue() override;
@@ -17,10 +29,11 @@ public:
     // Identity is fixed by a trusted runtime assembly, never a browser.
     bool beginCapture(const QJsonObject &context,int recordSchemaVersion=1);
     bool observe(const QJsonObject &point,quint64 storeSequence,quint64 monotonicNanos);
+    bool observeBatch(QVector<Observation> observations);
     bool fence(QJsonObject proof,quint64 storeSequence,quint64 monotonicNanos,bool sourceChanged=false);
     void invalidate(const QString &reason="sourceDiscontinuity");
-    void requestPage(const QString &requestId,const QString &streamId,quint64 afterSequence=0,int limit=100);
-    void requestNextPage(const QString &requestId,int limit=100);
+    void requestPage(const QString &requestId,const QString &streamId,quint64 afterSequence=0,int limit=1024);
+    void requestNextPage(const QString &requestId,int limit=1024,QStringList excludedStreams={});
     bool requestCursor(const QString &requestId,quint64 storeThroughSequence,quint64 monotonicNanos,QJsonObject finalFence={});
     // Only a current authenticated transport may pass an exact durable receipt.
     void acknowledge(const QString &streamId,quint64 nextSequence,const QString &checkpointId);

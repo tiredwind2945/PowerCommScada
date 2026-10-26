@@ -29,6 +29,7 @@ class ManagedScadaTlsClient final : public QObject
 {
     Q_OBJECT
 public:
+    QJsonObject observationTransportStats()const;
     explicit ManagedScadaTlsClient(QObject *parent = nullptr,
                                   int pointAckTimeoutMs = 10000);
     ~ManagedScadaTlsClient() override;

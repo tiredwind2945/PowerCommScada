@@ -4,6 +4,9 @@
 #include <QTest>
 
 #include <limits>
+#include <atomic>
+#include <thread>
+#include <vector>
 
 using namespace powercommscada::realtime;
 
@@ -48,6 +51,12 @@ class TestRealtimePartition : public QObject
 {
     Q_OBJECT
 private slots:
+    void pageViewsReadOnlyRequestedPoints();
+    void sparseBatchesCopyOnlyTouchedPages();
+    void crossPageFailureAndSourceGenerationAreAtomic();
+    void retainedVersionsHaveCapacityAndCanAlwaysBecomeStale();
+    void retainedPagesHaveCapacityAndAreReleased();
+    void concurrentReadersObserveWholeBatches();
     void replacesWholeSnapshotAndPreservesOldViews();
     void rejectsInvalidPointAndCursorWithoutChangingState();
     void appliesWholeBatchIncludingQualityOnlyChange();
@@ -62,6 +71,143 @@ private slots:
     void rejectsChangedPointOwnershipAtomically_data();
     void rejectsChangedPointOwnershipAtomically();
 };
+
+namespace {
+QString denseId(int i) { return QStringLiteral("point-%1").arg(i, 4, 10, QChar('0')); }
+PointPartitionSnapshot denseSnapshot(int count) {
+    auto result = snapshot(); const auto prototype = result.points.constBegin().value(); result.points.clear();
+    for (int i = 0; i < count; ++i) { auto p = prototype; p.pointId = denseId(i); p.value = qint64(i); result.points.insert(p.pointId, p); }
+    return result;
+}
+PointPartitionUpdate denseUpdate(const PointPartitionSnapshot &base, int i, quint64 sequence, qint64 value) {
+    auto p = base.points.value(denseId(i)); p.value = value; return {sequence, p};
+}
+}
+void TestRealtimePartition::pageViewsReadOnlyRequestedPoints() {
+    PointPartitionStore store;
+    QVERIFY(!store.readView());
+    QVERIFY(store.installSnapshot(denseSnapshot(130)));
+    const auto view = store.readView();
+    auto legacy = std::make_shared<PointPartitionSnapshot>(denseSnapshot(2));
+    const PointPartitionView frozenLegacy(legacy);
+    legacy->nextSequence = 999;
+    legacy->points[denseId(0)].value = qint64(999);
+    QCOMPARE(frozenLegacy.nextSequence(), quint64(42));
+    QCOMPARE(std::get<qint64>(frozenLegacy.point(denseId(0))->value), qint64(0));
+    QCOMPARE(view.pointCount(), 130);
+    QCOMPARE(view.identity().projectId, QStringLiteral("project-1"));
+    QCOMPARE(view.nextSequence(), quint64(42));
+    QVector<PointState> points;
+    QVERIFY(view.readPoints({denseId(0), denseId(64), denseId(129)}, &points));
+    QCOMPARE(points.size(), 3);
+    QCOMPARE(std::get<qint64>(points[1].value), qint64(64));
+    QVERIFY(!view.readPoints({denseId(0), QStringLiteral("missing")}, &points));
+    QCOMPARE(points.size(), 3); // No partial output.
+    QVERIFY(!view.readPoints(QVector<QString>(4097, denseId(0)), &points));
+    QVERIFY(!view.point(QStringLiteral("missing")));
+    QCOMPARE(store.metrics().materializations, quint64(0));
+    const auto materialized = store.readSnapshot();
+    QVERIFY(store.readSnapshot() == materialized);
+    QCOMPARE(store.metrics().materializations, quint64(1));
+    QCOMPARE(materialized->points.size(), view.pointCount());
+    QCOMPARE(std::get<qint64>(materialized->points.value(denseId(129)).value), std::get<qint64>(view.point(denseId(129))->value));
+}
+void TestRealtimePartition::sparseBatchesCopyOnlyTouchedPages() {
+    PointPartitionStore store; const auto base = denseSnapshot(4096);
+    QVERIFY(store.installSnapshot(base)); const auto old = store.readView();
+    const auto pages = store.metrics().residentPages; QCOMPARE(pages, quint64(64));
+    PointPartitionBatch batch{base.identity, base.sessionEpoch, {
+        denseUpdate(base, 0, 42, 10000), denseUpdate(base, 63, 43, 10063)}};
+    QVERIFY(store.applyUpdates(batch));
+    QCOMPARE(store.metrics().lastCopiedPages, quint64(1));
+    QCOMPARE(store.metrics().residentPages, pages + 1);
+    batch.updates = {denseUpdate(base, 64, 44, 10064), denseUpdate(base, 128, 45, 10128)};
+    QVERIFY(store.applyUpdates(batch));
+    QCOMPARE(store.metrics().lastCopiedPages, quint64(2));
+    QCOMPARE(store.metrics().residentPages, pages + 3);
+    QCOMPARE(std::get<qint64>(old.point(denseId(0))->value), qint64(0));
+    QCOMPARE(std::get<qint64>(store.readView().point(denseId(0))->value), qint64(10000));
+    QCOMPARE(store.metrics().materializations, quint64(0));
+}
+void TestRealtimePartition::crossPageFailureAndSourceGenerationAreAtomic() {
+    auto base = denseSnapshot(130);
+    base.points[denseId(129)].bindingId = QStringLiteral("binding-2");
+    base.sourceGenerations.insert(QStringLiteral("binding-2"), 3);
+    PointPartitionStore store; QVERIFY(store.installSnapshot(base)); const auto old = store.readView();
+    PointPartitionBatch batch{base.identity, base.sessionEpoch, {
+        denseUpdate(base, 0, 42, 10000), denseUpdate(base, 128, 43, 10128)}};
+    batch.updates[0].point.sourceGeneration = 4;
+    // The second point is still from the previous generation: reject all pages.
+    QVERIFY(!store.applyUpdates(batch));
+    QCOMPARE(store.readView().nextSequence(), quint64(42));
+    QCOMPARE(store.metrics().residentPages, quint64(3));
+    QCOMPARE(store.readView().sourceGenerations().value(QStringLiteral("binding-1")), quint64(3));
+    batch.updates.resize(1); QVERIFY(store.applyUpdates(batch));
+    const auto current = store.readView();
+    QCOMPARE(current.point(denseId(128))->quality.freshness, Freshness::Stale);
+    QCOMPARE(current.point(denseId(129))->quality.freshness, Freshness::Fresh);
+    QCOMPARE(old.point(denseId(128))->quality.freshness, Freshness::Fresh);
+    QCOMPARE(current.sourceGenerations().value(QStringLiteral("binding-1")), quint64(4));
+    QCOMPARE(store.metrics().lastCopiedPages, quint64(3));
+}
+void TestRealtimePartition::retainedVersionsHaveCapacityAndCanAlwaysBecomeStale() {
+    PointPartitionStore store; auto base = denseSnapshot(1); QVERIFY(store.installSnapshot(base));
+    std::vector<PointPartitionView> held; held.push_back(store.readView());
+    for (int i = 1; i < PointPartitionStore::MaximumResidentRoots; ++i) {
+        QVERIFY(store.applyUpdates({base.identity, base.sessionEpoch, {denseUpdate(base, 0, 41 + i, i)}}));
+        held.push_back(store.readView());
+    }
+    const auto next = store.readView().nextSequence();
+    QVERIFY(!store.applyUpdates({base.identity, base.sessionEpoch, {denseUpdate(base, 0, next, 9999)}}));
+    QCOMPARE(store.readView().nextSequence(), next);
+    QCOMPARE(store.metrics().capacityRejections, quint64(1));
+    store.markStale(); QCOMPARE(store.readView().availability(), PartitionAvailability::Stale);
+    QCOMPARE(held.back().availability(), PartitionAvailability::Current);
+    held.clear(); QCOMPARE(store.metrics().residentRoots, quint64(1));
+    store.clear(); QCOMPARE(store.metrics().residentPages, quint64(0));
+    QVERIFY(store.installSnapshot(base));
+}
+void TestRealtimePartition::retainedPagesHaveCapacityAndAreReleased() {
+    PointPartitionStore store; auto base = denseSnapshot(4096); QVERIFY(store.installSnapshot(base));
+    std::vector<PointPartitionView> held; quint64 sequence = 42;
+    for (int i = 0; i < 252; ++i) {
+        held.push_back(store.readView()); PointPartitionBatch batch{base.identity, base.sessionEpoch, {}};
+        for (int j = 0; j < 1024; ++j) batch.updates.push_back(denseUpdate(base, j, sequence++, i));
+        QVERIFY(store.applyUpdates(std::move(batch)));
+    }
+    QCOMPARE(store.metrics().residentPages, quint64(PointPartitionStore::MaximumResidentPages));
+    QVERIFY(!store.applyUpdates({base.identity, base.sessionEpoch, {denseUpdate(base, 0, sequence, 9999)}}));
+    QCOMPARE(store.readView().nextSequence(), sequence);
+    held.clear(); QCOMPARE(store.metrics().residentPages, quint64(64));
+    QVERIFY(store.applyUpdates({base.identity, base.sessionEpoch, {denseUpdate(base, 0, sequence, 9999)}}));
+}
+void TestRealtimePartition::concurrentReadersObserveWholeBatches() {
+    auto base = denseSnapshot(130); base.points[denseId(128)].value = qint64(0);
+    PointPartitionStore store; QVERIFY(store.installSnapshot(base));
+    std::atomic<bool> stop{false}, failed{false}, started{false}; std::atomic<quint64> checks{0};
+    std::thread reader([&] {
+        do {
+            auto held = store.readView(); const auto a = held.point(denseId(0)); const auto b = held.point(denseId(128));
+            const auto sequence = held.nextSequence(); started = true;
+            if (!a || !b || std::get<qint64>(a->value) != std::get<qint64>(b->value)) failed = true;
+            std::this_thread::yield();
+            if (held.nextSequence() != sequence || std::get<qint64>(held.point(denseId(0))->value) != std::get<qint64>(a->value)) failed = true;
+            ++checks;
+        } while (!stop);
+    });
+    while (!started) std::this_thread::yield();
+    bool applied = true;
+    for (int i = 0; i < 1000; ++i) applied = store.applyUpdates({base.identity, base.sessionEpoch,
+        {denseUpdate(base, 0, 42 + i * 2, i), denseUpdate(base, 128, 43 + i * 2, i)}}) && applied;
+    stop = true; reader.join(); QVERIFY(applied); QVERIFY(!failed); QVERIFY(checks > 0);
+    store.markStale();
+    QVERIFY(!store.applyUpdates({base.identity, base.sessionEpoch, {denseUpdate(base, 0, 2042, 1)}}));
+    auto replacement = base; replacement.identity.configRevision = QStringLiteral("revision-2");
+    replacement.identity.streamId = QStringLiteral("stream-2"); ++replacement.sessionEpoch;
+    QVERIFY(store.installSnapshot(replacement));
+    QVERIFY(!store.applyUpdates({base.identity, base.sessionEpoch, {denseUpdate(base, 0, 42, 1)}}));
+    QCOMPARE(store.readView().identity().configRevision, replacement.identity.configRevision);
+}
 
 void TestRealtimePartition::replacesWholeSnapshotAndPreservesOldViews()
 {

@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "scope": "component-sustained",
+  "systemAcceptance": false,
+  "cases": [
+    {
+      "id": "aux-1000-1hz-30min",
+      "args": [
+        "--partitions",
+        "1",
+        "--points-per-partition",
+        "1000",
+        "--updates-per-batch",
+        "32",
+        "--writers",
+        "1",
+        "--readers",
+        "2",
+        "--duration-ms",
+        "1800000",
+        "--rate",
+        "1000",
+        "--backlog-batches",
+        "256",
+        "--drain-ms",
+        "5000",
+        "--latency-budget-ms",
+        "20"
+      ]
+    },
+    {
+      "id": "aux-4096-1hz-30min",
+      "args": [
+        "--partitions",
+        "1",
+        "--points-per-partition",
+        "4096",
+        "--updates-per-batch",
+        "32",
+        "--writers",
+        "1",
+        "--readers",
+        "2",
+        "--duration-ms",
+        "1800000",
+        "--rate",
+        "4096",
+        "--backlog-batches",
+        "256",
+        "--drain-ms",
+        "5000",
+        "--latency-budget-ms",
+        "20"
+      ]
+    },
+    {
+      "id": "aux-4096-10hz",
+      "args": [
+        "--partitions",
+        "1",
+        "--points-per-partition",
+        "4096",
+        "--updates-per-batch",
+        "64",
+        "--writers",
+        "1",
+        "--readers",
+        "2",
+        "--duration-ms",
+        "10000",
+        "--rate",
+        "40960",
+        "--backlog-batches",
+        "256",
+        "--drain-ms",
+        "5000",
+        "--latency-budget-ms",
+        "20"
+      ]
+    }
+  ]
+}

@@ -179,9 +179,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="Fresh evidence directory")
     parser.add_argument("--case", action="append")
     parser.add_argument("--repetitions", type=int, choices=range(1, 4), default=1)
-    parser.add_argument("--timeout", type=int, choices=range(1, 121), default=90)
+    parser.add_argument("--timeout", type=int, default=90, metavar="SECONDS", help="Per-case timeout, 1..3700 seconds")
     try:
-        run(parser.parse_args())
+        args = parser.parse_args()
+        if not 1 <= args.timeout <= 3700:
+            parser.error("--timeout must be 1..3700 seconds")
+        run(args)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Sustained component probe failed: {error}\n")
 

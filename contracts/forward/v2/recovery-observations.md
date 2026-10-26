@@ -2,7 +2,8 @@
 
 Capability `recoveryObservationsV2` is separate from v1. It is negotiated only
 with `recoveryObservationBoundariesV1` and the complete durable observation writer.
-The v1 SOE, point stream and observation protocol remain unchanged.
+The SOE and current point stream remain unchanged. Raw transport now requires
+`recoveryObservationTransportV2`; see [transport v2](../transport-v2/recovery-observations.md).
 
 Schema-2 records keep the v1 stream/context/sequence/storeSequence/monotonicNanos/
 point/reason fields and add `fence`. All records in a capture use one record
@@ -44,18 +45,14 @@ The snapshot boundary enqueues one final complete source/clock fence at the
 frozen Store high water and returns its FIFO cursor only after persistence.
 Complete source position references must agree with the frozen original point
 snapshot. Both durable boundary acknowledgements remain necessary before live
-point increments are released. Batch/receipt envelope schema 2 is accepted only
-for v2-capable sessions; exact durable-prefix ACK rules are unchanged.
-
-If the FIFO head contains schema-2 records but the authenticated session did not
-negotiate `recoveryObservationsV2`, the observation uploader suspends for that
-session with diagnostic `RECOVERY_OBSERVATIONS_V2_NOT_NEGOTIATED`. It retains the
-complete original FIFO and accepts no receipt for the unsent prefix. It neither
-relabels records as v1 nor repeatedly disconnects the independent current-point
-stream. A later v2-capable session can hand off that prefix using its exact
-durable ACK. Suspended handoff does not restore invalid capture continuity or
-authorize a recovery anchor; a fresh authorized snapshot may establish current
-point availability independently.
+point increments are released. Under mandatory `recoveryObservationTransportV2`,
+record/batch/receipt schema 1 and 2 are both archival inputs. An old schema-2 FIFO
+is uploaded unchanged even when the current session does not negotiate live
+`recoveryObservationsV2` (for example after replacing a small project with a
+larger one). Raw archival ACKs do not enable monotonic capture, restore an invalid
+capture, install alarm states or authorize schema-2 recovery anchors; those
+retain their separate `recoveryObservationsV2` and boundary gates. Neither old
+records nor queued prefixes may be relabeled or discarded.
 
 An `ActivateConfig` accepted against the original authenticated session first
 suspends point, event and observation sending, anchor/boundary waits and device

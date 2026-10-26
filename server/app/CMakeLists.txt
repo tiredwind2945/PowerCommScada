@@ -11,6 +11,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/AuthenticationHttpApi.h
     include/powercommscada/app/AuthenticationHttpMapping.h
     include/powercommscada/app/ForwardIngress.h
+    include/powercommscada/app/HistoryInputRouting.h
     include/powercommscada/app/ForwardPublicationDispatch.h
     include/powercommscada/app/ForwardPublicationCoordinator.h
     include/powercommscada/app/ForwardPublicationResultRecorder.h

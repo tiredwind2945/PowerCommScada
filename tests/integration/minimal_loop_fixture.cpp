@@ -27,6 +27,8 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QSet>
 #include <QUdpSocket>
 #include <QNetworkDatagram>
 
@@ -352,6 +354,44 @@ int main(int argc, char **argv)
         });
     }
 
+    // Explicit capacity fixture only; source scheduling is independent of
+    // consumer speed, and every rejected/unfinished request remains evidence.
+    const int capacityPoints = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_RTDB_POINTS");
+    QTimer capacityTimer; capacityTimer.setTimerType(Qt::PreciseTimer); capacityTimer.setInterval(25);
+    QElapsedTimer capacityClock;
+    quint64 capacityOffered=0, capacityAccepted=0, capacityCompleted=0, capacityRejected=0, capacityErrors=0;
+    int capacitySeconds=0;
+    QHash<quint64,int> capacityPending;QString capacityFirstError;
+    QObject::connect(&device,&PowerComm::Iec104::Iec104Server::pointUpdateFinished,&eventLoop,
+        [&](quint64 id,const PowerComm::Error &error){
+            const auto count=capacityPending.take(id);if(!count)return;
+            if(error){capacityErrors+=count;if(capacityFirstError.isEmpty())capacityFirstError=error.message;}else capacityCompleted+=count;
+        });
+    const auto capacityStatus=[&]{return QJsonObject{{"points",capacityPoints},{"seconds",capacitySeconds},
+        {"running",capacityTimer.isActive()},{"offered",QString::number(capacityOffered)},
+        {"accepted",QString::number(capacityAccepted)},{"completed",QString::number(capacityCompleted)},
+        {"rejected",QString::number(capacityRejected)},{"errors",QString::number(capacityErrors)},
+        {"firstError",capacityFirstError},{"pending",capacityPending.size()},{"elapsedMs",capacityClock.isValid()?capacityClock.elapsed():0}};};
+    QObject::connect(&capacityTimer,&QTimer::timeout,&eventLoop,[&]{
+        const auto elapsed=qMin(qint64(capacitySeconds)*1000,capacityClock.elapsed());
+        const quint64 due=quint64(capacityPoints)*quint64(elapsed)/1000;
+        // A source scheduling stall must not become an unbounded catch-up loop.
+        if(due>capacityOffered+512){capacityRejected+=due-capacityOffered-512;capacityOffered=due-512;}
+        while(capacityOffered<due){
+            const auto ordinal=capacityOffered;
+            const int count=int(qMin(quint64(127),qMin(due-ordinal,quint64(capacityPoints)-ordinal%quint64(capacityPoints))));
+            capacityOffered+=count;
+            PowerComm::Iec104::DataUpdate update;update.ioa=1001+int(ordinal%quint64(capacityPoints));
+            update.objectCount=count;update.sequence=true;
+            update.typeId=1;update.value=bool((ordinal/quint64(capacityPoints))%2);
+            if(capacityPending.size()>=512){capacityRejected+=count;continue;}
+            const auto id=device.requestPointUpdate(update);
+            if(!id){capacityRejected+=count;continue;}
+            capacityPending.insert(id,count);capacityAccepted+=count;
+        }
+        if(elapsed>=qint64(capacitySeconds)*1000)capacityTimer.stop();
+    });
+
     // Simulator controls are test-only, loopback-bound and keyed. The product UI
     // never connects here; the Node harness controls the simulated environment.
     bool batch2Seeded=false;
@@ -365,6 +405,19 @@ int main(int argc, char **argv)
         const auto input = QJsonDocument::fromJson(request.body()).object();
         const QString action = input.value("action").toString();
         if (action != "status") qInfo().noquote() << "fixture:" << action;
+        if (action.startsWith("capacity-")) {
+            if(capacityPoints!=1000&&capacityPoints!=4096)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Forbidden);
+            if(action=="capacity-start"){
+                const int seconds=input["seconds"].toInt();
+                if(seconds<1||seconds>1800||capacityTimer.isActive()||!capacityPending.isEmpty())
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+                capacityFirstError.clear();capacitySeconds=seconds;capacityOffered=capacityAccepted=capacityCompleted=capacityRejected=capacityErrors=0;
+                capacityClock.restart();capacityTimer.start();
+            }else if(action=="capacity-pause")capacityTimer.stop();
+            else if(action!="capacity-status")return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            return capacityStatus();
+        }
         if (action == "update") {
             PowerComm::Iec104::DataUpdate update;
             update.ioa = input.value("ioa").toInt(1001);

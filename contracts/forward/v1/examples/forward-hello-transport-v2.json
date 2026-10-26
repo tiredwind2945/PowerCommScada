@@ -1,0 +1,25 @@
+{
+  "protocolVersion": "1",
+  "schemaVersion": 1,
+  "messageType": "ForwardHello",
+  "nodeId": "node-1",
+  "instanceId": "instance-1",
+  "machineIdentityId": "machine-1",
+  "mode": "managed",
+  "appliedConfigRevision": "revision-3",
+  "capabilities": [
+    "pointSnapshotCursor",
+    "pointUpdateBatch",
+    "capabilityNegotiationV1",
+    "recoveryObservationTransportV2"
+  ],
+  "maxBatchBytes": 4096,
+  "supportedValueKinds": [
+    "doublePoint",
+    "int64"
+  ],
+  "sourceProtocols": [
+    "iec104",
+    "modbusTcp"
+  ]
+}

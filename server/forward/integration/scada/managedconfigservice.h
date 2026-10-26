@@ -24,6 +24,7 @@ public:
     explicit ManagedConfigService(int activationTimeoutMs = 10000,
                                   QString snapshotPath = {},
                                   QObject *parent = nullptr);
+    ~ManagedConfigService() override;
 
     bool prepare(QByteArrayView payload, const ForwardWelcome &trustedWelcome,
                  QByteArray *resultPayload,
@@ -46,6 +47,14 @@ public:
     void setEventQueue(DurableEventQueue *queue);
     void setObservationQueue(DurableObservationQueue *queue);
     DurableObservationQueue *observationQueue()const{return m_observationQueue;}
+    bool flushObservations();
+    QJsonObject observationBufferStatus() const {
+        return {{"pending",m_pendingObservations.size()},{"chargedBytes",m_pendingObservationBytes},
+            {"maximumRows",DurableObservationQueue::MaximumBatchObservations},
+            {"maximumBytes",DurableObservationQueue::MaximumBatchBytes},
+            {"storeDelivery",m_pointSource.deliveryStatus()},
+            {"flushes",QString::number(m_observationFlushes)},{"rejections",QString::number(m_observationFlushRejections)}};
+    }
     QJsonObject observationFence();
     bool enableObservationMono();
     bool observationMonoSupported()const{return m_observationQueue&&!m_pointSource.bindings().isEmpty()&&m_pointSource.bindings().size()<=128;}
@@ -103,6 +112,10 @@ private:
     QPointer<DurableObservationQueue> m_observationQueue;
     QElapsedTimer m_observationClock;
     QTimer m_observationTimer;
+    QTimer m_observationFlushTimer;
+    QVector<DurableObservationQueue::Observation> m_pendingObservations;
+    qint64 m_pendingObservationBytes=0;
+    quint64 m_observationFlushes=0,m_observationFlushRejections=0;
     bool m_observationMonoEnabled=false;
     QHash<QString,QJsonObject> m_observationSourceTimes;
     QString m_monotonicEpoch;

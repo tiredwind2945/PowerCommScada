@@ -17,6 +17,15 @@ function(powercomm_capacity_target name source library original)
         # implementation's archive member is not pulled into this executable.
         add_executable(${name}-baseline ${source} "${saved}")
         target_link_libraries(${name}-baseline PRIVATE ${library} Qt6::Core)
+        # RTDB storage layout changed together with its public class. A source-
+        # only replacement would compile against the wrong object layout.
+        if(original STREQUAL "server/realtime/src/PointPartitionStore.cpp")
+            set(saved_include "${POWERCOMMSCADA_CAPACITY_BASELINE_SOURCE_DIR}/server/realtime/include")
+            if(NOT EXISTS "${saved_include}/powercommscada/realtime/PointPartitionStore.h")
+                message(FATAL_ERROR "RTDB baseline requires its matching PointPartitionStore.h in ${saved_include}")
+            endif()
+            target_include_directories(${name}-baseline BEFORE PRIVATE "${saved_include}")
+        endif()
         target_compile_definitions(${name}-baseline PRIVATE
             POWERCOMM_CAPACITY_BUILD_TYPE="$<CONFIG>")
     endif()

@@ -296,26 +296,26 @@ void readLoop(int reader, const Options &o, const std::vector<std::unique_ptr<Pa
     quint64 turn = quint64(reader);
     while (!stop.load(std::memory_order_acquire)) {
         const int partitionIndex = int(turn % quint64(o.partitions));
-        const auto snapshot = partitions[size_t(partitionIndex)]->store.readSnapshot();
-        if (!snapshot || snapshot->points.size() != o.points || snapshot->availability != PartitionAvailability::Current) { result.error = QStringLiteral("reader snapshot invalid"); return; }
-        const quint64 sequence = snapshot->nextSequence;
+        const auto snapshot = partitions[size_t(partitionIndex)]->store.readView();
+        if (!snapshot || snapshot.pointCount() != o.points || snapshot.availability() != PartitionAvailability::Current) { result.error = QStringLiteral("reader snapshot invalid"); return; }
+        const quint64 sequence = snapshot.nextSequence();
         QVector<PointState> observed;
         const int probeCount = std::min(o.points, 16); observed.reserve(probeCount);
         for (int i = 0; i < probeCount; ++i) {
             const int point = int((turn * 16 + quint64(i)) % quint64(o.points));
-            const auto row = snapshot->points.constFind(pointId(partitionIndex, point));
-            if (row == snapshot->points.cend()) { result.error = QStringLiteral("reader point missing"); return; }
+            const auto row = snapshot.point(pointId(partitionIndex, point));
+            if (!row) { result.error = QStringLiteral("reader point missing"); return; }
             observed.append(*row); ++result.checks;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        if (snapshot->nextSequence != sequence) { result.error = QStringLiteral("retained snapshot cursor mutated"); return; }
+        if (snapshot.nextSequence() != sequence) { result.error = QStringLiteral("retained snapshot cursor mutated"); return; }
         for (const auto &old : observed) {
-            const auto current = snapshot->points.constFind(old.pointId);
-            if (current == snapshot->points.cend() || !sameState(old, *current)) { result.error = QStringLiteral("retained snapshot state mutated"); return; }
+            const auto current = snapshot.point(old.pointId);
+            if (!current || !sameState(old, *current)) { result.error = QStringLiteral("retained snapshot state mutated"); return; }
         }
         ++result.retained;
-        const auto current = partitions[size_t(partitionIndex)]->store.readSnapshot();
-        if (current->nextSequence > sequence) ++result.overlap;
+        const auto current = partitions[size_t(partitionIndex)]->store.readView();
+        if (current.nextSequence() > sequence) ++result.overlap;
         ++turn;
     }
 }
@@ -361,6 +361,13 @@ int main(int argc, char **argv)
         stopReaders.store(true, std::memory_order_release);
         for (auto &thread : readers) thread.join();
         const auto rssAfter = residentBytes(), rssPeak = peakBytes();
+        PointPartitionMetrics storage;
+        for (const auto &partition : partitions) {
+            const auto metrics = partition->store.metrics();
+            storage.residentRoots += metrics.residentRoots; storage.residentPages += metrics.residentPages;
+            storage.copiedPages += metrics.copiedPages; storage.capacityRejections += metrics.capacityRejections;
+            storage.materializations += metrics.materializations;
+        }
         Histogram apply, scheduled, assembly;
         quint64 applied = 0, rejected = 0, pending = 0, steadyApplied = 0, maximumBacklog = 0, concurrentChecks = 0, retainedChecks = 0, overlaps = 0;
         qint64 finishNs = 0; quint64 maximumPendingLag = 0; bool validated = true; QString failure;
@@ -398,6 +405,10 @@ int main(int argc, char **argv)
         }
         const QJsonObject parameters{{"partitions", o.partitions}, {"pointsPerPartition", o.points}, {"totalPoints", qint64(o.partitions) * o.points}, {"updatesPerBatch", o.batch}, {"writers", o.writers}, {"readers", o.readers}, {"durationMs", o.durationMs}, {"rate", o.rate}, {"peakRate", o.peakRate}, {"peakStartMs", o.peakStartMs}, {"peakDurationMs", o.peakDurationMs}, {"backlogBatches", o.backlog}, {"drainMs", o.drainMs}, {"latencyBudgetMs", o.latencyBudgetMs}, {"label", o.label}};
         const QJsonObject result{{"schemaVersion", 1}, {"component", "PointPartitionStore"}, {"scope", "component-sustained"}, {"systemAcceptance", false}, {"complete", true}, {"validated", validated}, {"capacityTargetMet", target}, {"parameters", parameters},
+            {"storage", QJsonObject{{"readerApi", "PointPartitionView"}, {"slotsPerPage", int(PointPartitionStore::SlotsPerPage)},
+                {"residentRoots", qint64(storage.residentRoots)}, {"residentPages", qint64(storage.residentPages)},
+                {"copiedPages", qint64(storage.copiedPages)}, {"capacityRejections", qint64(storage.capacityRejections)},
+                {"hotPathMaterializations", qint64(storage.materializations)}}},
             {"load", QJsonObject{{"milliseconds", double(loadNs) / 1e6}}},
             {"updates", QJsonObject{{"offered", qint64(plan.total)}, {"admitted", qint64(applied + pending)}, {"applied", qint64(applied)}, {"rejected", qint64(rejected)}, {"pending", qint64(pending)}, {"steadyApplied", qint64(steadyApplied)}, {"drainApplied", qint64(applied - steadyApplied)}, {"pendingAtSteadyEnd", qint64(applied + pending - steadyApplied)}, {"steadyDurationMs", o.durationMs}, {"actualDrainMs", double(std::max(qint64(0), finishNs - plan.durationNs)) / 1e6}, {"withinDrainBudget", withinDrainBudget}, {"steadyAppliedPerSecond", double(steadyApplied) * 1000 / o.durationMs}, {"sumWriterMaximumPendingBatches", qint64(maximumBacklog)}, {"maximumLagMicroseconds", double(std::max(scheduled.maximumNs, maximumPendingLag)) / 1000}, {"maximumPendingLagMicroseconds", double(maximumPendingLag) / 1000}}},
             {"latency", QJsonObject{{"applyBatch", apply.json()}, {"scheduledToApplied", scheduled.json()}, {"batchEarliestPointAssemblyWait", assembly.json()}, {"method", "Fixed 32 logarithmic sub-buckets per power of two; quantile upper bounds. Apply is batch weighted; scheduledToApplied is batch-release-to-completion weighted by point count, not per-point creation-to-completion. Batch released when its last planned update is due; partial final batch released at duration end. The separate assembly histogram measures each applied batch's earliest point wait before release; it is batch weighted and excluded from the 20ms release-to-completion gate."}}},

@@ -122,6 +122,10 @@ def cleanup_disposable_runtime(root, server, evidence_path=None):
 
 def run(args):
     args = complete_arguments(args)
+    if not 1 <= args.auxiliary_rtdb_seconds <= 1800:
+        raise RuntimeError("auxiliary RTDB duration must be 1..1800 seconds")
+    if args.mysql_capacity_profile and not args.auxiliary_rtdb_points:
+        raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary scene")
     validate_product_overrides()
     cleanup_evidence = os.environ.get("POWERCOMM_TEST_CLEANUP_EVIDENCE")
     if cleanup_evidence is not None:
@@ -172,11 +176,17 @@ def run(args):
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
+        capacity_options=(["--innodb-buffer-pool-size=536870912", "--innodb-redo-log-capacity=268435456",
+            "--innodb-io-capacity=2000", "--innodb-io-capacity-max=4000", "--innodb-max-dirty-pages-pct=25",
+            "--innodb-max-dirty-pages-pct-lwm=15", "--innodb-flushing-avg-loops=5",
+            "--innodb-flush-method=O_DIRECT", "--innodb-use-fdatasync=ON",
+            "--innodb-flush-log-at-trx-commit=1", "--sync-binlog=1"] if args.mysql_capacity_profile else [])
+        if capacity_options: print("Disposable MySQL diagnostic profile: "+" ".join(capacity_options),flush=True)
         server = subprocess.Popen([
             args.mysqld, "--no-defaults", f"--datadir={data}",
             "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0",
             f"--socket={root}/mysql.sock", f"--pid-file={root}/mysql.pid",
-            f"--log-error={root}/mysql.log", *(["--skip-ssl"] if commit_fault else [])], stdout=subprocess.DEVNULL,
+            f"--log-error={root}/mysql.log", *capacity_options, *(["--skip-ssl"] if commit_fault else [])], stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
         client = [args.mysql, "--no-defaults", f"--socket={root}/mysql.sock", "-uroot"]
         try:
@@ -277,9 +287,15 @@ def run(args):
             env.update(POWERCOMMSCADA_TEST_ADMIN_MYSQL_SOCKET=str(root / "mysql.sock"),
                        POWERCOMMSCADA_TEST_ADMIN_MYSQL_USERNAME="root",
                        POWERCOMMSCADA_TEST_ADMIN_MYSQL_PASSWORD="")
+            if args.auxiliary_rtdb_points:
+                env["POWERCOMMSCADA_LOOP_MYSQL_CLIENT"] = args.mysql
+                env["POWERCOMMSCADA_LOOP_RTDB_POINTS"] = str(args.auxiliary_rtdb_points)
+                env["POWERCOMMSCADA_LOOP_RTDB_SECONDS"] = str(args.auxiliary_rtdb_seconds)
+                env["POWERCOMMSCADA_LOOP_LIFETIME_MS"] = str((args.auxiliary_rtdb_seconds + 900) * 1000)
+                env["POWERCOMMSCADA_LOOP_RTDB_EVIDENCE"] = str(Path(args.auxiliary_rtdb_evidence).resolve())
             script = Path(__file__).resolve().parents[1] / "e2e/minimal_loop.cjs"
             subprocess.run([args.node, str(script), str(fixture)], env=env,
-                           check=True, timeout=360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
+                           check=True, timeout=args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -369,6 +385,11 @@ def create_parser():
     parser.add_argument("--forwarding", action="store_true", help="Verify shipped center forwarding configuration and real loopback UDP output through publication, replacement and restart")
     parser.add_argument("--alarms", action="store_true", help="Verify draft alarm rules, published point processing, durable transitions, authorization, acknowledgement and stale restart state")
     parser.add_argument("--reconcile", action="store_true", help="Inject failed publication commit and verify authenticated recovery after both processes restart")
+    parser.add_argument("--auxiliary-rtdb-points", type=int, choices=(1000,4096), help="Opt-in real IEC104/Forward/TLS/RTDB/browser paced capacity scene")
+    parser.add_argument("--auxiliary-rtdb-seconds", type=int, default=1800)
+    parser.add_argument("--auxiliary-rtdb-evidence", default=".build/auxiliary-rtdb-capacity.json")
+    parser.add_argument("--mysql-capacity-profile", action="store_true",
+                        help="Opt-in Linux disposable diagnostic profile: 512MiB/256MiB, IO 2000/4000, dirty 15/25 percent, O_DIRECT/fdatasync; durable commit and binlog remain 1/1")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
     parser.add_argument("--node", default="node")

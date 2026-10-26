@@ -1,5 +1,9 @@
 # Recoverable observations v1
 
+Current transport requires `recoveryObservationTransportV2` on both peers.
+The record schema remains v1 or v2; there is no legacy single-flight fallback.
+See [transport v2](../transport-v2/recovery-observations.md).
+
 `recoveryObservationsV1` is an optional, explicitly negotiated capability. It is
 independent of the existing SOE stream, `AlarmRecoveryAnchor` and point display
 ACKs. Neither an SOE-only anchor nor a current point snapshot proves this stream
@@ -28,7 +32,7 @@ closed until interruption evidence can be persisted. A capture is never resumed
 after process restart, source replacement, or monotonic epoch change.
 
 `RecoveryObservationBatch` has the standard v1 authenticated identity envelope,
-`sessionEpoch`, `streamId`, and 1..100 immutable records (maximum 1 MiB). The
+`sessionEpoch`, `streamId`, and 1..1024 immutable records (maximum 1 MiB). The
 center authenticates the current node/session and published provenance before
 passing records to its inbox. The inbox atomically deduplicates the exact bytes
 and advances the contiguous durable high water. Missing sequence, different

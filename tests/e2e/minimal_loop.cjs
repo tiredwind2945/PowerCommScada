@@ -392,6 +392,23 @@ async function main() {
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#draft-point-history-source").selectOption("events");
     const createdPoint = await clickApi("#draft-point-create", "/api/v1/draft-points", "POST", [201]);
+    if (process.env.POWERCOMMSCADA_LOOP_RTDB_POINTS) {
+      await require("./auxiliary_rtdb_scenario.cjs").run({page,context,origin,login,createdPoint,clickApi,
+        showPublication,readPublication,readPoint,status,control,until,openDetails,
+        timings:()=>{
+          if(!(process.env.QT_LOGGING_RULES||"").includes("powercommscada.recovery"))return [];
+          return [info.scadaLog,info.forwardLog].flatMap(filename=>{
+            const fd=fs.openSync(filename,"r");
+            try{const size=fs.fstatSync(fd).size,bytes=Buffer.alloc(Math.min(size,32768));
+              fs.readSync(fd,bytes,0,bytes.length,size-bytes.length);
+              return bytes.toString("utf8").split("\n").filter(line=>/RECOVERY_(INPUT|INBOX)_TIMING|OBSERVATION_TRANSPORT_TIMING/.test(line)).slice(-64);
+            }finally{fs.closeSync(fd);}
+          });
+        },
+        enterRestoredWorkspace:async destination=>{await page.goto(`${origin}${destination}`);await enterRestoredWorkspace(page,destination);}});
+      assert.deepEqual(pageErrors,[]);
+      return;
+    }
     const expectedHistoryPolicy = {schemaVersion: 1, onValueChange: true, onQualityChange: true,
       periodicMillis: null, maximumGapMillis: null, floatDeadband: 0,
       inputSource: process.env.POWERCOMMSCADA_LOOP_EVENTS === "1" ? "events" : "realtime"};
@@ -837,9 +854,14 @@ async function main() {
     await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
     await page.locator("#engineering-start-edit").click();
-    await until(() => page.locator("#draft-channel-revision").inputValue(),
-      value => Boolean(value), "published engineering enters an editable draft");
+    // This scene explicitly creates its named second draft below. The shared
+    // entry may offer saved drafts instead of automatically selecting one.
+    await until(async()=>Boolean(await page.locator("#draft-channel-revision").inputValue())
+      ||(await page.locator("#engineering-draft-options").isVisible()
+        &&await page.locator("#engineering-draft-options button").count()>0),
+      Boolean,"editable draft or explicit saved-draft choice");
     await openDetails("#engineering-draft-selector");
+    await until(()=>page.locator("#draft-create-button").isEnabled(),Boolean,"explicit draft creation ready");
     await page.locator("#draft-create-id").fill("loop-revision-2");
     const secondDraft = await clickApi("#draft-create-button", "/api/v1/draft-revisions", "POST", [201]);
     assert.equal(secondDraft.basedOnRevisionId, "loop-revision");
@@ -1163,10 +1185,17 @@ async function main() {
       assert.equal(report.pointId, "loop-point");
       assert.ok(report.events.length >= 3);
       assert.ok(report.scannedCount >= report.events.length);
+      const hasDeviceTime=process.env.POWERCOMMSCADA_LOOP_EVENTS === "1";
+      // Type 1 has no source clock. Preserve explicit null rather than invent
+      // source time from received time; type 30 still requires the device clock.
       assert.ok(report.events.every(row => row.rule.configRevision === "loop-revision" && row.rule.ruleId === "loop-alarm"
         && row.rule.pointId === "loop-point" && row.transition.point.pointId === "loop-point"
         && row.transition.configRevision === row.rule.configRevision && row.transition.processedTime
-        && row.transition.point.receivedTime && row.transition.point.sourceTime));
+        && row.transition.point.receivedTime && (hasDeviceTime?row.transition.point.sourceTime:row.transition.point.sourceTime===null)), JSON.stringify(report.events.map(row=>({
+          ruleRevision:row.rule.configRevision,ruleId:row.rule.ruleId,rulePoint:row.rule.pointId,
+          transitionRevision:row.transition.configRevision,pointId:row.transition.point?.pointId,
+          kind:row.transition.kind,processedTime:row.transition.processedTime,
+          receivedTime:row.transition.point?.receivedTime,sourceTime:row.transition.point?.sourceTime}))));
       assert.ok(report.events.some(row => row.transition.kind === "activated"));
       assert.ok(report.events.some(row => row.transition.kind === "recovered"));
       assert.equal(await page.locator("#alarm-history-rows tr").count(), report.events.length);

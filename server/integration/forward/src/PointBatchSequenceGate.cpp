@@ -101,7 +101,8 @@ PointBatchGateOutcome PointBatchSequenceGate::inspect(
             return PointBatchGateOutcome::CapacityExceeded;
         }
         if (!known) ++newBindings;
-        staged.insert(update.bindingId, update.sourceGeneration);
+        if (!known || update.sourceGeneration != currentGeneration)
+            staged.insert(update.bindingId, update.sourceGeneration);
         if (expected == std::numeric_limits<quint64>::max())
             exhausted = true;
         else

@@ -100,6 +100,8 @@ void TestForwardProcessPublication::firstApplyAndReconnectThroughScadaIngress()
     QVERIFY(session && session->welcome());
     QVERIFY(session->capabilities().contains(QStringLiteral("configFirstApply")));
     const QString firstInstance = session->welcome()->instanceId;
+    QVERIFY(session->welcome()->negotiatedCapabilities.contains("recoveryObservationTransportV2"));
+    QVERIFY(!session->welcome()->negotiatedCapabilities.contains("recoveryObservationsV1"));
     const quint64 firstEpoch = session->welcome()->sessionEpoch;
 
     PrepareForwardConfig prepare;
@@ -131,6 +133,8 @@ void TestForwardProcessPublication::firstApplyAndReconnectThroughScadaIngress()
     QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1")
         && ingress.activeSession(u"node-1")->welcome()->sessionEpoch != firstEpoch, 5000);
     auto recovery = ingress.activeSession(u"node-1");
+    QVERIFY(recovery->welcome()->negotiatedCapabilities.contains("recoveryObservationTransportV2"));
+    QVERIFY(!recovery->welcome()->negotiatedCapabilities.contains("recoveryObservationsV1"));
     QVERIFY(recovery->capabilities().contains(QStringLiteral("configStateQuery")));
     const auto recoveryEpoch = recovery->welcome()->sessionEpoch;
     QVector<ConfigState> observed;

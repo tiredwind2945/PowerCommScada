@@ -346,6 +346,12 @@ bool Application::start(QString *error)
             [this](const alarm::AlarmRule &rule){return m_forwardIngress?m_forwardIngress->channelState(rule.nodeId,rule.projectId,rule.configRevision,rule.channelId):ForwardChannelStateMonitor::unknown();});
     }
     if (m_config.forwardIngress.enabled) {
+        m_health.addCheck(QStringLiteral("input-binding-projections"), [] {
+            const auto stats=integration::forward_::FrameworkAppRuntimeModelValidator::inputBindingCacheMetrics();
+            return HealthCheckResult{QStringLiteral("ok"),
+                QStringLiteral("entries=%1; chargedBytes=%2; hits=%3; misses=%4; evictions=%5")
+                    .arg(stats.entries).arg(stats.chargedBytes).arg(stats.hits).arg(stats.misses).arg(stats.evictions)};
+        });
         if (!m_forwardIngress)
             m_forwardIngress = std::make_unique<ForwardIngress>();
         QObject::disconnect(m_scopeBindingsConnection);
@@ -388,10 +394,10 @@ bool Application::start(QString *error)
             });
         m_alarmStateConnection = connect(m_forwardIngress.get(), &ForwardIngress::pointStateChanged, this,
             [this](const QString &node, const QString &project) {
-                const auto snapshot = m_forwardIngress->pointSnapshot(node, project);
-                if(m_automaticScenes&&(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current))m_automaticScenes->invalidate();
-                if(m_controlFeedback&&(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current))m_controlFeedback->boundary(project,node);
-                if (m_alarmPipeline && (!snapshot || snapshot->availability != realtime::PartitionAvailability::Current))
+                const auto snapshot = m_forwardIngress->pointView(node, project);
+                if(m_automaticScenes&&(!snapshot||snapshot.availability()!=realtime::PartitionAvailability::Current))m_automaticScenes->invalidate();
+                if(m_controlFeedback&&(!snapshot||snapshot.availability()!=realtime::PartitionAvailability::Current))m_controlFeedback->boundary(project,node);
+                if (m_alarmPipeline && (!snapshot || snapshot.availability() != realtime::PartitionAvailability::Current))
                     m_alarmPipeline->stale(project, node);
             });
         if (!m_pointCheckpointService) {
@@ -399,7 +405,7 @@ bool Application::start(QString *error)
                 [settings = m_config.identity, secrets = m_secrets](
                     const realtime::PointCheckpoint &checkpoint) {
                     return persistCheckpoint(settings, secrets, checkpoint);
-                }, nullptr, std::chrono::seconds(10), std::chrono::milliseconds(250));
+                }, nullptr, std::chrono::seconds(10), std::chrono::seconds(5));
         }
         if (!m_historyBatchQueue) {
             auto state = std::make_shared<HistoryWorkerState>();
@@ -543,7 +549,12 @@ bool Application::start(QString *error)
         if (!m_forwardIngress->setRecoveryObservationPersister(
                 createMySqlRecoveryObservationPersister(m_config.identity, m_secrets,
                     [this](const QJsonObject &batch) {
-                        return m_alarmPipeline && m_alarmPipeline->observeObservationBatch(batch);
+                        if (!m_alarmPipeline) return false;
+                        // The persister has validated and committed this batch.
+                        // Schema 1 has no monotonic consumer work; live alarms
+                        // already consume the independent point stream.
+                        return batch["schemaVersion"] == QJsonValue(1)
+                            || m_alarmPipeline->observeObservationBatch(batch);
                     }))) {
             if (error) *error = QStringLiteral("恢复观测持久化装配失败");
             return false;
@@ -959,6 +970,20 @@ void Application::registerRoutes()
             return HealthCheckResult{(stats.droppedBatches||stats.probeTimeouts)?QStringLiteral("degraded"):QStringLiteral("ok"),
                 QStringLiteral("entries=%1; encodedBytes=%2; droppedBatches=%3; probeTimeouts=%4").arg(stats.entries).arg(stats.encodedBytes).arg(stats.droppedBatches).arg(stats.probeTimeouts)};
         });
+        m_health.addCheck(QStringLiteral("raw-observation-transport"), [this]() {
+            if(!m_forwardIngress)return HealthCheckResult{QStringLiteral("failed"),QStringLiteral("Forward入口不可用")};
+            const auto s=m_forwardIngress->observationTransportStats();
+            return HealthCheckResult{s["failures"].toString()!=QStringLiteral("0")||s["overflows"].toString()!=QStringLiteral("0")||s["deferredGroups"].toString()!=QStringLiteral("0")?QStringLiteral("degraded"):QStringLiteral("ok"),
+                QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact))};
+        });
+        m_health.addCheck(QStringLiteral("realtime-storage"), [this]() {
+            if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("Forward入口不可用")};
+            const auto metrics = m_forwardIngress->pointStoreMetrics();
+            return HealthCheckResult{metrics.capacityRejections ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("residentRoots=%1; residentPages=%2; copiedPages=%3; capacityRejections=%4; materializations=%5")
+                    .arg(metrics.residentRoots).arg(metrics.residentPages).arg(metrics.copiedPages)
+                    .arg(metrics.capacityRejections).arg(metrics.materializations)};
+        });
         m_health.addCheck(QStringLiteral("point-checkpoints"), [this]() {
             if (!m_pointCheckpointService)
                 return HealthCheckResult{QStringLiteral("failed"),
@@ -1069,7 +1094,7 @@ void Application::registerRoutes()
         m_calculationHttpApi = std::make_unique<CalculationHttpApi>(*m_authentication, policy,
             createMySqlCalculationHttpBackendFactory(m_config.identity, m_secrets));
         m_calculationRuntime = std::make_unique<CalculationRuntime>(m_config.identity,m_secrets,
-            [this](QStringView node,QStringView project){return m_forwardIngress?m_forwardIngress->pointSnapshot(node,project):nullptr;},
+            [this](QStringView node,QStringView project){return m_forwardIngress?m_forwardIngress->pointView(node,project):nullptr;},
             [this](QStringView project,QStringView revision){const auto stamp=m_scopeRuntime?m_scopeRuntime->currentStamp(project):std::nullopt;
                 return stamp&&stamp->revisionId==revision&&m_scopeRuntime->isOpen(project);});
         if(m_forwardIngress)connect(m_forwardIngress.get(),&ForwardIngress::pointValuesChanged,m_calculationRuntime.get(),&CalculationRuntime::observe);
@@ -1400,8 +1425,8 @@ void Application::registerRoutes()
         {
             m_realtimePointSetHttpApi = std::make_unique<RealtimePointSetHttpApi>(
                 *m_authentication, [this](QStringView nodeId, QStringView projectId) {
-                    return m_forwardIngress ? m_forwardIngress->pointSnapshot(nodeId, projectId)
-                        : std::shared_ptr<const realtime::PointPartitionSnapshot>{};
+                    return m_forwardIngress ? m_forwardIngress->pointView(nodeId, projectId)
+                        : realtime::PointPartitionView{};
                 });
             m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
                 *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
@@ -1423,7 +1448,7 @@ void Application::registerRoutes()
             m_realtimePointHttpApi = std::make_unique<RealtimePointHttpApi>(
                 *m_authentication,
                 [this](QStringView nodeId, QStringView projectId) {
-                    return m_forwardIngress->pointSnapshot(nodeId, projectId);
+                    return m_forwardIngress->pointView(nodeId, projectId);
                 });
             m_transport->addAsyncRoute(
                 QStringLiteral("GET"), kRealtimePointPath,

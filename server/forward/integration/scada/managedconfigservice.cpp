@@ -22,13 +22,21 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
 {
     connect(&m_pointSource, &ManagedPointSource::rawObserved,
             &m_eventCollector, &SoeEventCollector::observe, Qt::DirectConnection);
-    connect(&m_pointSource,&ManagedPointSource::observed,this,[this](const PowerComm::App::PointStoreEvent &event){
+    connect(&m_pointSource,&ManagedPointSource::projectedObserved,this,[this](const ProjectedPointObservation &observation){
+        const auto &event=observation.event();
         if(!m_observationQueue||!m_observationClock.isValid())return;
         const auto binding=m_pointSource.bindings().constFind(event.current.pointId.value);
-        if(binding==m_pointSource.bindings().cend())return;QJsonObject point;
+        if(binding==m_pointSource.bindings().cend())return;
         const auto mono=quint64(m_observationClock.nsecsElapsed());
-        if(!PointObservationProjector::projectUpdate(event,*binding,event.sequence,&point)){invalidateCapture("POINT_PROJECTION_FAILED");return;}
-        if(!m_observationQueue->observe(point,event.sequence,mono)){invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
+        const auto point=observation.update(event.sequence);
+        if(point.isEmpty()){invalidateCapture("POINT_PROJECTION_FAILED");return;}
+        const auto bytes=QJsonDocument(point).toJson(QJsonDocument::Compact).size()+1024; // bounded record/context overhead
+        if(m_pendingObservationBytes+bytes>DurableObservationQueue::MaximumBatchBytes&&!flushObservations()){
+            invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
+        m_pendingObservations.append({point,event.sequence,mono});m_pendingObservationBytes+=bytes;
+        if(m_pendingObservations.size()>=DurableObservationQueue::MaximumBatchObservations){
+            if(!flushObservations()){invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
+        }else if(!m_observationFlushTimer.isActive())m_observationFlushTimer.start(250);
         m_observationSourceTimes[point["pointId"].toString()]={{"lastRawSequence","0"},{"lastStoreSequence",QString::number(event.sequence)},{"lastMonotonicNanos",QString::number(mono)},{"sourceGeneration",point["sourceGeneration"]}};
     },Qt::DirectConnection);
     connect(&m_pointSource, &ManagedPointSource::invalidated,
@@ -40,8 +48,15 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
             this, [this] { invalidateCapture("SOE_CAPTURE_FAILED"); });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::runtimeError,
             this, [this](const PowerComm::App::AppError &error) {
-        if (!isPendingOutputSnapshot(error)){if(m_captureValid||m_observationMonoEnabled)qWarning()<<"FORWARD_RECOVERY_RUNTIME_ERROR"<<int(error.code);invalidateCapture("RUNTIME_ERROR");}
+        if (!isPendingOutputSnapshot(error)){
+            const auto queue=error.message==QStringLiteral("Store 通知队列已满")?"store_notification"
+                :error.message==QStringLiteral("Point 订阅交付队列已满")?"store_subscription":"other";
+            if(m_captureValid||m_observationMonoEnabled)qWarning()<<"FORWARD_RECOVERY_RUNTIME_ERROR"<<int(error.code)<<queue;
+            invalidateCapture("RUNTIME_ERROR");
+        }
     });
+    m_observationFlushTimer.setSingleShot(true);
+    connect(&m_observationFlushTimer,&QTimer::timeout,this,[this]{if(!flushObservations())invalidateCapture("OBSERVATION_ENQUEUE_FAILED");});
     m_observationTimer.setInterval(250);m_observationTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_observationTimer,&QTimer::timeout,this,[this]{if(!m_observationClock.isValid()||!m_observationQueue)return;const auto proof=observationFence();if(proof.isEmpty()||!m_observationQueue->fence(proof,m_pointSource.lastStoreSequence(),observationMonotonicNanos()))invalidateCapture("CLOCK_FENCE_UNAVAILABLE");});
     connect(m_host.runtime().channelManager(),&PowerComm::App::ChannelManager::channelStateChanged,this,[this](const PowerComm::App::ChannelStateSnapshot &){if(!m_observationMonoEnabled||!m_observationClock.isValid()||!m_observationQueue||m_pointSource.bindings().size()>128)return;const auto proof=observationFence();if(proof.isEmpty()||!m_observationQueue->fence(proof,m_pointSource.lastStoreSequence(),observationMonotonicNanos(),true))invalidateCapture("SOURCE_FENCE_UNAVAILABLE");},Qt::DirectConnection);
@@ -124,7 +139,18 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
     });
 }
 
+ManagedConfigService::~ManagedConfigService(){m_pointSource.detach();(void)flushObservations();}
+bool ManagedConfigService::flushObservations(){
+    m_observationFlushTimer.stop();
+    if(m_pendingObservations.isEmpty())return true;
+    auto pending=std::move(m_pendingObservations);m_pendingObservations.clear();m_pendingObservationBytes=0;
+    const bool accepted=m_observationQueue&&m_observationQueue->observeBatch(std::move(pending));
+    if(accepted)++m_observationFlushes;else ++m_observationFlushRejections;
+    return accepted;
+}
+
 void ManagedConfigService::setObservationQueue(DurableObservationQueue *queue){
+ (void)flushObservations();
  QObject::disconnect(m_observationFailureConnection);m_observationQueue=queue;
  if(queue)m_observationFailureConnection=connect(queue,&DurableObservationQueue::failed,this,[this](const QString &code){if(m_captureValid||m_observationMonoEnabled){const bool safe=!code.isEmpty()&&code.size()<=96&&std::all_of(code.cbegin(),code.cend(),[](QChar c){return (c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9')||c==u'_';});qWarning().noquote()<<"FORWARD_RECOVERY_QUEUE_FAILED"<<(safe?code:QStringLiteral("UNAVAILABLE"));invalidateCapture("OBSERVATION_QUEUE_FAILED");}});
 }
@@ -141,6 +167,7 @@ void ManagedConfigService::setEventQueue(DurableEventQueue *queue)
 
 void ManagedConfigService::invalidateCapture(const char *reason)
 {
+    (void)flushObservations();
     if(m_captureValid||m_observationMonoEnabled)qWarning().noquote()<<"FORWARD_RECOVERY_CAPTURE_ENDED"<<reason;
     m_observationMonoEnabled=false;m_observationTimer.stop();m_observationSourceTimes.clear();m_observationClock.invalidate();
     if(m_observationQueue)m_observationQueue->invalidate();
@@ -197,6 +224,7 @@ bool ManagedConfigService::enableObservationMono(){
  // A protocol upgrade starts a distinct durable stream. The previous schema-1
  // stream keeps its original identity and is closed by beginCapture's FIFO;
  // one capture identity must never denote two independently ordered streams.
+ if(!flushObservations())return false;
  if(!m_observationQueue->beginCapture({{"projectId",m_activeProjectId},{"nodeId",m_committed?m_committed->context.nodeId:QString{}},{"configRevision",m_actualRevision},{"captureId",capture},{"monotonicEpoch",epoch}},2))return false;
  m_captureId=capture;m_monotonicEpoch=epoch;m_observationSourceTimes.clear();m_observationClock.restart();
  if(m_captureFailureGeneration!=std::numeric_limits<quint64>::max())++m_captureFailureGeneration;
@@ -205,6 +233,7 @@ bool ManagedConfigService::enableObservationMono(){
 }
 
 QJsonObject ManagedConfigService::observationFence(){
+ if(!flushObservations())return {};
  if(!m_observationClock.isValid()||m_pointSource.bindings().isEmpty()||m_pointSource.bindings().size()>128)return {};using State=PowerComm::App::ChannelState;QMap<QString,QJsonObject> channels;QJsonArray sources;
  auto points=m_pointSource.bindings().keys();std::sort(points.begin(),points.end());
  for(const auto &pointId:points){const auto &binding=m_pointSource.bindings()[pointId];const auto id=binding.channelId.value;if(!channels.contains(id)){const auto stats=m_host.runtime().channelManager()->statistics({id});QString state="unavailable";quint64 generation=0;if(stats&&stats.value().generation){generation=stats.value().generation;switch(stats.value().state){case State::Stopped:state="stopped";break;case State::Starting:state="starting";break;case State::Connecting:state="connecting";break;case State::Initializing:state="initializing";break;case State::Running:state="running";break;case State::Disconnected:state="disconnected";break;case State::Stopping:state="stopping";break;case State::Error:state="error";break;}}channels.insert(id,{{"channelId",id},{"generation",QString::number(generation)},{"state",state}});}

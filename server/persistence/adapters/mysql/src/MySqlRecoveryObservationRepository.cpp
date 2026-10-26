@@ -13,11 +13,14 @@
 #include <QSqlDatabase>
 #include <QUuid>
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
+#include <QLoggingCategory>
 #include <limits>
 namespace powercommscada::persistence::mysql {
 namespace R=PowerComm::ForwardWire::Recovery;
 namespace W=PowerComm::ForwardWire;
 namespace {
+Q_LOGGING_CATEGORY(inboxTiming, "powercommscada.recovery.inboxTiming", QtWarningMsg)
 DbError error(DbErrorCode c=DbErrorCode::Unavailable,const char *reason="RECOVERY_OBSERVATION_INBOX_FAILED"){return {c,QStringLiteral("告警观测持久输入未确认"),QString::fromLatin1(reason),c==DbErrorCode::Unavailable||c==DbErrorCode::Timeout||c==DbErrorCode::CommitResultUnknown};}
 alarm::RecoveryObservationStream row(QSqlQuery &q){return {q.value(0).toString(),QJsonDocument::fromJson(q.value(1).toByteArray()).object(),q.value(2).toULongLong(),q.value(3).toULongLong(),q.value(4).toULongLong(),q.value(5).toULongLong(),q.value(6).toString(),q.value(7).toInt()==1,q.value(8).toULongLong(),q.value(9).toULongLong(),q.value(10).toULongLong(),q.value(11).toString(),q.value(12).toInt(),q.value(13).toULongLong(),q.value(14).toULongLong(),q.value(15).isNull()?QJsonObject{}:QJsonDocument::fromJson(q.value(15).toByteArray()).object()};}
 bool valid(const alarm::RecoveryObservationStream &s){return W::identifier(s.streamId)&&R::context(s.context)&&s.nextSequence&&s.rowVersion&&W::identifier(s.checkpointId)&&((s.recordSchemaVersion==1&&!s.lastFenceSequence&&!s.lastFenceMonotonicNanos&&s.sourcePositions.isEmpty())||(s.recordSchemaVersion==2&&s.lastFenceSequence<s.nextSequence&&s.lastFenceMonotonicNanos<=s.lastMonotonicNanos&&(s.lastFenceSequence||!s.lastFenceMonotonicNanos)&&R::sourcePositions(s.sourcePositions,s.nextSequence,s.lastStoreSequence,s.lastMonotonicNanos))) && ((!s.consumerRetainedFrom&&!s.consumerNextSequence&&!s.consumerRowVersion&&s.consumerInstallationId.isEmpty())||(s.consumerRetainedFrom>1&&s.consumerNextSequence>=s.consumerRetainedFrom&&s.consumerNextSequence<=s.nextSequence&&s.consumerRowVersion&&W::identifier(s.consumerInstallationId)));}
@@ -38,16 +41,19 @@ DbResult<std::unique_ptr<MySqlRecoveryObservationRepository>> MySqlRecoveryObser
     return Out::success(std::unique_ptr<MySqlRecoveryObservationRepository>(new MySqlRecoveryObservationRepository(std::move(p))));
 }
 DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::persist(const QString &stream,const QJsonArray &records){
+    QElapsedTimer timing;const bool timed=inboxTiming().isDebugEnabled();if(timed)timing.start();
     using Out=DbResult<alarm::RecoveryObservationReceipt>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());
     if(!W::identifier(stream)||records.isEmpty()||records.size()>R::MaximumBatchRecords||QJsonDocument(records).toJson(QJsonDocument::Compact).size()>R::MaximumBatchBytes)return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_INVALID"));
     QJsonObject context;quint64 first=0,end=0;int recordVersion=0;
     for(const auto &v:records){if(!v.isObject()||!R::record(v.toObject()))return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_RECORD_INVALID"));const auto r=v.toObject();const auto n=r["sequence"].toString().toULongLong();
         if(r["streamId"]!=QJsonValue(stream)||n==std::numeric_limits<quint64>::max()||(end&&n!=end))return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_SEQUENCE_INVALID"));
         if(!first){first=n;context=r["context"].toObject();recordVersion=r["schemaVersion"].toInt();}else if(context!=r["context"].toObject()||recordVersion!=r["schemaVersion"].toInt())return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_CONTEXT_MISMATCH"));end=n+1;}
+    const auto decodedNanos=timed?timing.nsecsElapsed():0;
     QDeadlineTimer budget(10000);auto &db=m_impl->db;if(!db.transaction())return Out::failure(error(DbErrorCode::Unavailable,"RECOVERY_OBSERVATION_BEGIN_FAILED"));const auto fail=[&](DbErrorCode c,const char *reason){if(!db.rollback())db.close();return Out::failure(error(c,reason));};
     const auto failError=[&](DbError e){if(!db.rollback())db.close();return Out::failure(std::move(e));};
     const auto failSql=[&](const char *stage,const QSqlQuery &query){auto e=error();e.diagnosticCode=QString::fromLatin1(stage);bool numeric=false;const auto native=query.lastError().nativeErrorCode().toUInt(&numeric);if(numeric)e.diagnosticCode+=QStringLiteral("_MYSQL_%1").arg(native);if(!db.rollback())db.close();return Out::failure(std::move(e));};
     const auto guard=history_retention::lockGuard(db);if(!guard)return failError(guard.error());
+    const auto guardNanos=timed?timing.nsecsElapsed():0;
     const history::RetentionTarget retainedTarget{"recoveryObservations",context["projectId"].toString(),{},context["nodeId"].toString(),stream};auto baseline=retention_task::verifiedRawBaseline(db,retainedTarget);if(!baseline)return failError(baseline.error());if(baseline.value()&&first<baseline.value()->payload["retainedFrom"].toString().toULongLong())return fail(DbErrorCode::Conflict,"OBSERVATION_RETAINED_INPUT_GAP");
     QSqlQuery q(db);q.prepare("SELECT stream_id,context_bytes,next_sequence,row_version,last_store_sequence,last_monotonic_nanos,checkpoint_id,capture_closed,consumer_retained_from,consumer_next_sequence,consumer_row_version,consumer_installation_id,record_schema_version,last_fence_sequence,last_fence_monotonic_nanos,source_positions_bytes FROM recovery_observation_streams WHERE stream_id=? FOR UPDATE");q.addBindValue(stream);
     if(!q.exec())return failSql("RECOVERY_OBSERVATION_STREAM_READ",q);const bool exists=q.next();alarm::RecoveryObservationStream head;
@@ -57,8 +63,10 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
     }q.finish();if(first>head.nextSequence)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_PREFIX_GAP");if(head.rowVersion==std::numeric_limits<quint64>::max())return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_HEAD_VERSION_EXHAUSTED");
     if(!exists){q.prepare("INSERT INTO recovery_observation_streams(stream_id,project_id,node_id,config_revision,capture_id,monotonic_epoch,context_bytes,next_sequence,row_version,last_store_sequence,last_monotonic_nanos,checkpoint_id,record_schema_version) VALUES(?,?,?,?,?,?,?,1,1,0,0,?,?)");
         q.addBindValue(stream);for(const auto k:{"projectId","nodeId","configRevision","captureId","monotonicEpoch"})q.addBindValue(context[k].toString());q.addBindValue(R::encode(context));q.addBindValue(head.checkpointId);q.addBindValue(recordVersion);if(!q.exec())return failSql("RECOVERY_OBSERVATION_STREAM_INSERT",q);q.finish();}
-    bool changed=false;
-    for(const auto &v:records){const auto r=v.toObject();const auto n=r["sequence"].toString().toULongLong();const auto bytes=R::encode(r);const auto sha=R::digest(r);
+    const auto loadedNanos=timed?timing.nsecsElapsed():0;
+    struct NewRecord { quint64 sequence;QByteArray bytes,sha; };
+    QVector<NewRecord> pending;pending.reserve(records.size());bool changed=false;
+    for(const auto &v:records){const auto r=v.toObject();const auto n=r["sequence"].toString().toULongLong();const auto bytes=R::encode(r);const auto sha=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
         if(budget.hasExpired())return fail(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT");
         if(n<head.nextSequence){q.prepare("SELECT record_bytes,record_sha256 FROM recovery_observation_inputs WHERE stream_id=? AND sequence=?");q.addBindValue(stream);q.addBindValue(QString::number(n));if(!q.exec())return failSql("RECOVERY_OBSERVATION_DUPLICATE_READ",q);if(!q.next())return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_DUPLICATE_MISSING");if(q.value(0).toByteArray()!=bytes||q.value(1).toByteArray()!=sha)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_DUPLICATE_MISMATCH");q.finish();continue;}
         if(head.captureClosed)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_CAPTURE_CLOSED");
@@ -75,17 +83,31 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
                 head.lastFenceSequence=n;head.lastFenceMonotonicNanos=mono;
             }else if(r["kind"]==QJsonValue("observation")){const auto p=r["point"].toObject();head.sourcePositions[p["pointId"].toString()]=QJsonObject{{"pointId",p["pointId"]},{"bindingId",p["bindingId"]},{"channelId",p["channelId"]},{"sourceGeneration",p["sourceGeneration"]},{"lastRawSequence",QString::number(n)},{"lastStoreSequence",QString::number(store)},{"lastMonotonicNanos",QString::number(mono)}};if(head.sourcePositions.size()>128)return fail(DbErrorCode::CapacityExceeded,"RECOVERY_OBSERVATION_SOURCE_BUDGET");}
         }
-        q.prepare("INSERT INTO recovery_observation_inputs(stream_id,sequence,record_bytes,record_sha256,payload_bytes,retention_received_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(6))");q.addBindValue(stream);q.addBindValue(QString::number(n));q.addBindValue(bytes);q.addBindValue(sha);q.addBindValue(bytes.size());if(!q.exec())return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);q.finish();
+        pending.append({n,bytes,sha});
         if(r["kind"]==QJsonValue("gap")&&r["reason"]!=QJsonValue("captureStarted"))head.captureClosed=true;
         head.nextSequence=n+1;head.lastStoreSequence=store;head.lastMonotonicNanos=mono;changed=true;
     }
+    const auto stagedNanos=timed?timing.nsecsElapsed():0;
+    if(!pending.isEmpty()){
+        QStringList values;values.reserve(pending.size());for(qsizetype i=0;i<pending.size();++i)values.append(QStringLiteral("(?,?,?,?,?,UTC_TIMESTAMP(6))"));
+        if(!q.prepare(QStringLiteral("INSERT INTO recovery_observation_inputs(stream_id,sequence,record_bytes,record_sha256,payload_bytes,retention_received_at) VALUES ")+values.join(QChar(','))))return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);
+        for(const auto &record:pending){q.addBindValue(stream);q.addBindValue(QString::number(record.sequence));q.addBindValue(record.bytes);q.addBindValue(record.sha);q.addBindValue(record.bytes.size());}
+        if(!q.exec())return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);q.finish();
+    }
+    const auto insertedNanos=timed?timing.nsecsElapsed():0;
     if(changed){head.rowVersion++;head.checkpointId=QUuid::createUuid().toString(QUuid::WithoutBraces);q.prepare("UPDATE recovery_observation_streams SET next_sequence=?,row_version=?,last_store_sequence=?,last_monotonic_nanos=?,checkpoint_id=?,capture_closed=?,last_fence_sequence=?,last_fence_monotonic_nanos=?,source_positions_bytes=? WHERE stream_id=?");
         q.addBindValue(QString::number(head.nextSequence));q.addBindValue(QString::number(head.rowVersion));q.addBindValue(QString::number(head.lastStoreSequence));q.addBindValue(QString::number(head.lastMonotonicNanos));q.addBindValue(head.checkpointId);q.addBindValue(head.captureClosed?1:0);q.addBindValue(QString::number(head.lastFenceSequence));q.addBindValue(QString::number(head.lastFenceMonotonicNanos));q.addBindValue(head.recordSchemaVersion==2?QVariant(R::encode(head.sourcePositions)):QVariant(QMetaType::fromType<QByteArray>()));q.addBindValue(stream);if(!q.exec())return failSql("RECOVERY_OBSERVATION_STREAM_UPDATE",q);if(q.numRowsAffected()!=1)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_HEAD_UPDATE_COUNT");q.finish();}
     if(budget.hasExpired())return fail(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT");
+    const auto updatedNanos=timed?timing.nsecsElapsed():0;
     // The original session may contain uncommitted rows if COMMIT was never
     // delivered. A rollback response cannot prove what reached the server.
     // Only a fresh explicitly authenticated connection may reconcile this.
     if(!db.commit()){db.close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}
+    if(timed)qCDebug(inboxTiming)<<"RECOVERY_INBOX_TIMING"<<"records"<<records.size()
+        <<"decode_us"<<decodedNanos/1000<<"guard_us"<<(guardNanos-decodedNanos)/1000
+        <<"load_us"<<(loadedNanos-guardNanos)/1000<<"stage_us"<<(stagedNanos-loadedNanos)/1000
+        <<"insert_us"<<(insertedNanos-stagedNanos)/1000<<"head_us"<<(updatedNanos-insertedNanos)/1000
+        <<"commit_us"<<(timing.nsecsElapsed()-updatedNanos)/1000;
     return Out::success({stream,head.checkpointId,end,head.rowVersion});
 }
 DbResult<std::optional<alarm::RecoveryObservationStream>> MySqlRecoveryObservationRepository::stream(QStringView id){

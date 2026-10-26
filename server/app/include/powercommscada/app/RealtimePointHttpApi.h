@@ -22,7 +22,7 @@ class RealtimePointHttpApi final : public QObject
     Q_OBJECT
 public:
     void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
-    using SnapshotReader = std::function<std::shared_ptr<const realtime::PointPartitionSnapshot>(
+    using SnapshotReader = std::function<realtime::PointPartitionView(
         QStringView nodeId, QStringView projectId)>;
 
     RealtimePointHttpApi(identity::BoundedAuthenticationWorker &worker,

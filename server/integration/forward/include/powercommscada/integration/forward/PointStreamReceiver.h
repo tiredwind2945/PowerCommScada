@@ -20,6 +20,7 @@ public:
                     QString *error = nullptr,
                     realtime::PointPartitionBatch *applied = nullptr);
     void disconnect();
+    realtime::PointPartitionView readView() const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> readSnapshot() const;
 
 private:

@@ -253,7 +253,7 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
     QVERIFY2(application.start(&error), qPrintable(error));
     QVERIFY(application.forwardListeningPort() != 0);
 
-    QFile helloFile(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-hello.json"));
+    QFile helloFile(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-hello-transport-v2.json"));
     QVERIFY(helloFile.open(QIODevice::ReadOnly));
     const QByteArray hello = helloFile.readAll();
     QSslSocket first;

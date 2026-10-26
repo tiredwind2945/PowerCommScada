@@ -65,6 +65,7 @@ public:
     bool sendProtocolControlRelease(const QJsonObject &request);
     bool sendProtocolControlReleaseAuthorization(const QJsonObject &result);
     bool sendControlAuthorization(const QJsonObject &result);
+    realtime::PointPartitionView pointView(QStringView projectId) const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
     void revoke(ForwardSessionCloseReason reason = ForwardSessionCloseReason::CenterRevoked)
@@ -72,6 +73,8 @@ public:
     ForwardSessionCloseReason closeReason() const { return m_closeReason; }
     bool completeEventInput(QString checkpointId, quint64 nextSequence);
     bool completeRecoveryObservationInput(QString checkpointId,quint64 nextSequence);
+    bool deferRecoveryObservationInput(QStringView streamId);
+    qsizetype deferredObservationStreams()const{return m_observationDeferred.size();}
     bool completeRecoveryObservationBoundary(QStringView boundaryId);
     bool completeAlarmAnchor(QStringView projectId, QStringView anchorId);
 
@@ -83,6 +86,8 @@ signals:
     void admitted();
     void eventBatchReceived(const QByteArray &payload);
     void recoveryObservationBatchReceived(const QByteArray &payload);
+    void recoveryObservationWindowOverflow();
+    void recoveryObservationDeferredFrameReceived();
     void recoveryObservationBoundaryReceived(const QJsonObject &boundary);
     void alarmAnchorReceived(const AlarmRecoveryAnchor &anchor,
         std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
@@ -123,8 +128,11 @@ private:
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     std::optional<DataAck> m_eventPending;
-    QJsonObject m_observationPending;
-    QJsonObject m_observationPendingContext;
+    struct PendingObservation { QJsonObject ack,context;qsizetype bytes=0; };
+    QList<PendingObservation> m_observationPending;
+    qsizetype m_observationPendingBytes=0;
+    struct DeferredObservation {QJsonObject envelope,context;quint64 nextSequence=0;qsizetype remainingFrames=0,remainingBytes=0;};
+    QHash<QString,DeferredObservation> m_observationDeferred;
     struct ObservationPrefix { QString streamId;QJsonObject context;quint64 nextSequence=0; };
     // One latest durable receipt per registered project, never a per-stream
     // backlog. Pending anchors stay in the existing one-per-project slot.

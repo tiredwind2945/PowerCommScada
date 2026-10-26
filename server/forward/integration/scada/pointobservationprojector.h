@@ -8,6 +8,24 @@
 
 namespace PowerCommForwarder::Scada {
 
+// Constructed only after the source's one projection succeeds. Both current
+// value streaming and recovery capture may reuse it with their own sequence.
+class ProjectedPointObservation final
+{
+public:
+    const PowerComm::App::PointStoreEvent &event() const { return m_event; }
+    bool hasUpdate() const { return !m_update.isEmpty(); }
+    QJsonObject update(quint64 sequence) const {
+        auto result = m_update;
+        if (!result.isEmpty()) result.insert(QStringLiteral("sequence"), QString::number(sequence));
+        return result;
+    }
+private:
+    friend class ManagedPointSource;
+    PowerComm::App::PointStoreEvent m_event;
+    QJsonObject m_update;
+};
+
 // Pure projection only. The caller owns stream sequencing, buffering and delivery.
 class PointObservationProjector final
 {
@@ -45,3 +63,5 @@ public:
 };
 
 } // namespace PowerCommForwarder::Scada
+
+Q_DECLARE_METATYPE(PowerCommForwarder::Scada::ProjectedPointObservation)

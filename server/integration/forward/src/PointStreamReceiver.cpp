@@ -111,6 +111,11 @@ void PointStreamReceiver::disconnect()
     m_partition->markStale();
 }
 
+realtime::PointPartitionView PointStreamReceiver::readView() const
+{
+    return m_partition->readView();
+}
+
 std::shared_ptr<const realtime::PointPartitionSnapshot>
 PointStreamReceiver::readSnapshot() const
 {

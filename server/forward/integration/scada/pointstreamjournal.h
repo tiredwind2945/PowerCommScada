@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pointsnapshotencoder.h"
+#include "pointobservationprojector.h"
 
 #include <QHash>
 #include <QQueue>
@@ -28,6 +29,7 @@ public:
               QString *error = nullptr);
     bool observe(const PowerComm::App::PointStoreEvent &event,
                  QString *error = nullptr);
+    bool observe(const ProjectedPointObservation &observation, QString *error = nullptr);
     bool freezeSnapshot(int maxBatchBytes, EncodedPointSnapshot *snapshot,
                         QString *error = nullptr);
     bool previewBatch(int maxBatchBytes, QByteArray *payload,
@@ -38,6 +40,8 @@ public:
     int pendingCount() const noexcept { return m_pending.size(); }
 
 private:
+    bool observeImpl(const PowerComm::App::PointStoreEvent &event,
+                     const ProjectedPointObservation *projected, QString *error);
     bool resync(const QString &reason, QString *error);
     QByteArray encodePrefix(int count) const;
 

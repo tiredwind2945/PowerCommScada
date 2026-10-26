@@ -82,9 +82,17 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
         return true;
     }
     m_store = runtime->pointStore();
-    const auto subscription = m_store->subscribeAll(this,
-        [this,runtime=QPointer<ProjectRuntime>(runtime)](PointStoreEventKind, const PointStoreEvent &event) {
-            if (!m_valid) return;
+    if(m_attachmentGeneration==std::numeric_limits<quint64>::max()){detach();return false;}
+    const auto generation=m_attachmentGeneration;
+    const bool ownerDelivery=m_store->thread()==thread();
+    const auto baseline=m_store->sequence();
+    const auto deliver=
+        [this,runtime=QPointer<ProjectRuntime>(runtime),generation,ownerDelivery,baseline](PointStoreEventKind, const PointStoreEvent &event) {
+            if (!m_valid||generation!=m_attachmentGeneration) return;
+            const QPointer<ManagedPointSource> self(this);
+            // Global signals can include notifications queued before attach;
+            // the initial baseline owns those values, not this new observer.
+            if(ownerDelivery&&event.sequence<=baseline)return;
             if (m_lastStoreSequence == std::numeric_limits<quint64>::max()
                 || event.sequence != m_lastStoreSequence + 1) {
                 m_valid = false;
@@ -93,8 +101,10 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
             }
             m_lastStoreSequence = event.sequence;
             if (event.propagation.hopCount == 0
-                && m_bindings.contains(event.current.pointId.value))
+                && m_bindings.contains(event.current.pointId.value)){
                 emit rawObserved(event);
+                if(!self||generation!=m_attachmentGeneration||!m_valid)return;
+            }
             // An SOE also carries the latest point state. Project a copy for the
             // current-value stream; the independent SOE subscriber retains the
             // original event and its durable identity.
@@ -102,10 +112,11 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
             if (current.current.eventKind == PointEventKind::SequenceOfEvents)
                 current.current.eventKind = PointEventKind::CurrentValue;
             const auto binding = m_bindings.constFind(current.current.pointId.value);
+            ProjectedPointObservation observation;
+            observation.m_event = current;
             if (binding != m_bindings.cend()) {
-                QJsonObject update;
                 if (!PointObservationProjector::projectUpdate(
-                        current, *binding, 1, &update)) {
+                        current, *binding, 1, &observation.m_update)) {
                     // The subscription is still contiguous. Drop the affected
                     // current value and invalidate the wire stream, but keep
                     // observing: a device can recover before TLS reconnects.
@@ -113,7 +124,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
                     m_latest.remove(current.current.pointId.value);
                     m_channelValidityInvalidation=localChannelInvalidation(current,*binding,runtime);
                     emit invalidated();
-                    m_channelValidityInvalidation=false;
+                    if(self&&generation==m_attachmentGeneration)m_channelValidityInvalidation=false;
                     return;
                 }
                 m_latest.insert(current.current.pointId.value, current);
@@ -121,13 +132,26 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
             // Keep every store event for the journal's global sequence check.
             // The journal advances the store cursor before ignoring points
             // outside m_bindings; only original inputs get a wire sequence.
+            emit projectedObserved(observation);
+            if(!self||generation!=m_attachmentGeneration||!m_valid)return;
             emit observed(current);
-        });
-    if (!subscription) {
-        detach();
-        return false;
+        };
+    if(ownerDelivery){
+        // RuntimeHost and this adapter share an owner thread. Consume the
+        // Store's already queued, ordered notifications directly after its
+        // lock is released, avoiding a second 256-event subscription queue.
+        // Framework's 4096-event Store queue and all downstream budgets stay.
+        m_storeConnections.append(connect(m_store,&PointRuntimeStore::pointChanged,this,
+            [deliver](const PointStoreEvent &e){deliver(PointStoreEventKind::Changed,e);},Qt::DirectConnection));
+        m_storeConnections.append(connect(m_store,&PointRuntimeStore::pointMetadataChanged,this,
+            [deliver](const PointStoreEvent &e){deliver(PointStoreEventKind::Metadata,e);},Qt::DirectConnection));
+        m_storeConnections.append(connect(m_store,&PointRuntimeStore::pointObserved,this,
+            [deliver](const PointStoreEvent &e){deliver(PointStoreEventKind::Observed,e);},Qt::DirectConnection));
+    }else{
+        const auto subscription=m_store->subscribeAll(this,deliver);
+        if(!subscription){detach();return false;}
+        m_subscriptionId=subscription.value();
     }
-    m_subscriptionId = subscription.value();
     m_lastStoreSequence = m_store->sequence();
     m_supported = true;
     m_valid = true;
@@ -136,6 +160,10 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
 
 void ManagedPointSource::detach()
 {
+    m_valid=false;
+    if(m_attachmentGeneration<std::numeric_limits<quint64>::max())++m_attachmentGeneration;
+    for(const auto &connection:m_storeConnections)disconnect(connection);
+    m_storeConnections.clear();
     if (m_store && m_subscriptionId) m_store->unsubscribe(m_subscriptionId);
     m_subscriptionId = 0;
     m_store.clear();

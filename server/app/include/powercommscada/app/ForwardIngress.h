@@ -11,10 +11,12 @@
 
 #include "powercommscada/event/IEventInboxRepository.h"
 #include "powercommscada/alarm/IRecoveryObservationRepository.h"
+#include "RecoveryObservationInput.h"
 #include <QHash>
 #include <QPointer>
 #include <QThreadPool>
 #include <QDeadlineTimer>
+#include <QTimer>
 #include <functional>
 
 namespace powercommscada::app {
@@ -40,7 +42,7 @@ public:
             QStringView revisionId, QString *error)>;
     using EventPersister = std::function<std::optional<event::EventReceipt>(const QByteArray &)>;
     void setEventPersister(EventPersister persist) { m_eventPersister = std::move(persist); }
-    using RecoveryObservationPersister=std::function<std::optional<alarm::RecoveryObservationReceipt>(const QByteArray &)>;
+    using RecoveryObservationPersister=std::function<RecoveryObservationInputResult(const QByteArray &)>;
     bool setRecoveryObservationPersister(RecoveryObservationPersister);
     using ObservationBoundaryPersister=std::function<persistence::DbResult<bool>(const QJsonObject &)>;
     bool setObservationBoundaryPersister(ObservationBoundaryPersister);
@@ -69,12 +71,15 @@ public:
     quint16 listeningPort() const { return m_server.serverPort(); }
     QPointer<integration::forward_::ForwardTlsSession> activeSession(
         QStringView nodeId) const;
+    realtime::PointPartitionView pointView(QStringView nodeId, QStringView projectId) const;
+    realtime::PointPartitionMetrics pointStoreMetrics() const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView nodeId, QStringView projectId) const;
     qsizetype pendingBindingLoads() const { return m_pendingBindingLoads; }
     qsizetype pendingAlarmAnchors() const { return m_pendingAnchors; }
     quint64 rejectedAlarmAnchors() const { return m_rejectedAnchors; }
     quint64 failedAlarmAnchors() const { return m_failedAnchors; }
+    QJsonObject observationTransportStats() const;
     // Called on the ingress thread only after the single-node database commit
     // returns a durable Completed task. Existing sessions must re-handshake.
     bool adoptCommittedSingleNode(const project::PublicationTask &task);
@@ -95,6 +100,8 @@ signals:
         const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
+    void enqueueObservations(QPointer<integration::forward_::ForwardTlsSession>,QString node,const QByteArray &);
+    void dispatchObservations();
     void persistObservationBoundary(QPointer<integration::forward_::ForwardTlsSession>,QString node,QJsonObject,quint64 generation,QDeadlineTimer);
     void onPeer(transport::QtTlsFrameConnection *connection);
     std::optional<QHash<QString, integration::forward_::TrustedSnapshotBinding>>
@@ -113,6 +120,15 @@ private:
     EventPersister m_eventPersister;
     RecoveryObservationPersister m_observationPersister;
     qsizetype m_pendingObservations=0;
+    struct PendingObservation {
+        QPointer<integration::forward_::ForwardTlsSession> session;
+        QString node;QJsonObject batch;qsizetype bytes=0;QDeadlineTimer readyAfter;
+    };
+    QList<PendingObservation> m_observationQueue;
+    QTimer m_observationFlush;
+    bool m_observationGroupInFlight=false;
+    qsizetype m_pendingObservationBytes=0,m_peakObservationFrames=0,m_peakObservationBytes=0;
+    quint64 m_observationGroups=0,m_observationFrames=0,m_observationFailures=0,m_observationOverflows=0,m_observationDeferredGroups=0,m_observationDeferredFrames=0;
     ObservationBoundaryPersister m_observationBoundaryPersister;
     qsizetype m_pendingObservationBoundaries=0;
     AlarmAnchorPersister m_alarmAnchorPersister;

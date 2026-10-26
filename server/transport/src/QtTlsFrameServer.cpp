@@ -15,6 +15,9 @@ QtTlsFrameConnection::QtTlsFrameConnection(QSslSocket *socket, QObject *parent)
     Q_ASSERT(socket && socket->isEncrypted()
              && !socket->peerCertificate().isNull());
     socket->setParent(this);
+    // Small durable receipts must not wait behind Nagle/delayed ACK traffic
+    // on the same connection as the point stream.
+    socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
     socket->setReadBufferSize(MaximumFrameBytes + 4);
     m_peerCertificateSha256 = QCryptographicHash::hash(
         socket->peerCertificate().toDer(), QCryptographicHash::Sha256).toHex();

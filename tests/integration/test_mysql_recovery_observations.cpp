@@ -105,7 +105,9 @@ void MySqlRecoveryObservationTests::transactionsOverlapTamperAndRoundTrip(){
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_recovery_observations_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable recovery-observations MySQL database required");
     MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
     const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";options.actor="recovery-observation-test";options.backupConfirmed=true;
+    qInfo()<<"RAW_TRANSACTION_PHASE migrations_begin";
     const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    qInfo()<<"RAW_TRANSACTION_PHASE migrations_complete";
     auto connected=MySqlRecoveryObservationRepository::connect(config,{});QVERIFY(connected);auto repo=connected.takeValue();
     QVERIFY(!repo->read(u"stream-1",std::numeric_limits<quint64>::max(),100));
     const auto missingStart=repo->persist("stream-1",{input(2)});QVERIFY(!missingStart);QCOMPARE(missingStart.error().diagnosticCode,QString("RECOVERY_OBSERVATION_CAPTURE_START_REQUIRED"));QVERIFY(repo->stream(u"stream-1"));QVERIFY(!repo->stream(u"stream-1").value());
@@ -121,12 +123,24 @@ void MySqlRecoveryObservationTests::transactionsOverlapTamperAndRoundTrip(){
     repo.reset();connected=MySqlRecoveryObservationRepository::connect(config,{});QVERIFY(connected);repo=connected.takeValue();const auto rows=repo->read(u"stream-1",0,100);QVERIFY(rows);QCOMPARE(rows.value(),QJsonArray({input(1,true),input(2),input(3)}));
     for(const auto &v:rows.value()){std::optional<QJsonObject> record;const auto b=project::RecoveryObservationPackageCodec::encode(v.toObject());QVERIFY(!b.isEmpty());QVERIFY(project::RecoveryObservationPackageCodec::decode(b,project::ProjectPackageImportMode::BackupRestore,&record));QVERIFY(record);QCOMPARE(*record,v.toObject());}
     // A late SQL fault must roll back both inserted rows and the stream head.
+    QJsonArray largeGroup;for(quint64 n=4;n<1028;++n)largeGroup.append(input(n));
+    qInfo()<<"RAW_TRANSACTION_PHASE fault_triggers_begin";
     const auto connectionName=QStringLiteral("recovery-observation-test-fixture");{
         auto db=QSqlDatabase::addDatabase("QMYSQL",connectionName);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);QVERIFY(db.open("root",{}));QSqlQuery q(db);
+        QVERIFY(q.exec("CREATE TRIGGER reject_observation_member BEFORE INSERT ON recovery_observation_inputs FOR EACH ROW SET NEW.payload_bytes=IF(NEW.sequence=515,NULL,NEW.payload_bytes)"));
+        QVERIFY(!repo->persist("stream-1",largeGroup));QCOMPARE(repo->read(u"stream-1",0,100).value().size(),3);QCOMPARE(repo->stream(u"stream-1").value()->nextSequence,quint64(4));
+        QVERIFY(q.exec("DROP TRIGGER reject_observation_member"));
+        qInfo()<<"RAW_TRANSACTION_PHASE member_fault_verified";
         QVERIFY(q.exec("CREATE TRIGGER reject_observation_head BEFORE UPDATE ON recovery_observation_streams FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated test rejection'"));
-        QVERIFY(!repo->persist("stream-1",{input(4),input(5)}));QCOMPARE(repo->read(u"stream-1",0,100).value().size(),3);QCOMPARE(repo->stream(u"stream-1").value()->nextSequence,quint64(4));
+        QVERIFY(!repo->persist("stream-1",largeGroup));QCOMPARE(repo->read(u"stream-1",0,100).value().size(),3);QCOMPARE(repo->stream(u"stream-1").value()->nextSequence,quint64(4));
         QVERIFY(q.exec("DROP TRIGGER reject_observation_head"));db.close();}
     QSqlDatabase::removeDatabase(connectionName);
+    const auto largeReceipt=repo->persist("stream-1",largeGroup);QVERIFY(largeReceipt);QCOMPARE(largeReceipt.value().nextSequence,quint64(1028));
+    const auto duplicatePrefix=repo->persist("stream-1",{input(4),input(5)});QVERIFY(duplicatePrefix);
+    QCOMPARE(duplicatePrefix.value().nextSequence,quint64(6));QCOMPARE(duplicatePrefix.value().checkpointId,largeReceipt.value().checkpointId);
+    auto excessive=largeGroup;excessive.append(input(1028));QVERIFY(!repo->persist("stream-1",excessive));
+    QCOMPARE(repo->stream(u"stream-1").value()->nextSequence,quint64(1028));
+    qInfo()<<"RAW_TRANSACTION_PHASE complete";
 }
 void MySqlRecoveryObservationTests::retentionGuardSerializesTwoRawNodesAndCalculatedHistory(){
     auto c=monoConfig();if(!c.databaseName.startsWith("powercommscada_recovery_observations_")||!c.databaseName.endsWith("_guard")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Explicit separate disposable guard-regression database required");
@@ -256,12 +270,13 @@ void MySqlRecoveryObservationTests::commitUnknownRequiresFreshConnection(){
     const bool committed=qEnvironmentVariable("POWERCOMMSCADA_TEST_OBSERVATION_COMMIT_MODE")=="after_commit";
     MySqlProbeConfig direct;direct.host="127.0.0.1";direct.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));direct.databaseName=database;direct.username="root";
     auto proxied=direct;proxied.port=quint16(proxy);auto connection=MySqlRecoveryObservationRepository::connect(proxied,{});QVERIFY(connection);auto repo=connection.takeValue();
-    const QString stream=committed?"fault-after-stream":"fault-before-stream";QJsonArray records{input(1,true),input(2)};
+    const QString stream=committed?"fault-after-stream":"fault-before-stream";QJsonArray records;for(quint64 n=1;n<=1024;++n)records.append(input(n,n==1));
     for(int i=0;i<records.size();++i){auto r=records[i].toObject();r["streamId"]=stream;auto c=r["context"].toObject();c["captureId"]=committed?"fault-after-capture":"fault-before-capture";r["context"]=c;records[i]=r;}
     const auto result=repo->persist(stream,records);QVERIFY(!result);QCOMPARE(result.error().code,DbErrorCode::CommitResultUnknown);
     QVERIFY(!repo->stream(stream));QVERIFY(!repo->read(stream,0,100)); // the original session is permanently closed
     auto fresh=MySqlRecoveryObservationRepository::connect(direct,{});QVERIFY(fresh);const auto state=fresh.value()->stream(stream);QVERIFY(state);QCOMPARE(bool(state.value()),committed);
-    const auto retry=fresh.value()->persist(stream,records);QVERIFY(retry);QCOMPARE(retry.value().nextSequence,quint64(3));const auto final=fresh.value()->read(stream,0,100);QVERIFY(final);QCOMPARE(final.value(),records);
+    const auto retry=fresh.value()->persist(stream,records);QVERIFY(retry);QCOMPARE(retry.value().nextSequence,quint64(1025));
+    QJsonArray final;for(quint64 after=0;after<1024;){const auto page=fresh.value()->read(stream,after,100);QVERIFY(page);QVERIFY(!page.value().isEmpty());for(const auto &v:page.value())final.append(v);after=page.value().last().toObject()["sequence"].toString().toULongLong();}QCOMPARE(final,records);
 }
 void MySqlRecoveryObservationTests::installationCommitUnknownUsesOriginalReceipt(){
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");const auto proxy=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVATION_PROXY_PORT");if(!database.startsWith("powercommscada_recovery_observations_")||!proxy)QSKIP("Explicit isolated installation COMMIT proxy required");

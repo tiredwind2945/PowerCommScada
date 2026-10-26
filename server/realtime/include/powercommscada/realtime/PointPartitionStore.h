@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <optional>
+#include <cstddef>
 
 namespace powercommscada::realtime {
 
@@ -59,6 +60,48 @@ struct PointPartitionBatch
     QVector<PointPartitionUpdate> updates;
 };
 
+namespace detail { struct PointPartitionState; struct PointPartitionBudget; }
+
+/// Immutable, cheap-to-copy root. Reads reconstruct only the requested points;
+/// no page address or mutable storage escapes this interface.
+class PointPartitionView final
+{
+public:
+    PointPartitionView() = default;
+    PointPartitionView(std::nullptr_t) {}
+    // Compatibility for injected readers and cold snapshot consumers.
+    PointPartitionView(std::shared_ptr<const PointPartitionSnapshot> snapshot);
+    PointPartitionView(std::shared_ptr<PointPartitionSnapshot> snapshot);
+    explicit operator bool() const noexcept;
+    const PointPartitionIdentity &identity() const;
+    const QString &snapshotId() const;
+    quint64 sessionEpoch() const;
+    quint64 nextSequence() const;
+    bool sequenceExhausted() const;
+    PartitionAvailability availability() const;
+    qsizetype pointCount() const;
+    const QHash<QString, quint64> &sourceGenerations() const;
+    std::optional<PointState> point(QStringView pointId) const;
+    bool readPoints(const QVector<QString> &ids, QVector<PointState> *points) const;
+    std::shared_ptr<const PointPartitionSnapshot> materializeSnapshot() const;
+
+private:
+    friend class PointPartitionStore;
+    explicit PointPartitionView(std::shared_ptr<const detail::PointPartitionState> state);
+    std::shared_ptr<const detail::PointPartitionState> m_state;
+    std::shared_ptr<const PointPartitionSnapshot> m_compatibilitySnapshot;
+};
+
+struct PointPartitionMetrics
+{
+    quint64 residentRoots = 0;
+    quint64 residentPages = 0;
+    quint64 copiedPages = 0;
+    quint64 lastCopiedPages = 0;
+    quint64 capacityRejections = 0;
+    quint64 materializations = 0;
+};
+
 /// 单个点值流分区的进程内状态。读者拿到不可变的版本视图；替换时在写锁内
 /// 一次交换整份快照，不会看到半数新点/半数旧点。旧视图仅代表读取时刻。
 /// 不持久化，也不负责会话授权和数据订阅。
@@ -67,6 +110,13 @@ class PointPartitionStore final
 public:
     static constexpr qsizetype MaximumPoints = 4096;
     static constexpr qsizetype MaximumSourceBindings = 4096;
+    static constexpr qsizetype SlotsPerPage = 64;
+    // Retained versions are bounded independently of the current point count.
+    // One extra root is reserved for markStale even when readers exhaust roots.
+    static constexpr qsizetype MaximumResidentRoots = 256;
+    static constexpr qsizetype MaximumResidentPages = 4096;
+
+    PointPartitionStore();
 
     bool installSnapshot(PointPartitionSnapshot candidate,
                          QString *error = nullptr);
@@ -75,13 +125,17 @@ public:
     bool restoreStale(PointPartitionSnapshot candidate,
                       QString *error = nullptr);
     bool applyUpdates(PointPartitionBatch batch, QString *error = nullptr);
+    PointPartitionView readView() const;
     std::shared_ptr<const PointPartitionSnapshot> readSnapshot() const;
+    PointPartitionMetrics metrics() const;
     void markStale();
     void clear();
 
 private:
     mutable QReadWriteLock m_lock;
-    std::shared_ptr<const PointPartitionSnapshot> m_snapshot;
+    std::shared_ptr<detail::PointPartitionBudget> m_budget;
+    std::shared_ptr<const detail::PointPartitionState> m_state;
+    mutable std::shared_ptr<const PointPartitionSnapshot> m_materialized;
 };
 
 }  // namespace powercommscada::realtime

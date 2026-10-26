@@ -45,6 +45,10 @@ struct RuntimeModelValidation
     QString diagnosticCode;
 };
 
+struct InputBindingProjectionCacheMetrics {
+    quint64 entries=0, chargedBytes=0, hits=0, misses=0, evictions=0;
+};
+
 class IRuntimeModelValidator
 {
 public:
@@ -63,6 +67,7 @@ public:
     // input extension. It grants no raw point stream or acquisition identity.
     bool inputBindings(QByteArrayView input, QHash<QString, PublishedInputBinding> *output,
                        QString *error = nullptr) const;
+    static InputBindingProjectionCacheMetrics inputBindingCacheMetrics();
     bool catalogMetadata(QByteArrayView input, RuntimeCatalogModelMetadata *output,
                          QString *error = nullptr) const;
     RuntimeModelValidation validate(QByteArrayView modelJson) const override;

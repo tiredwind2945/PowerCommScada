@@ -63,18 +63,18 @@ transport::HttpResponse error(const transport::HttpRequest &request,
     return session_http::publicError(request, status, std::move(code), std::move(message));
 }
 
-QJsonObject stateJson(const realtime::PointPartitionSnapshot &snapshot,
+QJsonObject stateJson(const realtime::PointPartitionView &snapshot,
                       const realtime::PointState &point)
 {
     return {{QStringLiteral("schemaVersion"), 1},
-            {QStringLiteral("projectId"), snapshot.identity.projectId},
-            {QStringLiteral("nodeId"), snapshot.identity.nodeId},
-            {QStringLiteral("instanceId"), snapshot.identity.instanceId},
-            {QStringLiteral("configRevision"), snapshot.identity.configRevision},
-            {QStringLiteral("streamId"), snapshot.identity.streamId},
-            {QStringLiteral("sessionEpoch"), QString::number(snapshot.sessionEpoch)},
-            {QStringLiteral("nextSequence"), QString::number(snapshot.nextSequence)},
-            {QStringLiteral("availability"), snapshot.availability
+            {QStringLiteral("projectId"), snapshot.identity().projectId},
+            {QStringLiteral("nodeId"), snapshot.identity().nodeId},
+            {QStringLiteral("instanceId"), snapshot.identity().instanceId},
+            {QStringLiteral("configRevision"), snapshot.identity().configRevision},
+            {QStringLiteral("streamId"), snapshot.identity().streamId},
+            {QStringLiteral("sessionEpoch"), QString::number(snapshot.sessionEpoch())},
+            {QStringLiteral("nextSequence"), QString::number(snapshot.nextSequence())},
+            {QStringLiteral("availability"), snapshot.availability()
                 == realtime::PartitionAvailability::Current
                     ? QStringLiteral("current") : QStringLiteral("stale")},
             {QStringLiteral("point"), pointStateJson(point)}};
@@ -218,7 +218,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
                 return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                              QStringLiteral("无权读取请求点集"));
         }
-        QHash<QString, std::shared_ptr<const realtime::PointPartitionSnapshot>> snapshots;
+        QHash<QString, realtime::PointPartitionView> snapshots;
         QJsonArray output;
         for (const auto &reference : query.points) {
             if (!snapshots.contains(reference.nodeId))
@@ -228,14 +228,15 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
                              {QStringLiteral("pointId"), reference.pointId},
                              {QStringLiteral("availability"), QStringLiteral("unavailable")},
                              {QStringLiteral("state"), QJsonValue::Null}};
-            if (snapshot && snapshot->identity.projectId == query.projectId
-                && snapshot->identity.nodeId == reference.nodeId
-                && snapshot->points.contains(reference.pointId)) {
-                item.insert(QStringLiteral("availability"), snapshot->availability
+            const auto point = snapshot.point(reference.pointId);
+            if (snapshot && snapshot.identity().projectId == query.projectId
+                && snapshot.identity().nodeId == reference.nodeId
+                && point.has_value()) {
+                item.insert(QStringLiteral("availability"), snapshot.availability()
                     == realtime::PartitionAvailability::Current
                         ? QStringLiteral("current") : QStringLiteral("stale"));
                 item.insert(QStringLiteral("state"),
-                    stateJson(*snapshot, snapshot->points.value(reference.pointId)));
+                    stateJson(snapshot, *point));
             }
             output.push_back(item);
         }

@@ -31,12 +31,12 @@ PointCheckpointService::~PointCheckpointService()
 }
 
 bool PointCheckpointService::submit(
-    std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot)
+    realtime::PointPartitionView snapshot)
 {
-    if (!snapshot || snapshot->availability != realtime::PartitionAvailability::Current)
+    if (!snapshot || snapshot.availability() != realtime::PartitionAvailability::Current)
         return false;
-    const QString key = snapshot->identity.projectId + QChar{0x1f}
-        + snapshot->identity.nodeId;
+    const QString key = snapshot.identity().projectId + QChar{0x1f}
+        + snapshot.identity().nodeId;
     QMutexLocker lock(&m_mutex);
     if (m_stopping) return false;
     if (m_pending.contains(key)) {
@@ -69,7 +69,7 @@ void PointCheckpointService::drain()
     QHash<QString, std::chrono::steady_clock::time_point> nextWrites;
     while (true) {
         QString key;
-        std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot;
+        realtime::PointPartitionView snapshot;
         {
             QMutexLocker lock(&m_mutex);
             if (m_stopping && std::chrono::steady_clock::now() >= m_stopDeadline) {
@@ -106,7 +106,8 @@ void PointCheckpointService::drain()
             m_inFlightKey = key;
         }
         realtime::PointCheckpoint checkpoint;
-        const bool encoded = realtime::makePointCheckpoint(*snapshot, &checkpoint);
+        const auto materialized = snapshot.materializeSnapshot();
+        const bool encoded = materialized && realtime::makePointCheckpoint(*materialized, &checkpoint);
         const bool persisted = encoded && m_persist && m_persist(checkpoint);
         if (persisted) {
             QMutexLocker lock(&m_mutex);

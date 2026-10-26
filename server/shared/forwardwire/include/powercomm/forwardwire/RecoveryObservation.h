@@ -7,7 +7,14 @@
 namespace PowerComm::ForwardWire::Recovery {
 inline constexpr qsizetype MaximumRecordBytes=64*1024;
 inline constexpr qsizetype MaximumBatchBytes=1024*1024;
-inline constexpr qsizetype MaximumBatchRecords=100;
+inline constexpr qsizetype MaximumBatchRecords=1024;
+inline constexpr qsizetype MaximumInFlightFrames=4;
+inline constexpr qsizetype MaximumInFlightBytes=4*MaximumBatchBytes;
+inline constexpr qsizetype MaximumPendingFrames=16;
+inline constexpr qsizetype MaximumPendingBytes=16*MaximumBatchBytes;
+inline constexpr int GroupWaitMilliseconds=5;
+inline constexpr qsizetype MaximumDeferredStreams=64;
+inline const QString TransportCapability=QStringLiteral("recoveryObservationTransportV2");
 inline bool keys(const QJsonObject &o,std::initializer_list<const char*> names) {
     if(o.size()!=qsizetype(names.size()))return false;
     for(const auto name:names)if(!o.contains(QLatin1StringView(name)))return false;
@@ -120,14 +127,25 @@ inline bool batch(const QJsonObject &o){
         ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationBatch")||!uint64(o["sessionEpoch"])||!o["records"].isArray())return false;
     for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId"})if(!identifier(o[k].toString()))return false;
     const auto rows=o["records"].toArray();if(rows.isEmpty()||rows.size()>MaximumBatchRecords||encode(o).size()>MaximumBatchBytes)return false;quint64 next=0;
+    const auto expectedContext=rows.first().toObject()["context"].toObject();
     for(const auto &v:rows){if(!v.isObject()||!record(v.toObject()))return false;const auto r=v.toObject(),c=r["context"].toObject();const auto n=r["sequence"].toString().toULongLong();
-        if(r["schemaVersion"]!=o["schemaVersion"]||r["streamId"]!=o["streamId"]||c["projectId"]!=o["projectId"]||c["nodeId"]!=o["nodeId"]||n==std::numeric_limits<quint64>::max()||(next&&n!=next))return false;next=n+1;}
+        if(c!=expectedContext||r["schemaVersion"]!=o["schemaVersion"]||r["streamId"]!=o["streamId"]||c["projectId"]!=o["projectId"]||c["nodeId"]!=o["nodeId"]||n==std::numeric_limits<quint64>::max()||(next&&n!=next))return false;next=n+1;}
     return true;
 }
 inline QJsonObject receipt(const QJsonObject &batch,const QString &checkpoint,quint64 next){auto o=batch;o.remove("records");o["messageType"]="RecoveryObservationAck";o["nextSequence"]=QString::number(next);o["checkpointId"]=checkpoint;o["level"]="locallyPersisted";return o;}
 inline bool ack(const QJsonObject &o){if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","nextSequence","checkpointId","level"})
     ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationAck")||o["level"]!=QJsonValue("locallyPersisted")||!uint64(o["sessionEpoch"])||!uint64(o["nextSequence"]))return false;
     for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId","checkpointId"})if(!identifier(o[k].toString()))return false;return true;}
+inline QJsonObject deferred(QJsonObject envelope){
+    for(const auto k:{"records","nextSequence","checkpointId","level"})envelope.remove(k);
+    envelope["messageType"]="RecoveryObservationDeferred";envelope["reason"]="publishedSourceUnavailable";return envelope;
+}
+inline bool validDeferred(const QJsonObject &o){
+    if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","reason"})
+        ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))
+        ||o["messageType"]!=QJsonValue("RecoveryObservationDeferred")||o["reason"]!=QJsonValue("publishedSourceUnavailable")||!uint64(o["sessionEpoch"]))return false;
+    for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId"})if(!identifier(o[k].toString()))return false;return true;
+}
 inline bool cursor(const QJsonObject &c){return keys(c,{"streamId","context","nextSequence","lastStoreSequence","storeThroughSequence","monotonicNanos"})&&identifier(c["streamId"].toString())&&context(c["context"].toObject())&&uint64(c["nextSequence"])&&uint64(c["lastStoreSequence"],false)&&uint64(c["storeThroughSequence"],false)&&uint64(c["monotonicNanos"],false)&&c["storeThroughSequence"].toString().toULongLong()>=c["lastStoreSequence"].toString().toULongLong();}
 inline bool boundary(const QJsonObject &o){
     if(!keys(o,{"protocolVersion","schemaVersion","messageType","boundaryId","anchorId","projectId","nodeId","instanceId","configRevision","sessionEpoch","pointStreamId","snapshotId","snapshotChunksSha256","cursor"})

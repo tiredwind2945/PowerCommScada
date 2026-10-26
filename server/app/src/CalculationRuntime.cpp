@@ -147,16 +147,16 @@ void CalculationRuntime::refreshBaselines(){
         for(const auto &node:nodes){
             const auto snapshot=m_reader?m_reader(node,config.projectId):nullptr;
             const auto key=config.projectId+QLatin1Char('/')+node;
-            if(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current
-                ||snapshot->identity.configRevision!=config.revisionId){
+            if(!snapshot||snapshot.availability()!=realtime::PartitionAvailability::Current
+                ||snapshot.identity().configRevision!=config.revisionId){
                 for(auto &sample:m_inputs[config.projectId])if(sample.nodeId==node)sample.current=false;
                 if(m_baselines.remove(key))if(const auto fence=m_executionFences.value(config.projectId))fence->store(false);
                 m_baselineNext.remove(key);calculate(config.projectId);continue;}
-            auto identity=snapshot->identity.instanceId+QLatin1Char('/')+snapshot->identity.streamId
-                +QLatin1Char('/')+QString::number(snapshot->sessionEpoch)+QLatin1Char('/')+snapshot->snapshotId;
+            auto identity=snapshot.identity().instanceId+QLatin1Char('/')+snapshot.identity().streamId
+                +QLatin1Char('/')+QString::number(snapshot.sessionEpoch())+QLatin1Char('/')+snapshot.snapshotId();
             for(const auto &definition:config.definitions)for(const auto &input:definition.inputs)
-                if(input.nodeId==node){const auto point=snapshot->points.constFind(input.pointId);
-                    identity+=QLatin1Char('/')+input.pointId+QLatin1Char(':')+(point==snapshot->points.cend()?QStringLiteral("missing"):QString::number(point->sourceGeneration));}
+                if(input.nodeId==node){const auto point=snapshot.point(input.pointId);
+                    identity+=QLatin1Char('/')+input.pointId+QLatin1Char(':')+(!point?QStringLiteral("missing"):QString::number(point->sourceGeneration));}
             if(m_baselines.value(key)==identity)continue;
             const auto oldFence=m_executionFences.value(config.projectId);
             if(m_baselines.contains(key)||!oldFence||!oldFence->load()){
@@ -164,12 +164,12 @@ void CalculationRuntime::refreshBaselines(){
                 m_executionFences.insert(config.projectId,std::make_shared<std::atomic_bool>(true));
                 m_projectExecutions.insert(config.projectId,QUuid::createUuid().toString(QUuid::WithoutBraces));
             }
-            m_baselines[key]=identity;m_baselineNext[key]=snapshot->nextSequence;m_baselineProjects.insert(config.projectId);
+            m_baselines[key]=identity;m_baselineNext[key]=snapshot.nextSequence();m_baselineProjects.insert(config.projectId);
             for(const auto &definition:config.definitions)for(const auto &input:definition.inputs){
-                if(input.nodeId!=node)continue;const auto found=snapshot->points.constFind(input.pointId);
-                if(found==snapshot->points.cend()){m_inputs[config.projectId].remove(input.pointId);continue;}
+                if(input.nodeId!=node)continue;const auto found=snapshot.point(input.pointId);
+                if(!found){m_inputs[config.projectId].remove(input.pointId);continue;}
                 m_inputs[config.projectId].insert(input.pointId,{found->value,found->quality,config.revisionId,node,
-                    snapshot->identity.streamId,found->sourceGeneration,snapshot->nextSequence,m_clock.elapsed(),true,
+                    snapshot.identity().streamId,found->sourceGeneration,snapshot.nextSequence(),m_clock.elapsed(),true,
                     found->sourceTime,found->receivedTime,true});
             }
         }
@@ -204,12 +204,13 @@ void CalculationRuntime::drain(){
         if(config==m_configs.cend()||config->revisionId!=batch.identity.configRevision)continue;
         if(!m_admit||!m_admit(config->projectId,config->revisionId))continue;
         const auto current=m_reader?m_reader(batch.identity.nodeId,config->projectId):nullptr;
-        if(!current||current->availability!=realtime::PartitionAvailability::Current
-            ||current->identity.projectId!=batch.identity.projectId||current->identity.nodeId!=batch.identity.nodeId
-            ||current->identity.instanceId!=batch.identity.instanceId||current->identity.configRevision!=batch.identity.configRevision
-            ||current->identity.streamId!=batch.identity.streamId||current->sessionEpoch!=batch.sessionEpoch
-            ||!current->points.contains(update.point.pointId)
-            ||current->points[update.point.pointId].sourceGeneration!=update.point.sourceGeneration)continue;
+        const auto currentPoint=current.point(update.point.pointId);
+        if(!current||current.availability()!=realtime::PartitionAvailability::Current
+            ||current.identity().projectId!=batch.identity.projectId||current.identity().nodeId!=batch.identity.nodeId
+            ||current.identity().instanceId!=batch.identity.instanceId||current.identity().configRevision!=batch.identity.configRevision
+            ||current.identity().streamId!=batch.identity.streamId||current.sessionEpoch()!=batch.sessionEpoch
+            ||!currentPoint
+            ||currentPoint->sourceGeneration!=update.point.sourceGeneration)continue;
         const auto baselineKey=config->projectId+QLatin1Char('/')+batch.identity.nodeId;
         if(!m_baselineNext.contains(baselineKey)||update.sequence<m_baselineNext.value(baselineKey))continue;
         const auto previous=m_inputs.value(config->projectId).value(update.point.pointId);
@@ -245,13 +246,13 @@ QVector<CalculatedPointView> CalculationRuntime::preview(const rules::Calculatio
     QHash<QString,rules::CalculationObservation> inputs;QString inputRevision;
     for(const auto &definition:draft.definitions)for(const auto &input:definition.inputs){
         if(input.nodeId.isEmpty())continue;const auto snapshot=m_reader?m_reader(input.nodeId,draft.projectId):nullptr;
-        if(!snapshot||snapshot->availability!=realtime::PartitionAvailability::Current||!m_admit
-            ||!m_admit(draft.projectId,snapshot->identity.configRevision))continue;
-        if(inputRevision.isEmpty())inputRevision=snapshot->identity.configRevision;
-        if(inputRevision!=snapshot->identity.configRevision)continue;
-        const auto found=snapshot->points.constFind(input.pointId);if(found==snapshot->points.cend())continue;
-        inputs.insert(input.pointId,{found->value,found->quality,inputRevision,input.nodeId,snapshot->identity.streamId,
-            found->sourceGeneration,snapshot->nextSequence,m_clock.elapsed(),true,found->sourceTime,found->receivedTime,true});
+        if(!snapshot||snapshot.availability()!=realtime::PartitionAvailability::Current||!m_admit
+            ||!m_admit(draft.projectId,snapshot.identity().configRevision))continue;
+        if(inputRevision.isEmpty())inputRevision=snapshot.identity().configRevision;
+        if(inputRevision!=snapshot.identity().configRevision)continue;
+        const auto found=snapshot.point(input.pointId);if(!found)continue;
+        inputs.insert(input.pointId,{found->value,found->quality,inputRevision,input.nodeId,snapshot.identity().streamId,
+            found->sourceGeneration,snapshot.nextSequence(),m_clock.elapsed(),true,found->sourceTime,found->receivedTime,true});
     }
     auto configuration=draft;if(!inputRevision.isEmpty())configuration.revisionId=inputRevision;
     const auto results=rules::Calculations::evaluate(configuration,inputs,m_clock.elapsed(),utcNow());
