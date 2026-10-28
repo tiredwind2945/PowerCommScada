@@ -2,7 +2,7 @@ export const sections = Object.freeze({users: '用户账号', roles: '角色权�
 export const readActions = Object.freeze({users: 'listUsers', roles: 'listRoles', bindings: 'listBindings', systems: 'listSystems', audit: 'listAudit', permissions: 'listPermissions', sessions: 'listSessions', access: 'viewAccess', memberCandidate: 'lookupMemberCandidate'});
 export const scopeNames = Object.freeze({project: '整个工程', station: '站点', area: '区域', equipment: '设备', point: '逻辑点'});
 export const subjectNames = Object.freeze({human_user: '用户', system: '系统主体'});
-export const accessStates = Object.freeze({effective: '当前有效', disabled: '已停用', not_yet_valid: '尚未生效', expired: '已到期', password_change_required: '首次改密待完成'});
+export const accessStates = Object.freeze({effective: '当前有效', disabled: '已停用', not_yet_valid: '尚未生效', expired: '已到期'});
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(value);
 export const validScopeId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value);
 export const validVersion = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;

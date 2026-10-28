@@ -362,17 +362,20 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     }
     if (settings.bootstrapDefaultAdministrator
         && !installedAdministrator) {
-        auto initialPassword = secrets->resolve(settings.bootstrapInitialPasswordSecretRef);
-        if (!initialPassword.succeeded()) {
-            if (error) *error = QStringLiteral("管理员引导口令 SecretRef 无法解析");
-            return nullptr;
+        QString bootstrapPassword = QStringLiteral("admin123");
+        if (!settings.bootstrapInitialPasswordSecretRef.isEmpty()) {
+            auto initialPassword = secrets->resolve(settings.bootstrapInitialPasswordSecretRef);
+            if (!initialPassword.succeeded()) {
+                if (error) *error = QStringLiteral("管理员引导口令 SecretRef 无法解析");
+                return nullptr;
+            }
+            bootstrapPassword = QString::fromUtf8(initialPassword.value->bytes());
+            if (!settings.passwordPolicy.accepts(bootstrapPassword, u"admin")) {
+                if (error) *error = QStringLiteral("管理员引导口令不满足统一密码策略");
+                return nullptr;
+            }
         }
-        QString bootstrapPassword = QString::fromUtf8(initialPassword.value->bytes());
         ScopedStringWipe bootstrapPasswordWipe(bootstrapPassword);
-        if (!settings.passwordPolicy.accepts(bootstrapPassword,u"admin")) {
-            if (error) *error = QStringLiteral("管理员引导口令不满足统一密码策略");
-            return nullptr;
-        }
         identity::PasswordHashCreation bootstrapHash = hasher.create(
             bootstrapPassword, peppers);
         if (!bootstrapHash.succeeded()) {
@@ -394,7 +397,7 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
             qCWarning(lcIdentityBootstrap).noquote()
                 << QStringLiteral(
                        "已创建缺失的默认管理员和待激活默认工程；"
-                       "首次登录只能修改引导口令，完成后重新登录");
+                       "可以使用初始化口令登录");
         }
         const auto verifiedAdministrator =
             identities.value()->findForLogin(QStringLiteral("admin"));
@@ -407,13 +410,6 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     }
     if(installedAdministrator&&!existingDefaultAdministrator.value().has_value()) {
         if(error)*error=QStringLiteral("管理员凭据缺失，请停止实例后执行受控离线恢复");return nullptr;
-    }
-    if (existingDefaultAdministrator.value().has_value()
-        && !existingDefaultAdministrator.value()->user.passwordChangeRequired
-        && hasher.verify(u"admin123",existingDefaultAdministrator.value()->password,peppers)
-            == identity::PasswordVerification::Match) {
-        if (error) *error = QStringLiteral("检测到历史默认管理员口令；请停止服务后执行受控离线恢复");
-        return nullptr;
     }
     QString dummyPassword =
         QUuid::createUuid().toString(QUuid::WithoutBraces)

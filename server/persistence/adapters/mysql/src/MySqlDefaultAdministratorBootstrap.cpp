@@ -270,7 +270,7 @@ MySqlDefaultAdministratorBootstrap::ensure(
                     "INSERT INTO iam_users "
                     "(user_id, username, username_normalized, display_name, enabled, "
                     "password_change_required, authz_version, row_version, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 1, 1, 2, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"),
+                    "VALUES (?, ?, ?, ?, 1, 0, 2, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"),
                 {kUserId, kUsername, candidate.user.normalizedUsername,
                  candidate.user.displayName},
                 &writeError, QStringLiteral("无法创建默认管理员用户"),
@@ -323,7 +323,7 @@ MySqlDefaultAdministratorBootstrap::ensure(
             event.action=QStringLiteral("identity.bootstrap");event.subjectType=QStringLiteral("human_user");
             event.subjectId=kUserId;event.outcome=QStringLiteral("success");event.occurredAtUtc=QDateTime::currentDateTimeUtc();
             event.context.sourceId=QStringLiteral("installation");event.context.reasonCode=QStringLiteral("INITIAL_ADMINISTRATOR_SETUP");
-            event.details.insert(QStringLiteral("passwordChangeRequired"),true);
+            event.details.insert(QStringLiteral("passwordChangeRequired"),false);
             const auto saved=appendAuditWithinTransaction(database,event);
             if (!saved) { written=false;writeError=saved.error(); }
         }

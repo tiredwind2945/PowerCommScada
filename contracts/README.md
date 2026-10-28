@@ -98,7 +98,7 @@ contracts/
 | 登录请求 | `http/v1/auth-login-request.schema.json` | `POST /api/v1/auth/login` 已注册；严格 JSON/Origin/Cookie 边界已实现 | `tests/unit/test_authentication_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 登录成功与当前会话 | `http/v1/auth-session.schema.json` | 登录与 `GET /api/v1/auth/me` 已实现；含工作区、期限、授权版本和 CSRF 令牌 | `tests/unit/test_authorization.cpp`、`tests/unit/test_session.cpp`、`tests/unit/test_authentication_service.cpp`、`tests/unit/test_session_service.cpp`、`tests/unit/test_authentication_http_api.cpp` |
 | 退出响应 | `http/v1/auth-logout-response.schema.json` | 幂等退出响应及 Cookie 失效语义 | `tests/unit/test_authentication_http_api.cpp` |
-| 自助改密 | `http/v1/auth-password-change-request.schema.json`、`http/v1/auth-password-change-response.schema.json` | `POST /api/v1/auth/password`；当前会话、同源、CSRF、旧密码与 `identity.password.change_self` 或 `iam.user.manage` 授权；需要首次改密的受限会话可仅修改自己的临时密码；密码计算后重新核验当前会话/权限，成功后所有会话失效 | `tests/integration/test_mysql_probe.cpp` |
+| 自助改密 | `http/v1/auth-password-change-request.schema.json`、`http/v1/auth-password-change-response.schema.json` | `POST /api/v1/auth/password`；当前会话、同源、CSRF、旧密码与 `identity.password.change_self` 或 `iam.user.manage` 授权；密码计算后重新核验当前会话/权限，成功后所有会话失效 | `tests/integration/test_mysql_probe.cpp` |
 | 工程范围用户查询 | `http/v1/iam-user-lookup-query.schema.json`、`http/v1/iam-user-lookup-response.schema.json` | `GET /api/v1/iam/users?projectId=…&userId=…`；同一有效项目范围绑定需有 `iam.user.read`，另须同工程至少一个工作区入口权限，目标用户也须在该工程有有效绑定；不返回密码摘要 | `tests/unit/test_identity_administration.cpp`、`tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 工程用户目录 | `http/v1/iam-user-directory-query.schema.json`、`http/v1/iam-user-directory-response.schema.json` | `GET /api/v1/iam/users?projectId=…&limit=…&afterUserId=…`；同一工程级 `iam.user.read` 授权，另须同工程至少一个工作区入口权限，按 userId 键集分页，默认 20/最多 100 条；不返回密码摘要 | `tests/unit/test_identity_administration.cpp`、`tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 授权工程目录 | `http/v1/project-directory-query.schema.json`、`http/v1/project-directory-response.schema.json` | `GET /api/v1/projects?limit=…&afterProjectId=…`；逐次会话复核，仅列出同一有效工程级绑定具有 `project.read` 的工程，按 projectId 键集分页，默认 20/最多 100 条 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
@@ -409,7 +409,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 ## 身份管理与审计增量（2026-10-13）
 
-用户创建/停用、角色权限与作用范围、系统主体登记、持久身份审计查询及有界 CSV 导出使用 [iam-administration v1](http/v1/iam-administration.md) 与 query/request/response schema。管理写入事务绑定审计、CAS 和授权版本；首次改密会话只开放自己的改密路径。工程包新增目录关系、系统主体和完整备份审计记录参与器；普通导入禁用并清除系统信任绑定，登录会话不可恢复。
+用户创建/停用、角色权限与作用范围、系统主体登记、持久身份审计查询及有界 CSV 导出使用 [iam-administration v1](http/v1/iam-administration.md) 与 query/request/response schema。管理写入事务绑定审计、CAS 和授权版本；不强制首次改密。工程包新增目录关系、系统主体和完整备份审计记录参与器；普通导入禁用并清除系统信任绑定，登录会话不可恢复。
 
 ## 中心转发配置增量（2026-10-13）
 

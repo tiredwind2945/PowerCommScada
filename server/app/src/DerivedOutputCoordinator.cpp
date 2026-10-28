@@ -32,7 +32,7 @@ DerivedOutputCoordinator::Loader createMySqlDerivedOutputLoader(const AppConfig:
             if(!grants.contains(artifact.actorUserId)){
                 auto user=identities.value()->findById(artifact.actorUserId);auto auth=authorizations.value()->loadForHumanUser(artifact.actorUserId);
                 if(!user||!auth)return unavailable();
-                if(!user.value()||!user.value()->user.enabled||user.value()->user.passwordChangeRequired||user.value()->user.authzVersion!=auth.value().authzVersion)continue;
+                if(!user.value()||!user.value()->user.enabled||user.value()->user.authzVersion!=auth.value().authzVersion)continue;
                 grants.insert(artifact.actorUserId,auth.takeValue());
             }
             for(const auto &entry:extension.toObject()["routes"].toArray()){

@@ -350,9 +350,9 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
         errors->append(QStringLiteral(
             "启用 identity 时必须配置 identity.allowedOrigins"));
     }
-    if (config->identity.bootstrapDefaultAdministrator
+    if (!config->identity.bootstrapInitialPasswordSecretRef.isEmpty()
         && !EnvironmentSecretProvider::isValidReference(config->identity.bootstrapInitialPasswordSecretRef))
-        errors->append(QStringLiteral("启用管理员引导时必须配置有效的 identity.bootstrapInitialPasswordSecretRef"));
+        errors->append(QStringLiteral("identity.bootstrapInitialPasswordSecretRef 必须是有效的 SecretRef"));
     if (!mysqlValue.isObject())
         errors->append(QStringLiteral("启用 identity 时必须配置 identity.mysql"));
     if (config->identity.mysql.host.isEmpty()

@@ -350,7 +350,7 @@ Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或�
 | 阶段 | 出口 | 当前状态 |
 | --- | --- | --- |
 | M0 复用与基线 | 外部库真实构建/最小收发、技术基线、分模块前置门槛 | Core/App 模拟回归完成；完整 Foundation、真实互操作与决策门待完成 |
-| M1 集成底座 | 统一登录、Forward 服务化/纳管、单库与真实只读链路 | health、登录/me/退出/改密、授权工程目录、工程范围用户查询和分页目录、密码摘要、认证/会话编排、有界身份工作线程、SecretRef/MySQL 组合根及 MySQL Project/Identity/Authorization/Session 首切片已完成；用户创建/启停、角色与范围、系统主体登记、身份审计查询/导出及首次改密受限会话已补入；跨库身份恢复、共享限流和完整纳管仍待验收 |
+| M1 集成底座 | 统一登录、Forward 服务化/纳管、单库与真实只读链路 | health、登录/me/退出/改密、授权工程目录、工程范围用户查询和分页目录、密码摘要、认证/会话编排、有界身份工作线程、SecretRef/MySQL 组合根及 MySQL Project/Identity/Authorization/Session 首切片已完成；用户创建/启停、角色与范围、系统主体登记、身份审计查询/导出已补入；跨库身份恢复、共享限流和完整纳管仍待验收 |
 | M2 单机 SCADA | 三工作区、基本组态、告警/SOE/历史、受控操作、完整包与独立激活 | 已实现并分批验证统一Web、工程配置、固定辅控页面、告警/SOE/历史、隔离受控执行及模板/计算/恢复/治理首版；完整实例live恢复与独立激活等出口未关闭，控制默认关闭 |
 | M3 三数据库 | 实库 Repository 语义与全部九种迁移组合 | 当前延后；MySQL 先行，KingbaseES/DM 只保留接口且不得宣称支持 |
 | M4 大容量 | 显式分区、声明负载与恢复测试 | 待验证，不包含自动主备承诺 |
@@ -405,7 +405,7 @@ ctest --preset windows-debug
 
 统一构建默认启用 Framework/app 运行模型校验器，与 Forward 共用一次解析的外部依赖。通过 `POWERCOMMFRAMEWORK_SOURCE_DIR` 指定外部 Framework 源码，或将该路径设为空、通过 `CMAKE_PREFIX_PATH` 使用同一 Qt 6 构建的 `PowerCommApp` 安装包。校验器目前只接受 Framework/app 编码器的规范字节，并执行静态校验和无外部资源预检；显式关闭校验器时明确拒绝模型，待授权任务不能开始准备。
 
-身份组合根示例见 `config/server.identity.example.json`。示例只保存 `env:` SecretRef，不保存数据库口令或 pepper；部署进程启动前必须由环境提供对应值。经明确授权使用 MySQL 空口令时，将 `identity.mysql.allowEmptyPassword` 设为 `true` 并删除 `passwordSecretRef`，两者不能同时设置；pepper 仍必须通过非空 SecretRef 提供。启用 identity 时必须配置精确的 `allowedOrigins`，并强制监听回环地址，由同机 HTTPS 入口代理后再供浏览器访问。启动后访问 `/login`。管理员引导缺省关闭；仅当显式设置 `bootstrapDefaultAdministrator=true`、配置 `bootstrapInitialPasswordSecretRef=env:...` 且库中不存在 `admin` 时，服务端以单事务创建初始管理员、待激活默认工程和工程范围绑定。初始口令须通过口令策略，首次登录只能改密，成功后撤销全部会话并要求重新登录；已有 `admin` 绝不覆盖。遗留已知弱口令不能继续启动服务，须停服后使用有审计的本机恢复命令，具体步骤见 [用户管理与审计实施记录](docs/architecture/用户管理与审计实施记录.md)。
+身份组合根示例见 `config/server.identity.example.json`。数据库口令和 pepper 通过 `env:` SecretRef 提供，启用身份服务时须配置准确的 `allowedOrigins` 并监听回环地址。启用 `bootstrapDefaultAdministrator` 且库中没有 `admin` 时，服务以单事务创建默认管理员及待激活工程，默认账号和口令为 `admin / admin123`；也可通过 `bootstrapInitialPasswordSecretRef` 指定符合口令策略的初始口令。已有账号及密码不会被覆盖。登录后无需强制修改密码，可选择采集转发、辅控系统或集控系统；业务后续流程尚未定义。
 
 Forward TLS 入口默认关闭。隔离测试时可在启动配置中显式设置
 `forwardIngress.enabled=true`、`listenAddress`、`port`、
@@ -421,7 +421,7 @@ Welcome 仅向相应节点给出该修订；未发布或禁用的工程仍为空
 
 本地已完成构建并准备好 `config/local/mysql-test.ps1` 与 `config/local/server.identity.json` 后，也可直接双击根目录的 `start-server.bat`。脚本会加载本地 MySQL 配置、补齐 Qt/MySQL 运行库路径并以前台方式启动服务；按 `Ctrl+C` 停止。脚本中的默认 pepper 只用于本机开发，正式部署必须通过环境变量注入独立密钥。
 
-示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；没有自定义配置时，它会在现有本机 MySQL 中创建独立项目库和账号、生成本地密钥并运行版本化迁移，详见 [本地启动说明](install/README.md)。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie（Linux 一键启动的局域网 HTTP 预览显式启用无 Secure 前缀 Cookie）；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。身份管理增量现提供可查询的持久认证与管理审计、工程范围用户/角色/系统主体管理及首次改密受限会话；接口、迁移与验证边界见 [用户管理与审计实施记录](docs/architecture/用户管理与审计实施记录.md)。共享限流、完整工程包任务、所有业务模块审计接入及跨库恢复仍待验收。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
+示例默认监听 `127.0.0.1:8000`。Linux 可执行 `./install/start-server.sh` 前台启动；没有自定义配置时，它会在现有本机 MySQL 中创建独立项目库和账号、生成本地密钥并运行版本化迁移，详见 [本地启动说明](install/README.md)。身份 HTTP 边界已严格解析 v1 JSON，登录、退出和改密要求精确 Origin，使用 `Secure + HttpOnly + SameSite=Strict` 的最小路径 Cookie（Linux 一键启动的局域网 HTTP 预览显式启用无 Secure 前缀 Cookie）；CSRF 令牌由高熵会话令牌单向派生、在登录/me 响应中返回并通过 `X-CSRF-Token` 回传，原始会话令牌不进入 JSON、日志或数据库。`login/me/logout/password` 均通过有界身份线程访问 MySQL，`me` 逐次复核用户、期限、撤销状态和 `authzVersion`，退出幂等撤销。内置 Web shell 不保存口令或令牌到 localStorage，工作区入口只使用服务端的 `availableWorkspaces`。专用 MySQL 8.0.46 测试库已验证默认管理员创建、三个工作区授权、真实 HTTP 登录与改密、旧会话失效及越权拒绝。ProjectRevision v5、LogicalPoint v6 和 Channel v7 公共元数据提供草稿仓储与记录级工程包编解码，v8 增加草稿派生运行工件；草稿写入不切换活动修订。身份管理增量现提供可查询的持久认证与管理审计、工程范围用户/角色/系统主体管理；接口、迁移与验证边界见 [用户管理与审计实施记录](docs/architecture/用户管理与审计实施记录.md)。共享限流、完整工程包任务、所有业务模块审计接入及跨库恢复仍待验收。外部构建范围见 [P0 / W0b 验证记录](docs/architecture/P0-W0b验证记录.md)，身份安全边界见 [身份与会话安全基础设计](docs/architecture/身份与会话安全基础设计.md)，D4/W7a 边界见 [持久化与工程包基础设计](docs/architecture/持久化与工程包基础设计.md)。
 
 ## 12. 范围与维护约定
 

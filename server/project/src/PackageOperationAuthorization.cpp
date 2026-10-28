@@ -198,8 +198,8 @@ persistence::DbResult<CurrentPackageSubject> DeploymentInstanceGrantProvider::hu
         ||identity::SessionTokenService{}.evaluate(session,account.user,now)!=identity::SessionState::Active)
         return R::failure(failure(QStringLiteral("INSTANCE_GRANT_SESSION_INACTIVE")));
     CurrentPackageSubject result;result.actor=actor;result.kind=PackageSubjectKind::HumanUser;
-    result.enabled=account.user.enabled;result.sessionValid=true;result.passwordChangeRequired=account.user.passwordChangeRequired;
-    result.sensitiveActionsAllowed=!result.passwordChangeRequired;
+    result.enabled=account.user.enabled;result.sessionValid=true;result.passwordChangeRequired=false;
+    result.sensitiveActionsAllowed=true;
     result.sessionExpiresAtUtc=std::min(session.idleExpiresAtUtc,session.absoluteExpiresAtUtc);
     return R::success(std::move(result));
 }

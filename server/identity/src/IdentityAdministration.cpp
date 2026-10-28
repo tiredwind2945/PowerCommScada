@@ -258,7 +258,7 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
         request.user.displayName = request.user.displayName.trimmed();
         request.user.authzVersion = request.user.rowVersion = 1;
         request.user.createdAtUtc = request.user.updatedAtUtc = {};
-        request.user.passwordChangeRequired = true;
+        request.user.passwordChangeRequired = false;
         if (!validateUserAccount(request.user, &validation))
             return reject(AdministrationOutcome::InvalidRequest, u"failed");
         } else if (!stableId(request.targetUserId) || !request.expectedRowVersion)

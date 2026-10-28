@@ -238,8 +238,8 @@ def command_environment(record: dict, release: Path, component: str) -> tuple[li
             mysql = identity.get("mysql", {})
             if not mysql.get("allowEmptyPassword", False):
                 refs.append(mysql.get("passwordSecretRef"))
-            if identity.get("bootstrapDefaultAdministrator", False):
-                refs.append(identity.get("bootstrapInitialPasswordSecretRef"))
+            if identity.get("bootstrapDefaultAdministrator", False) and identity.get("bootstrapInitialPasswordSecretRef"):
+                refs.append(identity["bootstrapInitialPasswordSecretRef"])
             if not refs or any(not isinstance(ref, str) or not re.fullmatch(
                     r"env:[A-Za-z_][A-Za-z0-9_]{0,127}", ref) or not env.get(ref[4:]) for ref in refs):
                 raise ValueError("SCADA secret references are missing or unresolved")

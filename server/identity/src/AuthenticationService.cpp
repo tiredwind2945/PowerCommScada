@@ -203,10 +203,9 @@ AuthenticationResult AuthenticationService::authenticate(
         return failure(AuthenticationOutcome::InvalidCredentials,
                        AuthenticationDiagnostic::IdentityChangedDuringLogin);
     }
-    // A temporary password proves identity only. Issue a session for the self-change
-    // endpoint, while withholding all role bindings and workspace access.
+    // Legacy password-change flags do not restrict login or workspace authorization.
     AuthorizationSnapshot authorization{refreshed.user.authzVersion, {}};
-    if (!refreshed.user.passwordChangeRequired) {
+    {
         const auto authorizationResult =
             m_authorizations.loadForHumanUser(refreshed.user.userId);
         if (!authorizationResult) {
@@ -240,8 +239,7 @@ AuthenticationResult AuthenticationService::authenticate(
     success.workspaceAccess = m_workspaceAccess.evaluate(
         refreshed.user.userId, authorization.bindings,
         m_registeredWorkspaces, request.nowUtc);
-    success.validatedReturnPath = refreshed.user.passwordChangeRequired
-        ? QStringLiteral("/password") : request.returnPath;
+    success.validatedReturnPath = request.returnPath;
     success.passwordRehashRequired =
         m_policyHasher.needsRehash(refreshed.password);
     return AuthenticationResult{AuthenticationOutcome::Success,

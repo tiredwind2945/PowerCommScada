@@ -194,7 +194,7 @@ QString timestamp(const QDateTime &value) { return value.isValid()?value.toUTC()
 QJsonObject serialize(const identity::AdministrationResult &result,const QString &projectId,const QString &targetUserId) {
     const auto strings=[](const auto &collection){auto sorted=collection.values();std::sort(sorted.begin(),sorted.end());QJsonArray out;for(const auto &key:sorted)out.append(key);return out;};
     QJsonArray users,roles,bindings,systems,audit,permissions,sessions,effectiveAccess,actions;
-    for (const auto &u : result.users) users.append(QJsonObject{{"userId",u.userId},{"username",u.username},{"displayName",u.displayName},{"enabled",u.enabled},{"passwordChangeRequired",u.passwordChangeRequired},{"authzVersion",QString::number(u.authzVersion)},{"rowVersion",QString::number(u.rowVersion)},{"createdAt",timestamp(u.createdAtUtc)},{"updatedAt",timestamp(u.updatedAtUtc)}});
+    for (const auto &u : result.users) users.append(QJsonObject{{"userId",u.userId},{"username",u.username},{"displayName",u.displayName},{"enabled",u.enabled},{"passwordChangeRequired",false},{"authzVersion",QString::number(u.authzVersion)},{"rowVersion",QString::number(u.rowVersion)},{"createdAt",timestamp(u.createdAtUtc)},{"updatedAt",timestamp(u.updatedAtUtc)}});
     for (const auto &r : result.roles) {
         auto sorted=r.permissions.values(); std::sort(sorted.begin(),sorted.end());
         QJsonArray p; for (const auto &key : sorted) p.append(key);

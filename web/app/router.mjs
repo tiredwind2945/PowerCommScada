@@ -7,7 +7,7 @@ export function workspaceForPath(context, registry, path) {
 // The selected workspace is session-local state, never read from URL/history/storage.
 export function resolveRoute({registry, session, context, selectedWorkspaceId, path}) {
   if (!session || !context) return {page: 'login', path: '/login'};
-  if (registry.authKind === 'sessionCookie' && (session.user?.passwordChangeRequired || path === '/password')) return {page: 'password', path: '/password'};
+  if (registry.authKind === 'sessionCookie' && path === '/password') return {page: 'password', path: '/password'};
   const items = context.workspaces;
   if (!items.length) return {page: 'workspaces', path: '/workspaces'};
   if (items.length === 1) {

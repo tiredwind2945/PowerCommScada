@@ -81,7 +81,7 @@ public:
         auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
         if(!user||!user.value()||!session||!session.value()||!authorization
             ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
-            ||session.value()->userId!=actor.actorId||user.value()->user.passwordChangeRequired
+            ||session.value()->userId!=actor.actorId
             ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return false;
         identity::ResourceContext resource;resource.projectId=project.toString();
         // Equipment/ancestor scope cannot be inferred from a display reference.

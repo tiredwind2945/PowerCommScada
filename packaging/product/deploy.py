@@ -174,7 +174,7 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
             refs["scadaSecrets"] = str(config / name / "secrets.env")
             settings = {
                 "schemaVersion": 1, "http": {"listenAddress": "127.0.0.1", "port": 8000},
-                "identity": {"enabled": True, "bootstrapDefaultAdministrator": False,
+                "identity": {"enabled": True, "bootstrapDefaultAdministrator": True,
                              "allowedOrigins": ["http://127.0.0.1:8000"],
                              "mysql": {"host": "127.0.0.1", "port": 3306, "databaseName": "powercommscada",
                                        "username": "powercommscada_app", "passwordSecretRef": "env:POWERCOMMSCADA_MYSQL_PASSWORD"},
@@ -187,7 +187,7 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
                           "# Provision the database/schema and administrator explicitly before startup.\n"
                           "# POWERCOMMSCADA_MYSQL_PASSWORD='...'\n"
                           "# POWERCOMMSCADA_IDENTITY_PEPPER_V1='...'\n"
-                          "# Enable bootstrap explicitly with a one-time POWERCOMMSCADA_BOOTSTRAP_PASSWORD.\n")
+                          "# Optional: configure a custom administrator bootstrap password via SecretRef.\n")
             services[component] = "powercomm-scada.service"
         else:
             refs["forward"] = str(config / name / "runtime.json")

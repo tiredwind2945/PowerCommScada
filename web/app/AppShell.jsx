@@ -1,30 +1,151 @@
 import {subscribeAuthorityInvalidation} from './authority-events.mjs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLineUp, Desktop, Bell, Lightbulb, User, LockKey} from '@phosphor-icons/react';
 import {createContextRevalidator, createHostClient, createRequestScope, minimumPasswordCharacters} from './host-client.mjs';
 import {createNativeRouter, resolveRoute, workspaceForPath} from './router.mjs';
 import './app-shell.css';
 
 const descriptions = {ops: '查看监控画面、设备状态和告警', engineering: '配置采集设备、点表和转发', diagnostics: '检查通信与运行记录', forward: '管理当前节点的采集、转发和运行配置'};
 
+function EntryMark() {
+  return <span className="pc-entry-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none"><path d="M7 24.5 14 10l5 10 3.5-7 6.5 11.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/><path d="M9 28h18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/></svg></span>;
+}
+
+function EntryGraphic() {
+  return <svg className="pc-entry-graphic" viewBox="0 0 620 390" fill="none" aria-hidden="true">
+    <defs><linearGradient id="entry-line" x1="80" y1="350" x2="540" y2="30" gradientUnits="userSpaceOnUse"><stop stopColor="#2476C8" stopOpacity=".14"/><stop offset=".55" stopColor="#78C9FF" stopOpacity=".8"/><stop offset="1" stopColor="#C4E9FF" stopOpacity=".15"/></linearGradient></defs>
+    <path d="M-30 258 310 50l340 208-340 208L-30 258Z" stroke="#8CCFFF" strokeOpacity=".14"/><path d="M33 258 310 89l277 169-277 169L33 258Z" stroke="#8CCFFF" strokeOpacity=".18"/><path d="m96 258 214-131 214 131-214 131L96 258Z" stroke="#8CCFFF" strokeOpacity=".24"/><path d="m159 258 151-92 151 92-151 92-151-92Z" stroke="#8CCFFF" strokeOpacity=".28"/>
+    <path d="m35 258 148-90 127 78 128-78 149 90M183 168V89m127 157v103m128-181V89" stroke="url(#entry-line)" strokeWidth="1.5"/><path d="M310 245v-96m-22-14 22-13 22 13v28l-22 13-22-13v-28Z" stroke="#A9DCFF" strokeOpacity=".8" strokeWidth="1.5"/>
+    <g fill="#B5E3FF"><circle cx="183" cy="168" r="4"/><circle cx="438" cy="168" r="4"/><circle cx="310" cy="245" r="5"/><circle cx="310" cy="349" r="3"/><circle cx="35" cy="258" r="3"/><circle cx="587" cy="258" r="3"/></g>
+    <g fill="#173E6A" stroke="#85C8FF" strokeOpacity=".7"><rect x="162" y="67" width="42" height="42" rx="8"/><rect x="417" y="67" width="42" height="42" rx="8"/><rect x="288" y="329" width="44" height="44" rx="8"/></g><g stroke="#C1E4FF" strokeWidth="1.5" strokeLinecap="round"><path d="M174 89h18m-9-9v18M429 82h18m-18 7h18m-18 7h18M300 352l6-7 5 5 7-8"/></g>
+  </svg>;
+}
+
+const loginBusinesses = [
+  {id: 'forward', number: '01', name: '采集转发', description: '接入现场设备，管理通道和点表，将数据转发至上级系统。', tags: ['多协议采集', '点表管理', '数据转发']},
+  {id: 'auxiliary', number: '02', name: '辅控系统', description: '监视站内辅助设备，查看设备状态、告警与历史趋势。', tags: ['设备总览', '告警管理', '历史趋势']},
+  {id: 'central', number: '03', name: '集控系统', description: '面向多站点集中监视，汇聚站点、告警与趋势信息。', tags: ['多站总览', '告警汇聚', '趋势查看']},
+];
+
+function LoginBusinessScene({kind}) {
+  if (kind === 'forward') return <div className="pc-showcase-scene pc-showcase-forward" aria-label="示意场景：多种协议数据进入采集点表，再转发给上级系统">
+    <div className="pc-showcase-scene-head"><span>多协议数据接入</span><small>数据流转示意</small></div>
+    <div className="pc-showcase-flow"><div className="pc-showcase-node pc-showcase-source"><Broadcast/><strong>现场设备</strong><span>IEC 104 · Modbus</span></div><div className="pc-showcase-link"><i/><i/><i/></div><div className="pc-showcase-node pc-showcase-core"><Database/><strong>采集与点表</strong><span>值 · 质量 · 时间</span></div><div className="pc-showcase-link"><i/><i/><i/></div><div className="pc-showcase-node"><Desktop/><strong>上级系统</strong><span>数据转发</span></div></div>
+    <div className="pc-showcase-info"><span><i/>通道配置</span><span><i/>点位映射</span><span><i/>通信维护</span></div>
+  </div>;
+  if (kind === 'auxiliary') return <div className="pc-showcase-scene pc-showcase-auxiliary" aria-label="示意场景：温湿度、照明设备、空调及告警信息集中展示">
+    <div className="pc-showcase-scene-head"><span>辅助设备监视</span><small>设备状态示意</small></div>
+    <div className="pc-showcase-devices">
+      <div className="pc-aux-device"><div className="pc-aux-device-copy"><small>环境监测</small><strong>26.5 <em>℃</em></strong><span>温湿度</span></div><span className="pc-aux-device-icon pc-aux-temperature"><Thermometer aria-hidden="true"/></span></div>
+      <div className="pc-aux-device"><div className="pc-aux-device-copy"><small>空调设备</small><strong>空调</strong><span>运行状态</span></div><span className="pc-aux-device-icon"><Fan className="pc-showcase-fan" aria-hidden="true"/></span></div>
+      <div className="pc-aux-device"><div className="pc-aux-device-copy"><small>照明设备</small><strong>照明</strong><span>开关状态</span></div><span className="pc-aux-device-icon pc-aux-light"><Lightbulb aria-hidden="true"/></span></div>
+    </div>
+    <div className="pc-showcase-alert"><WarningCircle/><span>温度上限告警</span><small>示例</small></div>
+  </div>;
+  return <div className="pc-showcase-scene pc-showcase-central" aria-label="规划场景示意：多个站点汇聚到集中总览，可查看告警与趋势">
+    <div className="pc-showcase-scene-head"><span>多站集中监视</span><small>规划场景示意</small></div>
+    <div className="pc-central-network">
+      <div className="pc-central-stations">
+        {['站点 A', '站点 B', '站点 C'].map(site => <div className="pc-central-station-row" key={site}>
+          <span className="pc-central-station"><Buildings aria-hidden="true"/><span>{site}<small>站点信息</small></span></span>
+          <span className="pc-central-link" aria-hidden="true"><i/><i/></span>
+        </div>)}
+      </div>
+      <div className="pc-central-console">
+        <div className="pc-central-console-heading"><span className="pc-central-console-icon"><Desktop aria-hidden="true"/></span><span><strong>集中总览</strong><small>多站信息汇聚</small></span></div>
+        <div className="pc-central-widgets">
+          <span><Buildings aria-hidden="true"/><b>站点总览</b><small>集中监视</small></span>
+          <span><Bell aria-hidden="true"/><b>告警</b><small>统一查看</small></span>
+          <span><ChartLineUp aria-hidden="true"/><b>趋势</b><small>变化追踪</small></span>
+        </div>
+      </div>
+    </div>
+    <div className="pc-showcase-info"><span><i/>站点汇聚</span><span><i/>状态总览</span><span><i/>趋势查看</span></div>
+  </div>;
+}
+
+function LoginBusinessOverview() {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const active = loginBusinesses[activeIndex];
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(media.matches);
+    update(); media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (reducedMotion) return undefined;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setActiveIndex(current => (current + 1) % loginBusinesses.length);
+    }, 7000);
+    return () => window.clearInterval(timer);
+  }, [activeIndex, reducedMotion]);
+  return <section className="pc-login-modules" aria-label="平台业务介绍">
+    <div className="pc-showcase-carousel" role="region" aria-roledescription="轮播" aria-label="业务介绍">
+      <div className="pc-carousel-topline"><span>BUSINESS OVERVIEW</span><span>{active.number} <i/> 03</span></div>
+      <div className="pc-carousel-slide" key={active.id} role="group" aria-roledescription="幻灯片" aria-label={`${active.number} / 03：${active.name}`}>
+        <div className="pc-carousel-copy"><span className="pc-carousel-icon"><BusinessIcon kind={active.id}/></span><div className="pc-carousel-copy-content"><h1>{active.name}</h1><p>{active.description}</p><div className="pc-showcase-tags">{active.tags.map(tag => <span key={tag}>{tag}</span>)}</div></div></div>
+        <div className="pc-carousel-visual"><LoginBusinessScene kind={active.id}/></div>
+      </div>
+      <div className="pc-carousel-steps" aria-label="业务轮播导航">{loginBusinesses.map((item, index) => <button key={item.id} type="button" className="pc-carousel-step" aria-pressed={index === activeIndex} onClick={() => setActiveIndex(index)}><span>{item.number}</span><strong>{item.name}</strong><i aria-hidden="true"/></button>)}</div>
+    </div>
+  </section>;
+}
+
 export function LoginForm({bearer = false, busy, message, onSubmit}) {
   const [revealing, setRevealing] = useState(false);
   return <section id="login-view" className="pc-login-layout" aria-labelledby="login-title">
-    <div className="pc-login-intro"><p className="pc-eyebrow">POWERCOMM</p><h1>采集、转发与监控<br/>从一个入口开始</h1><p>{bearer ? '连接当前 Forward 节点，配置和运行状态由本地服务提供。' : '使用系统账户进入当前授权的工作区。'}</p></div>
-    <div className="pc-login-card"><h2 id="login-title">{bearer ? '连接 Forward' : '登录控制台'}</h2>
+    <div className="pc-login-intro">
+      {!bearer && <div className="pc-login-brand"><EntryMark/><span><strong>PowerComm</strong><small>POWER COMMUNICATIONS</small></span></div>}
+      {bearer ? <div className="pc-login-story"><p className="pc-entry-kicker">POWERCOMM <span>/</span> 采集转发</p><h1>采集与转发管理</h1><p>连接当前 Forward 节点，配置和运行状态由本地服务提供。</p></div> : <><LoginBusinessOverview/><div className="pc-entry-bottom"><span>POWERCOMM SCADA</span><span>采集 · 转发 · 监控</span></div></>}
+    </div>
+    <div className="pc-login-panel"><div className="pc-login-card"><div className="pc-login-heading"><span className="pc-form-eyebrow">{bearer ? 'WELCOME TO POWERCOMM' : 'POWERCOMM / 统一业务入口'}</span><h2 id="login-title">{bearer ? '连接 Forward' : '登录平台'}</h2><p>{bearer ? '请输入管理令牌连接服务。' : '选择业务，使用您的账号登录。'}</p></div>
       <form id="login-form" onSubmit={event => {event.preventDefault(); const form = event.currentTarget;
         const values = new FormData(form); const secret = String(values.get(bearer ? 'token' : 'password') || '');
         const username = String(values.get('username') || '').trim(); form.elements[bearer ? 'token' : 'password'].value = '';
-        onSubmit({username, secret});}}>
-        {!bearer && <><label htmlFor="username">用户名</label><input id="username" name="username" autoComplete="username" defaultValue="admin" maxLength={128} required autoFocus disabled={busy}/></>}
+        onSubmit({username, secret, business: bearer ? null : String(values.get('business') || '')});}}>
+        {!bearer && <><fieldset className="pc-login-business-choice"><legend>选择业务</legend><div className="pc-login-business-options">{loginBusinesses.map(item => <label className="pc-login-business-option" key={item.id}><input type="radio" name="business" value={item.id} aria-label={item.name} required disabled={busy}/><span><BusinessIcon kind={item.id}/><strong>{item.name}</strong></span></label>)}</div></fieldset><label htmlFor="username">用户名</label><div className="pc-login-input"><User aria-hidden="true"/><input id="username" name="username" autoComplete="username" defaultValue="admin" placeholder="请输入用户名" maxLength={128} required autoFocus disabled={busy}/></div></>}
         <label htmlFor="password">{bearer ? '管理令牌' : '密码'}</label>
-        <div className="pc-password-input"><input id="password" name={bearer ? 'token' : 'password'} type={revealing ? 'text' : 'password'} autoComplete={bearer ? 'off' : 'current-password'} maxLength={1024} required autoFocus={bearer} disabled={busy}/>
+        <div className={`pc-password-input${bearer ? '' : ' pc-login-input'}`}>{!bearer && <LockKey aria-hidden="true"/>}<input id="password" name={bearer ? 'token' : 'password'} type={revealing ? 'text' : 'password'} autoComplete={bearer ? 'off' : 'current-password'} placeholder={bearer ? '请输入管理令牌' : '请输入密码'} maxLength={1024} required autoFocus={bearer} disabled={busy}/>
           <button id="toggle-password" type="button" aria-label={revealing ? '隐藏密码' : '显示密码'} onClick={() => setRevealing(value => !value)}>{revealing ? '隐藏' : '显示'}</button></div>
         <p id="login-message" role="alert" aria-live="polite">{message}</p>
-        <button id="login-button" className="pc-primary" type="submit" disabled={busy}><span>{busy ? '正在验证…' : bearer ? '连接服务' : '进入系统'}</span></button>
+        <button id="login-button" className="pc-primary" type="submit" disabled={busy}><span>{busy ? '正在验证…' : bearer ? '连接服务' : '登录平台'}</span><span aria-hidden="true">→</span></button>
       </form>
       {bearer && <p className="pc-help">管理令牌仅保留在本页内存中，刷新或退出后需要重新输入。</p>}
-    </div>
+    </div>{!bearer && <p className="pc-login-panel-footer">POWERCOMM SCADA <span>·</span> 统一业务平台</p>}</div>
   </section>;
+}
+
+const businesses = [
+  {id: 'forward', name: '采集转发', english: 'DATA ACQUISITION', description: '连接设备与数据通道，管理采集和转发。', mark: '01'},
+  {id: 'auxiliary', name: '辅控系统', english: 'AUXILIARY CONTROL', description: '关注辅助设备，掌握站内运行状态。', mark: '02'},
+  {id: 'central', name: '集控系统', english: 'CENTRALIZED CONTROL', description: '汇聚多站信息，面向集中监控与管理。', mark: '03'},
+];
+
+function BusinessIcon({kind}) {
+  return <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{kind === 'forward' ? <><rect x="6" y="8" width="13" height="13" rx="3"/><rect x="29" y="27" width="13" height="13" rx="3"/><path d="M19 14h7a6 6 0 0 1 6 6v2m-4-3 4 4 4-4M29 34h-7a6 6 0 0 1-6-6v-2m-4 3 4-4 4 4"/></> : kind === 'auxiliary' ? <><rect x="7" y="8" width="34" height="32" rx="5"/><path d="M13 25h6l3-8 5 14 3-6h5M13 15h3"/></> : <><rect x="5" y="7" width="38" height="26" rx="4"/><path d="M17 41h14M24 33v8M12 26l7-7 6 4 10-9M31 14h4v4"/></>}</svg>;
+}
+
+export function BusinessSelector({selected, onSelect}) {
+  return <section className="pc-business-selector" aria-labelledby="business-title">
+    <div className="pc-business-hero"><div><p className="pc-business-kicker"><span/> POWERCOMM SCADA</p><h1 id="business-title">从这里，<br/><em>进入您的业务</em></h1><p className="pc-business-intro">选择一个业务，开启您的工作。</p></div><div className="pc-business-hero-art" aria-hidden="true"><EntryGraphic/></div><span className="pc-business-hero-index" aria-hidden="true">01 / 03</span></div>
+    <div className="pc-business-section-heading"><div><span>BUSINESS PORTAL</span><h2>选择业务</h2></div><p>请选择您要使用的系统</p></div>
+    <div className="pc-business-grid">{businesses.map(item => <button type="button" key={item.id}
+      className={`pc-business-card pc-business-${item.id}`} aria-pressed={selected === item.id} onClick={() => onSelect(item.id)}>
+      <span className="pc-business-card-top"><span className="pc-business-icon"><BusinessIcon kind={item.id}/></span><span className="pc-business-number">{item.mark} <span>/ 03</span></span></span>
+      <span className="pc-business-english">{item.english}</span><strong>{item.name}</strong>
+      <span className="pc-business-description">{item.description}</span><span className="pc-business-action">{selected === item.id ? '已选择' : '选择业务'} <span className="pc-business-arrow" aria-hidden="true">↗</span></span>
+    </button>)}</div>
+    {selected && <div className="pc-business-selection" role="status"><span className="pc-selection-dot"/><span>已选择 <strong>{businesses.find(item => item.id === selected)?.name}</strong><small>业务入口后续完善</small></span></div>}
+    <div className="pc-business-footer"><span>POWERCOMM SCADA</span><span>采集 · 连接 · 监控</span></div>
+  </section>;
+}
+
+function BusinessLanding({selected, onChange}) {
+  const item = loginBusinesses.find(business => business.id === selected);
+  if (!item) return null;
+  return <section className="pc-selected-business" aria-labelledby="selected-business-title"><div className="pc-selected-business-content"><span className="pc-selected-business-icon"><BusinessIcon kind={item.id}/></span><p className="pc-selected-business-kicker">POWERCOMM SCADA / 业务入口</p><h1 id="selected-business-title">{item.name}</h1><p>{item.description}</p><div className="pc-selected-business-status"><strong>已选择 {item.name}</strong><span>业务入口后续完善</span></div><button type="button" onClick={onChange}>切换业务</button></div></section>;
 }
 
 export function WorkspaceSelector({workspaces, onSelect}) {
@@ -40,7 +161,6 @@ export function PasswordForm({session, busy, message, onSubmit, onBack}) {
   const minimum = minimumPasswordCharacters(session);
   const [validation, setValidation] = useState('');
   return <section id="password-panel" className="pc-login-card pc-password-card"><h1>修改密码</h1>
-    {session.user?.passwordChangeRequired && <p>请先修改初始密码，再进入工作区。</p>}
     <form id="password-form" onSubmit={event => {event.preventDefault(); const form = event.currentTarget, values = new FormData(form);
       const current = String(values.get('currentPassword') || ''), next = String(values.get('newPassword') || '');
       if (next !== values.get('confirmPassword')) {setValidation('两次输入的新密码不一致'); return;}
@@ -51,7 +171,7 @@ export function PasswordForm({session, busy, message, onSubmit, onBack}) {
       <label htmlFor="confirm-password">确认新密码</label><input id="confirm-password" name="confirmPassword" type="password" autoComplete="new-password" required disabled={busy}/>
       <p id="password-message" role="alert">{validation || message}</p><button id="save-password-button" className="pc-primary" disabled={busy}>保存新密码</button>
     </form>
-    {!session.user?.passwordChangeRequired && <button id="back-from-password" onClick={onBack}>返回工作区</button>}
+    <button id="back-from-password" onClick={onBack}>返回工作区</button>
   </section>;
 }
 
@@ -63,6 +183,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [path, setPath] = useState(browser.location.pathname);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(null);
   const [lastWorkspace, setLastWorkspace] = useState(null);
+  const [selectedBusiness, setSelectedBusiness] = useState(null);
   const [contextNotice, setContextNotice] = useState('');
   const [authorityPaused,setAuthorityPaused]=useState(false);
   const revalidator = useRef(null);
@@ -75,6 +196,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   }, [browser, canNavigate]);
   const expire = useCallback((message = '登录已失效，请重新登录。') => {
     scope.advance(); guards.current.clear(); setSelectedWorkspaceId(null); setLastWorkspace(null);
+    setSelectedBusiness(null);
     setContextNotice(''); setAuthorityPaused(false);
     setState(current => ({...current, phase: 'ready', session: null, context: null, message: typeof message === 'string' ? message : '登录已失效，请重新登录。', busy: false}));
     router.current?.navigate('/login', {replace: true, force: true});
@@ -135,13 +257,14 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     setSelectedWorkspaceId(target?.id || null);
     return router.current?.navigate(to, {force: true});
   }, [registry, canNavigate]);
-  const login = async ({username, secret}) => {
+  const login = async ({username, secret, business}) => {
     const generation = scope.advance(); setState(current => ({...current, busy: true, message: ''}));
     try {
       const session = registry.authKind === 'bearerToken' ? {token: secret} : await client.login(username, secret);
       const context = await client.context(session);
       if (!scope.current(generation)) return;
       setSelectedWorkspaceId(null); setLastWorkspace(null);
+      if (registry.hostKind === 'scada') setSelectedBusiness(loginBusinesses.some(item => item.id === business) ? business : null);
       setState(current => ({...current, session, context, message: '', busy: false}));
       router.current?.navigate('/workspaces', {replace: true, force: true});
     } catch (error) {
@@ -175,10 +298,11 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const Workspace = registry.Workspace;
   const navigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath}));
   const currentWorkspace = state.context?.workspaces.find(item => item.id === route.workspace);
-  const contentVisible = route.page === 'workspace';
+  const showBusinesses = registry.hostKind === 'scada' && state.session && state.context && route.page !== 'password';
+  const contentVisible = route.page === 'workspace' && !showBusinesses;
   const title = registry.productName || 'PowerComm';
   return <div className={`pc-app-shell host-${registry.hostKind === 'forwardLocal' ? 'forward' : 'scada'}`} data-host-kind={registry.hostKind}>
-    <header className="pc-brand-bar"><a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); navigate('/workspaces');}}><span className="pc-brand-mark" aria-hidden="true">P</span><strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
+    <header className="pc-brand-bar"><a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); if (registry.hostKind === 'scada' && state.session && canNavigate('/workspaces')) {setSelectedBusiness(null);} else navigate('/workspaces');}}><span className="pc-brand-mark" aria-hidden="true">P</span><strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
       {state.session && <div id="header-session" className="pc-session-tools">{registry.authKind === 'sessionCookie' && <button id="change-password-button" className="pc-account" onClick={() => navigate('/password')} title="修改账户密码"><span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span><small>修改密码</small></button>}
         <button id="logout-button" onClick={logout}>{registry.authKind === 'bearerToken' ? '断开连接' : '退出登录'}</button></div>}
     </header>
@@ -187,9 +311,10 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     {state.phase === 'ready' && <>
       {state.session && contextNotice && <p className="pc-context-notice" role="status">{contextNotice}</p>}
       {route.page === 'login' && <main><LoginForm bearer={registry.authKind === 'bearerToken'} busy={state.busy} message={state.message} onSubmit={login}/></main>}
-      {route.page === 'workspaces' && <main><WorkspaceSelector workspaces={state.context?.workspaces || []} onSelect={item => navigate(item.entryPath)}/></main>}
+      {showBusinesses && <main>{selectedBusiness ? <BusinessLanding selected={selectedBusiness} onChange={() => setSelectedBusiness(null)}/> : <BusinessSelector selected={selectedBusiness} onSelect={setSelectedBusiness}/>}</main>}
+      {!showBusinesses && route.page === 'workspaces' && <main><WorkspaceSelector workspaces={state.context?.workspaces || []} onSelect={item => navigate(item.entryPath)}/></main>}
       {route.page === 'password' && <main><PasswordForm session={state.session} busy={state.busy} message={state.message} onSubmit={password} onBack={() => navigate('/workspaces')}/></main>}
-      {state.session && state.context && (lastWorkspace || route.workspace) && <div className="pc-workspace-layout" hidden={!contentVisible}>
+      {!showBusinesses && state.session && state.context && (lastWorkspace || route.workspace) && <div className="pc-workspace-layout" hidden={!contentVisible}>
         <nav className="pc-app-navigation" aria-label={registry.authKind === 'bearerToken' ? '采集转发导航' : '工作区导航'}>
           {state.context.workspaces.length > 1 && <button id="back-to-workspaces" className="pc-workspace-back" onClick={() => navigate('/workspaces')}>← 返回工作区</button>}
           {(navigation || []).filter(item => !item.module || state.context.modules.includes(item.module)).map(item => <a key={item.id} href={item.path} aria-current={path === item.path ? 'page' : undefined} onClick={event => {event.preventDefault(); navigate(item.path);}}>{item.label}</a>)}

@@ -6,7 +6,7 @@ GET 必填 `schemaVersion=1`、`projectId`、`section=users|roles|bindings|syste
 
 POST 必填 `schemaVersion:1`、`projectId`、`operation`，操作取 `createUser|updateUser|createRole|updateRole|createBinding|updateBinding|createSystem|updateSystem`。对应实体位于 `user|role|binding|system` 对象，更新必填顶层 `expectedRowVersion`，创建可省略 ID 由服务端生成。未声明的键拒绝。
 
-- user: `userId`、`username`、`displayName`、`enabled`；创建另填顶层 `password`。新账号须首次改密。用户名不能经普通更新改写。
+- user: `userId`、`username`、`displayName`、`enabled`；创建另填顶层 `password`。新账号无需首次改密。用户名不能经普通更新改写。
 - role: `roleId`、`name`、`permissions`（权限字典键数组）、`enabled`。
 - binding: `bindingId`、`subjectType=human_user|system`、`subjectId`、`roleId`、`scopeType=project|station|area|equipment|point`、`scopeId`、`validFrom`、`validUntil`（UTC ISO8601 或空串）、`enabled`。工程从顶层确定。
 - system: `systemId`、`displayName`、`nodeId`、`channelId`、`peerIdentity`、`trustMode=unverified|certificate_fingerprint`、`enabled`。创建强制停用，随后可经独立编辑启用身份登记；主体不具备人机登录和工作区资格，登记不代表验证对端或允许控制。
@@ -17,13 +17,13 @@ POST 必填 `schemaVersion:1`、`projectId`、`operation`，操作取 `createUse
 
 公开错误：400 IAM_REQUEST_INVALID；401 AUTH_SESSION_INVALID；403 IAM_ACCESS_DENIED；404 IAM_NOT_FOUND；409 IAM_CONFLICT；503 沿用公共服务不可用/忙错误。机密诊断不返回浏览器。安全相关身份/角色/绑定修改在同一事务递增受影响主体授权版本、撤销人机会话并写审计；纯资料编辑仅更新行版本和审计；审计失败回滚修改。工作区入口仍按 0/1/多工作区规则分流。
 
-首次改密沿用 auth v1：`auth-session.user.passwordChangeRequired` 为新增兼容布尔字段（旧服务省略时视为 false）。正确临时口令得到受限登录成功响应，`availableWorkspaces=[]`，当前授权绑定每次重新清空；前端强制 `/password`。改密沿原 password API 核验当前口令，完成后全部会话撤销，须重新登录。
+登录和会话不因首次改密标记受限；`auth-session.user.passwordChangeRequired` 固定为 false。自助改密仍核验当前口令与当前权限，完成后撤销全部旧会话。
 
 ## 2026-10-13 运维闭环增量（v1 兼容新增）
 
 GET 新增 `section=sessions|access`，必填稳定 `userId`；users 可用 `search`（用户名/名称，最多128字符）及 `userStatus=all|enabled|disabled|unassigned`。sessions 返回无令牌/摘要的会话时限及 CAS 行版本；access 逐条返回本工程绑定的动作、范围、期限及 effective/disabled/not_yet_valid/expired/password_change_required 状态，禁止把多条动作及范围合并为可执行授权。绑定页可按 userId 查本工程绑定。
 
-POST 新增 `resetPassword|revokeSession|addProjectMember|removeProjectMember`，必填顶层 `targetUserId`、`expectedRowVersion`；resetPassword 另填 password，revokeSession 另填 sessionId。其余实体/password/session 键按操作互斥，更新不接受客户端授权上下文。重置使用目标账号版本，重新设置首次改密并撤销全部旧会话；会员动作使用账号版本，加入不授予角色，移出仅停用本工程绑定并移除成员资格，账号仍启用。撤销会话使用会话版本，不接受当前会话（退出走既有 logout）。
+POST 新增 `resetPassword|revokeSession|addProjectMember|removeProjectMember`，必填顶层 `targetUserId`、`expectedRowVersion`；resetPassword 另填 password，revokeSession 另填 sessionId。其余实体/password/session 键按操作互斥，更新不接受客户端授权上下文。重置使用目标账号版本，不要求首次改密并撤销全部旧会话；会员动作使用账号版本，加入不授予角色，移出仅停用本工程绑定并移除成员资格，账号仍启用。撤销会话使用会话版本，不接受当前会话（退出走既有 logout）。
 
 新增独立权限 `iam.user.reset_password`、`iam.member.manage`、`iam.session.read`、`iam.session.revoke`、`iam.role.read`、`iam.system.read`。角色/绑定/字典和系统查询分别使用只读权限，并允许同工程工程配置或诊断入口。access 同时要求用户与角色只读。账号重置及全局会话查询/撤销必须对目标账号每个归属工程重新核验相应权限与入口，不以单工程权限影响其他工程。
 

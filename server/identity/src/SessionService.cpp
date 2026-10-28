@@ -96,7 +96,7 @@ CurrentSessionResult SessionService::evaluateRecord(
         return invalid(CurrentSessionDiagnostic::SessionInactive);
 
     AuthorizationSnapshot authorization{user.authzVersion, {}};
-    if (!user.passwordChangeRequired) {
+    {
         auto loaded = m_authorizations.loadForHumanUser(user.userId);
         if (!loaded)
             return unavailable(CurrentSessionDiagnostic::AuthorizationReadFailed);

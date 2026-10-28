@@ -68,7 +68,7 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
     const bool canManageUsers = evaluator.allowsInAnyScope(
         active.user.userId, active.authorization.bindings,
         QStringLiteral("iam.user.manage"), request.nowUtc);
-    if (!active.user.passwordChangeRequired && !canChangeSelf && !canManageUsers) {
+    if (!canChangeSelf && !canManageUsers) {
         return {PasswordChangeOutcome::Forbidden};
     }
     const auto found = m_identities.findById(active.user.userId);
@@ -132,8 +132,7 @@ PasswordChangeResult PasswordChangeService::change(PasswordChangeRequest request
             || fresh.user.authzVersion != active.user.authzVersion
             || fresh.user.passwordChangeRequired != active.user.passwordChangeRequired)
             return {PasswordChangeOutcome::Conflict};
-        if (!fresh.user.passwordChangeRequired
-            && !evaluator.allowsInAnyScope(fresh.user.userId, fresh.authorization.bindings,
+        if (!evaluator.allowsInAnyScope(fresh.user.userId, fresh.authorization.bindings,
                 QStringLiteral("identity.password.change_self"), commitTime)
             && !evaluator.allowsInAnyScope(fresh.user.userId, fresh.authorization.bindings,
                 QStringLiteral("iam.user.manage"), commitTime))

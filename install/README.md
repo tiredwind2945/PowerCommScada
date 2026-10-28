@@ -17,7 +17,7 @@
 
 首次运行且没有自定义配置时，脚本在**现有本机 MySQL 8** 中创建独立的 `powercommscada` 数据库和 `powercommscada_app` 账号，生成随机数据库口令与长期固定的密码 pepper，并通过仓库迁移器建表。它只连接本机 MySQL，不删除已有数据库或用户。此路径需要本机可执行 `sudo -n mysql`、`mysqldump`、`cmake`、Python 3，以及已配置的 Qt/QMYSQL 构建目录。待迁移时会先把项目库导出到被 Git 忽略的 `data/local-mysql/backups/`。
 
-启动日志会打印两个登录地址：本机 `http://127.0.0.1:8000/login`，其他局域网机器 `http://<本机局域网 IP>:8000/login`。局域网入口由同一脚本启动 HTTP 转发；SCADA 本身继续只监听本机回环地址。空库首次启动创建 Web 用户 `admin`，初始密码 `admin123`；请登录后改密。按 `Ctrl+C` 停止 SCADA 和局域网入口，系统 MySQL 服务继续运行。
+启动日志会打印两个登录地址：本机 `http://127.0.0.1:8000/login`，其他局域网机器 `http://<本机局域网 IP>:8000/login`。局域网入口由同一脚本启动 HTTP 转发；SCADA 本身继续只监听本机回环地址。空库首次启动创建 Web 用户 `admin`，初始密码 `admin123`；登录无需强制改密。按 `Ctrl+C` 停止 SCADA 和局域网入口，系统 MySQL 服务继续运行。
 
 其他机器直接打开启动日志中的局域网 HTTP 地址即可，不需要证书。可设置 `POWERCOMMSCADA_LAN_IP` 指定局域网 IP，或设置 `POWERCOMMSCADA_LAN_PORT` 改变默认端口（默认与服务端 HTTP 端口一致）。局域网入口还需要本机安装 `socat` 和 `ip` 命令，并允许客户端连接本机的 HTTP 端口。此入口仅供受信任局域网内预览；需要跨网络部署时应使用 HTTPS。
 

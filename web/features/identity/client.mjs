@@ -61,7 +61,7 @@ export function createIdentityClient(context, fetcher = globalThis.fetch) {
       if (operation === 'revokeSession') {
         if (!validatePage(body, 'sessions', context.projectId, '', 50, {userId: user.userId}) || body.sessions.length !== 1 || body.sessions[0].sessionId !== session.sessionId || !body.sessions[0].revokedAt || BigInt(body.sessions[0].rowVersion) <= BigInt(expectedRowVersion)) fail('会话退出结果待核验，请重新读取原会话。');
       } else {
-        if (!validatePage(body, 'users', context.projectId) || body.users.length !== 1 || body.users[0].userId !== user.userId || BigInt(body.users[0].rowVersion) <= BigInt(expectedRowVersion) || operation === 'resetPassword' && !body.users[0].passwordChangeRequired) fail('账号操作结果待核验，请按原账号重新读取。');
+        if (!validatePage(body, 'users', context.projectId) || body.users.length !== 1 || body.users[0].userId !== user.userId || BigInt(body.users[0].rowVersion) <= BigInt(expectedRowVersion)) fail('账号操作结果待核验，请按原账号重新读取。');
       }
       if (body.minimumPasswordCharacters) passwordMinimum = body.minimumPasswordCharacters;
       return body;

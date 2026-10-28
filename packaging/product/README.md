@@ -62,7 +62,7 @@ python3 packaging/product/deploy.py stop --prefix /absolute/new-install
 以下步骤由部署管理员在明确授权的新空目标执行，部署器不代为调用：
 
 1. 准备本机 MySQL、空库 `powercommscada` 和专用账号 `powercommscada_app`，按既有迁移/业务权限要求授权；确认数据库备份与恢复条件。不要将现有业务库当作新空目标。
-2. 在树外 `scada/secrets.env` 中填写 `POWERCOMMSCADA_MYSQL_PASSWORD` 与长期固定的 `POWERCOMMSCADA_IDENTITY_PEPPER_V1`，保持文件仅组件账号可读写。pepper 不随每次启动重新生成，已有身份不得通过任意更换 pepper“重置”。首次管理员引导另准备一次性 `POWERCOMMSCADA_BOOTSTRAP_PASSWORD`，不使用文档固定口令。
+2. 在树外 `scada/secrets.env` 中填写 `POWERCOMMSCADA_MYSQL_PASSWORD` 与长期固定的 `POWERCOMMSCADA_IDENTITY_PEPPER_V1`，保持文件仅组件账号可读写。pepper 不随每次启动重新生成，已有身份不得通过任意更换 pepper“重置”。默认管理员为 `admin / admin123`；如需自定义初始口令，可设置 SecretRef 并提供符合口令策略的值。
 3. 确认实际端口、账号及受保护密码环境后，显式调用包内迁移器。当前 CLI **只接受 `--port` 与 `--backup-confirmed`**；目标固定为 `127.0.0.1`、上述库和账号，密码只读环境变量 `POWERCOMMSCADA_MYSQL_PASSWORD`，不支持用此 CLI 选择远程主机或自定义库/账号。
 
 ```sh
@@ -74,7 +74,7 @@ LD_LIBRARY_PATH="$POWERCOMM_RELEASE/lib" QT_PLUGIN_PATH="$POWERCOMM_RELEASE/plug
 
 `--backup-confirmed` 表示操作者已核验备份条件，不由安装器自动确认。该命令不是现有部署升级/回滚流程；其他数据库定位需要现有受控迁移途径，不能假定本工具支持任意目标。
 
-4. 核对 `scada/server.json` 的实际数据库配置、受保护 SecretRef 和精确 `allowedOrigins`。新库无管理员时，部署者显式将 `identity.bootstrapDefaultAdministrator` 设为 true，并设置 `identity.bootstrapInitialPasswordSecretRef=env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD`；再执行 `start`。既有 `admin` 不覆盖，初次登录沿原流程改密；完成首次引导后关闭该引导选项并移除一次性秘密引用/值，保留数据库密码和稳定 pepper。已有账号的恢复使用原身份维护流程。
+4. 核对 `scada/server.json` 的实际数据库配置、受保护 SecretRef 和精确 `allowedOrigins`。新安装默认启用管理员引导；新库无管理员时创建 `admin / admin123`，登录无需首次改密。既有 `admin` 不覆盖；数据库密码和稳定 pepper 仍须配置。已有账号的恢复使用身份维护流程。
 
 纳管 Forward 初始 `allowFirstActivation=false`，TLS CA、客户端证书、私钥、中心地址、节点/归属/机器身份均须由部署者核验。缺少已应用快照时，只有明确配置允许首次受控连接后才能启动；部署器不会自动开启。中心仍须按原流程登记指纹/范围并发布工程，进程就绪不等于已纳管、已采集或已生效。
 

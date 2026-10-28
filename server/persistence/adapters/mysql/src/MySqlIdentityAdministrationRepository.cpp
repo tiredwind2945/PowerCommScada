@@ -242,7 +242,7 @@ public:
             break;
         case AdministrationOperation::ResetPassword:
             subjectId = request.targetUserId; subjectType = QStringLiteral("human_user");
-            details.insert(QStringLiteral("passwordChangeRequired"),true); break;
+            details.insert(QStringLiteral("passwordChangeRequired"),false); break;
         case AdministrationOperation::AddProjectMember: case AdministrationOperation::RemoveProjectMember:
         case AdministrationOperation::ListSessions: case AdministrationOperation::GetEffectiveAccess:
             subjectId = request.targetUserId; subjectType = QStringLiteral("human_user"); break;
@@ -388,7 +388,6 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             for (const auto &binding : bindings) {
                 auto role = m_impl->role(context.projectId,binding.roleId,true); QString state = QStringLiteral("effective");
                 if (!user.enabled || !binding.enabled || !role.enabled) state = QStringLiteral("disabled");
-                else if (user.passwordChangeRequired) state = QStringLiteral("password_change_required");
                 else if (binding.validFromUtc.isValid() && context.nowUtc < binding.validFromUtc) state = QStringLiteral("not_yet_valid");
                 else if (binding.validUntilUtc.isValid() && context.nowUtc >= binding.validUntilUtc) state = QStringLiteral("expired");
                 result.effectiveAccess.push_back({binding,role,state});
@@ -480,7 +479,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
         case AdministrationOperation::CreateUser: {
             if (!password || !validateLoginIdentityRecord({request.user,*password})) fail(DbErrorCode::InvalidData,"IAM_USER_CREATE_INVALID");
             const auto &u = request.user; const auto &p = *password;
-            query(db,QStringLiteral("INSERT INTO iam_users(user_id,username,username_normalized,display_name,enabled,password_change_required,authz_version,row_version,created_at,updated_at) VALUES(?,?,?,?,?,1,1,1,?,?)"), {u.userId,u.username,u.normalizedUsername,u.displayName,u.enabled,context.nowUtc,context.nowUtc});
+            query(db,QStringLiteral("INSERT INTO iam_users(user_id,username,username_normalized,display_name,enabled,password_change_required,authz_version,row_version,created_at,updated_at) VALUES(?,?,?,?,?,0,1,1,?,?)"), {u.userId,u.username,u.normalizedUsername,u.displayName,u.enabled,context.nowUtc,context.nowUtc});
             query(db,QStringLiteral("INSERT INTO iam_password_credentials(user_id,algorithm,format_version,iterations,salt,derived_key,pepper_ref,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)"), {u.userId,p.algorithm,p.formatVersion,p.iterations,p.salt,p.derivedKey,p.pepperRef,context.nowUtc,context.nowUtc});
             query(db,QStringLiteral("INSERT INTO iam_project_users(project_id,user_id) VALUES(?,?)"), {context.projectId,u.userId});
             auto rows = query(db,QStringLiteral("SELECT ")+userColumns+QStringLiteral(" FROM iam_users u WHERE u.user_id=?"), {u.userId}); rows.next(); result.users.push_back(userRow(rows)); break;
@@ -536,7 +535,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
             if (target.rowVersion != request.expectedRowVersion) fail(DbErrorCode::Conflict,"IAM_ROW_VERSION_CONFLICT");
             auditProjects = m_impl->authorizeGlobalAccount(context,target.userId,QStringLiteral("iam.user.reset_password"));
             m_impl->previousDetails.insert(QStringLiteral("previousRowVersion"),QString::number(target.rowVersion));
-            requireChanged(query(db,QStringLiteral("UPDATE iam_users SET password_change_required=1,authz_version=authz_version+1,row_version=row_version+1,updated_at=? WHERE user_id=? AND row_version=?"),{context.nowUtc,target.userId,version(request.expectedRowVersion)}));
+            requireChanged(query(db,QStringLiteral("UPDATE iam_users SET password_change_required=0,authz_version=authz_version+1,row_version=row_version+1,updated_at=? WHERE user_id=? AND row_version=?"),{context.nowUtc,target.userId,version(request.expectedRowVersion)}));
             const auto &p = *password;
             requireChanged(query(db,QStringLiteral("UPDATE iam_password_credentials SET algorithm=?,format_version=?,iterations=?,salt=?,derived_key=?,pepper_ref=?,updated_at=? WHERE user_id=?"),{p.algorithm,p.formatVersion,p.iterations,p.salt,p.derivedKey,p.pepperRef,context.nowUtc,target.userId}));
             query(db,QStringLiteral("UPDATE iam_sessions SET revoked_at=?,revoke_reason='password_reset',row_version=row_version+1 WHERE user_id=? AND revoked_at IS NULL"),{context.nowUtc,target.userId});

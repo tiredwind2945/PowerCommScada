@@ -7,7 +7,7 @@
 | 完整实例备份导出 | `backup.full.export`、`iam.export`、`secret.export` |
 | 完整实例备份恢复的准备与提交 | `backup.full.restore`、`iam.import`、`secret.import` |
 
-grant 必须启用，实例、当前人类主体及 `authzVersion` 必须匹配，且当前时间处于 `[validFrom, validUntil)`。多个 grant 不合并权限；工程 `RoleBinding`、角色名称、任务 owner、旧授权回执和来源包中的账号记录都不能替代实例 grant。此版仅接受已认证的 `HumanUser` 会话；系统主体和 Forward 节点即使使用相同 ID 也不能获得该权限。首次改密受限、过期、撤销、停用或授权版本变化均拒绝敏感操作。
+grant 必须启用，实例、当前人类主体及 `authzVersion` 必须匹配，且当前时间处于 `[validFrom, validUntil)`。多个 grant 不合并权限；工程 `RoleBinding`、角色名称、任务 owner、旧授权回执和来源包中的账号记录都不能替代实例 grant。此版仅接受已认证的 `HumanUser` 会话；系统主体和 Forward 节点即使使用相同 ID 也不能获得该权限。会话过期、撤销、账号停用或授权版本变化均拒绝敏感操作。
 
 Create / Validate / Capture / Commit / Query / Download 每次调用重新读取 provider。复制、摘要、完整认证、逐条 typed 校验、持久状态保存及返回结果等长任务边界须重复检查；取消信号在 provider 前后及返回成功前检查。授权回执仅记录当次证据，不能复用为许可。部署配置读取或会话校验失败、未知版本、重复 grant 或不合法 grant 都失败关闭。
 
