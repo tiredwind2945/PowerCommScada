@@ -78,3 +78,9 @@ test('release review form labels a new review on its original operation and stop
  const completed=render(ReleaseReviewForm,{form,operation:{...operation,status:'completed'},disabled:false,onSubmit:()=>{},onChange:()=>{}});
  assert.match(completed,/新的设备动作必须创建新命令/);assert.doesNotMatch(completed,/<form|<button|申请新轮次/);
 });
+
+test('device-scoped runtime retains original command verification without project switching or scenes',()=>{
+ const markup=render(ControlRuntime,{equipmentId:'light-1',context:{visible:true,projectId:'project-1',actorUserId:'actor-1'}});
+ assert.match(markup,/查询控制命令 ID/);assert.match(markup,/设备控制默认关闭/);
+ assert.doesNotMatch(markup,/aria-label="控制工程 ID"|联动方案与执行记录/);
+});

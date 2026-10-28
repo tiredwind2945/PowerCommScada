@@ -92,13 +92,13 @@ try{
   page.setOverviewLocations(drawingChoices);
   check('目录重新读取时保留平面视图与仍有效的图纸选择',host.querySelector('[data-change="overview-drawing"]')?.value==='scene:pdf-0');
   host.querySelector('[data-overview-scope="station"]').click();page.setOverviewLocations([]);
-  const healthSnapshot=snapshot(),health=()=>host.querySelector('.station-health-panel');
+  const healthSnapshot=snapshot(),health=()=>host.querySelector('.v2-health');
   page.update(healthSnapshot);
-  check('运行概况区分可用率、设备总数和启用模块',health().querySelector('.health-ring strong').textContent==='100%'&&health().querySelector('.health-inventory strong').textContent==='33'&&health().querySelector('.health-inventory').textContent.includes('6 个启用模块'));
+  check('运行概况区分可用率和设备总数',health().querySelector('[data-health-availability] b').textContent==='100%'&&health().querySelector('[data-health-total] b').textContent==='33');
   page.update({...healthSnapshot,devices:healthSnapshot.devices.map((d,i)=>i?d:{...d,status:'warning'})});
-  check('有异常但有效的设备仍计入数据可用率',health().querySelector('.health-ring strong').textContent==='100%'&&health().querySelector('.health-indicator b').textContent==='1');
+  check('有异常但有效的设备仍计入数据可用率',health().querySelector('[data-health-availability] b').textContent==='100%'&&health().querySelector('[data-health-abnormal] b').textContent==='1');
   page.update({...healthSnapshot,devices:healthSnapshot.devices.map((d,i)=>i?d:{...d,status:'offline'})});
-  check('未知设备降低可用率且独立计数',health().querySelector('.health-ring strong').textContent==='96.9%'&&health().querySelectorAll('.health-indicator b')[2].textContent==='1');
+  check('未知设备降低可用率且独立计数',health().querySelector('[data-health-availability] b').textContent==='96.9%'&&health().querySelector('[data-health-unknown] b').textContent==='1');
   const healthAlarms=[{id:'recovered',device:equipment[0].equipmentId,title:'恢复未确认',severity:'warning',time:'记录',state:'recovered',ack:false},{id:'active',device:equipment[0].equipmentId,title:'活动已确认',severity:'warning',time:'记录',state:'active',ack:true}];
   page.update({...healthSnapshot,alarms:healthAlarms});
   check('待确认统计保留恢复未确认并排除已确认',health().querySelector('[data-health-pending] b').textContent==='1');
@@ -109,10 +109,10 @@ try{
   host.querySelector('.bottom-navigation [data-view="overview"]').click();
   for(const flags of [{alarmReady:false},{alarmUncertain:true},{preview:true}]){
     page.update({...healthSnapshot,...flags});
-    check('告警未同步或预览不显示虚假零值 '+JSON.stringify(flags),health().querySelector('[data-health-pending]').disabled&&health().querySelector('[data-health-pending] b').textContent==='—'&&health().querySelector('.health-indicator b').textContent==='—');
+    check('告警未同步或预览不显示虚假零值 '+JSON.stringify(flags),health().querySelector('[data-health-pending]').disabled&&health().querySelector('[data-health-pending] b').textContent==='—'&&health().querySelector('[data-health-abnormal] b').textContent==='—');
   }
   page.update({...healthSnapshot,devices:[]});
-  check('无设备时可用率显示缺省而非百分百',health().querySelector('.health-ring strong').textContent==='—'&&health().querySelector('.health-footer').textContent.includes('尚未配置设备'));
+  check('无设备时可用率显示缺省而非百分百',health().querySelector('[data-health-availability] b').textContent==='—'&&health().textContent.includes('尚未配置设备'));
   page.destroy();
   const largePoints=[],largeReadings={},categories=[...Array(118).fill('fire'),...Array(18).fill('security'),...Array(94).fill('environment'),...Array(14).fill('lighting'),...Array(2).fill('water'),...Array(7).fill('general')];
   const largeEquipment=categories.map((category,i)=>{
@@ -129,13 +129,13 @@ try{
   const largeSnapshot=()=>projectAuxiliarySnapshot({directory:largeDirectory,revisionId:'large-r',points:largePoints,readings:largeReadings,alarms:[]});
   const largePage=mountAuxiliarySurface(host,{snapshot:largeSnapshot(),asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(ids){visible=ids;}});
   check('253台581点全部纳入总览订阅，不截取前128点',visible.length===581&&visible.includes('p-580'));
-  check('581点当前有效时全站可用率为100且未知为0',host.querySelector('.health-ring strong').textContent==='100%'&&host.querySelectorAll('.health-indicator b')[2].textContent==='0');
-  const largeHeader=host.querySelector('.topbar'),largeCard=host.querySelector('.environment-type-tile');
-  check('环境分类汇总完整保留94台通用设备',largeCard.querySelector('.environment-type-total').textContent==='94台');
+  check('581点当前有效时全站可用率为100且未知为0',host.querySelector('[data-health-availability] b').textContent==='100%'&&host.querySelector('[data-health-unknown] b').textContent==='0');
+  const largeHeader=host.querySelector('.topbar'),largeCard=host.querySelector('[data-overview-environment-total]');
+  check('环境分类汇总完整保留94台通用设备',largeCard.textContent.includes('94 台'));
   for(let i=0;i<20;i++){largeReadings['["n","p-580"]'].state.point.sourceTime.nanos=i*1000000;largePage.update(largeSnapshot());}
   check('大点表持续刷新保留页面和摘要卡片节点',largeHeader.isConnected&&largeCard.isConnected);
   largeReadings['["n","p-580"]'].confirmed=false;largePage.update(largeSnapshot());
-  check('末尾设备坏同步仍立即降低全站可用率',host.querySelector('.health-ring strong').textContent==='99.6%'&&host.querySelectorAll('.health-indicator b')[2].textContent==='1');
+  check('末尾设备坏同步仍立即降低全站可用率',host.querySelector('[data-health-availability] b').textContent==='99.6%'&&host.querySelector('[data-health-unknown] b').textContent==='1');
   largePage.destroy();
   const report={equipment:equipment.length,updates:100,detailUpdates:100,elapsedMs:Number(elapsed.toFixed(1)),removedNodes:mutations.reduce((n,m)=>n+m.removedNodes.length,0),addedNodes:mutations.reduce((n,m)=>n+m.addedNodes.length,0),drawerRemovedNodes:drawerMutations.reduce((n,m)=>n+m.removedNodes.length,0),checks};
   result.textContent=JSON.stringify(report,null,2);result.dataset.outcome=checks.every(check=>check.pass)?'passed':'failed';

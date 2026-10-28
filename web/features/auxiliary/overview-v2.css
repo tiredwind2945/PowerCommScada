@@ -1,0 +1,35 @@
+/* 1920 × 1080 is the standard operator workstation; smaller windows scroll. */
+.aux-app .v2-runtime-overview{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0}
+.aux-app .v2-health{display:flex;align-items:center;gap:24px;padding:14px 18px;flex-wrap:wrap;flex-shrink:0}
+.aux-app .v2-health b{font-size:20px;margin-left:8px}
+.aux-app .v2-health small{margin-left:auto;color:var(--muted)}
+.aux-app .v2-runtime-grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(440px,2fr) minmax(320px,1fr);gap:14px;flex:1;min-height:0}
+.aux-app .v2-column{display:grid;grid-template-rows:minmax(180px,1fr) minmax(180px,1fr) minmax(180px,1fr);gap:14px;min-width:0;min-height:0}
+.aux-app .v2-column.v2-center{grid-template-rows:minmax(300px,1fr) 235px}
+.aux-app .v2-panel,.aux-app .v2-map{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.aux-app .v2-panel .panel-head,.aux-app .v2-map .panel-head{flex-shrink:0;gap:8px;flex-wrap:wrap}
+.aux-app .v2-panel-body{overflow:auto;min-height:0;padding:10px 14px;scrollbar-width:thin}
+.aux-app .v2-map .station-view-body{position:relative;flex:1;min-height:0}
+.aux-app .v2-device{border-bottom:1px solid var(--border,#dce3e9);padding:8px 0;display:flex;gap:8px;align-items:center;min-width:0}
+.aux-app .v2-device-detail{background:transparent;border:0;text-align:left;display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0;color:inherit;cursor:pointer}
+.aux-app .v2-device-detail strong,.aux-app .v2-device-detail small,.aux-app .v2-device-detail>span:last-child{flex-basis:100%;overflow-wrap:anywhere}
+.aux-app .v2-device-detail small{color:var(--muted)}
+.aux-app .v2-light-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.aux-app .v2-light-grid .v2-device{display:block;padding:8px;border:1px solid var(--border,#dce3e9);border-radius:8px}
+.aux-app .v2-light-grid .button{margin-top:8px;width:100%}
+.aux-app .v2-device-control{margin:14px 0;border:1px solid var(--border,#dce3e9);border-radius:8px;padding:12px}
+.aux-app .v2-device-control summary{cursor:pointer;font-weight:600}
+.aux-app .v2-device-control .pc-control-layout{grid-template-columns:1fr}
+.aux-app .v2-device-control .pc-control-panel{padding:10px 0;min-width:0}
+.aux-app .v2-device-control .pc-control-query{flex-wrap:wrap}
+@media(max-width:1250px){.aux-app .v2-runtime-grid{grid-template-columns:minmax(280px,1fr) minmax(420px,1.6fr)}.aux-app .v2-runtime-grid>.v2-column:last-child{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:300px}.aux-app .v2-runtime-overview{flex:none}.aux-app .v2-column{min-height:650px}.aux-app .v2-runtime-grid>.v2-column:last-child{min-height:0}}
+@media(max-width:800px){.aux-app .v2-runtime-grid{display:flex;flex-direction:column}.aux-app .v2-column,.aux-app .v2-runtime-grid>.v2-column:last-child{display:flex;flex-direction:column}.aux-app .v2-panel{max-height:340px;min-height:180px}.aux-app .v2-map{height:480px}.aux-app .v2-health{gap:12px}}
+@media(min-width:1251px){.aux-app.aux-native[data-theme] .main:has(.v2-runtime-overview){display:flex;flex-direction:column;height:calc(100dvh - var(--header-height,68px) - var(--bottom-nav-height,78px));overflow:auto;padding-bottom:8px}.aux-app .main:has(.v2-runtime-overview)>.context-row,.aux-app .main:has(.v2-runtime-overview)>.overview-alert,.aux-app .main:has(.v2-runtime-overview)>.bottom-note{flex-shrink:0}.aux-app .v2-runtime-overview{min-height:680px}.aux-app .v2-runtime-grid{grid-template-rows:minmax(0,1fr)}}
+.aux-app .v2-device>.aux-runtime-compact{flex:1;min-width:0;width:100%}
+.aux-app .v2-device .aux-equipment-card{height:74px;min-height:74px}
+.aux-app .v2-light-grid .v2-device{border:0;padding:0}
+.aux-app .v2-light-grid .button{min-height:26px;padding:2px 8px;font-size:12px;margin-top:4px}
+.aux-app .v2-panel-body>.aux-summary-cards{padding:0}
+@media(min-width:1251px){.aux-app .v2-runtime-grid>.v2-column:last-child{grid-template-rows:minmax(180px,1fr) 282px minmax(180px,1fr)}}
+.aux-app.aux-native[data-theme] .v2-light-grid .aux-runtime-compact.compact .aux-equipment-card[data-compact-layout]{height:74px;min-height:74px}
+@media(min-width:1251px){.aux-app .v2-runtime-grid>.v2-column:last-child{grid-template-rows:minmax(180px,1fr) 310px minmax(180px,1fr)}}

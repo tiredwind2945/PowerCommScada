@@ -1,7 +1,9 @@
+@import '../control/control.css';
 @import './surface.css';
 @import './auxiliary.css';
 @import './device-cards/card-styles.css';
 @import './device-cards/device-visuals.css';
+@import './overview-v2.css';
 /* The shared shell owns brand, account and workspace navigation. */
 .aux-app[data-shell-embedded="true"] .topbar.embedded-business-toolbar {position:static; min-height:44px; height:auto; padding:8px 16px; justify-content:flex-end; gap:12px;}
 .aux-app[data-shell-embedded="true"] .main {margin-top:0;}
