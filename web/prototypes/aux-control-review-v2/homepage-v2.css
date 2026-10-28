@@ -470,7 +470,7 @@ html[data-theme] .v2-equipment-actions button:disabled{opacity:.45;cursor:defaul
  html[data-theme] .station-dashboard>.station-column.right:has(>.v2-security-panel):not(:has(>.v2-control-panel)){grid-template-rows:auto minmax(0,1fr)}
  .v2-card-controls>.v2-equipment-panel{height:310px}
  .v2-control-panel .v2-control-content{padding-block:5px}
- .v2-control-panel .v2-control-regions{grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:40px;gap:5px}
+ .v2-control-panel .v2-control-regions{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:40px;gap:5px}
  html[data-theme] .v2-control-panel .v2-control-region{min-height:40px}
  .v2-control-panel .v2-region-icon{flex-basis:19px;width:19px;background:transparent}
  .v2-control-panel .v2-region-icon .icon{width:17px;height:17px}

@@ -5,6 +5,7 @@ import {deviceControlGroups,renderDeviceControlPanel} from './device-control-pan
 import {createLightingScenes,lightingSceneSummary,planLightingScene} from './lighting-scenes.mjs';
 import {rankIncidentAlarms,incidentForDevice,relatedIncidentDevices,incidentDuration,densePlanGroups,incidentVerification} from './incident-workflow.mjs';
 import {renderIncidentDrawer} from './incident-workflow-view.mjs';
+import {renderTemperatureHistory} from './trend-evidence.mjs';
 import {stationSceneMeasurements} from './station-workspace.mjs';
 import {monitoringOverview,monitoringItem} from './monitoring-presentation.mjs';
 import {renderMonitoringItems,renderMonitoringDetail} from './monitoring-view.mjs';
@@ -13,6 +14,7 @@ import {renderRegionStatus,renderStationRoomMarker,renderStationRegionWorkspace}
 import {controlShortlist,unresolvedOperations,expandControlDemoDevices} from './control-usability.mjs';
 import {renderControlPicker,renderControlMode,renderPendingOperations} from './control-usability-view.mjs';
 import {renderControlMenu,createLocalOperationJournal} from './control-context.mjs';
+import {controlPlanFingerprint,renderControlConfirmation} from './control-confirmation.mjs';
 import {renderPolicyStatus,renderOperationHistory} from './control-context-view.mjs';
 import {createConfigurationWorkbench} from './configuration-workbench.mjs';
 import {isPendingAlarm,summarizeAuxiliaryAlarms} from './alarm-summary.mjs';
@@ -63,6 +65,8 @@ const equipmentControl={type:'air',selected:{},feedback:{},shortcuts:{}};
 const localOperations=createLocalOperationJournal();
 const lightingTrials=new Map();
 let incidentContext=null;
+let controlConfirmation=null;
+let pendingDeviceIds=[];
 const stationWorkspace={regionKey:null,site:'',tab:'summary',showAllDevices:false};
 listen(root,'click',event=>{
  if(incidentContext&&event.target.closest('[data-incident-drawer]')&&event.target.closest('[data-equipment-run],[data-equipment-adjust],[data-demo-control]'))incidentContext.returnTo=true;
@@ -220,7 +224,11 @@ function moduleInsight(m,list){if(production)return productionInsight(list);
  return `<div class="module-insight"><span>${label}</span><strong class="${tone}">${esc(copy)}</strong></div>`;
 }
 function alarmItem(a){const d=deviceById(a.device);return `<button class="alarm-item" ${production?`data-locate="${esc(a.device)}"`:`data-incident="${esc(a.id)}"`}><span class="alarm-symbol">${icon(a.severity==='neutral'?'offline':'warning')}</span><span><div class="alarm-item-title">${esc(deviceDisplayName(d))} · ${esc(a.title)}</div><div class="alarm-item-sub">${a.state==='active'?'发生中':'已恢复'} · ${a.ack?'已确认':'未确认'} · ${production?esc(d.room):`控制楼 / ${production?esc(d.room):`${d.floor}F / ${esc(d.room)}`} `} </div></span><span class="alarm-item-time">${esc(a.time)}</span></button>`;}
-function trendChart(id,dual=false,mini=false){if(production)return mini?'':historyLink(deviceById(id));const d=DEVICES.find(x=>x.id===id),seed=d?.temperature||25.6,w=mini?280:440,h=mini?44:170;const high=id==='t2',long=state.trendPeriod==='24h',values=Array.from({length:20},(_,i)=>seed-(high?(19-i)*(long?.27:.19):0)+Math.sin(i*.75)*.65+Math.cos(i*.3)*.4);const min=20,max=high?38:36;const points=values.map((v,i)=>`${(i*(w-42)/19+30).toFixed(1)},${(h-28-(v-min)/(max-min)*(h-42)).toFixed(1)}`).join(' ');const grid=mini?'':[22,28,34].map(v=>`<line x1="30" x2="${w-12}" y1="${h-28-(v-min)/(max-min)*(h-42)}" y2="${h-28-(v-min)/(max-min)*(h-42)}" class="chart-grid"/><text x="1" y="${h-25-(v-min)/(max-min)*(h-42)}" class="chart-label">${v}°</text>`).join('');const baseline=Array.from({length:20},(_,i)=>`${(i*(w-42)/19+30).toFixed(1)},${(h-28-(25.6+Math.sin(i*.68)*.75-min)/(max-min)*(h-42)).toFixed(1)}`).join(' ');return `<svg class="${mini?'mini-spark':'chart'}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(d?.name||'环境温度')}的演示温度趋势">${grid}${!mini?`<line x1="30" x2="${w-12}" y1="${h-28-(32-min)/(max-min)*(h-42)}" y2="${h-28-(32-min)/(max-min)*(h-42)}" stroke="#edc98e" stroke-dasharray="4 4"/><text x="${w-76}" y="${h-34-(32-min)/(max-min)*(h-42)}" fill="#c39855" font-size="9">上限 32℃</text>`:''}${dual?`<polyline points="${baseline}" class="chart-path"/>`:''}<polyline points="${points}" class="chart-path" style="stroke:${high||dual?'#d39840':'#4a8ce9'}"/>${!mini?`<text x="30" y="${h-5}" class="chart-label">${long?'昨日 10:00':'02:00'}</text><text x="${w*.48}" y="${h-5}" class="chart-label">${long?'昨日 22:00':'06:00'}</text><text x="${w-42}" y="${h-5}" class="chart-label">10:00</text>`:''}</svg>`;}
+function trendChart(id,_dual=false,mini=false){
+ if(production)return mini?'':historyLink(deviceById(id));
+ const device=DEVICES.find(item=>item.id===id);
+ return renderTemperatureHistory(device,{period:state.trendPeriod,mini,currentKnown:!!device&&currentQuality(device).valid&&effectiveStatus(device)!=='offline',esc});
+}
 function deviceDisplayName(d){return d.displayName||d.name;}
 function deviceLocationText(d){const location=d.locationContext;return location?location.source==='unknown'?'区域待配置':location.label+' · '+location.sourceLabel:d.room;}
 function deviceCode(d){if(production)return d.code||d.id;return d.name.match(/\b(?:S|M)\d+\b/)?.[0]||d.id.toUpperCase();}
@@ -285,8 +293,8 @@ function alarmResults(){if(production)return productionAlarmResults();const as=r
 function alarmCenter(){if(production&&!snapshot.alarmReady)return `<section class="panel empty">${esc(snapshot.alarmMessage||'告警状态待同步')}</section>`;const as=currentAlarms();return `<div class="stats">${stat('未确认',summarizeAuxiliaryAlarms(as).pending.length,'条','全站口径 · 包含已恢复未确认','alarm','text-red')}${stat('发生中',summarizeAuxiliaryAlarms(as).active.length,'条','确认后仍保留发生状态','warning','text-amber')}${stat(production?'已恢复未确认':'已恢复',summarizeAuxiliaryAlarms(as).recovered.length,'条',production?'恢复后仍需确认；完整记录见告警记录':'保留原始发生与恢复记录','check')}${stat(production?'判定待同步':'通信异常',as.filter(a=>a.severity==='neutral'&&a.state==='active').length,'条','设备状态未知','offline')}</div><div class="toolbar"><select class="filter-select" data-change="alarm-module" aria-label="筛选告警模块"><option value="all">全部模块</option>${state.modules[state.site].map(m=>`<option value="${m}" ${state.alarmModule===m?'selected':''}>${MODULES[m].label}</option>`).join('')}</select><select class="filter-select" data-change="alarm-status" aria-label="筛选告警状态">${[['pending','未确认'],['active','发生中'],['recovered',production?'已恢复未确认':'已恢复'],['all','全部状态']].map(([v,t])=>`<option value="${v}" ${state.alarmStatus===v?'selected':''}>${t}</option>`).join('')}</select><label class="search">${icon('search')}<input type="search" placeholder="搜索设备、位置或告警" aria-label="搜索告警" data-input="alarm-search" value="${esc(state.alarmSearch)}"></label><div class="toolbar-right">${button(production?'确认所选告警':'演示批量确认','ack-selected','check')}</div></div><section class="panel" id="alarm-results">${alarmResults()}</section>`;}
 function openDevice(id){if(production){openProductionDevice(id);return;}const d=deviceById(id);if(!d)return;if(d.module==='monitoring'){openMonitoringDevice(d);return;}state.drawer=id;state.selected=id;render();const a=rankIncidentAlarms(currentAlarms().filter(a=>a.device===id&&a.state==='active'))[0];const unknown=effectiveStatus(d)==='offline';openOverlay(`<section class="drawer" role="dialog" aria-modal="true" aria-labelledby="device-dialog-title"><div class="drawer-head"><span class="module-icon">${icon(d.icon)}</span><div><h2 id="device-dialog-title">${esc(deviceDisplayName(d))}</h2><p class="small muted" style="margin-top:5px">${esc(site().name)} / ${production?esc(d.room):`控制楼 / ${production?esc(d.room):`${d.floor}F / ${esc(d.room)}`} `} ${d.placed===false?' · 未放置':''}</p></div><button class="close" data-action="close" aria-label="关闭设备详情">${icon('close')}</button></div><div class="drawer-body"><div class="drawer-status">${statusBadge(d)}<span class="small muted">设备 ID ${d.id.toUpperCase()}</span></div>${unknown?`<div class="notice offline-banner">${icon('offline')}当前状态未知，以下数值为末次读数。</div>`:''}<div class="drawer-readings">${d.type==='sensor'?`<div><div class="reading-value ${d.status==='warning'?'text-amber':''}">${esc(d.temperature)}<span class="reading-unit">℃</span></div><div class="reading-label">${unknown?'末次温度':'温度'}</div></div><div><div class="reading-value">${esc(d.humidity)}<span class="reading-unit">%</span></div><div class="reading-label">${unknown?'末次湿度':'相对湿度'}</div></div>`:`<div><div class="reading-value" style="font-size:24px">${unknown?'未知':deviceSignal(d)}${d.unit&&!unknown?`<span class="reading-unit">${d.unit}</span>`:''}</div><div class="reading-label">${unknown?'末次信号：'+d.value:'当前信号'}</div></div>`}</div>${a?`<div class="incident-detail-entry"><strong>${esc(a.title)}</strong><span>${a.ack?'已确认':'未确认'} · ${a.state==='active'?'发生中':'已恢复'}</span><button class="button primary" data-incident="${esc(a.id)}">判断与处理 ${icon('arrow')}</button></div>`:''}<dl class="facts"><div><dt>设备类别</dt><dd>${{sensor:'温湿度传感器',air:'空调',fan:'排风机',water:'水浸探测器',smoke:'烟雾探测器',manual:'手动报警信号',door:'门磁传感器',infrared:'红外探测器',ups:'不间断电源',quantity:'在线量测设备',light:'照明回路',pump:'排水泵'}[d.type]}</dd></div><div><dt>数据质量</dt><dd>${esc(currentQuality(d).label)}</dd></div><div><dt>源时间</dt><dd>2026-10-14 ${sourceClock(d)}</dd></div><div><dt>接收时间</dt><dd>2026-10-14 ${receiveClock(d)}</dd></div><div><dt>所属采集节点</dt><dd>Forward-BS-01 · 演示</dd></div><div><dt>配置版本</dt><dd>R12 · 演示</dd></div></dl>${d.type==='sensor'?`<div class="section-label" style="display:flex;justify-content:space-between;align-items:center">温度趋势<div class="tabs"><button data-trend="8h" class="${state.trendPeriod==='8h'?'active':''}">8 小时</button><button data-trend="24h" class="${state.trendPeriod==='24h'?'active':''}">24 小时</button></div></div>${trendChart(d.id)}<p class="small muted" style="margin-top:12px">温度上限 32℃ · 告警延时 30 秒 · 演示规则</p>`:''}<div class="section-label">点位绑定</div><dl class="facts">${devicePointSlots(d).map(slot=>`<div><dt>${slot.label}槽位</dt><dd>${esc(slot.pointId)}</dd></div>`).join('')}</dl>${a?`<div class="drawer-alarm"><h3>${esc(a.title)}</h3><p>发生于 ${esc(a.time)} · ${a.ack?'已确认':'未确认'} · 仍在发生</p>${!a.ack?button('演示确认','ack-detail','check'):badge('已确认','neutral')}</div>`:''}<div class="drawer-actions">${currentIncident()?'<button class="button" data-incident-resume>返回异常处置</button>':''}${!production&&d.type==='sensor'?`<button class="button" data-review-route="alarms" data-review-device="${esc(d.id)}">告警规则</button>`:''}${!production&&['air','fan','pump','light'].includes(d.type)?`<button class="button" data-review-route="equipment" data-review-device="${esc(d.id)}">策略设置</button>`:''}${!production&&d.type==='door'?`<button class="button" data-review-route="accessGrants" data-review-device="${esc(d.id)}">通行管理</button>`:''}${button('在位置图中查看','locate-detail','pin')}${button('查看关联告警','alarms-detail','alarm')}</div><p class="small muted" style="margin-top:25px">所有数值、绑定与记录为演示；此原型不连接现场。</p></div></section>`);}
 let returnFocus=null;
-function openOverlay(html){returnFocus=activeElement();writeHTML($('#overlay'),`<div class="overlay-backdrop" data-action="close"></div>${html}`);root.style.overflow='hidden';requestAnimationFrame(()=>$('#overlay').querySelector('button,input,select')?.focus());}
-function closeOverlay(force=false){if(!force&&placement?.isOpen){placement?.close();return;}const wasAppearance=state.appearanceOpen;state.appearanceOpen=false;state.drawer=null;writeHTML($('#overlay'),'');root.style.overflow='';if(wasAppearance)root.querySelector('.appearance-trigger')?.focus();else if(returnFocus?.isConnected)returnFocus.focus();returnFocus=null;if(production)options.onRendered?.(root,production?locationContext():undefined);}
+function openOverlay(html){if(controlConfirmation&&incidentContext)incidentContext.returnTo=false;controlConfirmation=null;returnFocus=activeElement();writeHTML($('#overlay'),`<div class="overlay-backdrop" data-action="close"></div>${html}`);root.style.overflow='hidden';requestAnimationFrame(()=>$('#overlay').querySelector('button,input,select')?.focus());}
+function closeOverlay(force=false){if(controlConfirmation&&incidentContext)incidentContext.returnTo=false;controlConfirmation=null;if(!force&&placement?.isOpen){placement?.close();return;}const wasAppearance=state.appearanceOpen;state.appearanceOpen=false;state.drawer=null;writeHTML($('#overlay'),'');root.style.overflow='';if(wasAppearance)root.querySelector('.appearance-trigger')?.focus();else if(returnFocus?.isConnected)returnFocus.focus();returnFocus=null;if(production)options.onRendered?.(root,production?locationContext():undefined);}
 function modal(title,body,footer=''){openOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-header"><h2 id="modal-title">${title}</h2><button class="close" data-action="close" aria-label="关闭弹窗">${icon('close')}</button></div><div class="modal-body">${body}</div>${footer?`<div class="modal-footer">${footer}</div>`:''}</section>`);}
 function openConfig(){if(production){options.onOpenEngineering?.();return;}reviewWorkbench?.open('alarms');}
 function openProjectDisplaySettings(){if(production){options.onOpenEngineering?.();return;}modal('原型工程设置',`<p class="muted small" style="margin-bottom:20px">${esc(site().name)} · 配置设备归属与展示模块，页面结构由产品统一提供。</p><div class="config-title">当前工程包含的模块</div><div class="config-rows">${SITES[state.site].modules.map(m=>`<label class="config-row">${icon(MODULES[m].icon)}<span><strong>${MODULES[m].label}</strong><small>${MODULES[m].desc}</small></span><input class="switch" type="checkbox" name="module" value="${m}" ${state.modules[state.site].includes(m)?'checked':''}></label>`).join('')}</div><p class="config-note">模块取消后，其入口与原型设备目录一起移除。断线和无数据设备仍然保留，显示未知。</p><div class="section-label">工程默认外观</div><label class="field">默认主题<select id="project-theme">${Object.entries(APPEARANCE_PRESETS).map(([id,p])=>`<option value="${id}" ${state.projectThemes[state.site]===id?'selected':''}>${p.label}</option>`).join('')}</select></label><p class="config-note">选择“跟随工程默认”的浏览器会使用此主题；演示工程配置仅保存在当前浏览器。</p><div class="section-label">工程配置的内容</div><div class="config-rows"><div class="config-row">${icon('building')}<span><strong>站点、楼层、区域与设备</strong><small>选择设备类别，绑定相应状态或量测点。</small></span></div><div class="config-row">${icon('pin')}<span><strong>现场底图与设备位置</strong><small>在子模块“位置视图”里调整标记位置，无需重画页面。</small></span></div></div><p class="config-note">设置仅保存为本浏览器的评审副本，不构成现场发布。</p>`,`${button('恢复默认','reset','refresh')}${button('取消','close')}${button('应用到原型','save-config','check','primary')}`);}
@@ -426,8 +434,37 @@ listen(root,'click',event=>{
 function controlDevices(type){return currentDevices().filter(d=>d.type===type);}
 function controlUnknown(d){return effectiveStatus(d)==='offline';}
 function controlOn(d){return ['开启','开启超时','运行'].includes(d.value);}
+function controlBlocked(device){return !!device&&localOperations.list({siteId:state.site,deviceId:device.id}).some(record=>record.entries.some(entry=>entry.outcome==='unanswered'));}
+function controlRow(device,expected,disposition='execute',reason=''){return {device,expected,disposition,reason,known:currentQuality(device).valid&&effectiveStatus(device)!=='offline'};}
+function pendingDeviceButton(id,inline=false){return `<button class="v2-control-button is-locked ${inline?'v2-region-state':''}" data-pending-device="${esc(id)}" title="上次操作结果未知，同设备操作已锁定">核查上次操作</button>`;}
+function checkControlPlan(plan){
+ if(!plan)return false;
+ const blocked=(plan.lockTargets||plan.rows.filter(row=>row.disposition==='execute').map(row=>row.device)).filter(controlBlocked);
+ if(blocked.length){openPendingOperations(blocked.map(device=>device.id));notify('上次操作结果未知，本次操作未执行；请先核查原操作。');return false;}
+ if(!plan.rows.some(row=>row.disposition==='execute')){notify('当前没有可执行的设备，未发送动作。');return false;}
+ return canRecordOperation();
+}
+function controlFingerprint(plan){return controlPlanFingerprint(plan,{siteId:state.site,outcome:state.controlOutcome,offline:state.offline,density:state.controlDensity});}
+function requestControl(build,{confirm=true}={}){
+ if(production)return;
+ const plan=build();if(!checkControlPlan(plan))return;
+ if(!confirm){plan.execute();return;}
+ const fingerprint=controlFingerprint(plan),siteId=state.site;
+ openOverlay(renderControlConfirmation(plan,{siteName:site().name,esc,icon}));
+ controlConfirmation={build,fingerprint,siteId};
+}
+listen(root,'click',event=>{
+ const button=event.target.closest('[data-control-confirm]');if(!button||production||!controlConfirmation)return;
+ const pending=controlConfirmation;controlConfirmation=null;button.disabled=true;
+ if(pending.siteId!==state.site){closeOverlay();notify('站点已变化，请重新选择操作。');return;}
+ const plan=pending.build();
+ if(!plan||pending.fingerprint!==controlFingerprint(plan)){closeOverlay();notify('设备状态或操作范围已变化，请重新核对后操作。');return;}
+ closeOverlay();
+ if(checkControlPlan(plan))plan.execute();
+});
 function controlButton(label,type,value,id,inline=false){
  const all=(id?controlDevices(type).filter(d=>d.id===id):controlDevices(type)).filter(device=>id||type!=='light'||value||!device.dutyLighting);
+ if(id&&all.some(controlBlocked))return pendingDeviceButton(id,inline);
  const devices=type==='door'?all:summarizeQuickControl(all,effectiveStatus).eligible;
  const disabled=!devices.length||devices.some(controlUnknown)||devices.every(d=>controlOn(d)===value);
  return `<button class="v2-control-button ${inline?'v2-region-state v2-light-toggle':''} ${value?'is-on':'is-off'}" data-demo-control="${type}" data-demo-value="${value?'on':'off'}" ${inline?'data-demo-inline':''} ${id?`data-demo-device="${esc(id)}" aria-label="${esc(all[0]?deviceDisplayName(all[0]):id)}${esc(label)}"`:''} ${disabled?'disabled':''}>${esc(label)}</button>`;
@@ -441,7 +478,7 @@ function accessControlPanel(){
  const recent=localOperations.list({siteId:state.site,scope:'security'})[0];
  return `<section class="panel compact-panel v2-access-panel v2-security-panel" aria-labelledby="v2-access-title"><div class="panel-head v2-panel-header"><h2 id="v2-access-title">${icon('security')} 安防系统</h2><div class="v2-header-meta">${recent?`<button class="link-button v2-security-last" data-operation-history="security">已模拟${esc(recent.action)} ${icon('arrow')}</button>`:`<span>${devices.length} 台设备</span>`}<button class="link-button" data-view="security">详情 ${icon('arrow')}</button>${!production?renderControlMenu({label:'安防系统',scope:'security',section:'security',esc,icon}):''}</div></div><div class="v2-security-summary"><span><b class="${alarms?'text-amber':''}">${alarmKnown?alarms:'—'}</b> 活动告警</span><span><b>${state.offline?'—':intrusion}</b> 入侵触发</span><span><b>${unknown}</b> 数据未知</span></div><div class="v2-door-list">${doors.map(device=>{
   const unknown=controlUnknown(device),on=controlOn(device),timeout=device.value==='开启超时'&&!unknown;
-  return `<article class="v2-door-row" data-door-row="${esc(device.id)}" tabindex="-1"><span class="v2-door-icon ${unknown?'is-unknown':on?'is-open':''}">${icon('door')}</span><div class="v2-door-copy"><strong>${esc(deviceDisplayName(device))}</strong><small>${device.floor}F · ${esc(device.room)} <span class="v2-door-status ${timeout?'text-amber':''}">${unknown?'状态未知':timeout?'开启超时':on?'已开门':'已关门'}</span></small></div><div class="v2-door-actions">${controlButton('开门','door',true,device.id)}${controlButton('关门','door',false,device.id)}</div></article>`;
+  return `<article class="v2-door-row" data-door-row="${esc(device.id)}" tabindex="-1"><span class="v2-door-icon ${unknown?'is-unknown':on?'is-open':''}">${icon('door')}</span><div class="v2-door-copy"><strong>${esc(deviceDisplayName(device))}</strong><small>${device.floor}F · ${esc(device.room)} <span class="v2-door-status ${timeout?'text-amber':''}">${unknown?'状态未知':timeout?'开启超时':on?'已开门':'已关门'}</span></small></div><div class="v2-door-actions">${controlBlocked(device)?pendingDeviceButton(device.id):controlButton('开门','door',true,device.id)+controlButton('关门','door',false,device.id)}</div></article>`;
  }).join('')||'<div class="empty">当前工程未配置门禁设备</div>'}</div><div class="v2-infrared-grid" aria-label="红外探测设备">${infrared.map(device=>`<button data-device="${esc(device.id)}" class="v2-infrared-item ${controlUnknown(device)?'offline':device.value==='触发'?'danger':'normal'}"><span>${icon('security')}${esc(deviceDisplayName(device))}</span><strong>${controlUnknown(device)?'数据未知':esc(device.value)}</strong></button>`).join('')||'<span class="muted">未配置红外探测设备</span>'}</div></section>`;
 }
 function controlRegionLabel(region,group){
@@ -475,23 +512,30 @@ function lightingSceneButtons(){
 function openLightingScenes(){
  openControlContext('照明场景',`<p class="v2-context-note">选择场景可模拟执行已指定的回路动作；未指定回路保持现状。</p><div class="v2-light-scene-choices">${lightingScenes().map(scene=>`<div><span class="v2-light-scene-choice-icon">${icon('lighting')}</span><div><strong>${esc(scene.name)}<small>${scene.trial?'草稿试用':'示例场景'}</small></strong><p>${esc(scene.description||lightingSceneSummary(scene))}</p><small>${esc(lightingSceneSummary(scene))}</small></div><button class="button" data-light-scene="${esc(scene.id)}">模拟执行</button></div>`).join('')}</div><button class="button primary v2-create-scene" data-review-route="lightingScenes">${icon('plus')}自定义场景</button>`);
 }
-function runLightingScene(id){
- const scene=lightingScenes().find(scene=>scene.id===id);if(!scene)return;
- if(!canRecordOperation())return;
+function runLightingScene(id){requestControl(()=>lightingControlPlan(id));}
+function lightingControlPlan(id){
+ const scene=lightingScenes().find(scene=>scene.id===id);if(!scene)return null;
  const plan=planLightingScene(scene,controlDevices('light'),effectiveStatus);
- if(plan.errors.length){notify(plan.errors.join(' '));return;}
- const entries=plan.commands.map(({device,action},index)=>{
-  const outcome=state.controlOutcome==='partial'?(index===plan.commands.length-1?'unanswered':index===plan.commands.length-2?'failed':'success'):'success';
-  if(outcome==='success')state.controlValues[state.site+':'+device.id]={...state.controlValues[state.site+':'+device.id],value:action==='on'?'开启':'关闭'};
-  return {id:device.id,name:device.name,outcome,before:device.value,expected:action==='on'?'开启':'关闭',observed:deviceById(device.id).value};
- });
- for(const device of plan.kept)entries.push({id:device.id,name:device.name,outcome:'kept'});
- for(const device of plan.unavailable)entries.push({id:device.id,name:device.name,outcome:'skipped'});
- const result={sceneId:scene.id,action:'场景 · '+scene.name,time:new Date().toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}),entries,succeeded:entries.filter(entry=>entry.outcome==='success').length,failed:entries.filter(entry=>entry.outcome==='failed').length,unanswered:entries.filter(entry=>entry.outcome==='unanswered').length,kept:plan.kept.length,skipped:plan.unavailable.length};
- state.controlResults[state.site+':light']=result;
- recordLocalOperation(result.action,entries,`${scene.trial?'草稿试用快照':'示例场景'} · ${lightingSceneSummary(scene)}`);
- closeOverlay();render();notify(`已模拟${scene.name} · ${lightingResultText(result)}`);
- Array.from(root.querySelectorAll('[data-light-scene]')).find(button=>button.dataset.lightScene===scene.id)?.focus({preventScroll:true});
+ if(plan.errors.length){notify(plan.errors.join(' '));return null;}
+ const action='场景 · '+scene.name,detail=`${scene.trial?'草稿试用快照':'示例场景'} · ${lightingSceneSummary(scene)}`;
+ return {action,detail,lockTargets:[...plan.commands.map(item=>item.device),...plan.unavailable],rows:[
+  ...plan.commands.map(({device,action})=>controlRow(device,action==='on'?'开启':'关闭')),
+  ...plan.kept.map(device=>controlRow(device,'保持现状','keep','场景未指定动作或明确保持')),
+  ...plan.unavailable.map(device=>controlRow(device,'不执行','skip','数据无效或设备异常'))
+ ],execute(){
+  const entries=plan.commands.map(({device,action},index)=>{
+   const outcome=state.controlOutcome==='partial'?(index===plan.commands.length-1?'unanswered':index===plan.commands.length-2?'failed':'success'):'success';
+   if(outcome==='success')state.controlValues[state.site+':'+device.id]={...state.controlValues[state.site+':'+device.id],value:action==='on'?'开启':'关闭'};
+   return {id:device.id,name:device.name,outcome,before:device.value,expected:action==='on'?'开启':'关闭',observed:deviceById(device.id).value};
+  });
+  for(const device of plan.kept)entries.push({id:device.id,name:device.name,outcome:'kept'});
+  for(const device of plan.unavailable)entries.push({id:device.id,name:device.name,outcome:'skipped'});
+  const result={sceneId:scene.id,action,time:new Date().toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}),entries,succeeded:entries.filter(entry=>entry.outcome==='success').length,failed:entries.filter(entry=>entry.outcome==='failed').length,unanswered:entries.filter(entry=>entry.outcome==='unanswered').length,kept:plan.kept.length,skipped:plan.unavailable.length};
+  state.controlResults[state.site+':light']=result;
+  recordLocalOperation(action,entries,detail);
+  closeOverlay();render();notify(`已模拟${scene.name} · ${lightingResultText(result)}`);
+  Array.from(root.querySelectorAll('[data-light-scene]')).find(button=>button.dataset.lightScene===scene.id)?.focus({preventScroll:true});
+ }};
 }
 listen(root,'click',event=>{
  if(production)return;
@@ -523,7 +567,7 @@ function equipmentControlPanel(){
  // A level reading is useful only when it is current and belongs to this pump's area.
  const level=currentDevices('water').find(device=>device.type==='quantity'&&device.floor===selected.floor&&device.room===selected.room);
  const devices=groups.map(item=>({...item,devices:item.devices.map(device=>({...device,waterLevel:level?{value:level.value,unit:level.unit,valid:currentQuality(level).valid}:null}))}));
- return renderDeviceControlPanel({groups:devices,activeType:group.type,selectedId:selected.id,feedback:equipmentControl.feedback[equipmentKey(selected.id)],favorites:favoritesFor(group.type),shortcuts:stableControlShortlist(devices.find(item=>item.type===group.type).devices,group.type,selected.id,4,true),getStatus:effectiveStatus,getQuality:currentQuality,esc,icon});
+ return renderDeviceControlPanel({groups:devices,activeType:group.type,selectedId:selected.id,feedback:equipmentControl.feedback[equipmentKey(selected.id)],favorites:favoritesFor(group.type),shortcuts:stableControlShortlist(devices.find(item=>item.type===group.type).devices,group.type,selected.id,4,true),getStatus:effectiveStatus,getQuality:currentQuality,isBlocked:controlBlocked,esc,icon});
 }
 function selectEquipmentType(type){
  if(!deviceControlGroups(currentDevices()).some(group=>group.type===type))return;
@@ -544,32 +588,50 @@ listen(root,'click',event=>{
  if(regionLink){const device=deviceById(regionLink.dataset.regionControl);if(!device)return;equipmentControl.type=device.type;equipmentControl.selected[equipmentKey(device.type)]=device.id;closeOverlay();render();root.querySelector(`[data-equipment-select="${device.id}"]`)?.focus({preventScroll:true});return;}
  const adjust=event.target.closest('[data-equipment-adjust]');if(adjust&&!adjust.disabled){openEquipmentSettings(adjust.dataset.equipmentAdjust);return;}
  const run=event.target.closest('[data-equipment-run]');if(!run||run.disabled)return;
- const device=deviceById(run.dataset.equipmentRun);
- if(!device||!currentQuality(device).valid||effectiveStatus(device)!=='normal'||device.control?.writable!==true||device.type==='pump'&&device.control.mode!=='手动')return;
- if(!canRecordOperation())return;
- const on=run.dataset.runValue==='on',outcome=state.controlOutcome==='partial'?'unanswered':'success';
- if(outcome==='success')state.controlValues[equipmentKey(device.id)]={...state.controlValues[equipmentKey(device.id)],value:on?'运行':'待机'};
- recordLocalOperation(on?'启动设备':'停止设备',[{id:device.id,name:device.name,outcome,before:device.value,expected:on?'运行':'待机',observed:deviceById(device.id).value}]);
- equipmentControl.feedback[equipmentKey(device.id)]=outcome==='success'?`已模拟${on?'启动':'停止'} · ${device.name}`:'模拟未响应 · 执行结果未知，原状态保留';
- render();if(refreshIncidentAfterAction())return;root.querySelector(`[data-equipment-run="${device.id}"][data-run-value="${on?'off':'on'}"]`)?.focus({preventScroll:true});
+ requestControl(()=>equipmentRunPlan(run.dataset.equipmentRun,run.dataset.runValue==='on'));
 });
+function writableEquipment(id){
+ const device=deviceById(id);
+ return device&&currentQuality(device).valid&&effectiveStatus(device)==='normal'&&device.control?.writable===true?device:null;
+}
+function equipmentRunPlan(id,on){
+ const device=writableEquipment(id);
+ if(!device||device.type==='pump'&&device.control.mode!=='手动'||controlOn(device)===on)return null;
+ const action=on?'启动设备':'停止设备',expected=on?'运行':'待机';
+ return {action,rows:[controlRow(device,expected)],execute(){
+  const outcome=state.controlOutcome==='partial'?'unanswered':'success';
+  if(outcome==='success')state.controlValues[equipmentKey(device.id)]={...state.controlValues[equipmentKey(device.id)],value:expected};
+  recordLocalOperation(action,[{id:device.id,name:device.name,outcome,before:device.value,expected,observed:deviceById(device.id).value}]);
+  equipmentControl.feedback[equipmentKey(device.id)]=outcome==='success'?`已模拟${on?'启动':'停止'} · ${device.name}`:'模拟未响应 · 执行结果未知，原状态保留';
+  render();if(refreshIncidentAfterAction())return;
+  root.querySelector(controlBlocked(device)?`[data-pending-device="${device.id}"]`:`[data-equipment-run="${device.id}"][data-run-value="${on?'off':'on'}"]`)?.focus({preventScroll:true});
+ }};
+}
 listen(root,'submit',event=>{
  const form=event.target.closest('[data-equipment-settings]');if(!form||production)return;event.preventDefault();
- const device=deviceById(form.dataset.equipmentSettings);
- if(!device||!currentQuality(device).valid||effectiveStatus(device)!=='normal'||device.control?.writable!==true)return;
+ const device=writableEquipment(form.dataset.equipmentSettings);if(!device)return;
  const mode=form.querySelector('[name="mode"]')?.value||device.control.mode,targetInput=form.querySelector('[name="target"]');
- const target=targetInput?Number(targetInput.value):device.control.target;
- if(device.control.modes?.length&&!device.control.modes.includes(mode)||targetInput&&(targetInput.value===''||!Number.isFinite(target)||target<device.control.minimum||target>device.control.maximum))return;
- if(!canRecordOperation())return;
- if(state.controlOutcome==='partial')equipmentControl.feedback[equipmentKey(device.id)]='模拟未响应 · 设置结果未知，原参数保留';
- else{
-  const control={...device.control,mode,...(targetInput?{target}:{})};
-  state.controlValues[equipmentKey(device.id)]={...state.controlValues[equipmentKey(device.id)],control,secondary:`${mode}${targetInput?' / '+target+(control.targetUnit||'℃'):'模式 · 无故障'}`};
-  equipmentControl.feedback[equipmentKey(device.id)]=`已模拟应用 · ${mode}${targetInput?' / '+target+(control.targetUnit||'℃'):''}`;
- }
- recordLocalOperation('调整设备参数',[{id:device.id,name:device.name,outcome:state.controlOutcome==='partial'?'unanswered':'success',expected:mode+(targetInput?' / '+target+(device.control.targetUnit||'℃'):''),observed:deviceById(device.id).control.mode+(targetInput?' / '+deviceById(device.id).control.target+(device.control.targetUnit||'℃'):'')}],`${mode}${targetInput?' · '+target+(device.control.targetUnit||'℃'):''}`);
- closeOverlay();render();if(refreshIncidentAfterAction(false))return;root.querySelector(`[data-equipment-adjust="${device.id}"]`)?.focus({preventScroll:true});
+ if(targetInput&&targetInput.value==='')return;
+ const target=targetInput?Number(targetInput.value):undefined;
+ requestControl(()=>equipmentSettingsPlan(device.id,mode,target));
 });
+function equipmentSettingsPlan(id,mode,target){
+ const device=writableEquipment(id);if(!device)return null;
+ const hasTarget=target!==undefined;
+ if(device.control.modes?.length&&!device.control.modes.includes(mode)||hasTarget&&(!Number.isFinite(target)||target<device.control.minimum||target>device.control.maximum))return null;
+ const expected=mode+(hasTarget?' / '+target+(device.control.targetUnit||'℃'):'');
+ return {action:'调整设备参数',detail:device.type==='pump'?'切换模式后保留当前启停状态；手动模式下可单独启停。':'应用本次模式与设定值。',rows:[controlRow(device,expected)],execute(){
+  if(state.controlOutcome==='partial')equipmentControl.feedback[equipmentKey(device.id)]='模拟未响应 · 设置结果未知，原参数保留';
+  else{
+   const control={...device.control,mode,...(hasTarget?{target}:{})};
+   state.controlValues[equipmentKey(device.id)]={...state.controlValues[equipmentKey(device.id)],control,secondary:`${mode}${hasTarget?' / '+target+(control.targetUnit||'℃'):'模式 · 无故障'}`};
+   equipmentControl.feedback[equipmentKey(device.id)]=`已模拟应用 · ${expected}`;
+  }
+  recordLocalOperation('调整设备参数',[{id:device.id,name:device.name,outcome:state.controlOutcome==='partial'?'unanswered':'success',expected,observed:deviceById(device.id).control.mode+(hasTarget?' / '+deviceById(device.id).control.target+(device.control.targetUnit||'℃'):'')}],expected);
+  closeOverlay();render();if(refreshIncidentAfterAction(false))return;
+  root.querySelector(controlBlocked(device)?`[data-pending-device="${device.id}"]`:`[data-equipment-adjust="${device.id}"]`)?.focus({preventScroll:true});
+ }};
+}
 
 function currentIncident(){
  if(production||!incidentContext||incidentContext.siteId!==state.site)return null;
@@ -626,7 +688,7 @@ function openIncident(deviceId,alarmId='',tab){
  const insight=device.type==='sensor'||device.type==='quantity'?measurementInsight(device,metric,!known):null;
  const contextReadings=device.type==='water'?currentDevices('water').filter(target=>target.type==='quantity'&&target.floor===device.floor&&target.room===device.room).map(target=>({name:target.name,value:currentQuality(target).valid?target.value+(target.unit||''):'—',hint:currentQuality(target).valid?measurementInsight(target,'value').label:'数据待同步'})):[];
  const model={device,alarm,quality,known,metric,insight,related,operations,contextReadings,tab:incidentContext.tab,duration:incidentDuration(alarm,device,known),checkedAt:incidentContext.checkedAt,verification:incidentVerification(alarm,known&&related.every(item=>item.known),operations)};
- openOverlay(renderIncidentDrawer(model,{esc,icon,badge,trend:id=>trendChart(id)}));
+ openOverlay(renderIncidentDrawer(model,{esc,icon,badge,trend:id=>trendChart(id),isBlocked:controlBlocked}));
  if(tab)requestAnimationFrame(()=>root.querySelector(`.incident-tabs [data-incident-tab="${incidentContext?.tab}"]`)?.focus({preventScroll:true}));
 }
 function locateIncident(){
@@ -683,8 +745,12 @@ function updateControlPicker(){
  const target=root.querySelector('#v2-control-picker');if(!target||!controlPicker)return;
  writeHTML(target,renderControlPicker({...controlPicker,devices:controlDevices(controlPicker.type),favorites:favoritesFor(controlPicker.type),selectedId:equipmentControl.selected[equipmentKey(controlPicker.type)],getQuality:currentQuality,getStatus:effectiveStatus,esc,icon}));
 }
-function openPendingOperations(){openControlContext('待核查操作',renderPendingOperations(unresolvedOperations(localOperations.list({siteId:state.site})),currentDevices(),{esc,icon,getQuality:currentQuality,getStatus:effectiveStatus}));}
-function openDeviceMode(id){const device=deviceById(id);if(!device)return;const known=currentQuality(device).valid&&effectiveStatus(device)!=='offline';openControlContext('控制模式与策略',`<div class="v2-policy-scope">${icon('devices')}${esc(device.name)}</div>${renderControlMode(device,known,{esc})}${device.control?.modes?.includes('自动')?`<button class="button" data-control-auto="${esc(id)}" ${!known||effectiveStatus(device)!=='normal'||device.control.writable!==true||device.control.mode==='自动'?'disabled':''}>恢复设备自动</button>`:''}<p class="v2-context-note">恢复自动保留当前启停状态，设备后续动作由本地控制器决定；不会启动本原型的定时策略。</p><button class="link-button" data-runtime-policy="${esc(device.type)}" data-runtime-device="${esc(id)}">查看策略接入状态 ${icon('arrow')}</button>`);}
+function openPendingOperations(deviceIds=[]){
+ pendingDeviceIds=[...deviceIds];
+ const records=unresolvedOperations(localOperations.list({siteId:state.site})).map(record=>({...record,entries:record.entries.filter(entry=>!deviceIds.length||deviceIds.includes(entry.id))})).filter(record=>record.entries.length);
+ openControlContext('待核查操作',renderPendingOperations(records,currentDevices(),{esc,icon,getQuality:currentQuality,getStatus:effectiveStatus}));
+}
+function openDeviceMode(id){const device=deviceById(id);if(!device)return;const known=currentQuality(device).valid&&effectiveStatus(device)!=='offline';openControlContext('控制模式与策略',`<div class="v2-policy-scope">${icon('devices')}${esc(device.name)}</div>${renderControlMode(device,known,{esc})}${controlBlocked(device)?pendingDeviceButton(id):device.control?.modes?.includes('自动')?`<button class="button" data-control-auto="${esc(id)}" ${!known||effectiveStatus(device)!=='normal'||device.control.writable!==true||device.control.mode==='自动'?'disabled':''}>恢复设备自动</button>`:''}<p class="v2-context-note">恢复自动保留当前启停状态，设备后续动作由本地控制器决定；不会启动本原型的定时策略。</p><button class="link-button" data-runtime-policy="${esc(device.type)}" data-runtime-device="${esc(id)}">查看策略接入状态 ${icon('arrow')}</button>`);}
 listen(root,'input',event=>{
  if(!event.target.matches('[data-control-search]')||!controlPicker)return;
  controlPicker.search=event.target.value;
@@ -705,22 +771,16 @@ listen(root,'click',event=>{
  const shortcut=event.target.closest('[data-lighting-shortcut]');if(shortcut){equipmentControl.selected[equipmentKey('light')]=shortcut.dataset.lightingShortcut;render();openLightingDevice(shortcut.dataset.lightingShortcut);return;}
  const picker=event.target.closest('[data-equipment-picker]');if(picker){openDevicePicker(picker.dataset.equipmentPicker);return;}
  const mode=event.target.closest('[data-control-mode]');if(mode){openDeviceMode(mode.dataset.controlMode);return;}
- const auto=event.target.closest('[data-control-auto]');if(auto&&!auto.disabled){
-  const device=deviceById(auto.dataset.controlAuto);if(!device||!currentQuality(device).valid||effectiveStatus(device)!=='normal'||device.control?.writable!==true||!device.control.modes?.includes('自动')||!canRecordOperation())return;
-  const outcome=state.controlOutcome==='partial'?'unanswered':'success';
-  if(outcome==='success')state.controlValues[equipmentKey(device.id)]={...state.controlValues[equipmentKey(device.id)],control:{...device.control,mode:'自动'},secondary:'自动模式'};
-  recordLocalOperation('恢复设备自动',[{id:device.id,name:device.name,outcome,expected:'自动模式',observed:deviceById(device.id).control.mode}]);
-  equipmentControl.feedback[equipmentKey(device.id)]=outcome==='success'?'已模拟恢复设备自动 · 启停状态保留':'恢复自动未响应 · 原模式保留';
-  render();openDeviceMode(device.id);notify(equipmentControl.feedback[equipmentKey(device.id)]);return;
- }
+ const auto=event.target.closest('[data-control-auto]');if(auto&&!auto.disabled){requestControl(()=>equipmentAutoPlan(auto.dataset.controlAuto));return;}
+ const pending=event.target.closest('[data-pending-device]');if(pending){openPendingOperations([pending.dataset.pendingDevice]);return;}
  if(event.target.closest('[data-pending-open]')){openPendingOperations();return;}
- if(event.target.closest('[data-pending-recheck]')){openPendingOperations();root.querySelector('[data-pending-read-time]').textContent='已读取本页快照 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false})+'；源时间未更新，未知结果继续保留。';return;}
+ if(event.target.closest('[data-pending-recheck]')){openPendingOperations(pendingDeviceIds);root.querySelector('[data-pending-read-time]').textContent='已读取本页快照 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false})+'；源时间未更新，未知结果继续保留。';return;}
  const incident=event.target.closest('[data-pending-incident]');if(incident){const record=localOperations.list({siteId:state.site}).find(record=>record.id===Number(incident.dataset.pendingIncident));const alarm=currentAlarms().find(alarm=>alarm.id===record?.incidentId);if(alarm)openIncident(alarm.device,alarm.id,'verification');else if(deviceById(record?.incidentId))openIncident(record.incidentId,'','verification');return;}
  const favorite=event.target.closest('[data-control-favorite]');if(favorite&&controlPicker){const id=favorite.dataset.controlFavorite,device=deviceById(id);if(!device)return;const key=equipmentKey(device.type),ids=favoritesFor(device.type);controlFavorites[key]=ids.includes(id)?ids.filter(value=>value!==id):[...ids,id].slice(0,100);delete equipmentControl.shortcuts[key];try{window.localStorage.setItem('powercomm.aux-review.v2.favorites',JSON.stringify(controlFavorites));}catch{notify('常用设备仅在本页保留，浏览器存储不可用。');}render();updateControlPicker();(root.querySelector(`[data-control-favorite="${id}"]`)||root.querySelector('[data-control-search]'))?.focus();return;}
  if(event.target.closest('[data-control-filter-reset]')&&controlPicker){controlPicker.search='';controlPicker.area='all';controlPicker.favoritesOnly=false;updateControlPicker();root.querySelector('[data-control-search]')?.focus();return;}
  const pick=event.target.closest('[data-control-pick]');if(pick){const device=deviceById(pick.dataset.controlPick);if(!device)return;equipmentControl.selected[equipmentKey(device.type)]=device.id;closeOverlay();if(device.type==='light'){render();root.querySelector(`[data-lighting-shortcut="${device.id}"]`)?.focus({preventScroll:true});openLightingDevice(device.id);}else{equipmentControl.type=device.type;render();root.querySelector(`[data-equipment-select="${device.id}"]`)?.focus({preventScroll:true});}return;}
 });
-function openLightingDevice(id){const device=deviceById(id);if(!device)return;openControlContext('照明回路控制',`<div class="v2-policy-scope">${icon('lighting')}${esc(device.name)}</div><p class="v2-context-note">${device.floor}F · ${esc(device.room)}${device.dutyLighting?' · 值守回路，批量关灯默认保留':''}</p><dl class="v2-policy-facts"><div><dt>当前状态</dt><dd>${currentQuality(device).valid?esc(device.value):'数据未知'}</dd></div><div><dt>控制来源</dt><dd>${esc(device.controlSource||'设备快照')}</dd></div></dl><div class="v2-light-device-actions">${controlButton('开灯','light',true,id)}${controlButton('关灯','light',false,id)}</div><p class="v2-context-note">单回路操作只改变即时模拟状态；定时策略未接入。</p><button class="link-button" data-control-list="light">返回设备列表 ${icon('arrow')}</button>`);}
+function openLightingDevice(id){const device=deviceById(id);if(!device)return;openControlContext('照明回路控制',`<div class="v2-policy-scope">${icon('lighting')}${esc(device.name)}</div><p class="v2-context-note">${device.floor}F · ${esc(device.room)}${device.dutyLighting?' · 值守回路，批量关灯默认保留':''}</p><dl class="v2-policy-facts"><div><dt>当前状态</dt><dd>${currentQuality(device).valid?esc(device.value):'数据未知'}</dd></div><div><dt>控制来源</dt><dd>${esc(device.controlSource||'设备快照')}</dd></div></dl><div class="v2-light-device-actions">${controlBlocked(device)?pendingDeviceButton(id):controlButton('开灯','light',true,id)+controlButton('关灯','light',false,id)}</div><p class="v2-context-note">单回路操作只改变即时模拟状态；定时策略未接入。</p><button class="link-button" data-control-list="light">返回设备列表 ${icon('arrow')}</button>`);}
 function openControlContext(title,body){
  state.drawer=null;
  openOverlay(`<section class="drawer v2-control-context-drawer" role="dialog" aria-modal="true" aria-labelledby="v2-control-context-title"><div class="drawer-head"><div><h2 id="v2-control-context-title">${esc(title)}</h2><p class="small muted">${esc(site().name)}</p></div><button class="close" data-action="close" aria-label="关闭控制详情">${icon('close')}</button></div><div class="drawer-body">${body}</div><div class="v2-context-footer"><button class="button" data-action="close">返回运行画面</button></div></section>`);
@@ -736,6 +796,7 @@ function openOperationHistory(scope,deviceId){
 }
 function openEquipmentSettings(id){
  const device=deviceById(id);
+ if(controlBlocked(device)){openPendingOperations([id]);return;}
  if(!device||!currentQuality(device).valid||effectiveStatus(device)!=='normal'||device.control?.writable!==true)return;
  const control=device.control;
  modal('调整设备参数',`<div class="v2-adjust-context"><strong>${esc(device.name)}</strong><span>${device.floor}F · ${esc(device.room)}</span></div>${renderControlMode(device,true,{esc})}<p class="v2-context-note">应用后仅更新本页模拟状态。</p><form id="v2-equipment-adjust-form" class="v2-adjust-form" data-equipment-settings="${esc(id)}">${control.modes?.length?`<label>模式<select name="mode" aria-label="${esc(device.name)}模式">${control.modes.map(mode=>`<option value="${esc(mode)}" ${mode===control.mode?'selected':''}>${esc(mode)}</option>`).join('')}</select></label>`:''}${Number.isFinite(control.target)?`<label>设定温度 / ${esc(control.targetUnit||'℃')}<input required type="number" name="target" aria-label="${esc(device.name)}设定值" min="${control.minimum}" max="${control.maximum}" step="1" value="${control.target}"><small>范围 ${control.minimum}–${control.maximum}${esc(control.targetUnit||'℃')}</small></label>`:''}${device.type==='pump'?'<p class="v2-context-note">自动模式下人工启停不可用，切换为手动并应用后可操作。</p>':''}</form>`,`<button class="button" data-action="close">取消</button><button class="button primary" type="submit" form="v2-equipment-adjust-form">应用设置</button>`);
@@ -762,27 +823,45 @@ listen(root,'click',event=>{
  const link=event.target.closest('[data-control-list],[data-control-result]');if(link&&!production){if(link.dataset.controlList)openControlList(link.dataset.controlList,link.dataset.controlRegion);else openControlResult(link.dataset.controlResult);return;}
  const button=event.target.closest('[data-demo-control]');if(!button||button.disabled||production)return;
  const type=button.dataset.demoControl,on=button.dataset.demoValue==='on',id=button.dataset.demoDevice,inline=button.hasAttribute('data-demo-inline');
- const all=controlDevices(type).filter(d=>(!id||d.id===id)&&(id||type!=='light'||on||!d.dutyLighting)),devices=type==='door'?all:summarizeQuickControl(all,effectiveStatus).eligible;
- if(!canRecordOperation())return;
- if(!devices.length||devices.some(controlUnknown)){notify('设备状态未知，暂不可演示控制。');return;}
- const value=type==='air'?(on?'运行':'待机'):(on?'开启':'关闭');
- const action=type==='door'?(on?'开门':'关门'):type==='light'?(id?deviceDisplayName(devices[0])+(on?'开灯':'关灯'):(on?'全部开灯':'关闭非值守灯')):(on?'开启空调':'关闭空调');
- const entries=devices.map((d,index)=>{
-  const outcome=type==='door'&&state.controlOutcome==='partial'?'unanswered':type!=='door'&&state.controlOutcome==='partial'?(index===devices.length-1?'unanswered':index===devices.length-2?'failed':'success'):'success';
-  if(outcome==='success')state.controlValues[state.site+':'+d.id]={value};
-  return {id:d.id,name:deviceDisplayName(d),outcome,before:d.value,expected:value,observed:deviceById(d.id).value};
- });
- if(type==='light'&&!on&&!id)for(const device of controlDevices(type).filter(device=>device.dutyLighting))entries.push({id:device.id,name:device.name,outcome:'kept'});
- const result={kept:entries.filter(entry=>entry.outcome==='kept').length,action,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),entries,succeeded:entries.filter(entry=>entry.outcome==='success').length,failed:entries.filter(entry=>entry.outcome==='failed').length,unanswered:entries.filter(entry=>entry.outcome==='unanswered').length};
- if(type!=='door')state.controlResults[state.site+':'+type]=result;
- recordLocalOperation(action,entries);
- state.controlFeedback=`已模拟${action} · ${lightingResultText(result)}`;
- if(inline&&type==='light'&&id)equipmentControl.selected[equipmentKey('light')]=id;
- render();notify(state.controlFeedback);
- if(inline){root.querySelector(`[data-demo-inline][data-demo-device="${id}"]`)?.focus({preventScroll:true});return;}
- if(refreshIncidentAfterAction())return;if(type==='light'&&id){openLightingDevice(id);return;}
- root.querySelector(`[data-demo-control="${type}"][data-demo-value="${on?'off':'on'}"]${id?`[data-demo-device="${id}"]`:':not([data-demo-device])'}`)?.focus({preventScroll:true});
+ requestControl(()=>quickControlPlan(type,on,id,inline),{confirm:type!=='light'||!id});
 });
+function quickControlPlan(type,on,id,inline){
+ if(!['door','light'].includes(type))return null;
+ const all=controlDevices(type).filter(d=>(!id||d.id===id)&&(id||type!=='light'||on||!d.dutyLighting)),devices=type==='door'?all:summarizeQuickControl(all,effectiveStatus).eligible;
+ if(!devices.length||devices.some(controlUnknown))return null;
+ const value=on?'开启':'关闭';
+ const action=type==='door'?(on?'开门':'关门'):(id?deviceDisplayName(devices[0])+(on?'开灯':'关灯'):(on?'全部开灯':'关闭非值守灯'));
+ const kept=type==='light'&&!on&&!id?controlDevices(type).filter(device=>device.dutyLighting):[];
+ const skipped=all.filter(device=>!devices.some(target=>target.id===device.id));
+ return {action,lockTargets:all,rows:[...devices.map(device=>controlRow(device,value)),...kept.map(device=>controlRow(device,'保持现状','keep','值守回路不参与批量关灯')),...skipped.map(device=>controlRow(device,'不执行','skip','数据无效或设备异常'))],execute(){
+  const entries=devices.map((d,index)=>{
+   const outcome=type==='door'&&state.controlOutcome==='partial'?'unanswered':type!=='door'&&state.controlOutcome==='partial'?(index===devices.length-1?'unanswered':index===devices.length-2?'failed':'success'):'success';
+   if(outcome==='success')state.controlValues[state.site+':'+d.id]={...state.controlValues[state.site+':'+d.id],value};
+   return {id:d.id,name:deviceDisplayName(d),outcome,before:d.value,expected:value,observed:deviceById(d.id).value};
+  });
+  for(const device of kept)entries.push({id:device.id,name:device.name,outcome:'kept'});
+  for(const device of skipped)entries.push({id:device.id,name:device.name,outcome:'skipped'});
+  const result={kept:kept.length,skipped:skipped.length,action,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),entries,succeeded:entries.filter(entry=>entry.outcome==='success').length,failed:entries.filter(entry=>entry.outcome==='failed').length,unanswered:entries.filter(entry=>entry.outcome==='unanswered').length};
+  if(type!=='door')state.controlResults[state.site+':'+type]=result;
+  recordLocalOperation(action,entries);
+  state.controlFeedback=`已模拟${action} · ${lightingResultText(result)}`;
+  if(inline&&type==='light'&&id)equipmentControl.selected[equipmentKey('light')]=id;
+  render();notify(state.controlFeedback);
+  if(inline){root.querySelector(controlBlocked(devices[0])?`[data-pending-device="${id}"]`:`[data-demo-inline][data-demo-device="${id}"]`)?.focus({preventScroll:true});return;}
+  if(refreshIncidentAfterAction())return;if(type==='light'&&id){openLightingDevice(id);return;}
+  root.querySelector(id&&controlBlocked(devices[0])?`[data-pending-device="${id}"]`:`[data-demo-control="${type}"][data-demo-value="${on?'off':'on'}"]${id?`[data-demo-device="${id}"]`:':not([data-demo-device])'}`)?.focus({preventScroll:true});
+ }};
+}
+function equipmentAutoPlan(id){
+ const device=writableEquipment(id);if(!device||!device.control.modes?.includes('自动')||device.control.mode==='自动')return null;
+ return {action:'恢复设备自动',detail:'保留当前启停状态，后续动作由设备本地控制器决定；本原型不执行定时策略。',rows:[controlRow(device,'自动模式 · 启停状态保留')],execute(){
+  const outcome=state.controlOutcome==='partial'?'unanswered':'success';
+  if(outcome==='success')state.controlValues[equipmentKey(device.id)]={...state.controlValues[equipmentKey(device.id)],control:{...device.control,mode:'自动'},secondary:'自动模式'};
+  recordLocalOperation('恢复设备自动',[{id:device.id,name:device.name,outcome,expected:'自动模式',observed:deviceById(device.id).control.mode}]);
+  equipmentControl.feedback[equipmentKey(device.id)]=outcome==='success'?'已模拟恢复设备自动 · 启停状态保留':'恢复自动未响应 · 原模式保留';
+  render();openDeviceMode(device.id);notify(equipmentControl.feedback[equipmentKey(device.id)]);
+ }};
+}
 
 function stationUtilities(modules){if(production)return productionUtilities(modules);const lights=currentDevices('lighting'),water=currentDevices('water'),pumps=water.filter(d=>d.type==='pump'),level=water.find(d=>d.type==='quantity'),unknown=state.offline;const summaries=[];
  if(modules.includes('lighting'))summaries.push(`<button class="utility-summary" data-view="lighting"><span class="utility-title">${icon('lighting')}照明控制${icon('arrow')}</span><span class="utility-main"><b>${unknown?'—':lights.filter(d=>d.value==='开启'&&effectiveStatus(d)!=='offline').length}</b><small>回路开启</small></span><span class="utility-meta">${unknown?'数据未知 · 待同步':lights.filter(d=>d.value==='关闭').length+' 回路关闭 · '+lights.length+' 回路已配置'}</span></button>`);

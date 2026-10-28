@@ -1,0 +1,17 @@
+/* Standard operator display: 1920 × 1080. Keep the existing dashboard geometry. */
+.v2-control-confirmation{width:860px;max-width:calc(100vw - 96px);max-height:calc(100dvh - 96px);display:flex;flex-direction:column}
+.v2-control-confirmation .modal-header,.v2-control-confirmation .modal-footer{flex:none}
+.v2-control-confirmation .modal-body{min-height:0;overflow:auto;padding:24px 28px}
+.v2-control-confirmation .modal-footer{padding:18px 28px;gap:12px}
+.v2-control-confirmation .modal-footer .button{min-height:44px;font-size:14px;white-space:normal}
+.v2-confirm-site{display:flex;align-items:center;gap:12px;margin:0 0 12px;font-size:16px}
+.v2-confirm-site span{font-size:12px;color:var(--muted)}
+.v2-confirm-summary{font-size:14px;margin:0 0 16px}
+.v2-confirm-targets{border:1px solid var(--line);border-radius:8px;overflow:auto;margin:16px 0}
+.v2-confirm-targets table{width:100%;table-layout:fixed;font-size:14px}
+.v2-confirm-targets th:first-child{width:45%}
+.v2-confirm-targets th,.v2-confirm-targets td{padding:14px 16px;white-space:normal;overflow-wrap:anywhere;text-align:left;vertical-align:top}
+.v2-confirm-targets td small{display:block;font-size:12px;line-height:1.6;margin-top:5px;color:var(--muted)}
+.v2-control-locked{color:var(--amber);font-size:12px}
+.v2-control-button.is-locked{color:var(--amber);background:var(--surface);border-color:var(--line);white-space:normal}
+.v2-equipment-actions > .v2-pending-control{grid-column:1 / -1}
