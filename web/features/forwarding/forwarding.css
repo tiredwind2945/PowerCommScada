@@ -52,16 +52,6 @@
 .pc-forwarding-layout aside small { display: block; margin-top: 5px; color: #60758a; }
 .pc-forwarding-layout .is-selected { color: #155cd0; border-color: #81b2fa; background: #edf4ff; }
 .pc-forwarding-details { min-width: 0; }
-.pc-forwarding-steps {
-  display: flex;
-  list-style: none;
-  margin: 0 0 16px;
-  padding: 0;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.pc-forwarding-steps li { min-width: 0; }
-.pc-forwarding-steps .active button { color: #155cd0; border-color: #81b2fa; background: #edf4ff; font-weight: 600; }
 .pc-forwarding-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; }
 .pc-forwarding-fields label,
 .pc-forwarding-panel aside > label,

@@ -170,3 +170,6 @@ target_sources(powercommscada_project PRIVATE
 target_sources(powercommscada_project PRIVATE
  src/EquipmentScopePackageCodec.cpp
  include/powercommscada/project/EquipmentScopePackageCodec.h)
+
+target_sources(powercommscada_project PRIVATE src/RcdInspection.cpp include/powercommscada/project/RcdInspection.h)
+target_link_libraries(powercommscada_project PRIVATE PowerComm::Data)

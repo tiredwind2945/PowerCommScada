@@ -149,7 +149,7 @@ bool loadConfig(const QString &path, SimulatorConfig *output, QString *error)
             || object.contains("domain") || object.contains("report")) return deviceFail("MMS fields on IEC104 device");
         if (!object.value("points").isArray()) return deviceFail("Missing points");
         const auto points = object.value("points").toArray();
-        if (points.isEmpty() || points.size() > 1024 || (pointCount += points.size()) > 4096) return deviceFail("Point capacity exceeded (1024/device, 4096/process)");
+        if (points.isEmpty() || points.size() > 2048 || (pointCount += points.size()) > 4096) return deviceFail("Point capacity exceeded (2048/device, 4096/process)");
         QSet<QString> addresses;
         for (const auto &pointObject : points) {
             const auto row = pointObject.toObject(); PointConfig point;

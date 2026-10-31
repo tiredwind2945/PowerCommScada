@@ -50,7 +50,7 @@ function pendingTask(publicationId, revisionId) {
 
 async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 201,
   deferArtifact = false, taskStatuses = ["activating", "completed"], dispatchStatus = 202,
-  taskCreateStatus = 201, taskQueryFailures = 0, seededTasks = [],
+  taskCreateStatus = 201, taskQueryFailures = 0, seededTasks = [], unsettledTask = null, artifactUnsettled = false,
   restoredTask = null, restoredStatuses = ["pending_authorization"], deferRestoration = false,
   deferDraftCreation = false, autoStartEditing = true,
   channels = [{channelId: "channel-1", nodeId: "node-1", protocolId: "iec104", enabled: true}]} = {}) {
@@ -62,12 +62,14 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   const restorationWait = deferred(), draftCreationWait = deferred();
   const sessionStorage = new Map();
   for (const task of seededTasks) tasks.set(task.publicationId, clone(task));
+  if (unsettledTask) tasks.set(unsettledTask.publicationId, clone(unsettledTask));
   if (restoredTask) {
     tasks.set(restoredTask.publicationId, clone(restoredTask));
     sessionStorage.set("powercomm-publication:engineer-1:project-1", JSON.stringify({
-      publicationId: restoredTask.publicationId, revisionId: restoredTask.revisionId, nodeId: restoredTask.nodeId}));
+      publicationId: restoredTask.publicationId, revisionId: restoredTask.revisionId, nodeId: restoredTask.nodeId,
+      dispatchAttempted: restoredTask.dispatchAttempted === true}));
   }
-  let acquisitionContext, nextTimer = 1, nextUuid = 1, queryIndex = 0, restoreIndex = 0;
+  let acquisitionContext, setupContext, nextTimer = 1, nextUuid = 1, queryIndex = 0, restoreIndex = 0;
   const element = selector => {
     if (!elements.has(selector)) {
       const node = new Element(selector === "body" ? "body" : "div");
@@ -120,12 +122,15 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
       return response(200, {schemaVersion: "1", projectId: project.projectId, revisionId, nodeId,
         revisionRowVersion: draft.rowVersion, artifactRowVersion: "0", artifactCurrent: false});
     }
+    if (route === "/api/v1/draft-artifacts" && artifactUnsettled && unsettledTask)
+      return response(409, {code:"NODE_ARTIFACT_PUBLICATION_UNSETTLED", relatedPublicationId:unsettledTask.publicationId});
     if (route === "/api/v1/draft-artifacts") return response(201, {schemaVersion: "1", projectId: project.projectId,
       revisionId, nodeId: body.nodeId, sourceRowVersion: body.expectedRevisionRowVersion, artifactRowVersion: "2"});
     if (route === "/api/v1/publication-sources") return response(200, {schemaVersion: "1", projectId: project.projectId,
       revisionId, nodeId, sourceRowVersion: draft.rowVersion, artifactRowVersion: "2",
       expectedActualRevision: project.activeRevisionId, activationRequired: false});
     if (["/api/v1/publication-tasks", "/api/v1/activation-tasks"].includes(route) && options.method === "POST") {
+      if (unsettledTask) return response(409, {code:"PUBLICATION_UNSETTLED_TASK", relatedPublicationId:unsettledTask.publicationId});
       const task = {...body, status: "pending_authorization", updatedAt: "2026-10-12T02:01:00.000Z"};
       tasks.set(task.publicationId, task);
       return taskCreateStatus === 201 ? response(201, task) : response(taskCreateStatus, {code: "PUBLICATION_RESULT_UNKNOWN"});
@@ -137,6 +142,10 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
       accepted: true, publicationId: body.publicationId});
     if (route === "/api/v1/publication-tasks") {
       const task = tasks.get(query.get("publicationId")); assert.ok(task, "query addresses an existing generated task");
+      if (unsettledTask?.publicationId === task.publicationId) {
+        if (taskQueryFailures-- > 0) return response(503, {code:"PUBLICATION_STATUS_UNAVAILABLE"});
+        return response(200, task);
+      }
       if (restoredTask?.publicationId === task.publicationId) {
         const index = restoreIndex++;
         const status = restoredStatuses[Math.min(index, restoredStatuses.length - 1)];
@@ -154,7 +163,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     throw Error(`Unexpected workflow request ${options.method || "GET"} ${url}`);
   };
   const window = {
-    businessViews: {createEngineeringWorkflow, reset() {}, updateAcquisition(context) {acquisitionContext = context;}},
+    businessViews: {createEngineeringWorkflow, reset() {}, updateAcquisition(context) {acquisitionContext = context;}, updateProjectSetup(context) {setupContext = context;}},
     location: {pathname: "/engineering", href: "http://127.0.0.1:8080/engineering"},
     history: {replaceState(_, __, route) {window.location.pathname = route;}, pushState(_, __, route) {window.location.pathname = route;}},
     crypto: {randomUUID() {return `00000000-0000-4000-8000-${String(nextUuid++).padStart(12, "0")}`;}},
@@ -174,7 +183,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   if (autoStartEditing && drafts.length === 1) {element('#engineering-start-edit').trigger('click');await flush();}
   return {element, requests, project, window, timers, releaseArtifact: artifactWait.resolve,
     releaseRestoration: restorationWait.resolve, releaseDraftCreation: draftCreationWait.resolve,
-    get acquisition() {return acquisitionContext;}, evaluate(code) {return vm.runInContext(code, context);},
+    get acquisition() {return acquisitionContext;}, get setup() {return setupContext;}, evaluate(code) {return vm.runInContext(code, context);},
     writes(route) {return requests.filter(request => request.route === route && request.options.method === "POST");},
     async click(selector) {element(selector).trigger("click"); await flush();},
     async poll() {const scheduled = [...timers.entries()].find(([, timer]) => timer.milliseconds > 0); assert.ok(scheduled, "nonterminal task schedules another status query"); timers.delete(scheduled[0]); scheduled[1].callback(); await flush();}
@@ -183,6 +192,23 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
 
 (async () => {
   const {createEngineeringWorkflow} = await import(pathToFileURL(path.join(__dirname, "../../web/src/engineering/workflow.mjs")));
+  const moduleGuard = await harness(createEngineeringWorkflow, {drafts: [savedDraft('navigation-draft')]});
+  await moduleGuard.click('#engineering-nav-forwarding');
+  assert.equal(moduleGuard.evaluate('state.engineering.view'), 'forwarding');
+  moduleGuard.evaluate("engineeringPendingChanged(true, 'forwarding')");
+  moduleGuard.element('#engineering-nav-acquisition').fire('click'); await flush();
+  assert.equal(moduleGuard.evaluate('state.engineering.view'), 'forwarding', 'pending forwarding receipt retains its original editor');
+  moduleGuard.evaluate("engineeringPendingChanged(false, 'forwarding')");
+  await moduleGuard.click('#engineering-nav-acquisition');
+  assert.equal(moduleGuard.evaluate('state.engineering.view'), 'acquisition');
+  moduleGuard.evaluate("engineeringPendingChanged(true, 'forwarding')");
+  await moduleGuard.click('#engineering-nav-forwarding');
+  assert.equal(moduleGuard.evaluate('state.engineering.view'), 'forwarding', 'sole restored operation owner remains reachable');
+  moduleGuard.evaluate("engineeringPendingChanged(false, 'forwarding')");
+  await moduleGuard.click('#engineering-nav-acquisition');
+  moduleGuard.evaluate("activeModules.delete('screens');renderEngineering()");
+  moduleGuard.element('#engineering-nav-screens').fire('click'); await flush();
+  assert.equal(moduleGuard.evaluate('state.engineering.view'), 'acquisition', 'hidden unavailable module rejects queued navigation');
   const single = await harness(createEngineeringWorkflow, {drafts: [savedDraft("existing-draft")], autoStartEditing: false});
   assert.ok(single.requests.some(request => request.route === "/api/v1/draft-revisions/list"));
   assert.equal(single.evaluate('state.engineering.view'), 'overview');
@@ -191,6 +217,8 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(single.requests.some(request => request.route === '/api/v1/draft-revisions'), false);
   assert.equal(single.writes('/api/v1/draft-revisions').length, 0);
   assert.equal(single.element('#engineering-nav-publication').hidden, false, 'published browsing retains the original publication query entry after a workspace reload');
+  single.element('#engineering-nav-forwarding').fire('click'); await flush();
+  assert.equal(single.evaluate('state.engineering.view'), 'overview', 'published browsing rejects queued hidden draft-module navigation');
   await single.click('#engineering-nav-publication');
   assert.equal(single.evaluate('state.engineering.browsingPublished'), true);
   assert.equal(single.element('#engineering-publication-view').hidden, false);
@@ -206,6 +234,13 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(single.acquisition.channel.revisionId, "existing-draft");
   assert.equal(single.writes("/api/v1/draft-revisions").length, 0, "sole existing draft is adopted without replacement");
   single.acquisition.onPendingChange(true);
+  const pendingView = single.evaluate('state.engineering.view');
+  for (const id of ['forwarding', 'alarms', 'equipment', 'screens', 'publication', 'users', 'setup']) {
+    assert.equal(single.element(`#engineering-nav-${id}`).disabled, true, `pending acquisition locks ${id}`);
+    single.element(`#engineering-nav-${id}`).fire('click'); await flush();
+    assert.equal(single.evaluate('state.engineering.view'), pendingView, `queued ${id} event cannot unload unsaved editor`);
+  }
+
   assert.equal(single.element("#project-select").disabled, true);
   await single.click('#engineering-nav-overview');
   assert.equal(single.evaluate('state.engineering.browsingPublished'), false, 'unsaved fields cannot be abandoned by switching to read-only browsing');
@@ -268,6 +303,9 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(publication.evaluate("state.engineering.selectedProjectId"), "project-1");
   publication.releaseArtifact(); await flush();
   assert.equal(publication.element("#publication-flow-review").hidden, false);
+  publication.evaluate("callbacks.context.business = 'forward'; renderEngineering()");
+  assert.match(publication.element("#publication-flow-summary").textContent, /点表缺失时生成的是候选值/, "address uncertainty remains visible at the final confirmation");
+  assert.match(markup, /<details id="publication-advanced"[^>]*>\s*<summary>[^<]*<\/summary>\s*<div id="publication-batch-root"><\/div>/, "multi-node publishing starts inside a closed advanced disclosure");
   assert.equal(publication.writes("/api/v1/publication-tasks").length, 1);
   assert.equal(publication.writes("/api/v1/publication-tasks/dispatch").length, 0, "preparing a review never dispatches");
   const preparationRoutes = publication.requests.filter(request => ["/api/v1/draft-channels/list", "/api/v1/draft-artifacts", "/api/v1/publication-sources", "/api/v1/publication-tasks"].includes(request.route));
@@ -282,6 +320,28 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   }
   await publication.click("#publication-flow-cancel");
   assert.equal(publication.writes("/api/v1/publication-tasks/dispatch").length, 0, "canceling review leaves the task undispatched");
+
+  const originalTask = {...pendingTask('previous-publish', 'older-draft'), status:'actual_unknown'};
+  const unsettled = await harness(createEngineeringWorkflow, {drafts:[savedDraft('newer-draft')], unsettledTask:originalTask, taskQueryFailures:1});
+  await unsettled.click('#engineering-open-publication');
+  assert.match(unsettled.element('#publication-flow-status').textContent, /原任务 previous-publish.*无法读取状态/);
+  assert.equal(unsettled.evaluate('state.engineering.flow.phase'), 'waiting');
+  assert.equal(unsettled.writes('/api/v1/publication-tasks/dispatch').length, 0);
+  await unsettled.click('#publication-flow-prepare');
+  assert.equal(unsettled.evaluate('state.engineering.flow.task.publicationId'), 'previous-publish');
+  assert.equal(unsettled.evaluate('state.engineering.flow.phase'), 'unknown');
+  assert.match(unsettled.element('#publication-flow-status').textContent, /原任务 previous-publish.*待核验/);
+  assert.equal(unsettled.writes('/api/v1/publication-tasks').length, 1, 'retry reads the original task without creating another');
+  assert.equal(unsettled.writes('/api/v1/publication-tasks/dispatch').length, 0);
+  assert.equal(unsettled.writes('/api/v1/publication-tasks/reconcile').length, 0, 'lookup never automatically reconciles');
+  const artifactConflict = await harness(createEngineeringWorkflow, {drafts:[savedDraft('artifact-new-draft')], unsettledTask:originalTask, artifactUnsettled:true});
+  await artifactConflict.click('#engineering-open-publication');
+  assert.equal(artifactConflict.evaluate('state.engineering.flow.task.publicationId'), 'previous-publish');
+  assert.equal(artifactConflict.evaluate('state.engineering.flow.phase'), 'unknown');
+  assert.match(artifactConflict.element('#publication-flow-status').textContent, /原任务 previous-publish.*待核验/);
+  assert.equal(artifactConflict.writes('/api/v1/publication-tasks').length, 0, 'artifact conflict cannot create another task');
+  assert.equal(artifactConflict.writes('/api/v1/publication-tasks/dispatch').length, 0);
+  assert.equal(artifactConflict.writes('/api/v1/publication-tasks/reconcile').length, 0);
   assert.equal(publication.element("#engineering-acquisition-view").hidden, false);
   await publication.click("#engineering-open-publication");
   assert.equal(publication.element("#publication-flow-confirm").disabled, false);
@@ -294,6 +354,17 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(publication.acquisition.channel.revisionId, "", "published revisions leave the editable context");
   await publication.click("#publication-flow-confirm");
   assert.equal(publication.writes("/api/v1/publication-tasks/dispatch").length, 1, "a completed review cannot dispatch again");
+
+  for (const dispatchStatus of [202, 503]) {
+    const lagging = await harness(createEngineeringWorkflow, {drafts:[savedDraft(`lagging-${dispatchStatus}`)], dispatchStatus,
+      taskStatuses:['pending_authorization','completed']});
+    await lagging.click('#engineering-open-publication'); await lagging.click('#publication-flow-confirm');
+    assert.equal(lagging.evaluate('state.engineering.flow.phase'), 'publishing', 'a pending snapshot after dispatch does not end polling');
+    assert.match(lagging.element('#publication-flow-status').textContent, /不会重复下发/);
+    await lagging.poll();
+    assert.match(lagging.element('#publication-flow-status').textContent, /发布完成/);
+    assert.equal(lagging.writes('/api/v1/publication-tasks/dispatch').length, 1, 'the original dispatch is never replayed');
+  }
 
   const multiNode = await harness(createEngineeringWorkflow, {drafts: [savedDraft("multi-node-draft")], channels: [
     {channelId: "channel-1", nodeId: "node-1", protocolId: "iec104", enabled: true},
@@ -424,6 +495,13 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     } finally {restoreRace.releaseRestoration(); await flush();}
   }
 
+  const restoredDispatch = await harness(createEngineeringWorkflow, {restoredTask:{...pendingTask('restore-dispatched','restore-draft'),dispatchAttempted:true},
+    restoredStatuses:['pending_authorization','pending_authorization','completed']});
+  assert.equal(restoredDispatch.evaluate('state.engineering.flow.phase'), 'publishing');
+  await restoredDispatch.poll();
+  assert.equal(restoredDispatch.evaluate('state.engineering.flow.phase'), 'completed');
+  assert.equal(restoredDispatch.writes('/api/v1/publication-tasks/dispatch').length, 0, 'restoration only reads the original task');
+
   const deviceHandoff = await harness(createEngineeringWorkflow, {drafts:[savedDraft("device-draft")],autoStartEditing:false});
   deviceHandoff.evaluate(`state.opsProjectId='project-1';openAuxiliaryEngineering({projectId:'project-1',equipmentId:'equipment-27',equipmentName:'二层风机',screenId:'floor-2',revisionId:'live-1',target:'placement'})`);
   await flush();
@@ -486,7 +564,15 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   const restoredUnknownTask = pendingTask("restored-unknown-task", "restored-unknown-revision");
   const restoredUnknown = await harness(createEngineeringWorkflow, {restoredTask: restoredUnknownTask, restoredStatuses: ["actual_unknown", "completed"]});
   assert.equal(restoredUnknown.acquisition.channel.revisionId, "");
+  assert.equal(restoredUnknown.evaluate("canNavigate('/workspaces')"), false, "switching businesses/workspaces must retain an unresolved publication and its original task ID");
   assert.equal(restoredUnknown.evaluate("state.engineering.flow.phase"), "unknown");
+  assert.equal(restoredUnknown.setup.publicationRecovery.publicationId, restoredUnknownTask.publicationId, 'setup receives the original unknown task for a visible explanation');
+  assert.equal(restoredUnknown.setup.locked, true, 'the unknown task continues to lock edits');
+  restoredUnknown.evaluate("state.engineering.view='setup';renderEngineering()");
+  restoredUnknown.setup.onPublicationRecovery(); await flush();
+  assert.equal(restoredUnknown.evaluate("state.engineering.view"), 'publication', 'task review is reachable from setup');
+  assert.equal(restoredUnknown.writes('/api/v1/publication-tasks/reconcile').length, 0, 'opening task review does not start a reconciliation');
+  assert.equal(restoredUnknown.writes('/api/v1/publication-tasks/dispatch').length, 0, 'opening task review never dispatches');
   assert.equal(restoredUnknown.element("#publication-flow-prepare").disabled, false, "restored actual_unknown remains queryable without an editable draft");
   assert.equal(restoredUnknown.element('#engineering-nav-publication').hidden, false, 'published browsing retains access to an existing unresolved publication');
   restoredUnknown.element("#publication-dispatch-button").fire("click"); await flush();

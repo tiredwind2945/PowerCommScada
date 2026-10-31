@@ -47,6 +47,14 @@ export function createForwardingClient(context, fetcher = globalThis.fetch) {
   return {
     async draft(signal) { scope(true); return configuration(await request(`/api/v1/forwarding/draft?${query({revisionId: context.revisionId})}`, {signal}), true); },
     async published(signal) { scope(false); return configuration(await request(`/api/v1/forwarding/published?${query({})}`, {signal}), false); },
+    async inspectRcd(contentBase64, signal) {
+      scope(true);
+      if (typeof contentBase64 !== 'string' || !contentBase64 || contentBase64.length > 1398104 || !/^[A-Za-z0-9+/]+={0,2}$/.test(contentBase64)) throw new ScadaApiError(400, 'RCD 文件无效或超过 1 MiB。');
+      const body=await request('/api/v1/forwarding/inspect-rcd',{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,contentBase64})});
+      if(body?.schemaVersion!==1||body.projectId!==context.projectId||body.revisionId!==context.revisionId||!validVersion(body.revisionRowVersion)||body.revisionRowVersion==='0'||!Array.isArray(body.rows)||body.rows.length>12000||body.ignoredCompositeSections!==true||typeof body.compositeClassificationUncertain!=='boolean')fail('RCD 检查结果的工程范围或内容无法核验。');
+      for(const row of body.rows){if(!row||!['yx','yc','yk','yt'].includes(row.kind)||!Number.isSafeInteger(row.outputNumber)||typeof row.reference!=='string'||row.reference.length>8192||typeof row.description!=='string'||row.description.length>8192||typeof row.type!=='string'||row.type.length>8192||typeof row.composite!=='boolean'||typeof row.duplicateOutput!=='boolean'||body.compositeClassificationUncertain&&!row.composite)fail('RCD 记录无效，无法核验。');if(row.kind==='yx'&&(typeof row.polarity!=='string'||typeof row.timeTag!=='boolean'))fail('RCD 遥信参数无效。');if(row.kind==='yc'&&(!Number.isFinite(row.factor)||!Number.isFinite(row.offset)||!Number.isFinite(row.threshold)||typeof row.timeTag!=='boolean'))fail('RCD 遥测参数无效。');}
+      return body;
+    },
     async sources({afterPointId = '', nodeId = '', q = '', limit = 64} = {}, signal) {
       scope(true);
       if (afterPointId !== '' && !validId(afterPointId) || nodeId !== '' && !validId(nodeId) || typeof q !== 'string' || q.length > 128 || /[\u0000-\u001f\u007f]/.test(q) || !Number.isInteger(limit) || limit < 1 || limit > 128) throw new ScadaApiError(400, '源点检索范围或分页参数无效。');

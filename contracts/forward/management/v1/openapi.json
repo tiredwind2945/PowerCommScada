@@ -1666,7 +1666,7 @@
     },
     "/config/iec104-preview": {
       "post": {
-        "summary": "服务端解析 CSV，预览一个 IEC104 采集与一个转发通道；不保存、不应用",
+        "summary": "服务端解析 CSV，预览 IEC104 采集工程或采集与转发工程；不保存、不应用",
         "operationId": "previewIec104Configuration",
         "responses": {
           "200": {
@@ -1718,14 +1718,21 @@
                 "type": "object",
                 "required": [
                   "remoteAddress",
-                  "listenAddress",
                   "pointsCsv",
                   "remotePort",
-                  "listenPort",
-                  "remoteCommonAddress",
-                  "localCommonAddress"
+                  "remoteCommonAddress"
+                ],
+                "oneOf": [
+                  {"required": ["acquisitionOnly"], "properties": {"acquisitionOnly": {"const": true}, "udpForward": {"const": false}}},
+                  {"required": ["udpForward", "udpRemoteAddress", "udpRemotePort", "stationId"], "properties": {"udpForward": {"const": true}, "acquisitionOnly": {"const": false}}},
+                  {"required": ["listenAddress", "listenPort", "localCommonAddress"], "properties": {"acquisitionOnly": {"const": false}, "udpForward": {"const": false}}}
                 ],
                 "properties": {
+                  "acquisitionOnly": {"type": "boolean", "description": "true 仅生成采集通道和输入绑定，CSV 为 id,name,type,inputIoa；省略或 false 保持原双通道格式。"},
+                  "udpForward": {"type": "boolean", "description": "true 生成 EV8000 候选点值 UDP 输出，CSV 为 id,name,type,inputIoa,monitorIndex。站号及巡视索引必须显式指定。"},
+                  "udpRemoteAddress": {"type": "string", "description": "UDP 接收方 IP 地址"},
+                  "udpRemotePort": {"type": "integer", "minimum": 1, "maximum": 65535},
+                  "stationId": {"type": "integer", "minimum": 0, "maximum": 65535},
                   "remoteAddress": {
                     "type": "string"
                   },

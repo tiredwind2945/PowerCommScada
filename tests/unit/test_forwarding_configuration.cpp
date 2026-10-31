@@ -1,4 +1,5 @@
 #include "powercommscada/project/ForwardingConfiguration.h"
+#include "powercommscada/project/ForwardingConfigurationPackageCodec.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -32,6 +33,7 @@ private slots:
     void sourceReferencesDistinguishUnassignedDisabledAndActive();
     void validatesRecordReceiptsAndStableDerivedIds();
     void everyObjectBudgetIncludesDisabledConfiguration();
+    void ev8000ProfileRoundTripAndSafety();
 };
 void ForwardingConfigurationTest::strictBoundedIdentityAndLosslessRoundTrip()
 {
@@ -96,9 +98,19 @@ void ForwardingConfigurationTest::validatesRecordReceiptsAndStableDerivedIds()
 }
 void ForwardingConfigurationTest::everyObjectBudgetIncludesDisabledConfiguration()
 {
-    auto c=sample();c.mappings.clear();for(int i=0;i<513;++i){auto m=sample().mappings[0];m.mappingId=QStringLiteral("map-%1").arg(i);m.iec104Address->ioa=quint32(i+1);m.enabled=false;c.mappings.append(m);}QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
+    auto c=sample();c.mappings.clear();for(int i=0;i<MaximumForwardingMappingsPerDestination+1;++i){auto m=sample().mappings[0];m.mappingId=QStringLiteral("map-%1").arg(i);m.iec104Address->ioa=quint32(i+1);m.enabled=false;c.mappings.append(m);}QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
     c=sample();c.destinations.clear();c.mappings.clear();for(int i=0;i<129;++i){auto d=sample().destinations[0];d.destinationId=QStringLiteral("dest-%1").arg(i);d.nodeId.clear();d.enabled=false;c.destinations.append(d);}QVERIFY(!validateForwardingConfiguration(c));
     ForwardingConfiguration decoded;QVERIFY(!decodeForwardingConfiguration(QByteArray(MaximumForwardingConfigurationBytes+1,' '),&decoded));
+}
+void ForwardingConfigurationTest::ev8000ProfileRoundTripAndSafety()
+{
+    auto c=sample();auto &d=c.destinations[0];d.protocol=ForwardingProtocol::UdpSender;d.iec104Server.reset();d.udpSender=ForwardingUdpSenderSettings{};d.udpSender->remoteAddress="127.0.0.1";d.udpSender->remotePort=9300;d.udpSender->payloadProfileId="ev8000.point.v1";d.udpSender->stationId=0;d.udpSender->timestampZone="Asia/Shanghai";d.udpSender->missingSourceTime="sendTime";
+    auto &m=c.mappings[0];m.iec104Address.reset();m.udpAddress=ForwardingUdpAddress{"point-key",quint16(0)};
+    const auto data=encodeForwardingConfiguration(c);QVERIFY(!data.isEmpty());ForwardingConfiguration decoded;QVERIFY(decodeForwardingConfiguration(data,&decoded));QCOMPARE(encodeForwardingConfiguration(decoded),data);
+    ForwardingConfigurationRecord record{"project-1","revision-1",1,data,{}};const auto package=ForwardingConfigurationPackageCodec::encode(record);QVERIFY(!package.isEmpty());ForwardingConfigurationRecord restored;QVERIFY(ForwardingConfigurationPackageCodec::decode(package,ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(restored.configurationJson,data);
+    QVERIFY(ForwardingConfigurationPackageCodec::decode(package,ProjectPackageImportMode::ProjectImport,{},&restored));QVERIFY(decodeForwardingConfiguration(restored.configurationJson,&decoded));QVERIFY(!decoded.destinations[0].enabled);QVERIFY(decoded.destinations[0].nodeId.isEmpty());QVERIFY(!decoded.mappings[0].enabled);QCOMPARE(*decoded.destinations[0].udpSender->stationId,quint16(0));QCOMPARE(*decoded.mappings[0].udpAddress->monitorIndex,quint16(0));
+    auto bad=c;bad.mappings[0].udpAddress->monitorIndex.reset();QVERIFY(!validateForwardingConfiguration(bad));bad=c;bad.destinations[0].udpSender->stationId.reset();QVERIFY(!validateForwardingConfiguration(bad));bad=c;bad.destinations[0].udpSender->ackMode=ForwardingUdpAckMode::Required;QVERIFY(!validateForwardingConfiguration(bad));bad=c;bad.destinations[0].qualityLossPolicy=ForwardingQualityLossPolicy::Reject;QVERIFY(!validateForwardingConfiguration(bad));bad=c;bad.mappings[0].expectedPointType=LogicalPointType::DoublePoint;QVERIFY(!validateForwardingConfiguration(bad));bad=c;bad.mappings[0].sourceKind="calculated";QVERIFY(!validateForwardingConfiguration(bad));bad=c;bad.mappings[0].udpAddress->key="ev8000:legacy-key";QVERIFY(validateForwardingConfiguration(bad));
+    auto duplicate=c.mappings[0];duplicate.mappingId="mapping-2";duplicate.sourcePointId="point-2";duplicate.udpAddress->key="other";c.mappings.append(duplicate);QVERIFY(!validateForwardingConfiguration(c));
 }
 QTEST_GUILESS_MAIN(ForwardingConfigurationTest)
 #include "test_forwarding_configuration.moc"

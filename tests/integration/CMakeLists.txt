@@ -182,6 +182,7 @@ target_link_libraries(powercommscada_integration_mysql_probe
         powercommscada_persistence_mysql
         Qt6::Core
         Qt6::Network
+        Qt6::Sql
 )
 if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     target_compile_definitions(powercommscada_integration_mysql_probe PRIVATE

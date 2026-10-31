@@ -1,3 +1,6 @@
+import {channelAcceptsBinding, beginMappingDraft, writeMappingDraft} from './mappingDraft.mjs';
+import {iec61850AddressDefaults} from './iec61850Draft.mjs';
+
 export const POINT_KINDS = ['状态', '测量'];
 export const POINT_VALUE_TYPES = ['Boolean', 'Integer', 'Real'];
 
@@ -86,7 +89,13 @@ export function pointDeletionImpact(project, id) {
   return clone({...references, routes});
 }
 
-export function beginPointDraft({text, revision, mode = 'create', id}) {
+export function devicePointChannel(project, channelId) {
+  const matches = items(project, 'channels').filter(channel => channel?.id === channelId);
+  const channel = matches.length === 1 ? matches[0] : null;
+  return channel && channel.enabled !== false && channelAcceptsBinding(channel, 0) ? channel : null;
+}
+
+export function beginPointDraft({text, revision, mode = 'create', id, channelId}) {
   required(['create', 'copy', 'edit', 'delete'].includes(mode), '不支持的点定义编辑操作。');
   const project = parsePointProject(text);
   const defaults = {id: '', name: '', description: '', kind: 0, valueType: 0, unit: ''};
@@ -94,6 +103,13 @@ export function beginPointDraft({text, revision, mode = 'create', id}) {
   const record = source ? {...defaults, ...clone(source)} : defaults;
   const draft = {mode, record, originalId: mode === 'edit' || mode === 'delete' ? id : undefined,
     sourceId: mode === 'copy' ? id : undefined, baselineText: text, baselineRevision: revision};
+  if (channelId !== undefined) {
+    const channel = devicePointChannel(project, channelId);
+    required(mode === 'create' && channel, '设备新增点须选择唯一、启用的 IEC104 或 MMS 采集通道。');
+    draft.channelId = channelId;
+    draft.inputBinding = {id: '', enabled: true, address: channel.protocol === 0
+      ? {type: 'iec104', ioa: '', typeId: 1} : iec61850AddressDefaults(0)};
+  }
   if (mode === 'copy') draft.record.id = '';
   if (mode === 'edit') {
     draft.references = clone(pointReferences(project, id));
@@ -128,7 +144,16 @@ export function writePointDraft({text, revision, draft}) {
     return JSON.stringify({...project, points: items(project, 'points').map(point => point?.id === originalId ? {...original, ...clone(record)} : point)}, null, 2);
   }
   required(!items(project, 'points').some(point => point?.id === record.id), '已有相同的点位稳定 ID，请使用新的 ID。');
-  return JSON.stringify({...project, points: [...items(project, 'points'), clone(record)]}, null, 2);
+  const nextText = JSON.stringify({...project, points: [...items(project, 'points'), clone(record)]}, null, 2);
+  if (draft.channelId !== undefined) {
+    required(mode === 'create' && devicePointChannel(project, draft.channelId), '采集通道不可用，请取消表单后核对设备。');
+    required(draft.inputBinding && typeof draft.inputBinding === 'object', '请填写采集输入绑定。');
+    const binding = beginMappingDraft({text: nextText, revision, kind: 'bindings'});
+    binding.record = {...clone(draft.inputBinding), pointId: record.id, channelId: draft.channelId, mode: 0};
+    // Only return a complete buffer after both existing writers accept it.
+    return writeMappingDraft({text: nextText, revision, draft: binding});
+  }
+  return nextText;
 }
 
 export function pagePointRows(rows, offset = 0, limit = 25) {
@@ -137,9 +162,11 @@ export function pagePointRows(rows, offset = 0, limit = 25) {
   return {rows: rows.slice(safeOffset, safeOffset + safeLimit), total: rows.length, offset: safeOffset, limit: safeLimit};
 }
 
-export function pagePointRecords(project, query, offset = 0, limit = 25) {
+export function pagePointRecords(project, query, offset = 0, limit = 25, channelId) {
+  const bound = channelId === undefined ? null : new Set(items(project, 'bindings').filter(binding => binding?.channelId === channelId).map(binding => binding.pointId));
   const needle = query.trim().toLocaleLowerCase();
   const rows = items(project, 'points').filter(point => point && typeof point === 'object' &&
+    (!bound || bound.has(point.id)) &&
     (!needle || ['id', 'name', 'description', 'unit'].some(field => String(point[field] ?? '').toLocaleLowerCase().includes(needle))));
   return pagePointRows(rows, offset, limit);
 }

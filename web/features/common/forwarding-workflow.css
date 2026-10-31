@@ -1,0 +1,9 @@
+.pc-forwarding-workflow { min-width: 0; margin-top: 12px; }
+.pc-forwarding-workflow .pc-forwarding-steps { display: flex; flex-wrap: wrap; list-style: none; gap: 8px; padding: 0; margin: 0 0 16px; }
+.pc-forwarding-workflow .pc-forwarding-steps li { min-width: 0; }
+.pc-forwarding-workflow :is(.pc-forwarding-steps, .pc-forwarding-step-actions) button { font: inherit; cursor: pointer; padding: 8px 12px; border: 1px solid #b8cde8; border-radius: 6px; color: #175dcc; background: #fff; max-width: 100%; overflow-wrap: anywhere; }
+.pc-forwarding-workflow .pc-forwarding-steps .active button { color: #155cd0; background: #edf4ff; border-color: #81b2fa; font-weight: 600; }
+.pc-forwarding-workflow :is(.pc-forwarding-steps, .pc-forwarding-step-actions) button:disabled { cursor: default; color: #697d91; background: #e9eef5; border-color: #d2dce8; }
+.pc-forwarding-workflow :is(.pc-forwarding-steps, .pc-forwarding-step-actions) button:focus-visible { outline: 2px solid #1765ef; outline-offset: 2px; }
+.pc-forwarding-step-content { min-width: 0; }
+.pc-forwarding-step-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid #dce5ef; }

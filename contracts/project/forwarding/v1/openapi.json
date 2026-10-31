@@ -295,6 +295,62 @@
           }
         }
       }
+    },
+    "/api/v1/forwarding/inspect-rcd": {
+      "post": {
+        "operationId": "InspectForwardingRcd",
+        "description": "Read-only RCD four-remote projection. Same project-scoped role binding must grant forwarding.edit, project.edit, point.read and engineering workspace entry. No configuration is stored or activated. RCD output numbers are not acquisition addresses; control records are not executable.",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "forwarding-api.schema.json#/$defs/rcdInspectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized current draft inspection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "forwarding-api.schema.json#/$defs/rcdInspectResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid content or unsupported RCD"
+          },
+          "401": {
+            "description": "Session invalid"
+          },
+          "403": {
+            "description": "Origin, CSRF or current authorization denied"
+          },
+          "404": {
+            "description": "Project or draft unavailable"
+          },
+          "409": {
+            "description": "Draft changed during inspection"
+          },
+          "503": {
+            "description": "Service unavailable or queue saturated"
+          }
+        }
+      }
     }
   }
 }

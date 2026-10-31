@@ -1,7 +1,10 @@
 import {useMemo, useState} from 'react';
+import {Iec104BindingFields} from '@powercomm/binding-ui/v1';
+import {Iec61850BindingFields} from './Iec61850Fields.jsx';
+import {IEC104_INPUT_TYPES} from './mappingDraft.mjs';
 import {PointList} from '@powercomm/point-ui/v1';
 import {POINT_KINDS, POINT_VALUE_TYPES, parsePointProject, pointValueTypes,
-  beginPointDraft, pointDraftConflict, writePointDraft, pagePointRecords, pagePointRows} from './pointDraft.mjs';
+  devicePointChannel, beginPointDraft, pointDraftConflict, writePointDraft, pagePointRecords, pagePointRows} from './pointDraft.mjs';
 
 const display = value => value == null || value === '' ? '—' : String(value);
 const textValue = value => value == null ? '' : String(value);
@@ -45,13 +48,13 @@ function DeleteImpact({impact}) {
   </>;
 }
 
-export function PointDraftEditor({text, revision, disabled, draft, setDraft, onChange, onFeedback}) {
+export function PointDraftEditor({text, revision, disabled, draft, setDraft, onChange, onFeedback, fixedChannelId, catalogs}) {
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
   const parsed = useMemo(() => {try {return {project: parsePointProject(text), error: ''};} catch (failure) {return {project: null, error: failure.message};}}, [text]);
   const project = parsed.project;
-  const page = pagePointRecords(project, query, offset);
+  const page = pagePointRecords(project, query, offset, 25, fixedChannelId);
   const counts = useMemo(() => {
     const result = new Map();
     const count = (id, key) => {
@@ -65,10 +68,11 @@ export function PointDraftEditor({text, revision, disabled, draft, setDraft, onC
   const conflict = pointDraftConflict(draft, text, revision);
   const blocked = disabled || !project;
   const record = draft?.record;
+  const deviceChannel = devicePointChannel(project, fixedChannelId);
   const typeChanged = draft?.mode === 'edit' && (record.kind !== draft.originalType.kind || record.valueType !== draft.originalType.valueType);
 
   function start(mode, id) {
-    try {setDraft(beginPointDraft({text, revision, mode, id})); setError('');}
+    try {setDraft(beginPointDraft({text, revision, mode, id, channelId: mode === 'create' ? fixedChannelId : undefined})); setError('');}
     catch (failure) {setError(failure.message);}
   }
 
@@ -83,16 +87,17 @@ export function PointDraftEditor({text, revision, disabled, draft, setDraft, onC
     try {
       const next = writePointDraft({text, revision, draft});
       onChange(next); setDraft(null); setError('');
-      onFeedback(draft.mode === 'copy'
+      onFeedback(draft.channelId !== undefined ? `点位 ${record.id} 与通道 ${draft.channelId} 的输入绑定已一起写入工程编辑区，尚未保存或应用；请保存并执行服务器校验。` : draft.mode === 'copy'
         ? `已从 ${draft.sourceId} 复制点定义为 ${record.id}，未复制绑定或转换；内容已写入工程编辑区，尚未保存或应用。`
         : `点位 ${record.id} 已${draft.mode === 'delete' ? '删除，并按实际点引用删除关联绑定与转换' : '写入工程编辑区'}，尚未保存或应用；请保存并执行服务器校验。`);
     } catch (failure) {setError(failure.message);}
   }
 
   return <section className="panel management-section">
-    <h2>点定义草稿</h2><p>维护工程中的点定义，包含状态 Boolean/Integer 与测量 Integer/Real。新增派生点无需创建输入绑定；点定义、协议地址绑定与点值转换分别编辑，保存、校验和应用后才影响服务。</p>
+    <h2>{fixedChannelId === undefined ? '工程总点表' : '设备点表'}</h2>
+    {fixedChannelId !== undefined && <p role="status">当前通道：{fixedChannelId}。列表按已有输入／输出绑定筛选。启用的 IEC104 / MMS 采集通道可在此新增点位及输入地址；其他协议或复制点请使用工程总点表与原绑定入口。</p>}<p>维护工程中的点定义，包含状态 Boolean/Integer 与测量 Integer/Real。新增派生点无需创建输入绑定；点定义、协议地址绑定与点值转换分别编辑，保存、校验和应用后才影响服务。</p>
     {parsed.error && <p role="alert">无法使用点定义编辑器：{parsed.error} 请先修正下方工程 JSON。</p>}
-    <div className="management-filters"><label className="setting-field"><span>搜索点定义</span><input value={query} onChange={event => {setQuery(event.target.value); setOffset(0);}} placeholder="点位 ID、名称、描述或单位"/></label><div className="management-filter-actions"><button type="button" className="primary-button" disabled={blocked || !!draft} onClick={() => start('create')}>新增点定义</button><button type="button" className="ghost-button" disabled={!query} onClick={() => {setQuery(''); setOffset(0);}}>清除点定义搜索</button></div></div>
+    <div className="management-filters"><label className="setting-field"><span>搜索点定义</span><input value={query} onChange={event => {setQuery(event.target.value); setOffset(0);}} placeholder="点位 ID、名称、描述或单位"/></label><div className="management-filter-actions"><button type="button" className="primary-button" disabled={blocked || !!draft || (fixedChannelId !== undefined && !deviceChannel)} onClick={() => start('create')}>{fixedChannelId === undefined ? '新增点定义' : '新增设备采集点'}</button><button type="button" className="ghost-button" disabled={!query} onClick={() => {setQuery(''); setOffset(0);}}>清除点定义搜索</button></div></div>
     <PointList points={page.rows.map(point => ({...point,
       typeLabel: `${POINT_KINDS[point.kind] ?? display(point.kind)} / ${POINT_VALUE_TYPES[point.valueType] ?? display(point.valueType)}`,
     }))} rowKey={(point, index) => `${point.id}-${page.offset + index}`} showBindings={false} showHistory={false}
@@ -102,7 +107,7 @@ export function PointDraftEditor({text, revision, disabled, draft, setDraft, onC
         return <>{references.bindings} 条绑定<small>{references.mappings} 条转换</small></>;
       }}]} actions={point => {
         const actionDisabled = blocked || !!draft || typeof point.id !== 'string' || !point.id.trim();
-        return <div className="management-row-actions"><button type="button" className="text-button" disabled={actionDisabled} onClick={() => start('edit', point.id)}>编辑点定义</button><button type="button" className="text-button" disabled={actionDisabled} onClick={() => start('copy', point.id)}>复制点定义</button><button type="button" className="text-button" disabled={actionDisabled} onClick={() => start('delete', point.id)}>删除点定义</button></div>;
+        return <div className="management-row-actions"><button type="button" className="text-button" disabled={actionDisabled} onClick={() => start('edit', point.id)}>编辑点定义</button><button type="button" className="text-button" disabled={actionDisabled || fixedChannelId !== undefined} onClick={() => start('copy', point.id)}>复制点定义</button><button type="button" className="text-button" disabled={actionDisabled} onClick={() => start('delete', point.id)}>删除点定义</button></div>;
       }}/>
     <LocalPager page={page} onChange={setOffset} label="匹配点定义"/>
     {draft && <form className="management-channel-detail" onSubmit={write}>
@@ -117,10 +122,22 @@ export function PointDraftEditor({text, revision, disabled, draft, setDraft, onC
           <label className="setting-field"><span>点位单位</span><input value={textValue(record.unit)} disabled={blocked} onChange={event => patch({unit: event.target.value})}/></label>
           <label className="setting-field"><span>点位描述</span><textarea className="management-editor management-point-description" rows={3} value={textValue(record.description)} disabled={blocked} onChange={event => patch({description: event.target.value})}/></label>
         </div>
+        {draft.inputBinding && <section aria-label="新点采集输入绑定">
+          <h4>采集输入地址</h4><p>通道固定为 {draft.channelId}，输入绑定引用上方新点。请填写实际地址；完整工程仍须服务器校验。</p>
+          {draft.inputBinding.address.type === 'iec61850'
+            ? <Iec61850BindingFields directionReadOnly record={{...draft.inputBinding, channelId: draft.channelId, pointId: record.id, mode: 0}}
+                disabled={blocked} editing={false} channel={deviceChannel} catalog={catalogs?.[deviceChannel?.config?.scdResourceId]}
+                onChange={inputBinding => {setDraft({...draft, inputBinding}); setError('');}}/>
+            : <Iec104BindingFields prefix="device-point-binding" directionReadOnly showPoint={false}
+                value={{...draft.inputBinding, channelId: draft.channelId, pointId: record.id, direction: 'input', ...draft.inputBinding.address}}
+                referenceFields={{channel: <p>采集通道：{draft.channelId}</p>}} disabled={blocked} typeIds={IEC104_INPUT_TYPES}
+                onChange={value => {setDraft({...draft, inputBinding: {...draft.inputBinding, id: value.id, enabled: value.enabled,
+                  address: {...draft.inputBinding.address, ioa: value.ioa, typeId: value.typeId}}}); setError('');}}/>}
+        </section>}
         {typeChanged && <p role="status">点位种类或值类型已变化。现有 {draft.references.bindings.length} 条输入/输出绑定与 {draft.references.mappings.length} 条源/目标转换保持原样，可能需要调整协议类型或转换操作；保存后须重新执行服务器校验。</p>}
       </>}
       {conflict && <p role="alert">{conflict}</p>}
-      <div className="management-row-actions"><button type="submit" className="primary-button" disabled={blocked || !!conflict || (draft.mode === 'delete' && !draft.confirmed)}>{draft.mode === 'delete' ? '确认删除点位并写入编辑区' : '写入点定义到工程编辑区'}</button><button type="button" className="ghost-button" onClick={() => {setDraft(null); setError(''); onFeedback('已取消点定义表单，工程编辑区未因此变化。');}}>取消点定义表单</button></div>
+      <div className="management-row-actions"><button type="submit" className="primary-button" disabled={blocked || !!conflict || (draft.mode === 'delete' && !draft.confirmed)}>{draft.mode === 'delete' ? '确认删除点位并写入编辑区' : draft.inputBinding ? '写入点位与输入绑定到工程编辑区' : '写入点定义到工程编辑区'}</button><button type="button" className="ghost-button" onClick={() => {setDraft(null); setError(''); onFeedback('已取消点定义表单，工程编辑区未因此变化。');}}>取消点定义表单</button></div>
     </form>}
     {error && <p role="alert">{error}</p>}
   </section>;

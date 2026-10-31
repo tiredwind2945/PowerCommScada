@@ -12,7 +12,7 @@ namespace powercommscada::project {
 inline constexpr qsizetype MaximumForwardingConfigurationBytes = 2 * 1024 * 1024;
 inline constexpr qsizetype MaximumForwardingDestinations = 128;
 inline constexpr qsizetype MaximumForwardingMappings = 4096;
-inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 512;
+inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 2048;
 
 enum class ForwardingProtocol { Iec104Server, ModbusTcpServer, UdpSender };
 enum class ForwardingQualityLossPolicy { AllowWithDiagnostic, Reject };
@@ -63,6 +63,9 @@ struct ForwardingUdpSenderSettings {
     int ackTimeoutMs = 1000;
     int maximumRetries = 2;
     int maximumPendingBatches = 256;
+    std::optional<quint16> stationId; // EV8000 point profile only
+    QString timestampZone;
+    QString missingSourceTime; // reject or sendTime
 };
 
 struct ForwardingDestination {
@@ -88,7 +91,7 @@ struct ForwardingModbusAddress {
     ForwardingWordOrder wordOrder = ForwardingWordOrder::MostSignificantFirst;
     ForwardingByteOrder byteOrder = ForwardingByteOrder::BigEndian;
 };
-struct ForwardingUdpAddress { QString key; };
+struct ForwardingUdpAddress { QString key; std::optional<quint16> monitorIndex; };
 
 struct ForwardingMapping {
     QString mappingId;

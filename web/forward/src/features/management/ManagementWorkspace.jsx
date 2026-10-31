@@ -4,6 +4,7 @@ import {ChannelList, ChannelDetail} from "@powercomm/channel-ui/v1";
 import {ChannelDraftEditor} from "./ChannelDraftEditor.jsx";
 import { Iec104Setup } from "./Iec104Setup.jsx";
 import { EventQueueBrowser } from "./EventQueueBrowser.jsx";
+import {runtimeChannelReference, resolveDraftChannel} from './configurationContext.mjs';
 import { MappingDraftEditor } from "./MappingDraftEditor.jsx";
 import { PointDraftEditor } from "./PointDraftEditor.jsx";
 import { PointTableImport } from "./PointTableImport.jsx";
@@ -13,7 +14,10 @@ import { ForwardQueueStatus } from "./ForwardQueueStatus.jsx";
 import { ForwardQueueManagement } from "./ForwardQueueManagement.jsx";
 import { RuntimeMetrics, metricRate } from "./RuntimeMetrics.jsx";
 import { createManagementClient, createConfigurationReader, classifyManagementReadErrors } from "../../api/management.js";
-import {AcquisitionWorkbench} from '../../../../features/common/AcquisitionWorkbench.jsx';
+import {ForwardingWorkflow} from '../../../../features/common/ForwardingWorkflow.jsx';
+import {ConfigurationNavigation} from '../../../../features/common/ConfigurationNavigation.jsx';
+import {canSwitchConfigurationSection} from '../../../../features/common/configuration-navigation.mjs';
+import {AcquisitionPage} from '../../../../features/common/AcquisitionPage.jsx';
 import {forwardConfigurationResult, saveForwardConfiguration} from '../../../../hosts/forward/configuration.mjs';
 
 const icons = { home: House, acquisition: DesktopTower, forwarding: ArrowsLeftRight, points: SquaresFour, status: Pulse, logs: FileText, settings: GearSix };
@@ -88,7 +92,7 @@ function LogFilters({ value, onChange, onSearch, onReset, disabled }) {
   </form>;
 }
 
-export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDisconnect, onSessionExpired, onAuthorizationChanged, registerNavigationGuard }) {
+export function ManagementWorkspace({ active, token, canConfigure = true, onNavigate, onSystem, onDisconnect, onSessionExpired, onAuthorizationChanged, registerNavigationGuard, initialQuickSetup = false }) {
   const expired = useRef(onSessionExpired); expired.current = onSessionExpired;
   const forbidden = useRef(onAuthorizationChanged); forbidden.current = onAuthorizationChanged;
   const client = useMemo(() => createManagementClient(token, globalThis.fetch, {onUnauthorized: () => expired.current?.(), onForbidden: () => forbidden.current?.()}), [token]);
@@ -97,6 +101,14 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
   const [logs, setLogs] = useState(null);
   const [system, setSystem] = useState(null);
   const [config, setConfig] = useState(null);
+  const [configurationSection, setConfigurationSection] = useState('acquisition');
+  const [quickSetupOpen, setQuickSetupOpen] = useState(false);
+  useEffect(() => {if (initialQuickSetup) setQuickSetupOpen(true);}, [initialQuickSetup]);
+  const [quickSetupPending, setQuickSetupPending] = useState(false);
+  const [forwardingStep, setForwardingStep] = useState(0);
+  const [selectedForwardChannel, setSelectedForwardChannel] = useState('');
+  const [selectedRuntimeChannel, setSelectedRuntimeChannel] = useState(null);
+  const [configurationOrigin, setConfigurationOrigin] = useState(null);
   const [channels, setChannels] = useState(null);
   const [history, setHistory] = useState(null);
   const [importHistory, setImportHistory] = useState(null);
@@ -123,7 +135,6 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
   const [resourceDraft, setResourceDraft] = useState(null);
   const [iec61850Catalogs, setIec61850Catalogs] = useState({});
   const [readBindingIds, setReadBindingIds] = useState({});
-  const [configurationView, setConfigurationView] = useState('channels');
   const [editorRevision, setEditorRevision] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [connectionError, setConnectionError] = useState(null);
@@ -146,13 +157,33 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
     return () => { mounted.current = false; };
   }, []);
   const editorRef = useRef({ modified: false, revision: null });
-  editorRef.current = { modified: dirty || Boolean(channelDraft) || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft), revision: editorRevision };
-  useEffect(() => registerNavigationGuard?.(to => to !== '/login' || !editorRef.current.modified
-    || window.confirm('断开连接将丢弃尚未保存的编辑，是否继续？')), [registerNavigationGuard]);
+  editorRef.current = { modified: dirty || quickSetupPending || Boolean(channelDraft) || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft), revision: editorRevision };
+  const quickPreviewRef = useRef(null);
+  quickPreviewRef.current = {dirty, editorRevision, draftRevision: config?.draftRevision, state: config?.state, canConfigure, busy, connectionError, pendingOperation, otherForm: Boolean(channelDraft || mappingDraft || pointDraft || pointImportState || storageDraft || resourceDraft)};
+  useEffect(() => registerNavigationGuard?.(to => {
+    if (!editorRef.current.modified || to === '/configuration') return true;
+    if (to === '/login') return window.confirm('断开连接将丢弃尚未保存的编辑，是否继续？');
+    setFeedback('请先保存或取消当前编辑，再离开工程配置。'); return false;
+  }), [registerNavigationGuard]);
   useEffect(() => {
     const warn = event => {if (editorRef.current.modified) {event.preventDefault(); event.returnValue = '';}};
     window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn);
   }, []);
+
+  const locatedChannel = useMemo(() => {
+    if (configurationOrigin?.id && (editorRevision === null || editorRevision !== config?.draftRevision))
+      return {status: 'loading', message: '正在核对最新草稿版本，暂不能定位通道。'};
+    return resolveDraftChannel(editor, configurationOrigin);
+  }, [editor, configurationOrigin, editorRevision, config?.draftRevision]);
+  useEffect(() => {
+    if (active !== 'settings') {setConfigurationOrigin(null); return;}
+  }, [active]);
+  useEffect(() => {
+    if (active !== 'settings' || !configurationOrigin?.id || editorRef.current.modified) return;
+    const id = locatedChannel.status === 'ready' ? configurationOrigin.id : '';
+    if (configurationOrigin.section === 'forwarding') setSelectedForwardChannel(id);
+    else setSelectedChannel(id);
+  }, [active, configurationOrigin, locatedChannel, editorRevision]);
 
   const acceptConfig = useCallback((snapshot, force = false) => {
     const { project, ...status } = snapshot;
@@ -324,7 +355,7 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
         const page = await client.channels(offset, 100);
         const match = page.items.find((item) => item.id === resourceId);
         if (match) {
-          setChannels(page); setSelectedChannel(match.id);
+          setChannels(page); setSelectedRuntimeChannel(match.id);
           setOffsets((current) => ({ ...current, channels: offset }));
           onNavigate("status"); setFeedback(`已定位关联通道 ${match.name || match.id}。`);
           return;
@@ -354,12 +385,41 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
     refreshRef.current();
   }
   const blocked = busy || Boolean(queueManagement.pending) || Boolean(resourceDraft?.busy) || Boolean(storageDraft?.pending) || Boolean(connectionError) || Boolean(pendingOperation) || ["applying", "recovering"].includes(config?.state);
+  const pendingConfigurationForm = quickSetupPending || !!channelDraft || !!mappingDraft || !!pointDraft || !!pointImportState || !!storageDraft || !!resourceDraft;
+  function selectConfigurationSection(next) {
+    if (!['acquisition', 'forwarding', 'publication', 'maintenance'].includes(next) ||
+        !canSwitchConfigurationSection({current: configurationSection, next, pending: pendingConfigurationForm, busy: blocked})) return;
+    setConfigurationSection(next);
+  }
+  function openRuntimeConfiguration(record) {
+    if (!canConfigure || blocked || editorRef.current.modified) {
+      setFeedback('请先完成当前编辑或操作，再从运行页定位配置。'); return;
+    }
+    const origin = record ? runtimeChannelReference(record, active)
+      : {from: active, section: active === 'forwarding' ? 'forwarding' : 'acquisition'};
+    if (!origin) {setFeedback('该运行通道角色尚不支持自动定位，请从配置目录核对。'); return;}
+    if (onNavigate('settings') === false) return;
+    setConfigurationOrigin(origin);
+    setConfigurationSection(origin.section);
+    setSelectedChannel(''); setSelectedForwardChannel(''); setForwardingStep(0);
+  }
+  function openQuickSetup() {
+    if (!canConfigure || blocked || editorRef.current.modified) return;
+    if (onNavigate('settings') === false) return;
+    setConfigurationOrigin(null); setConfigurationSection('acquisition'); setQuickSetupOpen(true);
+  }
+  function returnToRuntime() {
+    if (!configurationOrigin || blocked || editorRef.current.modified) {
+      setFeedback('请先保存、取消或核验当前编辑，再返回运行页面。'); return;
+    }
+    if (onNavigate(configurationOrigin.from) !== false) setConfigurationOrigin(null);
+  }
   const draftBlocked = blocked || editorRevision === null || Boolean(channelDraft) || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft);
   const channelPage = channels?.items || [];
   // Protocol roles come from the service; a channel is never classified from a demo fixture.
   const roleText = (role) => ({ client: "采集", receiver: "采集", server: "转发", sender: "转发" })[role] || role;
   const visibleChannels = active === "status" ? channelPage : channelPage.filter((channel) => roleText(channel.role) === (active === "forwarding" ? "转发" : "采集") || !["采集", "转发"].includes(roleText(channel.role)));
-  const channel = channelPage.find((item) => item.id === selectedChannel);
+  const channel = visibleChannels.find((item) => item.id === selectedRuntimeChannel);
   const Icon = icons[active];
   const changeOffset = (key, offset) => {
     if (key === "logs" || key === "audit") logsRequested.current = true;
@@ -379,9 +439,9 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
       <section className="home-service-banner"><div><span className="eyebrow">FORWARDER SERVICE</span><h2>{stateLabel(system.runtimeState)}</h2><p>独立本地管理 · {system.version} · API v{system.apiVersion}</p></div><div className="service-banner-meta"><div><span>运行时间</span><strong>{Math.floor(system.uptimeSeconds / 60)} 分钟</strong></div><div><span>运行配置</span><strong>{system.activeRevision || "尚未应用"}</strong></div><div><span>事件连接</span><strong>{eventState}</strong></div></div></section>
       <div className="stat-grid four">{[["通道总数", system.channelCount], ["点位总数", system.pointCount], ["配置状态", stateLabel(system.configurationState)], ["草稿版本", config?.draftRevision || "—"]].map(([label, value]) => <div key={label} className="stat-tile"><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
       <RuntimeMetrics metrics={metrics} system={system} stale={Boolean(connectionError)} />
-      {active === "home" && <section className="panel management-section"><h2>管理入口</h2><p>查看实际通道，或编辑、校验和应用本地工程配置。</p><div className="management-row-actions"><button className="primary-button" onClick={() => onNavigate("acquisition")}>查看通道</button><button className="ghost-button" onClick={() => onNavigate("settings")}>管理配置</button><button className="ghost-button" onClick={() => onNavigate("logs")}>查看审计</button></div></section>}
+      {active === "home" && <section className="panel management-section"><h2>管理入口</h2><p>查看实际通道，或编辑、校验和应用本地工程配置。</p><div className="management-row-actions"><button className="primary-button" disabled={!canConfigure || blocked} onClick={openQuickSetup}>采集转发快捷配置</button><button className="ghost-button" onClick={() => onNavigate("acquisition")}>查看通道</button><button className="ghost-button" onClick={() => onNavigate("settings")}>管理配置</button><button className="ghost-button" onClick={() => onNavigate("logs")}>查看审计</button></div></section>}
     </>}
-    {["acquisition", "forwarding", "status"].includes(active) && <section className="panel management-section management-channel-statistics"><h2>服务通道</h2><p>启停是运行命令。通道配置保存在工程草稿中，经校验和应用后生效。</p><button className="ghost-button" onClick={() => onNavigate("settings")}>管理通道定义</button><ChannelList channels={visibleChannels.map(channelView)} selectedId={selectedChannel} onSelect={setSelectedChannel} actions={channelActions} columns={channelMetrics} loading={!channels} emptyText="当前页没有对应方向的通道"/><Pager page={channels} offset={offsets.channels} limit={100} onChange={(value) => changeOffset("channels", value)} />{channel && <ChannelDetail channel={channelView(channel)}><pre>{JSON.stringify({config:channel.config,statistics:channel.statistics},null,2)}</pre><button className="ghost-button" onClick={()=>onNavigate("settings")}>在工程草稿中编辑</button>{channel.protocol === "iec61850" && channel.role === "client" && <form onSubmit={event => {event.preventDefault();act(async () => {await client.readBinding(channel.id, readBindingIds[channel.id] || "");setFeedback("MMS 单值读取已受理；请查看实际点值与运行日志确认完成。单值 Read 不融合品质/时标，结果为 Suspect 且无源时标；报告采集按配置融合 q/t。");await refreshRef.current();});}}><h4>MMS 单值读取</h4><label className="setting-field"><span>已应用工程的输入绑定 ID</span><input value={readBindingIds[channel.id] || ""} required disabled={blocked} onChange={event => setReadBindingIds(current => ({...current, [channel.id]: event.target.value}))}/></label><p>仅对启用的 Observe 输入绑定读取当前值，不用于控制。HTTP 202 代表受理，完成/失败以点快照和运行日志为准。</p><button type="submit" className="ghost-button" disabled={blocked || channel.state !== "running" || !readBindingIds[channel.id]}>读取 MMS 当前值</button></form>}</ChannelDetail>}</section>}
+    {["acquisition", "forwarding", "status"].includes(active) && <section className="panel management-section management-channel-statistics"><h2>服务通道</h2><p>启停是运行命令。通道配置保存在工程草稿中，经校验和应用后生效。</p><button className="ghost-button" disabled={!canConfigure || blocked} onClick={() => openRuntimeConfiguration()}>管理通道定义</button><ChannelList channels={visibleChannels.map(channelView)} selectedId={selectedRuntimeChannel} onSelect={setSelectedRuntimeChannel} actions={channelActions} columns={channelMetrics} loading={!channels} emptyText="当前页没有对应方向的通道"/><Pager page={channels} offset={offsets.channels} limit={100} onChange={(value) => changeOffset("channels", value)} />{channel && <ChannelDetail channel={channelView(channel)}><pre>{JSON.stringify({config:channel.config,statistics:channel.statistics},null,2)}</pre><button className="ghost-button" disabled={!canConfigure || blocked || !runtimeChannelReference(channel, active)} onClick={()=>openRuntimeConfiguration(channel)}>在工程草稿中编辑</button>{channel.protocol === "iec61850" && channel.role === "client" && <form onSubmit={event => {event.preventDefault();act(async () => {await client.readBinding(channel.id, readBindingIds[channel.id] || "");setFeedback("MMS 单值读取已受理；请查看实际点值与运行日志确认完成。单值 Read 不融合品质/时标，结果为 Suspect 且无源时标；报告采集按配置融合 q/t。");await refreshRef.current();});}}><h4>MMS 单值读取</h4><label className="setting-field"><span>已应用工程的输入绑定 ID</span><input value={readBindingIds[channel.id] || ""} required disabled={blocked} onChange={event => setReadBindingIds(current => ({...current, [channel.id]: event.target.value}))}/></label><p>仅对启用的 Observe 输入绑定读取当前值，不用于控制。HTTP 202 代表受理，完成/失败以点快照和运行日志为准。</p><button type="submit" className="ghost-button" disabled={blocked || channel.state !== "running" || !readBindingIds[channel.id]}>读取 MMS 当前值</button></form>}</ChannelDetail>}</section>}
     {active === "status" && <section className="panel management-section">
       <div className="panel-heading"><h2>本地持久事件队列</h2><span>{eventQueue ? eventQueue.ready ? "队列已就绪" : "队列未就绪" : "正在读取"}</span></div>
       <p>SOE 保存在本机，尚未接通事件上送。本地持久化不代表 SCADA 已确认接收。</p>
@@ -406,25 +466,54 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
     {active === "status" && <ForwardQueueStatus snapshot={forwardQueue} stale={Boolean(connectionError)} />}
     {active === "status" && <ForwardQueueManagement client={client} snapshot={forwardQueue} disabled={blocked} restoreDisabled={dirty || Boolean(channelDraft) || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} draftRevision={config?.draftRevision} state={queueManagement} setState={setQueueManagement} onFeedback={setFeedback} onError={setActionError} onRestored={snapshot=>{acceptConfig(snapshot,true);refreshRef.current();}} onNavigate={onNavigate}/>}
     {active === "settings" && config && <>
+      {configurationOrigin && <section className="panel management-section" aria-label="运行来源与草稿定位">
+        <div className="panel-heading"><h2>来自{titles[configurationOrigin.from] || '运行页面'}</h2><button type="button" className="ghost-button" disabled={blocked || editorRef.current.modified} onClick={returnToRuntime}>返回{titles[configurationOrigin.from] || '运行页面'}</button></div>
+        {configurationOrigin.id && <><p>通道 ID：<strong>{configurationOrigin.id}</strong>{locatedChannel.channel?.name && <> · 草稿名称：{locatedChannel.channel.name}</>}</p><p role="status">{editorRevision === null ? '正在读取完整草稿，请稍候。' : locatedChannel.message}</p></>}
+      </section>}
       {editorRevision === null && <div className="panel empty-state" role="status">正在按需读取工程草稿…</div>}
-      <Iec104Setup client={client} disabled={draftBlocked || dirty} onError={setActionError} onPreview={(result) => {setEditor(JSON.stringify(result.project, null, 2));setDirty(true);setActionError(null);setFeedback(`已生成 ${result.pointCount} 点配置，尚未保存或应用。请检查下方工程内容。`);}} />
-      <section className="panel management-section"><div className="panel-heading"><h2>配置生命周期</h2><span>{stateLabel(config.state)}</span></div><div className="management-revisions">{[["当前运行", config.activeRevision], ["草稿", config.draftRevision], ["已校验", config.validatedRevision], ["可回滚版本", config.previousRevision]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value || "无"}</strong></div>)}</div>{config.lastError && <Notice error={{ message: config.lastError }} />}{pendingOperation && <p role="status">操作 {pendingOperation} 正在执行，等待服务完成。</p>}</section>
-      {editorRevision !== null && <AcquisitionWorkbench title="采集与转发配置" description="编辑通道、点表和地址绑定，共用本地工程草稿。保存后仍须校验与应用。"
+      <details className="panel management-section management-version-details"><summary>版本与运行状态 · 草稿 {config.draftRevision || "无"} · {stateLabel(config.state)}</summary><div className="management-revisions">{[["当前运行", config.activeRevision], ["草稿", config.draftRevision], ["已校验", config.validatedRevision], ["可回滚版本", config.previousRevision]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value || "无"}</strong></div>)}</div></details>
+      {config.lastError && <Notice error={{ message: config.lastError }} />}{pendingOperation && <p role="status">操作 {pendingOperation} 正在执行，等待服务完成。</p>}
+      <ConfigurationNavigation items={['acquisition', 'forwarding', 'publication', 'maintenance'].map(id => ({id}))}
+        current={configurationSection} pending={pendingConfigurationForm} busy={blocked} onSelect={selectConfigurationSection}/>
+      {pendingConfigurationForm && <p role="status">请先写入、关闭或取消当前表单，再切换配置模块。</p>}
+      {dirty && <p role="status">工程编辑区有未保存修改。可继续配置其他模块，完成后到“保存与应用”保存完整草稿。</p>}
+      {(dirty || pendingConfigurationForm) && editorRevision !== config.draftRevision && <Notice error={{message: "服务草稿已更新。当前编辑已保留，请核对并重新读取草稿，避免覆盖其他修改。", code: "revision_conflict"}}/>}
+      <div id="local-configuration-acquisition" className="pc-configuration-section" hidden={configurationSection !== 'acquisition'}>
+      <details className="panel management-section management-quick-panel" open={quickSetupOpen} onToggle={event => setQuickSetupOpen(event.currentTarget.open)}><summary>采集转发快捷配置</summary>
+      <Iec104Setup client={client} disabled={!canConfigure || draftBlocked || dirty} onPendingChange={setQuickSetupPending} onError={setActionError} onPreview={(result) => {const latest=quickPreviewRef.current;if (!latest.canConfigure || latest.busy || latest.connectionError || latest.pendingOperation || ["applying", "recovering"].includes(latest.state) || latest.otherForm || latest.dirty || latest.editorRevision !== editorRevision || latest.draftRevision !== config?.draftRevision) {setActionError({message: "工程或权限状态已变化，未替换编辑区；请核对后重新生成。"});return false;}setEditor(JSON.stringify(result.project, null, 2));setDirty(true);setActionError(null);setFeedback(`已生成 ${result.pointCount} 点采集转发配置，尚未保存或应用。请检查下方工程内容。`);return true;}} />
+      </details>
+      {editorRevision !== null && <details className="management-advanced-acquisition" open={!quickSetupOpen || !!configurationOrigin}><summary>详细采集配置</summary><AcquisitionPage className="panel management-section" ready
+        pending={quickSetupPending || !!channelDraft || !!pointDraft || !!mappingDraft || !!pointImportState || !!storageDraft || !!resourceDraft}
         contextSummary={`配置归属：本地 Forward · 草稿 ${editorRevision}`}
         editResult={forwardConfigurationResult({modified: editorRef.current.modified, revision: editorRevision})}
-        className="panel management-section" activeView={configurationView} onViewChange={setConfigurationView}
-        views={[{id:'channels',label:'通道配置',disabled:Boolean(pointDraft)||Boolean(mappingDraft)}, {id:'points',label:'点表配置',disabled:Boolean(channelDraft)||Boolean(mappingDraft)}, {id:'bindings',label:'绑定与转发',disabled:Boolean(channelDraft)||Boolean(pointDraft)}]}>
-        <Iec61850ResourceImport client={client} text={editor} revision={editorRevision} disabled={blocked || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(mappingDraft) || Boolean(pointImportState) || Boolean(storageDraft)} state={resourceDraft} setState={setResourceDraft} catalogs={iec61850Catalogs} onCatalog={(id, catalog) => setIec61850Catalogs(current => ({...current, [id]: catalog}))} onChange={text => {if (text !== editor) {setEditor(text);setDirty(true);}}} onFeedback={setFeedback} onError={setActionError}/>
-        <PointTableImport client={client} text={editor} revision={editorRevision} serverRevision={config.draftRevision} disabled={blocked || dirty || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(mappingDraft) || Boolean(storageDraft) || Boolean(resourceDraft)} state={pointImportState} setState={setPointImportState} onCommitted={snapshot => {acceptConfig(snapshot, true);setFeedback(`导入已提交为草稿 ${snapshot.draftRevision}，尚未应用；请校验并应用。`);refreshRef.current();}} onFeedback={setFeedback} onError={setActionError}/>
-        <div hidden={configurationView !== 'channels'}><ChannelDraftEditor selected={selectedChannel} onSelect={setSelectedChannel} editor={channelDraft} setEditor={setChannelDraft} catalogs={iec61850Catalogs} text={editor} revision={editorRevision} disabled={blocked || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/></div>
-        <div hidden={configurationView !== 'points'}><PointDraftEditor text={editor} revision={editorRevision} disabled={blocked || Boolean(channelDraft) || Boolean(mappingDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} draft={pointDraft} setDraft={setPointDraft} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/></div>
-        <div hidden={configurationView !== 'bindings'}><MappingDraftEditor text={editor} revision={editorRevision} disabled={blocked || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} draft={mappingDraft} setDraft={setMappingDraft} catalogs={iec61850Catalogs} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/></div>
-      </AcquisitionWorkbench>}
-      <StorageMaintenance client={client} snapshot={storage} draftRevision={config.draftRevision} disabled={blocked || dirty || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(mappingDraft) || Boolean(pointImportState) || Boolean(resourceDraft)} state={storageDraft} setState={setStorageDraft} onFeedback={setFeedback} onError={setActionError} onChanged={storageChanged}/>
-      <section className="panel management-section"><h2>工程配置 · 高级 JSON 编辑</h2><button className="ghost-button" disabled={busy || editorRevision === null} onClick={() => act(async () => {downloadJson(`forwarder-draft-${editorRevision}.json`, JSON.parse(editor));setFeedback("当前编辑区工程已导出；未保存修改不会因此生效。");})}>导出工程 JSON</button><p>编辑 Framework schemaVersion 6 工程。保存只创建草稿；校验通过后才能应用。协议配置、通道和映射均以此工程为准。</p>
-        {(dirty || channelDraft || mappingDraft || pointDraft || pointImportState || storageDraft || resourceDraft) && editorRevision !== config.draftRevision && <Notice error={{ message: "服务草稿已被其他操作更新。当前编辑内容与表单已保留；请复制需要的修改，再读取最新草稿合并。", code: "revision_conflict" }} />}
+        tools={<>
+        <Iec61850ResourceImport client={client} text={editor} revision={editorRevision} disabled={blocked || quickSetupPending || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(mappingDraft) || Boolean(pointImportState) || Boolean(storageDraft)} state={resourceDraft} setState={setResourceDraft} catalogs={iec61850Catalogs} onCatalog={(id, catalog) => setIec61850Catalogs(current => ({...current, [id]: catalog}))} onChange={text => {if (text !== editor) {setEditor(text);setDirty(true);}}} onFeedback={setFeedback} onError={setActionError}/>
+        <PointTableImport client={client} text={editor} revision={editorRevision} serverRevision={config.draftRevision} disabled={blocked || quickSetupPending || dirty || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(mappingDraft) || Boolean(storageDraft) || Boolean(resourceDraft)} state={pointImportState} setState={setPointImportState} onCommitted={snapshot => {acceptConfig(snapshot, true);setFeedback(`导入已提交为草稿 ${snapshot.draftRevision}，尚未应用；请校验并应用。`);refreshRef.current();}} onFeedback={setFeedback} onError={setActionError}/>
+        </>}
+        renderChannels={({onSelectChannel, renderDevicePoints}) => <ChannelDraftEditor channelScope="acquisition" renderDevicePoints={renderDevicePoints} scopeLocked={quickSetupPending || !!pointDraft || !!mappingDraft || !!pointImportState || !!storageDraft || !!resourceDraft} selected={selectedChannel} onSelect={id => {setSelectedChannel(id); onSelectChannel(id);}} editor={channelDraft} setEditor={setChannelDraft} catalogs={iec61850Catalogs} text={editor} revision={editorRevision} disabled={blocked || quickSetupPending || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/>}
+        renderPoints={({channelId}) => <PointDraftEditor key={channelId || 'total'} fixedChannelId={channelId} catalogs={iec61850Catalogs} text={editor} revision={editorRevision} disabled={blocked || quickSetupPending || Boolean(channelDraft) || Boolean(mappingDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} draft={pointDraft} setDraft={setPointDraft} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/>}
+      /></details>}
+      {editorRevision !== null && <details className="panel management-section pc-acquisition-bindings"><summary>采集输入绑定</summary>
+        <MappingDraftEditor kinds={['bindings']} bindingMode={0} title="采集输入绑定" text={editor} revision={editorRevision} disabled={blocked || quickSetupPending || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} draft={mappingDraft} setDraft={setMappingDraft} catalogs={iec61850Catalogs} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/>
+      </details>}
+      </div>
+      <div id="local-configuration-forwarding" className="pc-configuration-section" hidden={configurationSection !== 'forwarding'}>
+      {editorRevision !== null && <section className="panel management-section" aria-label="本地转发配置">
+        <h2>转发配置</h2><p>配置目标连接、输出点表与路由策略，再保存和校验完整工程草稿。</p>
+        <ForwardingWorkflow step={forwardingStep} onStepChange={setForwardingStep}
+          locked={blocked || !!channelDraft || !!mappingDraft || !!pointDraft || !!pointImportState || !!storageDraft || !!resourceDraft}>
+          {forwardingStep === 0 && <ChannelDraftEditor channelScope="forwarding" selected={selectedForwardChannel} onSelect={setSelectedForwardChannel} editor={channelDraft} setEditor={setChannelDraft} catalogs={iec61850Catalogs} text={editor} revision={editorRevision} disabled={blocked || Boolean(mappingDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/>}
+          {(forwardingStep === 1 || forwardingStep === 2) && <MappingDraftEditor key={forwardingStep} kinds={forwardingStep === 1 ? ['bindings', 'mappingGroups', 'mappings'] : ['forwardRules']} bindingMode={1} title={forwardingStep === 1 ? '输出绑定与点值转换' : '转发路由与发送策略'} text={editor} revision={editorRevision} disabled={blocked || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft)} draft={mappingDraft} setDraft={setMappingDraft} catalogs={iec61850Catalogs} onChange={text=>{setEditor(text);setDirty(true);}} onFeedback={setFeedback}/>}
+          {forwardingStep === 3 && <><h3>检查与保存</h3><p>当前运行版本：{config.activeRevision || '无'} · 草稿版本：{config.draftRevision || '无'} · 已校验版本：{config.validatedRevision || '无'}</p><p>{dirty ? '编辑区有未保存修改，请先保存完整草稿，再执行服务器校验。' : '服务器校验通过后可申请应用；以服务返回的实际运行版本为准。'}</p><p>输出地址、路由可达性和图环由服务器完整校验。步骤切换不会保存或应用配置。</p><button type="button" onClick={() => selectConfigurationSection('publication')}>前往保存、校验与应用</button></>}
+        </ForwardingWorkflow>
+      </section>}
+      </div>
+      <div id="local-configuration-publication" className="pc-configuration-section" hidden={configurationSection !== 'publication'}>
+      <section id="local-configuration-save" tabIndex={-1} className="panel management-section"><h2>保存、检查与应用</h2>
+        <details><summary>高级 JSON 编辑与导入</summary><button className="ghost-button" disabled={busy || editorRevision === null} onClick={() => act(async () => {downloadJson(`forwarder-draft-${editorRevision}.json`, JSON.parse(editor));setFeedback("当前编辑区工程已导出；未保存修改不会因此生效。");})}>导出工程 JSON</button><p>编辑 Framework schemaVersion 6 工程。保存只创建草稿；校验通过后才能应用。协议配置、通道和映射均以此工程为准。</p>
         <label className="management-import">从本地 JSON 文件载入编辑区<input type="file" accept=".json,application/json" disabled={draftBlocked} onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 8 * 1024 * 1024) { setActionError({ message: "工程文件不能超过 8 MiB。" }); return; } try { const text = await file.text(); JSON.parse(text); setEditor(text); setDirty(true); setFeedback("文件已载入编辑区，尚未保存或应用。"); setActionError(null); } catch { setActionError({ message: "文件不是有效 JSON，未修改编辑区。" }); } event.target.value = ""; }} /></label>
         <textarea className="management-editor" aria-label="工程 JSON 草稿" spellCheck="false" disabled={busy || Boolean(storageDraft?.pending) || Boolean(resourceDraft) || editorRevision === null} value={editor} onChange={(event) => { setEditor(event.target.value); setDirty(true); }} />
+        </details>
         <div className="management-row-actions"><button className="primary-button" disabled={draftBlocked || !dirty} onClick={() => act(async () => { const {snapshot, result} = await saveForwardConfiguration(client, {text: editor, expectedRevision: editorRevision}); acceptConfig(snapshot, true); setFeedback(result.message); await refreshRef.current(); })}>保存草稿</button><button className="ghost-button" disabled={draftBlocked || dirty} onClick={() => act(async () => { await client.validate(config.draftRevision); setFeedback(`草稿 ${config.draftRevision} 校验通过。`); await refreshRef.current(); })}>校验草稿</button><button className="ghost-button" disabled={draftBlocked || dirty || config.validatedRevision !== config.draftRevision} onClick={() => setConfirmation("apply")}>应用草稿</button><button className="ghost-button" disabled={blocked || Boolean(pointImportState) || Boolean(storageDraft) || Boolean(resourceDraft) || !config.previousRevision} onClick={() => setConfirmation("rollback")}>回滚运行版本</button><button className="text-button" disabled={blocked} onClick={() => dirty || channelDraft || mappingDraft || pointDraft || pointImportState || storageDraft || resourceDraft ? setConfirmation("reload") : act(reloadDraft)}>重新读取草稿</button></div>
         {resourceDraft && <p role="status">SCL 表单尚未关闭；请写入原件或关闭表单，再编辑其他配置、保存、校验或应用。</p>}
         {channelDraft && <p role="status">通道定义尚未写入工程编辑区；请先完成或取消通道编辑，再保存、校验或应用。</p>}
@@ -434,8 +523,12 @@ export function ManagementWorkspace({ active, token, onNavigate, onSystem, onDis
         {mappingDraft && <p role="status">映射表单尚未写入工程编辑区；请先完成或取消映射编辑，再保存、校验或应用。</p>}
         <p>{dirty ? "有未保存修改；切换页面会保留，刷新或断开连接后会丢失。" : `编辑区基于草稿 ${editorRevision}。`}</p>
       </section>
+      </div>
+      <div id="local-configuration-maintenance" className="pc-configuration-section" hidden={configurationSection !== 'maintenance'}>
+      <StorageMaintenance client={client} snapshot={storage} draftRevision={config.draftRevision} disabled={blocked || dirty || Boolean(channelDraft) || Boolean(pointDraft) || Boolean(mappingDraft) || Boolean(pointImportState) || Boolean(resourceDraft)} state={storageDraft} setState={setStorageDraft} onFeedback={setFeedback} onError={setActionError} onChanged={storageChanged}/>
       <section className="panel management-section"><h2>点表导入记录</h2><p>已提交导入的来源与摘要随草稿持久保存。操作者表示单一管理令牌，预检通过后仍须校验并应用草稿。</p><DataTable columns={[["revision", "草稿版本"], ["source", "来源", row => <>{row.source.fileName}<small>{row.source.format.toUpperCase()} · {row.source.bytes} 字节</small>{row.source.sheetName && <small>{row.source.sheetName} · 表头第 {row.source.headerRow} 行</small>}</>], ["sha256", "文件 SHA256", row => <span className="mono">{row.source.sha256}</span>], ["rowCount", "追加点数"], ["operator", "操作者"], ["createdAt", "提交时间", row => dateLabel(row.createdAt)]]} rows={importHistory?.items || []} empty="尚无已提交导入"/><Pager page={importHistory} offset={offsets.importHistory} limit={25} onChange={value => changeOffset("importHistory", value)}/></section>
       <section className="panel management-section"><h2>配置历史</h2><DataTable columns={[["revision", "版本"], ["status", "状态"], ["createdAt", "创建时间"], ["sha256", "摘要"]]} rows={history?.items || []} /><Pager page={history} offset={offsets.history} onChange={(value) => changeOffset("history", value)} /></section>
+      </div>
     </>}
     {active === "logs" && <section className="panel management-section">
       <div className="panel-heading"><h2>运行日志</h2><span>{logsPaused ? "自动更新已暂停" : "每 3 秒自动更新"}</span></div>

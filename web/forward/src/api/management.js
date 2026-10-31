@@ -89,9 +89,10 @@ export function createManagementClient(token, transport = globalThis.fetch, {onU
       return snapshot;
     },
     iec104Preview: async (body) => {
-      if (!communicationInputs.port(body?.remotePort) || !communicationInputs.port(body?.listenPort)
+      if (!communicationInputs.port(body?.remotePort) || (!body?.acquisitionOnly && !body?.udpForward && !communicationInputs.port(body?.listenPort))
           || !communicationInputs.forwardCommonAddress(body?.remoteCommonAddress)
-          || !communicationInputs.forwardCommonAddress(body?.localCommonAddress)) {
+          || (!body?.acquisitionOnly && !body?.udpForward && !communicationInputs.forwardCommonAddress(body?.localCommonAddress))
+          || (body?.udpForward && (!communicationInputs.port(body?.udpRemotePort) || !Number.isInteger(body?.stationId) || body.stationId < 0 || body.stationId > 65535))) {
         throw new ManagementError("请核对 IEC104 端口和公共地址。", { code: "invalid_iec104_parameters", resource: "config" });
       }
       return request("/config/iec104-preview", { method: "POST", body });

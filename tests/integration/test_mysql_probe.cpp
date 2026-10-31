@@ -41,6 +41,9 @@
 #include <QUuid>
 #include <QSet>
 #include <QScopeGuard>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QSqlError>
 
 #include <memory>
 
@@ -1116,6 +1119,87 @@ int main(int argc, char *argv[])
             return 1;
         }
         using PublicationStatus = powercommscada::project::PublicationTaskStatus;
+        // These older lifecycle cases used to share one project and had no
+        // persisted authorization. A current publication must have a real
+        // session and an independent unresolved task must close its project.
+        // Give each independent in-flight case its own project and current
+        // same-project grant; no publication state is reset or forged.
+        const QString fixtureConnection = QStringLiteral("probe-pub-fixture-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        QSqlDatabase fixtureDb = QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"), fixtureConnection);
+        const auto fixtureCleanup = qScopeGuard([&] { fixtureDb.close(); fixtureDb = {}; QSqlDatabase::removeDatabase(fixtureConnection); });
+        fixtureDb.setHostName(config.host); fixtureDb.setPort(config.port);
+        fixtureDb.setDatabaseName(config.databaseName); fixtureDb.setConnectOptions(config.connectOptions);
+        if (!fixtureDb.open(config.username, qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"))) {
+            qCritical() << "MySQL 发布授权夹具连接失败"; return 1;
+        }
+        QSqlQuery fixtureSql(fixtureDb);
+        const auto execFixture = [&](const QString &sql, const QVariantList &values = {}) {
+            if (!fixtureSql.prepare(sql)) return false;
+            for (const auto &value : values) fixtureSql.addBindValue(value);
+            const bool ok = fixtureSql.exec(); fixtureSql.finish(); return ok;
+        };
+        powercommscada::identity::UserAccount scopeUser;
+        scopeUser.userId = QStringLiteral("user-it"); scopeUser.username = QStringLiteral("probe-publication-user");
+        scopeUser.normalizedUsername = scopeUser.username; scopeUser.displayName = QStringLiteral("发布测试用户");
+        scopeUser.authzVersion = 1; scopeUser.createdAtUtc = scopeUser.updatedAtUtc = QDateTime::currentDateTimeUtc();
+        const auto scopeSession = SessionTokenService{}.issue(scopeUser, scopeUser.createdAtUtc);
+        if (!scopeSession
+            || !execFixture("INSERT INTO iam_users VALUES('user-it','probe-publication-user','probe-publication-user','发布测试用户',1,0,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))")
+            || !execFixture("INSERT INTO iam_roles VALUES('probe-publication-role','发布测试角色',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))")) {
+            qCritical() << "MySQL 发布授权用户夹具创建失败"; return 1;
+        }
+        for (const auto &permission : {QStringLiteral("workspace.engineering.enter"), QStringLiteral("project.publish"), QStringLiteral("project.activate")})
+            if (!execFixture("INSERT INTO iam_role_permissions VALUES('probe-publication-role',?,UTC_TIMESTAMP(6))", {permission})) {
+                qCritical() << "MySQL 发布授权动作夹具创建失败"; return 1;
+            }
+        if (!execFixture("INSERT INTO iam_sessions(session_id,user_id,token_hash,authz_version_at_issue,created_at,last_activity_at,idle_expires_at,absolute_expires_at,row_version) VALUES(?,'user-it',?,1,?,?,?,?,1)",
+                {scopeSession->record.sessionId, scopeSession->record.tokenHash, scopeSession->record.createdAtUtc,
+                 scopeSession->record.lastActivityAtUtc, scopeSession->record.idleExpiresAtUtc, scopeSession->record.absoluteExpiresAtUtc})) {
+            qCritical() << "MySQL 发布授权会话夹具创建失败"; return 1;
+        }
+        powercommscada::identity::CurrentSessionSuccess scopeSuccess;
+        scopeSuccess.user = scopeUser; scopeSuccess.session = scopeSession->record; scopeSuccess.authorization.authzVersion = 1;
+        powercommscada::identity::CurrentSessionResult scopeCurrent{
+            powercommscada::identity::CurrentSessionOutcome::Success,
+            powercommscada::identity::CurrentSessionDiagnostic::None,
+            std::move(scopeSuccess), QDateTime::currentDateTimeUtc()};
+        const auto grantProject = [&](const QString &id) {
+            const QString binding = QStringLiteral("probe-grant-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            return execFixture("INSERT INTO iam_project_users VALUES(?,'user-it')", {id})
+                && execFixture("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,enabled,row_version,created_at,updated_at,scope_match_policy) VALUES(?,'human_user','user-it','probe-publication-role',?,'project',?,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'exact_v1')", {binding,id,id});
+        };
+        if (!grantProject(projectId)) {qCritical() << "MySQL 发布工程授权夹具创建失败"; return 1;}
+        struct PublicationFixture { QString projectId; QString revisionId; powercommscada::project::NodeRuntimeArtifact artifact; };
+        const auto newPublicationFixture = [&](bool twoNodes) -> std::optional<PublicationFixture> {
+            const QString suffix = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            Project fixtureProject; fixtureProject.projectId = QStringLiteral("pub-project-")+suffix;
+            fixtureProject.name = QStringLiteral("发布隔离测试工程"); fixtureProject.status = ProjectStatus::PendingActivation;
+            if (!repository->create(fixtureProject)) return {};
+            powercommscada::project::ProjectRevision fixtureRevision;
+            fixtureRevision.projectId=fixtureProject.projectId; fixtureRevision.revisionId=QStringLiteral("pub-revision-")+suffix;
+            if (!revisions->createDraft(fixtureRevision,1,0) || !grantProject(fixtureProject.projectId)) return {};
+            quint64 version=1; QString firstNode;
+            for (int index=0;index<(twoNodes?2:1);++index) {
+                auto channelCopy = index == 0 ? branchChannel : secondChannel;
+                channelCopy.projectId=fixtureProject.projectId; channelCopy.revisionId=fixtureRevision.revisionId;
+                channelCopy.channelId=QStringLiteral("pub-channel-%1-%2").arg(index).arg(suffix);
+                channelCopy.nodeId=QStringLiteral("pub-node-%1").arg(index);
+                if (!channels->createInDraft(channelCopy,version++)) return {};
+                auto pointCopy = index == 0 ? branchPoint : secondPoint;
+                pointCopy.projectId=fixtureProject.projectId; pointCopy.revisionId=fixtureRevision.revisionId;
+                pointCopy.pointId=QStringLiteral("pub-point-%1-%2").arg(index).arg(suffix);
+                pointCopy.iec104Inputs[0].channelId=channelCopy.channelId;
+                pointCopy.iec104Inputs[0].bindingId=QStringLiteral("pub-binding-%1-%2").arg(index).arg(suffix);
+                if (!points->createInDraft(pointCopy,version++)) return {};
+                if (index==0) firstNode=channelCopy.nodeId;
+            }
+            const auto model=modelService.buildForNode(fixtureRevision.revisionId,version,firstNode);
+            if (!model) return {};
+            const auto artifact=artifacts->saveFromDraft(model.value(),0);
+            if (!artifact) return {};
+            return PublicationFixture{fixtureProject.projectId,fixtureRevision.revisionId,artifact.value()};
+        };
         const QString lifecycleId = QStringLiteral("publication-lifecycle-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto lifecycle = tasks->createPending(
@@ -1130,6 +1214,7 @@ int main(int argc, char *argv[])
             PublicationStatus::Preparing, PublicationStatus::Prepared, 2);
         const auto lifecyclePreparedSource = tasks->loadCurrentSource(
             lifecycleId, PublicationStatus::Prepared);
+        tasks->rememberScopeAuthorization(lifecycleId, scopeCurrent);
         const auto activating = tasks->transition(lifecycleId,
             PublicationStatus::Prepared, PublicationStatus::Activating, 3);
         const auto activatingSource = tasks->loadCurrentSource(
@@ -1138,28 +1223,31 @@ int main(int argc, char *argv[])
             PublicationStatus::Activating, PublicationStatus::ActualUnknown, 4);
         const auto retryUnknown = tasks->transition(lifecycleId,
             PublicationStatus::ActualUnknown, PublicationStatus::Preparing, 5);
+        const auto multiFixture = newPublicationFixture(true);
+        if (!multiFixture) {qCritical() << "MySQL 多节点发布隔离夹具准备失败"; return 1;}
         const QString multiNodeId = QStringLiteral("publication-multi-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto multiPending = tasks->createPending(
-            multiNodeId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+            multiNodeId, multiFixture->artifact, QStringLiteral("user-it"), {}, true);
         const auto multiPreparing = tasks->transition(multiNodeId,
             PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
         const auto multiPrepared = tasks->transition(multiNodeId,
             PublicationStatus::Preparing, PublicationStatus::Prepared, 2);
+        tasks->rememberScopeAuthorization(multiNodeId, scopeCurrent);
         const auto multiActivating = tasks->transition(multiNodeId,
             PublicationStatus::Prepared, PublicationStatus::Activating, 3);
         const auto multiApplied = tasks->transition(multiNodeId,
             PublicationStatus::Activating,
             PublicationStatus::NodeAppliedPendingCommit, 4);
-        const auto projectBeforeMultiCommit = repository->findById(projectId);
+        const auto projectBeforeMultiCommit = repository->findById(multiFixture->projectId);
         if (!projectBeforeMultiCommit || !projectBeforeMultiCommit.value()) {
             qCritical() << "MySQL 无法读取多节点发布前工程";
             return 1;
         }
         const auto rejectedMultiCommit = tasks->commitAppliedSingleNode(
             multiNodeId, 5, projectBeforeMultiCommit.value()->rowVersion,
-            inheritedDraft.revisionId);
-        const auto projectAfterMultiCommit = repository->findById(projectId);
+            multiFixture->revisionId);
+        const auto projectAfterMultiCommit = repository->findById(multiFixture->projectId);
         if (!lifecycle || !preparing || preparing.value().rowVersion != 2
             || duplicatePreparing || duplicatePreparing.error().code
                 != powercommscada::persistence::DbErrorCode::Conflict
@@ -1176,20 +1264,32 @@ int main(int argc, char *argv[])
             || !projectAfterMultiCommit || !projectAfterMultiCommit.value()
             || !(*projectAfterMultiCommit.value()
                  == *projectBeforeMultiCommit.value())) {
-            qCritical() << "MySQL 发布任务状态转换或版本条件失败";
+            const auto detail=[](const auto &result){return result ? QStringLiteral("ok") : result.error().diagnosticCode;};
+            qCritical() << "MySQL 发布任务状态转换或版本条件失败"
+                        << "lifecycle" << detail(lifecycle) << "preparing" << detail(preparing)
+                        << "prepared" << detail(prepared) << "activating" << detail(activating)
+                        << "unknown" << detail(unknown) << "multiPending" << detail(multiPending)
+                        << "multiPreparing" << detail(multiPreparing) << "multiPrepared" << detail(multiPrepared)
+                        << "multiActivating" << detail(multiActivating) << "multiApplied" << detail(multiApplied);
             return 1;
         }
         const QString interruptedPrepareId = QStringLiteral("publication-interrupted-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto interruptedFixture = newPublicationFixture(false);
+        const auto preparedFixture = newPublicationFixture(false);
+        const auto activatingFixture = newPublicationFixture(false);
+        if (!interruptedFixture || !preparedFixture || !activatingFixture) {
+            qCritical() << "MySQL 中断发布隔离夹具准备失败"; return 1;
+        }
         const auto interruptedPending = tasks->createPending(
-            interruptedPrepareId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+            interruptedPrepareId, interruptedFixture->artifact, QStringLiteral("user-it"), {}, true);
         const auto interruptedPreparing = tasks->transition(
             interruptedPrepareId, PublicationStatus::PendingAuthorization,
             PublicationStatus::Preparing, 1);
         const QString interruptedPreparedId = QStringLiteral("publication-prepared-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto preparedPending = tasks->createPending(
-            interruptedPreparedId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+            interruptedPreparedId, preparedFixture->artifact, QStringLiteral("user-it"), {}, true);
         const auto preparingForPrepared = tasks->transition(
             interruptedPreparedId, PublicationStatus::PendingAuthorization,
             PublicationStatus::Preparing, 1);
@@ -1199,13 +1299,14 @@ int main(int argc, char *argv[])
         const QString interruptedActivateId = QStringLiteral("publication-activating-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto activatingPending = tasks->createPending(
-            interruptedActivateId, *readOne.value(), QStringLiteral("user-it"), {}, true);
+            interruptedActivateId, activatingFixture->artifact, QStringLiteral("user-it"), {}, true);
         const auto preparingForActivate = tasks->transition(
             interruptedActivateId, PublicationStatus::PendingAuthorization,
             PublicationStatus::Preparing, 1);
         const auto preparedForActivate = tasks->transition(
             interruptedActivateId, PublicationStatus::Preparing,
             PublicationStatus::Prepared, 2);
+        tasks->rememberScopeAuthorization(interruptedActivateId, scopeCurrent);
         const auto interruptedActivating = tasks->transition(
             interruptedActivateId, PublicationStatus::Prepared,
             PublicationStatus::Activating, 3);
@@ -1380,6 +1481,9 @@ int main(int argc, char *argv[])
                                       : soloModel.error().diagnosticCode);
             return 1;
         }
+        if (!grantProject(soloProject.projectId)) {
+            qCritical() << "MySQL 单节点工程授权夹具创建失败"; return 1;
+        }
         const auto soloArtifact = artifacts->saveFromDraft(soloModel.value(), 0);
         if (!soloArtifact) {
             qCritical() << "MySQL 单节点工件保存失败"
@@ -1406,6 +1510,7 @@ int main(int argc, char *argv[])
             PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1);
         const auto soloPrepared = tasks->transition(soloTaskId,
             PublicationStatus::Preparing, PublicationStatus::Prepared, 2);
+        tasks->rememberScopeAuthorization(soloTaskId, scopeCurrent);
         const auto soloActivating = tasks->transition(soloTaskId,
             PublicationStatus::Prepared, PublicationStatus::Activating, 3);
         const auto soloApplied = tasks->transition(soloTaskId,
@@ -1526,6 +1631,7 @@ int main(int argc, char *argv[])
         }
         // Resolve unknown only from a matching durable node observation.
         const auto toUnknown = [&](const QString &id) {
+            tasks->rememberScopeAuthorization(id, scopeCurrent);
             return tasks->transition(id, PublicationStatus::PendingAuthorization, PublicationStatus::Preparing, 1)
                 && tasks->transition(id, PublicationStatus::Preparing, PublicationStatus::Prepared, 2)
                 && tasks->transition(id, PublicationStatus::Prepared, PublicationStatus::Activating, 3)
@@ -2045,7 +2151,11 @@ int main(int argc, char *argv[])
             || !restrictedAdministratorAuthentication.success->user.passwordChangeRequired
             || !restrictedAdministratorAuthentication.success->authorization.bindings.isEmpty()
             || !restrictedAdministratorAuthentication.success->workspaceAccess.availableWorkspaces.isEmpty()) {
-            qCritical() << "引导管理员未限制为首次改密会话";
+            qCritical() << "引导管理员未限制为首次改密会话"
+                        << "outcome" << int(restrictedAdministratorAuthentication.outcome)
+                        << "passwordChangeRequired" << (restrictedAdministratorAuthentication.success && restrictedAdministratorAuthentication.success->user.passwordChangeRequired)
+                        << "bindings" << (restrictedAdministratorAuthentication.success ? restrictedAdministratorAuthentication.success->authorization.bindings.size() : -1)
+                        << "workspaces" << (restrictedAdministratorAuthentication.success ? restrictedAdministratorAuthentication.success->workspaceAccess.availableWorkspaces.size() : -1);
             authenticationWorker->stop();
             qunsetenv(compositionPepperVariable.constData());
             return 1;

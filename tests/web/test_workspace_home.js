@@ -46,9 +46,9 @@ function shellComponents() {
   assert.equal(resolve(granted,'/engineering','diagnostics').page,'workspaces','deep links cannot change the selected workspace');
   assert.equal(resolve(granted,'/workspaces','diagnostics').page,'workspaces','back to selection is explicit for multiple workspaces');
   assert.equal(resolve(granted,'/diagnostics',null).page,'workspaces','logout/login starts with no retained workspace selection');
-  const cards=render(granted);assert.match(cards,/data-count="3"/);assert.equal((cards.match(/class="workspace-card /g)||[]).length,3);
-  for(const item of granted){assert.ok(cards.includes(`href="${item.entryPath}"`));assert.ok(cards.includes(`<h2>${item.name}</h2>`));}
-  assert.match(cards,/进入工作区/);assert.doesNotMatch(cards,/示例工程|默认工程|在线节点|运行正常|已连接/,'workspace selection invents no engineering or runtime state');
+  const navigation=render(granted);assert.match(navigation,/data-count="3"/);assert.match(navigation,/id="workspace-list"/);assert.doesNotMatch(navigation,/class="workspace-card /);
+  for(const item of granted){assert.ok(navigation.includes(`href="${item.entryPath}"`));assert.ok(navigation.includes(`>${item.name}</a>`));}
+  assert.match(navigation,/从导航中选择工作区/);assert.doesNotMatch(navigation,/示例工程|默认工程|在线节点|运行正常|已连接/,'workspace selection invents no engineering or runtime state');
   const escaped=render([workspace('ops','<img src=x>运行'),workspace('diagnostics','维护台')]);
   assert.ok(escaped.includes('&lt;img src=x&gt;运行'));assert.ok(!escaped.includes('<img src=x>'));
   const invalid=[null,{}, {id:'engineering',name:'bad',entryPath:'https://example.invalid/engineering'},

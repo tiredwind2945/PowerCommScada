@@ -30,7 +30,9 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       try {payload = await response.json();} catch {throw new EngineeringFlowError('响应结果待核验，请重新读取。', response.ok ? 502 : response.status);}
       current();
       if (!response.ok) throw new EngineeringFlowError(payload?.message || (response.status === 409
-        ? '配置或版本已变化，请重新读取并检查。' : response.status === 403 ? '当前没有执行此操作的权限。' : '操作未完成，请重新核验。'), response.status, {code: payload?.code});
+        ? '配置或版本已变化，请重新读取并检查。' : response.status === 403 ? '当前没有执行此操作的权限。' : '操作未完成，请重新核验。'), response.status, {code: payload?.code,
+          ...(response.status === 409 && ['PUBLICATION_UNSETTLED_TASK', 'NODE_ARTIFACT_PUBLICATION_UNSETTLED'].includes(payload?.code) && validId(payload.relatedPublicationId)
+            ? {relatedPublicationId: payload.relatedPublicationId} : {})});
       requireValid(payload?.schemaVersion === '1' && payload.projectId === projectId);
       return payload;
     } catch (error) {
@@ -115,6 +117,12 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     requireValid(validId(task.publicationId) && validId(task.revisionId) && validId(task.nodeId));
     return taskValid(await get('/api/v1/publication-tasks', {publicationId: task.publicationId}), task);
   }
+  async function queryById(publicationId) {
+    requireValid(validId(publicationId));
+    const task = await get('/api/v1/publication-tasks', {publicationId});
+    requireValid(task.publicationId === publicationId && validId(task.revisionId) && validId(task.nodeId));
+    return taskValid(task, {publicationId, revisionId: task.revisionId, nodeId: task.nodeId});
+  }
   async function prepare({revisionId, nodeId, channels, revisionRowVersion, projectStatus, expectedActiveRevisionId, runtimeModelBase64}) {
     requireValid(validId(revisionId) && validId(nodeId) && Array.isArray(channels) && validVersion(revisionRowVersion)
       && validBase(expectedActiveRevisionId));
@@ -173,5 +181,5 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     const accepted = await post('/api/v1/publication-tasks/reconcile', {publicationId: task.publicationId, nodeId: task.nodeId});
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
   }
-  return {listDrafts, readDraft, createDraft, targets, prepare, dispatch, query, reconcile};
+  return {listDrafts, readDraft, createDraft, targets, prepare, dispatch, query, queryById, reconcile};
 }

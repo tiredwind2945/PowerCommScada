@@ -30,6 +30,11 @@
       "description": "缺省表示服务端没有给出统一重试建议，不等同于 false。",
       "type": "boolean"
     },
+    "relatedPublicationId": {
+      "description": "同工程内阻塞新发布的原任务 ID，仅在已授权的发布任务冲突中返回。",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
     "fieldErrors": {
       "type": "array",
       "maxItems": 100,

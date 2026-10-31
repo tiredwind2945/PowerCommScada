@@ -32,7 +32,10 @@ test('upload keeps exact UTF8 bytes and rejects unsupported or oversized files',
   globalThis.crypto ||= webcrypto;
   const raw=Buffer.from('测点名称,设备编码\n烟感,smoke01\n');const file={name:'消防.csv',size:raw.length,arrayBuffer:async()=>raw};
   const result=await readSetupFile(file);assert.deepEqual(Buffer.from(result.contentBase64,'base64'),raw);assert.equal(result.sha256.length,64);
-  await assert.rejects(readSetupFile({...file,name:'data.xls'}),/支持/);await assert.rejects(readSetupFile({...file,size:2*1024*1024+1}),/2 MiB/);
+  const textResult=await readSetupFile({...file,name:'消防.TXT'});assert.equal(textResult.format,'txt');assert.deepEqual(Buffer.from(textResult.contentBase64,'base64'),raw);
+  const xlsBytes=Buffer.from([0xd0,0xcf,0x11,0xe0,0,1,2,255]);const xls=await readSetupFile({name:'data.XLS',size:xlsBytes.length,arrayBuffer:async()=>xlsBytes});
+  assert.equal(xls.format,'xls');assert.deepEqual(Buffer.from(xls.contentBase64,'base64'),xlsBytes);
+  await assert.rejects(readSetupFile({...file,name:'data.rcd'}),/支持/);await assert.rejects(readSetupFile({...file,size:2*1024*1024+1}),/2 MiB/);
 });
 test('large PDF uses bounded idempotent chunks and returns an ephemeral reference instead of a huge JSON body',async()=>{
  globalThis.crypto ||= webcrypto;

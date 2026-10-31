@@ -206,3 +206,13 @@ test('channel lists search before pagination and bound rendering with thousands 
   assert.equal(pageChannelRecords(project, 'channel-2499', 2400).offset, 0);
   assert.deepEqual(pageChannelRecords(null).rows, []);
 });
+
+
+test('channel scopes partition Client/Receiver and Server/Sender without changing records', () => {
+  const project = fixture();
+  project.channels.push({id: 'sender', role: 2, config: {type: 'udp-sender', opaque: true}}, {id: 'unknown', role: 99});
+  const before = structuredClone(project);
+  assert.deepEqual(pageChannelRecords(project, '', 0, 25, 'forwarding').rows.map(row => row.id), ['server', 'sender']);
+  assert.deepEqual(pageChannelRecords(project, '', 0, 25, 'acquisition').rows.map(row => row.id), ['client', 'udp', 'unknown']);
+  assert.deepEqual(project, before);
+});

@@ -17,11 +17,13 @@ const {chromium}=require(require.resolve('playwright',{paths:[path.resolve(__dir
     page.on('request',request=>{const url=new URL(request.url());if(url.pathname.startsWith('/api/'))requests.push(url.origin+url.pathname);});
     page.on('response',response=>{if(new URL(response.url()).pathname.startsWith('/assets/')&&response.status()!==200)failedAssets.push(new URL(response.url()).pathname);});
     await page.goto(origin+'/ops');
+    await page.getByRole('radio',{name:'辅控系统',exact:true}).check();
     await page.locator('#username').fill(access.username);
     await page.locator('#password').fill(access.password);
     await page.locator('#login-button').click();
     await page.waitForURL(url=>url.pathname==='/workspaces');
-    assert.equal(await page.locator('#workspace-list .workspace-card').count(),3);
+    assert.equal(await page.locator('#workspace-list a').count(),3);
+    assert.equal(await page.locator('#workspace-list .workspace-card').count(),0);
     await page.locator('#workspace-list a[href="/ops"]').click();
     const surface=page.locator('.aux-prototype-host[data-shell-embedded="true"]');
     await surface.locator('.aux-native .main').waitFor({state:'visible',timeout:30000});
@@ -41,6 +43,7 @@ const {chromium}=require(require.resolve('playwright',{paths:[path.resolve(__dir
     await page.locator('.pc-app-navigation a[href="/ops"]').click();
     await surface.locator('.aux-native .main').waitFor({state:'visible'});
     await page.reload();
+    await page.getByRole('button',{name:/辅控系统.*进入业务/}).click();
     await page.waitForURL(url=>url.pathname==='/workspaces');
     await page.locator('#workspace-list a[href="/ops"]').click();
     await surface.locator('.aux-native .main').waitFor({state:'visible'});

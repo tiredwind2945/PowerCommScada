@@ -35,6 +35,7 @@ class ForwardingRuntimeModelTest final:public QObject {
 private slots:
     void initTestCase(){if(!FrameworkAppRuntimeModelValidator{}.available())QSKIP("Framework/app validation is not linked");}
     void projectsThreeNativeOutputsWithoutDuplicatingAcquisition();
+    void projectsEv8000AndRejectsStrippedOrInvalidExtension();
     void calculatedSourcesUseSeparateExternalRoutesWithoutProtocolIdentity();
     void pureOutputModelHasNoInputIdentityAndEmptyModelsDoNotEstablishSources();
     void sourceAndDerivedIdentityRemainStableAcrossAddressAndNameChanges();
@@ -46,6 +47,7 @@ private slots:
     void rejectsUnspecifiedAcquisitionEndpointForActiveForwarding();
     void disabledAndUnassignedCandidatesDoNotEmitOutputs();
     void allNativeBudgetsIncludeDerivedOutputObjects();
+    void projectsLargeSingleDestination();
 };
 void ForwardingRuntimeModelTest::calculatedSourcesUseSeparateExternalRoutesWithoutProtocolIdentity()
 {
@@ -81,6 +83,16 @@ void ForwardingRuntimeModelTest::pureOutputModelHasNoInputIdentityAndEmptyModels
     const auto integer=build(s,c,u"output-node");QVERIFY2(integer.valid(),qPrintable(integer.diagnosticCode));QVERIFY(validator.inputBindings(integer.modelJson,&inputs));QVERIFY(inputs.isEmpty());
 }
 
+void ForwardingRuntimeModelTest::projectsEv8000AndRejectsStrippedOrInvalidExtension()
+{
+    auto c=configuration(ForwardingProtocol::UdpSender);auto &settings=*c.destinations[0].udpSender;settings.payloadProfileId="ev8000.point.v1";settings.stationId=0;settings.timestampZone="Asia/Shanghai";settings.missingSourceTime="sendTime";c.mappings[0].udpAddress->monitorIndex=42;
+    auto result=build(source(),c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));auto json=model(result);const auto extension=json["ev8000Outputs"].toObject();const auto channels=extension["channels"].toArray();QCOMPARE(channels.size(),1);const auto channel=channels[0].toObject();QCOMPARE(channel["profile"],QJsonValue("ev8000.point.v1"));QCOMPARE(channel["stationId"],QJsonValue(0));QCOMPARE(channel["mappings"].toArray()[0].toObject()["monitorIndex"],QJsonValue(42));
+    FrameworkAppRuntimeModelValidator validator;QByteArray canonical;QVERIFY(validator.canonicalize(result.modelJson,&canonical));QCOMPARE(canonical,result.modelJson);
+    auto invalid=json;invalid.remove("ev8000Outputs");QVERIFY(!validator.validate(QJsonDocument(invalid).toJson(QJsonDocument::Compact)).valid);
+    invalid=json;auto nativeChannels=invalid["channels"].toArray();for(qsizetype i=0;i<nativeChannels.size();++i){auto native=nativeChannels[i].toObject();if(native["id"]!=channel["channelId"])continue;auto config=native["config"].toObject();config["payloadProfileId"]="powercomm.point.v1";native["config"]=config;nativeChannels[i]=native;}invalid["channels"]=nativeChannels;QVERIFY(!validator.validate(QJsonDocument(invalid).toJson(QJsonDocument::Compact)).valid);
+    auto legacy=configuration(ForwardingProtocol::UdpSender);legacy.mappings[0].udpAddress->key="ev8000:legacy-key";QVERIFY(build(source(),legacy).valid());
+    invalid=json;auto ext=extension;auto cs=channels;auto ch=channel;auto maps=ch["mappings"].toArray();auto m=maps[0].toObject();m["monitorIndex"]=-1;maps[0]=m;ch["mappings"]=maps;cs[0]=ch;ext["channels"]=cs;invalid["ev8000Outputs"]=ext;QVERIFY(!validator.validate(QJsonDocument(invalid).toJson(QJsonDocument::Compact)).valid);
+}
 void ForwardingRuntimeModelTest::projectsThreeNativeOutputsWithoutDuplicatingAcquisition()
 {
     for(auto protocol:{ForwardingProtocol::Iec104Server,ForwardingProtocol::ModbusTcpServer,ForwardingProtocol::UdpSender}){
@@ -147,6 +159,14 @@ void ForwardingRuntimeModelTest::allNativeBudgetsIncludeDerivedOutputObjects()
 {
     auto s=source();auto c=configuration();for(int i=2;i<=4096;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);}auto result=build(s,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARDING_LIMIT_EXCEEDED");
     s.points.removeLast();result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["points"].toArray().size(),4096);
+}
+void ForwardingRuntimeModelTest::projectsLargeSingleDestination()
+{
+    auto s=source();auto c=configuration();
+    for(int i=2;i<=1252;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=p.pointId;m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
+    QVERIFY(validateForwardingConfiguration(c));const auto result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["mappings"].toArray().size(),1252);
+    for(int i=1253;i<=2049;++i){auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=QStringLiteral("point-%1").arg(i);m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
+    QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
 }
 QTEST_GUILESS_MAIN(ForwardingRuntimeModelTest)
 #include "test_forwarding_runtime_model.moc"

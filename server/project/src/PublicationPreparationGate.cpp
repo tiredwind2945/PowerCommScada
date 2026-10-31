@@ -109,6 +109,11 @@ PublicationPreparationGate::authorize(
         if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_DERIVED_CAPABILITY_MISMATCH")));
         publication.requiredCapabilities.insert(name);
     }
+    if(QJsonDocument::fromJson(source.artifact.modelJson).object().contains("ev8000Outputs")){
+        const auto name=QStringLiteral("ev8000PointOutputV1");
+        if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_EV8000_CAPABILITY_MISMATCH")));
+        publication.requiredCapabilities.insert(name);
+    }
     publication.activationRequired = task.activationRequired;
     publication.projectRowVersion = source.projectRowVersion;
     publication.revisionRowVersion = source.revisionRowVersion;

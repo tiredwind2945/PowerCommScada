@@ -202,7 +202,10 @@
           "maximum": 65535
         },
         "payloadProfileId": {
-          "const": "powercomm.point.v1"
+          "enum": [
+            "powercomm.point.v1",
+            "ev8000.point.v1"
+          ]
         },
         "maximumDatagramBytes": {
           "type": "integer",
@@ -240,8 +243,68 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 4096
+        },
+        "stationId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "timestampZone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "missingSourceTime": {
+          "enum": [
+            "reject",
+            "sendTime"
+          ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "payloadProfileId": {
+                "const": "ev8000.point.v1"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "stationId",
+              "timestampZone",
+              "missingSourceTime"
+            ],
+            "properties": {
+              "ackMode": {
+                "const": "none"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "stationId"
+                  ]
+                },
+                {
+                  "required": [
+                    "timestampZone"
+                  ]
+                },
+                {
+                  "required": [
+                    "missingSourceTime"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "iec104Address": {
       "type": "object",
@@ -342,6 +405,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "monitorIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
         }
       }
     },

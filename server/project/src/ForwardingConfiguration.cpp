@@ -61,7 +61,11 @@ bool validateAddress(const ForwardingMapping&m,const ForwardingDestination&d,QSt
            ||(bits&&(a.valueEncoding!=ForwardingModbusEncoding::Boolean||a.registerCount!=1))||forwardingWordOrderName(a.wordOrder).isEmpty()||forwardingByteOrderName(a.byteOrder).isEmpty()
            ||(m.operation==ForwardingOperation::ScaleOffset&&a.valueEncoding!=ForwardingModbusEncoding::Float64))
             return fail(error,QStringLiteral("Modbus类型、表、寄存器区间或编码不兼容"));
-    }else if(d.protocol==ForwardingProtocol::UdpSender){if(!m.udpAddress||!textValid(m.udpAddress->key,128))return fail(error,QStringLiteral("UDP输出key无效"));}
+    }else if(d.protocol==ForwardingProtocol::UdpSender){
+        if(!m.udpAddress||!textValid(m.udpAddress->key,128)||!d.udpSender)return fail(error,QStringLiteral("UDP输出key无效"));
+        const bool ev=d.udpSender->payloadProfileId==u"ev8000.point.v1";
+        if(ev!=m.udpAddress->monitorIndex.has_value() || (ev&&(m.expectedPointType==LogicalPointType::DoublePoint||m.operation!=ForwardingOperation::Direct||m.sourceKind!=u"acquired")))return fail(error,QStringLiteral("巡视UDP只支持显式索引的采集单点与模拟量直通"));
+    }
     else return fail(error,QStringLiteral("转发协议不支持"));
     return true;
 }
@@ -87,13 +91,13 @@ QJsonObject forwardingConfigurationToJson(const ForwardingConfiguration&c)
     for(const auto&d:c.destinations){QJsonObject o{{"destinationId",d.destinationId},{"name",d.name},{"nodeId",d.nodeId},{"enabled",d.enabled},{"protocol",forwardingProtocolName(d.protocol)},{"qualityLossPolicy",forwardingQualityLossPolicyName(d.qualityLossPolicy)},{"sendPolicy",sendJson(d.sendPolicy)}};
         if(d.iec104Server){const auto&s=*d.iec104Server;o.insert("iec104Server",QJsonObject{{"listenAddress",s.listenAddress},{"port",s.port},{"commonAddress",s.commonAddress},{"maximumConnections",s.maximumConnections},{"independentSessions",s.independentSessions},{"interrogationEnabled",s.interrogationEnabled},{"clockSynchronizationEnabled",s.clockSynchronizationEnabled},{"stationTimeZone",s.stationTimeZone}});}
         if(d.modbusTcpServer){const auto&s=*d.modbusTcpServer;o.insert("modbusTcpServer",QJsonObject{{"listenAddress",s.listenAddress},{"port",s.port},{"defaultUnitId",s.defaultUnitId},{"maximumConnections",s.maximumConnections},{"writePolicy",s.writePolicy}});}
-        if(d.udpSender){const auto&s=*d.udpSender;o.insert("udpSender",QJsonObject{{"remoteAddress",s.remoteAddress},{"remotePort",s.remotePort},{"localAddress",s.localAddress},{"localPort",s.localPort},{"payloadProfileId",s.payloadProfileId},{"maximumDatagramBytes",s.maximumDatagramBytes},{"batchWindowMs",s.batchWindowMs},{"maximumPointsPerBatch",s.maximumPointsPerBatch},{"ackMode",forwardingUdpAckModeName(s.ackMode)},{"ackTimeoutMs",s.ackTimeoutMs},{"maximumRetries",s.maximumRetries},{"maximumPendingBatches",s.maximumPendingBatches}});}
+        if(d.udpSender){const auto&s=*d.udpSender;QJsonObject udp{{"remoteAddress",s.remoteAddress},{"remotePort",s.remotePort},{"localAddress",s.localAddress},{"localPort",s.localPort},{"payloadProfileId",s.payloadProfileId},{"maximumDatagramBytes",s.maximumDatagramBytes},{"batchWindowMs",s.batchWindowMs},{"maximumPointsPerBatch",s.maximumPointsPerBatch},{"ackMode",forwardingUdpAckModeName(s.ackMode)},{"ackTimeoutMs",s.ackTimeoutMs},{"maximumRetries",s.maximumRetries},{"maximumPendingBatches",s.maximumPendingBatches}};if(s.stationId)udp.insert("stationId",*s.stationId);if(!s.timestampZone.isEmpty())udp.insert("timestampZone",s.timestampZone);if(!s.missingSourceTime.isEmpty())udp.insert("missingSourceTime",s.missingSourceTime);o.insert("udpSender",udp);}
         destinations.append(o);
     }
     for(const auto&m:c.mappings){QJsonObject o{{"mappingId",m.mappingId},{"destinationId",m.destinationId},{"sourcePointId",m.sourcePointId},{"expectedPointType",logicalPointTypeName(m.expectedPointType)},{"enabled",m.enabled},{"operation",forwardingOperationName(m.operation)},{"scale",m.scale},{"offset",m.offset}};
         if(m.iec104Address){const auto&a=*m.iec104Address;o.insert("iec104Address",QJsonObject{{"ioa",qint64(a.ioa)},{"typeId",a.typeId}});}
         if(m.modbusAddress){const auto&a=*m.modbusAddress;o.insert("modbusAddress",QJsonObject{{"unitId",a.unitId},{"table",forwardingModbusTableName(a.table)},{"offset",a.offset},{"valueEncoding",forwardingModbusEncodingName(a.valueEncoding)},{"registerCount",a.registerCount},{"wordOrder",forwardingWordOrderName(a.wordOrder)},{"byteOrder",forwardingByteOrderName(a.byteOrder)}});}
-        if(m.udpAddress)o.insert("udpAddress",QJsonObject{{"key",m.udpAddress->key}});if(m.sourceKind!=u"acquired")o.insert("sourceKind",m.sourceKind);mappings.append(o);
+        if(m.udpAddress){QJsonObject address{{"key",m.udpAddress->key}};if(m.udpAddress->monitorIndex)address.insert("monitorIndex",*m.udpAddress->monitorIndex);o.insert("udpAddress",address);}if(m.sourceKind!=u"acquired")o.insert("sourceKind",m.sourceKind);mappings.append(o);
     }
     return {{"schemaVersion",1},{"projectId",c.projectId},{"destinations",destinations},{"mappings",mappings}};
 }
@@ -124,7 +128,11 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
             if(!object(djson,"modbusTcpServer",&s,error)||!fields(s,{"listenAddress","port","defaultUnitId","maximumConnections","writePolicy"},error)||!string(s,"listenAddress",&x.listenAddress,error)||!integer(s,"port",1,65535,&x.port,error)
                ||!integer(s,"defaultUnitId",1,247,&x.defaultUnitId,error)||!integer(s,"maximumConnections",1,64,&x.maximumConnections,error)||!string(s,"writePolicy",&x.writePolicy,error))return false;d.modbusTcpServer=x;
         }else{ForwardingUdpSenderSettings x;
-            if(!object(djson,"udpSender",&s,error)||!fields(s,{"remoteAddress","remotePort","localAddress","localPort","payloadProfileId","maximumDatagramBytes","batchWindowMs","maximumPointsPerBatch","ackMode","ackTimeoutMs","maximumRetries","maximumPendingBatches"},error)
+            if(!object(djson,"udpSender",&s,error))return false;
+            if(s.contains("stationId")){quint16 v;if(!integer(s,"stationId",0,65535,&v,error))return false;x.stationId=v;s.remove("stationId");}
+            if(s.contains("timestampZone")){if(!string(s,"timestampZone",&x.timestampZone,error))return false;s.remove("timestampZone");}
+            if(s.contains("missingSourceTime")){if(!string(s,"missingSourceTime",&x.missingSourceTime,error))return false;s.remove("missingSourceTime");}
+            if(!fields(s,{"remoteAddress","remotePort","localAddress","localPort","payloadProfileId","maximumDatagramBytes","batchWindowMs","maximumPointsPerBatch","ackMode","ackTimeoutMs","maximumRetries","maximumPendingBatches"},error)
                ||!string(s,"remoteAddress",&x.remoteAddress,error)||!integer(s,"remotePort",1,65535,&x.remotePort,error)||!string(s,"localAddress",&x.localAddress,error)||!integer(s,"localPort",0,65535,&x.localPort,error)||!string(s,"payloadProfileId",&x.payloadProfileId,error)
                ||!integer(s,"maximumDatagramBytes",256,65507,&x.maximumDatagramBytes,error)||!integer(s,"batchWindowMs",0,1000,&x.batchWindowMs,error)||!integer(s,"maximumPointsPerBatch",1,512,&x.maximumPointsPerBatch,error)
                ||!enumField(s,"ackMode",&x.ackMode,forwardingUdpAckModeName,{ForwardingUdpAckMode::None,ForwardingUdpAckMode::Required},error)||!integer(s,"ackTimeoutMs",100,60000,&x.ackTimeoutMs,error)||!integer(s,"maximumRetries",0,10,&x.maximumRetries,error)||!integer(s,"maximumPendingBatches",1,4096,&x.maximumPendingBatches,error))return false;d.udpSender=x;
@@ -144,7 +152,7 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
                ||!enumField(a,"table",&x.table,forwardingModbusTableName,{ForwardingModbusTable::Coil,ForwardingModbusTable::DiscreteInput,ForwardingModbusTable::InputRegister,ForwardingModbusTable::HoldingRegister},error)
                ||!enumField(a,"valueEncoding",&x.valueEncoding,forwardingModbusEncodingName,{ForwardingModbusEncoding::Boolean,ForwardingModbusEncoding::UInt16,ForwardingModbusEncoding::Int16,ForwardingModbusEncoding::UInt32,ForwardingModbusEncoding::Int32,ForwardingModbusEncoding::Float64},error)
                ||!enumField(a,"wordOrder",&x.wordOrder,forwardingWordOrderName,{ForwardingWordOrder::MostSignificantFirst,ForwardingWordOrder::LeastSignificantFirst},error)||!enumField(a,"byteOrder",&x.byteOrder,forwardingByteOrderName,{ForwardingByteOrder::BigEndian,ForwardingByteOrder::LittleEndian},error))return false;m.modbusAddress=x;
-        }else{ForwardingUdpAddress x;if(!fields(a,{"key"},error)||!string(a,"key",&x.key,error))return false;m.udpAddress=x;}c.mappings.append(m);
+        }else{ForwardingUdpAddress x;if(a.contains("monitorIndex")){quint16 v;if(!integer(a,"monitorIndex",0,65535,&v,error))return false;x.monitorIndex=v;a.remove("monitorIndex");}if(!fields(a,{"key"},error)||!string(a,"key",&x.key,error))return false;m.udpAddress=x;}c.mappings.append(m);
     }
     if(!validateForwardingConfiguration(c,error))return false;*out=std::move(c);return true;
 }
@@ -163,7 +171,10 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         }else if(d.protocol==ForwardingProtocol::ModbusTcpServer){if(!d.modbusTcpServer)return fail(error,QStringLiteral("Modbus配置缺失"));const auto&s=*d.modbusTcpServer;
             if(!ip(s.listenAddress)||s.port==0||s.defaultUnitId<1||s.defaultUnitId>247||s.maximumConnections<1||s.maximumConnections>64||s.writePolicy!=QStringLiteral("reject"))return fail(error,QStringLiteral("Modbus监听无效或写入策略不是reject"));
         }else{if(!d.udpSender)return fail(error,QStringLiteral("UDP配置缺失"));const auto&s=*d.udpSender;
-            if(!ip(s.remoteAddress,true)||!ip(s.localAddress)||s.remotePort==0||s.payloadProfileId!=QStringLiteral("powercomm.point.v1")||s.maximumDatagramBytes<256||s.maximumDatagramBytes>65507||s.batchWindowMs<0||s.batchWindowMs>1000||s.maximumPointsPerBatch<1||s.maximumPointsPerBatch>512||forwardingUdpAckModeName(s.ackMode).isEmpty()||s.ackTimeoutMs<100||s.ackTimeoutMs>60000||s.maximumRetries<0||s.maximumRetries>10||s.maximumPendingBatches<1||s.maximumPendingBatches>4096)return fail(error,QStringLiteral("UDP发送或队列参数无效"));
+            if(!ip(s.remoteAddress,true)||!ip(s.localAddress)||s.remotePort==0||(s.payloadProfileId!=u"powercomm.point.v1"&&s.payloadProfileId!=u"ev8000.point.v1")||s.maximumDatagramBytes<256||s.maximumDatagramBytes>65507||s.batchWindowMs<0||s.batchWindowMs>1000||s.maximumPointsPerBatch<1||s.maximumPointsPerBatch>512||forwardingUdpAckModeName(s.ackMode).isEmpty()||s.ackTimeoutMs<100||s.ackTimeoutMs>60000||s.maximumRetries<0||s.maximumRetries>10||s.maximumPendingBatches<1||s.maximumPendingBatches>4096)return fail(error,QStringLiteral("UDP发送或队列参数无效"));
+            const bool ev=s.payloadProfileId==u"ev8000.point.v1";
+            if(ev){if(!s.stationId||!QTimeZone::isTimeZoneIdAvailable(s.timestampZone.toUtf8())||(s.missingSourceTime!=u"reject"&&s.missingSourceTime!=u"sendTime")||s.ackMode!=ForwardingUdpAckMode::None||d.qualityLossPolicy!=ForwardingQualityLossPolicy::AllowWithDiagnostic)return fail(error,QStringLiteral("巡视UDP站号、时区、时标策略或质量确认无效"));}
+            else if(s.stationId||!s.timestampZone.isEmpty()||!s.missingSourceTime.isEmpty())return fail(error,QStringLiteral("通用UDP不接受巡视字段"));
         }
         destinations.insert(d.destinationId,&d);
     }
@@ -177,8 +188,8 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         if((m.sourceKind!=u"acquired"&&m.sourceKind!=u"calculated")||!isForwardingIdentifier(m.mappingId)||mappingIds.contains(m.mappingId)||!isForwardingIdentifier(m.sourcePointId)||!d||(!statusType(m.expectedPointType)&&m.expectedPointType!=LogicalPointType::Analog)||forwardingOperationName(m.operation).isEmpty()||!std::isfinite(m.scale)||!std::isfinite(m.offset)
            ||(m.operation==ForwardingOperation::BoolInvert&&m.expectedPointType!=LogicalPointType::SinglePoint)||(m.operation==ForwardingOperation::ScaleOffset&&m.expectedPointType!=LogicalPointType::Analog)
            ||(m.operation!=ForwardingOperation::ScaleOffset&&(m.scale!=1.0||m.offset!=0.0))||!validateAddress(m,*d,error))return fail(error,QStringLiteral("映射身份、类型、参数或协议地址无效"));
-        mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过512行"));
-        QString address=m.destinationId+QLatin1Char('/');if(m.iec104Address)address+=QStringLiteral("iec/%1").arg(m.iec104Address->ioa);else if(m.udpAddress)address+=QStringLiteral("udp/%1").arg(m.udpAddress->key);else{const auto&a=*m.modbusAddress;for(quint32 offset=a.offset;offset<quint32(a.offset)+a.registerCount;++offset){const auto key=address+QStringLiteral("mb/%1/%2/%3").arg(a.unitId).arg(int(a.table)).arg(offset);if(registers.contains(key))return fail(error,QStringLiteral("Modbus输出寄存器区间重叠"));registers.insert(key);}address.clear();}
+        mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过2048行"));
+        QString address=m.destinationId+QLatin1Char('/');if(m.iec104Address)address+=QStringLiteral("iec/%1").arg(m.iec104Address->ioa);else if(m.udpAddress)address+=(m.udpAddress->monitorIndex?QStringLiteral("udp/monitor/%1").arg(*m.udpAddress->monitorIndex):QStringLiteral("udp/key/%1").arg(m.udpAddress->key));else{const auto&a=*m.modbusAddress;for(quint32 offset=a.offset;offset<quint32(a.offset)+a.registerCount;++offset){const auto key=address+QStringLiteral("mb/%1/%2/%3").arg(a.unitId).arg(int(a.table)).arg(offset);if(registers.contains(key))return fail(error,QStringLiteral("Modbus输出寄存器区间重叠"));registers.insert(key);}address.clear();}
         if(!address.isEmpty()){if(addresses.contains(address))return fail(error,QStringLiteral("输出协议地址重复"));addresses.insert(address);}
     }
     if(QJsonDocument(forwardingConfigurationToJson(c)).toJson(QJsonDocument::Compact).size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过2MiB"));return true;

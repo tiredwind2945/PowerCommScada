@@ -11,6 +11,8 @@
 #include <QXmlStreamReader>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QTimeZone>
+#include <cmath>
 #include <functional>
 #include <powercomm/forwardwire/DerivedPoint.h>
 
@@ -22,6 +24,22 @@
 
 namespace powercommscada::integration::forward_ {
 namespace {
+// Framework owns the native codec but does not implement this product profile.
+// Normalization is only for Framework validation; the persisted model retains
+// the explicit profile and must have a matching extension.
+QSet<QString> normalizeEv8000Channels(QJsonObject *model)
+{
+    QSet<QString> ids;auto channels=model->value("channels").toArray();
+    for(qsizetype i=0;i<channels.size();++i){auto channel=channels[i].toObject();auto config=channel.value("config").toObject();
+        if(config.value("payloadProfileId")!=QJsonValue("ev8000.point.v1"))continue;
+        ids.insert(channel.value("id").toString());config["payloadProfileId"]="powercomm.point.v1";channel["config"]=config;channels[i]=channel;
+    }
+    (*model)["channels"]=channels;return ids;
+}
+void restoreEv8000Channels(QJsonObject *model,const QSet<QString> &ids)
+{
+    auto channels=model->value("channels").toArray();for(qsizetype i=0;i<channels.size();++i){auto channel=channels[i].toObject();if(!ids.contains(channel.value("id").toString()))continue;auto config=channel.value("config").toObject();config["payloadProfileId"]="ev8000.point.v1";channel["config"]=config;channels[i]=channel;}(*model)["channels"]=channels;
+}
 // Only pure projections of exact model bytes are retained. No SQL handles,
 // authorization or project-active evidence enters this content-addressed cache.
 struct InputBindingProjectionCache {
@@ -199,13 +217,44 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
     if (QJsonDocument::fromJson(bytes).toJson(QJsonDocument::Compact)!=bytes) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
     auto nativeObject=QJsonDocument::fromJson(bytes).object();
     const auto extension=nativeObject.take("scadaDerivedInputs");
+    const auto evExtension=nativeObject.take("ev8000Outputs");
     if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))return {false,"MODEL_DERIVED_EXTENSION_INVALID"};
+    const auto evIds=normalizeEv8000Channels(&nativeObject);
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(nativeObject).toJson(QJsonDocument::Compact));
     if (!decoded || decoded.value().schemaVersion!=6) return {false,"FRAMEWORK_MODEL_DECODE_FAILED"};
     const auto canonical=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
     auto object=nativeObject;
     object.remove("iec61850Resources");
     if (!canonical || canonical.value()!=QJsonDocument(object).toJson(QJsonDocument::Compact)) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
+    if(evExtension.isUndefined()&&!evIds.isEmpty())return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+    if(!evExtension.isUndefined()){
+        using namespace PowerComm::App;
+        const auto object=evExtension.toObject();
+        if(!evExtension.isObject()||object.size()!=2||object.value("schemaVersion")!=QJsonValue(1)||!object.value("channels").isArray()||object.value("channels").toArray().isEmpty()||object.value("channels").toArray().size()>128)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+        QSet<QString> seenChannels,seenBindings;
+        const auto validInt=[](const QJsonValue&v){return v.isDouble()&&std::isfinite(v.toDouble())&&v.toDouble()==std::floor(v.toDouble())&&v.toDouble()>=0&&v.toDouble()<=65535;};
+        for(const auto &item:object.value("channels").toArray()){
+            if(!item.isObject())return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+            const auto channel=item.toObject();const auto id=channel.value("channelId").toString();
+            if(channel.size()!=6||id.isEmpty()||seenChannels.contains(id)||channel.value("profile")!=QJsonValue("ev8000.point.v1")||!validInt(channel.value("stationId"))||!QTimeZone::isTimeZoneIdAvailable(channel.value("timestampZone").toString().toUtf8())||(channel.value("missingSourceTime")!=QJsonValue("reject")&&channel.value("missingSourceTime")!=QJsonValue("sendTime"))||!channel.value("mappings").isArray()||channel.value("mappings").toArray().isEmpty()||channel.value("mappings").toArray().size()>2048)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+            if(!evIds.contains(id))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+            seenChannels.insert(id);const ChannelDefinition *native=nullptr;for(const auto &candidate:decoded.value().channels)if(candidate.id.value==id)native=&candidate;
+            const auto *udp=native?std::get_if<UdpSenderConfig>(&native->config):nullptr;
+            if(!native||!native->enabled||native->protocol!=ProtocolKind::Udp||native->role!=ChannelRole::Sender||!udp||udp->payloadProfileId!=u"powercomm.point.v1"||udp->ackMode!=UdpAckMode::None||native->qualityLossPolicy!=QualityLossPolicy::AllowWithDiagnostic)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+            QSet<int> indexes;QSet<QString> channelBindings;
+            for(const auto &entry:channel.value("mappings").toArray()){
+                if(!entry.isObject())return {false,"MODEL_EV8000_EXTENSION_INVALID"};const auto m=entry.toObject();const auto bindingId=m.value("bindingId").toString();
+                if(m.size()!=2||bindingId.isEmpty()||seenBindings.contains(bindingId)||!validInt(m.value("monitorIndex"))||indexes.contains(m.value("monitorIndex").toInt()))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+                indexes.insert(m.value("monitorIndex").toInt());seenBindings.insert(bindingId);channelBindings.insert(bindingId);
+                const PointBinding *binding=nullptr;for(const auto &candidate:decoded.value().bindings)if(candidate.id.value==bindingId)binding=&candidate;
+                if(!binding||!binding->enabled||binding->channelId.value!=id||binding->mode!=BindingMode::DataOutput||!std::holds_alternative<UdpPointAddress>(binding->address))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+                const PointDefinition *point=nullptr;for(const auto &candidate:decoded.value().points)if(candidate.id==binding->pointId)point=&candidate;
+                if(!point||!((point->kind==PointKind::Status&&point->valueType==ValueType::Boolean)||(point->kind==PointKind::Measurement&&(point->valueType==ValueType::Integer||point->valueType==ValueType::Real))))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+            }
+            for(const auto &binding:decoded.value().bindings)if(binding.enabled&&binding.channelId.value==id&&binding.mode==BindingMode::DataOutput&&!channelBindings.contains(binding.id.value))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+        }
+        if(seenChannels!=evIds)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+    }
     const PowerComm::App::ProjectValidator validator;
     if (!validator.validate(decoded.value()).isValid()) return {false,"FRAMEWORK_MODEL_STATIC_INVALID"};
     for (const auto &binding:decoded.value().bindings) {
@@ -255,17 +304,20 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     if (!output || input.isEmpty() || input.size()>ForwardConfigCodec::MaximumModelBytes) return false;
     const auto original=QJsonDocument::fromJson(input.toByteArray()).object();
-    static const QSet<QString> keys{"schemaVersion","forwardConflictPolicy","channelFailurePolicy","points","channels","bindings","mappings","mappingGroups","forwardRules","iec61850Resources","scadaDerivedInputs"};
+    static const QSet<QString> keys{"schemaVersion","forwardConflictPolicy","channelFailurePolicy","points","channels","bindings","mappings","mappingGroups","forwardRules","iec61850Resources","scadaDerivedInputs","ev8000Outputs"};
     for (auto it=original.constBegin();it!=original.constEnd();++it) if (!keys.contains(it.key())) return false;
-    const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
+    auto normalized=original;const auto evIds=normalizeEv8000Channels(&normalized);
+    const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(normalized).toJson(QJsonDocument::Compact));
     if (!decoded || decoded.value().schemaVersion!=6) return false;
     const auto encoded=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
     if (!encoded) return false;
     auto object=QJsonDocument::fromJson(encoded.value()).object();
-    auto inputModel=original;inputModel.remove("iec61850Resources");inputModel.remove("scadaDerivedInputs");
+    auto inputModel=normalized;inputModel.remove("iec61850Resources");inputModel.remove("scadaDerivedInputs");inputModel.remove("ev8000Outputs");
     if (!onlyKnownFields(inputModel,object)) return false;
+    restoreEv8000Channels(&object,evIds);
     if (original.contains("iec61850Resources")) object.insert("iec61850Resources",original.value("iec61850Resources"));
     if(original.contains("scadaDerivedInputs"))object["scadaDerivedInputs"]=original["scadaDerivedInputs"];
+    if(original.contains("ev8000Outputs"))object["ev8000Outputs"]=original["ev8000Outputs"];
     const auto bytes=QJsonDocument(object).toJson(QJsonDocument::Compact);
     const auto result=validate(bytes);
     if (!result.valid) {if (error) *error=result.diagnosticCode;return false;}

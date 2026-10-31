@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {prepareQuickForwarding,saveQuickForwarding,generateSimulationForwarding} from '../src/engineering/quick-forward-generation.mjs';
+const context={projectId:'project',revisionId:'draft',actorUserId:'user',csrfToken:'token'};
+function storage(){const data=new Map();return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};}
+const point=i=>({id:`p${String(i).padStart(4,'0')}`,name:`点${i}`,type:i%2?'single_point':'analog',sourceStatus:'active',inputs:[{enabled:true,nodeId:'node',channelId:'channel',ioa:i+100,typeId:i%2?1:13}]});
+function fixture(count=140){const points=Array.from({length:count},(_,i)=>point(i+1)),saved=[];return {saved,client:{draft:async()=>({revisionRowVersion:'3',configurationRowVersion:'0',configuration:{destinations:[],mappings:[]}}),sources:async({afterPointId,limit})=>{const start=afterPointId?points.findIndex(p=>p.id===afterPointId)+1:0,rows=points.slice(start,start+limit);return {revisionRowVersion:'3',points:rows,nextAfterPointId:start+limit<points.length?rows.at(-1).id:''};},save:async(...args)=>{saved.push(args);return {revisionRowVersion:'4'};}}};}
+const settings={remoteAddress:'127.0.0.1',remotePort:9300,stationId:0};
+test('reads all points, writes explicitly confirmed monitor indexes with both version guards',async()=>{globalThis.sessionStorage=storage();const f=fixture();const p=await prepareQuickForwarding(context,()=>f.client);assert.equal(p.points.length,140);await saveQuickForwarding(context,p,settings,p.points.map((_,i)=>i+1000),()=>f.client);const [cfg,cv,rv]=f.saved[0];assert.equal(cv,'0');assert.equal(rv,'3');assert.equal(cfg.destinations[0].udpSender.payloadProfileId,'ev8000.point.v1');assert.equal(cfg.destinations[0].udpSender.stationId,0);assert.equal(cfg.destinations[0].udpSender.missingSourceTime,'sendTime');assert.equal(cfg.mappings[0].udpAddress.monitorIndex,1000);assert.equal(cfg.mappings[1].udpAddress.monitorIndex,1001);assert.equal(cfg.destinations[0].enabled,true);});
+test('protects existing configuration and rejects duplicate indexes',async()=>{globalThis.sessionStorage=storage();const f=fixture(2);f.client.draft=async()=>({configuration:{destinations:[{}],mappings:[]}});assert.equal((await prepareQuickForwarding(context,()=>f.client)).status,'existing');const g=fixture(2),p=await prepareQuickForwarding(context,()=>g.client);await assert.rejects(saveQuickForwarding(context,p,settings,[1,1],()=>g.client),/互不重复/);assert.equal(g.saved.length,0);});
+test('uncertain save remains pending and cannot be repeated',async()=>{globalThis.sessionStorage=storage();const f=fixture(1),p=await prepareQuickForwarding(context,()=>f.client);f.client.save=async()=>{throw Object.assign(Error('timeout'),{status:0});};await assert.rejects(saveQuickForwarding(context,p,settings,[1],()=>f.client),/结果未知/);await assert.rejects(saveQuickForwarding(context,p,settings,[1],()=>f.client),/上次转发保存结果/);});
+test('explicit local simulation generates candidate mappings only for its bound project and node',async()=>{
+  globalThis.sessionStorage=storage();const sim={projectId:'project',nodeId:'node',remoteAddress:'127.0.0.1',remotePort:9300},f=fixture(2);
+  const result=await generateSimulationForwarding(context,sim,()=>f.client);assert.equal(result.status,'saved');assert.equal(result.count,2);
+  const cfg=f.saved[0][0];assert.match(cfg.destinations[0].name,/模拟/);assert.equal(cfg.destinations[0].udpSender.remotePort,9300);
+  assert.deepEqual(cfg.mappings.map(m=>m.udpAddress.monitorIndex),[0,1]);
+  for(const change of [{projectId:'other'},{nodeId:'other'},{remoteAddress:'192.0.2.1'},{remotePort:65536}]){
+    const g=fixture(2);await assert.rejects(generateSimulationForwarding(context,{...sim,...change},()=>g.client));assert.equal(g.saved.length,0);
+  }
+  const existing=fixture(1);existing.client.draft=async()=>({configuration:{destinations:[{}],mappings:[]}});
+  assert.equal((await generateSimulationForwarding(context,sim,()=>existing.client)).status,'existing');assert.equal(existing.saved.length,0);
+});
+test('uncertain simulation save is not replayed',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(1);let writes=0;f.client.save=async()=>{writes++;throw Object.assign(Error('timeout'),{status:0});};
+  const sim={projectId:'project',nodeId:'node',remoteAddress:'127.0.0.1',remotePort:9300};
+  await assert.rejects(generateSimulationForwarding(context,sim,()=>f.client),/结果未知/);
+  await assert.rejects(generateSimulationForwarding(context,sim,()=>f.client),/上次转发保存结果/);assert.equal(writes,1);
+});

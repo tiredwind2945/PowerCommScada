@@ -466,3 +466,26 @@
 .scada-workspace #engineering-setup-root {width:100%;}
 .scada-workspace .scada-native-surface {display:contents;}
 .scada-workspace:has(#engineering-panel:not([hidden])) #workspace-panel {display:flex; min-height:0; flex:1; width:100%;}
+
+/* The host moves the original controls into the shared navigation slot. */
+.scada-native-surface[data-engineering-navigation="embedded"] #engineering-layout {grid-template-columns:minmax(0,1fr);}
+#scada-engineering-navigation-slot {min-width:0;}
+#scada-engineering-navigation-slot .engineering-sidebar[hidden],
+#scada-engineering-navigation-slot [hidden] {display:none!important;}
+#scada-engineering-navigation-slot .engineering-sidebar {padding:8px 0 0; border:0; overflow:visible; background:transparent;}
+#scada-engineering-navigation-slot .engineering-sidebar > h2 {margin:8px 12px; font-size:12px; color:#697e94;}
+#scada-engineering-navigation-slot .engineering-navigation {margin:0; gap:3px;}
+#scada-engineering-navigation-slot .engineering-navigation button,
+#scada-engineering-navigation-slot .eg-more-settings button {width:100%; min-height:36px; padding:7px 10px; border-color:transparent; font-size:13px; white-space:normal;}
+#scada-engineering-navigation-slot .engineering-navigation button[aria-current="page"] {border-color:#b9d3f4;}
+#scada-engineering-navigation-slot .engineering-navigation button:disabled,
+#scada-engineering-navigation-slot .eg-more-settings button:disabled {opacity:.55; cursor:not-allowed;}
+#scada-engineering-navigation-slot .eg-more-settings {margin:8px 0 0; padding-top:8px;}
+#scada-engineering-navigation-slot #engineering-back-button {display:none;}
+@media(max-width:850px) {
+  #scada-engineering-navigation-slot {flex:1 0 100%; max-width:100%;}
+  #scada-engineering-navigation-slot .engineering-sidebar {padding:0;}
+  #scada-engineering-navigation-slot .engineering-navigation {display:flex; flex-wrap:nowrap; overflow-x:auto;}
+  #scada-engineering-navigation-slot .engineering-navigation button {flex:0 0 auto; width:auto; white-space:nowrap;}
+  #scada-engineering-navigation-slot .eg-more-settings {margin:4px 0 0;}
+}

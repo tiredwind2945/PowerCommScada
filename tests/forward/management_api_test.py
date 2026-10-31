@@ -515,6 +515,51 @@ class ManagementApiTests(unittest.TestCase):
         self.api("/api/v1/config/iec104-preview", "POST", {**body, "remotePort": 1.5}, status=422)
         self.assertEqual(self.api("/api/v1/config")["draftRevision"], draft["draftRevision"])
 
+    def test_iec104_acquisition_only_preview_has_no_output_and_preserves_draft(self):
+        before = self.api("/api/v1/config")
+        body = dict(remoteAddress="127.0.0.1", remotePort=2404, remoteCommonAddress=1,
+                    acquisitionOnly=True, pointsCsv='id,name,type,inputIoa\np1,开关,1,1\np2,电压,13,2\n')
+        preview = self.api("/api/v1/config/iec104-preview", "POST", body)
+        project = preview["project"]
+        self.assertEqual(preview["pointCount"], 2)
+        self.assertEqual([channel["id"] for channel in project["channels"]], ["input"])
+        self.assertEqual(len(project["bindings"]), 2)
+        self.assertTrue(all(binding["channelId"] == "input" for binding in project["bindings"]))
+        self.assertEqual(project.get("forwardRules", []), [])
+        self.assertEqual(project.get("mappingGroups", []), [])
+        self.assertEqual(self.api("/api/v1/config"), before)
+        self.api("/api/v1/config/iec104-preview", "POST", {**body, "acquisitionOnly": "true"}, status=422)
+        draft = self.save(project)
+        self.validate(draft["draftRevision"])
+
+    def test_patrol_udp_preview_persists_and_rejects_missing_or_invalid_extension(self):
+        body = dict(remoteAddress="127.0.0.1", remotePort=2404, remoteCommonAddress=1,
+                    udpForward=True, udpRemoteAddress="127.0.0.1", udpRemotePort=9300, stationId=0,
+                    pointsCsv="id,name,type,inputIoa,monitorIndex\np1,开关,1,1,0\np2,电压,13,2,65535\n")
+        project = self.api("/api/v1/config/iec104-preview", "POST", body)["project"]
+        self.assertEqual(project["ev8000Outputs"]["schemaVersion"], 1)
+        draft = self.save(project)
+        self.validate(draft["draftRevision"])
+        self.service.stop(); self.service.start()
+        self.assertEqual(self.api("/api/v1/config")["project"]["ev8000Outputs"], project["ev8000Outputs"])
+        for mutate in ("missing", "version", "mapping", "profile", "quality"):
+            invalid = copy.deepcopy(project)
+            if mutate == "missing": del invalid["ev8000Outputs"]
+            elif mutate == "version": invalid["ev8000Outputs"]["schemaVersion"] = 2
+            elif mutate == "mapping": invalid["ev8000Outputs"]["channels"][0]["mappings"].pop()
+            elif mutate == "profile": invalid["channels"][1]["config"]["payloadProfileId"] = "powercomm.point.v1"
+            else: invalid["channels"][1]["qualityLossPolicy"] = 1
+            draft = self.save(invalid)
+            self.api("/api/v1/config/validate", "POST", {"revision": draft["draftRevision"]}, status=422)
+        # Existing generic profiles retain all previously valid UDP address keys.
+        legacy = copy.deepcopy(project)
+        del legacy["ev8000Outputs"]
+        legacy["channels"][1]["config"]["payloadProfileId"] = "powercomm.point.v1"
+        for binding in legacy["bindings"]:
+            if binding["channelId"] == "output": binding["address"]["key"] = "ev8000:" + binding["address"]["key"]
+        draft = self.save(legacy)
+        self.validate(draft["draftRevision"])
+
     def test_runtime_logs_are_separate_and_survive_restart(self):
         self.activate_server()
         records = self.api("/api/v1/logs")["items"]

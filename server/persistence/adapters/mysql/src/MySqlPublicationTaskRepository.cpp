@@ -80,6 +80,45 @@ QDateTime utcDateTime(const QVariant &value)
     return result;
 }
 
+// The caller must hold the project row lock, shared by creation and every
+// transition. Pending tasks are inert; any task already sent to a node must be
+// settled before another independent publication can be started.
+DbResult<void> ensureNoUnsettledPublication(QSqlDatabase &database,
+    QStringView projectId, QStringView exceptPublication = {})
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "SELECT t.publication_id, t.task_status FROM project_publication_tasks t "
+        "LEFT JOIN project_publication_batch_nodes other_batch "
+        "ON other_batch.publication_id=t.publication_id "
+        "LEFT JOIN project_publication_batch_nodes own_batch "
+        "ON own_batch.publication_id=? "
+        "WHERE t.project_id=? AND t.publication_id<>? "
+        "AND t.task_status IN ('preparing','prepared','activating',"
+        "'node_applied_pending_commit','actual_unknown') "
+        "AND (other_batch.batch_id IS NULL OR own_batch.batch_id IS NULL "
+        "OR other_batch.batch_id<>own_batch.batch_id) "
+        "ORDER BY t.created_at, t.publication_id LIMIT 1 FOR UPDATE"));
+    const QString excluded = exceptPublication.isEmpty() ? QStringLiteral("") : exceptPublication.toString();
+    query.addBindValue(excluded);
+    query.addBindValue(projectId.toString());
+    query.addBindValue(excluded);
+    if (!query.exec())
+        return DbResult<void>::failure(sqlError(QStringLiteral("无法核对未完成发布任务"),
+            query.lastError(), QStringLiteral("PUBLICATION_UNSETTLED_READ_FAILED")));
+    if (query.next()) {
+        if (!validId(query.value(0).toString()))
+            return DbResult<void>::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("未完成发布任务记录无效"),
+                QStringLiteral("PUBLICATION_UNSETTLED_INVALID")));
+        return DbResult<void>::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("工程已有未完成发布任务 %1（%2），请先查询并核查原任务。")
+                .arg(query.value(0).toString(), query.value(1).toString()),
+            QStringLiteral("PUBLICATION_UNSETTLED_TASK/") + query.value(0).toString()));
+    }
+    return DbResult<void>::success();
+}
+
 } // namespace
 
 class MySqlPublicationTaskRepository::Impl
@@ -444,6 +483,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
         return fail(error(DbErrorCode::Conflict,
             QStringLiteral("发布工程状态或生效版本已变化"),
             QStringLiteral("PUBLICATION_TASK_PROJECT_CONFLICT")));
+    const auto unsettled = ensureNoUnsettledPublication(m_impl->database, artifact.projectId);
+    if (!unsettled) return fail(unsettled.error());
     QSqlQuery batchBusy(m_impl->database);batchBusy.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batches WHERE project_id=? AND batch_status<>'ready' LIMIT 1 FOR UPDATE"));batchBusy.addBindValue(artifact.projectId);
     if(!batchBusy.exec())return fail(sqlError(QStringLiteral("无法核对工程批次"),batchBusy.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
     if(batchBusy.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("工程存在未完成聚合发布"),QStringLiteral("PUBLICATION_BATCH_PROJECT_BUSY")));batchBusy.finish();
@@ -724,6 +765,12 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
     if(!original.value())return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SCOPE_TASK_MISSING")));
     const auto lockedHead=MySqlEquipmentScopeRepository::lockHeadInTransaction(m_impl->database,original.value()->projectId);
     if(!lockedHead)return fail(lockedHead.error());
+    if (expectedStatus == project::PublicationTaskStatus::PendingAuthorization
+        && nextStatus == project::PublicationTaskStatus::Preparing) {
+        const auto unsettled = ensureNoUnsettledPublication(
+            m_impl->database, original.value()->projectId, publicationId);
+        if (!unsettled) return fail(unsettled.error());
+    }
     if(nextStatus==project::PublicationTaskStatus::Activating){
         const auto task=find(publicationId);
         if(!task)return fail(task.error());

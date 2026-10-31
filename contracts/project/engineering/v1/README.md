@@ -23,9 +23,11 @@
 
 ## 输入与范围
 
-输入记录按修订保存：`schemaVersion:1`、`projectId`、`scheme:forward|auxiliary|central`、`sources`、`drawings`、`resolutions` 与服务端拥有的 `generated` 来源清单。来源含稳定 channelId、名称、厂家、协议、节点、IEC104 参数及多份文件。文件含稳定 fileId、名称、显式格式 csv/tsv/xlsx/dxf、原始字节 base64 与 SHA-256。保存可以不完整；生成计划定位缺项。
+2026-10-30 采集转发快捷配置可启用 `autoRecognize`：识别特定遥信/遥测工作表，缺类型时使用类型 1/13，生成仅供草稿使用的稳定身份及顺序地址。文件变更后禁止按行号自动继承身份；完整规则与局限见 [工程初始化接口](../../../../docs/interfaces/工程初始化与自动组态接口.md)。以下旧的明确工作表及来源键规则仍适用于未启用自动识别的文件。
 
-有界支持 UTF-8 CSV/TSV 与无公式执行的 XLSX 工作表；沿用共享解析器的 ZIP/XML/行列预算，XLSX 明确选择工作表和表头。每份最多 2 MiB，总原始文件最多 8 MiB，16 条来源、32 份点表、8 份 CAD，总行数最多 2000。格式由内容解析验证，扩展名不构成支持证明。CAD 为可选原始附件；未转换/定位时仍可生成卡片监控，底图使用既有 CAD 编辑器显式核对单位和范围，不谎称附件已转换。
+输入记录按修订保存：`schemaVersion:1`、`projectId`、`scheme:forward|auxiliary|central`、`sources`、`drawings`、`resolutions` 与服务端拥有的 `generated` 来源清单。来源含稳定 channelId、名称、厂家、协议、节点、IEC104 参数及多份文件。文件含稳定 fileId、名称、显式格式 csv/tsv/txt/xlsx/xls/dxf/dwg/pdf、原始字节 base64 与 SHA-256。保存可以不完整；生成计划定位缺项。
+
+有界支持 UTF-8 CSV/TSV、使用逗号或制表符分列的 UTF-8 TXT、无公式执行的 XLSX 工作表，以及未加密的 OLE v3 / BIFF8 XLS 子集；TXT 按所选表头行检测分隔符，含混、非 UTF-8 或不是分隔表的内容明确拒绝。XLS 不支持迷你工作簿流和公式；XLSX 与 XLS 明确选择工作表和表头。每份最多 2 MiB，总原始文件最多 8 MiB，16 条来源、32 份点表、8 份 CAD，总行数最多 2000。格式由内容解析验证，扩展名不构成支持证明。CAD 为可选原始附件；未转换/定位时仍可生成卡片监控，底图使用既有 CAD 编辑器显式核对单位和范围，不谎称附件已转换。
 
 DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核对图层/范围/单位后转换为正式画面底图，并从同工程设备目录拖放或按坐标定位。无需下载后再次上传；原件读取沿既有 `project.export` 权限。`generationInputCurrent` 表示来源输入与生成基线仍一致，区别于同时比较草稿行版本的 `generationCurrent`；画面人工编辑后可以继续预览，不因此被迫重复生成点表。CAD 场景及更新/克隆规则见 [DXF 工作流](../../../screens/v1/CAD工作流.md)。
 

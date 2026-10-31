@@ -133,7 +133,7 @@ private slots:
         if (mutation == "waveform-kind") point["waveform"] = QJsonObject{{"type", "sine"}, {"periodMs", 2000}, {"amplitude", 1}};
         if (mutation == "waveform-range") point["waveform"] = QJsonObject{{"type", "toggle"}, {"periodMs", 0}};
         if (mutation == "unknown-type") point["typeId"] = 255;
-        if (mutation == "point-capacity") { while (points.size() <= 1024) points.append(point); }
+        if (mutation == "point-capacity") { while (points.size() <= 2048) points.append(point); }
         if (mutation == "bad-model" || mutation == "mms-q-mismatch") {
             auto mms = devices[1].toObject();
             if (mutation == "bad-model") mms["model"] = "missing.scd";
@@ -143,6 +143,15 @@ private slots:
         points[0] = point; device["points"] = points; devices[0] = device; object["devices"] = devices;
         QVERIFY(write(configuration, object)); SimulatorConfig config; QString error;
         QVERIFY2(!loadConfig(configuration, &config, &error), qPrintable(mutation)); QVERIFY(!error.isEmpty());
+    }
+    void largeDeviceBoundaries() {
+        auto object=example();auto device=object.value("devices").toArray().first().toObject();
+        const auto original=device.value("points").toArray().first().toObject();
+        QJsonArray points;
+        for(int i=1;i<=2049;++i){auto point=original;point["id"]=QStringLiteral("simulation.%1").arg(i);point["ioa"]=i;points.append(point);
+            if(i==1252||i==2048||i==2049){device["points"]=points;object["devices"]=QJsonArray{device};QVERIFY(write(configuration,object));SimulatorConfig config;QString error;
+                const bool valid=loadConfig(configuration,&config,&error);if(i<=2048){QVERIFY2(valid,qPrintable(error));QCOMPARE(config.devices.front().points.size(),i);}else{QVERIFY(!valid);QVERIFY(error.contains("capacity"));}}
+        }
     }
     void scenariosAndWaveforms() {
         QVERIFY(write(configuration, example())); SimulatorConfig config; QString error;

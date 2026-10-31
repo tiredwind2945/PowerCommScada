@@ -147,15 +147,15 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         point.unit = sourcePoint.unit;
         model.points.append(std::move(point));
     }
-    QJsonObject extension;
-    const auto forwardingFailure=appendForwardingProjection(source,targetNodeId,&model,&extension);
+    QJsonObject extension, evExtension;
+    const auto forwardingFailure=appendForwardingProjection(source,targetNodeId,&model,&extension,&evExtension);
     if(!forwardingFailure.isEmpty())return {{},forwardingFailure};
     if(!targetNodeId.isEmpty()&&model.channels.isEmpty())return {{},QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
     auto encoded = ProjectModelJsonCodec::encode(model);
     if (!encoded || encoded.value().size() > 8 * 1024 * 1024)
         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
-    if(!extension.isEmpty()){
-        auto json=QJsonDocument::fromJson(encoded.value()).object();json["scadaDerivedInputs"]=extension;
+    if(!extension.isEmpty()||!evExtension.isEmpty()){
+        auto json=QJsonDocument::fromJson(encoded.value()).object();if(!extension.isEmpty())json["scadaDerivedInputs"]=extension;if(!evExtension.isEmpty())json["ev8000Outputs"]=evExtension;
         encoded=AppResult<QByteArray>::success(QJsonDocument(json).toJson(QJsonDocument::Compact));
     }
     const FrameworkAppRuntimeModelValidator validator;

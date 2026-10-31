@@ -151,6 +151,9 @@ test("shared IEC104 boundaries reject invalid input before HTTP and preserve val
   assert.equal(calls.length, 0);
   assert.deepEqual(await client.iec104Preview(body), {preview: true});
   assert.deepEqual(calls, [{path: "/api/v1/config/iec104-preview", body}]);
+  const acquisition = {remotePort: 2404, remoteCommonAddress: 1, acquisitionOnly: true, pointsCsv: 'id,name,type,inputIoa'};
+  assert.deepEqual(await client.iec104Preview(acquisition), {preview: true});
+  assert.deepEqual(calls[1], {path: "/api/v1/config/iec104-preview", body: acquisition});
 });
 
 test("polling pages and unchanged revisions never download the complete project", async () => {
@@ -324,4 +327,14 @@ test("queue exports and recovery preserve exact cursors and authenticated CAS en
   assert.deepEqual(calls[3].body, disposition);
   assert.equal(calls[4].path, `/api/v1/config/history/${cursor}`);
   assert.deepEqual(calls[5].body, restore);
+});
+
+test('patrol preview validates its own UDP port and station while preserving explicit point indexes', async () => {
+  const calls=[];
+  const client=createManagementClient('token',async(path,options)=>{calls.push({path,body:JSON.parse(options.body)});return json({data:{project:{schemaVersion:6}}});});
+  const body={remoteAddress:'127.0.0.1',remotePort:2404,remoteCommonAddress:1,udpForward:true,udpRemoteAddress:'127.0.0.1',udpRemotePort:9300,stationId:0,pointsCsv:'id,name,type,inputIoa,monitorIndex\np1,point,1,10,55'};
+  await assert.rejects(client.iec104Preview({...body,udpRemotePort:0}),{code:'invalid_iec104_parameters'});
+  await assert.rejects(client.iec104Preview({...body,stationId:65536}),{code:'invalid_iec104_parameters'});
+  await client.iec104Preview(body);
+  assert.deepEqual(calls,[{path:'/api/v1/config/iec104-preview',body}]);
 });

@@ -59,14 +59,14 @@ function RouteStrategyForm({draft, setDraft, disabled}) {
   </>;
 }
 
-export function MappingDraftEditor({text, revision, disabled, draft, setDraft, onChange, onFeedback, catalogs}) {
-  const [kind, setKind] = useState('bindings');
+export function MappingDraftEditor({text, revision, disabled, draft, setDraft, onChange, onFeedback, catalogs, kinds = Object.keys(MAPPING_KINDS), bindingMode, title = '绑定、映射与路由草稿'}) {
+  const [kind, setKind] = useState(kinds[0]);
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
   const parsed = useMemo(() => {try {return {project: parseMappingProject(text), error: ''};} catch (failure) {return {project: null, error: failure.message};}}, [text]);
   const project = parsed.project;
-  const page = project ? pageMappingRecords(project, kind, query, offset) : {rows: [], total: 0, offset: 0, limit: 25};
+  const page = project ? pageMappingRecords(project, kind, query, offset, 25, bindingMode) : {rows: [], total: 0, offset: 0, limit: 25};
   const conflict = mappingDraftConflict(draft, text, revision);
   const record = draft?.record;
   const editingDisabled = disabled || !project || !!conflict;
@@ -79,7 +79,7 @@ export function MappingDraftEditor({text, revision, disabled, draft, setDraft, o
 
   function start(mode, id) {
     try {
-      setDraft(mode === 'delete' ? beginMappingDeletion({text, revision, kind, id}) : beginMappingDraft({text, revision, kind, id}));
+      setDraft(mode === 'delete' ? beginMappingDeletion({text, revision, kind, id}) : beginMappingDraft({text, revision, kind, id, bindingMode}));
       setError('');
     } catch (failure) {setError(failure.message);}
   }
@@ -96,9 +96,9 @@ export function MappingDraftEditor({text, revision, disabled, draft, setDraft, o
   }
 
   return <section className="panel management-section">
-    <h2>绑定、映射与路由草稿</h2>
+    <h2>{title}</h2>
     <p>引用工程中已有的点位与通道，编辑 schema 6 配置。原值直转可使用空映射组；数值转换须选择没有输入绑定的派生目标点。写入后仍须保存、校验和应用。</p>
-    <div className="management-row-actions" role="group" aria-label="映射集合">{Object.entries(MAPPING_KINDS).map(([key, label]) => <button key={key} className={kind === key ? 'primary-button' : 'ghost-button'} aria-pressed={kind === key} onClick={() => {setKind(key); setQuery(''); setOffset(0); setError('');}}>{label}（{collection(project, key).length}）</button>)}</div>
+    <div className="management-row-actions" role="group" aria-label="映射集合">{Object.entries(MAPPING_KINDS).filter(([key]) => kinds.includes(key)).map(([key, label]) => <button key={key} className={kind === key ? 'primary-button' : 'ghost-button'} aria-pressed={kind === key} disabled={!!draft} onClick={() => {setKind(key); setQuery(''); setOffset(0); setError('');}}>{label}（{key === 'bindings' && bindingMode !== undefined ? collection(project, key).filter(item => item?.mode === bindingMode).length : collection(project, key).length}）</button>)}</div>
     {parsed.error && <p role="alert">无法使用专用编辑器：{parsed.error} 请先修正下方工程 JSON。</p>}
     <div className="management-filters"><label className="setting-field"><span>搜索 {MAPPING_KINDS[kind]}</span><input value={query} onChange={event => {setQuery(event.target.value); setOffset(0);}} placeholder="ID、名称或引用 ID"/></label>
       <div className="management-filter-actions"><button className="primary-button" disabled={editingDisabled || !!draft} onClick={() => start('create')}>新增{MAPPING_KINDS[kind]}</button><button className="ghost-button" disabled={!query} onClick={() => {setQuery(''); setOffset(0);}}>清除搜索</button></div>
@@ -121,7 +121,7 @@ export function MappingDraftEditor({text, revision, disabled, draft, setDraft, o
       <td><div className="management-row-actions"><button className="text-button" disabled={editingDisabled || !!draft || typeof item.id !== 'string' || !item.id.trim() || (kind === 'bindings' && !isEditableBinding(item, project))} onClick={() => start('edit', item.id)}>编辑</button><button className="text-button" disabled={editingDisabled || !!draft || typeof item.id !== 'string' || !item.id.trim()} onClick={() => start('delete', item.id)}>删除</button>{kind === 'bindings' && !isEditableBinding(item, project) && <small>其他协议地址使用高级 JSON 编辑</small>}</div></td>
     </tr>)}</tbody></table>{!page.rows.length && <div className="table-empty">{project ? `没有符合条件的${MAPPING_KINDS[kind]}，可以新增或清除搜索。` : '等待可编辑的 schema 6 工程。'}</div>}</div>}
     <div className="management-pager"><span>匹配 {page.total} 条 · 当前 {page.total ? page.offset + 1 : 0}～{Math.min(page.offset + page.limit, page.total)} · 每页 {page.limit} 条</span><button className="ghost-button" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>上一页</button><button className="ghost-button" disabled={page.offset + page.limit >= page.total} onClick={() => setOffset(page.offset + page.limit)}>下一页</button></div>
-    {draft && <form onSubmit={write} className="management-channel-detail">
+    {draft && kinds.includes(draft.kind) && (draft.kind !== 'bindings' || bindingMode === undefined || draft.record.mode === bindingMode) && <form onSubmit={write} className="management-channel-detail">
       <h3>{draft.mode === 'delete' ? '确认删除' : draft.mode === 'edit' ? '编辑' : '新增'}{MAPPING_KINDS[draft.kind]} · {record.id || '尚未填写 ID'}</h3>
       {draft.mode === 'delete' ? <>
         <p>将从工程编辑区删除 {record.id}。此操作不会立即改变运行服务。</p>
@@ -138,7 +138,7 @@ export function MappingDraftEditor({text, revision, disabled, draft, setDraft, o
           {draft.kind === 'mappingGroups' && <label className="setting-field"><span>映射组名称</span><input value={record.name} disabled={editingDisabled} onChange={event => patch({name: event.target.value})} required/></label>}
           {draft.kind === 'bindings' && <div className="management-binding-fields">
             <label className="setting-field"><span>绑定地址协议{draft.mode === 'edit' ? ' · 不可转换' : ''}</span><select value={record.address.type} disabled={editingDisabled || draft.mode === 'edit'} onChange={event => {setDraft(changeBindingProtocol(draft, event.target.value)); setError('');}}><option value="iec104">IEC104</option><option value="iec61850">IEC61850 MMS</option></select><small>切换新增绑定的协议会清空所选通道与地址；已有绑定保持原地址协议。</small></label>
-            {record.address.type === 'iec61850' ? <Iec61850BindingFields record={record} disabled={editingDisabled} editing={draft.mode === 'edit'} onChange={next => patch(next)}
+            {record.address.type === 'iec61850' ? <Iec61850BindingFields directionReadOnly={bindingMode !== undefined} record={record} disabled={editingDisabled} editing={draft.mode === 'edit'} onChange={next => patch(next)}
               pointField={ref('点位', 'points', 'pointId')} channelField={ref('MMS 通道', 'channels', 'channelId', channel => channel.enabled !== false && channel.protocol === 1 && channelAcceptsBinding(channel, record.mode))}
               channel={collection(project, 'channels').find(channel => channel?.id === record.channelId)}
               catalog={catalogs?.[collection(project, 'channels').find(channel => channel?.id === record.channelId)?.config?.scdResourceId]}/>
@@ -149,7 +149,7 @@ export function MappingDraftEditor({text, revision, disabled, draft, setDraft, o
             onChange={binding => patch({id: binding.id, pointId: binding.pointId, channelId: binding.channelId,
               mode: binding.direction === 'input' ? 0 : binding.direction === 'output' ? 1 : record.mode,
               enabled: binding.enabled, address: {...record.address, ioa: binding.ioa, typeId: binding.typeId}})}
-            disabled={editingDisabled} editing={draft.mode === 'edit'} identityReadOnly={{id: draft.mode === 'edit'}}
+            directionReadOnly={bindingMode !== undefined} disabled={editingDisabled} editing={draft.mode === 'edit'} identityReadOnly={{id: draft.mode === 'edit'}}
             typeIds={record.mode === 0 ? IEC104_INPUT_TYPES : IEC104_OUTPUT_TYPES} prefix="forward-binding"
             referenceFields={{point: ref('点位', 'points', 'pointId'), channel: ref('IEC104 通道', 'channels', 'channelId', channel => channel.enabled !== false && channel.protocol === 0 && channelAcceptsBinding(channel, record.mode))}}/>}
           </div>}

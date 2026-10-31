@@ -9,13 +9,16 @@ import {tmpdir} from 'node:os';
 import {join, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../hosts/forward/ForwardWorkspace.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
+const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname, new URL('../hosts/forward/ForwardWorkspace.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
   plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
-const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, ForwardWorkspace;
+const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, ForwardWorkspace;
 try {
   for (const file of compiled.outputFiles) await writeFile(join(temporary, basename(file.path).replace(/\.js$/, '.mjs')), file.text);
   ({LoginForm, PasswordForm} = await import(pathToFileURL(join(temporary, 'AppShell.mjs')).href));
   ({AcquisitionWorkbench} = await import(pathToFileURL(join(temporary, 'AcquisitionWorkbench.mjs')).href));
+  ({ConfigurationNavigation} = await import(pathToFileURL(join(temporary, 'ConfigurationNavigation.mjs')).href));
+  ({ForwardingWorkflow} = await import(pathToFileURL(join(temporary, 'ForwardingWorkflow.mjs')).href));
+  ({AcquisitionPage} = await import(pathToFileURL(join(temporary, 'AcquisitionPage.mjs')).href));
   ({default: ForwardWorkspace} = await import(pathToFileURL(join(temporary, 'ForwardWorkspace.mjs')).href));
 } finally {await rm(temporary, {recursive: true, force: true});}
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
@@ -28,10 +31,10 @@ test('one common login form keeps credentials in inputs and exposes no demo or n
   assert.match(scada, /id="username"/); assert.match(scada, /id="login-button"/); assert.doesNotMatch(scada, /管理令牌|name="token"/);
 });
 
-test('mandatory password change has no route around it and keeps existing form selectors', () => {
+test('password editing remains optional under the adopted login policy and keeps form selectors', () => {
   const markup = render(PasswordForm, {session: {minimumPasswordCharacters: 15, user: {passwordChangeRequired: true}}, busy: false, onSubmit() {}});
   assert.match(markup, /id="current-password"/); assert.match(markup, /id="new-password"/); assert.match(markup, /id="confirm-password"/); assert.match(markup, /id="save-password-button"/);
-  assert.doesNotMatch(markup, /id="back-from-password"/);
+  assert.match(markup, /id="back-from-password"/);
 });
 
 test('common acquisition workbench renders host-specific draft stage and navigation without inventing activation', () => {
@@ -46,4 +49,40 @@ test('common acquisition workbench renders host-specific draft stage and navigat
 test('Forward deep route cannot mount an unadvertised configuration module', () => {
   const markup = render(ForwardWorkspace, {session: {token: 'memory'}, context: {modules: ['acquisition']}, path: '/configuration', onNavigate() {}});
   assert.match(markup, /当前模块不可用/); assert.doesNotMatch(markup, /工程 JSON|保存草稿|校验草稿|应用草稿/);
+});
+
+ test('shared acquisition page composes actual host editors and locks scope while editing', () => {
+  for (const authority of ['本地 Forward', '中心工程']) {
+    const markup=render(AcquisitionPage,{ready:true,pending:true,contextSummary:authority,
+      renderChannels:({renderDevicePoints})=>React.createElement('div',null,'连接参数',renderDevicePoints('channel-a',{name:'设备 A'})),
+      renderPoints:({channelId,totalPoints})=>React.createElement('div',{'data-channel':channelId},totalPoints?'所有点':'实际设备点表')});
+    assert.match(markup,/disabled=""[^>]*>设备点表/);assert.match(markup,/disabled=""[^>]*>工程总点表/);
+    assert.match(markup,/data-channel="channel-a"/);assert.match(markup,/实际设备点表/);assert.match(markup,/连接参数/);
+  }
+  const empty=render(AcquisitionPage,{ready:false,renderChannels:({renderDevicePoints})=>renderDevicePoints(''),renderPoints:()=>{throw Error('unready page must not mount point editor');}});
+  assert.match(empty,/选择工程并开始编辑/);
+});
+
+
+test('shared forwarding steps lock navigation without unmounting the host form or inventing save actions', () => {
+  const markup = render(ForwardingWorkflow, {step: 1, locked: true, onStepChange() {}, children: React.createElement('input', {value: 'unsaved address', readOnly: true})});
+  assert.match(markup, /aria-current="step" disabled="">2. 源点与输出地址/);
+  assert.match(markup, /disabled="">下一步：发送策略/);
+  assert.match(markup, /unsaved address/);
+  assert.doesNotMatch(markup, /type="submit"|已生效|保存成功/);
+});
+
+
+test('configuration navigation keeps the editing section available and disables leaving it', () => {
+  const markup = render(ConfigurationNavigation, {items: [{id:'acquisition'}, {id:'forwarding'}, {id:'publication'}], current:'forwarding', pending:true, onSelect() {}});
+  assert.match(markup, /aria-current="page" aria-controls="local-configuration-forwarding">转发配置/);
+  assert.match(markup, /aria-controls="local-configuration-acquisition" disabled="">采集配置/);
+  assert.match(markup, /aria-controls="local-configuration-publication" disabled="">保存与应用/);
+});
+
+test('fixed deployment business is shown read-only on login without offering other business choices', () => {
+ const html=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'fixed',business:'auxiliary'}});
+ assert.match(html,/当前业务/);assert.match(html,/辅控系统/);assert.doesNotMatch(html,/name="business"/);
+ const unset=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'unconfigured',business:null}});
+ assert.match(unset,/尚未固定/);assert.match(unset,/name="business"/);
 });

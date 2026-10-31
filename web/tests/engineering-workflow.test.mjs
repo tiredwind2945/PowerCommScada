@@ -356,6 +356,44 @@ test('actual_unknown uses explicit reconcile only; other task states cannot reco
   await h.workflow.reconcile(unknown); h.done();
 });
 
+test('unsettled publication returns a structured original ID for authorized read-only lookup', async () => {
+  const original = 'publish-original';
+  const h = harness([
+    endpoint('GET', '/api/v1/draft-artifacts', json(artifact())),
+    endpoint('GET', '/api/v1/publication-sources', json(source())),
+    endpoint('POST', '/api/v1/publication-tasks', json({code:'PUBLICATION_UNSETTLED_TASK', relatedPublicationId:original},409)),
+    endpoint('GET', '/api/v1/publication-tasks', json(task({publicationId:original, revisionId:'older-draft', status:'actual_unknown'})), {query:{publicationId:original}})
+  ]);
+  await assert.rejects(h.workflow.prepare(prepareInput()), error => error.status===409 && error.code==='PUBLICATION_UNSETTLED_TASK' && error.relatedPublicationId===original);
+  const previous = await h.workflow.queryById(original);
+  assert.equal(previous.status,'actual_unknown');
+  assert.equal(previous.revisionId,'older-draft');
+  assert.equal(h.calls.some(call => /dispatch|reconcile/.test(call.path)),false);
+  h.done();
+});
+
+test('unsettled node artifact returns its structured original task without creating a publication', async () => {
+  const original='publish-artifact-original';
+  const h=harness([
+    endpoint('GET','/api/v1/draft-artifacts',json(artifact({artifactCurrent:false}))),
+    endpoint('POST','/api/v1/draft-artifacts',json({code:'NODE_ARTIFACT_PUBLICATION_UNSETTLED',relatedPublicationId:original},409)),
+    endpoint('GET','/api/v1/publication-tasks',json(task({publicationId:original,status:'actual_unknown'})),{query:{publicationId:original}})
+  ]);
+  await assert.rejects(h.workflow.prepare(prepareInput()),error=>error.status===409 && error.code==='NODE_ARTIFACT_PUBLICATION_UNSETTLED' && error.relatedPublicationId===original);
+  assert.equal((await h.workflow.queryById(original)).status,'actual_unknown');
+  assert.equal(h.calls.some(call=>/dispatch|reconcile/.test(call.path)),false);
+  assert.equal(h.calls.filter(call=>call.path==='/api/v1/publication-tasks'&&call.method==='POST').length,0);h.done();
+});
+
+test('read-only original task lookup rejects mismatched scope and identities', async t => {
+  for (const fields of [{projectId:'other'}, {publicationId:'wrong'}, {revisionId:'../bad'}, {nodeId:''}, {status:'not-a-status'}]) {
+    await t.test(JSON.stringify(fields), async () => {
+      const h=harness([endpoint('GET','/api/v1/publication-tasks',json(task(fields)))]);
+      await assert.rejects(h.workflow.queryById(publicationId), {status:502}); h.done();
+    });
+  }
+});
+
 test('targets follow exact cursors with one revision baseline and retain disabled channels', async () => {
   const first = [channel(1), channel(2, {nodeId: 'node-2'})];
   const second = [channel(3), channel(4, {nodeId: 'unassigned'})];

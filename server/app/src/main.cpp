@@ -1,5 +1,6 @@
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/Application.h"
+namespace powercommscada::app { int rcdInspectorMain(); }
 #include "powercommscada/app/AuthenticationComposition.h"
 
 #include <QCommandLineOption>
@@ -38,6 +39,8 @@ extern "C" void handleShutdownSignal(int)
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments() == QStringList{app.arguments().value(0), QStringLiteral("--internal-rcd-inspector")})
+        return powercommscada::app::rcdInspectorMain();
     QCoreApplication::setApplicationName(QStringLiteral("powercommscada-server"));
     QCoreApplication::setApplicationVersion(QStringLiteral(POWERCOMMSCADA_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("PowerComm"));

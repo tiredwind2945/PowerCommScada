@@ -12,7 +12,8 @@ function controllerSource() {
   if (start < 0 || end < start) throw Error('SCADA controller factory contract changed');
   // Flatten only the factory boundary for its existing white-box VM assertions;
   // production still has a scoped mount with no exported application state.
-  return `const initial = controllerInitial; const container = initial.container;
+  const navigation = fs.readFileSync(path.join(__dirname, '../../web/features/common/configuration-navigation.mjs'), 'utf8').replace(/^export /gm, '');
+  return navigation + `\nconst initial = controllerInitial; const container = initial.container;
 let ui = Object.assign({reset(){}, dispose(){}}, initial.views);
 ` + source.slice(start + opening.length, end);
 }

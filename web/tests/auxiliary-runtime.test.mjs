@@ -20,3 +20,15 @@ test('confirmed mapping identities survive reuse even when clone changes recogni
  const cloned=runtimeRows([{...records[0],equipmentId:'derived-e',slotId:'derived-s'}],{equipment:[{equipmentId:'clone-e',name:'x',slots:[{slotId:'clone-s',name:'y'}]}]},[prior]);
  assert.equal(cloned[0].mapping.slotId,'clone-s');
 });
+
+test('明确表头和字段提供地址与类型候选，歧义、空值和历史映射均不自动推断',async()=>{
+ const {suggestRuntimeMappings,runtimeMappingsHaveDuplicateAddresses}=await import('../src/engineering/auxiliary-runtime.mjs');
+ const rec={...records[0],cells:['7','113','30','℃']},file={channelId:'c',fileId:'f',sheetName:'遥信',headers:[{index:0,name:'序号'},{index:1,name:'信息体地址'},{index:2,name:'ASDU 类型'},{index:3,name:'单位'}]};
+ const sources=[{channelId:'c',files:[{fileId:'f',mapping:{}}]}],rows=runtimeRows([rec],directory,[],p=>p+'-id');
+ const suggested=suggestRuntimeMappings(rows,[rec],[file],sources);assert.equal(suggested[0].mapping.ioa,113);assert.equal(suggested[0].mapping.typeId,30);assert.equal(suggested[0].mapping.unit,'℃');
+ assert.equal(suggestRuntimeMappings(rows,[rec],[{...file,headers:file.headers.filter(h=>h.index!==1)}],sources)[0].mapping.ioa,null);
+ assert.equal(suggestRuntimeMappings(rows,[rec],[{...file,headers:[...file.headers,{index:4,name:'IOA'}]}],sources)[0].mapping.ioa,null);
+ assert.equal(suggestRuntimeMappings(rows,[{...rec,cells:['7','','30','']}],[file],sources)[0].mapping.ioa,null);
+ const saved=[{...rows[0].mapping,ioa:null,typeId:null,unit:''}];assert.deepEqual(suggestRuntimeMappings(rows,[rec],[file],sources,saved),rows);
+ assert.equal(runtimeMappingsHaveDuplicateAddresses([suggested[0],suggested[0]]),true);
+});

@@ -421,6 +421,7 @@
           "const": [
             "csv",
             "tsv",
+            "txt",
             "xlsx"
           ]
         },
@@ -599,7 +600,42 @@
               },
               "sampleRows": {
                 "type": "array",
-                "maxItems": 5
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "row": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "cells": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "plannedIoa": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777215
+                    },
+                    "ioaSource": {
+                      "enum": [
+                        "explicit",
+                        "sequence"
+                      ]
+                    },
+                    "resultIoa": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777215
+                    }
+                  },
+                  "required": [
+                    "row",
+                    "cells"
+                  ]
+                }
               },
               "sheetName": {
                 "type": "string"
@@ -608,6 +644,10 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 2000
+              },
+              "excludedRows": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [

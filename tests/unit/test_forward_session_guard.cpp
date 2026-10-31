@@ -295,6 +295,10 @@ void TestForwardSessionGuard::optionalCapabilitiesUseTheHostAndPeerIntersection_
     QTest::addColumn<QStringList>("supported");
     QTest::addColumn<QStringList>("expected");
     QTest::addColumn<bool>("admitted");
+    QTest::newRow("ev8000-point-output")
+        << QStringList{"capabilityNegotiationV1", "ev8000PointOutputV1"}
+        << QStringList{"ev8000PointOutputV1"}
+        << QStringList{"capabilityNegotiationV1", "ev8000PointOutputV1"} << true;
     QTest::newRow("explicit-derived-point-input")
         << QStringList{"capabilityNegotiationV1", "derivedPointInputV1"}
         << QStringList{"derivedPointInputV1"}

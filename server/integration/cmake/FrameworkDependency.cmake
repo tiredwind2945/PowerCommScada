@@ -43,5 +43,7 @@ function(powercomm_resolve_framework_app)
         endif()
     else()
         find_package(PowerCommApp 0.10 CONFIG REQUIRED COMPONENTS App)
+        # RCD inspection uses the separate public Data component.
+        find_package(PowerCommCore 1.5 CONFIG REQUIRED COMPONENTS Data)
     endif()
 endfunction()

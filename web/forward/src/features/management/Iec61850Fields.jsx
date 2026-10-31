@@ -80,7 +80,7 @@ export function Iec61850Fields({value, onChange, disabled, resources = [], catal
   </div>;
 }
 
-export function Iec61850BindingFields({record, onChange, disabled, editing, pointField, channelField, catalog, channel}) {
+export function Iec61850BindingFields({directionReadOnly = false, record, onChange, disabled, editing, pointField, channelField, catalog, channel}) {
   const [query, setQuery] = useState('');
   const address = record.address;
   const patch = values => onChange({...record, ...values});
@@ -88,7 +88,7 @@ export function Iec61850BindingFields({record, onChange, disabled, editing, poin
   const suggestions = catalogPointSuggestions(catalog, query, {ied: address.ied || channel?.config?.expectedIed, accessPoint: address.accessPoint || channel?.config?.defaultAccessPoint});
   return <>
     <Field label="绑定稳定 ID" value={record.id} required readOnly={editing} disabled={disabled} onChange={id => patch({id})}/>{pointField}{channelField}
-    <label className="setting-field"><span>MMS 绑定方向</span><select value={record.mode} disabled={disabled} onChange={event => {const mode = Number(event.target.value); patch({mode, channelId: '', address: {...address, access: mode}});}}><option value="0">输入 · Observe</option><option value="1">输出 · Publish</option></select></label>
+    <label className="setting-field"><span>MMS 绑定方向</span><select value={record.mode} disabled={disabled || directionReadOnly} onChange={event => {const mode = Number(event.target.value); patch({mode, channelId: '', address: {...address, access: mode}});}}><option value="0">输入 · Observe</option><option value="1">输出 · Publish</option></select></label>
     <Check label="绑定配置启用" value={record.enabled} disabled={disabled} onChange={enabled => patch({enabled})}/>
     {[['ied', '绑定 IED'], ['accessPoint', '绑定 AccessPoint'], ['domain', '绑定 MMS domain'], ['valueReference', 'MMS 值引用'], ['qualityReference', 'MMS 品质引用 · 可空'], ['timestampReference', 'MMS 时标引用 · 可空']].map(([key, label]) => <Field key={key} label={label} value={address[key]} required={['domain', 'valueReference'].includes(key) || (record.mode === 1 && ['ied', 'accessPoint'].includes(key))} disabled={disabled} onChange={result => patchAddress({[key]: result})}/>)}
     <p>输入的 IED / AccessPoint 留空时使用 Client 默认值；输出须显式填写。访问语义固定为{record.mode === 0 ? ' Observe' : ' Publish'}，不用于遥控。品质和时标引用须指向 Quality / Timestamp 字段。</p>

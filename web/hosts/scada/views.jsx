@@ -1,3 +1,4 @@
+import '../../features/common/configuration-navigation.css';
 import {PublicationBatchEditor} from '../../features/publication/PublicationBatchEditor.jsx';
 import {EquipmentPlacement} from '../../src/engineering/EquipmentPlacement.jsx';
 import {ProjectSetup} from '../../src/engineering/ProjectSetup.jsx';

@@ -71,6 +71,8 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::create(const Publica
     const auto actor=session.success->user.userId;const auto request=publicationBatchRequestDigest(r,actor);const auto existing=prior(db,r.projectId,r.operationId,actor,request);if(!existing)return fail(existing.error());if(existing.value()){db.rollback();return R::success(*existing.value());}
     if(projectVersion!=r.expectedProjectRowVersion)return reject("PUBLICATION_BATCH_PROJECT_CONFLICT");
     const auto authority=MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(db,r.projectId,scopeActor(session),activate);if(!authority)return fail(authority.error());
+    if(!execute(q,"SELECT publication_id FROM project_publication_tasks WHERE project_id=? AND task_status IN ('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') LIMIT 1 FOR UPDATE",{r.projectId}))return fail(storage<void>(q.lastError()).error());
+    if(q.next())return reject("PUBLICATION_BATCH_UNSETTLED_TASK");q.finish();
     if(!execute(q,"SELECT project_id,revision_status,row_version FROM project_revisions WHERE revision_id=? FOR UPDATE",{r.revisionId})||!q.next()||q.value(0).toString()!=r.projectId||q.value(1).toString()!=u"draft"||q.value(2).toULongLong()!=r.expectedRevisionRowVersion)return reject("PUBLICATION_BATCH_SOURCE_CONFLICT");q.finish();
     if(!execute(q,"SELECT batch_id FROM project_publication_batches WHERE project_id=? AND batch_status<>'ready' LIMIT 1 FOR UPDATE",{r.projectId}))return fail(storage<void>(q.lastError()).error());if(q.next())return reject("PUBLICATION_BATCH_PROJECT_BUSY");q.finish();
     const auto owners=authoritativePublicationNodes(db,r.projectId,r.revisionId);if(!owners)return fail(owners.error());QSet<QString> selected;QString previous;for(const auto &n:r.nodes){if(!n.artifactRowVersion||n.nodeId<=previous)return reject("PUBLICATION_BATCH_NODE_SET_INVALID");selected.insert(n.nodeId);previous=n.nodeId;}if(selected!=owners.value())return reject("PUBLICATION_BATCH_NODE_SET_MISMATCH");
@@ -92,6 +94,10 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::command(const Public
     const auto old=prior(db,r.projectId,r.operationId,session.success->user.userId,sha);if(!old)return fail(old.error());if(old.value()){db.rollback();return R::success(*old.value());}
     const auto loaded=read(db,r.projectId,r.batchId,true);if(!loaded)return fail(loaded.error());if(!loaded.value())return reject("PUBLICATION_BATCH_NOT_FOUND");auto b=*loaded.value();if(b.rowVersion!=r.expectedBatchRowVersion||b.initiatedBy!=session.success->user.userId||!publicationBatchAuthorized(session,b.projectId,b.expectedActualRevision.isEmpty()))return reject("PUBLICATION_BATCH_CAS_OR_ACTOR_CONFLICT");
     const auto authority=MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(db,b.projectId,scopeActor(session),b.expectedActualRevision.isEmpty());if(!authority)return fail(authority.error());
+    if(r.action==u"begin"){
+        if(!execute(q,"SELECT t.publication_id FROM project_publication_tasks t LEFT JOIN project_publication_batch_nodes n ON n.publication_id=t.publication_id WHERE t.project_id=? AND t.task_status IN ('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') AND (n.batch_id IS NULL OR n.batch_id<>?) LIMIT 1 FOR UPDATE",{b.projectId,b.batchId}))return fail(storage<void>(q.lastError()).error());
+        if(q.next())return reject("PUBLICATION_BATCH_UNSETTLED_TASK");q.finish();
+    }
     auto *member=static_cast<PublicationBatchNode*>(nullptr);for(auto &n:b.nodes)if(n.task.nodeId==r.nodeId)member=&n;
     if(r.action==u"begin") {if(b.status!=u"pending_authorization"&&b.status!=u"blocked"&&b.status!=u"applying"&&b.status!=u"committed_waiting_ready"&&b.status!=u"ready")return reject("PUBLICATION_BATCH_BEGIN_INVALID");
         const bool reconcileReady=b.status==u"ready"&&r.proof["mode"]==QJsonValue("reconcile");

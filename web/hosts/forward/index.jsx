@@ -1,13 +1,13 @@
 import ForwardWorkspace from './ForwardWorkspace.jsx';
 
 export const navigation = [
-  {id: 'home', label: '运行总览', path: '/', module: 'localRuntime'},
-  {id: 'acquisition', label: '采集通道', path: '/acquisition', module: 'acquisition'},
-  {id: 'points', label: '点位查询', path: '/points', module: 'points'},
-  {id: 'forwarding', label: '转发通道', path: '/forwarding', module: 'forwarding'},
-  {id: 'status', label: '通信维护', path: '/communication', module: 'communication'},
-  {id: 'logs', label: '日志与审计', path: '/logs', module: 'localLogs'},
-  {id: 'settings', label: '配置管理', path: '/configuration', module: 'configuration'},
+  {id: 'home', group: 'runtime', label: '运行总览', path: '/', module: 'localRuntime'},
+  {id: 'acquisition', group: 'runtime', label: '采集通道', path: '/acquisition', module: 'acquisition'},
+  {id: 'points', group: 'runtime', label: '点位查询', path: '/points', module: 'points'},
+  {id: 'forwarding', group: 'runtime', label: '转发通道', path: '/forwarding', module: 'forwarding'},
+  {id: 'status', group: 'maintenance', label: '通信维护', path: '/communication', module: 'communication'},
+  {id: 'logs', group: 'maintenance', label: '日志与审计', path: '/logs', module: 'localLogs'},
+  {id: 'settings', group: 'configuration', label: '配置管理', path: '/configuration', module: 'configuration'},
 ];
 
 export default Object.freeze({

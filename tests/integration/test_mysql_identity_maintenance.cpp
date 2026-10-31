@@ -8,6 +8,8 @@
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
+#include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
 #include "powercommscada/project/ProjectRevision.h"
 
 #include <QCryptographicHash>
@@ -22,6 +24,8 @@
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <atomic>
+#include <future>
+#include <thread>
 
 using namespace powercommscada;
 using namespace powercommscada::persistence::mysql;
@@ -141,6 +145,7 @@ private slots:
     void initTestCase();
     void leaseCasRecoveryAndAuditRollback();
     void publicationTransitionAndInterruptedRecoveryAreAuditedAtomically();
+    void unsettledPublicationBlocksOtherTasksAcrossConnections();
     void committedScopeGraphLoaderFailureNeverReopensOldView();
     void heldPasswordJobKeepsNativeSqlLeaseProofCurrent();
     void heldPasswordJobRejectsNativeLeaseLossWithoutRevival();
@@ -396,6 +401,68 @@ void TestMySqlIdentityMaintenance::heldPasswordJobRejectsNativeLeaseLossWithoutR
     QCOMPARE(worker->submit(identity::AuthenticationRequest{}).status,identity::AuthenticationSubmitStatus::NotRunning);
 }
 
+void TestMySqlIdentityMaintenance::unsettledPublicationBlocksOtherTasksAcrossConnections() {
+    using Status = project::PublicationTaskStatus;
+    SqlFixture fixture(m_config, m_password); QVERIFY(fixture.db.isOpen()); QSqlQuery sql(fixture.db);
+    const QByteArray model("{\"schemaVersion\":6,\"channels\":[]}");
+    const auto digest = QCryptographicHash::hash(model, QCryptographicHash::Sha256).toHex();
+    const auto seedProject = [&](const QString &projectId, const QString &revisionId) {
+        sql.prepare("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES(?,?,'pending_activation',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(projectId); sql.addBindValue(projectId); if (!sql.exec()) return false;
+        sql.prepare("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES(?,?,1,'draft','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(revisionId); sql.addBindValue(projectId); if (!sql.exec()) return false;
+        sql.prepare("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES(?,'gate-node',1,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(revisionId); sql.addBindValue(model); sql.addBindValue(digest); return sql.exec();
+    };
+    const auto seedTask = [&](const QString &id, const QString &projectId, const QString &revisionId, const QString &status) {
+        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES(?,?,?,'gate-node','gate-user','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(id); sql.addBindValue(projectId); sql.addBindValue(revisionId); sql.addBindValue(digest); sql.addBindValue(status); return sql.exec();
+    };
+    QVERIFY(seedProject("gate-unknown-project", "gate-unknown-draft"));
+    QVERIFY(seedTask("gate-unknown", "gate-unknown-project", "gate-unknown-draft", "actual_unknown"));
+    QVERIFY(seedTask("gate-pending", "gate-unknown-project", "gate-unknown-draft", "pending_authorization"));
+    auto first = MySqlPublicationTaskRepository::connect(m_config, m_password); QVERIFY(first);
+    auto second = MySqlPublicationTaskRepository::connect(m_config, m_password); QVERIFY(second);
+    project::PublicationTaskCreationRequest request;
+    request.publicationId="gate-new"; request.projectId="gate-unknown-project"; request.revisionId="gate-unknown-draft";
+    request.nodeId="gate-node"; request.sourceRowVersion=1; request.artifactRowVersion=1; request.activationRequired=true;
+    const auto blockedCreate = second.value()->createPendingFromStored(request, u"gate-user");
+    QVERIFY(!blockedCreate); QCOMPARE(blockedCreate.error().diagnosticCode, QString("PUBLICATION_UNSETTLED_TASK/gate-unknown"));
+    QVERIFY(blockedCreate.error().userMessage.contains("gate-unknown"));
+    const auto blockedDispatch = first.value()->transition(u"gate-pending", Status::PendingAuthorization, Status::Preparing, 1);
+    QVERIFY(!blockedDispatch); QCOMPARE(blockedDispatch.error().diagnosticCode, QString("PUBLICATION_UNSETTLED_TASK/gate-unknown"));
+    auto original = second.value()->find(u"gate-unknown"); QVERIFY(original && original.value());
+    QCOMPARE(original.value()->status, Status::ActualUnknown);
+    auto artifacts = MySqlNodeRuntimeArtifactRepository::connect(m_config, m_password); QVERIFY(artifacts);
+    project::NodeDraftRuntimeModel replacement;
+    replacement.projectId="gate-unknown-project"; replacement.revisionId="gate-unknown-draft";
+    replacement.nodeId="gate-node"; replacement.sourceRowVersion=1;
+    replacement.modelJson=model; replacement.modelSha256=digest;
+    const auto refused = artifacts.value()->saveFromDraft(replacement, 1);
+    QVERIFY(!refused); QCOMPARE(refused.error().diagnosticCode, QString("NODE_ARTIFACT_PUBLICATION_UNSETTLED/gate-unknown"));
+    auto retained=artifacts.value()->find(u"gate-unknown-draft",u"gate-node"); QVERIFY(retained && retained.value());
+    QCOMPARE(retained.value()->rowVersion,quint64(1)); QCOMPARE(retained.value()->modelSha256,digest);
+
+    // Concurrent attempts in an unrelated project use separate database
+    // connections. Exactly one may leave the inert pending state.
+    QVERIFY(seedProject("gate-race-project", "gate-race-draft"));
+    QVERIFY(seedTask("gate-race-a", "gate-race-project", "gate-race-draft", "pending_authorization"));
+    QVERIFY(seedTask("gate-race-b", "gate-race-project", "gate-race-draft", "pending_authorization"));
+    std::atomic_int ready{0};
+    auto attempt = [&](const QString &id) {
+        auto tasks = MySqlPublicationTaskRepository::connect(m_config, m_password);
+        ++ready; while (ready.load() < 2) std::this_thread::yield();
+        if (!tasks) return QStringLiteral("CONNECT_FAILED");
+        const auto result = tasks.value()->transition(id, Status::PendingAuthorization, Status::Preparing, 1);
+        return result ? QStringLiteral("OK") : result.error().diagnosticCode;
+    };
+    auto a=std::async(std::launch::async, attempt, QString("gate-race-a"));
+    auto b=std::async(std::launch::async, attempt, QString("gate-race-b"));
+    const auto ar=a.get(), br=b.get();
+    QVERIFY2((ar=="OK" && br=="PUBLICATION_UNSETTLED_TASK/gate-race-a") ||
+             (br=="OK" && ar=="PUBLICATION_UNSETTLED_TASK/gate-race-b"), qPrintable(ar+" / "+br));
+}
+
 void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAreAuditedAtomically() {
     using Status = project::PublicationTaskStatus;
     SqlFixture fixture(m_config, m_password); QVERIFY(fixture.db.isOpen()); QSqlQuery sql(fixture.db);
@@ -408,7 +475,7 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
     sql.addBindValue(runtimeModel); sql.addBindValue(digest); QVERIFY(sql.exec());
     // Stored task fixtures exercise persistence and restart reconciliation only;
     // no Forward node is contacted or configuration activated.
-    for (const auto &entry : QList<QPair<QString, QString>>{{"maintenance-transition", "pending_authorization"}, {"maintenance-before", "prepared"}, {"maintenance-after", "activating"}}) {
+    for (const auto &entry : QList<QPair<QString, QString>>{{"maintenance-transition", "pending_authorization"}}) {
         sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES(?,'maintenance-publication','maintenance-draft','maintenance-node','original-initiator','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
         sql.addBindValue(entry.first); sql.addBindValue(digest); sql.addBindValue(entry.second); QVERIFY(sql.exec());
     }
@@ -421,6 +488,11 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
     QVERIFY(sql.exec("DROP TRIGGER deny_publication_audit"));
     auto transitioned = tasks->transition(u"maintenance-transition", Status::PendingAuthorization, Status::Preparing, 1);
     QVERIFY(transitioned); QCOMPARE(transitioned.value().rowVersion, quint64(2));
+    // Recovery must also handle overlapping states left by older versions.
+    for (const auto &entry : QList<QPair<QString, QString>>{{"maintenance-before", "prepared"}, {"maintenance-after", "activating"}}) {
+        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES(?,'maintenance-publication','maintenance-draft','maintenance-node','original-initiator','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(entry.first); sql.addBindValue(digest); sql.addBindValue(entry.second); QVERIFY(sql.exec());
+    }
     QVERIFY(sql.exec("CREATE TRIGGER deny_publication_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit unavailable'"));
     QVERIFY(!tasks->reconcileInterrupted());
     auto before = tasks->find(u"maintenance-before"); auto after = tasks->find(u"maintenance-after"); unchanged = tasks->find(u"maintenance-transition");
@@ -455,6 +527,11 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
     sql.prepare("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES('maintenance-baseline','maintenance-node',1,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
     sql.addBindValue(baselineModel); sql.addBindValue(baselineDigest); QVERIFY(sql.exec());
     QVERIFY(sql.exec("UPDATE projects SET project_status='active',active_revision_id='maintenance-baseline',row_version=2,updated_at=UTC_TIMESTAMP(6) WHERE project_id='maintenance-publication'"));
+    // The legacy-baseline fixture must have the same persistent security
+    // graph that startup creates for an already active project.
+    auto scope = MySqlEquipmentScopeRepository::connect(m_config, m_password); QVERIFY(scope);
+    const auto baselineGraphs = scope.value()->loadAllCurrent();
+    QVERIFY2(baselineGraphs, baselineGraphs ? "" : qPrintable(baselineGraphs.error().diagnosticCode));
     sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES('maintenance-observed','maintenance-publication','maintenance-draft','maintenance-node','original-initiator','maintenance-baseline',1,1,?,0,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
     sql.addBindValue(digest); QVERIFY(sql.exec());
     QVERIFY(sql.exec("CREATE TRIGGER deny_publication_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit unavailable'"));

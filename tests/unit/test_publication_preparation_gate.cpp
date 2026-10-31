@@ -142,11 +142,19 @@ class TestPublicationPreparationGate : public QObject
 private slots:
     void acceptsCurrentSourceAndSession();
     void derivedModelRequiresBothDeclaredAndNegotiatedCapability();
+    void ev8000ModelRequiresBothDeclaredAndNegotiatedCapability();
     void reconciliationRequiresCurrentPermissionAndCapability();
     void requiresReplacementCapabilityAtEveryPhase();
     void rejectsChangedSessionAndPermissions();
     void rejectsNodeAndSourceChanges();
 };
+
+void TestPublicationPreparationGate::ev8000ModelRequiresBothDeclaredAndNegotiatedCapability()
+{
+    FakeTasks tasks;auto json=QJsonDocument::fromJson(tasks.current.artifact.modelJson).object();json["ev8000Outputs"]=QJsonObject{{"schemaVersion",1}};tasks.current.artifact.modelJson=QJsonDocument(json).toJson(QJsonDocument::Compact);tasks.current.artifact.modelSha256=QCryptographicHash::hash(tasks.current.artifact.modelJson,QCryptographicHash::Sha256).toHex();tasks.current.task.modelSha256=tasks.current.artifact.modelSha256;
+    project::PublicationPreparationGate gate(tasks);auto node=nodeSession();auto declared=capabilities;declared.insert("ev8000PointOutputV1");
+    auto result=gate.authorize(QStringLiteral("publication-1"),session(),node,declared,now);QVERIFY(!result);QCOMPARE(result.error().diagnosticCode,QStringLiteral("PUBLICATION_NODE_EV8000_CAPABILITY_MISMATCH"));node.negotiatedCapabilities.insert("ev8000PointOutputV1");QVERIFY(!gate.authorize(QStringLiteral("publication-1"),session(),node,capabilities,now));result=gate.authorize(QStringLiteral("publication-1"),session(),node,declared,now);QVERIFY(result);QVERIFY(result.value().publication.requiredCapabilities.contains("ev8000PointOutputV1"));
+}
 
 void TestPublicationPreparationGate::derivedModelRequiresBothDeclaredAndNegotiatedCapability()
 {

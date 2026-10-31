@@ -237,8 +237,14 @@ private slots:
     {
         auto outside = parts(header() + dataRow(5, "p1", 10)); outside[4].data.replace("</row></sheetData>", inlineCell("H5", "outside") + "</row></sheetData>");
         const auto result = XlsxPointTable::build(request(outside)); QVERIFY(!result.valid); QVERIFY(codes(result).contains("ROW_COLUMN_COUNT"));
+        auto spaces = parts(header() + dataRow(5, "p1", 10)); spaces[4].data.replace("</row></sheetData>", inlineCell("H5", "  ") + "</row></sheetData>");
+        const auto whitespace = XlsxPointTable::build(request(spaces)); QVERIFY2(whitespace.valid, qPrintable(whitespace.message)); QVERIFY(!codes(whitespace).contains("ROW_COLUMN_COUNT"));
         auto tooWide = parts(header() + dataRow(5, "p1", 10)); tooWide[4].data.replace("</row></sheetData>", inlineCell("BM5", "wide") + "</row></sheetData>");
         QCOMPARE(XlsxPointTable::build(request(tooWide)).code, QString("COLUMN_LIMIT_EXCEEDED"));
+        auto styled = parts(header() + dataRow(5, "p1", 10)); styled[4].data.replace("</row></sheetData>", "<c r=\"EB5\" s=\"0\"/></row></sheetData>");
+        QVERIFY(XlsxPointTable::build(request(styled)).valid);
+        styled[4].data.replace("<c r=\"EB5\" s=\"0\"/>", "<c r=\"EB5\" s=\"0\"><v>1</v></c>");
+        QCOMPARE(XlsxPointTable::build(request(styled)).code, QString("COLUMN_LIMIT_EXCEEDED"));
         auto field = parts(header() + dataRow(5, QByteArray(2048, 'x'), 10)); QVERIFY(XlsxPointTable::build(request(field)).valid);
         field = parts(header() + dataRow(5, QByteArray(2049, 'x'), 10)); QCOMPARE(XlsxPointTable::build(request(field)).code, QString("FIELD_TOO_LONG"));
         auto duplicate = parts(header() + dataRow(5, "p1", 10) + dataRow(5, "p2", 11));

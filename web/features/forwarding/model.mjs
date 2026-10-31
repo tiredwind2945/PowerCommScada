@@ -28,7 +28,7 @@ export function createMapping(destination, point, index = 0) {
   const integerAnalog = point.type === 'analog' && (point.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point.inputs?.find(input => input.enabled)?.typeId));
   const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? 30 : point.type === 'double_point' ? 31 : integerAnalog ? 35 : 36}} :
     destination.protocol === 'modbusTcpServer' ? {modbusAddress: {unitId: destination.modbusTcpServer.defaultUnitId, table: point.type === 'single_point' ? 'discreteInput' : 'inputRegister', offset: index * 4, valueEncoding: point.type === 'single_point' ? 'boolean' : point.type === 'double_point' ? 'uint16' : integerAnalog ? 'int16' : 'float64', registerCount: point.type === 'single_point' || point.type === 'double_point' || integerAnalog ? 1 : 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}} :
-      {udpAddress: {key: point.id}};
+      {udpAddress: {key: point.id, ...(destination.udpSender?.payloadProfileId === 'ev8000.point.v1' ? {monitorIndex: 0} : {})}};
   const mapping = {mappingId: newStableId('mapping'), destinationId: destination.destinationId, sourcePointId: point.id, expectedPointType: point.type, enabled: true, operation: 'direct', scale: 1, offset: 0, ...address};
   if(point.sourceKind==='calculated')mapping.sourceKind='calculated';
   if (!mappingCanRun(mapping, destination)) mapping.enabled = false;
@@ -78,7 +78,10 @@ export function validateConfiguration(value) {
     let configValid = false;
     if (destination.protocol === 'iec104Server') configValid = exact(config, ['listenAddress', 'port', 'commonAddress', 'maximumConnections', 'independentSessions', 'interrogationEnabled', 'clockSynchronizationEnabled', 'stationTimeZone']) && literalIp(config.listenAddress) && integer(config.port, 1, 65535) && integer(config.commonAddress, 1, 65535) && integer(config.maximumConnections, 1, 64) && typeof config.independentSessions === 'boolean' && typeof config.interrogationEnabled === 'boolean' && config.clockSynchronizationEnabled === false && text(config.stationTimeZone, 128);
     if (destination.protocol === 'modbusTcpServer') configValid = exact(config, ['listenAddress', 'port', 'defaultUnitId', 'maximumConnections', 'writePolicy']) && literalIp(config.listenAddress) && integer(config.port, 1, 65535) && integer(config.defaultUnitId, 1, 247) && integer(config.maximumConnections, 1, 64) && config.writePolicy === 'reject';
-    if (destination.protocol === 'udpSender') configValid = exact(config, ['remoteAddress', 'remotePort', 'localAddress', 'localPort', 'payloadProfileId', 'maximumDatagramBytes', 'batchWindowMs', 'maximumPointsPerBatch', 'ackMode', 'ackTimeoutMs', 'maximumRetries', 'maximumPendingBatches']) && literalIp(config.remoteAddress) && integer(config.remotePort, 1, 65535) && literalIp(config.localAddress) && integer(config.localPort, 0, 65535) && config.payloadProfileId === 'powercomm.point.v1' && integer(config.maximumDatagramBytes, 256, 65507) && integer(config.batchWindowMs, 0, 1000) && integer(config.maximumPointsPerBatch, 1, 512) && ['none', 'required'].includes(config.ackMode) && integer(config.ackTimeoutMs, 100, 60000) && integer(config.maximumRetries, 0, 10) && integer(config.maximumPendingBatches, 1, 4096);
+    if (destination.protocol === 'udpSender') {
+      const patrol = config?.payloadProfileId === 'ev8000.point.v1';
+      configValid = exact(config, ['remoteAddress', 'remotePort', 'localAddress', 'localPort', 'payloadProfileId', 'maximumDatagramBytes', 'batchWindowMs', 'maximumPointsPerBatch', 'ackMode', 'ackTimeoutMs', 'maximumRetries', 'maximumPendingBatches', ...(patrol ? ['stationId', 'timestampZone', 'missingSourceTime'] : [])]) && literalIp(config.remoteAddress) && integer(config.remotePort, 1, 65535) && literalIp(config.localAddress) && integer(config.localPort, 0, 65535) && (config.payloadProfileId === 'powercomm.point.v1' || patrol && integer(config.stationId, 0, 65535) && text(config.timestampZone, 128) && ['sendTime', 'reject'].includes(config.missingSourceTime) && config.ackMode === 'none' && destination.qualityLossPolicy === 'allowWithDiagnostic') && integer(config.maximumDatagramBytes, 256, 65507) && integer(config.batchWindowMs, 0, 1000) && integer(config.maximumPointsPerBatch, 1, 512) && ['none', 'required'].includes(config.ackMode) && integer(config.ackTimeoutMs, 100, 60000) && integer(config.maximumRetries, 0, 10) && integer(config.maximumPendingBatches, 1, 4096);
+    }
     if (!configValid) errors.push(`${prefix}：协议连接参数无效；控制与写入保持关闭。`);
     if (destination.nodeId && configValid) {
       const key = destination.protocol === 'udpSender' ? `${destination.nodeId}/udp/${config.localAddress}/${config.localPort}` : `${destination.nodeId}/tcp/${config.listenAddress}/${config.port}`;
@@ -98,7 +101,7 @@ export function validateConfiguration(value) {
     if (mappings.has(mapping.mappingId)) errors.push('映射稳定身份重复。');
     mappings.add(mapping.mappingId);
     counts.set(destination.destinationId, (counts.get(destination.destinationId) || 0) + 1);
-    if (counts.get(destination.destinationId) > 512) errors.push(`${destination.name}：映射超过 512 个。`);
+    if (counts.get(destination.destinationId) > 2048) errors.push(`${destination.name}：映射超过 2048 个。`);
     if (mapping.operation === 'boolInvert' && mapping.expectedPointType !== 'single_point' || mapping.operation === 'scaleOffset' && mapping.expectedPointType !== 'analog' || mapping.operation !== 'scaleOffset' && (mapping.scale !== 1 || mapping.offset !== 0)) errors.push('转换必须符合源点类型；直接映射与单点取反保持比例 1、偏移 0。');
     const address = mapping[addressKey];
     if (destination.protocol === 'iec104Server') {
@@ -111,8 +114,14 @@ export function validateConfiguration(value) {
       const compatible = mapping.expectedPointType === 'single_point' ? address?.valueEncoding === 'boolean' : mapping.expectedPointType === 'double_point' ? address?.valueEncoding === 'uint16' : ['int16', 'int32', 'float64'].includes(address?.valueEncoding);
       if (!exact(address, ['unitId', 'table', 'offset', 'valueEncoding', 'registerCount', 'wordOrder', 'byteOrder']) || !integer(address.unitId, 1, 247) || !['coil', 'discreteInput', 'inputRegister', 'holdingRegister'].includes(address.table) || !integer(address.offset, 0, 65535) || !Object.hasOwn(widths, address.valueEncoding) || address.registerCount !== widths[address.valueEncoding] || address.offset + address.registerCount > 65536 || !['mostSignificantFirst', 'leastSignificantFirst'].includes(address.wordOrder) || !['bigEndian', 'littleEndian'].includes(address.byteOrder) || !compatible || bit && address.valueEncoding !== 'boolean' || mapping.operation === 'scaleOffset' && address.valueEncoding !== 'float64') errors.push('Modbus 表、编码、寄存器宽度或范围与源类型不匹配。');
       else for (let index = address.offset; index < address.offset + address.registerCount; index++) { const key = `${destination.destinationId}/${address.unitId}/${address.table}/${index}`; if (addresses.has(key)) errors.push('同目标 Modbus 地址范围重叠。'); addresses.set(key, mapping.mappingId); }
-    } else if (!exact(address, ['key']) || !text(address.key, 128)) errors.push('UDP 输出键无效。');
-    else { const key = `${destination.destinationId}/udp/${address.key}`; if (addresses.has(key)) errors.push('同目标 UDP 输出键重复。'); addresses.set(key, mapping.mappingId); }
+    } else {
+      const patrol = destination.udpSender.payloadProfileId === 'ev8000.point.v1';
+      if (!exact(address, ['key', ...(patrol ? ['monitorIndex'] : [])]) || !text(address.key, 128) || patrol && (!integer(address.monitorIndex, 0, 65535) || !['single_point', 'analog'].includes(mapping.expectedPointType) || mapping.operation !== 'direct')) errors.push('UDP 输出键或巡视监控索引、点类型无效。');
+      else {
+        const key = `${destination.destinationId}/udp/${address.key}`; if (addresses.has(key)) errors.push('同目标 UDP 输出键重复。'); addresses.set(key, mapping.mappingId);
+        if (patrol) {const indexKey = `${destination.destinationId}/monitor/${address.monitorIndex}`; if (addresses.has(indexKey)) errors.push('同目标巡视监控索引重复。'); addresses.set(indexKey, mapping.mappingId);}
+      }
+    }
   }
   if (new TextEncoder().encode(JSON.stringify(value)).length > 2 * 1024 * 1024) errors.push('转发配置超过 2 MiB。');
   return [...new Set(errors)];

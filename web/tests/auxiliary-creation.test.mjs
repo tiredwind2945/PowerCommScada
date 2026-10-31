@@ -12,8 +12,9 @@ test('real preparation preserves source and file identity and only uses a unique
  const input=await prepareAuxiliaryInput({...options,nodeIds:['node-1']});assert.equal(input.sources[0].channelId,source.id);assert.equal(input.sources[0].nodeId,'node-1');assert.equal(input.sources[0].remoteAddress,'');assert.equal(input.sources[0].commonAddress,0);assert.equal(input.sources[0].files[0].contentBase64,undefined);
  assert.equal((await prepareAuxiliaryInput({...options,nodeIds:['node-1','node-2']})).sources[0].nodeId,'');
  d.acquisitionMode='collect_and_forward';d.targets=[newForwardingTarget()];d.targets[0].protocolId='udp-sender';d.targets[0].connections['udp-sender'].port='9000';
- const withTarget=await prepareAuxiliaryInput(options);assert.equal(withTarget.auxiliaryDraft.forwardingTargets[0].port,9000);
- d.acquisitionMode='collect';assert.equal((await prepareAuxiliaryInput(options)).auxiliaryDraft.forwardingTargets.length,0);
+ await assert.rejects(prepareAuxiliaryInput(options),/非 IEC104 采集或转发配置/);
+ d.acquisitionMode='collect';await assert.rejects(prepareAuxiliaryInput(options),/非 IEC104 采集或转发配置/);
+ assert.equal(d.targets[0].connections['udp-sender'].port,'9000');
 });
 test('saved metadata must match the original reference; raw replacement keeps file ID',async()=>{
  const d=draft();d.drawings=[{id:'pdf-1',name:'drawing.pdf',format:'pdf',size:100,needsReselect:false}];const raw={name:'drawing.pdf',size:100};
@@ -24,4 +25,18 @@ test('saved metadata must match the original reference; raw replacement keeps fi
 test('server summary restores creation purpose, selected protocol details and file references',()=>{
  const d=draft(),s=d.sources[0];const summary={auxiliaryDraft:{stationName:'本站',acquisitionMode:'collect',forwardingTargets:[]},sources:[{channelId:s.id,name:s.name,protocolId:'modbus-tcp',nodeId:'',remoteAddress:'192.0.2.1',port:502,commonAddress:0,stationTimeZone:'UTC',protocolOptions:{unitId:'0',byteOrder:'ABCD'},files:[]}],drawings:[]};
  const restored=draftFromAuxiliarySetup(summary,'Test project');assert.equal(restored.sources[0].id,s.id);assert.equal(restored.sources[0].connections['modbus-tcp'].unitId,'0');assert.equal(restored.acquisitionMode,'collect');
+});
+test('XLS 工作表、表头和名称列随草稿往返，不改变文件身份',async()=>{
+ const d=draft(),s=d.sources[0];s.files=[{id:'file-1',name:'legacy.xls',format:'xls',size:100,needsReselect:false,sheetName:'遥信',headerRow:2,mapping:{name:3}}];
+ const old={fileId:'file-1',name:'legacy.xls',format:'xls',size:100,sha256:'a'.repeat(64),sheetName:'',headerRow:1,mapping:{},defaults:{}};
+ const input=await prepareAuxiliaryInput({projectId:'p1',draft:d,rawFiles:new Map(),summary:{sources:[{files:[old]}],drawings:[]},identitySeed:'seed-1'});
+ assert.equal(input.sources[0].files[0].sheetName,'遥信');assert.equal(input.sources[0].files[0].headerRow,2);assert.deepEqual(input.sources[0].files[0].mapping,{name:3});
+ const restored=draftFromAuxiliarySetup({...input,auxiliaryDraft:{...input.auxiliaryDraft,forwardingTargets:[]}},'Test');assert.equal(restored.sources[0].files[0].id,'file-1');assert.deepEqual(restored.sources[0].files[0].mapping,{name:3});
+});
+
+test('旧非104来源和隐藏的转发目标阻止快捷写入，原数据保留',async()=>{
+ const d=draft(),base={projectId:'p1',draft:d,rawFiles:new Map(),identitySeed:'seed-1'};
+ for(const summary of [{auxiliaryDraft:{acquisitionMode:'collect',forwardingTargets:[]},sources:[{protocolId:'iec61850',files:[]}],drawings:[]},{auxiliaryDraft:{acquisitionMode:'collect',forwardingTargets:[{targetId:'t1'}]},sources:[],drawings:[]}]){
+  const original=structuredClone(summary);await assert.rejects(prepareAuxiliaryInput({...base,summary}),/非 IEC104 采集或转发配置/);assert.deepEqual(summary,original);
+ }
 });

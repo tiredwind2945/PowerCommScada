@@ -229,8 +229,9 @@ std::optional<UserDirectoryQuery> parseUserDirectoryQuery(
 
 AuthenticationHttpApi::AuthenticationHttpApi(
     identity::BoundedAuthenticationWorker &worker,
-    AuthenticationHttpPolicy policy, TrustedRequestSource source)
-    : m_worker(worker), m_policy(std::move(policy)), m_source(std::move(source))
+    AuthenticationHttpPolicy policy, TrustedRequestSource source, QString simulationProject, QString simulationNode, quint16 simulationPort, bool simulatedInputDeclared)
+    : m_worker(worker), m_policy(std::move(policy)), m_source(std::move(source)),
+      m_simulationProject(std::move(simulationProject)), m_simulationNode(std::move(simulationNode)), m_simulationPort(simulationPort), m_simulatedInputDeclared(simulatedInputDeclared)
 {
 }
 
@@ -382,6 +383,22 @@ transport::HttpResponse AuthenticationHttpApi::webHost(const transport::HttpRequ
     return response;
 }
 
+transport::HttpResponse AuthenticationHttpApi::webBusiness(const transport::HttpRequest &request, QStringView configured)
+{
+    const auto context = responseContext(request);
+    if (!request.query.isEmpty() || !request.body.isEmpty())
+        return publicError(context, 400, QStringLiteral("WEB_QUERY_INVALID"), QStringLiteral("业务查询不接受参数"));
+    const auto business = configured.toString();
+    if (!business.isEmpty() && !QSet<QString>{"forward", "auxiliary", "central"}.contains(business))
+        return unavailableResponse(context, false);
+    auto response = transport::HttpResponse::json({{"schemaVersion", "1"},
+        {"state", business.isEmpty() ? QStringLiteral("unconfigured") : QStringLiteral("fixed")},
+        {"business", business.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(business)},
+        {"writable", false}});
+    disableCaching(&response);
+    return response;
+}
+
 QFuture<transport::HttpResponse> AuthenticationHttpApi::webContext(const transport::HttpRequest &request)
 {
     const auto context = responseContext(request);
@@ -402,7 +419,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::webContext(const transpo
     wipe(session.value);
     if (!submission.accepted())
         return ready(unavailableResponse(context, submission.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
-    return submission.result.then(QtFuture::Launch::Sync, [context, projectId](identity::CurrentSessionResult result) {
+    return submission.result.then(QtFuture::Launch::Sync, [context, projectId, simulationProject=m_simulationProject, simulationNode=m_simulationNode, simulationPort=m_simulationPort, simulatedInputDeclared=m_simulatedInputDeclared](identity::CurrentSessionResult result) {
         if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
             auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"));
             addClearedCookies(&response);
@@ -439,9 +456,26 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::webContext(const transpo
         modules.sort();
         QJsonArray moduleArray;
         for (const auto &module : modules) moduleArray.append(module);
-        auto response = transport::HttpResponse::json({{"schemaVersion", "1"}, {"hostKind", "scada"},
+        QJsonObject body{{"schemaVersion", "1"}, {"hostKind", "scada"},
             {"configAuthority", "scadaProject"}, {"authzVersion", QString::number(success.authorization.authzVersion)},
-            {"workspaces", workspaces}, {"modules", moduleArray}});
+            {"workspaces", workspaces}, {"modules", moduleArray}};
+        QVector<identity::RoleBinding> simulationBindings;
+        for (const auto &binding : success.authorization.bindings)
+            if (binding.projectId == simulationProject) simulationBindings.append(binding);
+        const auto simulationAccess = identity::WorkspaceAccess{}.evaluate(success.user.userId, simulationBindings,
+            success.workspaceAccess.availableWorkspaces, QDateTime::currentDateTimeUtc());
+        bool simulationProjectAccessible = false;
+        for (const auto &workspace : simulationAccess.availableWorkspaces)
+            if (workspace.id == u"engineering") { simulationProjectAccessible = true; break; }
+        if (!simulationProject.isEmpty() && !simulationNode.isEmpty() && moduleSet.contains("configuration")
+            && simulationProjectAccessible && (projectId.isEmpty() || projectId == simulationProject))
+        {
+            QJsonObject simulation{{"projectId", simulationProject}, {"nodeId", simulationNode},
+                {"remoteAddress", "127.0.0.1"}, {"remotePort", simulationPort}};
+            if (simulatedInputDeclared) simulation.insert("simulatedInputDeclared", true);
+            body.insert("patrolUdpSimulation", simulation);
+        }
+        auto response = transport::HttpResponse::json(body);
         disableCaching(&response);
         return response;
     });

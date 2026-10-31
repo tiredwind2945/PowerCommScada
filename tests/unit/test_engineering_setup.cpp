@@ -9,6 +9,7 @@
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
 #include <QJsonDocument>
 #include <QBuffer>
+#include <QFile>
 #include <QImage>
 #include <QTest>
 #include <QSet>
@@ -60,6 +61,202 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void automaticDangtianRecognizesAndRetainsIdentity() {
+        const auto path=qEnvironmentVariable("POWERCOMM_DANGTIAN_SAMPLE_XLSX");if(path.isEmpty())QSKIP("POWERCOMM_DANGTIAN_SAMPLE_XLSX not provided");
+        QFile in(path);QVERIFY(in.open(QIODevice::ReadOnly));const auto raw=in.readAll();auto f=upload(raw);f["name"]="dang.xlsx";f["format"]="xlsx";f["autoRecognize"]=true;f["ioaStart"]=1;
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";s.setup.setupJson=encoded(input);replaceFiles(s,{f});
+        const auto plan=planEngineeringSetup(s,{"node-1"});QSet<QString> codes;for(const auto &v:plan.report.value("issues").toArray())codes.insert(v.toObject().value("code").toString());
+        QVERIFY2(plan.ready,qPrintable(QStringLiteral("issues=%1 codes=%2").arg(plan.report.value("issueCount").toInt()).arg(QStringList(codes.begin(),codes.end()).join(','))));
+        QCOMPARE(plan.projection.points.size(),1252);QCOMPARE(plan.projection.channels.size(),1);
+        QSet<quint32> addresses;int single=0,analog=0;for(const auto &point:plan.projection.points){QCOMPARE(point.iec104Inputs.size(),1);addresses.insert(point.iec104Inputs[0].ioa);single+=point.iec104Inputs[0].typeId==1;analog+=point.iec104Inputs[0].typeId==13;}
+        QCOMPARE(single,1051);QCOMPARE(analog,201);
+        QCOMPARE(addresses.size(),1252);QVERIFY(addresses.contains(1));QVERIFY(addresses.contains(1252));
+        s.points=plan.projection.points;s.channels=plan.projection.channels;input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        const auto repeated=planEngineeringSetup(s,{"node-1"});QVERIFY(repeated.ready);QCOMPARE(repeated.projection.points.size(),1252);
+        QSet<QString> firstIds,repeatedIds;for(const auto &p:plan.projection.points)firstIds.insert(p.pointId);for(const auto &p:repeated.projection.points)repeatedIds.insert(p.pointId);QCOMPARE(firstIds,repeatedIds);
+        f["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw+QByteArray(" "),QCryptographicHash::Sha256).toHex());f["contentBase64"]=QString::fromLatin1((raw+QByteArray(" ")).toBase64());replaceFiles(s,{f});
+        const auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"AUTO_IDENTITY_SOURCE_CHANGED"));
+    }
+    void missingNodeIsReportedOncePerChannel() {
+        auto s=snapshot();auto f=upload("sourcePointId,name,typeId,ioa\na,A,1,1\nb,B,1,2\n");replaceFiles(s,{f});
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["nodeId"]="";sources[0]=source;input["sources"]=sources;s.setup.setupJson=encoded(input);
+        const auto plan=planEngineeringSetup(s,{});QVERIFY(!plan.ready);QVERIFY(plan.projection.points.isEmpty());
+        int count=0;for(const auto &v:plan.report["issues"].toArray())if(v.toObject()["code"]=="NODE_REQUIRED")++count;QCOMPARE(count,1);
+    }
+    void sequentialIoaUsesDataOrderAndPreservesExplicitValues() {
+        auto s=snapshot();auto f=upload(QStringLiteral("sourcePointId,name,typeId,ioa\na,一,1,\n\nb,备用,1,20\nc,三,1,\n,审核人,,\n").toUtf8());
+        f["ioaStart"]=1;f["dataEndRow"]=5;replaceFiles(s,{f});
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QMap<QString,quint32> values;for(const auto &p:plan.projection.points)values[p.name]=p.iec104Inputs.first().ioa;
+        QCOMPARE(values.value(QStringLiteral("一")),quint32(1));QCOMPARE(values.value(QStringLiteral("备用")),quint32(20));QCOMPARE(values.value(QStringLiteral("三")),quint32(3));
+        const auto evidence=plan.report["files"].toArray()[0].toObject();QCOMPARE(evidence["excludedRows"].toInt(),1);
+        const auto samples=evidence["sampleRows"].toArray();QCOMPARE(samples[0].toObject()["plannedIoa"].toInt(),1);QCOMPARE(samples[0].toObject()["ioaSource"].toString(),QString("sequence"));
+        QCOMPARE(samples[1].toObject()["plannedIoa"].toInt(),20);QCOMPARE(samples[1].toObject()["ioaSource"].toString(),QString("explicit"));QCOMPARE(samples[1].toObject()["resultIoa"].toInt(),20);
+        f.remove("dataEndRow");replaceFiles(s,{f});QVERIFY(!planEngineeringSetup(s,{"node-1"}).ready);
+        f["dataEndRow"]=5;f["ioaStart"]=16777215;replaceFiles(s,{f});QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"IOA_INVALID"));
+        f["ioaStart"]=0;replaceFiles(s,{f});QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"SETUP_INVALID"));
+    }
+    void sequentialIoaReorderRequiresSpecificConfirmationAndDetectsCollisions() {
+        auto s=snapshot();auto f=upload("sourcePointId,name,typeId\na,A,1\nb,B,1\n");f["ioaStart"]=1;replaceFiles(s,{f});
+        auto initial=planEngineeringSetup(s,{"node-1"});QVERIFY2(initial.ready,qPrintable(QString::fromUtf8(encoded(initial.report))));
+        s.channels=initial.projection.channels;s.points=initial.projection.points;s.screens=initial.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(initial.projection.directory)};
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=initial.projection.generated;s.setup.setupJson=encoded(input);
+        auto repeated=planEngineeringSetup(s,{"node-1"});QVERIFY2(repeated.ready,qPrintable(QString::fromUtf8(encoded(repeated.report))));
+        f["dataEndRow"]=2;replaceFiles(s,{f});QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"SOURCE_REMOVED"));
+        f=upload("sourcePointId,name,typeId\nb,B,1\na,A,1\n");f["ioaStart"]=1;replaceFiles(s,{f});
+        auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"IOA_SEQUENCE_CHANGED"));
+        QVERIFY(!changed.report["files"].toArray()[0].toObject()["sampleRows"].toArray()[0].toObject().contains("resultIoa"));
+        input=QJsonDocument::fromJson(s.setup.setupJson).object();QJsonObject resolutions;
+        for(const auto &v:changed.report["issues"].toArray()){const auto i=v.toObject();if(i["code"]=="IOA_SEQUENCE_CHANGED")resolutions[i["resolutionKey"].toString()]="use_source";}
+        QCOMPARE(resolutions.size(),2);input["resolutions"]=resolutions;s.setup.setupJson=encoded(input);
+        changed=planEngineeringSetup(s,{"node-1"});QVERIFY2(changed.ready,qPrintable(QString::fromUtf8(encoded(changed.report))));
+        QCOMPARE(changed.report["files"].toArray()[0].toObject()["sampleRows"].toArray()[0].toObject()["resultIoa"].toInt(),1);
+        for(auto it=resolutions.begin();it!=resolutions.end();++it)it.value()="keep_manual";
+        input["resolutions"]=resolutions;s.setup.setupJson=encoded(input);changed=planEngineeringSetup(s,{"node-1"});QVERIFY(changed.ready);
+        QCOMPARE(changed.report["files"].toArray()[0].toObject()["sampleRows"].toArray()[0].toObject()["plannedIoa"].toInt(),1);
+        QCOMPARE(changed.report["files"].toArray()[0].toObject()["sampleRows"].toArray()[0].toObject()["resultIoa"].toInt(),2);
+        f["ioaStart"]=2;replaceFiles(s,{f});QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"IOA_SEQUENCE_CHANGED"));
+        auto collision=upload("sourcePointId,name,typeId,ioa\na,A,1,2\nb,B,1,\n");collision["ioaStart"]=1;replaceFiles(s,{collision});
+        auto duplicatePlan=planEngineeringSetup(s,{"node-1"});input=QJsonDocument::fromJson(s.setup.setupJson).object();resolutions=QJsonObject{};
+        for(const auto &v:duplicatePlan.report["issues"].toArray()){const auto i=v.toObject();if(i["code"]=="IOA_SEQUENCE_CHANGED")resolutions[i["resolutionKey"].toString()]="use_source";}
+        input["resolutions"]=resolutions;s.setup.setupJson=encoded(input);QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"ADDRESS_DUPLICATE"));
+    }
+    void sequentialIoaCannotSilentlyChangeThroughExplicitColumnOrDefault() {
+        auto s=snapshot();auto f=upload("sourcePointId,name,typeId\na,A,1\n");f["ioaStart"]=1;replaceFiles(s,{f});
+        auto initial=planEngineeringSetup(s,{"node-1"});QVERIFY(initial.ready);s.points=initial.projection.points;s.channels=initial.projection.channels;s.screens=initial.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(initial.projection.directory)};
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=initial.projection.generated;s.setup.setupJson=encoded(input);
+        QJsonObject decoded;QString error;QVERIFY2(decodeEngineeringSetup(s.setup.setupJson,&decoded,&error),qPrintable(error));
+        QVERIFY(initial.projection.generated["origins"].toObject().begin().value().toObject()["ioaSequenceUsed"].toBool());
+        const auto saved=EngineeringSetupPackageCodec::encode(s.setup);EngineeringSetupRecord restored;
+        QVERIFY2(EngineeringSetupPackageCodec::decode(saved,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+        QCOMPARE(restored.setupJson,s.setup.setupJson);
+        // Removing the rule and replacing the sequence with an explicit column is still guarded.
+        f=upload("sourcePointId,name,typeId,ioa\na,A,1,100\n");replaceFiles(s,{f});auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY(has(plan,"IOA_SEQUENCE_CHANGED"));QJsonObject choices;
+        for(const auto &v:plan.report["issues"].toArray()){const auto i=v.toObject();if(i["code"]=="IOA_SEQUENCE_CHANGED")choices[i["resolutionKey"].toString()]="keep_manual";}
+        input=QJsonDocument::fromJson(s.setup.setupJson).object();input["resolutions"]=choices;s.setup.setupJson=encoded(input);plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);QCOMPARE(plan.projection.points[0].iec104Inputs[0].ioa,quint32(1));
+        for(auto it=choices.begin();it!=choices.end();++it)it.value()="use_source";input["resolutions"]=choices;s.setup.setupJson=encoded(input);
+        plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);QCOMPARE(plan.projection.points[0].iec104Inputs[0].ioa,quint32(100));
+        // Source acceptance cannot bypass a later manual edit conflict.
+        s.points[0].iec104Inputs[0].ioa=7;plan=planEngineeringSetup(s,{"node-1"});QVERIFY(has(plan,"MANUAL_CONFLICT"));
+        // A file-level default has the same guard and a distinct confirmation token.
+        s.points[0].iec104Inputs[0].ioa=1;f=upload("sourcePointId,name,typeId\na,A,1\n");f["defaults"]=QJsonObject{{"ioa","200"}};replaceFiles(s,{f});
+        plan=planEngineeringSetup(s,{"node-1"});QVERIFY(has(plan,"IOA_SEQUENCE_CHANGED"));
+        // Conversely, enabling the sequence rule on an older explicit source also requires review.
+        auto old=generated();auto seq=upload("sourcePointId,name,type,typeId,unit,equipmentCode,equipmentName,category\nt01,Temperature,analog,13,C,env01,Environment,environment\ns01,Smoke,single_point,1,,fire01,Fire,fire\n");seq["ioaStart"]=1;replaceFiles(old,{seq});
+        QVERIFY(has(planEngineeringSetup(old,{"node-1"}),"IOA_SEQUENCE_CHANGED"));
+    }
+    void missingSourceKeysDoNotCreateDuplicateOrDerivedErrors() {
+        auto s=snapshot();replaceFiles(s,{upload(QStringLiteral("序号,名称\n1,信号一\n2,信号二\n").toUtf8())});
+        const auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY(!plan.ready);QVERIFY(has(plan,"SOURCE_KEY_REQUIRED"));QVERIFY(has(plan,"IOA_INVALID"));QVERIFY(has(plan,"TYPE_ID_REQUIRED"));
+        QVERIFY(!has(plan,"SOURCE_DUPLICATE"));QVERIFY(!has(plan,"POINT_TYPE_REQUIRED"));QVERIFY(!has(plan,"POINT_TYPE_UNSUPPORTED"));QVERIFY(!has(plan,"POINT_INVALID"));QVERIFY(!has(plan,"EQUIPMENT_CODE_REQUIRED"));
+        auto invalid=snapshot();replaceFiles(invalid,{upload("sourcePointId,name,type,ioa,typeId\na,point,analog,100,1\n")});
+        QVERIFY(has(planEngineeringSetup(invalid,{"node-1"}),"POINT_INVALID"));
+    }
+    void commonPointTableNameHeadersDoNotInventAddressesOrIdentity() {
+        for(const auto &heading:QStringList{QStringLiteral("信号描述"),QStringLiteral("描述"),QStringLiteral("名称"),QStringLiteral("遥信量名称"),QStringLiteral("遥测量名称")}) {
+            auto s=snapshot();replaceFiles(s,{upload((QStringLiteral("序号,")+heading+QStringLiteral("\n1,真实信号\n")).toUtf8())});
+            const auto plan=planEngineeringSetup(s,{"node-1"});
+            const auto files=plan.report.value("files").toArray();QVERIFY(!files.isEmpty());
+            QCOMPARE(files.first().toObject().value("mapping").toObject().value("name").toInt(-1),1);
+            QVERIFY(!has(plan,"POINT_NAME_REQUIRED"));
+            QVERIFY(has(plan,"IOA_INVALID"));QVERIFY(has(plan,"SOURCE_KEY_REQUIRED"));QVERIFY(!plan.ready);
+        }
+    }
+    void auxiliaryAcceptsDescriptiveNameHeadersButDoesNotCreateBindings() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        auto source=input["sources"].toArray()[0].toObject();auto f=upload(QStringLiteral("RTU地址\t描述\n0\t温湿度1#温度\n").toUtf8());f["format"]="txt";f["name"]="auxiliary.txt";source["files"]=QJsonArray{f};
+        input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+        const auto plan=planAuxiliaryStructure(s,{});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        const auto rows=plan.report["auxiliaryAnalysis"].toObject()["records"].toArray();QCOMPARE(rows.size(),1);
+        QCOMPARE(rows[0].toObject()["name"].toString(),QStringLiteral("温湿度1#温度"));
+        QVERIFY(plan.projection.points.isEmpty());QVERIFY(plan.projection.channels.isEmpty());
+    }
+    void strongNameHeaderWinsOverDescriptionInBothPlanners() {
+        auto s=snapshot();auto f=upload(QStringLiteral("sourcePointId,点名,描述,ioa,typeId\na,实际点名,说明文字,100,36\n").toUtf8());replaceFiles(s,{f});
+        auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.points.first().name,QStringLiteral("实际点名"));
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
+        s.setup.setupJson=encoded(input);plan=planAuxiliaryStructure(s,{});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.report["auxiliaryAnalysis"].toObject()["records"].toArray()[0].toObject()["name"].toString(),QStringLiteral("实际点名"));
+        f=upload(QStringLiteral("sourcePointId,点名,name,ioa,typeId\na,实际点名,other,100,36\n").toUtf8());replaceFiles(s,{f});
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"HEADER_AMBIGUOUS"));
+        QVERIFY(has(planAuxiliaryStructure(s,{}),"NAME_COLUMN_AMBIGUOUS"));
+    }
+    void textPointTablePreservesOriginalAndChecksDelimiterAndEncoding() {
+        auto s=snapshot();auto f=upload(QByteArray("sourcePointId\tname\ttype\tioa\ttypeId\nkey\tPoint\tanalog\t123\t13\n"));
+        f["name"]="points.txt";f["format"]="txt";replaceFiles(s,{f});
+        QJsonObject saved;QString error;QVERIFY2(decodeEngineeringSetup(s.setup.setupJson,&saved,&error),qPrintable(error));
+        QCOMPARE(saved["sources"].toArray()[0].toObject()["files"].toArray()[0].toObject()["contentBase64"],f["contentBase64"]);
+        auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QCOMPARE(plan.projection.points.size(),1);
+        const auto package=EngineeringSetupPackageCodec::encode(s.setup);QVERIFY(!package.isEmpty());
+        EngineeringSetupRecord restored;QVERIFY2(EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+        QCOMPARE(restored.setupJson,s.setup.setupJson);
+        ReferenceRewriteMap rewrites;QVERIFY(rewrites.add(u"project",s.project.projectId,u"cloned-project"));
+        QVERIFY(rewrites.add(u"projectRevision",s.revision.revisionId,u"cloned-revision"));
+        QVERIFY(rewrites.add(u"channel",u"channel-1",u"cloned-channel"));
+        QVERIFY2(EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::Clone,rewrites,&restored,&error),qPrintable(error));
+        const auto clone=QJsonDocument::fromJson(restored.setupJson).object();
+        QCOMPARE(clone["sources"].toArray()[0].toObject()["files"].toArray()[0].toObject()["contentBase64"],f["contentBase64"]);
+        auto ambiguous=upload(QByteArray("name,type\tioa\nA,analog\t1\n"));ambiguous["format"]="txt";replaceFiles(s,{ambiguous});
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"TEXT_DELIMITER_AMBIGUOUS"));
+        auto invalid=upload(QByteArray("name\tioa\n")+QByteArray::fromHex("ff")+"\t1\n");invalid["format"]="txt";replaceFiles(s,{invalid});
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"INVALID_UTF8"));
+        auto cr=upload(QByteArray("sourcePointId\tname\ttype\tioa\ttypeId\rkey\tPoint\tanalog\t123\t13\r"));cr["format"]="txt";replaceFiles(s,{cr});
+        QVERIFY(planEngineeringSetup(s,{"node-1"}).ready);
+        auto multi=upload(QByteArray("\"title\ncontinued\"\r\nsourcePointId\tname\ttype\tioa\ttypeId\r\nkey\tPoint\tanalog\t123\t13\n"));multi["format"]="txt";multi["headerRow"]=2;replaceFiles(s,{multi});
+        QVERIFY(planEngineeringSetup(s,{"node-1"}).ready);
+        auto quoted=upload(QByteArray("sourcePointId\t\"na\nme\"\ttype\tioa\ttypeId\nkey\tPoint\tanalog\t123\t13\n"));quoted["format"]="txt";replaceFiles(s,{quoted});
+        auto quotedPlan=planEngineeringSetup(s,{"node-1"});QVERIFY(!has(quotedPlan,"TEXT_DELIMITER_AMBIGUOUS"));QVERIFY(has(quotedPlan,"POINT_NAME_REQUIRED"));
+    }
+    void optionalRealMultisheetXlsxNamePreview() {
+        const auto path=qEnvironmentVariable("POWERCOMM_POINTTABLE_SAMPLE_XLSX");
+        if(path.isEmpty())QSKIP("POWERCOMM_POINTTABLE_SAMPLE_XLSX not provided");
+        QFile source(path);QVERIFY(source.open(QIODevice::ReadOnly));auto raw=source.readAll();
+        auto f=upload(raw);f["name"]="sample.xlsx";f["format"]="xlsx";auto s=snapshot();replaceFiles(s,{f});
+        auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(has(plan,"SHEET_REQUIRED"));QVERIFY(!has(plan,"POINTS_EMPTY"));
+        auto files=plan.report["files"].toArray();QVERIFY(!files.isEmpty());auto sheets=files[0].toObject()["sheets"].toArray();
+        QVERIFY(sheets.size()>1);f["sheetName"]=sheets[0].toObject()["name"];
+        bool headerOk=false;const int header=qEnvironmentVariable("POWERCOMM_POINTTABLE_SAMPLE_HEADER_ROW").toInt(&headerOk);
+        if(headerOk)f["headerRow"]=header;replaceFiles(s,{f});
+        plan=planEngineeringSetup(s,{"node-1"});files=plan.report["files"].toArray();QVERIFY(!files.isEmpty());
+        QVERIFY2(!has(plan,"POINT_NAME_REQUIRED"),qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QVERIFY(files[0].toObject()["mapping"].toObject().contains("name"));
+        QVERIFY(!plan.ready);QVERIFY(has(plan,"SOURCE_KEY_REQUIRED"));
+    }
+    void optionalDangtianWhitespaceBeyondHeader() {
+        const auto path=qEnvironmentVariable("POWERCOMM_DANGTIAN_SAMPLE_XLSX");if(path.isEmpty())QSKIP("POWERCOMM_DANGTIAN_SAMPLE_XLSX not provided");
+        QFile source(path);QVERIFY(source.open(QIODevice::ReadOnly));auto f=upload(source.readAll());
+        f["name"]="sample.xlsx";f["format"]="xlsx";f["sheetName"]=QStringLiteral("遥信表");f["headerRow"]=2;
+        auto s=snapshot();replaceFiles(s,{f});const auto plan=planEngineeringSetup(s,{"node-1"});
+        for(const auto &v:plan.report["issues"].toArray()){const auto e=v.toObject();QVERIFY2(!(e["code"]=="ROW_COLUMN_COUNT"&&e["row"]==9),qPrintable(QString::fromUtf8(encoded(e))));}
+        QVERIFY(!plan.ready);QVERIFY(has(plan,"IOA_INVALID"));QVERIFY(has(plan,"SOURCE_KEY_REQUIRED"));
+    }
+    void incompleteFileInspectionDoesNotMisreportEmptyTable() {
+        auto s=snapshot();auto bad=upload(QByteArray("not a workbook"));bad["name"]="broken.xlsx";bad["format"]="xlsx";replaceFiles(s,{bad});
+        const auto invalid=planEngineeringSetup(s,{"node-1"});QVERIFY(!invalid.ready);QVERIFY(!has(invalid,"POINTS_EMPTY"));
+        auto missing=upload("name,ioa\npoint,1\n");missing["headerRow"]=100;replaceFiles(s,{missing});
+        const auto noHeader=planEngineeringSetup(s,{"node-1"});QVERIFY(has(noHeader,"HEADER_MISSING"));QVERIFY(!has(noHeader,"POINTS_EMPTY"));
+        auto empty=upload("name,ioa\n");replaceFiles(s,{empty});
+        const auto trulyEmpty=planEngineeringSetup(s,{"node-1"});QVERIFY(has(trulyEmpty,"POINTS_EMPTY"));QVERIFY(!trulyEmpty.ready);
+    }
+    void optionalRealXlsUsesOriginalAndExplicitSheet(){
+        const auto path=qEnvironmentVariable("POWERCOMM_POINTTABLE_SAMPLE_XLS");if(path.isEmpty())QSKIP("POWERCOMM_POINTTABLE_SAMPLE_XLS not provided");
+        QFile in(path);QVERIFY(in.open(QIODevice::ReadOnly));auto raw=in.readAll();auto f=upload(raw);f["name"]="sample.xls";f["format"]="xls";
+        auto s=snapshot();replaceFiles(s,{f});QJsonObject saved;QString error;QVERIFY2(decodeEngineeringSetup(s.setup.setupJson,&saved,&error),qPrintable(error));
+        QCOMPARE(saved["sources"].toArray()[0].toObject()["files"].toArray()[0].toObject()["contentBase64"],f["contentBase64"]);
+        auto center=planEngineeringSetup(s,{"node-1"});QVERIFY(has(center,"SHEET_REQUIRED"));QVERIFY(!has(center,"POINTS_EMPTY"));QCOMPARE(center.report["files"].toArray()[0].toObject()["sheets"].toArray().size(),4);
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};s.setup.setupJson=encoded(input);
+        auto aux=planAuxiliaryStructure(s,{});QVERIFY(has(aux,"SHEET_REQUIRED"));QCOMPARE(aux.report["files"].toArray()[0].toObject()["sheets"].toArray().size(),4);
+        f["sheetName"]=QStringLiteral("单点遥信");replaceFiles(s,{f});center=planEngineeringSetup(s,{"node-1"});auto evidence=center.report["files"].toArray()[0].toObject();QCOMPARE(evidence["mapping"].toObject()["name"].toInt(-1),2);QCOMPARE(evidence["sampleRows"].toArray()[0].toObject()["cells"].toArray()[2].toString(),QStringLiteral("备用"));QVERIFY(has(center,"ROW_LIMIT"));QVERIFY(!center.ready);
+        aux=planAuxiliaryStructure(s,{});evidence=aux.report["files"].toArray()[0].toObject();QCOMPARE(evidence["sheets"].toArray().size(),4);QCOMPARE(evidence["mapping"].toObject()["name"].toInt(-1),2);QVERIFY(!evidence["sampleRows"].toArray().isEmpty());QVERIFY(has(aux,"ROW_LIMIT"));QVERIFY(aux.projection.points.isEmpty());
+        auto package=EngineeringSetupPackageCodec::encode(s.setup);EngineeringSetupRecord restored;QVERIFY(EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::BackupRestore,{},&restored,&error));QCOMPARE(restored.setupJson,s.setup.setupJson);
+    }
     void counterInputGenerationAndPackageRemainTyped(){
         auto s=snapshot();
         replaceFiles(s,{upload(QStringLiteral("sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\n"
@@ -279,6 +476,7 @@ private slots:
         QJsonObject document{{"fileId","pdf-1"},{"pageCount",1},{"pages",QJsonArray{page}},{"pageEvidence",QJsonArray{}}};
         const auto plan=planAuxiliaryStructure(s,{document});QVERIFY(plan.ready);QCOMPARE(plan.report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),1);QCOMPARE(plan.projection.points.size(),0);QVERIFY(!plan.projection.directory.equipment[0].areaId.isEmpty());
         QString error;QVERIFY2(screens::validateScreenSceneRecord(plan.projection.screens[0],&error),qPrintable(error));
+        int provisional=0;for(const auto &value:QJsonDocument::fromJson(plan.projection.screens[0].sceneJson).object()["elements"].toArray()){const auto element=value.toObject();if(!element["equipmentId"].toString().isEmpty()){QCOMPARE(element["placementStatus"].toString(),QString("provisional"));++provisional;}}QCOMPARE(provisional,2);
         auto tableLabel=label;tableLabel["anchorEligible"]=false;page["words"]=QJsonArray{tableLabel};document["pages"]=QJsonArray{page};
         QCOMPARE(planAuxiliaryStructure(s,{document}).report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),0);
         page["words"]=QJsonArray{label,label};document["pages"]=QJsonArray{page};const auto ambiguous=planAuxiliaryStructure(s,{document});QVERIFY(ambiguous.ready);QCOMPARE(ambiguous.report["auxiliaryAnalysis"].toObject()["placedEquipment"].toInt(),0);QVERIFY(ambiguous.projection.directory.equipment[0].areaId.isEmpty());
@@ -433,6 +631,20 @@ private slots:
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();QJsonObject resolutions;
         for(const auto&v:plan.report["issues"].toArray()){const auto issue=v.toObject();if(issue["code"]=="SOURCE_REMOVED")resolutions[issue["resolutionKey"].toString()]="retain";}
         input["resolutions"]=resolutions;s.setup.setupJson=encoded(input);QVERIFY(planEngineeringSetup(s,{"node-1"}).ready);
+    }
+    void incompleteSourceDoesNotClaimOldPointsWereRemoved() {
+        auto s=generated();
+        auto broken=upload("not a workbook");broken["name"]="broken.xlsx";broken["format"]="xlsx";
+        const QList<QJsonArray> cases{
+            QJsonArray{broken},
+            QJsonArray{upload("sourcePointId,name,type,ioa,typeId\n,Point,analog,100,13\n")},
+            QJsonArray{upload("sourcePointId,name,type,ioa,typeId\nt01,Point,analog,100,13,extra\n")},
+            QJsonArray{upload("sourcePointId,name,type,ioa,typeId\nt01,A,analog,100,13\nt01,B,analog,101,13\n")},
+            QJsonArray{}};
+        for(const auto &files:cases){replaceFiles(s,files);const auto plan=planEngineeringSetup(s,{"node-1"});
+            QVERIFY(!plan.ready);QVERIFY(!has(plan,"SOURCE_REMOVED"));QCOMPARE(plan.projection.points.size(),2);}
+        auto empty=upload("sourcePointId,name,type,ioa,typeId\n");replaceFiles(s,{empty});
+        const auto complete=planEngineeringSetup(s,{"node-1"});QVERIFY(!complete.ready);QVERIFY(has(complete,"SOURCE_REMOVED"));QCOMPARE(complete.projection.points.size(),2);
     }
     void unknownFormatsUnsupportedSemanticsAndCorruptBytesFailClosed() {
         auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["approved"]=true;QJsonObject decoded;QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));

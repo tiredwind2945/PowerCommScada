@@ -1,6 +1,21 @@
 # Forward runtime, persistence and process tests for the unified source tree.
 find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
 
+add_executable(powercommforwarder_ev8000pointendpoint_tests ev8000pointendpoint_tests.cpp)
+set_target_properties(powercommforwarder_ev8000pointendpoint_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_ev8000pointendpoint_tests PRIVATE powercommforwarder_runtime Qt6::Test)
+add_test(NAME powercommforwarder_ev8000pointendpoint_tests COMMAND powercommforwarder_ev8000pointendpoint_tests)
+
+add_executable(powercommforwarder_ev8000udpcodec_tests ev8000udpcodec_tests.cpp)
+set_target_properties(powercommforwarder_ev8000udpcodec_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_ev8000udpcodec_tests PRIVATE powercommforwarder_runtime Qt6::Test)
+add_test(NAME powercommforwarder_ev8000udpcodec_tests COMMAND powercommforwarder_ev8000udpcodec_tests)
+
+add_executable(powercommforwarder_ev8000udpsender_tests ev8000udpsender_tests.cpp)
+set_target_properties(powercommforwarder_ev8000udpsender_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(powercommforwarder_ev8000udpsender_tests PRIVATE powercommforwarder_runtime Qt6::Test)
+add_test(NAME powercommforwarder_ev8000udpsender_tests COMMAND powercommforwarder_ev8000udpsender_tests)
+
 add_executable(powercommforwarder_runtime_tests runtime_tests.cpp)
 set_target_properties(powercommforwarder_runtime_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(powercommforwarder_runtime_tests PRIVATE powercommforwarder_core Qt6::Test)
@@ -106,10 +121,13 @@ set_target_properties(powercommforwarder_iec104_acceptance PROPERTIES AUTOMOC ON
 target_link_libraries(powercommforwarder_iec104_acceptance PRIVATE powercommforwarder_core Qt6::Test)
 target_compile_definitions(powercommforwarder_iec104_acceptance PRIVATE
     FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
-    FORWARDER_WEB_ROOT="${POWERCOMM_WEB_OUTPUT}/forward")
+    FORWARDER_WEB_ROOT="${POWERCOMM_WEB_OUTPUT}/forward"
+    PATROL_RECEIVER_SCRIPT="${CMAKE_SOURCE_DIR}/tests/tools/patrol_udp_receiver.py")
 add_dependencies(powercommforwarder_iec104_acceptance powercommforwarder)
-add_test(NAME powercommforwarder_iec104_acceptance COMMAND powercommforwarder_iec104_acceptance)
+add_test(NAME powercommforwarder_iec104_acceptance COMMAND powercommforwarder_iec104_acceptance twoChannelsTwoHundredPoints)
 set_tests_properties(powercommforwarder_iec104_acceptance PROPERTIES TIMEOUT 180)
+add_test(NAME powercommforwarder_patrol_udp_acceptance COMMAND powercommforwarder_iec104_acceptance patrolUdpPointForwarding)
+set_tests_properties(powercommforwarder_patrol_udp_acceptance PROPERTIES TIMEOUT 120)
 
 add_executable(powercommforwarder_iec61850resources_tests iec61850resources_tests.cpp)
 set_target_properties(powercommforwarder_iec61850resources_tests PROPERTIES AUTOMOC ON)

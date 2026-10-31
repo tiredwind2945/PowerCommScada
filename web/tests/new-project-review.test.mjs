@@ -4,14 +4,18 @@ import {webcrypto} from 'node:crypto';
 import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,newProjectIssues,reviewFileMetadata,mergeReviewFiles,serializeNewProject,restoreNewProject,activeForwardingTargets} from '../features/auxiliary/engineering/new-project-model.mjs';
 globalThis.crypto ||= webcrypto;
 const initial=()=>{const d=newAuxiliaryProject();d.name='单站辅控工程';d.stationName='本站';d.acquisitionMode='collect';return d;};
+test('TXT point-table metadata survives a draft round trip and still requires selecting the original file',()=>{
+ const d=initial();d.sources[0].files=[reviewFileMetadata({name:'points.TXT',size:20})];
+ const restored=restoreNewProject(serializeNewProject(d));assert.equal(restored.sources[0].files[0].format,'txt');assert.equal(restored.sources[0].files[0].needsReselect,true);
+});
 test('unselected protocol blocks import, missing connection parameters defer to publication',()=>{
- const d=initial();assert.ok(newProjectIssues(d).some(i=>i.phase==='draft'&&i.path.endsWith('.protocolId')));
+ const d=initial();assert.equal(d.sources[0].protocolId,'iec104');d.sources[0].protocolId='';assert.ok(newProjectIssues(d).some(i=>i.phase==='draft'&&i.path.endsWith('.protocolId')));
  d.sources[0].protocolId='iec104';const issues=newProjectIssues(d);assert.equal(issues.filter(i=>i.phase==='draft').length,0);
  assert.ok(issues.some(i=>i.path.endsWith('.host')&&i.phase==='publish'));assert.ok(issues.some(i=>i.path.endsWith('.files')&&i.phase==='generate'));
  d.sources[0].connections.iec104.host='192.168.1.1:2404';assert.ok(newProjectIssues(d).some(i=>i.phase==='draft'&&i.path.endsWith('.host')));
 });
 test('each source requires its own protocol and preserves protocol-specific parameters',()=>{
- const d=initial();d.sources.push(newAcquisitionSource(2));d.sources[0].protocolId='iec104';d.sources[0].connections.iec104.commonAddress='2';
+ const d=initial();d.sources.push(newAcquisitionSource(2));assert.equal(d.sources[1].protocolId,'iec104');d.sources[1].protocolId='';d.sources[0].protocolId='iec104';d.sources[0].connections.iec104.commonAddress='2';
  assert.ok(newProjectIssues(d).some(i=>i.path===`source.${d.sources[1].id}.protocolId`&&i.phase==='draft'));
  d.sources[0].protocolId='modbus-tcp';d.sources[0].connections['modbus-tcp'].unitId='0';assert.equal(newProjectIssues(d).some(i=>i.path.endsWith('.unitId')),false);
  d.sources[0].protocolId='iec104';assert.equal(d.sources[0].connections.iec104.commonAddress,'2');assert.equal(d.sources[0].connections['modbus-tcp'].unitId,'0');
@@ -42,7 +46,8 @@ test('file metadata respects format and size boundaries; restored files require 
  const d=initial(),file=reviewFileMetadata({name:'point.xlsx',size:200});d.sources[0].protocolId='iec104';d.sources[0].files.push(file);d.drawings.push(reviewFileMetadata({name:'plan.pdf',size:110*1024*1024},true));
  const before=structuredClone(d),restored=restoreNewProject(serializeNewProject(d));assert.deepEqual(d,before);assert.equal(restored.sources[0].files[0].needsReselect,true);assert.equal(restored.drawings[0].needsReselect,true);
  assert.ok(newProjectIssues(restored).some(i=>i.phase==='generate'&&i.path.endsWith('.files')));
- assert.throws(()=>reviewFileMetadata({name:'point.xls',size:200}),/CSV/);assert.throws(()=>reviewFileMetadata({name:'point.xlsx',size:2*1024*1024+1}),/2 MiB/);
+ const legacy=reviewFileMetadata({name:'point.XLS',size:200});d.sources[0].files.push(legacy);assert.equal(restoreNewProject(serializeNewProject(d)).sources[0].files[1].format,'xls');
+ assert.throws(()=>reviewFileMetadata({name:'point.rcd',size:200}),/CSV/);assert.throws(()=>reviewFileMetadata({name:'point.xlsx',size:2*1024*1024+1}),/2 MiB/);
  assert.throws(()=>reviewFileMetadata({name:'plan.pdf',size:128*1024*1024+1},true),/128/);
 });
 test('malformed review copies are rejected rather than crashing the wizard',()=>{

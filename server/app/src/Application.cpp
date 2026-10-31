@@ -584,7 +584,7 @@ bool Application::start(QString *error)
         // admits peers. Native route validation still requires the linked API.
         if (m_config.identity.enabled && m_authentication
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
-            supportedOptionalCapabilities.insert(QStringLiteral("derivedPointInputV1"));
+            supportedOptionalCapabilities.unite({QStringLiteral("derivedPointInputV1"),QStringLiteral("ev8000PointOutputV1")});
         // The control HTTP service is assembled below before the event loop
         // accepts peers; a failed startup closes the ingress before serving.
         if (m_config.controlEnabled && m_authentication)
@@ -932,6 +932,11 @@ void Application::registerRoutes()
             return AuthenticationHttpApi::webHost(request);
         });
 
+    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/business"),
+        [this](const transport::HttpRequest &request) {
+            return AuthenticationHttpApi::webBusiness(request, m_config.businessPresentation);
+        });
+
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/context"),
         [this](const transport::HttpRequest &request) {
             if (m_authenticationHttpApi) return m_authenticationHttpApi->webContext(request);
@@ -1065,7 +1070,9 @@ void Application::registerRoutes()
             policy.allowedOrigins.insert(origin);
         const QSet<QString> allowedOrigins = policy.allowedOrigins;
         m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
-            *m_authentication, policy);
+            *m_authentication, policy, TrustedRequestSource{}, m_config.patrolUdpSimulation.projectId,
+            m_config.patrolUdpSimulation.nodeId, m_config.patrolUdpSimulation.remotePort,
+            m_config.patrolUdpSimulation.simulatedInputDeclared);
         m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy);
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/iam/administration"),
             [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->read(request); });
@@ -1173,6 +1180,8 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->draft(request); });
         m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/forwarding/draft"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->saveDraft(request); });
+        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/forwarding/inspect-rcd"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->inspectRcd(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/sources"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->sources(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/published"),

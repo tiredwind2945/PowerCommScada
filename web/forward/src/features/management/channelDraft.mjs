@@ -143,9 +143,11 @@ export function writeChannelDraft({text, revision, draft}) {
   return JSON.stringify(next, null, 2);
 }
 
-export function pageChannelRecords(project, query = '', offset = 0, limit = 25) {
+export const channelInScope = (channel, scope = 'all') => scope === 'forwarding' ? [1, 2].includes(channel?.role) : scope === 'acquisition' ? ![1, 2].includes(channel?.role) : true;
+
+export function pageChannelRecords(project, query = '', offset = 0, limit = 25, scope = 'all') {
   const needle = query.trim().toLocaleLowerCase();
-  const matches = items(project, 'channels').filter(channel => channel && typeof channel.id === 'string' &&
+  const matches = items(project, 'channels').filter(channel => channel && typeof channel.id === 'string' && channelInScope(channel, scope) &&
     (!needle || `${channel.id} ${channel.name ?? ''} ${channel.config?.type ?? ''}`.toLocaleLowerCase().includes(needle)));
   const size = Number.isInteger(limit) ? Math.min(50, Math.max(1, limit)) : 25;
   const start = Number.isInteger(offset) && offset >= 0 && offset < matches.length ? offset : 0;

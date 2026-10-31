@@ -4,13 +4,13 @@ import {Iec61850Fields} from './Iec61850Fields.jsx';
 import {isEditableIec61850Channel} from './iec61850Draft.mjs';
 import {
   parseChannelProject, beginChannelDraft, beginChannelDeletion, writeChannelDraft,
-  channelDraftConflict, channelReferenceImpact, pageChannelRecords, isEditableIec104Channel,
+  channelDraftConflict, channelReferenceImpact, pageChannelRecords, channelInScope, isEditableIec104Channel,
 } from './channelDraft.mjs';
 
 const display = value => value == null || value === '' ? '—' : String(value);
 const rowOf = (channel, revision) => ({id: channel.id, name: display(channel.name), enabled: channel.enabled !== false,
   protocol: display(channel.config?.type || channel.protocol), settings: channel.config, rowVersion: revision,
-  roleLabel: channel.role === 1 ? '转发' : channel.role === 0 ? '采集' : '其他',
+  roleLabel: [1, 2].includes(channel.role) ? '转发' : [0, 3].includes(channel.role) ? '采集' : '其他',
   statusLabel: '编辑区 · 尚未应用'});
 
 function ImpactList({title, rows, render = value => value}) {
@@ -39,16 +39,16 @@ function ReferenceImpact({impact, channelId, deleting = false}) {
   </div>;
 }
 
-export function ChannelDraftEditor({text, revision, disabled, onChange, onFeedback, selected, onSelect, editor, setEditor, catalogs}) {
+export function ChannelDraftEditor({text, revision, disabled, onChange, onFeedback, selected, onSelect, editor, setEditor, catalogs, scopeLocked = false, renderDevicePoints, channelScope = 'all'}) {
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
   const parsed = useMemo(() => {try {return {project: parseChannelProject(text), error: ''};}
     catch (failure) {return {project: null, error: failure.message};}}, [text]);
   const project = parsed.project;
-  const page = pageChannelRecords(project, query, offset);
+  const page = pageChannelRecords(project, query, offset, 25, channelScope);
   const rows = page.rows.map(channel => rowOf(channel, revision));
-  const selectedMatches = (project?.channels ?? []).filter(channel => channel && typeof channel.id === 'string' && channel.id === selected);
+  const selectedMatches = (project?.channels ?? []).filter(channel => channel && typeof channel.id === 'string' && channel.id === selected && channelInScope(channel, channelScope));
   const channel = selectedMatches.length === 1 ? rowOf(selectedMatches[0], revision) : null;
   const conflict = channelDraftConflict(editor, text, revision);
   const record = editor?.record;
@@ -87,20 +87,20 @@ export function ChannelDraftEditor({text, revision, disabled, onChange, onFeedba
   }
 
   return <section className="panel management-section">
-    <h2>通道草稿管理</h2>
+    <h2>{channelScope === 'forwarding' ? '转发目标连接' : channelScope === 'acquisition' ? '采集通道草稿' : '通道草稿管理'}</h2>
     <p>新增、复制、编辑或删除工程通道。专用通信表单支持 IEC104 与 IEC61850 MMS Client/Server；其他既有协议可修改名称和启用状态、复制或删除，通信参数继续使用高级 JSON。写入后仍须保存、校验并应用。</p>
     {parsed.error && <p role="alert">无法使用通道编辑器：{parsed.error} 请先修正下方工程 JSON。</p>}
     <div className="management-filters">
       <label className="setting-field"><span>搜索草稿通道</span><input value={query} onChange={event => {setQuery(event.target.value); setOffset(0);}} placeholder="ID、名称或协议"/></label>
       <div className="management-filter-actions">
-        <button className="primary-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec104-client')}>新增 IEC104 采集 Client</button>
-        <button className="ghost-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec104-server')}>新增 IEC104 转发 Server</button>
-        <button className="ghost-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec61850-client')}>新增 MMS 采集 Client</button>
-        <button className="ghost-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec61850-server')}>新增 MMS 转发 Server</button>
+        {channelScope !== 'forwarding' && <button className="primary-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec104-client')}>新增 IEC104 采集 Client</button>}
+        {channelScope !== 'acquisition' && <button className="ghost-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec104-server')}>新增 IEC104 转发 Server</button>}
+        {channelScope !== 'forwarding' && <button className="ghost-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec61850-client')}>新增 MMS 采集 Client</button>}
+        {channelScope !== 'acquisition' && <button className="ghost-button" disabled={!writable || !!editor} onClick={() => start('create', undefined, 'iec61850-server')}>新增 MMS 转发 Server</button>}
         <button className="ghost-button" disabled={!query} onClick={() => {setQuery(''); setOffset(0);}}>清除搜索</button>
       </div>
     </div>
-    <ChannelList channels={rows} selectedId={selected} onSelect={onSelect}
+    <ChannelList channels={rows} selectedId={selected} onSelect={id => {if (!editor && !scopeLocked) onSelect(id);}}
       emptyText={project ? '没有符合条件的通道，可以新增通道或清除搜索。' : '等待可编辑的 schema 6 工程。'}/>
     <div className="management-pager"><span>匹配 {page.total} 条 · 当前 {page.total ? page.offset + 1 : 0}～{Math.min(page.offset + page.limit, page.total)} · 每页 {page.limit} 条</span>
       <button className="ghost-button" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>上一页</button>
@@ -115,7 +115,7 @@ export function ChannelDraftEditor({text, revision, disabled, onChange, onFeedba
       </div>
       <details><summary>查看通道原始配置</summary><pre>{JSON.stringify(selectedMatches[0], null, 2)}</pre></details>
     </ChannelDetail>}
-    {editor && record && <form className="pc-channel-editor" onSubmit={write}>
+    {editor && record && channelInScope(record, channelScope) && <form className="pc-channel-editor" onSubmit={write}>
       <div className="pc-channel-heading"><h3>{editor.mode === 'delete' ? '确认删除通道' : editor.mode === 'edit' ? '编辑通道' : editor.mode === 'copy' ? '复制通道' : '新增通道'} · {record.id || '尚未填写 ID'}</h3><span className="pc-channel-badge">尚未写入工程</span></div>
       {editor.mode === 'delete' ? <>
         <p>将删除通道 {record.id} 及全部关联绑定和路由，包括已禁用记录。点位、映射组、点值转换及其他通道保留；剩余关联必须重新执行服务器校验。</p>
@@ -159,5 +159,6 @@ export function ChannelDraftEditor({text, revision, disabled, onChange, onFeedba
       </div>
     </form>}
     {error && <p role="alert">{error}</p>}
+    {renderDevicePoints?.(channel ? selected : '', selectedMatches.length === 1 ? selectedMatches[0] : null)}
   </section>;
 }

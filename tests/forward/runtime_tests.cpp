@@ -18,6 +18,7 @@
 #include <powercomm/iec104/iec104server.h>
 #include "managedpointsource.h"
 #include "application/runtimemetrics.h"
+#include "application/iec104configuration.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -355,6 +356,7 @@ private slots:
     void prepareDoesNotChangeRuntimeAndActivateReportsActual();
     void configRejectsInvalidDigestAndStaleSession();
     void configRequiresNegotiatedProtocolExtensions();
+    void patrolOutputRequiresNegotiatedCapability();
     void configStateProofRequiresScopedQueryAndCommittedRuntime();
     void managedTlsRecoverySessionOnlyAnswersStateQueries();
     void observationMonoKeepsProducerAliveDuringRealChannelDisconnect();
@@ -396,6 +398,27 @@ private slots:
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
     void managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput();
 };
+
+void RuntimeTests::patrolOutputRequiresNegotiatedCapability()
+{
+    QString error;
+    const auto model = PowerCommForwarder::iec104Configuration({{"remoteAddress","127.0.0.1"},
+        {"remotePort",2404},{"remoteCommonAddress",1},{"udpForward",true},
+        {"udpRemoteAddress","127.0.0.1"},{"udpRemotePort",9300},{"stationId",1},
+        {"pointsCsv","id,name,type,inputIoa,monitorIndex\np,开关,1,1,10\n"}}, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    for (int mode=0; mode<8; ++mode) {
+        auto request=QJsonDocument::fromJson(preparePayload(QJsonDocument(model).toJson(QJsonDocument::Compact))).object();
+        if(mode&1) request["requiredCapabilities"]=QJsonArray{"ev8000PointOutputV1"};
+        auto welcome=configWelcome(); if(mode&2) welcome.negotiatedCapabilities.insert("ev8000PointOutputV1");
+        QSet<QString> supported; if(mode&4) supported.insert("ev8000PointOutputV1");
+        Scada::ManagedConfigService service; QByteArray receipt;
+        QVERIFY(service.prepare(QJsonDocument(request).toJson(QJsonDocument::Compact), welcome, &receipt, {}, supported));
+        const auto response=QJsonDocument::fromJson(receipt).object();
+        if (mode==7) QCOMPARE(response["phase"],QJsonValue("prepared"));
+        else QCOMPARE(response["errorCode"],QJsonValue("UNSUPPORTED_OPERATION"));
+    }
+}
 
 void RuntimeTests::collectorCapturesOnlySourceSoeAndRejectsBindingMismatch()
 {

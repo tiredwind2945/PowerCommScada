@@ -309,7 +309,7 @@ int main(int argc, char **argv)
         {"databaseName", database}, {"username", connection.username}};
     if (password.isEmpty()) mysql.insert("allowEmptyPassword", true);
     else mysql.insert("passwordSecretRef", "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
-    const QJsonObject startup{
+    QJsonObject startup{
         {"schemaVersion", 1},
         {"http", QJsonObject{{"listenAddress", "127.0.0.1"}, {"port", config.http.port}}},
         {"identity", QJsonObject{{"enabled", true}, {"bootstrapDefaultAdministrator", true},
@@ -324,6 +324,14 @@ int main(int argc, char **argv)
             {"serverPrivateKeyPath", config.forwardIngress.serverPrivateKeyPath},
             {"caCertificatePath", config.forwardIngress.caCertificatePath},
             {"registrations", registrationJson}}}};
+    if (qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PATROL_SIMULATION") == 1) {
+        QJsonObject simulation{{"projectId", "default-project"}, {"nodeId", "loop-node"}};
+        const auto port=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PATROL_SIMULATION_PORT");
+        if (port) simulation.insert("remotePort", port);
+        if (qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_SIMULATED_INPUT_DECLARED") == 1)
+            simulation.insert("simulatedInputDeclared", true);
+        startup.insert("patrolUdpSimulation", simulation);
+    }
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;

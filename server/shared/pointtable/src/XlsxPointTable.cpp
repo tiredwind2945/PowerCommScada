@@ -658,7 +658,6 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                 column = previousColumn + 1;
                 if ((!reference.isEmpty() && (!coordinate(reference, &column, &referenceRow) || referenceRow != row)) || column <= previousColumn)
                     reject("XLSX_CELL_REFERENCE_INVALID", "单元格坐标无效、重复或顺序倒退", row, column);
-                if (column >= Import::MaximumColumns) reject("COLUMN_LIMIT_EXCEEDED", "工作表数据超过 64 列", row, column);
                 previousColumn = column; inCell = true; formula = false; text = false; valueText = false; raw.clear(); inlineText.clear();
                 cellType = xml.reader.attributes().value("t").toString();
                 seenValue = seenInline = seenFormula = false;
@@ -691,7 +690,10 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                 if (name == "v") valueText = false;
                 if (name == "t") text = false;
                 if (name == "c" && inCell) {
-                    if (row >= headerRow) {
+                    if (column >= Import::MaximumColumns) {
+                        if (seenValue || seenInline || seenFormula)
+                            reject("COLUMN_LIMIT_EXCEEDED", "工作表数据超过 64 列", row, column);
+                    } else if (row >= headerRow) {
                         const QString value = cellValue(cellType, raw, inlineText, formula, dateStyle, strings, column, &record.errors);
                         if (value.size() > Import::MaximumFieldUnits) reject("FIELD_TOO_LONG", "字段超过 2048 个 UTF-16 单元", row, column);
                         while (record.cells.size() <= column) record.cells.append(QString{});
@@ -711,7 +713,7 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                             ++rowsRead;
                             if (record.cells.size() > width) {
                                 bool outside = false;
-                                for (int index = width; index < record.cells.size(); ++index) outside = outside || !record.cells.at(index).isEmpty();
+                                for (int index = width; index < record.cells.size(); ++index) outside = outside || !record.cells.at(index).trimmed().isEmpty();
                                 if (outside) record.errors.append(cellIssue(width, "ROW_COLUMN_COUNT", "数据行在表头列宽以外包含值"));
                                 record.cells = record.cells.mid(0, width);
                             }

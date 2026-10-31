@@ -20,7 +20,7 @@ Forwarder 是配置和运行状态权威；Web 不直接读取 SQLite、服务�
 | `config/history` | 已保存的修订历史，分页查询 |
 | `channels`、`channels/{id}/commands` | 实际通道分页及启停/重启命令 |
 | `points`、`forward-rules` | 点定义/当前值/品质/接收时间及规则记录；点查询支持服务端筛选、排序与分页 |
-| `config/iec104-preview` | 有界 CSV 解析与 IEC104 双通道工程预览，不保存或应用 |
+| `config/iec104-preview` | 有界 CSV 解析与 IEC104 工程预览，不保存或应用 |
 | `diagnostics` | 系统、版本、最多 100 条通道/运行日志/审计的诊断 JSON，不含管理令牌 |
 | `audit-events`、`logs` | 独立管理审计与持久运行日志；日志保留 2000 条，每秒最多 20 条，并返回本次运行省略数量 |
 | `event-queue/status`、`event-queue` | SOE 本地队列状态及只读分页导出，`after` 为全局 queueId |
@@ -74,7 +74,9 @@ counters/rates 返回 null，避免整数回绕。累计量保留十进制字符
 HTTP 只允许回环地址，非回环地址必须使用配置证书的 TLS。WebSocket 使用 30 秒一次性票据，
 健康端点无需令牌且不返回业务数据；没有多账号、密码会话或 RBAC。
 
-IEC104 CSV 表头为 id,name,type,inputIoa,outputIoa，支持引号和 CRLF，最大 1 MiB/2000 点，TI 为 1 或 13；错误包含数据行号。Web 通道/点定义与绑定/转换/组/路由编辑共用 schemaVersion 6 工程正文及既有保存、校验、应用契约，不引入单项资源写接口。复杂工程仍可编辑 JSON。XLSX 追加导入见下；历史指标图尚未提供。
+IEC104 CSV 支持引号和 CRLF，最大 1 MiB/2000 点，TI 为 1 或 13；错误包含数据行号。`acquisitionOnly=true` 时表头为 `id,name,type,inputIoa`，只生成采集通道和输入绑定；省略或 false 时保留原五列表头 `id,name,type,inputIoa,outputIoa` 和双通道行为。预览不修改现有工程。Web 通道/点定义与绑定/转换/组/路由编辑共用 schemaVersion 6 工程正文及既有保存、校验、应用契约，不引入单项资源写接口。复杂工程仍可编辑 JSON。XLSX 追加导入见下；历史指标图尚未提供。
+
+`udpForward=true` 时，传入 `udpRemoteAddress`（IP）、`udpRemotePort`、显式 `stationId`（0–65535），CSV 表头为 `id,name,type,inputIoa,monitorIndex`，巡视索引为 0–65535 且同通道唯一。预览生成的 schemaVersion 6 工程采用专用 `ev8000.point.v1` profile，并通过顶层 `ev8000Outputs` 版本 1 提供每通道站号、时区、缺失源时标策略和按绑定 ID 的显式索引。专用 profile 与扩展必须一一对应；缺失或不完整时校验拒绝，不能降级为通用 UDP。旧通用 UDP profile 与点键不变。校验与应用前仍须显式保存草稿；UDP 发送成功不代表接收方收到。候选报文不含质量，非良好质量拒绝发送；遥测按六位小数舍入，缺少源时标时该快捷配置编码发送时刻。此格式参考 EV8000 数字孪生点值应答，尚须现场对端确认兼容。
 
 ## CSV/TSV/XLSX 列映射追加导入
 

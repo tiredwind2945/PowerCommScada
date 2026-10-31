@@ -11,6 +11,7 @@
 #include <QUrlQuery>
 
 #include <limits>
+#include <memory>
 
 namespace powercommscada::app {
 using namespace session_http;
@@ -2018,6 +2019,11 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
             QStringLiteral("DRAFT_ARTIFACT_SAVE_INVALID"),
             QStringLiteral("草稿工件保存参数无效")));
     }
+    // Retain the cookie only until the asynchronous result is handled. A
+    // conflict can reveal a task ID only after a fresh publish authorization.
+    auto retainedToken = std::shared_ptr<QByteArray>(new QByteArray(session.value), [](QByteArray *value) {
+        wipe(*value); delete value;
+    });
     auto current = m_worker.submit(identity::CurrentSessionRequest{
         QString::fromLatin1(session.value), {}, false});
     wipe(session.value);
@@ -2026,7 +2032,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
             current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
     auto *drafts = m_draftArtifacts;
     return current.result.then(QtFuture::Launch::Sync,
-        [context, requestData = *parsed, drafts](identity::CurrentSessionResult result)
+        [context, requestData = *parsed, drafts, identities = &m_worker, retainedToken](identity::CurrentSessionResult result)
             -> QFuture<transport::HttpResponse> {
             if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
                 auto response = publicError(context, 401,
@@ -2042,30 +2048,69 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
                 return ready(unavailableResponse(context,
                     saved.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
             return saved.result.then(QtFuture::Launch::Sync,
-                [context, requestData](
-                    persistence::DbResult<project::NodeRuntimeArtifact> stored) {
+                [context, requestData, identities, retainedToken](
+                    persistence::DbResult<project::NodeRuntimeArtifact> stored)
+                    -> QFuture<transport::HttpResponse> {
                     if (!stored) {
+                        const QString marker = QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED/");
+                        if (stored.error().code == persistence::DbErrorCode::Conflict
+                            && stored.error().diagnosticCode.startsWith(marker)) {
+                            const QString relatedId = stored.error().diagnosticCode.mid(marker.size());
+                            static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+                            if (!idPattern.match(relatedId).hasMatch()) return ready(unavailableResponse(context, false));
+                            auto refreshed = identities->submit(identity::CurrentSessionRequest{
+                                QString::fromLatin1(*retainedToken), {}, false});
+                            if (!refreshed.accepted())
+                                return ready(unavailableResponse(context,
+                                    refreshed.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+                            return refreshed.result.then(QtFuture::Launch::Sync,
+                                [context, requestData, relatedId](identity::CurrentSessionResult current) {
+                                    if (current.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                                        auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                                            QStringLiteral("登录会话无效或已过期"));
+                                        addClearedCookies(&response); return response;
+                                    }
+                                    const auto now = QDateTime::currentDateTimeUtc();
+                                    if (!current.succeeded() || !current.evaluatedAtUtc.isValid()
+                                        || current.evaluatedAtUtc.timeSpec() != Qt::UTC
+                                        || current.evaluatedAtUtc > now || current.evaluatedAtUtc.msecsTo(now) > 2000)
+                                        return unavailableResponse(context, false);
+                                    const auto &session = *current.success;
+                                    identity::ResourceContext resource; resource.projectId = requestData.projectId;
+                                    const bool mayRead = session.authorization.authzVersion != 0
+                                        && session.authorization.authzVersion == session.user.authzVersion
+                                        && identity::SessionTokenService{}.evaluate(session.session, session.user, now) == identity::SessionState::Active
+                                        && identity::AuthorizationEvaluator{}.allows(session.user.userId,
+                                            session.authorization.bindings, QStringLiteral("project.publish"), resource, now);
+                                    const auto message = QStringLiteral("节点工件属于未完成的发布任务，须先核查原任务。");
+                                    auto payload = transport::makeErrorPayload(QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED"),
+                                        message, context.requestId, context.path);
+                                    if (mayRead) payload.insert(QStringLiteral("relatedPublicationId"), relatedId);
+                                    auto response = transport::HttpResponse::json(payload, 409);
+                                    disableCaching(&response); return response;
+                                });
+                        }
                         if (stored.error().code == persistence::DbErrorCode::PermissionDenied)
-                            return publicError(context, 403,
+                            return ready(publicError(context, 403,
                                 QStringLiteral("DRAFT_ARTIFACT_ACCESS_DENIED"),
-                                QStringLiteral("无权生成该工程草稿工件"));
+                                QStringLiteral("无权生成该工程草稿工件")));
                         if (stored.error().code == persistence::DbErrorCode::NotFound)
-                            return publicError(context, 404,
+                            return ready(publicError(context, 404,
                                 QStringLiteral("DRAFT_REVISION_NOT_FOUND"),
-                                QStringLiteral("草稿修订不存在"));
+                                QStringLiteral("草稿修订不存在")));
                         if (stored.error().code == persistence::DbErrorCode::Conflict)
-                            return publicError(context, 409,
+                            return ready(publicError(context, 409,
                                 QStringLiteral("DRAFT_ARTIFACT_CONFLICT"),
-                                QStringLiteral("草稿或工件版本已变化"));
+                                QStringLiteral("草稿或工件版本已变化")));
                         if (stored.error().code == persistence::DbErrorCode::InvalidData)
-                            return publicError(context, 400,
+                            return ready(publicError(context, 400,
                                 QStringLiteral("DRAFT_ARTIFACT_INVALID"),
-                                draftModelFailureMessage(stored.error().diagnosticCode));
+                                draftModelFailureMessage(stored.error().diagnosticCode)));
                         if (stored.error().code == persistence::DbErrorCode::CommitResultUnknown)
-                            return publicError(context, 503,
+                            return ready(publicError(context, 503,
                                 QStringLiteral("DRAFT_ARTIFACT_RESULT_UNKNOWN"),
-                                QStringLiteral("保存结果未知，请重新查询草稿工件版本"), true);
-                        return unavailableResponse(context, false);
+                                QStringLiteral("保存结果未知，请重新查询草稿工件版本"), true));
+                        return ready(unavailableResponse(context, false));
                     }
                     const auto &artifact = stored.value();
                     if (artifact.projectId != requestData.projectId
@@ -2073,7 +2118,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
                         || artifact.nodeId != requestData.nodeId
                         || artifact.sourceRowVersion != requestData.expectedRevisionRowVersion
                         || !artifact.rowVersion)
-                        return unavailableResponse(context, false);
+                        return ready(unavailableResponse(context, false));
                     auto response = transport::HttpResponse::json(QJsonObject{
                         {QStringLiteral("schemaVersion"), QStringLiteral("1")},
                         {QStringLiteral("projectId"), artifact.projectId},
@@ -2084,8 +2129,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
                         {QStringLiteral("artifactRowVersion"),
                          QString::number(artifact.rowVersion)}});
                     disableCaching(&response);
-                    return response;
-                });
+                    return ready(std::move(response));
+                }).unwrap();
         }).unwrap();
 }
 
@@ -2304,6 +2349,16 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createPublicationTaskWithScope(
                                 QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND"),
                                 QStringLiteral("发布来源不存在"));
                         case persistence::DbErrorCode::Conflict:
+                            if (stored.error().diagnosticCode.startsWith(u"PUBLICATION_UNSETTLED_TASK/")) {
+                                const auto relatedId = stored.error().diagnosticCode.mid(27);
+                                auto payload = transport::makeErrorPayload(
+                                    QStringLiteral("PUBLICATION_UNSETTLED_TASK"), stored.error().userMessage,
+                                    context.requestId, context.path);
+                                payload.insert(QStringLiteral("relatedPublicationId"), relatedId);
+                                auto response = transport::HttpResponse::json(payload, 409);
+                                disableCaching(&response);
+                                return response;
+                            }
                             return publicError(context, 409,
                                 QStringLiteral("PUBLICATION_SOURCE_CONFLICT"),
                                 QStringLiteral("发布来源或工程版本已变化"));

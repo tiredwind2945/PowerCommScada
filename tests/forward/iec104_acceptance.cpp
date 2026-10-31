@@ -156,6 +156,49 @@ private slots:
         sendRound(0,0,false);
         QVERIFY(startDaemon());
     }
+    void patrolUdpPointForwarding() {
+        QProcess receiver;
+        receiver.start(QStringLiteral("python3"), {QStringLiteral("-u"), QStringLiteral(PATROL_RECEIVER_SCRIPT),
+                                                   QStringLiteral("--port"), QStringLiteral("0")});
+        QVERIFY(receiver.waitForStarted(5000));
+        QVERIFY(receiver.waitForReadyRead(5000));
+        const auto ready=QJsonDocument::fromJson(receiver.readLine()).object();
+        QCOMPARE(ready.value("status").toString(),QStringLiteral("listening"));
+        const int udpPort=ready.value("port").toInt();
+        QVERIFY(udpPort>0);
+        auto config=request("/config").value("data").toObject(); QCOMPARE(status,200);
+        const QString csv=QStringLiteral("id,name,type,inputIoa,monitorIndex\ns1,开关,1,1,10\na1,电压,13,101,11\n");
+        const auto preview=request("/config/iec104-preview","POST",{{"remoteAddress","127.0.0.1"},{"remotePort",sourcePort},
+            {"remoteCommonAddress",1},{"udpForward",true},{"udpRemoteAddress","127.0.0.1"},
+            {"udpRemotePort",udpPort},{"stationId",1},{"pointsCsv",csv}}).value("data").toObject();
+        QCOMPARE(status,200); QCOMPARE(preview.value("pointCount").toInt(),2);
+        config=request("/config/draft","PUT",{{"expectedRevision",config.value("draftRevision")},{"project",preview.value("project")}}).value("data").toObject();
+        QCOMPARE(status,200);
+        const auto revision=config.value("draftRevision");
+        request("/config/validate","POST",{{"revision",revision}}); QCOMPARE(status,200);
+        QVERIFY(!receiver.waitForReadyRead(100)); // Draft save and validation do not send.
+        const auto job=request("/config/apply","POST",{{"revision",revision},{"expectedActiveRevision",QJsonValue(QJsonValue::Null)}}).value("data").toObject();
+        QCOMPARE(status,202);
+        QTRY_COMPARE_WITH_TIMEOUT(request("/operations/"+job.value("operationId").toString()).value("data").toObject().value("state").toString(),QStringLiteral("succeeded"),15000);
+        sendRound(1);
+        QByteArray buffered;
+        bool gotStatus=false,gotAnalog=false;
+        QElapsedTimer timer; timer.start();
+        while(timer.elapsed()<15000 && (!gotStatus || !gotAnalog)) {
+            QTest::qWait(20);
+            buffered+=receiver.readAllStandardOutput();
+            while(buffered.contains('\n')) {
+                const int end=buffered.indexOf('\n');
+                const auto row=QJsonDocument::fromJson(buffered.left(end)).object(); buffered.remove(0,end+1);
+                if(row.value("status").toString()!=QStringLiteral("received") || row.value("station").toInt()!=1) continue;
+                if(row.value("monitor").toInt()==10 && row.value("type").toString()==QStringLiteral("status") && row.value("value").toString()==QStringLiteral("分")) gotStatus=true;
+                if(row.value("monitor").toInt()==11 && row.value("type").toString()==QStringLiteral("analog") && row.value("value").toString()==QStringLiteral("275.250000")) gotAnalog=true;
+            }
+        }
+        QVERIFY2(gotStatus,"模拟巡视主机未收到 104 遥信变化");
+        QVERIFY2(gotAnalog,"模拟巡视主机未收到 104 遥测变化");
+        receiver.terminate(); QVERIFY(receiver.waitForFinished(5000));
+    }
     void twoChannelsTwoHundredPoints() {
         auto config=request("/config").value("data").toObject(); QCOMPARE(status,200);
         QString csv="id,name,type,inputIoa,outputIoa\n";

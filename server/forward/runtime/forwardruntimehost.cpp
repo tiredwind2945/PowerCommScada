@@ -1,21 +1,119 @@
 #include "forwardruntimehost.h"
+#include "ev8000pointendpoint.h"
 #include "../application/iec61850resources.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <algorithm>
 #include <limits>
 #include <QTimeZone>
+#include <cmath>
 #include <powercomm/forwardwire/DerivedPoint.h>
 
 namespace PowerCommForwarder {
 
 using namespace PowerComm::App;
 
+namespace {
+using EndpointConfigs = QHash<QString, Ev8000PointEndpointConfig>;
+class PatrolEndpointFactory final : public EndpointFactory {
+public:
+    PatrolEndpointFactory(EndpointConfigs configs, std::shared_ptr<EndpointFactory> fallback)
+        : configs_(std::move(configs)), fallback_(std::move(fallback)) {}
+    AppResult<std::unique_ptr<IProtocolEndpoint>> create(const ChannelDefinition &channel,
+        const QVector<PointBinding> &bindings, const ResolvedProjectResources &resources) override {
+        const auto it = configs_.constFind(channel.id.value);
+        if (it == configs_.cend()) return fallback_->create(channel, bindings, resources);
+        return AppResult<std::unique_ptr<IProtocolEndpoint>>::success(
+            std::make_unique<Ev8000PointEndpoint>(*it));
+    }
+private:
+    EndpointConfigs configs_;
+    std::shared_ptr<EndpointFactory> fallback_;
+};
+
+bool integer16(const QJsonValue &v) {
+    return v.isDouble() && v.toDouble() >= 0 && v.toDouble() <= 65535
+        && std::floor(v.toDouble()) == v.toDouble();
+}
+bool keysAre(const QJsonObject &obj, const QSet<QString> &keys) {
+    const auto actual = obj.keys();
+    return QSet<QString>(actual.begin(), actual.end()) == keys;
+}
+bool patrolConfigs(const QJsonValue &extension, const ProjectModel &model, EndpointConfigs *out) {
+    if (!extension.isObject()) return false;
+    const auto envelope = extension.toObject();
+    if (!keysAre(envelope, {"schemaVersion", "channels"}) || envelope.value("schemaVersion") != QJsonValue(1)
+        || !envelope.value("channels").isArray() || envelope.value("channels").toArray().isEmpty()
+        || envelope.value("channels").toArray().size() > 256) return false;
+    for (const auto &v : envelope.value("channels").toArray()) {
+        if (!v.isObject()) return false;
+        const auto c = v.toObject();
+        if (!keysAre(c, {"channelId", "profile", "stationId", "timestampZone", "missingSourceTime", "mappings"})
+            || !c.value("channelId").isString() || c.value("channelId").toString().isEmpty()
+            || c.value("profile") != QJsonValue("ev8000.point.v1") || !integer16(c.value("stationId"))
+            || !c.value("timestampZone").isString() || !c.value("missingSourceTime").isString()
+            || (c.value("missingSourceTime") != QJsonValue("sendTime") && c.value("missingSourceTime") != QJsonValue("reject"))
+            || !c.value("mappings").isArray() || c.value("mappings").toArray().isEmpty()) return false;
+        const auto channelId = c.value("channelId").toString();
+        if (out->contains(channelId)) return false;
+        auto channel = std::find_if(model.channels.cbegin(), model.channels.cend(), [&](const auto &x){ return x.id.value == channelId; });
+        if (channel == model.channels.cend() || !channel->enabled || channel->protocol != ProtocolKind::Udp
+            || channel->role != ChannelRole::Sender
+            || channel->qualityLossPolicy != QualityLossPolicy::AllowWithDiagnostic) return false;
+        const auto *udp = std::get_if<UdpSenderConfig>(&channel->config);
+        if (!udp || udp->payloadProfileId != "powercomm.point.v1" || udp->ackMode != UdpAckMode::None) return false;
+        Ev8000PointEndpointConfig config;
+        config.channelId = channel->id; config.localAddress = udp->localAddress; config.localPort = udp->localPort;
+        config.remoteAddress = udp->remoteAddress; config.remotePort = udp->remotePort;
+        config.timestampZone = QTimeZone(c.value("timestampZone").toString().toUtf8());
+        if (!config.timestampZone.isValid()) return false;
+        config.missingSourceTime = c.value("missingSourceTime") == QJsonValue("sendTime")
+            ? Ev8000MissingSourceTimePolicy::EncodeSendTime : Ev8000MissingSourceTimePolicy::Reject;
+        QSet<QString> bindingIds; QSet<int> indexes;
+        for (const auto &mv : c.value("mappings").toArray()) {
+            if (!mv.isObject()) return false;
+            const auto m = mv.toObject();
+            if (!keysAre(m, {"bindingId", "monitorIndex"}) || !m.value("bindingId").isString()
+                || !integer16(m.value("monitorIndex"))) return false;
+            const QString id = m.value("bindingId").toString(); const int index = m.value("monitorIndex").toInt();
+            if (bindingIds.contains(id) || indexes.contains(index)) return false;
+            const auto binding = std::find_if(model.bindings.cbegin(), model.bindings.cend(), [&](const auto &x){ return x.id.value == id; });
+            if (binding == model.bindings.cend() || !binding->enabled || binding->channelId != channel->id
+                || binding->mode != BindingMode::DataOutput || !std::holds_alternative<UdpPointAddress>(binding->address)) return false;
+            const auto point = std::find_if(model.points.cbegin(), model.points.cend(), [&](const auto &x){ return x.id == binding->pointId; });
+            if (point == model.points.cend() || !((point->kind == PointKind::Status && point->valueType == ValueType::Boolean)
+                || (point->kind == PointKind::Measurement && (point->valueType == ValueType::Real || point->valueType == ValueType::Integer)))) return false;
+            config.mappings.append({*binding, quint16(c.value("stationId").toInt()), quint16(index),
+                point->kind == PointKind::Status ? Ev8000PointKind::Status : Ev8000PointKind::Analog});
+            bindingIds.insert(id); indexes.insert(index);
+        }
+        for (const auto &binding : model.bindings)
+            if (binding.enabled && binding.channelId == channel->id && binding.mode == BindingMode::DataOutput
+                && !bindingIds.contains(binding.id.value)) return false;
+        out->insert(channelId, std::move(config));
+    }
+    return true;
+}
+}
+
 AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
                                    std::shared_ptr<EndpointFactory> factory, bool validationOnly)
 {
     auto native=QJsonDocument::fromJson(projectJson).object();
     const auto extension=native.take("scadaDerivedInputs");
+    const auto patrolExtension=native.take("ev8000Outputs");
+    QSet<QString> patrolChannelIds;
+    auto channels = native.value("channels").toArray();
+    for (qsizetype i = 0; i < channels.size(); ++i) {
+        auto channel = channels.at(i).toObject(); auto config = channel.value("config").toObject();
+        if (config.value("payloadProfileId") != QJsonValue("ev8000.point.v1")) continue;
+        const auto id = channel.value("id").toString();
+        if (id.isEmpty() || patrolChannelIds.contains(id) || config.value("type") != QJsonValue("udp-sender"))
+            return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP 通道标记无效"), {}, {}});
+        patrolChannelIds.insert(id);
+        config.insert("payloadProfileId", "powercomm.point.v1"); channel.insert("config", config); channels[i] = channel;
+    }
+    native.insert("channels", channels);
     if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))
         return AppStatus::failure({AppErrorCode::InvalidProject,"派生输入扩展无效",{}, {}});
     const auto nativeBytes=QJsonDocument(native).toJson(QJsonDocument::Compact);
@@ -44,6 +142,17 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
     if (decoded.value().schemaVersion != 6)
         return AppStatus::failure({AppErrorCode::InvalidProject,
                                    QStringLiteral("运行工程须为 schemaVersion=6"), {}, {}});
+    EndpointConfigs configs;
+    if (!patrolExtension.isUndefined()) {
+        if (!patrolConfigs(patrolExtension, decoded.value(), &configs))
+            return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP 配置或点位映射无效"), {}, {}});
+        const auto keys = configs.keys();
+        if (QSet<QString>(keys.begin(), keys.end()) != patrolChannelIds)
+            return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP profile 与配置不一致"), {}, {}});
+        if (!factory) factory = std::make_shared<DefaultEndpointFactory>(decoded.value().points);
+        factory = std::make_shared<PatrolEndpointFactory>(std::move(configs), std::move(factory));
+    } else if (!patrolChannelIds.isEmpty())
+        return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP 通道缺少专用配置"), {}, {}});
     QSet<QString> durableTargets;
     for (const auto &rule : decoded.value().forwardRules)
         if (rule.enabled && rule.sendPolicy.durable) durableTargets.insert(rule.targetChannelId.value);

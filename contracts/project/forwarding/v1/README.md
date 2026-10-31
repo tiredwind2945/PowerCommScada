@@ -8,9 +8,9 @@
 
 写入携带 `operationId`、`expectedRevisionRowVersion` 和 `expectedConfigurationRowVersion`。旧修订没有配置时 configurationRowVersion 是 `"0"`，持久记录从 1 开始。所有版本为 canonical uint64 十进制字符串。双 CAS、点位与通道引用、正式生效基线和操作审计在同一事务校验并提交。同 actor、operationId 和完整输入重试返回原回执；更改输入或 actor 冲突，已提交回执不因后续编辑或发布变成可重复写入。提交结果未知保留原 operationId 查证，不生成新 ID 自动重发。保存后权限变化不能披露回执，响应仍须明确为结果未知。
 
-配置最多 2 MiB、128 个去向、4096 行映射、单去向 512 行。各对象 stable ID 为 1～64 个 ASCII 字符（首字母或数字，其余字母/数字/`_.:-`）；未知字段、浮点 NaN/Infinity、未知协议与 ASDU 类型一律拒绝。
+配置最多 2 MiB、128 个去向、4096 行映射、单去向 2048 行。各对象 stable ID 为 1～64 个 ASCII 字符（首字母或数字，其余字母/数字/`_.:-`）；未知字段、浮点 NaN/Infinity、未知协议与 ASDU 类型一律拒绝。
 
-去向包含稳定 destinationId、名称、执行 nodeId、enabled、类型化协议设置、qualityLossPolicy 和发送策略。协议仅为 IEC104 Server、ModbusTCP Server、UDP Sender。IEC104 不接受控制 ASDU，时钟同步关闭；Modbus 写策略固定 reject；UDP profile 固定 powercomm.point.v1。禁用去向 nodeId 可为空，普通导入关闭去向和映射并清空节点分配，必须另行授权发布。
+去向包含稳定 destinationId、名称、执行 nodeId、enabled、类型化协议设置、qualityLossPolicy 和发送策略。协议仅为 IEC104 Server、ModbusTCP Server、UDP Sender。IEC104 不接受控制 ASDU，时钟同步关闭；Modbus 写策略固定 reject；UDP profile 可选择原有 powercomm.point.v1 或显式 ev8000.point.v1。禁用去向 nodeId 可为空，普通导入关闭去向和映射并清空节点分配，必须另行授权发布。
 
 映射只引用既有逻辑点，不创建第二个采集来源。保存始终核验源点存在、expectedPointType 和协议地址相容；同时启用的映射/去向要求唯一已启用 IEC104 输入来源、启用采集通道和同节点归属。仅支持 single_point/double_point/analog。direct 保持源值类型；scaleOffset 仅用于 real Analog，禁止整数来源强制转 double；boolInvert 仅用于 single_point；双点保持 0～3 原语义。
 
@@ -25,3 +25,10 @@ UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 vali
 工程包记录编解码为当前切片的一部分；并不代表完整工程包导入/导出任务已交付。操作回执只作完整备份证据，不在普通工程导入/克隆后安装为新的成功执行结果。SanitizedTemplate 当前不支持。
 
 派生增量：mapping可选sourceKind=acquired|calculated；缺省与旧包为acquired，canonical省略默认。calculated仅引用同工程冻结计算定义与无协议输入的逻辑点，沿scadaDerivedInputs/derivedPointInputV1短租约接纳，禁止durable。引用修改、包导出与克隆必须同时闭合计算定义。
+
+
+### EV8000 巡视 UDP 点值 profile
+
+`ev8000.point.v1` 是参照 EV8000 数字孪生点值报文的独立候选格式，不是 `powercomm.point.v1`，也不宣称与现场巡视主机兼容。`udpSender` 须显式给出 `stationId`（0～65535）、有效 IANA `timestampZone`、`missingSourceTime`（`reject` 或 `sendTime`）；无源时标时 `sendTime` 使用发送时刻，不能当作源时标。`ackMode` 必须为 `none`、质量损失策略必须为 `allowWithDiagnostic`。逐条 `udpAddress` 仍含稳定 `key`，并须显式指定 `monitorIndex`（0～65535，同去向不得重复）；不能从 IEC 104 IOA 隐式推算。只接受采集单点和模拟量直接映射，不接受双点、计算点或变换。
+
+格式不包含质量，质量不可信的值不能伪装为普通点值；模拟量使用六位小数，有精度舍入，报文投递成功只表示 UDP 已提交，不能证明巡视主机接收。普通工程导入仍关闭去向、清空节点并关闭映射；完整备份按原工程包规则保留配置，均不自动激活。

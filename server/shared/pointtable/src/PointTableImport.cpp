@@ -7,6 +7,41 @@
 #include <QStringList>
 
 namespace powercomm::pointtable {
+PointTableImport::ReadError PointTableImport::readTextRecords(const QByteArray &bytes, int headerRow,
+    const std::function<bool(const Record &)> &consume, const Callbacks &callbacks)
+{
+    if (bytes.isEmpty() || bytes.size() > MaximumBytes || headerRow < 1 || headerRow > 1000)
+        return {QStringLiteral("FILE_SIZE_INVALID"), QStringLiteral("点表须为非空文件且不超过 2 MiB，表头行须在 1～1000 范围内")};
+    qsizetype start = 0, end = bytes.size();
+    bool quoted = false;int row=1;
+    // The existing CSV reader counts records, not physical lines; a quoted
+    // newline before the header must therefore not change the selected row.
+    for(qsizetype i=0;i<bytes.size();++i) {
+        const char c=bytes[i];
+        if(c=='"') {
+            if(quoted&&i+1<bytes.size()&&bytes[i+1]=='"'){++i;continue;}
+            quoted=!quoted;
+        } else if(!quoted&&(c=='\n'||c=='\r')) {
+            if(row==headerRow){end=i;break;}
+            if(c=='\r'&&i+1<bytes.size()&&bytes[i+1]=='\n')++i;
+            ++row;start=i+1;
+        }
+    }
+    if(row<headerRow)return {QStringLiteral("HEADER_MISSING"),QStringLiteral("未找到指定表头行")};
+    const auto header = QByteArrayView(bytes).sliced(start, end - start);
+    quoted = false; bool comma = false, tab = false;
+    for (qsizetype i=0; i<header.size(); ++i) {
+        const char c=header[i];
+        if (c=='"') {
+            if (quoted && i+1<header.size() && header[i+1]=='"') { ++i; continue; }
+            quoted=!quoted;
+        } else if (!quoted && c==',') comma=true;
+        else if (!quoted && c=='\t') tab=true;
+    }
+    if (quoted || comma==tab)
+        return {QStringLiteral("TEXT_DELIMITER_AMBIGUOUS"), QStringLiteral("TXT 表头须使用明确的逗号或制表符分列；请保存为 CSV/TSV 后重试"), headerRow};
+    return readRecords(bytes, tab ? QChar('\t') : QChar(','), consume, callbacks);
+}
 namespace {
 using Import = PointTableImport;
 using Problem = Import::ReadError;

@@ -1,6 +1,7 @@
 # 组合根与进程生命周期（需求文档 §18：server/app）。
 add_library(powercommscada_app STATIC
     include/powercommscada/app/AppConfig.h
+    include/powercommscada/app/DeploymentBusinessGrant.h
     include/powercommscada/app/AuthenticationComposition.h
     include/powercommscada/app/EventInputComposition.h
     include/powercommscada/app/ForwardEventInputService.h
@@ -35,6 +36,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/TrustedRequestSource.h
     include/powercommscada/app/WebShellHttpApi.h
     src/AppConfig.cpp
+    src/DeploymentBusinessGrant.cpp
     src/AuthenticationComposition.cpp
     src/EventHistoryConsumer.cpp
     src/HistoryEventComposition.cpp
@@ -160,3 +162,7 @@ target_sources(powercommscada_app PRIVATE src/DerivedOutputCoordinator.cpp inclu
 target_sources(powercommscada_app PRIVATE src/ObservationRecoveryHttpApi.cpp include/powercommscada/app/ObservationRecoveryHttpApi.h)
 
 target_sources(powercommscada_app PRIVATE src/CalculatedAlarmPipeline.cpp include/powercommscada/app/CalculatedAlarmPipeline.h)
+
+target_sources(powercommscada_app PRIVATE src/DeploymentBusinessStore.cpp include/powercommscada/app/DeploymentBusinessStore.h)
+
+target_sources(powercommscada_app PRIVATE src/RcdInspectionWorker.cpp include/powercommscada/app/RcdInspectionWorker.h)

@@ -519,9 +519,46 @@ AppConfigLoadResult loadAppConfig(const QString &path)
 
     const QJsonObject root = document.object();
     readSchemaVersion(root, &result.config, &result.errors);
+    const auto business = root.value(QStringLiteral("businessPresentation"));
+    if (!business.isUndefined()) {
+        if (!business.isString() || !QSet<QString>{"forward", "auxiliary", "central"}.contains(business.toString()))
+            result.errors.append(QStringLiteral("businessPresentation 必须是 forward、auxiliary 或 central"));
+        else
+            result.config.businessPresentation = business.toString();
+    }
     readHttpSettings(root, &result.config, &result.errors);
     readIdentitySettings(root, &result.config, &result.errors);
     readForwardIngressSettings(root, &result.config, &result.errors);
+    const auto simulation = root.value(QStringLiteral("patrolUdpSimulation"));
+    if (!simulation.isUndefined()) {
+        const auto obj = simulation.toObject();
+        const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+        const auto port = obj.value("remotePort");
+        const auto inputDeclaration = obj.value("simulatedInputDeclared");
+        const QSet<QString> allowedFields{"projectId", "nodeId", "remotePort", "simulatedInputDeclared"};
+        bool unknownField = false;
+        for (auto it = obj.begin(); it != obj.end(); ++it) unknownField |= !allowedFields.contains(it.key());
+        if (!simulation.isObject() || unknownField || !obj.value("projectId").isString()
+            || !obj.value("nodeId").isString() || !idPattern.match(obj.value("projectId").toString()).hasMatch()
+            || !idPattern.match(obj.value("nodeId").toString()).hasMatch()
+            || (!port.isUndefined() && (!port.isDouble() || port.toDouble() != port.toInt() || port.toInt() < 1 || port.toInt() > 65535))
+            || (!inputDeclaration.isUndefined() && !inputDeclaration.isBool())) {
+            result.errors.append(QStringLiteral("patrolUdpSimulation 须指定合法 projectId、nodeId、可选模拟端口及布尔型采集模拟声明"));
+        } else {
+            result.config.patrolUdpSimulation.projectId = obj.value("projectId").toString();
+            result.config.patrolUdpSimulation.nodeId = obj.value("nodeId").toString();
+            if (!port.isUndefined()) result.config.patrolUdpSimulation.remotePort = quint16(port.toInt());
+            if (!inputDeclaration.isUndefined()) result.config.patrolUdpSimulation.simulatedInputDeclared = inputDeclaration.toBool();
+            bool registered = false;
+            for (const auto &r : result.config.forwardIngress.registrations)
+                registered |= r.nodeId == result.config.patrolUdpSimulation.nodeId
+                    && r.projectIds.contains(result.config.patrolUdpSimulation.projectId);
+            if (!result.config.identity.enabled || !result.config.forwardIngress.enabled || !registered
+                || result.config.http.listenAddress != u"127.0.0.1"
+                || result.config.forwardIngress.listenAddress != u"127.0.0.1")
+                result.errors.append(QStringLiteral("巡视模拟须使用本机回环监听和已登记到工程的受信节点"));
+        }
+    }
     const auto cad = root.value(QStringLiteral("cadConversion"));
     if (!cad.isUndefined()) {
         if (!cad.isObject()) result.errors.append(QStringLiteral("cadConversion 必须是对象"));

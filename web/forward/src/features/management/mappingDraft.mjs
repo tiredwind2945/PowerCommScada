@@ -51,11 +51,11 @@ export function changeBindingProtocol(draft, type) {
     ? {type, ioa: 0, typeId: 1} : iec61850AddressDefaults(draft.record.mode)}};
 }
 
-export function beginMappingDraft({text, revision, kind, id}) {
+export function beginMappingDraft({text, revision, kind, id, bindingMode = 0}) {
   required(Object.hasOwn(MAPPING_KINDS, kind), '不支持的映射集合。');
   const project = parseMappingProject(text);
   const defaults = {
-    bindings: {id: '', pointId: '', channelId: '', mode: 0, address: {type: 'iec104', ioa: 0, typeId: 1}, enabled: true},
+    bindings: {id: '', pointId: '', channelId: '', mode: bindingMode, address: {type: 'iec104', ioa: 0, typeId: 1}, enabled: true},
     mappings: {id: '', sourcePointId: '', targetPointId: '', operation: 0, scale: 1, offset: 0, enabled: true, groupId: ''},
     mappingGroups: {id: '', name: '', enabled: true},
     forwardRules: {id: '', sourceChannelId: '', targetChannelId: '', mappingGroupId: '', enabled: true},
@@ -252,10 +252,10 @@ export function writeMappingDraft({text, revision, draft}) {
   return JSON.stringify(next, null, 2);
 }
 
-export function pageMappingRecords(project, kind, query, offset = 0, limit = 25) {
+export function pageMappingRecords(project, kind, query, offset = 0, limit = 25, bindingMode) {
   const needle = query.trim().toLocaleLowerCase();
   const fields = ['id', 'name', 'pointId', 'channelId', 'sourcePointId', 'targetPointId', 'groupId', 'sourceChannelId', 'targetChannelId', 'mappingGroupId'];
-  const matches = items(project, kind).filter(item => item && typeof item === 'object' && (!needle || fields.some(field => String(item[field] ?? '').toLocaleLowerCase().includes(needle))));
+  const matches = items(project, kind).filter(item => item && typeof item === 'object' && (kind !== 'bindings' || bindingMode === undefined || item.mode === bindingMode) && (!needle || fields.some(field => String(item[field] ?? '').toLocaleLowerCase().includes(needle))));
   const safeLimit = Math.min(50, Math.max(1, Number.isInteger(limit) ? limit : 25));
   const safeOffset = Math.max(0, Math.min(Number.isInteger(offset) ? offset : 0, Math.max(0, Math.ceil(matches.length / safeLimit) - 1) * safeLimit));
   return {rows: matches.slice(safeOffset, safeOffset + safeLimit), total: matches.length, offset: safeOffset, limit: safeLimit};

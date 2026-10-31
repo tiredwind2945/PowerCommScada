@@ -188,3 +188,44 @@ test('cyclic unvalidated mappings do not trap the deletion preview or broaden it
   assert.deepEqual(impact.mappings.map(mapping => mapping.id), ['first']);
   assert.equal(project.mappings.length, 3);
 });
+
+test('device point creation writes point and IEC104 input together, preserving all other records', () => {
+  const original = fixture();
+  original.channels[0] = {...original.channels[0], protocol: 0, role: 0, config: {type: 'iec104-client'}};
+  const text = json(original), draft = beginPointDraft({text, revision: '7', channelId: 'source'});
+  draft.record = {...draft.record, id: 'new-point', name: '设备新点'};
+  assert.equal(draft.inputBinding.address.ioa, '', 'never invent a device address');
+  draft.inputBinding.id = 'new-input'; draft.inputBinding.address.ioa = 23;
+  const result = JSON.parse(write(text, draft));
+  assert.deepEqual(result.points.slice(0, -1), original.points);
+  assert.deepEqual(result.bindings.slice(0, -1), original.bindings);
+  assert.deepEqual(result.bindings.at(-1), {id: 'new-input', enabled: true, address: {type: 'iec104', ioa: 23, typeId: 1}, channelId: 'source', pointId: 'new-point', mode: 0});
+  for (const key of ['channels', 'extension', 'mappings', 'mappingGroups', 'forwardRules']) assert.deepEqual(result[key], original[key]);
+  assert.equal(pagePointRecords(result, '', 0, 25, 'source').rows.some(point => point.id === 'new-point'), true);
+  assert.deepEqual(JSON.parse(text), original);
+  for (const mutate of [d => d.inputBinding.address.ioa = '', d => d.inputBinding.address.typeId = 13,
+    d => d.inputBinding.id = 'input-binding', d => d.record.id = 'input']) {
+    const invalid = structuredClone(draft); mutate(invalid); assert.throws(() => write(text, invalid));
+  }
+  assert.throws(() => write(text, draft, '8'), /修订已变化/);
+});
+
+test('device creation rejects unavailable scopes and reuses MMS address validation', () => {
+  const project = fixture();
+  project.channels[0] = {id: 'source', enabled: true, protocol: 1, role: 0, config: {type: 'iec61850-client'}};
+  const text = json(project), draft = beginPointDraft({text, revision: '7', channelId: 'source'});
+  draft.record = {...draft.record, id: 'mms-point', name: 'MMS 点'};
+  draft.inputBinding.id = 'mms-input';
+  assert.throws(() => write(text, draft), /domain/);
+  draft.inputBinding.address.domain = 'IEDLD0'; draft.inputBinding.address.valueReference = 'GGIO1$ST$Ind1$stVal';
+  const result = JSON.parse(write(text, draft));
+  assert.equal(result.bindings.at(-1).address.access, 0);
+  assert.equal(result.bindings.at(-1).pointId, 'mms-point');
+  draft.inputBinding.address.access = 1;
+  assert.throws(() => write(text, draft), /Observe/);
+  for (const channel of [{...project.channels[0], enabled: false}, {...project.channels[0], role: 1}, {...project.channels[0], protocol: 99}]) {
+    assert.throws(() => beginPointDraft({text: json({...project, channels: [channel]}), revision: '7', channelId: 'source'}), /采集通道/);
+  }
+  assert.throws(() => beginPointDraft({text, revision: '7', channelId: 'missing'}), /采集通道/);
+  assert.throws(() => beginPointDraft({text: json({...project, channels: [project.channels[0], project.channels[0]]}), revision: '7', channelId: 'source'}), /采集通道/);
+});

@@ -6,11 +6,19 @@
 
 公开、只读、no-store。响应包含 `schemaVersion: "1"`、`webContractVersion: "1"`、`hostKind: "forwardLocal" | "scada"`、`authKind: "bearerToken" | "sessionCookie"`、`serviceVersion`。不包含工程、用户、凭据、节点拓扑。宿主类型与编译的 Web registry 或契约主版本不匹配时停止装配，不降级到演示或另一宿主。
 
+## GET /api/v1/web/business（SCADA 只读首片）
+
+公开、只读、no-store，无查询参数或正文。服务启动配置可由部署人员显式指定 `businessPresentation` 为 `forward`、`auxiliary` 或 `central`；响应为 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false}`（业务值为配置值）。旧配置或未指定时返回 `{"schemaVersion":"1","state":"unconfigured","business":null,"writable":false}`。配置类型或值不合法时启动失败，不静默回退；此字段只决定 Web 的呈现意图，不改变安装场景、组件、工程类型、能力或授权。服务不提供写接口、不在登录时保存首选业务；须由部署人员修改受保护启动配置并重启方可变更。Forward 本地宿主仅支持采集转发，不提供本接口。
+
 ## GET /api/v1/web/context
 
 Forward 复用现有 Bearer 管理鉴权，SCADA 复用当前 Cookie 会话。SCADA 可提供 `projectId`；提供时按当前会话重新校验该工程访问，不回显未授权工程。失败沿用宿主现有错误格式及 401/403。
 
 响应包含 `schemaVersion: "1"`、`hostKind`、`configAuthority: "localForward" | "scadaProject"`、`workspaces: [{id,name,entryPath}]`、`modules: string[]`。SCADA 另含原身份接口的 `authzVersion`；Forward 不伪造用户或该版本。`modules` 是已装配且当前工作区可见的能力提示，不构成动作或数据范围授权。未知能力默认不可用。业务 API、下载与订阅仍逐次校验。
+
+隔离试用时，部署可显式设置 `patrolUdpSimulation: {projectId, nodeId, remotePort?}`（端口默认 9300，允许 1–65535）：必须启用身份服务、HTTP 与受管 Forward 入口均监听 `127.0.0.1`，且节点证书登记包含该工程。只有当前会话有相应工程角色绑定及配置工作区时，SCADA context 才可选返回 `patrolUdpSimulation: {projectId, nodeId, remoteAddress: "127.0.0.1", remotePort}`；其值只提供受限本机模拟提示，并非写入或发布授权。浏览器只对同一工程及该节点生成候选映射；正式部署默认无此字段。模拟索引不是现场协议点号的证明，接收端存在或兼容性亦未由该字段证明。
+
+该试用配置还可显式设置 `simulatedInputDeclared: true`（可选布尔值，默认 false）。这是部署方对该工程采集源用于模拟测试的声明，并非系统验证或实时数据质量标记；启用后对应授权 context 才包含同名字段，实时数据页仅在所选工程匹配时展示声明。切换工程、撤销授权或刷新上下文时按当前声明重新判断。
 
 Forward 唯一工作区为 `{id:"forward",name:"采集转发",entryPath:"/"}`；管理服务仅在独立模式开放，纳管后不因中心失联开放本地写入。SCADA 工作区来自原工作区服务，零项显示无入口，单项直入，多项必须选择，不能由角色数、深链接或历史记录决定。
 
@@ -27,3 +35,7 @@ Forward 唯一工作区为 `{id:"forward",name:"采集转发",entryPath:"/"}`；
 每份资源生成 `web-build.json`：`schemaVersion: "1"`、`webContractVersion: "1"`、`hostKind`、`modules`、`documentRoutes`、`assets`（`url`、`mimeType`、`sha256`）。宿主按清单提供精确资源；未知文档/资源/API 均不作为 SPA 首页。Forward 不包含 SCADA 专属图、样式、模块或演示数据。SCADA 原生辅控渲染器是正式业务模块，不因来源目录名而当作演示删除。
 
 统一Web开发包在部署清单v2的 `build.webHostContractVersion` 声明字符串 `1`，安装器据此核验Forward内层清单。该字段是增量兼容信息，不改变部署格式或工程包版本；无此声明的旧v2开发包仍按原边界处理。
+
+## 2026-10-28 业务呈现选择（无新增线字段）
+
+SCADA 登录页的业务选择为浏览器当前会话内的呈现意图，不加入登录请求，不选择 hostKind/configAuthority，不授予能力。采集转发呈现使用服务端 modules 的子集；辅控/集控复用现有工作区及已发布工程方案。零/单/多工作区仍以未经业务筛选的服务端 workspaces 数量决定。切换业务清理旧请求与视图，并先检查未保存和待核验任务；会话恢复不恢复业务或工作区选择。独立 Forward 仍只有本地工作区，不承接 SCADA 业务跳转。

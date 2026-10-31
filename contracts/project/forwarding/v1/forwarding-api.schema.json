@@ -388,6 +388,169 @@
           ]
         }
       }
+    },
+    "rcdInspectRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "contentBase64"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "contentBase64": {
+          "type": "string",
+          "maxLength": 1398104,
+          "contentEncoding": "base64"
+        }
+      }
+    },
+    "rcdInspectionRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "outputNumber",
+        "reference",
+        "description",
+        "type",
+        "composite",
+        "duplicateOutput"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "yx",
+            "yc",
+            "yk",
+            "yt"
+          ]
+        },
+        "outputNumber": {
+          "type": "integer"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "composite": {
+          "type": "boolean"
+        },
+        "duplicateOutput": {
+          "type": "boolean"
+        },
+        "polarity": {
+          "type": "string"
+        },
+        "timeTag": {
+          "type": "boolean"
+        },
+        "factor": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "controlMode": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "integer"
+        },
+        "lockPoint": {
+          "type": "string"
+        },
+        "lockState": {
+          "type": "string"
+        },
+        "associatedPoint": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "private": {
+          "type": "string"
+        }
+      }
+    },
+    "rcdInspectResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "revisionRowVersion",
+        "rows",
+        "ignoredCompositeSections",
+        "compositeClassificationUncertain"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "revisionRowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 12000,
+          "items": {
+            "$ref": "#/$defs/rcdInspectionRow"
+          }
+        },
+        "ignoredCompositeSections": {
+          "const": true
+        },
+        "compositeClassificationUncertain": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

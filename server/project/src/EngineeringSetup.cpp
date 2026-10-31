@@ -23,14 +23,17 @@ bool identifier(const QJsonValue &v) {return v.isString()&&equipment::isEquipmen
 const QSet<QString> columns={"sourcePointId","pointId","name","type","ioa","typeId","unit","equipmentCode",
     "equipmentName","category","propertyCode","stationCode","stationName","remoteAddress","port","commonAddress","nodeId"};
 bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,qsizetype &pdfBytes,QString *error) {
-    if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"})
+    if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"},{"ioaStart","dataEndRow","autoRecognize"})
         || !identifier(o.value("fileId"))||ids.contains(o.value("fileId").toString())
         ||!text(o.value("name"),256,false)||!text(o.value("sheetName"),128)
-        ||!number(o.value("headerRow"),1000,1)||!o.value("mapping").isObject()||!o.value("defaults").isObject()) return fail(QStringLiteral("文件元数据无效或文件 ID 重复"),error);
+        ||!number(o.value("headerRow"),1000,1)||!o.value("mapping").isObject()||!o.value("defaults").isObject()
+        ||(o.contains("autoRecognize")&&(drawing||!o.value("autoRecognize").isBool()))
+        ||(o.contains("ioaStart")&&(drawing||!number(o.value("ioaStart"),16777215,1)))
+        ||(o.contains("dataEndRow")&&(drawing||!number(o.value("dataEndRow"),11000,o.value("headerRow").toInt()+1)))) return fail(QStringLiteral("文件元数据无效或文件 ID 重复"),error);
     ids.insert(o.value("fileId").toString());
     const auto format=o.value("format").toString();
-    if (drawing ? !QSet<QString>{"dxf","dwg","pdf"}.contains(format) : !QSet<QString>{"csv","tsv","xlsx"}.contains(format))
-        return fail(QStringLiteral("文件格式不受支持；点表支持 CSV/TSV/XLSX，CAD 附件支持 DXF/DWG"),error);
+    if (drawing ? !QSet<QString>{"dxf","dwg","pdf"}.contains(format) : !QSet<QString>{"csv","tsv","txt","xlsx","xls"}.contains(format))
+        return fail(QStringLiteral("文件格式不受支持；点表支持 CSV/TSV/TXT/XLSX/XLS，图纸支持 DXF/DWG/PDF"),error);
     const auto limit=format=="pdf"?MaximumEngineeringPdfBytes:MaximumEngineeringFileBytes;
     if (!o.value("contentBase64").isString()||o.value("contentBase64").toString().size()>limit*4/3+8)
         return fail(QStringLiteral("文件超过格式允许的容量"),error);

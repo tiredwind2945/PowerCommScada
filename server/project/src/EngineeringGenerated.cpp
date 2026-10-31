@@ -46,6 +46,8 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
     for(auto i=origins.begin();i!=origins.end();++i){if(!points.contains(i.key())||!i.value().isObject())return invalid();const auto o=i.value().toObject();
         auto originFields=QSet<QString>{"channelId","sourcePointKey","fileId","row","equipmentId","equipmentCode","stationId","stationCode"};
         if(o.contains("sourceSheet")){originFields.insert("sourceSheet");if(!o.value("sourceSheet").isString()||o.value("sourceSheet").toString().size()>128)return invalid();}
+        if(o.contains("ioaSequenceUsed")){originFields.insert("ioaSequenceUsed");if(!o.value("ioaSequenceUsed").isBool())return invalid();}
+        if(o.contains("autoSourceSha256")){originFields.insert("autoSourceSha256");const auto hash=o.value("autoSourceSha256").toString().toLatin1();if(!o.value("autoSourceSha256").isString()||hash.size()!=64||QByteArray::fromHex(hash).toHex()!=hash)return invalid();}
         if(!fields(o,originFields)||!id(o.value("channelId"))||!channels.contains(o.value("channelId").toString())
             ||!id(o.value("fileId"))||!id(o.value("equipmentId"))||!id(o.value("stationId"))||!o.value("sourcePointKey").isString()||o.value("sourcePointKey").toString().isEmpty()||o.value("sourcePointKey").toString().size()>4096
             ||!o.value("equipmentCode").isString()||o.value("equipmentCode").toString().isEmpty()||o.value("equipmentCode").toString().size()>128

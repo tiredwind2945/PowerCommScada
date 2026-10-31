@@ -146,6 +146,37 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
         m_impl->database.rollback();
         return Result::failure(std::move(failure));
     };
+    // Serialize against task creation/dispatch, which also lock the project
+    // before the revision. Once a node may have received a publication, its
+    // original artifact is evidence and must remain intact for reconciliation.
+    QSqlQuery projectRow(m_impl->database);
+    projectRow.prepare(QStringLiteral("SELECT project_id FROM projects WHERE project_id=? FOR UPDATE"));
+    projectRow.addBindValue(model.projectId);
+    if (!projectRow.exec()) return fail(sqlError(QStringLiteral("无法锁定工程"),
+        projectRow.lastError(), QStringLiteral("NODE_ARTIFACT_PROJECT_LOCK_FAILED")));
+    if (!projectRow.next()) return fail(error(DbErrorCode::NotFound,
+        QStringLiteral("工程不存在"), QStringLiteral("NODE_ARTIFACT_PROJECT_NOT_FOUND")));
+    projectRow.finish();
+    QSqlQuery unsettled(m_impl->database);
+    unsettled.prepare(QStringLiteral(
+        "SELECT publication_id FROM project_publication_tasks WHERE project_id=? "
+        "AND revision_id=? AND node_id=? AND task_status IN "
+        "('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') "
+        "ORDER BY created_at, publication_id LIMIT 1 FOR UPDATE"));
+    unsettled.addBindValue(model.projectId); unsettled.addBindValue(model.revisionId);
+    unsettled.addBindValue(model.nodeId);
+    if (!unsettled.exec()) return fail(sqlError(QStringLiteral("无法核对未完成发布"),
+        unsettled.lastError(), QStringLiteral("NODE_ARTIFACT_PUBLICATION_READ_FAILED")));
+    if (unsettled.next()) {
+        const auto publicationId = unsettled.value(0).toString();
+        if (!validId(publicationId)) return fail(error(DbErrorCode::InvalidData,
+            QStringLiteral("未完成发布任务记录无效"),
+            QStringLiteral("NODE_ARTIFACT_PUBLICATION_INVALID")));
+        return fail(error(DbErrorCode::Conflict,
+            QStringLiteral("节点工件属于未完成的发布任务，须先核查原任务。"),
+            QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED/") + publicationId));
+    }
+    unsettled.finish();
     QSqlQuery revision(m_impl->database);
     revision.prepare(QStringLiteral(
         "SELECT project_id, revision_status, row_version FROM project_revisions "

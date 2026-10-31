@@ -300,6 +300,12 @@ bool ManagedConfigService::prepare(
         return writeResult(context, ConfigPhase::Rejected,
                            QStringLiteral("STALE_SESSION"), resultPayload, error);
     const auto modelObject = QJsonDocument::fromJson(request.projectModelJson).object();
+    if (modelObject.contains("ev8000Outputs")
+        && (!trustedCapabilities.contains(QStringLiteral("ev8000PointOutputV1"))
+            || !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("ev8000PointOutputV1"))
+            || !request.requiredCapabilities.contains(QStringLiteral("ev8000PointOutputV1"))))
+        return writeResult(context, ConfigPhase::Rejected,
+                           QStringLiteral("UNSUPPORTED_OPERATION"), resultPayload, error);
     if (modelObject.contains("scadaDerivedInputs")
         && (!derivedInputsAvailable()
             || !trustedCapabilities.contains(QStringLiteral("derivedPointInputV1"))
@@ -323,6 +329,7 @@ bool ManagedConfigService::prepare(
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
             || capability == QStringLiteral("derivedPointInputV1")
+            || capability == QStringLiteral("ev8000PointOutputV1")
             || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlProtocolFeedbackV1")
             || capability == QStringLiteral("controlProtocolSceneV1") || capability == QStringLiteral("controlAutomaticProtocolV1")
             || capability == QStringLiteral("controlProtocolJournalQueryV1") || capability == QStringLiteral("controlProtocolReleaseV1")

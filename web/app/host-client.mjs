@@ -27,6 +27,15 @@ export function validateHost(payload, registry) {
   return payload;
 }
 
+export function validateBusinessSetting(payload) {
+  if (!payload || payload.schemaVersion !== '1' || payload.writable !== false
+      || !['fixed', 'unconfigured'].includes(payload.state)
+      || (payload.state === 'fixed' && !['forward', 'auxiliary', 'central'].includes(payload.business))
+      || (payload.state === 'unconfigured' && payload.business !== null))
+    throw new HostError('服务返回的业务设置无法核验。', {code: 'invalid_business_setting'});
+  return payload;
+}
+
 export function validateContext(payload, registry) {
   const authority = registry.hostKind === 'forwardLocal' ? 'localForward' : 'scadaProject';
   if (!payload || payload.schemaVersion !== '1' || payload.hostKind !== registry.hostKind
@@ -48,6 +57,14 @@ export function validateContext(payload, registry) {
   if (registry.hostKind === 'forwardLocal' && (payload.workspaces.length !== 1
       || payload.workspaces[0].id !== 'forward' || payload.workspaces[0].entryPath !== '/')) {
     throw new HostError('独立转发宿主必须提供唯一的本地工作区。', {code: 'invalid_web_context'});
+  }
+  if (payload.patrolUdpSimulation !== undefined) {
+    const sim = payload.patrolUdpSimulation, id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
+    if (registry.hostKind !== 'scada' || !sim || typeof sim !== 'object' || Array.isArray(sim)
+        || Object.keys(sim).some(key => !['nodeId','projectId','remoteAddress','remotePort','simulatedInputDeclared'].includes(key))
+        || (sim.simulatedInputDeclared !== undefined && typeof sim.simulatedInputDeclared !== 'boolean')
+        || !id(sim.projectId) || !id(sim.nodeId) || sim.remoteAddress !== '127.0.0.1' || !Number.isInteger(sim.remotePort) || sim.remotePort<1 || sim.remotePort>65535)
+      throw new HostError('服务返回的巡视模拟设置无法核验。', {code: 'invalid_web_context'});
   }
   return {...payload, modules: payload.modules.filter(id => registry.modules.includes(id))};
 }
@@ -92,6 +109,11 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
   }
   return {
     discover: async () => validateHost(await request('/api/v1/web/host', {anonymous: true}), registry),
+    businessSetting: async () => {
+      if (registry.hostKind === 'forwardLocal') return {schemaVersion:'1',state:'fixed',business:'forward',writable:false};
+      try {return validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));}
+      catch (error) {if (error.status === 404) return {schemaVersion:'1',state:'unconfigured',business:null,writable:false}; throw error;}
+    },
     context: async (session, projectId) => validateContext(await request('/api/v1/web/context' + (projectId ? `?${new URLSearchParams({projectId})}` : ''), {session}), registry),
     restore: async () => validateSession(await request('/api/v1/auth/me')),
     login: async (username, password) => validateSession(await request('/api/v1/auth/login', {method: 'POST', anonymous: true, body: {schemaVersion: '1', username, password}})),
@@ -101,7 +123,7 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
 }
 
 export function contextSignature(context) {
-  return JSON.stringify([context?.authzVersion, context?.configAuthority, context?.workspaces, context?.modules]);
+  return JSON.stringify([context?.authzVersion, context?.configAuthority, context?.workspaces, context?.modules, context?.patrolUdpSimulation]);
 }
 
 export function createContextRevalidator({client, scope, getSession, getContext, onChange, onUnauthorized, onError}) {

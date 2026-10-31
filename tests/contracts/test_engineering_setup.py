@@ -84,6 +84,13 @@ class EngineeringContracts(unittest.TestCase):
             changed=deepcopy(value);changed[key]=True;self.assertFalse(v.is_valid(changed))
         changed=deepcopy(value);del changed['sources'][0]['files'][0]['contentBase64'];self.assertFalse(v.is_valid(changed))
         changed=deepcopy(value);changed['generated']={'templateVersion':'auxiliary-monitor.v1'};self.assertFalse(v.is_valid(changed))
+    def test_txt_is_a_versioned_raw_point_table_format(self):
+        value=setup();value['sources'][0]['files'][0]['format']='txt';value['sources'][0]['files'][0]['name']='points.txt'
+        validator('engineering-input','persisted').validate(value)
+        editable=deepcopy(value);editable.pop('generated');file=editable['sources'][0]['files'][0];file.pop('contentBase64');file['size']=12
+        validator('engineering-input','editable').validate(editable)
+        archive=dict(recordType='engineeringSetup',schemaVersion=1,projectId='project-1',revisionId='draft-1',rowVersion='1',contentSha256='a'*64,setup=value)
+        validator('engineering-package','setup').validate(archive)
     def test_editable_metadata_references_never_allow_client_baselines(self):
         v=validator('engineering-input','editable');value=setup();value.pop('generated');file=value['sources'][0]['files'][0];file.pop('contentBase64');file['size']=12;v.validate(value)
         value['generated']={};self.assertFalse(v.is_valid(value))

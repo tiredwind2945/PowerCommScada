@@ -12,6 +12,7 @@
 #include <atomic>
 #include <memory>
 
+namespace powercommscada::app { int rcdInspectorMain(); }
 using namespace powercommscada;
 namespace {
 template<typename T> persistence::DbResult<T> okay(T value)
@@ -30,6 +31,8 @@ struct State
     bool revokeAfterCommit = false;
     bool revokeOnRead = false;
     bool changeRevisionOnRead = false;
+    bool revokeOnRevisionRecheck = false;
+    int revisionReads = 0;
     bool unknownCommit = false;
     bool failBeforeCommit = false;
     project::Project project;
@@ -126,7 +129,11 @@ public:
     persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override
     {
         QMutexLocker lock(&m_state->mutex);
-        if (id == m_state->draft.revisionId) return okay(std::optional{m_state->draft});
+        if (id == m_state->draft.revisionId) {
+            ++m_state->revisionReads;
+            if(m_state->revokeOnRevisionRecheck&&m_state->revisionReads>=2)m_state->authorization.bindings.clear();
+            return okay(std::optional{m_state->draft});
+        }
         if (id == m_state->published.revisionId) return okay(std::optional{m_state->published});
         return okay(std::optional<project::ProjectRevision>{});
     }
@@ -498,6 +505,25 @@ private slots:
         QCOMPARE(wait(h.api.draft(request)).status, 400);
         QCOMPARE(h.state->factories.load(), 0);
     }
+    void rcdInspectRequiresProjectEditAndRechecksAuthorization() {
+        Harness h;
+        QByteArray rcd="<!Entity=RCD>\n<遥信转发信息>\n@\tsn\tyx_no\treference\tdes\talias\ttype\tnegative\ttimeTag\tprivate\n#\t1\t1\tref\tstatus\tNULL\tSinglePoint\tPositive\tfalse\tNULL\n</遥信转发信息>\n";
+        auto request=h.request(true);request.method="POST";request.path="/api/v1/forwarding/inspect-rcd";
+        request.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"contentBase64",QString::fromLatin1(rcd.toBase64())}}).toJson(QJsonDocument::Compact);
+        auto noCsrf=request;noCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.inspectRcd(noCsrf)).status,403);
+        auto malformed=request;auto body=QJsonDocument::fromJson(malformed.body).object();body.insert("contentBase64","###");malformed.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.inspectRcd(malformed)).status,400);
+        malformed=request;body=QJsonDocument::fromJson(malformed.body).object();body.insert("approved",true);malformed.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.inspectRcd(malformed)).status,400);
+        h.state->authorization.bindings = {binding({"workspace.engineering.enter","forwarding.read","project.edit","point.read"})};
+        QCOMPARE(wait(h.api.inspectRcd(request)).status,403);
+        h.state->authorization.bindings = {binding(allPermissions())};
+#if defined(Q_OS_LINUX)
+        auto response=wait(h.api.inspectRcd(request));QCOMPARE(response.status,200);QCOMPARE(json(response).value("revisionRowVersion").toString(),QString("4"));QCOMPARE(json(response).value("rows").toArray().size(),1);QCOMPARE(h.state->saves.load(),0);
+        h.state->revisionReads=0;h.state->revokeOnRevisionRecheck=true;
+        QCOMPARE(wait(h.api.inspectRcd(request)).status,403);
+#else
+        QCOMPARE(wait(h.api.inspectRcd(request)).status,503);
+#endif
+    }
     void boundedQueueRejectsOverflowAndCanResume()
     {
         Harness h;
@@ -518,5 +544,9 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(ForwardingHttpApiTest)
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    if(app.arguments()==QStringList{app.arguments().value(0),QStringLiteral("--internal-rcd-inspector")})return powercommscada::app::rcdInspectorMain();
+    ForwardingHttpApiTest test;return QTest::qExec(&test,argc,argv);
+}
 #include "test_forwarding_http_api.moc"

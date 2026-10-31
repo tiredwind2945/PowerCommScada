@@ -1,4 +1,5 @@
 #include "powercommscada/app/ForwardingHttpApi.h"
+#include "powercommscada/app/RcdInspectionWorker.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
@@ -27,6 +28,7 @@ struct Query {
     project::ForwardingConfiguration configuration;
     QString afterPointId, nodeId, search;
     int limit=64;
+    QByteArray rcd;
 };
 bool version(const QJsonValue &value, quint64 *out) {
     static const QRegularExpression pattern(QStringLiteral("\\A(0|[1-9][0-9]*)\\z"));
@@ -34,9 +36,19 @@ bool version(const QJsonValue &value, quint64 *out) {
     bool valid = false; *out = value.toString().toULongLong(&valid);
     return valid && *out < std::numeric_limits<quint64>::max();
 }
-std::optional<Query> parse(const transport::HttpRequest &request, bool save, bool published, bool operation, bool sources) {
+std::optional<Query> parse(const transport::HttpRequest &request, bool save, bool published, bool operation, bool sources, bool inspect) {
     Query query;
-    if (save) {
+    if (inspect) {
+        if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>ForwardingHttpApi::MaximumBodyBytes) return {};
+        QJsonParseError error;const auto doc=QJsonDocument::fromJson(request.body,&error);
+        if(error.error!=QJsonParseError::NoError||!doc.isObject())return {};
+        const auto body=doc.object();if(body.size()!=4||body.value("schemaVersion")!=QJsonValue(1)||!body.value("contentBase64").isString())return {};
+        query.projectId=body.value("projectId").toString();query.revisionId=body.value("revisionId").toString();
+        const auto encoded=body.value("contentBase64").toString().toLatin1();
+        const auto decoded=QByteArray::fromBase64Encoding(encoded,QByteArray::AbortOnBase64DecodingErrors);
+        if(!decoded||decoded.decoded.isEmpty()||decoded.decoded.size()>1024*1024||decoded.decoded.toBase64()!=encoded)return {};
+        query.rcd=decoded.decoded;
+    } else if (save) {
         if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.isEmpty()
             || request.body.size() > ForwardingHttpApi::MaximumBodyBytes) return {};
         QJsonParseError error;
@@ -191,22 +203,23 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::published(const transport::H
 QFuture<transport::HttpResponse> ForwardingHttpApi::saveDraft(const transport::HttpRequest&r){return handle(r,Mode::Save);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::operation(const transport::HttpRequest&r){return handle(r,Mode::Operation);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::sources(const transport::HttpRequest&r){return handle(r,Mode::Sources);}
+QFuture<transport::HttpResponse> ForwardingHttpApi::inspectRcd(const transport::HttpRequest&r){return handle(r,Mode::InspectRcd);}
 
 QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::HttpRequest &request, Mode mode) {
-    const bool save=mode==Mode::Save, published=mode==Mode::Published, operation=mode==Mode::Operation, sources=mode==Mode::Sources;
+    const bool save=mode==Mode::Save, published=mode==Mode::Published, operation=mode==Mode::Operation, sources=mode==Mode::Sources, inspect=mode==Mode::InspectRcd;
     const auto context=responseContext(request);
-    if (save && !originAllowed(request,m_policy)) return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
+    if ((save||inspect) && !originAllowed(request,m_policy)) return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
     if(raw.state!=CookieState::Found || !canonicalToken(raw.value)){wipe(raw.value);auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return ready(r);}
-    if(save){auto supplied=request.headers.value("x-csrf-token").toLatin1();auto expected=csrfToken(raw.value);
+    if(save||inspect){auto supplied=request.headers.value("x-csrf-token").toLatin1();auto expected=csrfToken(raw.value);
         bool valid=canonicalToken(supplied)&&constantTimeEqual(supplied,expected);wipe(supplied);wipe(expected);
         if(!valid){wipe(raw.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
-    auto parsed=parse(request,save,published,operation,sources);
+    auto parsed=parse(request,save,published,operation,sources,inspect);
     if(!parsed){wipe(raw.value);return ready(publicError(context,400,"FORWARDING_INVALID",QStringLiteral("转发配置请求无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
-    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,operation,sources,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,operation,sources,inspect,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
         struct End {ForwardingHttpApi*self;QString&token;~End(){wipe(token);QMutexLocker lock(&self->m_mutex);--self->m_inFlight;}} guard{this,token};
         const auto execute=[&]()->transport::HttpResponse{
             {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
@@ -218,7 +231,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                 if(auth.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}
                 return unavailableResponse(context,false);};
             auto authorization=current();if(!sessionValid(authorization))return authError(authorization);
-            if(!allows(authorization,query,save,published,operation))return denied(context);
+            if(!allows(authorization,query,save||inspect,published,operation))return denied(context);
             auto backend=m_backend?m_backend():nullptr;if(!backend||deadline.hasExpired())return unavailableResponse(context,false);
             if(operation){auto found=backend->operation(query.projectId,query.operationId);if(!found)return storageError(context,found.error());
                 if(!found.value())return publicError(context,404,"FORWARDING_NOT_FOUND",QStringLiteral("该操作尚无已提交凭证"));
@@ -252,6 +265,22 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
             if(!revision.value()||revision.value()->projectId!=query.projectId||revision.value()->revisionId!=query.revisionId)return publicError(context,404,"FORWARDING_NOT_FOUND",QStringLiteral("修订不存在"));
             if(revision.value()->status!=(published?project::ProjectRevisionStatus::Published:project::ProjectRevisionStatus::Draft)
                 ||(!published&&revision.value()->basedOnRevisionId!=project.value()->activeRevisionId))return publicError(context,409,"FORWARDING_VERSION_CONFLICT",QStringLiteral("修订基线已变化"));
+            if(inspect){
+                const auto inspected=runRcdInspector(query.rcd);
+                if(!inspected)return publicError(context,inspected.unavailable?503:400,inspected.unavailable?"RCD_INSPECT_UNAVAILABLE":"RCD_INVALID",inspected.error);
+                if(deadline.hasExpired())return unavailableResponse(context,false);
+                auto latestProject=backend->project(query.projectId);auto latestRevision=backend->revision(query.revisionId);
+                if(!latestProject)return storageError(context,latestProject.error());if(!latestRevision)return storageError(context,latestRevision.error());
+                if(!latestProject.value()||!latestRevision.value()||latestProject.value()->rowVersion!=project.value()->rowVersion
+                    ||latestProject.value()->activeRevisionId!=project.value()->activeRevisionId||latestRevision.value()->rowVersion!=revision.value()->rowVersion
+                    ||latestRevision.value()->status!=project::ProjectRevisionStatus::Draft)
+                    return publicError(context,409,"FORWARDING_VERSION_CONFLICT",QStringLiteral("工程版本已变化"));
+                authorization=current();if(!sessionValid(authorization))return authError(authorization);
+                if(!allows(authorization,query,true,false,false)||deadline.hasExpired())return denied(context);
+                auto result=inspected.value;result.insert("schemaVersion",1);result.insert("projectId",query.projectId);
+                result.insert("revisionId",query.revisionId);result.insert("revisionRowVersion",QString::number(revision.value()->rowVersion));
+                return transport::HttpResponse::json(result);
+            }
             if(sources){
                 auto loaded=backend->sources(query.revisionId);if(!loaded)return storageError(context,loaded.error());
                 auto snapshot=loaded.takeValue();

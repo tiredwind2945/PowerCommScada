@@ -41,6 +41,7 @@ class TestAppConfig : public QObject
     Q_OBJECT
 
 private slots:
+    void businessPresentationRequiresExplicitKnownValue();
     void protocolControlFailsClosed();
     void protocolControlExtensionsFailClosed();
     void defaultsListenOnLoopback();
@@ -56,7 +57,7 @@ private slots:
     void validConfigIsLoaded();
     void identityLoadsOnlySecretReferences();
     void identityLoadsDefaultAdministratorBootstrapSwitch();
-    void identityBootstrapRequiresSecretReferenceAndPasswordPolicy();
+    void identityBootstrapSupportsOptionalSecretReferenceAndPasswordPolicy();
     void identityAllowsOnlyExplicitEmptyDatabasePassword();
     void identityRejectsInlineSecretsAndIncompleteConfiguration();
     void identityRejectsNonLoopbackHttpListener();
@@ -65,6 +66,24 @@ private slots:
     void forwardIngressRequiresPinnedRegistration();
     void cadConversionRequiresExplicitInstalledPaths();
 };
+
+void TestAppConfig::businessPresentationRequiresExplicitKnownValue()
+{
+    QTemporaryDir dir;
+    auto result = loadAppConfig(writeConfigFile(dir, R"({"schemaVersion":1})"));
+    QVERIFY(result.ok());
+    QVERIFY(result.config.businessPresentation.isEmpty());
+    for (const auto &value : {QStringLiteral("forward"), QStringLiteral("auxiliary"), QStringLiteral("central")}) {
+        const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"businessPresentation", value}}).toJson();
+        result = loadAppConfig(writeConfigFile(dir, json));
+        QVERIFY(result.ok());
+        QCOMPARE(result.config.businessPresentation, value);
+    }
+    for (const auto &value : {QJsonValue(QStringLiteral("")), QJsonValue(QStringLiteral("other")), QJsonValue(1), QJsonValue(QJsonValue::Null)}) {
+        const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"businessPresentation", value}}).toJson();
+        QVERIFY(!loadAppConfig(writeConfigFile(dir, json)).ok());
+    }
+}
 
 void TestAppConfig::cadConversionRequiresExplicitInstalledPaths()
 {
@@ -104,6 +123,32 @@ void TestAppConfig::forwardIngressRequiresPinnedRegistration()
         {"passwordPepperSecretRefs",QJsonObject{{"identity.password.pepper.v1","env:IAM_PEPPER"}}}};
     const auto protocol=loadAppConfig(writeConfigFile(dir,QJsonDocument(enabled).toJson()));
     QVERIFY2(protocol.ok(),qPrintable(protocol.errors.join(u'\n')));QVERIFY(protocol.config.protocolControlEnabled);
+    QVERIFY(protocol.config.patrolUdpSimulation.nodeId.isEmpty());
+    auto simulation=enabled;
+    simulation["patrolUdpSimulation"]=QJsonObject{{"projectId","project-a"},{"nodeId","node-1"}};
+    auto simResult=loadAppConfig(writeConfigFile(dir,QJsonDocument(simulation).toJson()));
+    QVERIFY2(simResult.ok(),qPrintable(simResult.errors.join(u'\n')));
+    QCOMPARE(simResult.config.patrolUdpSimulation.projectId,QString("project-a"));
+    QCOMPARE(simResult.config.patrolUdpSimulation.nodeId,QString("node-1"));
+    QCOMPARE(simResult.config.patrolUdpSimulation.remotePort,quint16(9300));
+    QVERIFY(!simResult.config.patrolUdpSimulation.simulatedInputDeclared);
+    simulation["patrolUdpSimulation"]=QJsonObject{{"projectId","project-a"},{"nodeId","node-1"},{"remotePort",12345}};
+    simResult=loadAppConfig(writeConfigFile(dir,QJsonDocument(simulation).toJson()));
+    QVERIFY(simResult.ok());QCOMPARE(simResult.config.patrolUdpSimulation.remotePort,quint16(12345));
+    simulation["patrolUdpSimulation"]=QJsonObject{{"projectId","project-a"},{"nodeId","node-1"},{"remotePort",12345},{"simulatedInputDeclared",true}};
+    simResult=loadAppConfig(writeConfigFile(dir,QJsonDocument(simulation).toJson()));
+    QVERIFY(simResult.ok());QVERIFY(simResult.config.patrolUdpSimulation.simulatedInputDeclared);
+    simulation["patrolUdpSimulation"]=QJsonObject{{"projectId","project-a"},{"nodeId","node-1"},{"simulatedInputDeclared",false}};
+    simResult=loadAppConfig(writeConfigFile(dir,QJsonDocument(simulation).toJson()));
+    QVERIFY(simResult.ok());QVERIFY(!simResult.config.patrolUdpSimulation.simulatedInputDeclared);
+    for(const auto &sim : {QJsonObject{{"projectId","other"},{"nodeId","node-1"}},
+                           QJsonObject{{"projectId","project-a"},{"nodeId","other"}},
+                           QJsonObject{{"projectId","project-a"},{"nodeId","node-1"},{"remoteAddress","192.0.2.1"}},
+                           QJsonObject{{"projectId","project-a"},{"nodeId","node-1"},{"remotePort",65536}},
+                           QJsonObject{{"projectId","project-a"},{"nodeId","node-1"},{"simulatedInputDeclared","true"}}}) {
+        simulation["patrolUdpSimulation"]=sim;
+        QVERIFY(!loadAppConfig(writeConfigFile(dir,QJsonDocument(simulation).toJson())).ok());
+    }
 
     QVERIFY(result.config.forwardIngress.enabled);
     QCOMPARE(result.config.forwardIngress.registrations.first().certificateSha256,
@@ -345,7 +390,7 @@ void TestAppConfig::identityLoadsDefaultAdministratorBootstrapSwitch()
     QVERIFY(!result.config.identity.bootstrapDefaultAdministrator);
 }
 
-void TestAppConfig::identityBootstrapRequiresSecretReferenceAndPasswordPolicy()
+void TestAppConfig::identityBootstrapSupportsOptionalSecretReferenceAndPasswordPolicy()
 {
     QTemporaryDir dir;
     const auto encode = [](const QJsonObject &identity) {
@@ -358,7 +403,9 @@ void TestAppConfig::identityBootstrapRequiresSecretReferenceAndPasswordPolicy()
     QVERIFY(loaded.ok());
     QVERIFY(!loaded.config.identity.bootstrapDefaultAdministrator);
     identity.insert("bootstrapDefaultAdministrator", true);
-    QVERIFY(!loadAppConfig(writeConfigFile(dir, encode(identity))).ok());
+    loaded = loadAppConfig(writeConfigFile(dir, encode(identity)));
+    QVERIFY(loaded.ok());
+    QVERIFY(loaded.config.identity.bootstrapInitialPasswordSecretRef.isEmpty());
     identity.insert("bootstrapInitialPasswordSecretRef", "plain:known-password");
     QVERIFY(!loadAppConfig(writeConfigFile(dir, encode(identity))).ok());
     identity.insert("bootstrapInitialPasswordSecretRef", "env:TEST_INITIAL_PASSWORD");

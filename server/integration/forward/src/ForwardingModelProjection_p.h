@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QHostAddress>
+#include <QTimeZone>
 #include <cmath>
 #include <algorithm>
 
@@ -25,7 +26,7 @@ inline QString forwardingProjectionId(QStringView kind, QStringView project,
 // The adapter supplies the canonical domain snapshot. The Framework owns all
 // protocol/configuration validation and the actual mapping/send implementation.
 inline QString appendForwardingProjection(const RuntimeModelSource &source,
-    QStringView targetNodeId, PowerComm::App::ProjectModel *model, QJsonObject *extension)
+    QStringView targetNodeId, PowerComm::App::ProjectModel *model, QJsonObject *extension, QJsonObject *evExtension)
 {
     using namespace PowerComm::App;
     if(source.forwardingConfigurationJson.isEmpty())return {};
@@ -58,6 +59,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
     for(const auto &point:model->points)nativePoints.insert(point.id.value,point);
     const auto reserve=[&](const QString &id){if(occupied.contains(id))return false;occupied.insert(id);return true;};
     QSet<QString> destinationIds,mappingIds;
+    QJsonArray evChannels;
     for(const auto &value:destinations){
         if(!value.isObject())return QStringLiteral("MODEL_FORWARDING_INVALID");
         const auto destination=value.toObject();const QString id=destination.value("destinationId").toString(),node=destination.value("nodeId").toString();
@@ -69,6 +71,8 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         ChannelDefinition channel;channel.id={nativeId};channel.name=destination.value("name").toString();
         const auto protocol=destination.value("protocol").toString();
         const auto settings=destination.value(protocol).toObject();
+        const bool ev=protocol==u"udpSender"&&settings.value("payloadProfileId")==QJsonValue("ev8000.point.v1");
+        QJsonArray evMappings;
         channel.qualityLossPolicy=destination.value("qualityLossPolicy").toString()==u"allowWithDiagnostic"?QualityLossPolicy::AllowWithDiagnostic:QualityLossPolicy::Reject;
         if(protocol==u"iec104Server"){
             Iec104ServerConfig s;s.listenAddress=settings.value("listenAddress").toString();s.port=quint16(settings.value("port").toInt());s.commonAddress=quint16(settings.value("commonAddress").toInt());
@@ -84,7 +88,9 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             UdpSenderConfig s;s.remoteAddress=settings.value("remoteAddress").toString();s.remotePort=quint16(settings.value("remotePort").toInt());s.localAddress=settings.value("localAddress").toString();s.localPort=quint16(settings.value("localPort").toInt());
             s.payloadProfileId=settings.value("payloadProfileId").toString();s.maximumDatagramBytes=settings.value("maximumDatagramBytes").toInt();s.batchWindowMs=settings.value("batchWindowMs").toInt();s.maximumPointsPerBatch=settings.value("maximumPointsPerBatch").toInt();
             s.ackMode=settings.value("ackMode").toString()==u"required"?UdpAckMode::Required:UdpAckMode::None;s.ackTimeoutMs=settings.value("ackTimeoutMs").toInt();s.maximumRetries=settings.value("maximumRetries").toInt();s.maximumPendingBatches=settings.value("maximumPendingBatches").toInt();
-            if(s.payloadProfileId!=u"powercomm.point.v1")return QStringLiteral("MODEL_FORWARDING_INVALID");
+            if(ev){
+                if(!settings.value("stationId").isDouble()||settings.value("stationId").toInt(-1)<0||settings.value("stationId").toInt(-1)>65535||!QTimeZone::isTimeZoneIdAvailable(settings.value("timestampZone").toString().toUtf8())||(settings.value("missingSourceTime")!=QJsonValue("reject")&&settings.value("missingSourceTime")!=QJsonValue("sendTime"))||s.ackMode!=UdpAckMode::None||channel.qualityLossPolicy!=QualityLossPolicy::AllowWithDiagnostic)return QStringLiteral("MODEL_FORWARDING_INVALID");
+            }else if(s.payloadProfileId!=u"powercomm.point.v1")return QStringLiteral("MODEL_FORWARDING_INVALID");
             channel.protocol=ProtocolKind::Udp;channel.role=ChannelRole::Sender;channel.config=s;
         }else return QStringLiteral("MODEL_FORWARD_PROTOCOL_UNSUPPORTED");
         if(channel.role==ChannelRole::Server){
@@ -101,7 +107,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         for(const auto &entry:mappings){
             if(!entry.isObject())return QStringLiteral("MODEL_FORWARDING_INVALID");const auto mapping=entry.toObject();
             if(mapping.value("destinationId").toString()!=id||!mapping.value("enabled").toBool())continue;
-            if(++count>512)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+            if(++count>2048)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
             const auto mappingId=mapping.value("mappingId").toString(),sourceId=mapping.value("sourcePointId").toString();
             if(mappingId.isEmpty()||mappingIds.contains(mappingId))return QStringLiteral("MODEL_FORWARDING_INVALID");mappingIds.insert(mappingId);
             const auto *point=points.value(sourceId,nullptr);if(!point)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
@@ -127,6 +133,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
                 sourceChannelId=selected->channelId;
             }
             PointDefinition derived=nativePoints.value(sourceId);const bool status=derived.kind==PointKind::Status;
+            if(ev&&(calculated||mapping.value("operation")!=QJsonValue("direct")||(status&&derived.valueType!=ValueType::Boolean)))return QStringLiteral("MODEL_FORWARD_OUTPUT_TYPE_INVALID");
             const QString groupIdentity=(calculated?QStringLiteral("calculated/")+sourceId:sourceChannelId)+QLatin1Char('/')+(status?QStringLiteral("status"):QStringLiteral("analog"));
             if(!groupIndexes.contains(groupIdentity)){
                 const auto groupId=forwardingProjectionId(u"group",source.projectId,id,groupIdentity),ruleId=forwardingProjectionId(u"rule",source.projectId,id,groupIdentity);
@@ -170,11 +177,12 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
                 if(encoding==u"boolean")address.valueEncoding=ModbusValueEncoding::Boolean;else if(encoding==u"uint16")address.valueEncoding=ModbusValueEncoding::UInt16;else if(encoding==u"int16")address.valueEncoding=ModbusValueEncoding::Int16;else if(encoding==u"uint32")address.valueEncoding=ModbusValueEncoding::UInt32;else if(encoding==u"int32")address.valueEncoding=ModbusValueEncoding::Int32;else if(encoding==u"float64")address.valueEncoding=ModbusValueEncoding::Float64;else return QStringLiteral("MODEL_FORWARDING_INVALID");
                 address.wordOrder=a.value("wordOrder").toString()==u"leastSignificantFirst"?ModbusWordOrder::LeastSignificantFirst:ModbusWordOrder::MostSignificantFirst;
                 address.byteOrder=a.value("byteOrder").toString()==u"littleEndian"?ModbusByteOrder::LittleEndian:ModbusByteOrder::BigEndian;output.address=address;
-            }else{const auto key=mapping.value("udpAddress").toObject().value("key").toString();if(key.isEmpty())return QStringLiteral("MODEL_FORWARDING_INVALID");output.address=UdpPointAddress{key};}
+            }else{const auto address=mapping.value("udpAddress").toObject();const auto key=address.value("key").toString();if(key.isEmpty())return QStringLiteral("MODEL_FORWARDING_INVALID");output.address=UdpPointAddress{key};if(ev){const auto index=address.value("monitorIndex");if(!index.isDouble()||index.toInt(-1)<0||index.toInt(-1)>65535)return QStringLiteral("MODEL_FORWARDING_INVALID");evMappings.append(QJsonObject{{"bindingId",bindingId},{"monitorIndex",index}});}}
             model->points.append(derived);model->mappings.append(native);model->bindings.append(output);if(calculated){auto route=externalRoutes.value(sourceId);auto outputs=route["outputs"].toArray();auto rule=outputs[ruleIndexes.value(groupIdentity)].toObject();auto filter=rule["filter"].toObject();auto ids=filter["pointIds"].toArray();ids.append(derived.id.value);filter["pointIds"]=ids;rule["filter"]=filter;outputs[ruleIndexes.value(groupIdentity)]=rule;route["outputs"]=outputs;externalRoutes.insert(sourceId,route);}else model->forwardRules[ruleIndexes.value(groupIdentity)].filter.pointIds.append(derived.id);
         }
         if(!count)return QStringLiteral("MODEL_FORWARD_DESTINATION_HAS_NO_ENABLED_MAPPINGS");
         model->channels.append(channel);
+        if(ev)evChannels.append(QJsonObject{{"channelId",nativeId},{"profile","ev8000.point.v1"},{"stationId",settings.value("stationId")},{"timestampZone",settings.value("timestampZone")},{"missingSourceTime",settings.value("missingSourceTime")},{"mappings",evMappings}});
         if(model->channels.size()>256||model->points.size()>4096||model->bindings.size()>8192)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
     }
     if(!externalRoutes.isEmpty()){
@@ -183,6 +191,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         if(routes.size()>128||outputs>128)return QStringLiteral("MODEL_DERIVED_LIMIT_EXCEEDED");
         *extension={{"schemaVersion",1},{"routes",routes}};
     }
+    if(!evChannels.isEmpty())*evExtension={{"schemaVersion",1},{"channels",evChannels}};
     return {};
 }
 } // namespace powercommscada::integration::forward_

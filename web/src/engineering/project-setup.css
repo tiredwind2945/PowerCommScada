@@ -2,3 +2,7 @@
 
 #engineering-setup-root{height:100%;overflow:auto}
 .project-setup:has(.aux-prototype-host){max-width:1800px;width:100%}
+.ps-quick-sheet{margin:12px 0;padding:14px;background:#f7f9fc;border:1px solid #dce4ef;border-radius:5px}.ps-quick-sheet>strong{display:block;font-size:13px;overflow-wrap:anywhere;margin-bottom:12px}.ps-quick-sheet>.ps-grid{grid-template-columns:minmax(0,2fr) minmax(100px,1fr)}.ps-quick-sheet>small{display:block;margin-top:10px;color:#68798f;line-height:1.6}@media(max-width:480px){.ps-quick-sheet>.ps-grid{grid-template-columns:1fr}}
+.ps-issue-advice{line-height:1.7;color:#5d5140}.ps-issues>div>button{margin-bottom:4px}.ps-source:focus{outline:2px solid #95bcff;outline-offset:2px}
+.ps-quick-sheet>summary{cursor:pointer;color:#315b93;font-size:13px;font-weight:600}.ps-quick-sheet[open]>summary{margin-bottom:12px}
+.ps-publication-recovery{margin-bottom:20px;border-color:#e6c98c;background:#fffaf0}.ps-publication-recovery h2{margin-bottom:8px}.ps-publication-recovery p{margin:0 0 14px;color:#665532;line-height:1.6}

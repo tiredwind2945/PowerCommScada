@@ -128,16 +128,20 @@ test('audit CSV includes all query columns, escapes quotes and prevents spreadsh
   assert.match(csv, /"'=HYPERLINK\(""bad""\)"/); assert.match(csv, /iam|HYPERLINK/); assert.match(csv, /"901"/);
 });
 
-test('first-login restricted sessions are forced to password change across login, history and deep links', async () => {
+test('legacy password-change flag does not override workspace selection or explicit password route', async () => {
   const {resolveRoute, createNativeRouter} = await import('../app/router.mjs');
   const {minimumPasswordCharacters} = await import('../app/host-client.mjs');
   const registry = {hostKind:'scada', authKind:'sessionCookie', documentRoutes:['/login','/password','/workspaces','/ops','/engineering'], workspacePaths:['/ops','/engineering']};
   const session = {user:{userId:'user-1',passwordChangeRequired:true},minimumPasswordCharacters:18};
-  const context = {workspaces:[],modules:[]};
-  for (const path of ['/login','/engineering','/ops','/workspaces','/password']) {
-    const resolved=resolveRoute({registry,session,context,path,selectedWorkspaceId:'engineering'});
-    assert.equal(resolved.page,'password'); assert.equal(resolved.path,'/password');
+  const context = {workspaces:[{id:'ops',entryPath:'/ops'},{id:'engineering',entryPath:'/engineering'}],modules:[]};
+  for (const path of ['/login','/engineering','/ops','/workspaces']) {
+    const resolved=resolveRoute({registry,session,context,path,selectedWorkspaceId:null});
+    assert.equal(resolved.page,'workspaces'); assert.equal(resolved.path,'/workspaces');
   }
+  assert.equal(resolveRoute({registry,session,context,path:'/password'}).page,'password');
+  assert.equal(resolveRoute({registry,session,context,path:'/engineering',selectedWorkspaceId:'engineering'}).page,'workspace');
+  assert.equal(resolveRoute({registry,session,context:{...context,workspaces:[]},path:'/ops'}).page,'workspaces');
+  assert.equal(resolveRoute({registry,session,context:{...context,workspaces:[context.workspaces[0]]},path:'/workspaces'}).workspace,'ops');
   assert.equal(minimumPasswordCharacters(session),18);
   for(const minimumPasswordCharacters of [0,14,129,NaN,'18',null])
     assert.equal((await import('../app/host-client.mjs')).minimumPasswordCharacters({minimumPasswordCharacters}),15);
@@ -145,8 +149,8 @@ test('first-login restricted sessions are forced to password change across login
   const browser={location,history:{replaceState(a,b,path){location.pathname=path;},pushState(a,b,path){location.pathname=path;}},addEventListener(key,callback){events.set(key,callback);},removeEventListener(key){events.delete(key);}};
   const apply=path=>{const next=resolveRoute({registry,session,context,path});browser.history.replaceState({},'',next.path);};
   const router=createNativeRouter({browser,onChange:apply});
-  router.navigate('/workspaces');assert.equal(location.pathname,'/password');
-  location.pathname='/ops';events.get('popstate')();assert.equal(location.pathname,'/password');
+  router.navigate('/workspaces');assert.equal(location.pathname,'/workspaces');
+  location.pathname='/ops';events.get('popstate')();assert.equal(location.pathname,'/workspaces');
   router.close();assert.equal(events.size,0);
 });
 
@@ -219,9 +223,12 @@ test('session revoke CAS uses session version while reset and membership use use
   assert.equal(Object.hasOwn(observed[3], 'enabled'), false);
 });
 
-test('account writes reject foreign target, missing reset flag and unchanged CAS receipts', async () => {
+test('account writes accept reset without forced-change flag and reject foreign targets and unchanged CAS receipts', async () => {
   const context = {projectId, csrfToken: 'csrf'};
-  for (const fields of [{targetUserId: 'foreign'}, {targetUserId: 'user-1', users: [{...user(), passwordChangeRequired: false, rowVersion: '9007199254740994'}]}, {targetUserId: 'user-1', users: [user()]}]) {
+  const accepted = page('users', [{...user(), passwordChangeRequired: false, rowVersion: '9007199254740994'}], {targetUserId: 'user-1'});
+  const result = await createIdentityClient(context, async () => response(accepted)).accountOperation('resetPassword', user(), {password: 'a varied passphrase to change'});
+  assert.equal(result.users[0].passwordChangeRequired, false);
+  for (const fields of [{targetUserId: 'foreign'}, {targetUserId: 'user-1', users: [{...user(), userId: 'foreign', rowVersion: '9007199254740994'}]}, {targetUserId: 'user-1', users: [user()]}]) {
     await assert.rejects(createIdentityClient(context, async () => response(page('users', [{...user(), rowVersion: '9007199254740994'}], fields))).accountOperation('resetPassword', user(), {password: 'a varied passphrase to change'}), /待核验/);
   }
 });

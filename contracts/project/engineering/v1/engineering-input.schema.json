@@ -30,6 +30,8 @@
           "enum": [
             "csv",
             "tsv",
+            "txt",
+            "xls",
             "xlsx",
             "dxf",
             "dwg",
@@ -54,6 +56,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
+        },
+        "autoRecognize": {
+          "type": "boolean"
         },
         "mapping": {
           "type": "object",
@@ -245,6 +250,16 @@
         "uploadId": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "ioaStart": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777215
+        },
+        "dataEndRow": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 11000
         }
       },
       "allOf": [
@@ -297,6 +312,8 @@
           "enum": [
             "csv",
             "tsv",
+            "txt",
+            "xls",
             "xlsx",
             "dxf",
             "dwg",
@@ -321,6 +338,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
+        },
+        "autoRecognize": {
+          "type": "boolean"
         },
         "mapping": {
           "type": "object",
@@ -503,6 +523,16 @@
               "minLength": 0
             }
           }
+        },
+        "ioaStart": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777215
+        },
+        "dataEndRow": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 11000
         }
       },
       "allOf": [
@@ -634,6 +664,7 @@
                     "enum": [
                       "csv",
                       "tsv",
+                      "txt",
                       "xlsx"
                     ]
                   }
@@ -795,6 +826,7 @@
                     "enum": [
                       "csv",
                       "tsv",
+                      "txt",
                       "xlsx"
                     ]
                   }
@@ -1058,6 +1090,13 @@
         "sourceSheet": {
           "type": "string",
           "maxLength": 128
+        },
+        "ioaSequenceUsed": {
+          "type": "boolean"
+        },
+        "autoSourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [

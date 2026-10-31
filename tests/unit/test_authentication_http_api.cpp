@@ -50,6 +50,7 @@ struct BackendState
     bool loggedIn = false;
     bool allowUserLookup = true;
     std::atomic<int> currentSessionCalls{0};
+    std::atomic<int> revokePublishOnCurrentSessionCall{0};
 };
 
 class FakeWebSocketPeer final : public transport::IWebSocketPeer
@@ -117,7 +118,10 @@ public:
     identity::CurrentSessionResult currentSession(
         identity::CurrentSessionRequest request) override
     {
-        ++m_state->currentSessionCalls;
+        const int call = ++m_state->currentSessionCalls;
+        if (call == m_state->revokePublishOnCurrentSessionCall.load())
+            for (auto &binding : m_state->authorization.bindings)
+                binding.permissions.remove(QStringLiteral("project.publish"));
         if (!m_state->loggedIn || request.rawToken != m_state->issued.rawToken) {
             return {identity::CurrentSessionOutcome::InvalidSession,
                     identity::CurrentSessionDiagnostic::SessionNotFound,
@@ -305,6 +309,10 @@ public:
     {
         if (!m_creations)
             return persistence::DbResult<project::PublicationTask>::failure({});
+        if (request.publicationId == QStringLiteral("publication-conflict"))
+            return persistence::DbResult<project::PublicationTask>::failure(
+                {persistence::DbErrorCode::Conflict, QStringLiteral("请核查原任务"),
+                 QStringLiteral("PUBLICATION_UNSETTLED_TASK/publication-1"), false});
         ++*m_creations;
         if (request.projectId != m_task.projectId
             || request.revisionId != m_task.revisionId
@@ -604,6 +612,10 @@ public:
         const project::DraftArtifactSaveRequest &request) override
     {
         ++*m_writes;
+        if (request.nodeId == u"node-unsettled")
+            return persistence::DbResult<project::NodeRuntimeArtifact>::failure({
+                persistence::DbErrorCode::Conflict, QStringLiteral("未完成发布"),
+                QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED/publication-1"), false});
         if (request.nodeId.startsWith(QStringLiteral("MODEL_")))
             return persistence::DbResult<project::NodeRuntimeArtifact>::failure({
                 persistence::DbErrorCode::InvalidData,
@@ -718,12 +730,40 @@ void TestAuthenticationHttpApi::webHostContextUsesCurrentScopedWorkspaces()
     QCOMPARE(host.status, 200);
     QCOMPARE(QJsonDocument::fromJson(host.body).object().value("hostKind").toString(), QString("scada"));
     QVERIFY(!host.body.contains("project-a"));
+    auto businessRequest = request("GET", "/api/v1/web/business");
+    auto business = app::AuthenticationHttpApi::webBusiness(businessRequest, QStringView{});
+    QCOMPARE(business.status, 200);
+    auto businessObject = QJsonDocument::fromJson(business.body).object();
+    QCOMPARE(businessObject.value("state").toString(), QString("unconfigured"));
+    QVERIFY(businessObject.value("business").isNull());
+    QCOMPARE(businessObject.value("writable").toBool(), false);
+    business = app::AuthenticationHttpApi::webBusiness(businessRequest, u"auxiliary");
+    businessObject = QJsonDocument::fromJson(business.body).object();
+    QCOMPARE(businessObject.value("state").toString(), QString("fixed"));
+    QCOMPARE(businessObject.value("business").toString(), QString("auxiliary"));
+    businessRequest.query = "business=forward";
+    QCOMPARE(app::AuthenticationHttpApi::webBusiness(businessRequest, u"auxiliary").status, 400);
+    businessRequest.query.clear();
+    QCOMPARE(app::AuthenticationHttpApi::webBusiness(businessRequest, u"invalid").status, 503);
     auto query = request("GET", "/api/v1/web/context");
     QCOMPARE(waitFor(api.webContext(query)).status, 401);
     query.headers.insert("cookie", QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName()) + '=' + issued->rawToken);
     auto global = waitFor(api.webContext(query));
     QCOMPARE(global.status, 200);
     QCOMPARE(QJsonDocument::fromJson(global.body).object().value("workspaces").toArray().size(), 2);
+    QVERIFY(!QJsonDocument::fromJson(global.body).object().contains("patrolUdpSimulation"));
+    app::AuthenticationHttpApi simulationApi(worker, policy, app::TrustedRequestSource{}, "project-b", "node-1");
+    auto simulationResponse=waitFor(simulationApi.webContext(query));
+    auto simulation=QJsonDocument::fromJson(simulationResponse.body).object().value("patrolUdpSimulation").toObject();
+    QCOMPARE(simulation.value("projectId").toString(),QString("project-b"));
+    QCOMPARE(simulation.value("nodeId").toString(),QString("node-1"));
+    QCOMPARE(simulation.value("remoteAddress").toString(),QString("127.0.0.1"));
+    QCOMPARE(simulation.value("remotePort").toInt(),9300);
+    QVERIFY(!simulation.contains("simulatedInputDeclared"));
+    app::AuthenticationHttpApi declaredSimulationApi(worker, policy, app::TrustedRequestSource{}, "project-b", "node-1", 9300, true);
+    auto declaredSimulation=QJsonDocument::fromJson(waitFor(declaredSimulationApi.webContext(query)).body).object().value("patrolUdpSimulation").toObject();
+    QVERIFY(declaredSimulation.value("simulatedInputDeclared").isBool());
+    QVERIFY(declaredSimulation.value("simulatedInputDeclared").toBool());
     query.query = "projectId=project-a";
     auto scoped = waitFor(api.webContext(query));
     QCOMPARE(scoped.status, 200);
@@ -732,6 +772,11 @@ void TestAuthenticationHttpApi::webHostContextUsesCurrentScopedWorkspaces()
     QCOMPARE(object.value("workspaces").toArray().size(), 1);
     QCOMPARE(object.value("workspaces").toArray().first().toObject().value("id").toString(), QString("ops"));
     QVERIFY(!object.value("modules").toArray().contains("acquisition"));
+    QVERIFY(!QJsonDocument::fromJson(waitFor(simulationApi.webContext(query)).body).object().contains("patrolUdpSimulation"));
+    QVERIFY(!QJsonDocument::fromJson(waitFor(declaredSimulationApi.webContext(query)).body).object().contains("patrolUdpSimulation"));
+    app::AuthenticationHttpApi wrongScopeApi(worker, policy, app::TrustedRequestSource{}, "project-a", "node-1");
+    query.query.clear();
+    QVERIFY(!QJsonDocument::fromJson(waitFor(wrongScopeApi.webContext(query)).body).object().contains("patrolUdpSimulation"));
     QVERIFY(!scoped.body.contains(issued->rawToken.toLatin1()));
     query.query = "projectId=not-authorized";
     QCOMPARE(waitFor(api.webContext(query)).status, 403);
@@ -1570,6 +1615,20 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     QCOMPARE(waitFor(api.reconcilePublicationTask(injected)).status, 400);
     QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 202);
     QCOMPARE(dispatches->load(), 2);
+    auto blocked = create;
+    auto blockedBody = QJsonDocument::fromJson(create.body).object();
+    blockedBody.insert(QStringLiteral("publicationId"), QStringLiteral("publication-conflict"));
+    blocked.body = QJsonDocument(blockedBody).toJson(QJsonDocument::Compact);
+    const auto conflict = waitFor(api.createPublicationTask(blocked));
+    QCOMPARE(conflict.status, 409);
+    const auto conflictBody = QJsonDocument::fromJson(conflict.body).object();
+    QCOMPARE(conflictBody.value(QStringLiteral("code")), QJsonValue(QStringLiteral("PUBLICATION_UNSETTLED_TASK")));
+    QCOMPARE(conflictBody.value(QStringLiteral("relatedPublicationId")), QJsonValue(QStringLiteral("publication-1")));
+    blockedBody.insert(QStringLiteral("projectId"), QStringLiteral("project-2"));
+    blocked.body = QJsonDocument(blockedBody).toJson(QJsonDocument::Compact);
+    const auto outOfScope = waitFor(api.createPublicationTask(blocked));
+    QCOMPARE(outOfScope.status, 403);
+    QVERIFY(!QJsonDocument::fromJson(outOfScope.body).object().contains(QStringLiteral("relatedPublicationId")));
     backendState->authorization.bindings.clear();
     QCOMPARE(waitFor(api.dispatchPublicationTask(dispatch)).status, 403);
     QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 403);
@@ -2291,6 +2350,35 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(waitFor(api.draftPoint(findPoint)).status, 404);
     findPoint.query = QStringLiteral(
         "projectId=project-1&revisionId=revision-new&pointId=point-new");
+    // Editing alone must not disclose a task ID; publish permission for this
+    // exact project is re-read after the artifact worker reports the conflict.
+    auto blockedArtifact = save;
+    auto blockedBody = QJsonDocument::fromJson(save.body).object();
+    blockedBody.insert(QStringLiteral("nodeId"), QStringLiteral("node-unsettled"));
+    blockedArtifact.body = QJsonDocument(blockedBody).toJson(QJsonDocument::Compact);
+    const int sessionReadsBeforeConflict = backendState->currentSessionCalls.load();
+    const auto editorConflict = waitFor(api.saveDraftArtifact(blockedArtifact));
+    QCOMPARE(editorConflict.status, 409);
+    const auto editorPayload = QJsonDocument::fromJson(editorConflict.body).object();
+    QCOMPARE(editorPayload.value(QStringLiteral("code")), QJsonValue(QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED")));
+    QVERIFY(!editorPayload.contains(QStringLiteral("relatedPublicationId")));
+    QVERIFY(backendState->currentSessionCalls.load() >= sessionReadsBeforeConflict + 2);
+    binding.permissions.insert(QStringLiteral("project.publish"));
+    backendState->authorization.bindings[0] = binding;
+    const auto publisherConflict = waitFor(api.saveDraftArtifact(blockedArtifact));
+    QCOMPARE(publisherConflict.status, 409);
+    QCOMPARE(QJsonDocument::fromJson(publisherConflict.body).object().value(QStringLiteral("relatedPublicationId")),
+             QJsonValue(QStringLiteral("publication-1")));
+    // The second lookup observes revocation after editing was authorized.
+    backendState->revokePublishOnCurrentSessionCall = backendState->currentSessionCalls.load() + 2;
+    const auto revokedConflict = waitFor(api.saveDraftArtifact(blockedArtifact));
+    QCOMPARE(revokedConflict.status, 409);
+    QVERIFY(!QJsonDocument::fromJson(revokedConflict.body).object().contains(QStringLiteral("relatedPublicationId")));
+    blockedBody.insert(QStringLiteral("projectId"), QStringLiteral("project-2"));
+    blockedArtifact.body = QJsonDocument(blockedBody).toJson(QJsonDocument::Compact);
+    const auto otherConflict = waitFor(api.saveDraftArtifact(blockedArtifact));
+    QCOMPARE(otherConflict.status, 403);
+    QVERIFY(!QJsonDocument::fromJson(otherConflict.body).object().contains(QStringLiteral("relatedPublicationId")));
     backendState->authorization.bindings.clear();
     QCOMPARE(waitFor(api.draftRevision(findDraft)).status, 403);
     QCOMPARE(waitFor(api.draftChannel(findChannel)).status, 403);
@@ -2304,7 +2392,7 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(waitFor(api.deleteDraftChannel(deleteChannel)).status, 403);
     QCOMPARE(channels->load(), callsBeforeDeniedDelete + 1);
     QCOMPARE(waitFor(api.saveDraftArtifact(save)).status, 403);
-    QCOMPARE(writes->load(), 2);
+    QCOMPARE(writes->load(), 5);
     QCOMPARE(waitFor(api.createDraftRevision(createDraft)).status, 403);
     QCOMPARE(creates->load(), 2);
     QCOMPARE(drafts.metrics().queued, qsizetype{0});

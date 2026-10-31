@@ -79,6 +79,12 @@ target_link_libraries(powercommforwarder_configuration PUBLIC Qt6::Core PowerCom
 target_link_libraries(powercommforwarder_configuration PRIVATE ZLIB::ZLIB)
 
 powercomm_forward_library(powercommforwarder_runtime
+    runtime/ev8000pointendpoint.cpp
+    runtime/ev8000pointendpoint.h
+    runtime/ev8000udpcodec.cpp
+    runtime/ev8000udpcodec.h
+    runtime/ev8000udpsender.cpp
+    runtime/ev8000udpsender.h
     runtime/systemdwatchdog.cpp
     runtime/systemdwatchdog.h
     runtime/forwardreplay.cpp
@@ -88,7 +94,7 @@ powercomm_forward_library(powercommforwarder_runtime
 )
 target_link_libraries(powercommforwarder_runtime PUBLIC
     powercommforwarder_storage powercommforwarder_configuration
-    Qt6::Core Qt6::Network PowerComm::App
+    Qt6::Core Qt6::Network PowerComm::App PowerComm::Udp
 )
 
 powercomm_forward_library(powercommforwarder_scada

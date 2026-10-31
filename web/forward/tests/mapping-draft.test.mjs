@@ -318,3 +318,17 @@ test('timed IEC104 output requires station timezone and preserves scalar kind ch
   valid.record.pointId = 'measurement';
   assert.equal(JSON.parse(write(text, valid)).bindings[1].address.typeId, 36);
 });
+
+
+test('output binding view preserves input, unsupported addresses and full-project extensions on save', () => {
+  const original = fixture(), text = json(original);
+  assert.deepEqual(pageMappingRecords(original, 'bindings', '', 0, 25, 1).rows.map(row => row.id), ['out']);
+  assert.deepEqual(pageMappingRecords(original, 'bindings', '', 0, 25, 0).rows.map(row => row.id), ['in', 'non-iec']);
+  const draft = beginMappingDraft({text, revision: '3', kind: 'bindings', bindingMode: 1});
+  assert.equal(draft.record.mode, 1);
+  draft.record = {...draft.record, id: 'new-out', pointId: 'input', channelId: 'second-server'};
+  const next = JSON.parse(write(text, draft));
+  assert.deepEqual(next.bindings.slice(0, original.bindings.length), original.bindings);
+  assert.deepEqual(next.channels, original.channels);
+  assert.deepEqual(next.extension, original.extension);
+});

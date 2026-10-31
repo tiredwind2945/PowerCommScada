@@ -39,6 +39,17 @@ test('context rejects a second configuration authority, mismatched entry IDs, an
   }
 });
 
+test('only explicit scoped SCADA loopback simulation hints are accepted', () => {
+  const base={schemaVersion:'1',hostKind:'scada',configAuthority:'scadaProject',workspaces:[{id:'engineering',name:'工程配置',entryPath:'/engineering'}],modules:['acquisition']};
+  const sim={projectId:'project-1',nodeId:'node-1',remoteAddress:'127.0.0.1',remotePort:9300};
+  assert.deepEqual(validateContext({...base,patrolUdpSimulation:sim},scada).patrolUdpSimulation,sim);
+  assert.equal(validateContext({...base,patrolUdpSimulation:{...sim,simulatedInputDeclared:true}},scada).patrolUdpSimulation.simulatedInputDeclared,true);
+  assert.equal(validateContext({...base,patrolUdpSimulation:{...sim,simulatedInputDeclared:false}},scada).patrolUdpSimulation.simulatedInputDeclared,false);
+  for (const invalid of [{...sim,remoteAddress:'192.0.2.1'}, {...sim,remotePort:65536}, {...sim,nodeId:'../x'}, {...sim,other:true}, {...sim,simulatedInputDeclared:'true'}])
+    assert.throws(()=>validateContext({...base,patrolUdpSimulation:invalid},scada),{code:'invalid_web_context'});
+  assert.throws(()=>validateContext({...context,patrolUdpSimulation:sim},forward),{code:'invalid_web_context'});
+});
+
 test('SCADA login, password and logout preserve identity request contracts', async () => {
   const requests = [], client = createHostClient(scada, {transport: async (url, options) => {requests.push({url, options}); return json(session);}});
   assert.deepEqual(await client.login('engineer', 'temporary-password'), session);
@@ -65,7 +76,23 @@ test('multi-workspace deep links/history cannot choose the workspace for a new s
   assert.deepEqual(resolveRoute(input), {page: 'workspaces', path: '/workspaces'});
   assert.deepEqual(resolveRoute({...input, selectedWorkspaceId: 'engineering'}), {page: 'workspace', path: '/engineering', workspace: 'engineering'});
   assert.deepEqual(resolveRoute({...input, selectedWorkspaceId: 'ops'}), {page: 'workspaces', path: '/workspaces'});
-  assert.deepEqual(resolveRoute({...input, session: {...session, user: {...session.user, passwordChangeRequired: true}}}), {page: 'password', path: '/password'});
+  assert.deepEqual(resolveRoute({...input, session: {...session, user: {...session.user, passwordChangeRequired: true}}}), {page: 'workspaces', path: '/workspaces'});
+});
+
+test('workspace count and current session selection remain the authority for navigation', () => {
+  const all = [{id:'ops',entryPath:'/ops'}, {id:'engineering',entryPath:'/engineering'}, {id:'diagnostics',entryPath:'/diagnostics'}];
+  for (const path of ['/ops', '/engineering', '/diagnostics', '/workspaces']) {
+    assert.deepEqual(resolveRoute({registry:scada, session, context:{workspaces:[]}, selectedWorkspaceId:'ops', path}), {page:'workspaces',path:'/workspaces'});
+    assert.deepEqual(resolveRoute({registry:scada, session, context:{workspaces:[all[1]]}, selectedWorkspaceId:null, path}), {page:'workspace',workspace:'engineering',path:'/engineering'});
+    for (const selectedWorkspaceId of [null, 'ops', 'engineering', 'diagnostics']) {
+      const actual=resolveRoute({registry:scada,session,context:{workspaces:all},selectedWorkspaceId,path});
+      const target=all.find(item=>item.entryPath===path);
+      if (target && target.id===selectedWorkspaceId) assert.deepEqual(actual,{page:'workspace',workspace:target.id,path});
+      else assert.deepEqual(actual,{page:'workspaces',path:'/workspaces'});
+    }
+  }
+  const local={workspaces:[{id:'forward',entryPath:'/'}]};
+  assert.deepEqual(resolveRoute({registry:forward,session,context:local,selectedWorkspaceId:null,path:'/configuration'}),{page:'workspace',workspace:'forward',path:'/configuration'});
 });
 
 test('native router guards browser history as well as UI links and removes its listener', () => {
@@ -107,4 +134,21 @@ test('logout/closure rejects late context refresh and 401 clears the current ses
 test('optional project context keeps the authorized project identifier encoded', async () => {
   let url; const client = createHostClient(scada, {transport: async path => {url = path; return json({...context, hostKind:'scada', configAuthority:'scadaProject', workspaces: []});}});
   await client.context(session, '工程/1'); assert.equal(url, '/api/v1/web/context?projectId=%E5%B7%A5%E7%A8%8B%2F1');
+});
+
+test('deployment business selection is validated, read anonymously, and cannot invent a writable setting', async () => {
+  const {validateBusinessSetting} = await import('../app/host-client.mjs');
+  const fixed={schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false};
+  assert.equal(validateBusinessSetting(fixed).business,'auxiliary');
+  for (const candidate of [{...fixed,business:'unknown'},{...fixed,writable:true},{...fixed,state:'unconfigured'},{...fixed,schemaVersion:1}]) assert.throws(()=>validateBusinessSetting(candidate),{code:'invalid_business_setting'});
+  let observed;
+  const client=createHostClient(scada,{transport:async(url,options)=>{observed={url,options};return json(fixed);}});
+  assert.equal((await client.businessSetting()).business,'auxiliary');
+  assert.equal(observed.url,'/api/v1/web/business');assert.equal(observed.options.headers.Authorization,undefined);
+  const old=createHostClient(scada,{transport:async()=>json({message:'not found'},404)});
+  assert.equal((await old.businessSetting()).state,'unconfigured');
+  const failed=createHostClient(scada,{transport:async()=>json({message:'unavailable'},503)});
+  await assert.rejects(failed.businessSetting(),{status:503});
+  let called=false;const local=createHostClient(forward,{transport:async()=>{called=true;throw Error('unexpected');}});
+  assert.equal((await local.businessSetting()).business,'forward');assert.equal(called,false);
 });
