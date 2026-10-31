@@ -45,3 +45,59 @@
 .quick-forward-browse-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 .quick-forward-browse-heading h2 { margin: 0; }
 .quick-forward-browse-heading span, .quick-forward-browse > p { color: #56677a; }
+
+/* Shared visual language with the local Forward quick configuration. */
+.quick-forward-flow{display:flex;align-items:center;justify-content:space-around;gap:16px;padding:8px 0 26px}
+.quick-forward-flow>div{display:flex;align-items:center;gap:12px}
+.quick-forward-flow>div>span{display:grid;place-items:center;width:52px;height:52px;flex:none;border-radius:50%;background:#e8f1fc;color:#47739f}
+.quick-forward-flow p{margin:0}.quick-forward-flow strong,.quick-forward-flow small{display:block}.quick-forward-flow strong{color:#203b56;font-size:15px}.quick-forward-flow small{margin-top:4px;color:#687d93;font-size:12px}
+.quick-forward-arrow{color:#8ba1b7;flex:none}
+.quick-forward-step{color:#246fae}.quick-forward-more summary,.quick-patrol-fill summary{color:#2d699e}
+.quick-forward .ps-file-action{color:#21699f;border-color:#b9cee1}.quick-forward .ps-file-action:hover{background:#f0f7fd;border-color:#438bc5}
+@media(max-width:600px){.quick-forward-flow{gap:8px;justify-content:flex-start}.quick-forward-flow>div{gap:6px}.quick-forward-flow>div>span{width:36px;height:36px}.quick-forward-flow strong{font-size:12px}.quick-forward-flow small{display:none}.quick-forward-arrow{width:16px}}
+
+/* Three real task sections in the selected light desktop layout. */
+.project-setup .ps-forward-card{padding:0;border:0;background:transparent}
+.project-setup .ps-forward-card>.ps-card-title:empty{display:none}
+.quick-forward{margin-top:0}.quick-forward-sources{border:0}
+.quick-forward-flow{padding:8px 5px 28px}
+.quick-forward .ps-source{padding:0;margin:0;border:0}
+.quick-forward .ps-source-title{padding:0 0 10px;font-size:13px;color:#526984}
+.quick-setup-row{display:grid;grid-template-columns:minmax(200px,32%) minmax(0,1fr);gap:28px;align-items:center;padding:24px 20px;margin-bottom:16px;border:1px solid #dce4ef;border-radius:6px;background:#fff}
+.quick-setup-row-title{display:flex;gap:18px;align-items:center;min-width:0;padding-right:22px;border-right:1px solid #e0e8f0}
+.quick-setup-icon{display:grid;place-items:center;flex:none;width:64px;height:64px;border-radius:50%;background:#e8f1fc;color:#47739f}.quick-setup-icon-file{background:#eaf7ed;color:#318253}
+.quick-setup-row-title h3{margin:0 0 6px;font-size:16px;color:#1c3854}.quick-setup-row-title p{margin:0;font-size:13px;color:#687d93;line-height:1.6}
+.quick-setup-row-content{min-width:0}.quick-setup-row-content>small{display:block;margin:10px 0 0;color:#687d93;line-height:1.6}.quick-setup-row-content>button{margin-top:10px}
+.quick-setup-row-content .quick-forward-fields{margin:0;grid-template-columns:1fr}.quick-setup-row-content .quick-forward-fields label,.quick-receiver-fields label{font-size:13px;font-weight:600;color:#29445f}
+.quick-receiver-fields{display:grid;grid-template-columns:1fr 1fr;gap:20px}.quick-receiver-fields label{display:grid;gap:8px}.quick-receiver-fields small{font-size:12px;font-weight:400;color:#687d93}
+.quick-forward .ps-source .quick-setup-row-content>details{margin-top:12px}.quick-setup-row-content .ps-files>div:first-child{margin-top:0}
+.quick-forward .ps-source>details,.quick-forward-more{margin:12px 0;padding:14px 16px;border:1px solid #dce5ef;border-radius:6px;background:#f1f5f9}
+.quick-forward-more summary{width:auto}.project-setup:has(.quick-forward) .ps-footer{position:sticky;bottom:0;z-index:5;padding:14px 0;background:#f3f6fa;border-top:1px solid #dce5ef}
+@media(max-width:850px){.quick-setup-row{grid-template-columns:1fr;gap:16px}.quick-setup-row-title{border:0;padding:0}.quick-setup-icon{width:48px;height:48px}}
+@media(max-width:600px){.quick-receiver-fields{grid-template-columns:1fr}.quick-setup-row{padding:16px}.project-setup:has(.quick-forward) .ps-footer{position:static}}
+
+/* Keep the first task and its actions visible in the same workspace. */
+.project-setup:has(.quick-forward){position:relative;max-width:none;padding:20px 24px 36px}
+.project-setup:has(.quick-forward) .ps-heading{margin-bottom:8px;align-items:center}
+.project-setup:has(.quick-forward) .ps-heading h1{margin:0;font-size:20px}
+.project-setup:has(.quick-forward) .ps-eyebrow,.project-setup:has(.quick-forward) .ps-heading p{display:none}
+.project-setup:has(.quick-forward) .ps-heading>.ps-tag{margin-right:116px}
+.project-setup:has(.quick-forward) .ps-toolbar{position:absolute;top:16px;right:24px;margin:0}
+.quick-forward-flow{padding:12px 5px 20px}
+.quick-setup-row{padding:18px 20px}
+.quick-forward .ps-source .quick-setup-row-content>details{padding:6px 10px;margin:10px 0 0;background:#f7f9fc}
+.quick-forward .ps-source .quick-setup-row-content>details>summary{padding:4px 0}
+@media(max-width:600px){.project-setup:has(.quick-forward){padding:16px}.project-setup:has(.quick-forward) .ps-heading>.ps-tag{margin:0}.project-setup:has(.quick-forward) .ps-toolbar{position:static;justify-content:flex-start;margin:12px 0}.quick-setup-row{padding:16px}}
+
+@media(min-width:851px){
+  .pc-workspace-layout:has(.quick-forward){background:#f9fbfd}
+  .project-setup:has(.quick-forward){padding-bottom:115px}
+  .project-setup:has(.quick-forward) .ps-footer{position:fixed;left:220px;right:0;bottom:0;z-index:20;min-height:68px;padding:12px 28px;background:#fff;border-top:1px solid #dce5ef;box-shadow:0 -3px 12px #18334e0a}
+  .quick-forward .ps-source>details:not([open]),.quick-forward>details:not([open]){display:inline-block;vertical-align:top;width:auto;margin:4px 8px 8px 0;padding:8px 12px}
+}
+.quick-setup-row-title h3{font-size:17px}.quick-setup-row-title p{font-size:14px}
+.quick-setup-row-content .quick-forward-fields label,.quick-receiver-fields label{font-size:14px}
+.project-setup:has(.quick-forward) .ps-heading h1{font-size:21px}
+.project-setup:has(.quick-forward) .ps-footer p{margin-right:auto}
+.project-setup:has(.quick-forward) .ps-footer>details{order:2}
+.project-setup:has(.quick-forward) .ps-footer>.ps-primary{order:3}

@@ -9,12 +9,13 @@ import {tmpdir} from 'node:os';
 import {join, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname, new URL('../hosts/forward/ForwardWorkspace.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
+const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname, new URL('../hosts/forward/ForwardWorkspace.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
   plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
-const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, ForwardWorkspace;
+const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, ForwardWorkspace, WorkspaceNavigation;
 try {
   for (const file of compiled.outputFiles) await writeFile(join(temporary, basename(file.path).replace(/\.js$/, '.mjs')), file.text);
   ({LoginForm, PasswordForm} = await import(pathToFileURL(join(temporary, 'AppShell.mjs')).href));
+  ({WorkspaceNavigation} = await import(pathToFileURL(join(temporary, 'WorkspaceNavigation.mjs')).href));
   ({AcquisitionWorkbench} = await import(pathToFileURL(join(temporary, 'AcquisitionWorkbench.mjs')).href));
   ({ConfigurationNavigation} = await import(pathToFileURL(join(temporary, 'ConfigurationNavigation.mjs')).href));
   ({ForwardingWorkflow} = await import(pathToFileURL(join(temporary, 'ForwardingWorkflow.mjs')).href));
@@ -22,6 +23,13 @@ try {
   ({default: ForwardWorkspace} = await import(pathToFileURL(join(temporary, 'ForwardWorkspace.mjs')).href));
 } finally {await rm(temporary, {recursive: true, force: true});}
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
+
+test('workspace links cannot be followed during initial setup', () => {
+  const html=render(WorkspaceNavigation,{items:[{id:'engineering',label:'工程配置',path:'/engineering'},{id:'ops',label:'运行监控',path:'/ops'}],modules:[],path:'/engineering',locked:true,onNavigate(){}});
+  assert.match(html,/aria-disabled="true" tabindex="-1"/);
+  assert.doesNotMatch(html,/href="\/ops"/);
+  assert.match(html,/href="\/engineering"/);
+});
 
 test('one common login form keeps credentials in inputs and exposes no demo or node-address switch', () => {
   const forward = render(LoginForm, {bearer: true, busy: false, onSubmit() {}});
@@ -85,4 +93,13 @@ test('fixed deployment business is shown read-only on login without offering oth
  assert.match(html,/当前业务/);assert.match(html,/辅控系统/);assert.doesNotMatch(html,/name="business"/);
  const unset=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'unconfigured',business:null}});
  assert.match(unset,/尚未固定/);assert.match(unset,/name="business"/);
+});
+
+
+test('business navigation identifies the active business without revealing ungranted modules', () => {
+  const items=[{id:'acquisition',label:'采集配置',path:'/acquisition',module:'acquisition'}, {id:'forwarding',label:'转发配置',path:'/forwarding',module:'forwarding'}];
+  for (const [business,label] of [['forward','采集转发'],['auxiliary','辅控系统'],['central','集控系统']]) {
+    const html=render(WorkspaceNavigation,{items,modules:['acquisition'],path:'/acquisition',business,onNavigate(){}});
+    assert.match(html,new RegExp(label)); assert.match(html,/采集配置/); assert.doesNotMatch(html,/转发配置/); assert.match(html,/aria-current="page"/);
+  }
 });

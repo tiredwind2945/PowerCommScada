@@ -20,7 +20,7 @@ SCADA 使用原账号会话与 CSRF，Forward 使用内存管理令牌。宿主�
 
 ## 2026-10-29 业务呈现只读配置
 
-SCADA 启动配置可由部署人员显式填写 `businessPresentation`（`forward`、`auxiliary` 或 `central`）。公开 `GET /api/v1/web/business` 返回 `schemaVersion: "1"`、`state: "fixed"`、对应的 `business` 以及 `writable: false`；未配置时为 `state: "unconfigured"`、`business: null`。请求不接受正文或查询参数，响应不缓存；非法配置使启动失败。旧配置无需更改。修改需部署人员更新配置并重启，且此值只控制呈现，不授予访问权限、不改变工程类型或安装组件。Forward 独立宿主只提供采集转发，不提供此接口。
+SCADA 启动配置可由部署人员显式填写 `businessPresentation`（`forward`、`auxiliary` 或 `central`）。公开 `GET /api/v1/web/business` 返回 `schemaVersion: "1"`、`state: "fixed"`、对应的 `business` 以及 `writable: false`；未配置时为 `state: "unconfigured"`、`business: null`。请求不接受正文或查询参数，响应不缓存；非法配置使启动失败。固定值同时约束工程快捷初始化、保存、检查与生成；不授予访问权限、不改变安装组件。当前修改仍需部署人员更新配置并重启，首次创建工程自动固定尚未接入。Forward 独立宿主只提供采集转发，不提供此接口。
 
 隔离试用的 `patrolUdpSimulation` 配置可选布尔值 `simulatedInputDeclared`，默认 false；显式为 true 时，满足既有工程授权条件的 Web context 才携带该声明。它仅代表部署方声明工程采集源用于模拟测试，服务不因此验证采集源，也不改变实时质量或授予权限；实时页在当前工程匹配时展示这一声明。详细限定见 [Web 宿主契约](../../contracts/web-host/v1/README.md)。
 

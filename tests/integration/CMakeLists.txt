@@ -1,4 +1,6 @@
 add_executable(powercommscada_integration_pdf_reader test_pdf_reader.cpp)
+add_executable(powercommscada_test_reset_development_admin ../tools/reset_development_admin.cpp)
+target_link_libraries(powercommscada_test_reset_development_admin PRIVATE powercommscada_persistence_mysql powercommscada_identity Qt6::Core Qt6::Sql Qt6::Network)
 target_link_libraries(powercommscada_integration_pdf_reader PRIVATE powercommscada_integration_cad Qt6::Test Qt6::Concurrent)
 target_compile_definitions(powercommscada_integration_pdf_reader PRIVATE POWERCOMM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME powercommscada_integration_pdf_reader COMMAND powercommscada_integration_pdf_reader)

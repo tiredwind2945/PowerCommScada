@@ -6,7 +6,7 @@
 
 三个 GET 入口为 `/api/v1/runtime/catalog/projects`、`/api/v1/runtime/catalog/channels`、`/api/v1/runtime/catalog/points`。均要求当前 Cookie 会话，响应 `schemaVersion=1`，不缓存；未知、重复或超限参数拒绝。
 
-共同参数：`purpose=realtime|history`（必填）、`q`（可选，名称或稳定 ID 搜索，最多 128 字符）、`limit`（1～100，缺省 32）。工程页使用 `afterProjectId` 游标；通道页使用 `afterChannelKey`；点页使用 `afterPointId`。通道和点页必填 `projectId`，可携带 `expectedActiveRevisionId`；点页可携带 `channelKey` 筛选，或 `exactPointId` 精确定位已知稳定点引用（不与 q/游标/通道筛选混用）。游标基于稳定键，名称不作为身份。
+共同参数：`purpose=realtime|history`（必填）、`q`（可选，名称或稳定 ID 搜索，最多 128 字符）、`limit`（1～100，缺省 32）。工程页使用 `afterProjectId` 游标；通道页使用 `afterChannelKey`；点页使用 `afterPointId`。通道和点页必填 `projectId`，可携带 `expectedActiveRevisionId`；点页可携带 `channelKey` 筛选，或 `exactPointId` 精确定位已知稳定点引用（不与 q/游标/通道筛选混用）。点页可选 `pointKind=signal|measurement|other`：按目录元数据分别匹配单点及双点、模拟量、其余类型；缺省为全部。筛选作用于授权范围，且在分页之前执行；更改筛选条件应从首页重新查询。游标基于稳定键，名称不作为身份。
 
 设备运行新增仅用于工程目录的 `purpose=equipment`，按当前安全图的实际已发布设备逐一筛选；同条绑定须同时允许 `equipment.read` 和 `workspace.ops.enter`，无需拥有任何点。通道/点目录拒绝该 purpose，设备配置仍走工程级 v1。设备范围与点主归属读取见设备 v2 契约。
 

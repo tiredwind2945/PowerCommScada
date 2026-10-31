@@ -36,6 +36,7 @@ struct Query {
     QString q;
     QString after;
     QString filterChannel;
+    QString pointKind;
     QString exactPointId;
     QString expected;
     bool expectedSet = false;
@@ -74,6 +75,9 @@ std::optional<Query> parse(const transport::HttpRequest &request, int kind)
         } else if (kind == 2 && field.first == u"channelKey") {
             if (!channelKey(field.second)) return std::nullopt;
             result.filterChannel = field.second;
+        } else if (kind == 2 && field.first == u"pointKind") {
+            if (field.second != u"signal" && field.second != u"measurement" && field.second != u"other") return std::nullopt;
+            result.pointKind = field.second;
         } else if (kind == 2 && field.first == u"exactPointId") {
             if (!stableId(field.second)) return std::nullopt;
             result.exactPointId = field.second;
@@ -321,6 +325,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                         if (point.pointId <= query.after || !allowed(m_scopeAccess, auth, query.projectId, point.pointId, action,point.calculationDependencies)
                             || (!query.exactPointId.isEmpty() && point.pointId != query.exactPointId)
                             || !matches(point.name, point.pointId, query.q)
+                            || (!query.pointKind.isEmpty() && query.pointKind != (point.valueKind == u"single_point" || point.valueKind == u"double_point" ? u"signal" : point.valueKind == u"analog" ? u"measurement" : u"other"))
                             || (!query.filterChannel.isEmpty() && !point.channelKeys.contains(query.filterChannel))) continue;
                         if (point.sources.size() > 64)
                             return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED"), QStringLiteral("点位来源数量超过响应限制"));

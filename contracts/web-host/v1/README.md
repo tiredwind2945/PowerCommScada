@@ -8,7 +8,7 @@
 
 ## GET /api/v1/web/business（SCADA 只读首片）
 
-公开、只读、no-store，无查询参数或正文。服务启动配置可由部署人员显式指定 `businessPresentation` 为 `forward`、`auxiliary` 或 `central`；响应为 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false}`（业务值为配置值）。旧配置或未指定时返回 `{"schemaVersion":"1","state":"unconfigured","business":null,"writable":false}`。配置类型或值不合法时启动失败，不静默回退；此字段只决定 Web 的呈现意图，不改变安装场景、组件、工程类型、能力或授权。服务不提供写接口、不在登录时保存首选业务；须由部署人员修改受保护启动配置并重启方可变更。Forward 本地宿主仅支持采集转发，不提供本接口。
+公开、只读、no-store，无查询参数或正文。服务启动配置可由部署人员显式指定 `businessPresentation` 为 `forward`、`auxiliary` 或 `central`；响应为 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false}`（业务值为配置值）。未指定时返回 `{"schemaVersion":"1","state":"unconfigured","business":null,"writable":false}`。配置类型或值不合法时启动失败，不静默回退；固定值限制工程快捷初始化、保存、检查和生成的业务类型，不改变安装场景、组件或授权。服务不提供写接口、不在登录时保存首选业务；须由部署人员修改受保护启动配置并重启方可变更。此接口尚未实现首次创建工程自动固定。Forward 本地宿主仅支持采集转发，不提供本接口。
 
 ## GET /api/v1/web/context
 

@@ -172,3 +172,17 @@
 @media(max-width:850px){.pc-navigation-group{display:flex;flex-wrap:wrap;align-items:center}.pc-navigation-group h2{margin:8px}.pc-app-navigation a{padding:10px}}
 .pc-login-fixed-business{display:flex;justify-content:space-between;align-items:center;margin:0 0 24px;padding:14px 16px;border:1px solid #bcd5eb;border-radius:8px;background:#edf6ff;color:#315b82}.pc-login-fixed-business span{font-size:13px}.pc-login-fixed-business strong{font-size:14px}.pc-login-business-note{margin:-12px 0 20px;color:#526b84;font-size:12px;line-height:1.5}.pc-business-fixed{font-size:14px;font-weight:600;color:#315b82}
 .pc-quick-setup-link{margin-top:24px;min-height:42px;padding:10px 17px;border:0;border-radius:6px;background:#1768c8;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}.pc-quick-setup-link:hover{background:#1154a9}.pc-quick-setup-link:focus-visible{outline:3px solid #72b7f2;outline-offset:3px}.pc-quick-setup-link span{margin-left:8px}
+
+/* One light navigation shell across the available business workspaces. */
+.pc-workspace-layout{grid-template-columns:220px minmax(0,1fr)}
+.pc-app-navigation{background:#f7f9fc;border-right:1px solid #e0e8f1;padding:18px 12px;gap:8px}
+.pc-navigation-business{padding:8px 12px 15px;margin-bottom:4px;border-bottom:1px solid #e2e9f0}
+.pc-navigation-business span,.pc-navigation-business strong{display:block}
+.pc-navigation-business span{font-size:12px;color:#74869a;margin-bottom:5px}
+.pc-navigation-business strong{font-size:15px;color:#1c3958}
+.pc-app-navigation a{display:flex;align-items:center;gap:11px;min-height:42px;padding:10px 12px}
+.pc-app-navigation a svg{flex:none;color:#67809c}
+.pc-app-navigation a[aria-disabled=true]{opacity:.48;cursor:not-allowed;background:transparent}
+.pc-app-navigation a[aria-current=page] svg{color:#176bc0}
+.pc-workspace-main{padding:24px 28px}
+@media(max-width:850px){.pc-workspace-layout{grid-template-columns:minmax(0,1fr)}.pc-app-navigation{flex-direction:row;align-items:center;gap:5px;padding:8px 12px}.pc-navigation-business{border:0;border-right:1px solid #e2e9f0;padding:3px 12px 3px 0;margin:0 6px 0 0}.pc-navigation-business span{margin-bottom:2px}.pc-workspace-main{padding:14px}}

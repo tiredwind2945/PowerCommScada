@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {businessModules, businessAvailable, requiresBusinessSelection, quickSetupWorkspace} from '../app/business-context.mjs';
+import {businessModules, businessAvailable, businessForLogin, requiresBusinessSelection, quickSetupWorkspace} from '../app/business-context.mjs';
 import {resolveRoute} from '../app/router.mjs';
 import {pagePointRecords, writePointDraft, beginPointDraft} from '../forward/src/features/management/pointDraft.mjs';
 
@@ -8,6 +8,11 @@ const registry = {hostKind:'scada',authKind:'sessionCookie'};
 const session = {user:{userId:'operator'}};
 const modules = ['configuration','acquisition','points','forwarding','monitoring','screens','equipment','alarms','history','control','identity'];
 const workspace = id => ({id,name:id,entryPath:`/${id}`});
+test('login uses the latest service business even when the open form has an older choice', () => {
+  assert.equal(businessForLogin({state:'fixed',business:'forward'}, 'auxiliary'), 'forward');
+  assert.equal(businessForLogin({state:'unconfigured',business:null}, 'auxiliary'), 'auxiliary');
+  assert.equal(businessForLogin({state:'unconfigured',business:null}, 'unexpected'), null);
+});
 test('business routing never creates capabilities or accepts unselected deep links', () => {
   for (const business of ['forward','auxiliary','central']) {
     for (const count of [0,1,3]) {

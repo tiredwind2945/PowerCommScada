@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {createForwardingClient} from '../../features/forwarding/client.mjs';
 
 // Display the generated draft without treating proposed protocol addresses as confirmed.
-export function QuickForwardBrowse({context, revisionRowVersion}) {
+export function QuickForwardBrowse({context, revisionRowVersion, evidence}) {
   const [state, setState] = useState({loading: true, points: [], error: ''});
   useEffect(() => {
     let current = true;
@@ -24,9 +24,14 @@ export function QuickForwardBrowse({context, revisionRowVersion}) {
     })().catch(error => {if (current) setState({loading: false, points: [], error: error.message || '点位读取失败。'});});
     return () => {current = false; controller.abort();};
   }, [context.projectId, context.revisionId, context.epoch, revisionRowVersion]);
+  const counts={signal:state.points.filter(point=>['single_point','double_point'].includes(point.type)).length,measurement:state.points.filter(point=>point.type==='analog').length};
+  const byId=new Map(state.points.map(point=>[point.id,point]));
+  const ordered=evidence?.candidates?.length===state.points.length&&evidence.candidates.every(point=>byId.has(point.pointId))?evidence.candidates.map((candidate,index)=>({point:byId.get(candidate.pointId),candidate,index:index+1})):null;
+  const rows=ordered||state.points.map(point=>({point}));
   return <section className="quick-forward-browse" aria-label="采集点浏览">
     <div className="quick-forward-browse-heading"><h2>采集点</h2><span>{state.loading ? '读取中…' : `${state.points.length} 个点位`}</span></div>
-    <p>草稿尚未发布，暂无实时数据。点表缺少地址或类型时，生成的候选值需要与实际装置核对。</p>
-    {state.error ? <p role="alert">{state.error}</p> : state.points.length > 0 ? <div className="ps-map-table"><table><thead><tr><th>点名</th><th>类型</th><th>候选地址</th><th>数值</th></tr></thead><tbody>{state.points.map(point => <tr key={point.id}><td>{point.name}</td><td>{{single_point:'遥信',double_point:'双点遥信',analog:'遥测',counter:'累计量',enumeration:'枚举',text:'文本'}[point.type] || point.type}</td><td>{point.inputs.find(input => input.enabled)?.ioa ?? '未绑定'}</td><td>待发布</td></tr>)}</tbody></table></div> : !state.loading && <p>暂无采集点。</p>}
+    <p>遥信 {counts.signal} · 遥测 {counts.measurement} · 其他 {state.points.length-counts.signal-counts.measurement}</p>
+    <p>草稿尚未发布，暂无实时数据。{ordered?'以下按点表原始顺序显示，接收端索引为本次生成的映射。':'以下按点位 ID 排序；接收端索引请在转发配置中查看。'} 采集地址请与实际装置核对。</p>
+    {state.error ? <p role="alert">{state.error}</p> : state.points.length > 0 ? <div className="ps-map-table"><table><thead><tr>{ordered&&<><th>接收端索引</th><th>点表来源</th></>}<th>点名</th><th>类型</th><th>采集地址</th><th>数值</th></tr></thead><tbody>{rows.map(({point,candidate,index}) => <tr key={point.id}>{ordered&&<><td>{index}</td><td>{evidence.files.find(file=>file.fileId===candidate.fileId)?.name||'点表'}{candidate.sourceSheet?` · ${candidate.sourceSheet}`:''} · 第 {candidate.row} 行</td></>}<td>{point.name}</td><td>{{single_point:'遥信',double_point:'双点遥信',analog:'遥测',counter:'累计量',enumeration:'枚举',text:'文本'}[point.type] || point.type}</td><td>{point.inputs.find(input => input.enabled)?.ioa ?? '未绑定'}</td><td>待发布</td></tr>)}</tbody></table></div> : !state.loading && <p>暂无采集点。</p>}
   </section>;
 }

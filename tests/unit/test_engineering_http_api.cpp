@@ -66,7 +66,7 @@ public:
 struct Harness {
     std::shared_ptr<State> s=initial();identity::BoundedAuthenticationWorker auth{[state=s](QString*){return std::make_unique<AuthBackend>(state);}};
     app::EngineeringHttpApi api;
-    Harness(integration::cad::DwgConverter converter={},integration::cad::PdfReader reader={}):api(auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};},std::move(converter),std::move(reader)){if(!auth.start())qFatal("authentication worker failed");}
+    Harness(integration::cad::DwgConverter converter={},integration::cad::PdfReader reader={},QString fixedBusiness={}):api(auth,{{"https://scada.example"}},[state=s]{return std::make_unique<Backend>(state);},[](QStringView){return QStringList{"node-1"};},std::move(converter),std::move(reader),std::move(fixedBusiness)){if(!auth.start())qFatal("authentication worker failed");}
     ~Harness(){api.stop();auth.stop();}
     transport::HttpRequest request(QString action="setup",bool post=false) {
         transport::HttpRequest r;r.method=post?"POST":"GET";r.path="/api/v1/engineering/"+action;r.query="projectId=project-1";
@@ -84,6 +84,25 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void fixedBusinessRejectsOtherEngineeringWrites() {
+        Harness h({}, {}, "forward");
+        auto initialize=h.request("initialize",true);
+        auto init=QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","draft-1"},{"operationId","init-1"},{"expectedProjectRowVersion","1"},{"name","Station"},{"scheme","auxiliary"}};
+        initialize.body=QJsonDocument(init).toJson(QJsonDocument::Compact);
+        auto result=wait(h.api.initialize(initialize));QCOMPARE(result.status,409);QCOMPARE(json(result)["code"].toString(),QString("ENGINEERING_BUSINESS_CONFLICT"));QCOMPARE(h.s->writes.load(),0);
+        // An existing input of a different business remains readable but cannot
+        // be saved or used to generate a new configuration.
+        QCOMPARE(wait(h.api.setup(h.request())).status,200);
+        QCOMPARE(wait(h.api.plan(h.planRequest())).status,409);
+        auto input=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
+        auto save=h.request("setup",true);auto body=h.base();body["operationId"]="save-1";body["setup"]=input;save.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(save)).status,409);QCOMPARE(h.s->writes.load(),0);
+        // A client cannot rewrite a matching setup's scheme in the same save.
+        auto stored=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();stored["scheme"]="forward";h.s->snapshot.setup.setupJson=QJsonDocument(stored).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(save)).status,409);QCOMPARE(h.s->writes.load(),0);
+        init["scheme"]="forward";initialize.body=QJsonDocument(init).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.initialize(initialize)).status,200);QCOMPARE(h.s->writes.load(),1);
+    }
     void runtimeCandidateCheckSkipsPdfAndCannotAuthorizeStructureGeneration(){
         int pdfCalls=0;Harness h({},[&](QByteArrayView,const std::function<bool()> &){++pdfCalls;return integration::cad::PdfReadResult{};});
         auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};

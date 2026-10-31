@@ -197,7 +197,10 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
         m_impl->thread();validateContext(context);QJsonObject input,previous;
         if(expectedSetupVersion!=snapshot.setup.rowVersion||!decodeEngineeringSetup(data,&input)||input.value("projectId").toString()!=snapshot.project.projectId)
             reject(DbErrorCode::InvalidData,QStringLiteral("工程输入或预期版本无效"),QStringLiteral("ENGINEERING_INPUT_INVALID"));
-        if(snapshot.setup.rowVersion)decodeEngineeringSetup(snapshot.setup.setupJson,&previous);
+        if(snapshot.setup.rowVersion){
+            if(!decodeEngineeringSetup(snapshot.setup.setupJson,&previous))reject(DbErrorCode::InvalidData,QStringLiteral("工程原始类型无法核验"),QStringLiteral("ENGINEERING_SETUP_INVALID"));
+            if(input.value("scheme")!=previous.value("scheme"))reject(DbErrorCode::Conflict,QStringLiteral("工程创建后不能修改业务类型"),QStringLiteral("ENGINEERING_SCHEME_IMMUTABLE"));
+        }
         if(input.value("generated").toObject()!=previous.value("generated").toObject())reject(DbErrorCode::InvalidData,QStringLiteral("生成来源不可由客户端改写"),QStringLiteral("ENGINEERING_GENERATED_READ_ONLY"));
         // Upgrade legacy structural provenance from the authoritative previous
         // input, before allowing connection/mapping-only completion. Never take

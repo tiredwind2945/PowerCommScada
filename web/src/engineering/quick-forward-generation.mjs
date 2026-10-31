@@ -2,6 +2,13 @@ import {createForwardingClient} from '../../features/forwarding/client.mjs';
 import {createDestination, createMapping, sourceEligibility, newStableId, validateConfiguration, literalIp} from '../../features/forwarding/model.mjs';
 import {readPendingForwardingOperation, persistPendingForwardingOperation, clearPendingForwardingOperation} from '../../features/forwarding/pending.mjs';
 
+// Fail before generating the collection draft; automatic forwarding supports
+// only these semantics and must never silently omit the remaining rows.
+export function unsupportedQuickCandidates(candidates) {
+  if (!Array.isArray(candidates)) throw Error('未取得完整的点表检查结果，请重新检查。');
+  return candidates.filter(candidate => !candidate || !['single_point', 'analog'].includes(candidate.type));
+}
+
 // The read is version-bound to the draft; the write uses both returned CAS versions.
 export async function prepareQuickForwarding(context, makeClient=createForwardingClient) {
   if (readPendingForwardingOperation(context)) throw Error('上次转发保存结果尚未核实，请进入转发配置查询原操作。');
@@ -13,7 +20,7 @@ export async function prepareQuickForwarding(context, makeClient=createForwardin
     if (page.revisionRowVersion!==draft.revisionRowVersion) throw Error('采集草稿已变化，请重新读取后生成转发草稿。');
     for (const point of page.points) {
       const eligible=sourceEligibility(point);
-      if (!eligible.eligible || point.sourceKind==='calculated' || !['single_point','analog'].includes(point.type)) throw Error(`源点 ${point.name} 不支持快捷巡视转发，请在详细配置中核对。`);
+      if (!eligible.eligible || point.sourceKind==='calculated' || !['single_point','analog'].includes(point.type)) throw Error(`源点 ${point.name} 不支持此快捷转发，请在详细配置中核对。`);
       if (nodeId && nodeId!==eligible.nodeId) throw Error('采集点属于多个节点，请分别配置转发目标。');
       nodeId=eligible.nodeId; points.push(point);
       if (points.length>2048) throw Error('快捷转发最多支持 2048 个点，请分开配置。');
@@ -26,9 +33,9 @@ export async function prepareQuickForwarding(context, makeClient=createForwardin
 
 export async function saveQuickForwarding(context, prepared, settings, indexes, makeClient=createForwardingClient, options={}) {
   if (readPendingForwardingOperation(context)) throw Error('上次转发保存结果尚未核实，请进入转发配置查询原操作。');
-  if (!prepared || prepared.status!=='ready' || !literalIp(settings.remoteAddress) || !Number.isInteger(settings.remotePort) || settings.remotePort<1 || settings.remotePort>65535 || !Number.isInteger(settings.stationId) || settings.stationId<0 || settings.stationId>65535) throw Error('请填写有效的巡视主机 IP、端口与站号。');
-  if (indexes.length!==prepared.points.length || indexes.some(i=>!Number.isInteger(i)||i<0||i>65535) || new Set(indexes).size!==indexes.length) throw Error('请为每个点填写互不重复的巡视监控索引（0–65535）。');
-  const destination=createDestination('udpSender',prepared.nodeId);destination.name=options.simulation?'巡视模拟接收器（候选索引）':'巡视主机 UDP 点值';destination.enabled=true;
+  if (!prepared || prepared.status!=='ready' || !literalIp(settings.remoteAddress) || !Number.isInteger(settings.remotePort) || settings.remotePort<1 || settings.remotePort>65535 || !Number.isInteger(settings.stationId) || settings.stationId<0 || settings.stationId>65535) throw Error('请填写有效的接收端 IP、端口与报文站号。');
+  if (indexes.length!==prepared.points.length || indexes.some(i=>!Number.isInteger(i)||i<0||i>65535) || new Set(indexes).size!==indexes.length) throw Error('请为每个点填写互不重复的接收端监控索引（0–65535）。');
+  const destination=createDestination('udpSender',prepared.nodeId);destination.name=options.simulation?'巡视模拟接收器（候选索引）':'接收端 UDP 点值';destination.enabled=true;
   destination.qualityLossPolicy='allowWithDiagnostic';destination.sendPolicy.mode='everyUpdate';
   Object.assign(destination.udpSender,{remoteAddress:settings.remoteAddress,remotePort:settings.remotePort,localAddress:'0.0.0.0',payloadProfileId:'ev8000.point.v1',stationId:settings.stationId,timestampZone:'Asia/Shanghai',missingSourceTime:'sendTime',ackMode:'none'});
   const mappings=prepared.points.map((point,i)=>{const mapping=createMapping(destination,point,i);mapping.udpAddress.monitorIndex=indexes[i];return mapping;});
@@ -45,6 +52,25 @@ export async function saveQuickForwarding(context, prepared, settings, indexes, 
     else throw Error('转发草稿保存结果未知，请进入转发配置查询原操作，确认前不要重复保存。');
     throw error;
   }
+}
+
+// Use the planner's original file/row order, not the point-ID-sorted API order.
+// Refuse to guess when the saved source set and the planned rows differ.
+export async function generateQuickForwarding(context, settings, candidates, makeClient=createForwardingClient) {
+  const prepared=await prepareQuickForwarding(context, makeClient);
+  if (prepared.status==='existing') return prepared;
+  if (!Array.isArray(candidates) || candidates.length!==prepared.points.length)
+    throw Error('点表与转发源点数量不一致，请进入详细配置核对。');
+  const indexes=new Map();
+  for (const [index, candidate] of candidates.entries()) {
+    if (!candidate || typeof candidate.pointId!=='string' || !candidate.pointId || indexes.has(candidate.pointId))
+      throw Error('点表顺序无法核验，请进入详细配置核对。');
+    indexes.set(candidate.pointId,index+1);
+  }
+  if (prepared.points.some(point=>!indexes.has(point.id)))
+    throw Error('点表与转发源点不一致，请进入详细配置核对。');
+  return {status:'saved', ...await saveQuickForwarding(context,prepared,settings,
+    prepared.points.map(point=>indexes.get(point.id)),makeClient)};
 }
 
 // Enabled only by a validated, explicitly scoped local test deployment.

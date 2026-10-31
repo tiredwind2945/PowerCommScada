@@ -39,7 +39,7 @@ export function valueLabel(value) {
   return String(value.kind === 'enumeration' ? value.code : value.value);
 }
 export function kindLabel(kind) {
-  return ({single_point: '单点状态', double_point: '双点状态', analog: '模拟量', counter: '累计量', enumeration: '枚举', text: '文本', unknown: '元数据未知'})[kind] || pointKindLabel(kind);
+  return ({single_point: '遥信 · 单点', double_point: '遥信 · 双点', analog: '遥测', counter: '累计量', enumeration: '枚举', text: '文本', unknown: '元数据未知'})[kind] || pointKindLabel(kind);
 }
 export const referenceKey = reference => JSON.stringify([reference.nodeId, reference.pointId]);
 export const channelKeyFor = source => globalThis.btoa(JSON.stringify([source.nodeId, source.channelId])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

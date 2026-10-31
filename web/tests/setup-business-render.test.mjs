@@ -22,7 +22,7 @@ test('an unresolved publication explains why setup is locked and offers task rev
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,locked:true,publicationRecovery:{publicationId:'previous-task'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
  assert.match(html,/上次发布结果待核查/);assert.match(html,/修改和发布暂时不可用/);
  assert.match(html,/<button type="button">查看原发布任务<\/button>/);
- assert.match(html,/disabled=""[^>]*>生成并浏览/);
+ assert.match(html,/disabled=""[^>]*>一键生成并运行/);
 });
 test('legacy unspecified business retains selection while forward published overview excludes auxiliary modules',()=>{
  const html=render(ProjectSetup,{context:{visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});

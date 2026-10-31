@@ -251,7 +251,10 @@ int main(int argc, char **argv)
     app::AppConfig config;
     config.http.port = unusedPort();
     config.identity.enabled = true;
-    config.identity.bootstrapInitialPasswordSecretRef = QStringLiteral("env:POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD");
+    // Interactive development trials use the built-in test administrator
+    // credential; automated security tests continue using their own secret.
+    config.identity.bootstrapInitialPasswordSecretRef = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FIXED_ADMIN") == 1
+        ? QString{} : QStringLiteral("env:POWERCOMMSCADA_LOOP_BOOTSTRAP_PASSWORD");
     config.identity.allowedOrigins = {qEnvironmentVariable("POWERCOMMSCADA_LOOP_ORIGIN")};
     if (qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_HTTP_PREVIEW") == 1)
         config.identity.allowedOrigins.append(

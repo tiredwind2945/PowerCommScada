@@ -56,6 +56,10 @@ private slots:
         auto initial=repository->snapshot(p.projectId,u"draft-1");QVERIFY2(initial,initial?"":qPrintable(initial.error().diagnosticCode));QVERIFY(initial.value().channels.isEmpty());
         auto scheme=repository->projectScheme(p.projectId,u"draft-1");QVERIFY(scheme);QCOMPARE(scheme.value(),QString("auxiliary"));
         QVERIFY(!repository->projectScheme(u"other-project",u"draft-1"));
+        auto changedScheme=QJsonDocument::fromJson(inputs(p.projectId)).object();changedScheme["scheme"]="forward";
+        auto schemeChange=repository->save(initial.value(),1,QJsonDocument(changedScheme).toJson(QJsonDocument::Compact),context("change-scheme"));
+        QVERIFY(!schemeChange);QCOMPARE(schemeChange.error().code,DbErrorCode::Conflict);QCOMPARE(schemeChange.error().diagnosticCode,QString("ENGINEERING_SCHEME_IMMUTABLE"));
+        auto beforeSave=repository->snapshot(p.projectId,u"draft-1");QVERIFY(beforeSave);QCOMPARE(beforeSave.value().revision.rowVersion,quint64(1));
         auto saved=repository->save(initial.value(),1,inputs(p.projectId),context("save-1"));QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
         auto stale=repository->save(initial.value(),1,inputs(p.projectId),context("stale-save"));QVERIFY(!stale);QCOMPARE(stale.error().code,DbErrorCode::Conflict);
         auto source=repository->snapshot(p.projectId,u"draft-1");QVERIFY(source);QCOMPARE(source.value().revision.rowVersion,quint64(2));

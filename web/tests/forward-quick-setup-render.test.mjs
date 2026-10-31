@@ -15,17 +15,17 @@ const dir = await mkdtemp(join(tmpdir(), 'forward-quick-'));
 let Iec104Setup;
 try {const file = join(dir, 'setup.mjs'); await writeFile(file, result.outputFiles[0].text); ({Iec104Setup} = await import(pathToFileURL(file)));} finally {await rm(dir, {recursive: true, force: true});}
 
-test('快捷生成明确巡视主机与点表映射，并保护现有编辑区', () => {
+test('快捷生成明确接收端与点表映射，并保护现有编辑区', () => {
   const html = renderToStaticMarkup(React.createElement(Iec104Setup));
   assert.doesNotMatch(html, /<h2/);
-  assert.match(html, /巡视主机 IP/);
+  assert.match(html, /接收端 IP 地址/);
   assert.match(html, /UDP 接收端口/);
-  assert.match(html, /巡视站号/);
+  assert.match(html, /报文站号/);
   assert.match(html, /id,name,type,inputIoa,monitorIndex/);
   assert.match(html, /异常质量或无法表达的值不会发送/);
   assert.match(html, /替换当前工程编辑区/);
   assert.match(html, /生成配置/);
-  assert.match(html, /高级设置与点表说明/);
+  assert.match(html, /高级通信参数与点表说明/);
   assert.match(html, /生成后还需保存、校验并应用/);
   assert.match(html, /type="file"/);
 });

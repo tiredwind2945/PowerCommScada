@@ -39,57 +39,115 @@ async function main(){
     await page.goto(`${origin}/login`);await page.getByRole('radio',{name:'采集转发'}).waitFor();for(const business of ['采集转发','辅控系统','集控系统'])assert.equal(await page.getByRole('radio',{name:business}).count(),1);await page.getByRole('radio',{name:'采集转发'}).check();await page.locator('#password').fill(password);
     const loginResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login'&&r.request().method()==='POST');await page.locator('#login-button').click();assert.equal((await loginResponse).status(),200);
     const setup=page.getByRole('region',{name:'采集转发快捷设置'});await setup.waitFor({timeout:30000});
+    for(const section of ['overview','acquisition','forwarding','publication']) assert.equal(await page.locator(`#engineering-nav-${section}`).isDisabled(),true,`${section} must remain disabled before initial generation`);
+    assert.equal(await page.locator('#engineering-nav-setup').isDisabled(),false);
+    assert.equal(await page.getByRole('link',{name:'运行监控'}).count(),0);
+    assert.equal(await page.locator('.pc-app-navigation [aria-disabled="true"]').count()>=2,true);
+    assert.equal(await page.locator('#engineering-other-settings summary').getAttribute('aria-disabled'),'true');
     await setup.getByLabel('采集通道装置 IP 地址').fill('127.0.0.1');await setup.getByText('连接高级设置').click();await setup.getByLabel('采集通道端口').fill(String(info.devicePort));
+    if(!automatic){
+      await setup.getByLabel('接收端 IP 地址').fill('127.0.0.1');
+      await setup.getByText('接收端高级设置').click();
+      await setup.getByLabel('UDP 接收端口').fill(String(receiverPort));
+      await setup.getByLabel('报文站号').fill('7');
+    }
     const pointCount=process.env.POWERCOMMSCADA_PATROL_MANY_POINTS==='1'?1252:2;
     const extraRows=Array.from({length:pointCount-2},(_,i)=>`extra-${String(i).padStart(4,'0')},模拟点${i},single_point,${3000+i},1\n`).join('');
-    await setup.getByLabel('装置 1 的点表').setInputFiles({name:'simulated.csv',mimeType:'text/csv',buffer:Buffer.from('sourcePointId,name,type,ioa,typeId\nsim-status,模拟开关,single_point,1001,1\nsim-analog,模拟温度,analog,2001,13\n'+extraRows)});
-    const automaticSave=automatic?page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/forwarding/draft'&&r.request().method()==='PUT',{timeout:90000}):null;
-    await page.getByRole('button',{name:'生成并浏览'}).click();const browse=page.getByRole('region',{name:'采集点浏览'});await browse.waitFor({timeout:60000});await browse.getByText('模拟开关').waitFor();await browse.getByText('模拟温度').waitFor();assert.match(await browse.innerText(),/草稿尚未发布/);assert.deepEqual(received,[]);assert.equal((await control('status')).clients,0);
-    let statusMonitor=41,analogMonitor=42,station=7,saved;
-    const patrol=page.getByRole('region',{name:'巡视主机转发配置'});assert.equal(await patrol.isVisible(),false);
-    if(automatic){saved=await automaticSave;station=0;}
-    else {
-      await page.getByText('巡视主机转发设置').click();await patrol.getByText('报文说明与更多操作').click();assert.match(await patrol.innerText(),/不包含完整质量/);assert.match(await patrol.innerText(),/缺少源时标时使用发送时刻/);await patrol.getByLabel('巡视主机 IP').fill('127.0.0.1');await patrol.getByLabel('UDP 接收端口').fill(String(receiverPort));await patrol.getByLabel('巡视站号').fill('7');
-      await delay(300);assert.deepEqual(received,[],'input only must not transmit');assert.equal((await control('status')).clients,0);
-      await patrol.getByRole('button',{name:'读取采集点并配置索引'}).click();
-      if(pointCount>2){await patrol.getByText('批量填充连续索引').click();await patrol.getByLabel('连续索引起点（可选）').fill('0');await patrol.getByRole('button',{name:'按下方顺序填充索引'}).click();statusMonitor=Number(await patrol.getByLabel('模拟开关巡视监控索引').inputValue());analogMonitor=Number(await patrol.getByLabel('模拟温度巡视监控索引').inputValue());assert.notEqual(statusMonitor,analogMonitor);}
-      else {await patrol.getByLabel('模拟开关巡视监控索引').fill('41');await patrol.getByLabel('模拟温度巡视监控索引').fill('42');}
-      await patrol.getByLabel(/我已核对站号/).check();
-      const saving=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/forwarding/draft'&&r.request().method()==='PUT');await patrol.getByRole('button',{name:'保存巡视转发草稿'}).click();saved=await saving;
-    }
-    if(saved.status()!==200){const details={status:saved.status(),body:await saved.text(),fixture:await control('status'),logs:{}};for(const key of ['scadaLog','forwardLog'])if(info[key]&&fs.existsSync(info[key]))details.logs[key]=fs.readFileSync(info[key],'utf8').split('\n').slice(-150).join('\n');console.error('Forwarding save diagnostics:',JSON.stringify(details));if(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE)fs.writeFileSync(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE,JSON.stringify(details,null,2)+'\n',{flag:'wx',mode:0o600});throw Error(`forwarding draft save failed: ${saved.status()}`);}
-    if(automatic){
-      const sent=saved.request().postDataJSON(),config=sent.configuration;assert.equal(config.destinations.length,1);assert.equal(config.destinations[0].udpSender.remoteAddress,'127.0.0.1');assert.equal(config.destinations[0].udpSender.remotePort,receiverPort);assert.equal(config.mappings.length,pointCount);
-      let cursor='',points=[];do{const params=new URLSearchParams({projectId:'default-project',revisionId:sent.revisionId,limit:'128',...(cursor?{afterPointId:cursor}:{})});const response=await context.request.get(`${origin}/api/v1/forwarding/sources?${params}`);assert.equal(response.status(),200);const body=await response.json();points.push(...body.points);cursor=body.nextAfterPointId;}while(cursor);
-      const indexOf=name=>config.mappings.find(mapping=>mapping.sourcePointId===points.find(point=>point.name===name)?.pointId)?.udpAddress.monitorIndex;
-      statusMonitor=indexOf('模拟开关');analogMonitor=indexOf('模拟温度');assert.ok(Number.isInteger(statusMonitor)&&Number.isInteger(analogMonitor)&&statusMonitor!==analogMonitor);
-      await page.getByText(`已生成采集草稿及 ${pointCount} 个模拟转发映射`,{exact:false}).waitFor();
-    }else await patrol.getByText(`已保存 ${pointCount} 个巡视点映射到草稿`,{exact:false}).waitFor();
-    console.log(`PASS: ${pointCount} patrol points saved, zero UDP before publication`);await delay(300);assert.deepEqual(received,[],'saving draft must not transmit');assert.equal((await control('status')).clients,0);
-    let unexpectedDialog='';page.on('dialog',async dialog=>{unexpectedDialog=dialog.message();await dialog.dismiss();});await (automatic?page.locator('.ps-preview-bar').getByRole('button',{name:'检查并发布'}):patrol.getByRole('button',{name:'检查并发布'})).click();
-    await until(async()=>await page.locator('#publication-flow-confirm').isVisible()&&await page.locator('#publication-flow-confirm').isEnabled(),'publication review',60000);
-    assert.equal(unexpectedDialog,'','publication preparation should not ask for a duplicate confirmation');
-    assert.match(await page.locator('#publication-flow-summary').innerText(),/点表缺失时生成的是候选值/);
-    assert.deepEqual(received,[],'publication review must not transmit');console.log('PASS: publication review prepared, zero UDP');
+    const goodFile={name:'simulated.csv',mimeType:'text/csv',buffer:Buffer.from('sourcePointId,name,type,ioa,typeId\nsim-status,模拟开关,single_point,1001,1\nsim-analog,模拟温度,analog,2001,13\n'+extraRows)};
+    if(!automatic){
+      await setup.getByLabel('装置 1 的点表').setInputFiles({name:'unsupported.csv',mimeType:'text/csv',buffer:Buffer.from('sourcePointId,name,type,ioa,typeId\ndouble-status,双点状态,double_point,1001,3\n')});
+      await page.getByRole('button',{name:'一键生成并运行'}).click();
+      await page.getByText(/不支持快捷转发/).first().waitFor({timeout:60000});
+      assert.equal(requests.filter(x=>x.path==='/api/v1/engineering/generate').length,0,'unsupported type must not generate a draft');
+      assert.equal(await page.locator('#engineering-nav-acquisition').isDisabled(),true,'saving incomplete setup does not unlock navigation');
+      await page.reload();
+      const businessChoice=page.locator('.pc-business-card').filter({hasText:'采集转发'});
+      await until(async()=>await setup.count() || await businessChoice.count(),'restored setup or business selector',30000);
+      if(await businessChoice.count()) await businessChoice.click();
+      try { await setup.getByLabel('替换 unsupported.csv').waitFor({state:'attached',timeout:30000}); }
+      catch(error) { console.error('Reload diagnostics:', page.url(), (await page.locator('body').innerText()).slice(0,3000)); throw error; }
+      assert.equal(await page.locator('#engineering-nav-acquisition').isDisabled(),true,'reloading an incomplete saved setup must keep navigation locked');
+      await setup.getByLabel('接收端 IP 地址').fill('127.0.0.1');
+      await setup.getByText('接收端高级设置').click();
+      await setup.getByLabel('UDP 接收端口').fill(String(receiverPort));
+      await setup.getByLabel('报文站号').fill('7');
+      await setup.getByLabel('替换 unsupported.csv').setInputFiles(goodFile);
+      console.log('PASS: unsupported double point is rejected before generating the collection draft');
+    }else await setup.getByLabel('装置 1 的点表').setInputFiles(goodFile);
+    const saving=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/forwarding/draft'&&r.request().method()==='PUT',{timeout:90000});
     const offlineFirst=process.env.POWERCOMMSCADA_PATROL_OFFLINE_FIRST==='1';
-    if(offlineFirst) {await control('device-stop'); console.log('PASS: local IEC104 simulator stopped before publication');}
-    await page.locator('#publication-flow-confirm').click();
+    if(offlineFirst) await control('device-stop');
+    await page.getByRole('button',{name:automatic?'生成并浏览':'一键生成并运行'}).click();
+    let statusMonitor=1,analogMonitor=2,station=automatic?0:7;
+    const saved=await saving;
+    if(saved.status()!==200){const details={status:saved.status(),body:await saved.text(),fixture:await control('status'),logs:{}};for(const key of ['scadaLog','forwardLog'])if(info[key]&&fs.existsSync(info[key]))details.logs[key]=fs.readFileSync(info[key],'utf8').split('\n').slice(-150).join('\n');console.error('Forwarding save diagnostics:',JSON.stringify(details));if(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE)fs.writeFileSync(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE,JSON.stringify(details,null,2)+'\n',{flag:'wx',mode:0o600});throw Error(`forwarding draft save failed: ${saved.status()}`);}
+    const savedRequest=saved.request().postDataJSON(),savedDestination=savedRequest.configuration.destinations[0];
+    assert.equal(savedDestination.udpSender.remoteAddress,'127.0.0.1');assert.equal(savedDestination.udpSender.remotePort,receiverPort);
+    assert.equal(savedDestination.udpSender.stationId,station,'saved station must match the reviewed value');
+    const sent=saved.request().postDataJSON(),config=sent.configuration;
+    assert.equal(config.destinations.length,1);assert.equal(config.destinations[0].udpSender.remoteAddress,'127.0.0.1');assert.equal(config.destinations[0].udpSender.remotePort,receiverPort);assert.equal(config.mappings.length,pointCount);
+    let cursor='',points=[];do{const params=new URLSearchParams({projectId:'default-project',revisionId:sent.revisionId,limit:'128',...(cursor?{afterPointId:cursor}:{})});const response=await context.request.get(`${origin}/api/v1/forwarding/sources?${params}`);assert.equal(response.status(),200);const body=await response.json();points.push(...body.points);cursor=body.nextAfterPointId;}while(cursor);
+    const indexOf=name=>config.mappings.find(mapping=>mapping.sourcePointId===points.find(point=>point.name===name)?.pointId)?.udpAddress.monitorIndex;
+    if(automatic){
+      station=0;statusMonitor=indexOf('模拟开关');analogMonitor=indexOf('模拟温度');
+      await page.getByText(`已生成采集草稿及 ${pointCount} 个模拟转发映射`,{exact:false}).waitFor();
+      await page.locator('.ps-preview-bar').getByRole('button',{name:'检查并发布'}).click();
+      await until(async()=>await page.locator('#publication-flow-confirm').isVisible()&&await page.locator('#publication-flow-confirm').isEnabled(),'publication review',60000);
+      await page.locator('#publication-flow-confirm').click();
+    }else {
+      assert.equal(indexOf('模拟开关'),1);assert.equal(indexOf('模拟温度'),2);
+    }
     try {await until(async()=>(await page.locator('#publication-flow-status').textContent()).includes('发布完成'),'publication confirmed',60000);}
     catch(error) {
-      const details={ui:await page.locator('#publication-flow-panel').innerText(),fixture:await control('status'),logs:{}};
-      const publicationId=await page.locator('#publication-task-id').inputValue();
-      if(publicationId){const response=await context.request.get(`${origin}/api/v1/publication-tasks?${new URLSearchParams({projectId:'default-project',publicationId})}`);details.task={status:response.status(),body:await response.json()};}
-      for (const key of ['scadaLog','forwardLog']) if(info[key]&&fs.existsSync(info[key])) details.logs[key]=fs.readFileSync(info[key],'utf8').split('\n').slice(-50).join('\n');
-      console.error('Publication diagnostics:',JSON.stringify(details));
-      if(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE)fs.writeFileSync(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE,JSON.stringify(details,null,2)+'\n',{flag:'wx',mode:0o600});
-      throw error;
+      const details={ui:await page.locator('#engineering-panel').innerText(),fixture:await control('status'),logs:{}};
+      for(const key of ['scadaLog','forwardLog']) if(info[key]&&fs.existsSync(info[key])) details.logs[key]=fs.readFileSync(info[key],'utf8').split('\n').slice(-50).join('\n');
+      console.error('Publication diagnostics:',JSON.stringify(details));throw error;
     }
-    if(offlineFirst) {assert.deepEqual(received,[],'offline device cannot send data');await control('device-start');console.log('PASS: offline configuration published; local IEC104 simulator restarted');}
+    const publicationId=await page.locator('#publication-task-id').inputValue();assert.ok(publicationId);
+    const taskResponse=await context.request.get(`${origin}/api/v1/publication-tasks?${new URLSearchParams({projectId:'default-project',publicationId})}`);
+    assert.equal(taskResponse.status(),200);const task=await taskResponse.json();
+    assert.equal(task.status,'completed');assert.equal(task.revisionId,savedRequest.revisionId);
+    const publishedResponse=await context.request.get(`${origin}/api/v1/forwarding/published?${new URLSearchParams({projectId:'default-project'})}`);
+    assert.equal(publishedResponse.status(),200);const published=await publishedResponse.json();
+    assert.equal(published.revisionId,savedRequest.revisionId,'published forwarding revision must be the reviewed draft');
+    assert.equal(published.configuration.destinations[0].udpSender.stationId,station);
+    console.log('PASS: completed publication and published forwarding configuration match the saved draft revision');
+    const runtimeButton=page.locator('#publication-flow-runtime');
+    await until(async()=>await runtimeButton.isVisible(),'runtime entry for the published project',30000);
+    assert.equal(await runtimeButton.innerText(),'查看实时数据');
+    assert.equal(await page.locator('#publication-flow-cancel').innerText(),'返回工程概况');
+    await page.locator('#publication-flow-cancel').click();
+    await page.getByRole('heading',{name:'查看当前配置'}).waitFor();
+    await page.getByRole('button',{name:'开始编辑'}).waitFor();
+    await page.getByRole('button',{name:'查看实时数据'}).waitFor();
+    await page.getByRole('button',{name:'发布状态核查'}).click();
+    await runtimeButton.waitFor({state:'visible'});
+    await runtimeButton.click();
+    await page.waitForURL('**/ops');
+    await page.getByRole('tab',{name:'实时数据',selected:true}).waitFor();
+    await page.getByRole('heading',{name:'实时点表'}).waitFor();
+    assert.equal(await page.getByRole('link',{name:'工程配置'}).count(),1,'workspace navigation unlocks after generation and publication');
+    await page.getByRole('button',{name:'模拟开关',exact:true}).waitFor();
+    const kindFilter=page.getByLabel('筛选点位类型');
+    await kindFilter.selectOption('signal');
+    await page.getByRole('button',{name:'模拟开关',exact:true}).waitFor();
+    await until(async()=>await page.getByRole('button',{name:'模拟温度',exact:true}).count()===0,'signal filter');
+    await kindFilter.selectOption('measurement');
+    await page.getByRole('button',{name:'模拟温度',exact:true}).waitFor();
+    await until(async()=>await page.getByRole('button',{name:'模拟开关',exact:true}).count()===0,'measurement filter');
+    await kindFilter.selectOption('');
+    await page.getByRole('button',{name:'模拟开关',exact:true}).waitFor();
+    await page.getByRole('button',{name:'模拟温度',exact:true}).waitFor();
+    console.log('PASS: real-time directory filters signals and measurements before pagination');
+    assert.equal(await page.getByText('进入辅控运行画面').count(),0);
+    assert.equal(await page.getByLabel('选择授权数据工程').inputValue(),'default-project');
+    console.log('PASS: forward publication opens the published project in real-time data');
+    if(offlineFirst) await control('device-start');
     await until(async()=>(await control('status')).clients===1,'104 simulator connected');
     await control('update',{value:true});await until(()=>received.some(x=>x.status==='received'&&x.station===station&&x.monitor===statusMonitor&&x.type==='status'&&x.value==='合'),'patrol UDP point value',30000);
     await control('update',{ioa:2001,value:12.25});await until(()=>received.some(x=>x.status==='received'&&x.station===station&&x.monitor===analogMonitor&&x.type==='analog'&&x.value==='12.250000'),'patrol UDP analog value',30000);
     assert.equal(received.filter(x=>x.status==='rejected').length,0);assert.deepEqual(errors,[]);assert.equal(requests.filter(x=>x.method==='PUT'&&x.path==='/api/v1/forwarding/draft').length,1,'only one forwarding save');assert.equal(requests.filter(x=>x.method==='POST'&&x.path==='/api/v1/publication-tasks/dispatch').length,1,'only one dispatch');succeeded=true;
-    console.log('PASS: real center quick page → draft only/no UDP → explicit publication → simulated IEC104 value → separate local patrol UDP receiver');
+    console.log('PASS: real center quick page → generated configuration → publication → simulated IEC104 value → separate local UDP receiver');
     console.log(JSON.stringify({station,monitors:[statusMonitor,analogMonitor],points:pointCount,datagrams:received.length,receiverPort,source:'local IEC104 simulator',samples:received.filter(x=>x.status==='received')}));
   } finally {
     await browser?.close().catch(()=>{});if(info)await control('quit').catch(()=>{});

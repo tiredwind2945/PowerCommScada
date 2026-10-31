@@ -16,7 +16,7 @@ if (root/'ready.json').exists():
  except OSError:pass
  raise RuntimeError('Retained instance needs explicit inspection before restart')
 if (root/'secrets.json').exists():raise RuntimeError('Partial previous initialization retained for inspection')
-c={x:secrets.token_hex(24) for x in ('databasePassword','rootPassword','bootstrapPassword','loginPassword')};c['pepper']=secrets.token_hex(32);c['mysqlPort']=port();c['httpPort']=port();write('secrets.json',c)
+c={x:secrets.token_hex(24) for x in ('databasePassword','rootPassword')};c.update(bootstrapPassword='admin123',loginPassword='admin123');c['pepper']=secrets.token_hex(32);c['mysqlPort']=port();c['httpPort']=port();write('secrets.json',c)
 mysql_root=Path('/tmp')/('powercommscada-aux-create-'+hashlib.sha256(str(root).encode()).hexdigest()[:12]);mysql_root.mkdir(mode=0o700)
 write('mysql-location.json',{'directory':str(mysql_root)})
 def launch(command,name,env=None):
@@ -34,7 +34,7 @@ subprocess.run(client,input=sql,text=True,stdout=subprocess.DEVNULL,stderr=subpr
 env=os.environ.copy();env.update(POWERCOMMSCADA_MYSQL_PASSWORD=c['databasePassword'],POWERCOMMSCADA_BOOTSTRAP_PASSWORD=c['bootstrapPassword'],POWERCOMMSCADA_IDENTITY_PEPPER_V1=c['pepper'])
 with (root/'migration.log').open('wb') as log:subprocess.run([REPO/'.build/linux/server/persistence/adapters/mysql/powercommscada-migrate-mysql','--port',str(c['mysqlPort']),'--backup-confirmed'],env=env,stdout=log,stderr=log,check=True,timeout=60)
 origin=f'http://127.0.0.1:{c["httpPort"]}'
-config={'schemaVersion':1,'http':{'listenAddress':'127.0.0.1','port':c['httpPort']},'identity':{'enabled':True,'bootstrapDefaultAdministrator':True,'bootstrapInitialPasswordSecretRef':'env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD','allowedOrigins':[origin],'mysql':{'host':'127.0.0.1','port':c['mysqlPort'],'databaseName':'powercommscada','username':'powercommscada_app','passwordSecretRef':'env:POWERCOMMSCADA_MYSQL_PASSWORD','connectOptions':'MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60'},'passwordPepperSecretRefs':{'identity.password.pepper.v1':'env:POWERCOMMSCADA_IDENTITY_PEPPER_V1'}},'control':{'enabled':False},'forwardIngress':{'enabled':False}}
+config={'schemaVersion':1,'http':{'listenAddress':'127.0.0.1','port':c['httpPort']},'identity':{'enabled':True,'bootstrapDefaultAdministrator':True,'allowedOrigins':[origin],'mysql':{'host':'127.0.0.1','port':c['mysqlPort'],'databaseName':'powercommscada','username':'powercommscada_app','passwordSecretRef':'env:POWERCOMMSCADA_MYSQL_PASSWORD','connectOptions':'MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60'},'passwordPepperSecretRefs':{'identity.password.pepper.v1':'env:POWERCOMMSCADA_IDENTITY_PEPPER_V1'}},'control':{'enabled':False},'forwardIngress':{'enabled':False}}
 config['pdfImport']={'enabled':True,'pythonEnvironmentPath':str(args.pdf_environment.resolve()),'workerPath':str(REPO/'server/integration/cad/pdf_structure_worker.py'),'bubblewrapPath':'/usr/bin/bwrap'}
 write('server.json',config);server=launch([REPO/'.build/linux/server/app/powercommscada-server','-c',root/'server.json'],'scada',env)
 for _ in range(180):

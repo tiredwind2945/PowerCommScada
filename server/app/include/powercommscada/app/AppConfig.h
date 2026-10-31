@@ -79,8 +79,8 @@ struct AppConfig
     };
 
     int schemaVersion = kSupportedSchemaVersion;
-    /// Optional, operator-provisioned presentation default. This does not
-    /// change the installed deployment scenario or any project configuration.
+    /// Optional, operator-provisioned fixed business. Engineering setup writes
+    /// must match it; it does not grant access or change installed components.
     QString businessPresentation;
     // Optional isolated loopback-only trial. No setting means no simulated target.
     struct PatrolUdpSimulationSettings { QString projectId; QString nodeId; quint16 remotePort = 9300; bool simulatedInputDeclared = false; } patrolUdpSimulation;

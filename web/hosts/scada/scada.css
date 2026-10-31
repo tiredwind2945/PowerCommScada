@@ -481,6 +481,7 @@
 #scada-engineering-navigation-slot .engineering-navigation button:disabled,
 #scada-engineering-navigation-slot .eg-more-settings button:disabled {opacity:.55; cursor:not-allowed;}
 #scada-engineering-navigation-slot .eg-more-settings {margin:8px 0 0; padding-top:8px;}
+#scada-engineering-navigation-slot .eg-more-settings summary[aria-disabled="true"] {opacity:.5;cursor:not-allowed;}
 #scada-engineering-navigation-slot #engineering-back-button {display:none;}
 @media(max-width:850px) {
   #scada-engineering-navigation-slot {flex:1 0 100%; max-width:100%;}

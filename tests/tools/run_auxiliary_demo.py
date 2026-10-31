@@ -241,7 +241,7 @@ def serve(args):
     if fresh:
         if (root / 'mysql-data').exists():
             raise RuntimeError('Unknown existing data directory; refusing to initialize it')
-        credentials = {key: secrets.token_hex(24) for key in ('databasePassword', 'bootstrapPassword', 'loginPassword')}
+        credentials = {'databasePassword': secrets.token_hex(24), 'bootstrapPassword': 'admin123', 'loginPassword': 'admin123'}
         credentials['pepper'] = secrets.token_hex(32)
         allocated = set()
         credentials['httpPort'] = allocate_port(allocated, args.http_port)
@@ -323,7 +323,7 @@ def serve(args):
                 subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes', '-days', '365', '-keyout', str(certs / (name + '.key')), '-out', str(certs / (name + '.crt')), '-subj', '/CN=' + name, '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         fingerprint = hashlib.sha256(subprocess.check_output(['openssl', 'x509', '-in', str(certs / 'client.crt'), '-outform', 'DER'])).hexdigest()
         config = {'schemaVersion': 1, 'http': {'listenAddress': '127.0.0.1', 'port': credentials['httpPort']},
-            'identity': {'enabled': True, 'bootstrapDefaultAdministrator': True, 'bootstrapInitialPasswordSecretRef': 'env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD', 'allowedOrigins': [manifest['origin']], 'mysql': {'host': '127.0.0.1', 'port': credentials['mysqlPort'], 'databaseName': 'powercommscada', 'username': 'powercommscada_app', 'passwordSecretRef': 'env:POWERCOMMSCADA_MYSQL_PASSWORD'}, 'passwordPepperSecretRefs': {'identity.password.pepper.v1': 'env:POWERCOMMSCADA_IDENTITY_PEPPER_V1'}},
+            'identity': {'enabled': True, 'bootstrapDefaultAdministrator': True, 'bootstrapInitialPasswordSecretRef': '' if credentials['bootstrapPassword'] == 'admin123' else 'env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD', 'allowedOrigins': [manifest['origin']], 'mysql': {'host': '127.0.0.1', 'port': credentials['mysqlPort'], 'databaseName': 'powercommscada', 'username': 'powercommscada_app', 'passwordSecretRef': 'env:POWERCOMMSCADA_MYSQL_PASSWORD'}, 'passwordPepperSecretRefs': {'identity.password.pepper.v1': 'env:POWERCOMMSCADA_IDENTITY_PEPPER_V1'}},
             'control': {**dict.fromkeys(CONTROL_FLAGS, False), 'enabled': not policy['readOnly']}, 'forwardIngress': {'enabled': True, 'listenAddress': '127.0.0.1', 'port': credentials['ingressPort'], 'serverCertificatePath': str(certs / 'localhost.crt'), 'serverPrivateKeyPath': str(certs / 'localhost.key'), 'caCertificatePath': str(certs / 'client.crt'), 'registrations': [{'nodeId': manifest['nodeId'], 'machineIdentityId': 'aux-machine', 'certificateSha256': fingerprint, 'projectIds': [manifest['projectId']]}]}}
         write_json(root / 'server.json', config)
         simulator = ['node', REPO / 'tests/tools/counter-input/simulator.mjs'] if policy.get('nodeSimulator') else [paths['simulator']]

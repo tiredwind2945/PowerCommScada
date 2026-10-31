@@ -1,5 +1,12 @@
-// A business is a session-local presentation choice, never a host or grant.
+// The service may fix the presentation; otherwise the choice is session-local.
+// Neither case changes host capabilities or grants.
 export const businessNames = Object.freeze({forward: '采集转发', auxiliary: '辅控系统', central: '集控系统'});
+// The setting can change while the login page is open. Always prefer the
+// setting just read from the service over the choice shown by an older page.
+export function businessForLogin(setting, choice) {
+  if (setting.state === 'fixed') return setting.business;
+  return Object.hasOwn(businessNames, choice) ? choice : null;
+}
 const forwardModules = new Set(['acquisition', 'points', 'forwarding', 'configuration', 'communication', 'monitoring', 'pointDiagnostics', 'identity']);
 export function businessModules(modules, business) {
   return business === 'forward' ? modules.filter(id => forwardModules.has(id)) : [...modules];

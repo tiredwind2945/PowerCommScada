@@ -117,10 +117,33 @@ private slots:
     void pointScopeProjectDiscoveryAndNoScopeUnion();
     void historyOnlyArchivedUnknownPoint();
     void completePaginationAndExactLookup();
+    void pointKindFiltersAuthorizedRowsBeforePagination();
     void changedBaselineAndRevocation();
     void malformedQueriesAndExplicitBudget();
     void canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource();
 };
+void RuntimeCatalogHttpTest::pointKindFiltersAuthorizedRowsBeforePagination()
+{
+    auto state = initial();
+    state->snapshot.points[0].valueKind = "single_point";
+    state->snapshot.points[1].valueKind = "analog";
+    state->snapshot.points[2].valueKind = "double_point";
+    state->auth.bindings = {grant("point.read", identity::ScopeType::Project, "project-1")};
+    identity::BoundedAuthenticationWorker auth([state](QString *) { return std::make_unique<AuthBackend>(state); }); QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth, [state] { return std::make_unique<CatalogBackend>(state); });
+    auto first = api.points(request(*state, "purpose=realtime&projectId=project-1&pointKind=signal&limit=1")); first.waitForFinished();
+    QCOMPARE(first.result().status, 200);
+    QCOMPARE(json(first.result())["points"].toArray()[0].toObject()["pointId"].toString(), QString("point-1"));
+    QCOMPARE(json(first.result())["nextAfterPointId"].toString(), QString("point-1"));
+    auto second = api.points(request(*state, "purpose=realtime&projectId=project-1&pointKind=signal&limit=1&afterPointId=point-1")); second.waitForFinished();
+    QCOMPARE(json(second.result())["points"].toArray()[0].toObject()["pointId"].toString(), QString("point-3"));
+    QVERIFY(json(second.result())["nextAfterPointId"].isNull());
+    { QMutexLocker lock(&state->mutex); state->auth.bindings = {grant("point.read", identity::ScopeType::Point, "point-2")}; }
+    auto denied = api.points(request(*state, "purpose=realtime&projectId=project-1&pointKind=signal")); denied.waitForFinished();
+    QVERIFY(json(denied.result())["points"].toArray().isEmpty());
+    auto bad = api.points(request(*state, "purpose=realtime&projectId=project-1&pointKind=unknown")); bad.waitForFinished(); QCOMPARE(bad.result().status, 400);
+    api.stop(); auth.stop();
+}
 void RuntimeCatalogHttpTest::calculatedDirectoryRequiresOneDependencyGrantAndFinalRecheck()
 {
     auto state=initial();auto &point=state->snapshot.points[1];point.calculated=true;point.sourceStatus="calculated";point.sources.clear();point.calculationDependencies={"point-1"};

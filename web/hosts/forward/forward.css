@@ -44,3 +44,32 @@
 .host-forward .forward-quick-actions small{color:#637c91}
 .host-forward .forward-quick-error{color:#a83241}
 @media(max-width:760px){.host-forward .forward-quick-fields{grid-template-columns:1fr}.host-forward .forward-quick-upload{align-items:flex-start;flex-direction:column}.host-forward .forward-quick-intro{flex-direction:column;gap:10px}}
+
+/* Focused quick-setup layout, preserving the existing shell and workflow. */
+.host-forward .management-quick-panel{padding:24px 28px}
+.host-forward .management-quick-panel>summary{font-size:19px;color:#18334e}
+.host-forward .forward-quick-flow{display:flex;align-items:center;justify-content:space-around;gap:20px;padding:24px 10px 28px}
+.host-forward .forward-quick-flow>div,.host-forward .forward-quick-row-title{display:flex;align-items:center;gap:16px}
+.host-forward .forward-quick-flow p,.host-forward .forward-quick-row-title p{margin:0;color:#687d93;font-size:13px;line-height:1.6}
+.host-forward .forward-quick-flow strong,.host-forward .forward-quick-flow small{display:block}
+.host-forward .forward-quick-flow strong{color:#203b56;font-size:16px}.host-forward .forward-quick-flow small{font-size:12px}
+.host-forward .forward-quick-icon{display:grid;place-items:center;flex:none;width:64px;height:64px;border-radius:50%;background:#e8f1fc;color:#47739f}
+.host-forward .forward-quick-file-icon{background:#eaf7ed;color:#318253}
+.host-forward .forward-quick-arrow{flex:none;color:#8ba1b7}
+.host-forward .forward-quick-row{display:grid;grid-template-columns:minmax(220px,32%) minmax(0,1fr);gap:28px;align-items:center;padding:25px 20px;margin-bottom:16px;border:1px solid #dce5ef;border-radius:7px;background:#fff}
+.host-forward .forward-quick-row-title{min-width:0;padding-right:22px;border-right:1px solid #e0e8f0}
+.host-forward .forward-quick-row-title h3{margin:0 0 5px;color:#1c3854;font-size:16px}
+.host-forward .forward-quick-row-fields{min-width:0}.host-forward .forward-quick-row-fields-pair{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.host-forward .forward-quick-row-fields .setting-field>span{font-size:14px;font-weight:600;color:#29445f}
+.host-forward .forward-quick-row-fields .setting-field input{box-sizing:border-box;height:42px;font-size:14px}
+.host-forward .forward-quick-row-fields small{color:#687d93;font-size:12px}
+.host-forward .forward-quick-upload{margin:0;padding:13px 16px;border-style:solid;background:#fafcfe}
+.host-forward .forward-quick-details{margin:16px 0;border:0;background:#f1f5f9;border-radius:6px}
+.host-forward .forward-quick-details summary{padding:13px 16px!important;color:#365675!important;font-weight:600}
+.host-forward .forward-quick-advanced{padding:4px 16px 18px}
+.host-forward .forward-quick-advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.host-forward .forward-quick-confirm{margin-top:22px}
+.host-forward .forward-quick-actions{margin-top:22px;justify-content:flex-end}.host-forward .forward-quick-actions small{margin-right:auto}
+.host-forward .forward-quick-actions .primary-button{min-height:42px;padding:10px 20px}
+@media(max-width:950px){.host-forward .forward-quick-row{grid-template-columns:1fr;gap:18px}.host-forward .forward-quick-row-title{border-right:0;padding-right:0}.host-forward .forward-quick-icon{width:48px;height:48px}}
+@media(max-width:600px){.host-forward .management-quick-panel{padding:18px}.host-forward .forward-quick-flow{justify-content:flex-start;gap:10px}.host-forward .forward-quick-flow .forward-quick-icon{width:36px;height:36px}.host-forward .forward-quick-flow>div{gap:6px}.host-forward .forward-quick-flow strong{font-size:12px}.host-forward .forward-quick-flow small{display:none}.host-forward .forward-quick-arrow{width:16px}.host-forward .forward-quick-row-fields-pair,.host-forward .forward-quick-advanced-fields{grid-template-columns:1fr}}
