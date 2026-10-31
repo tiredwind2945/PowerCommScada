@@ -1,5 +1,13 @@
 import {formatPointTime, exactPointTime, qualityLabel, pointKindLabel} from '../screens/presentation.mjs';
 export {formatPointTime, exactPointTime, qualityLabel};
+// Display in Beijing time without changing the wire timestamp or its precision.
+export function formatBeijingPointTime(time) {
+  const original = formatPointTime(time);
+  if (!time || ['缺失', '时间格式无效'].includes(original)) return original;
+  const seconds = BigInt(time.seconds) + 28800n;
+  if (seconds * 1000n < -8640000000000000n || seconds * 1000n > 8640000000000000n) return original;
+  return formatPointTime({...time, seconds: String(seconds)}).replace(' UTC', ' UTC+8');
+}
 export const PAGE_SIZES = Object.freeze([8, 16, 32]);
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 export const validUnsigned = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
@@ -119,3 +127,14 @@ export function validCalculatedHistory(sample, pointId) {
 }
 export const historyProjection = sample => sample.sourceKind === 'calculated' ? {pointId: sample.pointId, value: sample.value, quality: sample.quality, sourceTime: null, receivedTime: sample.calculatedAt} : sample.point;
 export const normalizeHistorySample = sample => sample.sourceKind === 'calculated' ? {...sample, point: historyProjection(sample), inputSource: 'calculated'} : {...sample, inputSource: 'realtime'};
+
+// Display-only rounding; exact integers, decimals and source values remain unchanged.
+export function compactValueLabel(value) {
+  const exact = valueLabel(value);
+  if (value?.kind !== 'float64' || !Number.isFinite(value.value)) return exact;
+  const number = value.value;
+  const rounded = Math.abs(number) >= 1e9 || number !== 0 && Math.abs(number) < 0.001
+    ? Number(number.toPrecision(4)).toString() : Number(number.toFixed(3)).toString();
+  if (!Number.isFinite(Number(rounded))) return exact;
+  return Number(rounded) === number ? rounded : `≈ ${rounded}`;
+}

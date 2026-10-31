@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {valueLabel, plotSamples, validValue, historyRange, readingStatus, pageReferences, referenceKey} from '../features/data/model.mjs';
+import {formatBeijingPointTime, valueLabel, plotSamples, validValue, historyRange, readingStatus, pageReferences, referenceKey} from '../features/data/model.mjs';
 const quality = {validity: 'good', freshness: 'fresh', test: false, substituted: false, raw: null};
 const metadata = {pointId: 'point', sourceStatus: 'active', canReadRealtime: true, sources: [{nodeId: 'node', channelId: 'channel', bindingId: 'binding', enabled: true}]};
 test('typed point labels preserve exact integer, decimal and enum semantics', () => {
@@ -47,3 +47,21 @@ test('integer plots preserve adjacent large counts and signed limits before scal
   const signed=plotSamples([sample('-2147483648',1),sample('2147483647',2)]);
   assert.deepEqual(signed.points.map(p=>p.y),[176,16]);
 });
+
+test('Beijing display crosses midnight without losing nanoseconds or source metadata', () => {
+  const source = {seconds:String(Date.parse('2026-12-31T18:00:00Z') / 1000), nanos:123456789, precision:'nanosecond', trust:'untrusted'};
+  const before = {...source};
+  assert.equal(formatBeijingPointTime(source), '2027-01-01 02:00:00.123456789 UTC+8 · 纳秒精度 · 不可信');
+  assert.deepEqual(source, before);
+  assert.equal(formatBeijingPointTime(null), '缺失');
+  assert.equal(formatBeijingPointTime({seconds:'invalid',nanos:0}), '时间格式无效');
+});
+
+const {compactValueLabel} = await import('../features/data/model.mjs');
+assert.equal(compactValueLabel({kind:'float64',value:12.345678}), '≈ 12.346');
+assert.equal(compactValueLabel({kind:'float64',value:0.000000123456}), '≈ 1.235e-7');
+assert.equal(compactValueLabel({kind:'float64',value:-1.23456}), '≈ -1.235');
+assert.equal(compactValueLabel({kind:'uint64',value:'18446744073709551615'}), '18446744073709551615');
+assert.equal(compactValueLabel({kind:'decimal',coefficient:'123456789123456789',scale:9}), '123456789.123456789');
+
+assert.equal(compactValueLabel({kind:'float64',value:Number.MAX_VALUE}), String(Number.MAX_VALUE));
