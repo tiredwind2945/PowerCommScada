@@ -3,6 +3,7 @@ import {createDiagnosticsClient} from './client.mjs';
 import {createDiagnosticQuery} from './query.mjs';
 import {availabilityLabels, sourceStatusLabels, availabilityTone, diagnosticErrorMessage, issueLabel, formatPointTime, exactPointTime, qualityLabel} from './model.mjs';
 import './diagnostics.css';
+import {PointPicker} from './PointPicker.jsx';
 
 const present = value => value === null ? '未提供' : value;
 function Facts({rows}) {return <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;}
@@ -33,7 +34,7 @@ export function DiagnosticReport({report, queriedAt}) {
 }
 
 export function PointDiagnostics({context}) {
-  const [projectId, setProjectId] = useState(''), [pointId, setPointId] = useState('');
+  const [projectId, setProjectId] = useState(context.projectId || ''), [pointId, setPointId] = useState('');
   const [state, setState] = useState({busy: false, result: null, error: null}), [queriedAt, setQueriedAt] = useState('');
   const callbacks = useRef(context);callbacks.current = context;
   const client = useMemo(() => createDiagnosticsClient(), []);
@@ -46,14 +47,15 @@ export function PointDiagnostics({context}) {
   function change(setValue, value) {query.clear();setValue(value);}
   if (!context.visible) return null;
   return <section className="pc-diag-panel" aria-label="单点来源与版本诊断">
-    <h2>单点来源与版本核对</h2>{context.openPoint&&<p className="pc-diag-context">来自设备：{context.openPoint.equipmentName||context.openPoint.equipmentId} · {context.openPoint.pointId} <button type="button" onClick={()=>context.onReturn?.()}>返回设备详情</button></p>}
-    <p className="pc-diag-muted">只读核对已发布来源、认证连接声明、点快照版本、质量和时间。填写已获诊断权限的工程与逻辑点；每次查询由服务端核验当前授权。没有实时自动刷新，按“查询 / 重新核对”读取新的状态。</p>
+    <h2>点位诊断</h2>{context.openPoint&&<p className="pc-diag-context">来自设备：{context.openPoint.equipmentName||context.openPoint.equipmentId} · {context.openPoint.pointId} <button type="button" onClick={()=>context.onReturn?.()}>返回设备详情</button></p>}
+    <p className="pc-diag-muted">选择点位，核对来源、版本、连接和数据质量。查询结果不会自动刷新。</p>
+    <PointPicker projectId={projectId} pointId={pointId} onPoint={value=>change(setPointId,value)} onSessionExpired={context.onSessionExpired}/>
     <form className="pc-diag-form" onSubmit={event => {event.preventDefault();if (context.visible && !context.preview) void query.run({projectId: projectId.trim(), pointId: pointId.trim()});}}>
-      <label><span>工程 ID</span><input aria-label="诊断工程 ID" autoComplete="off" maxLength={64} value={projectId} placeholder="已获授权的工程 ID" required onChange={event => change(setProjectId, event.target.value)}/></label>
-      <label><span>逻辑点 ID</span><input aria-label="诊断逻辑点 ID" autoComplete="off" maxLength={64} value={pointId} placeholder="稳定逻辑点 ID" required onChange={event => change(setPointId, event.target.value)}/></label>
-      <button type="submit" disabled={state.busy || !!context.preview}>查询 / 重新核对</button>
+      <details className="pc-diag-manual"><summary>高级：按 ID 查询</summary><div className="pc-diag-picker">
+      <label><span>逻辑点 ID</span><input aria-label="诊断逻辑点 ID" autoComplete="off" maxLength={64} value={pointId} placeholder="稳定逻辑点 ID" onChange={event => change(setPointId, event.target.value)}/></label>
+      </div></details><button type="submit" disabled={state.busy || !!context.preview || !projectId.trim() || !pointId.trim()}>查询 / 重新核对</button>
     </form>
-    <p className="pc-diag-message" role="status" aria-live="polite" data-error={!!state.error}>{context.preview ? '页面预览：查询已禁用。' : state.error ? diagnosticErrorMessage(state.error) : state.busy ? '正在核对此点的已发布来源和观测…' : state.result ? '本次查询完成；版本声明与观测质量分别呈现。' : '填写工程和逻辑点后查询。修改查询条件或离开工作区会清除本次结果。'}</p>
+    <p className="pc-diag-message" role="status" aria-live="polite" data-error={!!state.error}>{context.preview ? '页面预览：查询已禁用。' : state.error ? diagnosticErrorMessage(state.error) : state.busy ? '正在核对此点的已发布来源和观测…' : state.result ? '本次查询完成；版本声明与观测质量分别呈现。' : '选择点位后点击查询。'}</p>
     {state.result && <DiagnosticReport report={state.result} queriedAt={queriedAt}/>}
   </section>;
 }

@@ -1,6 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createIdentityClient} from './client.mjs';
-import {createScadaRequester} from '../../src/common/scada-http.mjs';
 import {sections, readActions, scopeNames, subjectNames, freshEntity, entityPayload, recordId, fromUtc, toUtc, validId, canAction} from './model.mjs';
 import {permissionLabel} from './labels.mjs';
 import {EmptyRows, Message, StatusBadge, TechnicalDetails, utcTime} from './components.jsx';
@@ -91,8 +90,8 @@ export function IdentityAdmin({context}) {
     if (section === 'bindings') return <><td>{subjectNames[row.subjectType]} · {nameOf(row.subjectType === 'system' ? 'systems' : 'users', row.subjectId) || '已登记主体'}<TechnicalDetails id={row.bindingId} record={row}><p>主体 {row.subjectId} · 角色 {row.roleId} · 范围 {row.scopeId}</p></TechnicalDetails></td><td>{nameOf('roles', row.roleId) || '已登记角色'}</td><td>{scopeNames[row.scopeType]} · {row.scopeMatchPolicy === 'descendant_read_v1' ? '包含下属运行读取' : '精确范围'}<small>{row.validFrom ? utcTime(row.validFrom) : '即刻'} 至 {row.validUntil ? utcTime(row.validUntil) : '长期'}</small></td><td><StatusBadge enabled={row.enabled}/></td><td>{editButton(row)}</td></>;
     return <><td><strong>{row.displayName}</strong><TechnicalDetails id={row.systemId} record={row}><p>节点 {row.nodeId || '—'} · 通道 {row.channelId || '—'}</p><p>对端 {row.peerIdentity || '未登记'}</p></TechnicalDetails></td><td>{row.trustMode === 'internal_rules'?'SCADA 内部规则':row.trustMode === 'unverified' ? '待核验身份' : '证书 SHA-256 登记'}<small>控制默认关闭</small></td><td><StatusBadge enabled={row.enabled}/></td><td>{editButton(row)}</td></>;
   }
-  return <section className="pc-iam-panel" aria-label={context.auditOnly ? '审计查询' : '用户与权限管理'}><div className="pc-iam-heading"><div><h2>{context.auditOnly ? '审计查询' : '用户与权限'}</h2><p>{context.auditOnly ? '按时间、操作人和请求上下文核对持久审计。' : '以账号为入口管理成员、角色范围、会话与审计。'}</p></div><div className="pc-iam-actions"><button type="button" disabled={busy || dirty || !context.projectId} onClick={() => void discover()}>刷新授权与数据</button>{writes[section] && canAction(actions, writes[section][0]) && <button className="pc-iam-primary" type="button" disabled={busy || dirty} onClick={() => void create()}>新建{labels[section]}</button>}</div></div>
-    {!context.auditOnly && !!tabs.length && <nav className="pc-iam-tabs" aria-label="用户管理页面">{tabs.map(([key, title]) => <button type="button" key={key} aria-current={section === key ? 'page' : undefined} disabled={busy} onClick={() => switchSection(key)}>{title}</button>)}</nav>}<Message error={error}>{context.projectId ? message : '请先选择工程。'}</Message>
+  return <section className="pc-iam-panel" aria-label={context.auditOnly ? '审计查询' : '用户与权限管理'}><div className="pc-iam-heading"><div><h2>{context.auditOnly ? '操作记录' : '用户与权限'}</h2><p>{context.auditOnly ? '按时间、操作人和请求上下文核对持久审计。' : '以账号为入口管理成员、角色范围、会话与审计。'}</p></div><div className="pc-iam-actions"><button type="button" disabled={busy || dirty || !context.projectId} onClick={() => void discover()}>刷新授权与数据</button>{writes[section] && canAction(actions, writes[section][0]) && <button className="pc-iam-primary" type="button" disabled={busy || dirty} onClick={() => void create()}>新建{labels[section]}</button>}</div></div>
+    {!context.auditOnly && !!tabs.length && <nav className="pc-iam-tabs" aria-label="用户管理页面">{tabs.map(([key, title]) => <button type="button" key={key} aria-current={section === key ? 'page' : undefined} disabled={busy} onClick={() => switchSection(key)}>{title}</button>)}</nav>}{(!context.auditOnly || error || !context.projectId) && <Message error={error}>{context.projectId ? message : '请先选择工程。'}</Message>}
     {enrollment && <div className="pc-iam-enrollment"><h3>{enrollment.user.displayName || enrollment.user.username}：{enrollment.assigned ? '角色范围已保存' : '账号成员已保存'}</h3><p>1 创建 / 加入账号成员 → 2 分配角色范围 → 3 核验有效权限。每一步独立保存，取消后续步骤保留已完成记录。</p><div className="pc-iam-actions">{canAction(actions, 'createBinding') && <button type="button" disabled={busy || dirty} onClick={() => void assign(enrollment.user)}>继续分配角色与范围</button>}{canAction(actions, 'viewAccess') && <button type="button" disabled={busy || dirty} onClick={() => {setDetailsMode('access'); setDetailsUser(enrollment.user); setEditing(null);}}>核验账号有效权限</button>}<button type="button" disabled={busy || dirty} onClick={() => setEnrollment(null)}>收起步骤提示</button></div></div>}
     {section === 'users' && <><form className="pc-iam-filter" onSubmit={event => {event.preventDefault(); if (!dirty) void load(false, userFilters);}}><label><span>用户名或显示名称</span><input value={userFilters.search} maxLength="128" placeholder="查询本工程账号" disabled={busy || dirty} onChange={event => setUserFilters(old => ({...old, search: event.target.value}))}/></label><label><span>账号条件</span><select value={userFilters.userStatus} disabled={busy || dirty} onChange={event => setUserFilters(old => ({...old, userStatus: event.target.value}))}><option value="all">全部成员</option><option value="enabled">全局启用</option><option value="disabled">全局停用</option><option value="unassigned">尚未分配角色</option></select></label>{canAction(actions, 'listUsers') && <button type="submit" disabled={busy || dirty}>查询账号</button>}</form>{canAction(actions, 'lookupMemberCandidate') && canAction(actions, 'addProjectMember') && <AddProjectMember client={client} disabled={busy || dirty} onSessionExpired={context.onSessionExpired} onResponse={accept} onUnauthorized={failure} onPendingChange={setChildDirty} onAdded={user => {setEnrollment({user, assigned: false}); setPages(old => ({...old, users: null})); callbacks.current.onChanged?.();}}/>}</>}
     {section === 'bindings' && <><p className="pc-iam-note">同一条绑定同时限定主体、角色、动作与范围；期限、角色启停和绑定启停分别影响授权。常规分配可从“账号详情”进入。</p>{!context.auditOnly && context.projectId && <ScopeConfirmation context={context} disabled={busy || dirty}/>}</>}{section === 'systems' && <p className="pc-iam-note">登记上级系统身份与节点 / 通道。登记启用与指纹不证明信任已验证，也不授予控制权；控制默认关闭，命令仍经过中心授权。</p>}
@@ -109,32 +108,5 @@ export function IdentityAdmin({context}) {
   </section>;
 }
 export function IdentityAuditWorkspace({context}) {
-  const [projectId, setProjectId] = useState(''), [input, setInput] = useState('');
-  const [projects, setProjects] = useState([]), [cursor, setCursor] = useState(''), [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
-  const request = useMemo(() => createScadaRequester(), []), serial = useRef(0), controller = useRef(null), callbacks = useRef(context); callbacks.current = context;
-  useEffect(() => {
-    if (context.visible && !loaded) void loadProjects();
-    if (!context.visible) {serial.current++; controller.current?.abort(); setBusy(false);}
-  }, [context.visible]);
-  useEffect(() => () => {serial.current++; controller.current?.abort();}, []);
-  async function loadProjects(append = false) {
-    if (busy) return;
-    controller.current?.abort(); controller.current = new AbortController(); const n = ++serial.current; setBusy(true);
-    try {
-      const query = new URLSearchParams({limit: '20', ...(append && cursor ? {afterProjectId: cursor} : {})});
-      const body = await request(`/api/v1/projects?${query}`, {signal: controller.current.signal});
-      if (n !== serial.current) return;
-      if (body.schemaVersion !== '1' || !Array.isArray(body.projects) || body.projects.some(project => !validId(project.projectId) || typeof project.name !== 'string')) throw new Error('工程目录格式无效。');
-      const ids = new Set(append ? projects.map(project => project.projectId) : []);
-      if (body.projects.some(project => ids.has(project.projectId))) throw new Error('工程分页重复，请重新读取。');
-      const result = append ? [...projects, ...body.projects] : body.projects;
-      setProjects(result); setCursor(body.nextAfterProjectId || ''); setLoaded(true); setMessage(result.length ? '' : '没有可显示的工程，可在高级入口填写已获授权的工程 ID。');
-      if (!append && !result.some(project => project.projectId === projectId)) setProjectId(result[0]?.projectId || '');
-    } catch (value) {
-      if (n !== serial.current) return;
-      setProjects([]); setProjectId(''); setCursor(''); setLoaded(true); setMessage(value.status === 403 ? '无权读取工程目录，可在高级入口填写已获授权的工程 ID。' : value.message || '工程目录读取失败。');
-      if (value.status === 401) callbacks.current.onSessionExpired?.();
-    } finally {if (n === serial.current) setBusy(false);}
-  }
-  return <section className="pc-iam-audit-workspace"><div className="pc-iam-project-form"><label><span>审计工程</span><select value={projectId} disabled={busy || !projects.length} onChange={event => setProjectId(event.target.value)}><option value="">选择获授权工程</option>{projects.map(project => <option key={project.projectId} value={project.projectId}>{project.name} · {project.projectId}</option>)}</select></label><button type="button" disabled={busy} onClick={() => void loadProjects()}>刷新工程</button>{cursor && <button type="button" disabled={busy} onClick={() => void loadProjects(true)}>更多工程</button>}</div>{message && <p className="pc-iam-muted" role="status">{message}</p>}<details className="pc-iam-project-advanced"><summary>高级：按工程 ID 核对</summary><form className="pc-iam-project-form" onSubmit={event => {event.preventDefault(); if (!validId(input.trim())) {setMessage('请填写有效的工程 ID。'); return;} setProjectId(input.trim()); setMessage('已选择指定工程；审计范围由服务端逐次核验。');}}><label><span>工程 ID</span><input value={input} maxLength="64" required placeholder="输入获授权工程的 ID" onChange={event => setInput(event.target.value)}/></label><button type="submit">打开工程审计</button></form></details><IdentityAdmin key={`${context.epoch}:${projectId}`} context={{...context, projectId, auditOnly: true}}/></section>;
+  return <section className="pc-iam-audit-workspace"><IdentityAdmin key={`${context.epoch}:${context.projectId}`} context={{...context, auditOnly: true}}/></section>;
 }

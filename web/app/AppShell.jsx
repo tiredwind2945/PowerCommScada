@@ -4,6 +4,7 @@ import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLi
 import {createContextRevalidator, createHostClient, createRequestScope, minimumPasswordCharacters} from './host-client.mjs';
 import {createNativeRouter, resolveRoute, workspaceForPath} from './router.mjs';
 import {businessNames, businessModules, businessAvailable, businessForLogin, requiresBusinessSelection, quickSetupWorkspace} from './business-context.mjs';
+import {defaultWorkspace} from './default-entry.mjs';
 import {WorkspaceNavigation} from './WorkspaceNavigation.jsx';
 import './app-shell.css';
 import '../features/common/workspace-ui.css';
@@ -188,6 +189,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const stateRef = useRef(state); stateRef.current = state;
   const [path, setPath] = useState(browser.location.pathname);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(null);
+  const [maintenanceTab, setMaintenanceTab] = useState('point');
   const [lastWorkspace, setLastWorkspace] = useState(null);
   const [selectedBusiness, setSelectedBusiness] = useState(null);
   const [businessSetting, setBusinessSetting] = useState(null);
@@ -230,7 +232,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         if (scope.current(generation)) {
           // Restore a fixed business to its default entry; never select a
           // workspace based on a supplied URL or saved browser history.
-          const target = browser.location.pathname === '/password' ? null : quickSetupWorkspace(registry, context, setting.state === 'fixed' ? setting.business : null);
+          const target = browser.location.pathname === '/password' ? null : await defaultWorkspace(registry, context, setting.state === 'fixed' ? setting.business : null, transport);
+          if (!scope.current(generation)) return;
           if (target) {
             setSelectedWorkspaceId(target.id);
             router.current?.navigate(target.entryPath, {replace: true, force: true});
@@ -268,12 +271,15 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     // The intermediate selector is unnecessary when the chosen business has
     // an authorized quick setup entry. This also handles password return,
     // authorization refresh and history without treating the URL as a grant.
-    const target = route.page === 'workspaces' && state.session
-      ? quickSetupWorkspace(registry, state.context, selectedBusiness) : null;
-    if (target && canNavigate(target.entryPath)) {
-      setSelectedWorkspaceId(target.id);
-      router.current?.navigate(target.entryPath, {replace: true, force: true});
-      return;
+    if (route.page === 'workspaces' && state.session && quickSetupWorkspace(registry, state.context, selectedBusiness)) {
+      let cancelled = false;
+      defaultWorkspace(registry, state.context, selectedBusiness, transport).then(target => {
+        if (!cancelled && target && canNavigate(target.entryPath)) {
+          setSelectedWorkspaceId(target.id);
+          router.current?.navigate(target.entryPath, {replace:true, force:true});
+        }
+      }).catch(error=>{if(!cancelled && error.status===401) expire();});
+      return ()=>{cancelled=true;};
     }
     if (route.path !== path) router.current?.navigate(route.path, {replace: true, force: true});
     if (route.page === 'workspaces') setSelectedWorkspaceId(null);
@@ -287,10 +293,12 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     setSelectedWorkspaceId(target?.id || null);
     return router.current?.navigate(to, {force: true});
   }, [registry, canNavigate]);
-  const chooseBusiness = useCallback(business => {
+  const chooseBusiness = useCallback(async business => {
     if (businessSetting?.state === 'fixed') return;
     if (business !== null && !businessAvailable(stateRef.current.context, business)) return;
-    const target = quickSetupWorkspace(registry, stateRef.current.context, business);
+    const generation = scope.generation;
+    const target = await defaultWorkspace(registry, stateRef.current.context, business, transport);
+    if (!scope.current(generation)) return;
     const destination = target?.entryPath || '/workspaces';
     if (!canNavigate(destination)) return;
     scope.advance();
@@ -307,7 +315,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       const context = await client.context(session);
       if (!scope.current(generation)) return;
       const selected = registry.hostKind === 'scada' ? businessForLogin(setting, business) : null;
-      const target = quickSetupWorkspace(registry, context, selected);
+      const target = await defaultWorkspace(registry, context, selected, transport);
+      if (!scope.current(generation)) return;
       setSelectedWorkspaceId(target?.id || null); setLastWorkspace(null);
       if (registry.hostKind === 'scada') setSelectedBusiness(selected);
       setState(current => ({...current, session, context, message: '', busy: false}));
@@ -346,10 +355,19 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const requestGeneration = scope.generation;
   const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness,
     modules: registry.hostKind === 'scada' ? businessModules(state.context.modules, selectedBusiness) : state.context.modules,
-    requestGeneration, registerNavigationGuard, setWorkspaceNavigationLock, onAuthorizationChanged: refreshAuthorizationContext}),
-    [state.context, selectedBusiness, registry.hostKind, requestGeneration, registerNavigationGuard, refreshAuthorizationContext]);
+    maintenanceTab, onMaintenanceTabChanged:setMaintenanceTab, requestGeneration, registerNavigationGuard, setWorkspaceNavigationLock, onAuthorizationChanged: refreshAuthorizationContext}),
+    [state.context, selectedBusiness, maintenanceTab, registry.hostKind, requestGeneration, registerNavigationGuard, refreshAuthorizationContext]);
   const Workspace = registry.Workspace;
-  const navigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath}));
+  const rawNavigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath})) || [];
+  const maintenanceEntries = rawNavigation.filter(item => ['/engineering','/diagnostics'].includes(item.path));
+  const maintenanceEntry = maintenanceEntries.find(item => item.path === '/engineering') || maintenanceEntries[0];
+  const navigation = rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(maintenanceEntry ? [{...maintenanceEntry, label:'配置与维护'}] : []);
+  const inMaintenance = ['/engineering','/diagnostics'].includes(path);
+  const maintenanceTabs = [
+    ...(maintenanceEntries.some(item=>item.path==='/engineering') ? [['engineering','工程配置','/engineering']] : []),
+    ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('pointDiagnostics') ? [['point','点位诊断','/diagnostics']] : []),
+    ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('identity') ? [['audit','操作记录','/diagnostics']] : [])
+  ];
   const currentWorkspace = state.context?.workspaces.find(item => item.id === route.workspace);
   const showBusinesses = businessSetting?.state !== 'fixed' && requiresBusinessSelection(registry, state.session, state.context, route, selectedBusiness);
   const contentVisible = route.page === 'workspace' && !showBusinesses;
@@ -368,10 +386,10 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       {!showBusinesses && route.page === 'workspaces' && <WorkspaceSelector workspaces={state.context?.workspaces || []} modules={workspaceContext?.modules || []} business={selectedBusiness} onSelect={item => navigate(item.entryPath)}/>}
       {route.page === 'password' && <main><PasswordForm session={state.session} busy={state.busy} message={state.message} onSubmit={password} onBack={() => navigate('/workspaces')}/></main>}
       {!showBusinesses && state.session && state.context && (lastWorkspace || route.workspace) && <div className="pc-workspace-layout" hidden={!contentVisible}>
-        <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness}>
+        <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={currentWorkspace?.name || '工作区'}>{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" onClick={()=>{scope.advance();setAuthorityPaused(false);refreshAuthorizationContext();}}>重新核验并读取</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{if(to===path || navigate(to)!==false) setMaintenanceTab(key === 'engineering' ? 'point' : key);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" onClick={()=>{scope.advance();setAuthorityPaused(false);refreshAuthorizationContext();}}>重新核验并读取</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

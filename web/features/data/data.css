@@ -195,3 +195,5 @@
 .pc-data-app .pc-history-help summary{cursor:pointer}.pc-data-app .pc-history-help p{line-height:1.8}
 @media(max-width:640px){.pc-data-app .pc-data-history{inset:0;width:100%;height:100dvh;border-radius:0;padding:16px}.pc-data-app .pc-data-history-form{grid-template-columns:minmax(0,1fr);padding:16px}.pc-data-app .pc-history-form-heading,.pc-data-app .pc-history-results-heading{flex-wrap:wrap}.pc-data-app .pc-data-history-form .pc-data-primary{margin-left:0}.pc-data-app .pc-history-results{padding:16px}}
 .pc-data-app .pc-data-history form.pc-data-history-form:not(:has([aria-label="历史查询方式"]))>label:first-of-type{grid-column:1/-1}
+/* Realtime point tables fill the available viewport; scrolling stays in the table. */
+.pc-data-app .pc-data-virtual:not(.pc-data-history-directory){max-height:none;min-height:240px;}

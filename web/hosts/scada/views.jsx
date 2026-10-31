@@ -21,7 +21,7 @@ import {EquipmentWorkspace} from '../../workspaces/engineering/EquipmentWorkspac
 import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
 import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
 import {ScadaAcquisition} from '../../src/engineering/ScadaAcquisition.jsx';
-import {PointDiagnostics} from '../../features/diagnostics/PointDiagnostics.jsx';
+import {DiagnosticsWorkspace} from '../../features/diagnostics/DiagnosticsWorkspace.jsx';
 import '../../workspaces/engineering/engineering.css';
 import {engineeringIcons as icons} from '../../src/common/engineering-ui.jsx';
 import {createEngineeringWorkflow} from '../../src/engineering/workflow.mjs';
@@ -58,7 +58,7 @@ export function createScadaViews(container) {
     updateEquipmentPlacement(context) { render("equipment-placement-root", EquipmentPlacement, context, `${context.epoch}:${context.project?.projectId||""}`); },
     updatePublishedConfiguration(context) { render("engineering-published-root", PublishedConfiguration, context, `${context.epoch}:${context.project?.projectId||""}`); },
     updateProjectSetup(context) { render("engineering-setup-root", ProjectSetup, context, `${context.epoch}:${context.project?.projectId||""}`); },
-    updatePointDiagnostics(context) { render("point-diagnostics-root", PointDiagnostics, context, context.epoch); },
+    updatePointDiagnostics(context) { render("point-diagnostics-root", DiagnosticsWorkspace, context, context.epoch); },
     updateIdentity(context) { render("identity-management-root", IdentityAdmin, context, `${context.epoch}:${context.projectId}`); },
     updateIdentityAudit(context) { render("identity-audit-root", IdentityAuditWorkspace, context, context.epoch); },
     updateForwarding(context) { render("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },

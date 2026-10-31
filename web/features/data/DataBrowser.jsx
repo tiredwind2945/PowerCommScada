@@ -161,6 +161,31 @@ export function DataBrowser({context}) {
   function changeSort(key) {setSort(current => ({key, direction:current.key === key && current.direction === 'ascending' ? 'descending' : 'ascending'}));setScrollTop(0);if (tableViewport.current) tableViewport.current.scrollTop = 0;setMenu(null);}
   const [scrollTop, setScrollTop] = useState(0);
   const tableViewport = useRef(null);
+  const [viewportHeight, setViewportHeight] = useState(620);
+  useEffect(() => {
+    if (!context.visible || purpose !== 'realtime') return;
+    const viewport = tableViewport.current;
+    if (!viewport) return;
+    const app = viewport.closest('.pc-data-app');
+    const main = viewport.closest('.pc-data-main');
+    const footer = main?.querySelector('.pc-data-table-foot');
+    const tools = document.getElementById('ops-point-tools');
+    let frame;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const top = viewport.getBoundingClientRect().top + window.scrollY;
+        const toolsHeight = tools && !tools.hidden ? tools.getBoundingClientRect().height + 20 : 0;
+        const height = Math.min(1800, Math.max(240, Math.floor(window.innerHeight - top - (footer?.getBoundingClientRect().height || 60) - toolsHeight - 42)));
+        setViewportHeight(height);
+        viewport.style.height = `${height}px`;
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    for (const element of [app, footer, tools, app?.parentElement]) if (element) observer.observe(element);
+    window.addEventListener('resize', measure);measure();
+    return () => {observer.disconnect();window.removeEventListener('resize',measure);cancelAnimationFrame(frame);viewport.style.height='';};
+  }, [context.visible, purpose]);
   const callbacks = useRef(context), projectRef = useRef(projectId), pointRef = useRef(pointPage), historyReturn = useRef(null), menuRef = useRef(null), openNonce = useRef(null), pendingOpen = useRef(null);
   callbacks.current = context;projectRef.current = projectId;pointRef.current = pointPage;
   const visible = context.visible && foreground;
@@ -219,7 +244,7 @@ export function DataBrowser({context}) {
   }, [client, projectId, purpose, channelAfter, activeRevisionId, refresh, visible]);
   const usablePage = visible && pointPage?.projectId === projectId && pointPage.purpose === purpose ? pointPage : null;
   const sortedPoints = useMemo(() => sortPointDirectory(usablePage?.points || [], sort), [usablePage, sort]);
-  const windowRange = virtualWindow(usablePage?.points.length || 0, scrollTop);
+  const windowRange = virtualWindow(usablePage?.points.length || 0, scrollTop, viewportHeight);
   const windowPoints = useMemo(() => sortedPoints.slice(windowRange.start, windowRange.end), [sortedPoints, windowRange.start, windowRange.end]);
   const subscribedPoints = useMemo(() => details && !windowPoints.some(point => point.pointId === details.pointId) ? [...windowPoints, details] : windowPoints, [windowPoints, details]);
   useEffect(() => {

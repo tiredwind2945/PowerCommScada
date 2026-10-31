@@ -19,8 +19,8 @@ const report = () => ({schemaVersion: 1, projectId: 'project', pointId: 'point',
 
 test('diagnostic entry provides manual identifiers and explains its read-only snapshot boundary', () => {
   const markup = render(PointDiagnostics, {context: {visible: true, epoch: 1}});
-  assert.match(markup, /单点来源与版本核对/);assert.match(markup, /只读核对/);assert.match(markup, /aria-label="诊断工程 ID"/);assert.match(markup, /aria-label="诊断逻辑点 ID"/);assert.match(markup, /没有实时自动刷新/);assert.match(markup, /查询 \/ 重新核对/);
-  assert.doesNotMatch(markup, /type="submit" disabled/);assert.doesNotMatch(markup, /<select|重启通道|发起控制|当前设备正常/);
+  assert.match(markup, /点位诊断/);assert.match(markup, /选择点位/);assert.doesNotMatch(markup, /aria-label="诊断工程 ID"/);assert.match(markup, /aria-label="诊断逻辑点 ID"/);assert.match(markup, /不会自动刷新/);assert.match(markup, /查询 \/ 重新核对/);
+  assert.match(markup, /type="submit" disabled/);assert.match(markup, /高级：按 ID 查询/);assert.match(markup, /选择诊断点位/);assert.doesNotMatch(markup, /重启通道|发起控制|当前设备正常/);
 });
 test('workspace absence returns no retained UI and preview disables queries', () => {
   assert.equal(render(PointDiagnostics, {context: {visible: false, epoch: 1}}), '');

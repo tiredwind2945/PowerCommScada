@@ -506,3 +506,16 @@
 .eg-app:not(.pc-single-engineering) .engineering-inline-details > summary {display:none;}
 .pc-single-engineering .ps-inline-points > summary {cursor:pointer;font-weight:600;}
 @media(max-width:720px){.pc-single-engineering #engineering-main{padding:16px;}}
+
+/* The single-page workflow shares the outer page scroll with maintenance tabs. */
+.scada-workspace #engineering-panel.pc-single-engineering {display:block;flex:none;height:auto;min-height:0;}
+.scada-workspace #engineering-panel.pc-single-engineering #engineering-layout {display:block;min-height:0;height:auto;}
+.scada-workspace #engineering-panel.pc-single-engineering #engineering-main {height:auto;min-height:0;overflow:visible;max-width:none;margin:0;padding:0;scrollbar-gutter:auto;}
+.scada-workspace #engineering-panel.pc-single-engineering #engineering-setup-root {height:auto;min-height:0;overflow:visible;}
+.pc-single-engineering .ps-published-summary {margin:0;padding:24px;border-radius:12px;}
+.pc-single-engineering .ps-published-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;}
+.pc-single-engineering .ps-published-heading h2 {margin:0;font-size:18px;}
+.pc-single-engineering .ps-published-summary p {margin:16px 0 24px;color:#6b7b90;line-height:1.7;}
+.pc-single-engineering .ps-published-actions {display:flex;gap:10px;flex-wrap:wrap;}
+.pc-single-engineering .ps-heading {margin-top:0;}
+@media(max-width:720px){.pc-single-engineering .ps-published-summary{padding:18px;}}

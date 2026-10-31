@@ -39,7 +39,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
   let activeModules = new Set();
   const rawViews = ui;
   const viewModules = {updatePublicationBatch:'configuration', updateEquipmentPlacement:'equipment', updatePublishedConfiguration:'configuration',
-    updateProjectSetup:'configuration', updatePointDiagnostics:'pointDiagnostics', updateIdentity:'identity',
+    updateProjectSetup:'configuration', updateIdentity:'identity',
     updateIdentityAudit:'identity', updateForwarding:'forwarding', updateEquipment:'equipment',
     updateEquipmentRuntime:'equipment', updateDataBrowser:'monitoring', updateAlarms:'alarms',
     updateAlarmRuntime:'alarms', updateScreens:'screens', updateScreenRuntime:'screens',
@@ -112,7 +112,7 @@ const publicationStatusNames = Object.freeze({
 });
 
 const state = { session: null, csrfToken: "", engineering: emptyEngineering(), epoch: 0,
-  opsView: "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, diagnosticsOpenPoint: null, opsReturnReference: null,
+  opsView: initial.context?.business === "forward" ? "realtime" : "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, diagnosticsOpenPoint: null, opsReturnReference: null,
   ops: { active: false, generation: 0, key: null, socket: null, retryTimer: null,
     retries: 0, last: null, confirmed: false,
     historyLoading: false, historySamples: [], historyMessage: "",
@@ -259,9 +259,9 @@ function renderEngineeringView() {
     dom.querySelector('#engineering-forwarding-view').hidden = !state.engineering.channelRevisionId || callbacks.context?.business !== 'forward';
     dom.querySelector('#engineering-point-details').hidden = !state.engineering.channelRevisionId;
     dom.querySelector('#engineering-forward-details').hidden = !state.engineering.channelRevisionId || callbacks.context?.business !== 'forward';
-    dom.querySelector('#engineering-publication-view').hidden = state.engineering.flow.phase === 'idle';
-    const showPublication=state.engineering.flow.phase!=='idle';
-    if(showPublication&&!state.engineering.inlinePublicationVisible) window.requestAnimationFrame(()=>{if(!disposed)openInlineSection('publication');});
+    const showPublication=state.engineering.flow.phase!=='idle' && (state.engineering.flow.phase!=='completed' || !!state.engineering.showCompletedPublication);
+    dom.querySelector('#engineering-publication-view').hidden = !showPublication;
+    if(showPublication&&state.engineering.flow.phase!=='completed'&&!state.engineering.inlinePublicationVisible) window.requestAnimationFrame(()=>{if(!disposed)openInlineSection('publication');});
     state.engineering.inlinePublicationVisible=showPublication;
   } else {
     if(singlePageEngineering()&&engineeringSidebar)engineeringSidebar.hidden=false;
@@ -362,6 +362,8 @@ function renderEngineering() {
     business:callbacks.context?.business, patrolUdpSimulation:callbacks.context?.patrolUdpSimulation, actorUserId:state.session?.user?.userId,
     singlePage:singlePageEngineering(), refreshVersion:data.setupExternalVersion||0,
     publicationPhase:data.flow.phase,
+    onPublicationDetails:data.flow.phase==='completed' ? ()=>{if(!current())return;data.showCompletedPublication=!data.showCompletedPublication;renderEngineering();} : undefined,
+    publicationDetailsVisible:!!data.showCompletedPublication,
     project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,revisionId:data.channelRevisionId,csrfToken:state.csrfToken,epoch,
     visible:data.view==='setup'&&currentPath==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
     locked:flowLocked||data.creatingDraft||Object.entries(data.pendingSources).some(([key,value])=>key!=='setup'&&value),setupNavigationLocked:firstSetupLocked(),directoryMessage:data.message,
@@ -1647,6 +1649,7 @@ function renderSimpleEngineering() {
     const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "请选择目标节点"; target.append(placeholder);
   }
   for (const nodeId of flow.nodes) {const option = document.createElement("option"); option.value = nodeId; option.textContent = nodeId; target.append(option);}
+  dom.querySelector('.publication-flow-target').hidden = flow.phase === 'completed';
   target.value = flow.nodeId;
   target.disabled = locked || flow.nodes.length < 2;
   const prepare = dom.querySelector("#publication-flow-prepare");
@@ -2398,8 +2401,8 @@ function renderRoute() {
   if (!workspaceAllowed) return;
   if (currentPath !== "/engineering") ui?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
     csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession, onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
-  ui?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: currentPath === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
-  ui?.updatePointDiagnostics?.({epoch: state.epoch, visible: currentPath === "/diagnostics" && !!state.session,openPoint:state.diagnosticsOpenPoint,onReturn:()=>returnToAuxiliaryDevice(state.diagnosticsOpenPoint), onSessionExpired: expireSession});
+  ui?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession});
+  ui?.updatePointDiagnostics?.({epoch: state.epoch, maintenanceTab:callbacks.context?.maintenanceTab, onMaintenanceTabChanged:callbacks.context?.onMaintenanceTabChanged, csrfToken:state.csrfToken, projectId:state.opsProjectId || state.engineering.selectedProjectId, canDiagnose:activeModules.has("pointDiagnostics"), canAudit:activeModules.has("identity"), visible: currentPath === "/diagnostics" && !!state.session,openPoint:state.diagnosticsOpenPoint,onReturn:()=>returnToAuxiliaryDevice(state.diagnosticsOpenPoint), onSessionExpired: expireSession});
   renderOpsViews();
   ui?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
     visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,
@@ -2415,7 +2418,7 @@ function renderRoute() {
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
     userName:state.session?.user?.displayName||state.session?.user?.username||'',actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,
     onOpenOpsView: view=>{if(["realtime","history","alarms","control","equipment"].includes(view)){state.opsView=view;renderRoute();}},
-    onOpenDiagnostics:workspaces().some(workspace=>workspace.entryPath==='/diagnostics')?reference=>{state.diagnosticsOpenPoint=reference?.pointId?{...reference,nonce:++state.opsOpenNonce}:null;state.opsReturnReference=state.diagnosticsOpenPoint;void navigate('/diagnostics');}:undefined,
+    onOpenDiagnostics:workspaces().some(workspace=>workspace.entryPath==='/diagnostics')?reference=>{state.diagnosticsOpenPoint=reference?.pointId?{...reference,nonce:++state.opsOpenNonce}:null;state.opsReturnReference=state.diagnosticsOpenPoint;callbacks.context?.onMaintenanceTabChanged?.('point');void navigate('/diagnostics');}:undefined,
     onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>callbacks.onLogout?.(),
     onOpenEngineering: workspaces().some(workspace=>workspace.entryPath==='/engineering') ? openAuxiliaryEngineering : undefined});
   if (currentPath !== "/ops" && state.ops.active) stopOpsMonitor();

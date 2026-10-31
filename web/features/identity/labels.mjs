@@ -33,6 +33,11 @@ export function groupedPermissions(keys, search = '') {
 }
 
 export const auditActions = {
+  'forward.connection.observed':'节点连接观测',
+  'project.engineering.initialize':'初始化工程',
+  'project.engineering.save':'保存工程资料',
+  'project.engineering.generate':'生成工程配置',
+  'equipment.scope.installed':'安装设备范围',
     'control.target.save': '保存控制目标草稿', 'control.request': '申请设备控制', 'control.approve': '审批设备控制', 'control.cancel': '取消未发送控制', 'control.dispatch': '准备发送控制', 'control.result': '留存控制结果',
     'identity.bootstrap': '初始化管理员', 'identity.recovery': '恢复管理员资格', 'equipment.directory.save': '保存设备目录', 'alarm.ack': '确认告警', 'alarm.shelve': '设置或解除告警搁置/检修抑制', 'alarm.activated': '告警激活', 'alarm.recovered': '告警恢复', 'project.publication.create': '创建发布任务', 'project.publication.transition': '变更发布阶段', 'project.publication.applied': '确认发布生效', 'project.publication.recovery': '恢复发布任务', 'project.publication.reconcile': '核查发布状态', 'iam.capabilities.read': '读取管理能力', 'iam.user.list': '查询账号', 'iam.role.list': '查询角色', 'iam.binding.list': '查询角色范围', 'iam.system.list': '查询系统主体', 'iam.permission.list': '查询权限字典', 'audit.query': '查询审计', 'identity.login': '登录', 'identity.logout': '退出登录', 'identity.password.change': '自助修改密码',
     'iam.user.create': '创建账号', 'iam.user.update': '修改账号',

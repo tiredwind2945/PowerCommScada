@@ -20,7 +20,8 @@ export async function readContinuousDirectory(client, fields, signal, isActive =
   return {...first, points, nextAfterPointId: null};
 }
 export const ROW_HEIGHT = 72;
-export function virtualWindow(length, scrollTop) {
-  const start = Math.min(Math.max(0, Math.floor(Math.max(0, scrollTop - 40) / ROW_HEIGHT) - 3), Math.max(0, length - 24));
-  return {start, end: Math.min(length, start + 24)};
+export function virtualWindow(length, scrollTop, viewportHeight = 620) {
+  const count = Math.min(31, Math.max(24, Math.ceil(viewportHeight / ROW_HEIGHT) + 6));
+  const start = Math.min(Math.max(0, Math.floor(Math.max(0, scrollTop - 40) / ROW_HEIGHT) - 3), Math.max(0, length - count));
+  return {start, end: Math.min(length, start + count)};
 }
