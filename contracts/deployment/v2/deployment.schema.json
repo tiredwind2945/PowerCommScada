@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/deployment/v2/deployment.schema.json",
+  "title": "统一管理入口场景部署记录 v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "scenario",
+    "role",
+    "components",
+    "packageId",
+    "productVersion",
+    "mode",
+    "prefix",
+    "configDir",
+    "dataDir",
+    "configRefs",
+    "services",
+    "installedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "scenario": {
+      "enum": [
+        "forward",
+        "auxiliary",
+        "central"
+      ]
+    },
+    "role": {
+      "enum": [
+        "combined",
+        "center",
+        "node"
+      ]
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "Forward",
+          "Scada"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true
+    },
+    "packageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"
+    },
+    "productVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "enum": [
+        "user",
+        "systemd"
+      ]
+    },
+    "prefix": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+    },
+    "configDir": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+    },
+    "dataDir": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+    },
+    "configRefs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scada": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+        },
+        "scadaSecrets": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+        },
+        "forward": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\u0000-\\u001f]*$(?![\\s\\S])"
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Forward": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "Scada": {
+          "const": "powercomm-scada.service"
+        }
+      }
+    },
+    "sourceManifestSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "installedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$(?![\\s\\S])"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "scenario": {
+          "enum": [
+            "forward",
+            "auxiliary",
+            "central"
+          ]
+        },
+        "role": {
+          "const": "combined"
+        },
+        "components": {
+          "const": [
+            "Forward",
+            "Scada"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "scenario": {
+          "enum": [
+            "forward",
+            "auxiliary",
+            "central"
+          ]
+        },
+        "role": {
+          "const": "center"
+        },
+        "components": {
+          "const": [
+            "Scada"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "scenario": {
+          "enum": [
+            "forward",
+            "auxiliary",
+            "central"
+          ]
+        },
+        "role": {
+          "const": "node"
+        },
+        "components": {
+          "const": [
+            "Forward"
+          ]
+        }
+      }
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "const": [
+              "Forward"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configRefs": {
+            "required": [
+              "forward"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "scada"
+                  ]
+                },
+                {
+                  "required": [
+                    "scadaSecrets"
+                  ]
+                }
+              ]
+            }
+          },
+          "services": {
+            "required": [
+              "Forward"
+            ],
+            "not": {
+              "required": [
+                "Scada"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "const": [
+              "Scada"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configRefs": {
+            "required": [
+              "scada",
+              "scadaSecrets"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "forward"
+                  ]
+                }
+              ]
+            }
+          },
+          "services": {
+            "required": [
+              "Scada"
+            ],
+            "not": {
+              "required": [
+                "Forward"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "components": {
+            "minItems": 2
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configRefs": {
+            "required": [
+              "forward",
+              "scada",
+              "scadaSecrets"
+            ]
+          },
+          "services": {
+            "required": [
+              "Forward",
+              "Scada"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "combined"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "services": {
+            "properties": {
+              "Forward": {
+                "const": "powercomm-forwarder-managed.service"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "node"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "services": {
+            "properties": {
+              "Forward": {
+                "const": "powercomm-forwarder-managed.service"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

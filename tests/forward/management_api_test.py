@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLE = ROOT / ".build/linux/server/forward/powercomm-forwarderd"
-WEB_ROOT = ROOT / ".build/linux/web/forward"
+WEB_ROOT = ROOT / "tests/forward/web-fixture"
 
 
 def available_port():

@@ -7,6 +7,9 @@ export function assertProductionModules(host, modules) {
         || /(?:prototypeData|demo-data|demoData|\/forward\/src\/App\.jsx)/.test(id)) {
       throw new Error('Developer demo included in production: ' + module);
     }
+    if (host === 'scada' && /^(?:hosts\/forward\/|forward\/src\/)/.test(id)) {
+      throw new Error('Retired local management page included in unified Web: ' + module);
+    }
     if (host === 'forward'
         && /^(?:hosts\/scada\/|workspaces\/|src\/(?:channels|points|bindings|engineering)\/|features\/(?!common\/)[^/]+\/)/.test(id)) {
       throw new Error('SCADA module included in Forward graph: ' + module);

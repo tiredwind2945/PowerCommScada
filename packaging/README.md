@@ -1,6 +1,6 @@
 # 软件构建与场景部署
 
-当前决定见 [ADR-0005](../docs/architecture/ADR-0005-统一产品构建与场景部署.md)：一个 PowerCommSCADA 产品版本，完整构建生成 Forward + SCADA Server，按转发、辅控、集控场景选择安装组件。首轮实现 Linux 新安装及显式启停；Windows 与 systemd 的实际安装和运行另行验证。当前两套 Web 保持过渡状态。
+当前决定见 [ADR-0009](../docs/architecture/ADR-0009-统一管理入口与纳管采集部署.md)：一个产品、两个后台进程、唯一平台 Web，转发、辅控、集控按同机或中心/节点角色部署。首轮支持 Linux 新安装及显式启停；Windows 与 systemd 实机另行验证。
 
 ## 构建与交付入口
 
@@ -19,16 +19,15 @@ python3 packaging/product/build_linux_package.py --build-dir .build/linux --outp
 
 | 场景 | 角色 | 安装组件 |
 | --- | --- | --- |
-| `forward` | `standalone` | `Forward`，独立本地管理 |
-| `auxiliary` / `central` | `combined`（默认） | `Forward`、`Scada`，Forward 纳管 |
-| `auxiliary` / `central` | `center` | `Scada` |
-| `auxiliary` / `central` | `node` | `Forward`，纳管节点 |
+| `forward` / `auxiliary` / `central` | `combined`（默认） | `Forward`、`Scada`，Forward 纳管 |
+| `forward` / `auxiliary` / `central` | `center` | `Scada` |
+| `forward` / `auxiliary` / `central` | `node` | `Forward`，纳管节点 |
 
-配置、机密和业务数据保存在安装树外；安装记录只含 [配置引用与场景信息](../contracts/deployment/v1/README.md)。部署器不自动创建数据库、建表迁移、初始化管理员、签发证书、接管节点、发布工程、升级、回滚或转换场景。已有部署按其配置归属与维护流程处理。场景名称不构成集控容量、多节点补偿或高可用证据。
+配置、机密和业务数据保存在安装树外；安装记录只含 [配置引用与场景信息](../contracts/deployment/v2/统一管理部署.md)。同机新安装生成专用本机 TLS 证书并把节点登记到默认待激活工程；其有效期为 365 天，续期须显式维护。远程节点仍显式配置身份与范围。部署器不自动创建数据库、迁移、发布、升级、回滚或转换旧安装；平台首次启动沿既有管理员/默认工程引导。已有部署按其配置归属与维护流程处理。场景名称不构成集控容量、多节点补偿或高可用证据。
 
 ## 运行依赖与验证
 
-完整构建需要 Qt 6.10、ZLIB、Qt HttpServer、OpenSSL 3.x Crypto 与外部 Framework。仅 Forward 安装保留专用 SQLite、鉴权、审计和有限队列，不要求 SCADA 业务数据库或 SCADA 业务可执行文件。SCADA 全实例捕获工具属于 `Scada`，运行包须显式纳入匹配 libcrypto 及许可材料，见[捕获工具](../docs/interfaces/实例快照捕获工具.md)。
+完整构建需要 Qt 6.10、ZLIB、Qt HttpServer、OpenSSL 3.x Crypto 与外部 Framework。node 角色的 Forward 保留专用 SQLite、鉴权、审计和有限队列，不需要本机 SCADA 业务数据库；平台管理需要已准备的数据库。SCADA 全实例捕获工具属于 `Scada`，运行包须显式纳入匹配 libcrypto 及许可材料，见[捕获工具](../docs/interfaces/实例快照捕获工具.md)。
 
 `build-qmysql-plugin.ps1` 用本机 Qt 源码和 MySQL 客户端开发文件构建 ABI 匹配的 QMYSQL Release 插件，输出仅进入 `.build/`。实际驱动与客户端运行库部署须按平台验证，不依赖开发机全局 Qt 目录。Windows 的 `windows` 配置和 `windows-debug` / `windows-release` 构建规则同步，实际安装与运行仍待验收。
 

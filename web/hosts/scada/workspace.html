@@ -140,19 +140,21 @@
               <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite">尚未开始编辑。</p>
               <div id="engineering-draft-options" class="engineering-draft-options" role="group" aria-label="选择已保存草稿" hidden></div>
               <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存只保留修改；发布配置并确认后，才会应用到节点。</span></div>
-              <section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
+              <details id="engineering-point-details" class="engineering-inline-details"><summary>点位维护与输入绑定</summary><section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
                 <div id="acquisition-management-root"></div>
               </section>
+              </details>
               <section id="engineering-overview-view" class="engineering-module-view" hidden aria-label="已发布工程概况"><div id="engineering-published-root"></div></section>
               <section id="engineering-alarms-view" class="engineering-module-view" hidden aria-label="告警规则"><div id="alarm-management-root"></div></section>
               <section id="engineering-control-view" class="engineering-module-view" hidden aria-label="控制策略"><div id="control-management-root"></div></section>
               <section id="engineering-equipment-view" class="engineering-module-view" hidden aria-label="站点与设备"><div id="equipment-management-root"></div></section>
               <section id="engineering-placement-view" class="engineering-module-view" hidden aria-label="设备位置"><div id="equipment-placement-root"></div></section>
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
-              <section id="engineering-forwarding-view" class="engineering-module-view" hidden aria-labelledby="engineering-forwarding-title">
+              <details id="engineering-forward-details" class="engineering-inline-details"><summary>高级转发映射与操作核查</summary><section id="engineering-forwarding-view" class="engineering-module-view" hidden aria-labelledby="engineering-forwarding-title">
                 <div class="eg-page-heading"><div><h1 id="engineering-forwarding-title">转发配置</h1><p>选择已有的点，配置转发去向和地址。</p></div></div>
                 <div id="forwarding-management-root"></div>
               </section>
+              </details>
               <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
                 <div class="eg-page-heading">
                   <div><h1 id="publication-flow-title">发布配置</h1><p>检查已保存的配置，确认后发布到目标节点。</p></div>

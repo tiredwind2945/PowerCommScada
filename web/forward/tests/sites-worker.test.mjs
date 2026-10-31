@@ -63,12 +63,12 @@ test("does not turn missing API or write requests into the app shell", async () 
   }
 });
 
-test("builds the standalone host from the unified production entry", async () => {
-  const root = process.env.POWERCOMM_WEB_TEST_OUTPUT ? pathToFileURL(path.resolve(process.env.POWERCOMM_WEB_TEST_OUTPUT) + path.sep) : new URL("../../dist/forward/", import.meta.url);
+test("builds only the unified platform entry", async () => {
+  const root = process.env.POWERCOMM_WEB_TEST_OUTPUT ? pathToFileURL(path.resolve(process.env.POWERCOMM_WEB_TEST_OUTPUT) + path.sep) : new URL("../../dist/scada/", import.meta.url);
   await access(new URL("index.html", root));
   const manifest = JSON.parse(await readFile(new URL("web-build.json", root), "utf8"));
-  assert.equal(manifest.hostKind, "forwardLocal");
+  assert.equal(manifest.hostKind, "scada");
   assert.equal(manifest.webContractVersion, "1");
-  assert.equal(manifest.documentRoutes.includes("/ops"), false);
+  assert.equal(manifest.documentRoutes.includes("/ops"), true);
   assert.equal(manifest.assets.some(item => item.url === "/index.html"), true);
 });

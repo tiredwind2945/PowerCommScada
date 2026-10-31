@@ -9,9 +9,9 @@ import {tmpdir} from 'node:os';
 import {join, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname, new URL('../hosts/forward/ForwardWorkspace.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
+const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
   plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
-const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, ForwardWorkspace, WorkspaceNavigation;
+const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, WorkspaceNavigation;
 try {
   for (const file of compiled.outputFiles) await writeFile(join(temporary, basename(file.path).replace(/\.js$/, '.mjs')), file.text);
   ({LoginForm, PasswordForm} = await import(pathToFileURL(join(temporary, 'AppShell.mjs')).href));
@@ -20,7 +20,6 @@ try {
   ({ConfigurationNavigation} = await import(pathToFileURL(join(temporary, 'ConfigurationNavigation.mjs')).href));
   ({ForwardingWorkflow} = await import(pathToFileURL(join(temporary, 'ForwardingWorkflow.mjs')).href));
   ({AcquisitionPage} = await import(pathToFileURL(join(temporary, 'AcquisitionPage.mjs')).href));
-  ({default: ForwardWorkspace} = await import(pathToFileURL(join(temporary, 'ForwardWorkspace.mjs')).href));
 } finally {await rm(temporary, {recursive: true, force: true});}
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 
@@ -32,9 +31,6 @@ test('workspace links cannot be followed during initial setup', () => {
 });
 
 test('one common login form keeps credentials in inputs and exposes no demo or node-address switch', () => {
-  const forward = render(LoginForm, {bearer: true, busy: false, onSubmit() {}});
-  assert.match(forward, /管理令牌/); assert.match(forward, /仅保留在本页内存/); assert.match(forward, /type="password"/); assert.match(forward, /autoComplete="off"/);
-  assert.doesNotMatch(forward, /演示|节点地址|name="username"|localStorage|sessionStorage/);
   const scada = render(LoginForm, {busy: false, onSubmit() {}});
   assert.match(scada, /id="username"/); assert.match(scada, /id="login-button"/); assert.doesNotMatch(scada, /管理令牌|name="token"/);
 });
@@ -54,10 +50,6 @@ test('common acquisition workbench renders host-specific draft stage and navigat
   assert.match(persisted, /data-configuration-stage="draftPersisted"/); assert.match(persisted, /尚未发布或应用/); assert.doesNotMatch(persisted, /已生效|发布成功|应用成功/);
 });
 
-test('Forward deep route cannot mount an unadvertised configuration module', () => {
-  const markup = render(ForwardWorkspace, {session: {token: 'memory'}, context: {modules: ['acquisition']}, path: '/configuration', onNavigate() {}});
-  assert.match(markup, /当前模块不可用/); assert.doesNotMatch(markup, /工程 JSON|保存草稿|校验草稿|应用草稿/);
-});
 
  test('shared acquisition page composes actual host editors and locks scope while editing', () => {
   for (const authority of ['本地 Forward', '中心工程']) {

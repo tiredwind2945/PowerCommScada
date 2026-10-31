@@ -163,18 +163,12 @@ set_target_properties(powercommforwarder PROPERTIES
     OUTPUT_NAME "powercomm-forwarderd"
 )
 
-# Both resource artifacts are built by the root Web target once.
-add_dependencies(powercommforwarder powercomm_web)
-set(_powercomm_forward_web_root "${POWERCOMM_WEB_OUTPUT}/forward")
 
 include(GNUInstallDirs)
 install(TARGETS powercommforwarder
     BUNDLE DESTINATION . COMPONENT Forward
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Forward
 )
-install(DIRECTORY "${_powercomm_forward_web_root}/"
-    DESTINATION web COMPONENT Forward
-)
 include("${PROJECT_SOURCE_DIR}/packaging/forward/PowerCommPackaging.cmake")
 powercomm_install_delivery_assets(
-    TARGET powercommforwarder WEB_DIR "${_powercomm_forward_web_root}")
+    TARGET powercommforwarder)

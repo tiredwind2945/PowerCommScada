@@ -188,10 +188,23 @@ function canSelectEngineeringView(next) {
     recoverySection: ['review', 'publishing', 'waiting', 'unknown'].includes(data.flow.phase) ? 'publication' : undefined,
   });
 }
+const singlePageEngineering = () => ["forward", "auxiliary"].includes(callbacks.context?.business);
+const singlePageSections = new Set(["overview", "setup", "acquisition", "forwarding", "publication"]);
+function openInlineSection(view) {
+  const id = view === "acquisition" ? "engineering-point-details" : view === "forwarding" ? "engineering-forward-details" : "engineering-publication-view";
+  const element = dom.querySelector(`#${id}`);
+  if (element?.tagName === "DETAILS") element.open = true;
+  element?.scrollIntoView({block:"start",behavior:"smooth"});
+}
 const engineeringViews = ["overview", "acquisition", "forwarding", "equipment", "control", "alarms", "screens", "placement", "publication", "users"];
 function renderEngineeringView() {
   if (disposed) return;
   const view = state.engineering.view;
+  const single = singlePageEngineering() && singlePageSections.has(view);
+  const setupRoot = dom.querySelector("#engineering-setup-root");
+  if (single && setupRoot.parentNode !== dom.querySelector("#engineering-main"))
+    dom.querySelector("#engineering-main").insertBefore(setupRoot, dom.querySelector("#engineering-point-details"));
+  dom.querySelector("#engineering-panel").classList.toggle("pc-single-engineering", single);
   dom.querySelector('#engineering-setup-root').hidden = view !== 'setup';
   dom.querySelector('#engineering-layout').hidden = view === 'setup';
   dom.querySelector("#engineering-main").setAttribute("data-identity-view", String(view === "users"));
@@ -232,6 +245,28 @@ function renderEngineeringView() {
   }
   for (const id of ['acquisition', 'forwarding'])
     dom.querySelector(`#engineering-nav-${id}`).querySelector('span').textContent = configurationSectionLabels[id];
+  if (singlePageEngineering()) {
+    for (const id of ['overview','acquisition','forwarding','publication']) dom.querySelector(`#engineering-nav-${id}`).hidden=true;
+    dom.querySelector('#engineering-nav-setup').hidden=false;
+    dom.querySelector('#engineering-nav-setup').textContent='工程配置';
+  }
+  if (single) {
+    setupRoot.hidden = false;
+    dom.querySelector('#engineering-layout').hidden = false;
+    if (engineeringSidebar) engineeringSidebar.hidden = true;
+    for (const id of engineeringViews) dom.querySelector(`#engineering-${id}-view`).hidden = true;
+    dom.querySelector('#engineering-acquisition-view').hidden = !state.engineering.channelRevisionId;
+    dom.querySelector('#engineering-forwarding-view').hidden = !state.engineering.channelRevisionId || callbacks.context?.business !== 'forward';
+    dom.querySelector('#engineering-point-details').hidden = !state.engineering.channelRevisionId;
+    dom.querySelector('#engineering-forward-details').hidden = !state.engineering.channelRevisionId || callbacks.context?.business !== 'forward';
+    dom.querySelector('#engineering-publication-view').hidden = state.engineering.flow.phase === 'idle';
+    const showPublication=state.engineering.flow.phase!=='idle';
+    if(showPublication&&!state.engineering.inlinePublicationVisible) window.requestAnimationFrame(()=>{if(!disposed)openInlineSection('publication');});
+    state.engineering.inlinePublicationVisible=showPublication;
+  } else {
+    if(singlePageEngineering()&&engineeringSidebar)engineeringSidebar.hidden=false;
+    for (const id of ['engineering-point-details','engineering-forward-details']) {const element=dom.querySelector(`#${id}`);element.hidden=false;element.open=true;}
+  }
 }
 function engineeringPendingChanged(pending, source = "acquisition") {
   const data = state.engineering;
@@ -263,6 +298,7 @@ function retirePublishedDraft() {
 function renderEngineering() {
   if (disposed) return;
   const data = state.engineering;
+  if (singlePageEngineering() && singlePageSections.has(data.view)) data.view = "setup";
   const select = dom.querySelector("#project-select");
   select.replaceChildren();
   for (const project of data.projects) {
@@ -324,6 +360,8 @@ function renderEngineering() {
   };
   ui?.updateProjectSetup?.({
     business:callbacks.context?.business, patrolUdpSimulation:callbacks.context?.patrolUdpSimulation, actorUserId:state.session?.user?.userId,
+    singlePage:singlePageEngineering(), refreshVersion:data.setupExternalVersion||0,
+    publicationPhase:data.flow.phase,
     project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,revisionId:data.channelRevisionId,csrfToken:state.csrfToken,epoch,
     visible:data.view==='setup'&&currentPath==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
     locked:flowLocked||data.creatingDraft||Object.entries(data.pendingSources).some(([key,value])=>key!=='setup'&&value),setupNavigationLocked:firstSetupLocked(),directoryMessage:data.message,
@@ -342,8 +380,8 @@ function renderEngineering() {
       dom.querySelector('#publication-create-revision').value=result.revisionId;dom.querySelector('#draft-create-id').value=result.revisionId;
       data.flow.phase='idle';data.flow.message='';data.flow.review=null;clearPublicationSource();renderEngineering();
     },
-    onAdvanced:view=>{if(!current()||!canSelectEngineeringView(view))return;data.view=view;renderEngineering();},
-    onPublicationRecovery:()=>{if(!current()||data.flow.phase!=='unknown'||!canSelectEngineeringView('publication'))return;data.view='publication';renderEngineering();},
+    onAdvanced:view=>{if(!current()||!canSelectEngineeringView(view))return;data.view=view;renderEngineering();if(singlePageEngineering())openInlineSection(view);},
+    onPublicationRecovery:()=>{if(!current()||data.flow.phase!=='unknown'||!canSelectEngineeringView('publication'))return;data.view='publication';renderEngineering();if(singlePageEngineering())openInlineSection('publication');},
     onPublish:()=>{if(!current())return;data.view='publication';renderEngineering();void prepareSimplePublication();},
     onGenerateAndRun:revisionId=>{
       // The initiating click explicitly requests activation. Wait for the setup
@@ -382,6 +420,9 @@ function renderEngineering() {
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'publication');},
     onCommitted:value=>{if(current()&&value.status==='ready')void loadProjects(false);}});
   ui?.updateAcquisition({
+    singlePage:singlePageEngineering(),
+    inlineLocked:singlePageEngineering()&&Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="acquisition"&&pending),
+    onPublish:()=>{if(!data.pendingEdits&&!simpleFlowLocked()){void prepareSimplePublication();}},
     channel: {...commonContext, revisionId: data.channelRevisionId,
       refreshVersion: data.channelRefreshVersion, onChanged: revisionId => changed('channel', revisionId)},
     point: {...commonContext, revisionId: data.pointRevisionId,
@@ -393,8 +434,8 @@ function renderEngineering() {
   ui?.updateAlarms?.({...commonContext, revisionId: data.alarmRevisionId,
     refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
     onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
-  ui?.updateForwarding?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
-    refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
+  ui?.updateForwarding?.({...commonContext, editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
+    refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding" || (singlePageEngineering() && data.view === "setup" && !!data.forwardingRevisionId),
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
   ui?.updateControl?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,
     refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
@@ -819,6 +860,7 @@ async function findDraftRevision() {
 
 function draftChanged(source, revisionId, options = {}) {
   const data = state.engineering;
+  data.setupExternalVersion=(data.setupExternalVersion||0)+1;
   if (!options.reconciled && !data.savedChangeKinds.includes(source)) data.savedChangeKinds.push(source);
   data.editingMessage = options.reconciled ? "已核对当前草稿，请重新检查后发布。" : "修改已保存，发布后生效。";
   if (data.flow.review) cancelSimpleReview(false);
@@ -1278,7 +1320,7 @@ async function selectEngineeringDraft(draft) {
     if (verified.basedOnRevisionId !== (project?.activeRevisionId ?? null)) throw Error("此编辑版本的发布基线已变化，请重新选择。");
     adoptEngineeringDraft(verified);
     data.browsingPublished = false;data.editingRequested = true;
-    data.view = data.targetView||"acquisition";
+    data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition');
   } catch (error) {if (data === state.engineering) flowFailure(error, "编辑版本核验失败。");}
   finally {if (data === state.engineering) {data.creatingDraft = false; renderEngineering();}}
 }
@@ -1287,11 +1329,11 @@ async function startSimpleEditing() {
   const data = state.engineering;
   if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || simpleFlowLocked(data)) return;
   data.browsingPublished = false; data.editingRequested = true;
-  if (data.channelRevisionId) {data.view = data.targetView||'acquisition';renderEngineering();return;}
+  if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition');renderEngineering();return;}
   data.view = 'acquisition';
   await discoverEngineeringDrafts();
   if (data !== state.engineering) return;
-  if (data.channelRevisionId) {data.view = data.targetView||"acquisition"; renderEngineering(); return;}
+  if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition'); renderEngineering(); return;}
   if (!data.draftsLoaded) return;
   if (data.draftCandidates.length || data.draftNext) {renderEngineering(); return;}
   const client = simpleClient(); if (!client) return;
@@ -1300,7 +1342,7 @@ async function startSimpleEditing() {
   try {
     const draft = await client.createDraft(project);
     adoptEngineeringDraft(draft);
-    data.view = data.targetView||"acquisition";
+    data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition');
     data.draftsLoaded = false;
     void loadProjects(false);
   } catch (error) {
@@ -1332,7 +1374,9 @@ function resetSimpleScope() {
 function cancelSimpleReview(returnToEditing = true) {
   const data = state.engineering;
   if (returnToEditing && data.flow.phase === 'completed' && !data.channelRevisionId) {
-    data.browsingPublished=true;data.view='overview';renderEngineering();return;
+    data.browsingPublished=true;data.view=singlePageEngineering()?'setup':'overview';
+    if(singlePageEngineering()){data.flow.phase='idle';data.flow.message='';}
+    renderEngineering();return;
   }
   if (["submitting", "publishing", "waiting", "unknown"].includes(data.flow.phase)) {
     if (returnToEditing) {data.view = "acquisition"; renderEngineering();}
@@ -1624,8 +1668,9 @@ function renderSimpleEngineering() {
   confirm.disabled = flow.phase !== "review" || !flow.review || data.pendingEdits;
   confirm.textContent = flow.review?.activationRequired ? "确认首次启用并发布" : "确认发布";
   const cancel=dom.querySelector("#publication-flow-cancel");
+  cancel.hidden=singlePageEngineering()&&["preparing","submitting","publishing","waiting","unknown"].includes(flow.phase);
   cancel.disabled = ["preparing", "submitting"].includes(flow.phase);
-  cancel.textContent=flow.phase==='completed'&&!data.channelRevisionId?'返回工程概况':'返回编辑';
+  cancel.textContent=singlePageEngineering()?'收起发布详情':flow.phase==='completed'&&!data.channelRevisionId?'返回工程概况':'返回编辑';
   if (flow.review) {
     const summary = dom.querySelector("#publication-flow-summary"); summary.replaceChildren();
     const add = text => {const paragraph = document.createElement("p"); paragraph.textContent = text; summary.append(paragraph);};
@@ -2347,7 +2392,7 @@ function renderRoute() {
   const workspaceAllowed = currentPath === '/engineering' ? activeModules.has('configuration')
     : currentPath === '/ops' ? ['monitoring','equipment','screens','alarms','history','control'].some(name=>activeModules.has(name))
       : currentPath === '/diagnostics' && ['identity','pointDiagnostics'].some(name=>activeModules.has(name));
-  if (navigationSlot && engineeringSidebar) engineeringSidebar.hidden = currentPath !== '/engineering' || !workspaceAllowed;
+  if (navigationSlot && engineeringSidebar) engineeringSidebar.hidden = currentPath !== '/engineering' || !workspaceAllowed || (singlePageEngineering() && singlePageSections.has(state.engineering.view));
   dom.querySelector('#scada-capability-unavailable').hidden = workspaceAllowed;
   dom.querySelector('#workspace-panel').hidden = !workspaceAllowed;
   if (!workspaceAllowed) return;
@@ -2637,6 +2682,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
       state.opsView = Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
     for (const [view, capability] of Object.entries(opsCapabilities))
       dom.querySelector(`#ops-tab-${view}`).hidden = !activeModules.has(capability);
+    dom.querySelector('.ops-tabs').hidden = Object.values(opsCapabilities).filter(capability => activeModules.has(capability)).length < 2;
     renderRoute();
   }
   function deactivate() {

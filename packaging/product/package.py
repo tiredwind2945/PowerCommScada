@@ -24,7 +24,7 @@ SYSTEM_LIBRARIES = frozenset({
     "libresolv.so.2", "libutil.so.1", "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1",
 })
 MINIMUM_FILES = {
-    "Forward": {"bin/powercomm-forwarderd", "bin/powercomm-launch", "web/index.html",
+    "Forward": {"bin/powercomm-forwarderd", "bin/powercomm-launch",
                 "plugins/sqldrivers/libqsqlite.so", "plugins/tls/libqopensslbackend.so",
                 "bin/powercomm-product-runtime-probe"},
     "Scada": {"bin/powercommscada-server", "bin/powercomm-scada-launch",
@@ -245,7 +245,7 @@ def verify_package(root: Path, check_runtime: bool = True, components=None) -> d
         raise ValueError("Invalid source manifest digest")
     build = manifest.get("build", {})
     if (not isinstance(build, dict) or type(build.get("layoutVersion")) is not int
-            or build.get("layoutVersion") != 1 or not isinstance(build.get("configuration"), str)
+            or build.get("layoutVersion") not in {1, 2} or not isinstance(build.get("configuration"), str)
             or build.get("configuration") not in {
             "Debug", "Release", "RelWithDebInfo", "MinSizeRel"}):
         raise ValueError("Unsupported build layout or configuration")
@@ -261,6 +261,8 @@ def verify_package(root: Path, check_runtime: bool = True, components=None) -> d
         raise ValueError("Required-file inventory differs from package components")
     for name, item in files.items():
         relative = safe_relative(name)
+        if build["layoutVersion"] == 2 and name.startswith("web/"):
+            raise ValueError("Unified deployment must not contain a second management Web")
         if str(relative) == "manifest.json" or not isinstance(item, dict):
             raise ValueError("Invalid package file inventory")
         owners = item.get("components")
@@ -300,7 +302,7 @@ def verify_package(root: Path, check_runtime: bool = True, components=None) -> d
     if "webHostContractVersion" in build:
         if build["webHostContractVersion"] != "1":
             raise ValueError("Unsupported Web host contract")
-        if "Forward" in manifest["components"]:
+        if build["layoutVersion"] == 1 and "Forward" in manifest["components"]:
             verify_web_resources(root)
     if check_runtime:
         verify_runtime(root, manifest, selected)

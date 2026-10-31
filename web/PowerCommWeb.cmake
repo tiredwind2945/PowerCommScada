@@ -18,7 +18,6 @@ add_custom_command(OUTPUT "${POWERCOMM_WEB_OUTPUT}/dependencies.stamp"
     DEPENDS "${POWERCOMM_WEB_ROOT}/package.json" "${POWERCOMM_WEB_ROOT}/package-lock.json" ${_powercomm_web_shared_manifests}
     VERBATIM)
 add_custom_command(OUTPUT "${POWERCOMM_WEB_OUTPUT}/build.stamp"
-    "${POWERCOMM_WEB_OUTPUT}/forward/index.html" "${POWERCOMM_WEB_OUTPUT}/forward/web-build.json"
     "${POWERCOMM_WEB_OUTPUT}/scada/index.html" "${POWERCOMM_WEB_OUTPUT}/scada/web-build.json"
     "${POWERCOMM_WEB_OUTPUT}/powercomm_web.qrc"
     COMMAND "${POWERCOMM_WEB_NPM_EXECUTABLE}" run build -- --outDir "${POWERCOMM_WEB_OUTPUT}"

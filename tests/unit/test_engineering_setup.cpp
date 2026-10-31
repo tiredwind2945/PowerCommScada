@@ -77,6 +77,15 @@ private slots:
         f["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw+QByteArray(" "),QCryptographicHash::Sha256).toHex());f["contentBase64"]=QString::fromLatin1((raw+QByteArray(" ")).toBase64());replaceFiles(s,{f});
         const auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"AUTO_IDENTITY_SOURCE_CHANGED"));
     }
+    void monitorIndexesAreOptionalExplicitAndValidated() {
+        auto s=snapshot();replaceFiles(s,{upload("sourcePointId,name,typeId,ioa,monitorIndex\na,A,1,1,0\nb,B,13,2,77\n")});
+        auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
+        const auto rows=plan.report["candidates"].toArray();QCOMPARE(rows[0].toObject()["monitorIndex"].toInt(-1),0);QCOMPARE(rows[1].toObject()["monitorIndex"].toInt(-1),77);
+        replaceFiles(s,{upload("sourcePointId,name,typeId,ioa,monitorIndex\na,A,1,1,7\nb,B,13,2,7\n")});
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"MONITOR_INDEX_DUPLICATE"));
+        replaceFiles(s,{upload("sourcePointId,name,typeId,ioa,monitorIndex\na,A,1,1,65536\n")});
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"MONITOR_INDEX_INVALID"));
+    }
     void missingNodeIsReportedOncePerChannel() {
         auto s=snapshot();auto f=upload("sourcePointId,name,typeId,ioa\na,A,1,1\nb,B,1,2\n");replaceFiles(s,{f});
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["nodeId"]="";sources[0]=source;input["sources"]=sources;s.setup.setupJson=encoded(input);

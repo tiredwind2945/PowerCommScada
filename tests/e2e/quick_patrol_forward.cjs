@@ -18,6 +18,7 @@ async function main(){
   assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION,'1');
   const password=randomBytes(24).toString('base64url');let info,fixture,browser,receiver,receiverPort,fixtureErrors='',succeeded=false;
   const automatic=process.env.POWERCOMMSCADA_PATROL_AUTO==='1';
+  const repeat=process.env.POWERCOMMSCADA_PATROL_EDIT==='1';
   const received=[],receiverErrors=[],sockets=new Set();
   const proxy=tls.createServer(socket=>{if(!info)return socket.destroy();const upstream=net.connect(info.httpPort,'127.0.0.1');for(const s of [socket,upstream]){sockets.add(s);s.on('error',()=>{socket.destroy();upstream.destroy();});s.on('close',()=>sockets.delete(s));}socket.pipe(upstream).pipe(socket);});
   proxy.on('tlsClientError',()=>{});await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
@@ -54,9 +55,10 @@ async function main(){
     const pointCount=process.env.POWERCOMMSCADA_PATROL_MANY_POINTS==='1'?1252:2;
     const extraRows=Array.from({length:pointCount-2},(_,i)=>`extra-${String(i).padStart(4,'0')},模拟点${i},single_point,${3000+i},1\n`).join('');
     const goodFile={name:'simulated.csv',mimeType:'text/csv',buffer:Buffer.from('sourcePointId,name,type,ioa,typeId\nsim-status,模拟开关,single_point,1001,1\nsim-analog,模拟温度,analog,2001,13\n'+extraRows)};
+    if(repeat)goodFile.buffer=Buffer.from('sourcePointId,name,type,ioa,typeId,monitorIndex\nsim-status,模拟开关,single_point,1001,1,0\nsim-analog,模拟温度,analog,2001,13,77\n');
     if(!automatic){
       await setup.getByLabel('装置 1 的点表').setInputFiles({name:'unsupported.csv',mimeType:'text/csv',buffer:Buffer.from('sourcePointId,name,type,ioa,typeId\ndouble-status,双点状态,double_point,1001,3\n')});
-      await page.getByRole('button',{name:'一键生成并运行'}).click();
+      await page.getByRole('button',{name:'发布并运行'}).click();
       await page.getByText(/不支持快捷转发/).first().waitFor({timeout:60000});
       assert.equal(requests.filter(x=>x.path==='/api/v1/engineering/generate').length,0,'unsupported type must not generate a draft');
       assert.equal(await page.locator('#engineering-nav-acquisition').isDisabled(),true,'saving incomplete setup does not unlock navigation');
@@ -74,11 +76,12 @@ async function main(){
       await setup.getByLabel('替换 unsupported.csv').setInputFiles(goodFile);
       console.log('PASS: unsupported double point is rejected before generating the collection draft');
     }else await setup.getByLabel('装置 1 的点表').setInputFiles(goodFile);
+    if(process.env.POWERCOMMSCADA_UNIFIED_SCREENSHOT){const target=path.resolve(process.env.POWERCOMMSCADA_UNIFIED_SCREENSHOT);fs.mkdirSync(path.dirname(target),{recursive:true});await page.screenshot({path:target,fullPage:true});}
     const saving=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/forwarding/draft'&&r.request().method()==='PUT',{timeout:90000});
     const offlineFirst=process.env.POWERCOMMSCADA_PATROL_OFFLINE_FIRST==='1';
     if(offlineFirst) await control('device-stop');
-    await page.getByRole('button',{name:automatic?'生成并浏览':'一键生成并运行'}).click();
-    let statusMonitor=1,analogMonitor=2,station=automatic?0:7;
+    await page.getByRole('button',{name:automatic?'生成并浏览':'发布并运行'}).click();
+    let statusMonitor=repeat?0:1,analogMonitor=repeat?77:2,station=automatic?0:7;
     const saved=await saving;
     if(saved.status()!==200){const details={status:saved.status(),body:await saved.text(),fixture:await control('status'),logs:{}};for(const key of ['scadaLog','forwardLog'])if(info[key]&&fs.existsSync(info[key]))details.logs[key]=fs.readFileSync(info[key],'utf8').split('\n').slice(-150).join('\n');console.error('Forwarding save diagnostics:',JSON.stringify(details));if(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE)fs.writeFileSync(process.env.POWERCOMMSCADA_PATROL_FAILURE_EVIDENCE,JSON.stringify(details,null,2)+'\n',{flag:'wx',mode:0o600});throw Error(`forwarding draft save failed: ${saved.status()}`);}
     const savedRequest=saved.request().postDataJSON(),savedDestination=savedRequest.configuration.destinations[0];
@@ -95,7 +98,7 @@ async function main(){
       await until(async()=>await page.locator('#publication-flow-confirm').isVisible()&&await page.locator('#publication-flow-confirm').isEnabled(),'publication review',60000);
       await page.locator('#publication-flow-confirm').click();
     }else {
-      assert.equal(indexOf('模拟开关'),1);assert.equal(indexOf('模拟温度'),2);
+      assert.equal(indexOf('模拟开关'),statusMonitor);assert.equal(indexOf('模拟温度'),analogMonitor);
     }
     try {await until(async()=>(await page.locator('#publication-flow-status').textContent()).includes('发布完成'),'publication confirmed',60000);}
     catch(error) {
@@ -147,6 +150,34 @@ async function main(){
     await control('update',{value:true});await until(()=>received.some(x=>x.status==='received'&&x.station===station&&x.monitor===statusMonitor&&x.type==='status'&&x.value==='合'),'patrol UDP point value',30000);
     await control('update',{ioa:2001,value:12.25});await until(()=>received.some(x=>x.status==='received'&&x.station===station&&x.monitor===analogMonitor&&x.type==='analog'&&x.value==='12.250000'),'patrol UDP analog value',30000);
     assert.equal(received.filter(x=>x.status==='rejected').length,0);assert.deepEqual(errors,[]);assert.equal(requests.filter(x=>x.method==='PUT'&&x.path==='/api/v1/forwarding/draft').length,1,'only one forwarding save');assert.equal(requests.filter(x=>x.method==='POST'&&x.path==='/api/v1/publication-tasks/dispatch').length,1,'only one dispatch');succeeded=true;
+    if(repeat){
+      await page.getByRole('link',{name:'工程配置',exact:true}).click();
+      await page.locator('#publication-flow-cancel').click();
+      await page.getByRole('button',{name:'开始编辑',exact:true}).click();
+      await page.getByRole('button',{name:'返回资料配置',exact:true}).click();
+      assert.equal(await setup.getByLabel('接收端 IP 地址').inputValue(),'127.0.0.1');
+      await setup.getByText('接收端高级设置').click();
+      assert.equal(await setup.getByLabel('报文站号').inputValue(),'7');
+      await setup.getByLabel('报文站号').fill('8');
+      await setup.getByLabel('替换 simulated.csv').setInputFiles({name:'reordered.csv',mimeType:'text/csv',buffer:Buffer.from('sourcePointId,name,type,ioa,typeId\nsim-analog,模拟温度,analog,2001,13\nsim-status,模拟开关,single_point,1001,1\n')});
+      const nextSave=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/forwarding/draft'&&r.request().method()==='PUT',{timeout:90000});
+      await page.getByRole('button',{name:'发布并运行',exact:true}).click();
+      const next=await nextSave;assert.equal(next.status(),200,await next.text());
+      const updated=next.request().postDataJSON();
+      assert.notEqual(updated.revisionId,savedRequest.revisionId);
+      assert.deepEqual(updated.configuration.mappings,config.mappings,'reordered table must preserve point, mapping and monitor identities');
+      assert.equal(updated.configuration.destinations[0].destinationId,config.destinations[0].destinationId);
+      await until(async()=>await page.locator('#publication-task-id').inputValue()!==publicationId&&(await page.locator('#publication-flow-status').innerText()).includes('发布完成'),'second publication',60000);
+      const active=await (await context.request.get(`${origin}/api/v1/forwarding/published?projectId=default-project`)).json();
+      assert.equal(active.revisionId,updated.revisionId);assert.equal(active.configuration.destinations[0].udpSender.stationId,8);
+      await until(async()=>(await control('status')).clients===1,'reconfigured simulator');
+      await control('update',{value:false});await until(()=>received.some(x=>x.station===8&&x.monitor===0&&x.value==='分'),'updated status route');
+      await control('update',{ioa:2001,value:17.5});await until(()=>received.some(x=>x.station===8&&x.monitor===77&&x.value==='17.500000'),'updated analog route');
+      assert.equal(requests.filter(x=>x.method==='PUT'&&x.path==='/api/v1/forwarding/draft').length,2);
+      assert.equal(requests.filter(x=>x.method==='POST'&&x.path==='/api/v1/publication-tasks/dispatch').length,2);
+      assert.deepEqual(errors,[]);
+      console.log('PASS: same entry edits inherited project, reads receiver settings, preserves indexes 0/77 across row reorder, republishes and receives new UDP values');
+    }
     console.log('PASS: real center quick page → generated configuration → publication → simulated IEC104 value → separate local UDP receiver');
     console.log(JSON.stringify({station,monitors:[statusMonitor,analogMonitor],points:pointCount,datagrams:received.length,receiverPort,source:'local IEC104 simulator',samples:received.filter(x=>x.status==='received')}));
   } finally {

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1",
+  "webContractVersion": "1",
+  "hostKind": "forwardLocal",
+  "modules": [
+    "configuration"
+  ],
+  "documentRoutes": [
+    "/"
+  ],
+  "assets": [
+    {
+      "url": "/index.html",
+      "mimeType": "text/html; charset=utf-8",
+      "sha256": "77fcfcd0b4966a2c448607ddf8c21330f6a54d352dfaa3dce13ab37c4f3bc9a8"
+    }
+  ]
+}

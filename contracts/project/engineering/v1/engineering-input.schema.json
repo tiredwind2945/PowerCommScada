@@ -148,6 +148,11 @@
               "type": "integer",
               "minimum": -1,
               "maximum": 63
+            },
+            "monitorIndex": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 63
             }
           }
         },
@@ -239,6 +244,10 @@
               "type": "string",
               "maxLength": 256,
               "minLength": 0
+            },
+            "monitorIndex": {
+              "type": "string",
+              "maxLength": 1024
             }
           }
         },
@@ -430,6 +439,11 @@
               "type": "integer",
               "minimum": -1,
               "maximum": 63
+            },
+            "monitorIndex": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 63
             }
           }
         },
@@ -521,6 +535,10 @@
               "type": "string",
               "maxLength": 256,
               "minLength": 0
+            },
+            "monitorIndex": {
+              "type": "string",
+              "maxLength": 1024
             }
           }
         },

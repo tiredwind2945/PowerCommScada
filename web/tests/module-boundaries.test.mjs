@@ -37,3 +37,8 @@ test('shared equipment modules have no dependency on business pages or workspace
       source);
   }
 });
+
+test('unified product graph excludes every retired local management page',()=>{
+  for(const source of ['hosts/forward/ForwardWorkspace.jsx','forward/src/features/management/ManagementWorkspace.jsx','forward/src/api/management.js'])
+    assert.throws(()=>assertProductionModules('scada',[source]),/Retired local/);
+});

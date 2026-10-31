@@ -23,6 +23,12 @@ export function ScadaAcquisition({context}) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending, context.onPendingChange]);
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
+  if (context.singlePage) return <section aria-label="点位维护">
+    <p>这里修改当前工程的点位和输入绑定。保存后仍需发布；重新导入点表时会检查与人工修改的差异。</p>
+    <ScadaPoints context={{...context.point, editable:context.point.editable && !context.inlineLocked && !bindingEditing}} embedded onEditorChange={setPointEditing}/>
+    <details><summary>输入绑定</summary><ScadaBindings context={{...context.binding,editable:context.binding.editable && !context.inlineLocked && !pointEditing}} embedded onEditorChange={setBindingEditing}/></details>
+    <button type="button" disabled={pending || context.inlineLocked || !context.point.editable} onClick={context.onPublish}>检查并发布已保存的点位修改</button>
+  </section>;
   return <AcquisitionPage className="pc-acquisition-management" headingClassName="eg-page-heading"
     ready={hasEditingVersion} pending={pending} editingNotice={context.editingNotice}
     contextSummary={`工程 ${context.channel.projectId || '未选择'} · ${hasEditingVersion?'编辑版本 '+context.channel.revisionId:'未选择编辑版本'}`}

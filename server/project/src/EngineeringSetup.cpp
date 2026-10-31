@@ -21,7 +21,7 @@ bool number(const QJsonValue &v,int maximum,int minimum=0) {
 }
 bool identifier(const QJsonValue &v) {return v.isString()&&equipment::isEquipmentIdentifier(v.toString());}
 const QSet<QString> columns={"sourcePointId","pointId","name","type","ioa","typeId","unit","equipmentCode",
-    "equipmentName","category","propertyCode","stationCode","stationName","remoteAddress","port","commonAddress","nodeId"};
+    "equipmentName","category","propertyCode","stationCode","stationName","remoteAddress","port","commonAddress","nodeId","monitorIndex"};
 bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,qsizetype &pdfBytes,QString *error) {
     if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"},{"ioaStart","dataEndRow","autoRecognize"})
         || !identifier(o.value("fileId"))||ids.contains(o.value("fileId").toString())

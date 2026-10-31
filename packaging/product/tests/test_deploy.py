@@ -15,7 +15,7 @@ class DeployTests(unittest.TestCase):
         self.directory=Path(self.temporary.name)
 
     def test_scene_role_matrix_and_plan_are_read_only(self):
-        expected={('forward','standalone'):['Forward'],('auxiliary','combined'):['Forward','Scada'],
+        expected={('forward','combined'):['Forward','Scada'],('auxiliary','combined'):['Forward','Scada'],
                   ('central','center'):['Scada'],('central','node'):['Forward']}
         for (scenario,role),components in expected.items():
             plan=deploy.scenario_plan(scenario,role,prefix=self.directory/'p',config_dir=self.directory/'c',data_dir=self.directory/'d')
@@ -26,7 +26,7 @@ class DeployTests(unittest.TestCase):
             self.assertTrue(all(item['action']=='install-reference' and not item['startsService']
                                 for item in plan['serviceActions']))
         self.assertEqual(list(self.directory.iterdir()),[])
-        with self.assertRaises(ValueError): deploy.scenario_plan('forward','node')
+        with self.assertRaises(ValueError): deploy.scenario_plan('forward','standalone')
         with self.assertRaises(ValueError): deploy.scenario_plan('central','standalone')
 
     def test_selective_center_install_has_no_forward_files_or_configuration(self):
@@ -41,15 +41,22 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(set(record['configRefs']),{'scada','scadaSecrets'})
         self.assertTrue(manifest['sourceManifestSha256'])
 
-    def test_forward_install_has_local_management_credential_without_database(self):
-        record,release=install_fixture(self.directory,'forward','standalone')
-        self.assertFalse((release/'bin/powercommscada-server').exists())
+    def test_forward_combined_install_has_one_entry_and_scoped_local_node(self):
+        record,release=install_fixture(self.directory,'forward','combined')
+        self.assertEqual(record['schemaVersion'],2)
+        self.assertTrue((release/'bin/powercommscada-server').exists())
+        self.assertFalse((release/'web').exists())
         config=json.loads(Path(record['configRefs']['forward']).read_text())
-        token=Path(config['managementTokenFile'])
-        self.assertEqual(token.stat().st_mode&0o777,0o600)
-        self.assertGreater(len(token.read_text().strip()),32)
-        self.assertNotIn('scadaSecrets',record['configRefs'])
-        self.assertNotIn(token.read_text().strip(),json.dumps(record))
+        center=json.loads(Path(record['configRefs']['scada']).read_text())
+        self.assertEqual(config['mode'],'managed')
+        self.assertNotIn('managementTokenFile',config)
+        self.assertTrue(config['allowFirstActivation'])
+        self.assertEqual(center['businessPresentation'],'forward')
+        registration=center['forwardIngress']['registrations'][0]
+        self.assertEqual(registration['projectIds'],['default-project'])
+        self.assertEqual(registration['nodeId'],config['nodeId'])
+        for key in ('caFile','certificateFile','privateKeyFile'):
+            self.assertEqual(Path(config['scada'][key]).stat().st_mode&0o777,0o600)
 
     def test_install_does_not_overwrite_existing_deployment_or_data(self):
         record,_=install_fixture(self.directory)
@@ -104,7 +111,7 @@ class DeployTests(unittest.TestCase):
         manifest.update(bundledLibraries=['libforward.so','libscada.so','libshared.so'],
                         runtimeProbe={'Forward':'forward evidence','Scada':'scada evidence'})
         (source/'manifest.json').write_text(json.dumps(manifest))
-        plan=deploy.scenario_plan('forward',prefix=self.directory/'prefix',config_dir=self.directory/'config',data_dir=self.directory/'data')
+        plan=deploy.scenario_plan('forward','node',prefix=self.directory/'prefix',config_dir=self.directory/'config',data_dir=self.directory/'data')
         record=deploy.install_package(source,plan,check_runtime=False)
         selected=package.load_json_object((Path(record['prefix'])/'current').resolve()/'manifest.json')
         self.assertNotIn('libscada.so',selected['bundledLibraries'])

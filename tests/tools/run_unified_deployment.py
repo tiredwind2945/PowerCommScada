@@ -378,126 +378,6 @@ class Acceptance:
         path.write_text(json.dumps(value, indent=2) + "\n")
         path.chmod(0o600)
 
-    def standalone(self):
-        key = "forward-standalone"
-        record, _ = self.installations[key]
-        port = available_port()
-        self.configure_json(record["configRefs"]["forward"], lambda value: value.update(managementPort=port))
-        token = Path(Path(record["dataDir"]) / "forward/management.token").read_text().strip()
-        self.secret_values.add(token)
-        self.cli(key, "start")
-        self.running(key)
-        config = forward_api(port, token, "/api/v1/config")
-        draft = forward_api(port, token, "/api/v1/config/draft", "PUT",
-                            {"expectedRevision": config["draftRevision"], "project": config["project"]})
-        revision = draft["draftRevision"]
-        validated = forward_api(port, token, "/api/v1/config/validate", "POST", {"revision": revision})
-        assert validated["valid"] and validated["revision"] == revision
-        current = forward_api(port, token, "/api/v1/system")
-        operation = forward_api(port, token, "/api/v1/config/apply", "POST",
-                                {"revision": revision, "expectedActiveRevision": current["activeRevision"]}, expected=202)
-        deadline = time.monotonic() + 40
-        while time.monotonic() < deadline:
-            result = forward_api(port, token, "/api/v1/operations/" + operation["operationId"])
-            if result["state"] != "running":
-                assert result["state"] == "succeeded", "Empty standalone project apply failed"
-                break
-            time.sleep(0.1)
-        else:
-            raise RuntimeError("Standalone apply timed out")
-        assert forward_api(port, token, "/api/v1/system")["activeRevision"] == revision
-        self.stopped(key)
-        self.cli(key, "start")
-        self.running(key)
-        assert forward_api(port, token, "/api/v1/system")["activeRevision"] == revision
-        self.standalone_forwarding(key, port, token, revision)
-        self.stopped(key)
-        self.report["roles"][key].update(runtimeLifecyclePassed=True, emptyDraftSaveValidateApply=True,
-                                         appliedRevisionRestoredAfterRestart=True, databaseRequired=False)
-        self.flush()
-
-    def standalone_forwarding(self, key, port, token, active_revision):
-        # Reuse the existing real loopback IEC104 peer, not mocked application state.
-        directory = ROOT / "tests/forward"
-        if str(directory) not in sys.path:
-            sys.path.insert(0, str(directory))
-        from forward_policy_api_test import Source
-        source = None
-        receiver = None
-        try:
-            source = Source()
-            receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            receiver.bind(("127.0.0.1", 0))
-            receiver.settimeout(0.2)
-            preview = forward_api(port, token, "/api/v1/config/iec104-preview", "POST", {
-                "remoteAddress": "127.0.0.1", "remotePort": source.port, "remoteCommonAddress": 1,
-                "listenAddress": "127.0.0.1", "listenPort": available_port(), "localCommonAddress": 1,
-                "pointsCsv": "id,name,type,inputIoa,outputIoa\np,Standalone measurement,13,1,1001\n"})
-            project = preview["project"]
-            project["channels"][0]["config"]["automaticGeneralInterrogation"] = False
-            output = next(channel for channel in project["channels"] if channel["id"] == "output")
-            output.update(name="Owned loopback UDP target", protocol=3, role=2, config={
-                "type": "udp-sender", "remoteAddress": "127.0.0.1", "remotePort": receiver.getsockname()[1],
-                "localAddress": "127.0.0.1", "localPort": 0, "payloadProfileId": "powercomm.point.v1",
-                "maximumDatagramBytes": 1400, "batchWindowMs": 1, "maximumPointsPerBatch": 1,
-                "ackMode": 0, "ackTimeoutMs": 1000, "maximumRetries": 2, "maximumPendingBatches": 256})
-            for binding in project["bindings"]:
-                if binding["channelId"] == "output":
-                    binding["address"] = {"type": "udp", "key": "standalone.measurement"}
-            project["forwardRules"][0]["sendPolicy"] = {"mode": "everyUpdate", "durable": False}
-            current = forward_api(port, token, "/api/v1/config")
-            draft = forward_api(port, token, "/api/v1/config/draft", "PUT",
-                                {"expectedRevision": current["draftRevision"], "project": project})
-            revision = draft["draftRevision"]
-            assert forward_api(port, token, "/api/v1/config/validate", "POST", {"revision": revision})["valid"]
-            operation = forward_api(port, token, "/api/v1/config/apply", "POST",
-                                    {"revision": revision, "expectedActiveRevision": active_revision}, expected=202)
-            deadline = time.monotonic() + 40
-            while time.monotonic() < deadline:
-                result = forward_api(port, token, "/api/v1/operations/" + operation["operationId"])
-                if result["state"] != "running":
-                    assert result["state"] == "succeeded", "Standalone IEC104/UDP configuration apply failed"
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError("Standalone IEC104/UDP apply timed out")
-            observed = []
-            for index, value in enumerate((42.5, 84.25)):
-                if index:
-                    self.stopped(key)
-                    self.cli(key, "start")
-                    self.running(key)
-                    assert forward_api(port, token, "/api/v1/system")["activeRevision"] == revision
-                source.send([(value, 0)])
-                deadline = time.monotonic() + 15
-                while time.monotonic() < deadline:
-                    try:
-                        datagram, _ = receiver.recvfrom(65507)
-                    except socket.timeout:
-                        continue
-                    sample = native_udp_sample(datagram)
-                    if sample["value"] == value:
-                        assert sample["key"] == "standalone.measurement"
-                        assert sample["validity"] == 0 and sample["flags"] == 0
-                        assert sample["timestampKind"] == 0, "No source time may be invented for untimed IEC104 input"
-                        observed.append(sample)
-                        break
-                else:
-                    raise RuntimeError("Standalone real IEC104 input did not reach UDP target")
-            assert not source.failures, "Owned IEC104 source failed"
-            self.report["roles"][key]["standaloneForwarding"] = {
-                "input": "real loopback IEC104 type 13 simulator", "output": "native UDP powercomm.point.v1",
-                "valuesBeforeAndAfterRestart": [row["value"] for row in observed],
-                "pointMappingVerified": True, "goodQualityPreserved": True,
-                "missingSourceTimePreserved": True, "appliedRevisionRestored": True,
-                "scadaProcessRequired": False, "businessDatabaseRequired": False}
-            self.flush()
-        finally:
-            if source is not None:
-                source.close()
-            if receiver is not None:
-                receiver.close()
-
     @contextmanager
     def mysql(self):
         mysqld, mysql = shutil.which("mysqld"), shutil.which("mysql")
@@ -573,6 +453,7 @@ class Acceptance:
         with self.mysql() as (mysql_port, password, mysql_client):
             pepper, bootstrap = self.secret(32), self.secret(24)
             combined, combined_release = self.installations["auxiliary-combined"]
+            forwarding, _ = self.installations["forward-combined"]
             center, _ = self.installations["central-center"]
             node, _ = self.installations["central-node"]
             environment = delivery_package.runtime_environment(combined_release)
@@ -629,7 +510,7 @@ class Acceptance:
             self.report["packagedSchema"].update(participants=PARTICIPANT_COUNT, migrationChecksumsVerifiedByCapture=True,
                                                  selectOnlyCaptureAuthenticated=True)
             self.flush()
-            for record in (combined, center):
+            for record in (combined, center, forwarding):
                 http, ingress = available_port(), available_port()
                 def update_scada(value):
                     value["http"] = {"listenAddress": "127.0.0.1", "port": http}
@@ -638,6 +519,9 @@ class Acceptance:
                                     bootstrapInitialPasswordSecretRef="env:POWERCOMMSCADA_BOOTSTRAP_PASSWORD",
                                     allowedOrigins=[f"http://127.0.0.1:{http}"])
                     identity["mysql"]["port"] = mysql_port
+                    if record is forwarding:
+                        value["forwardIngress"]["port"] = ingress
+                        return
                     value["forwardIngress"] = {"enabled": True, "listenAddress": "127.0.0.1", "port": ingress,
                         "caCertificatePath": str(tls / "client.crt"), "serverCertificatePath": str(tls / "server.crt"),
                         "serverPrivateKeyPath": str(tls / "server.key"), "registrations": [{
@@ -649,8 +533,11 @@ class Acceptance:
                                        f"POWERCOMMSCADA_IDENTITY_PEPPER_V1='{pepper}'\n"
                                        f"POWERCOMMSCADA_BOOTSTRAP_PASSWORD='{bootstrap}'\n")
                 secret_file.chmod(0o600)
-                target = combined if record is combined else node
+                target = forwarding if record is forwarding else combined if record is combined else node
                 def update_forward(value):
+                    if record is forwarding:
+                        value["scada"]["port"] = ingress
+                        return
                     value.update(nodeId="acceptance-node", authorityId="acceptance-scada",
                                  machineId="acceptance-machine", allowFirstActivation=True,
                                  scada={"host": "127.0.0.1", "port": ingress, "peerName": "localhost",
@@ -673,6 +560,7 @@ class Acceptance:
                 # No applied snapshot exists and the center is stopped. The
                 # initial managed node must not report ready while disconnected.
                 self.expect_start_rejected("central-node", "offlineFirstActivationRejected")
+                self.lifecycle("forward-combined", pending=True)
                 self.lifecycle("auxiliary-combined", pending=True)
                 self.cli("central-center", "start")
                 self.cli("central-node", "start")
@@ -695,7 +583,7 @@ class Acceptance:
                 self.report["managedStartupScope"] = "Authenticated process readiness and pending first activation; publication/data validated separately by browser loops"
                 self.flush()
             finally:
-                for key in ("central-node", "central-center", "auxiliary-combined"):
+                for key in ("central-node", "central-center", "auxiliary-combined", "forward-combined"):
                     self.cli(key, "stop", check=False)
 
     def browser(self):
@@ -912,10 +800,9 @@ class Acceptance:
         self.report["acceptanceBinariesSha256"] = {str(path.resolve()): sha256_file(path) for path in fixture_binaries if path.is_file()}
         self.flush()
         with self.case("four-role-installation"):
-            for scenario, role in (("forward", "standalone"), ("auxiliary", "combined"),
+            for scenario, role in (("forward", "combined"), ("auxiliary", "combined"),
                                    ("central", "center"), ("central", "node")):
                 self.install(scenario, role)
-            self.standalone()
             self.managed()
             assert len(self.report["roles"]) == 4 and all(role["runtimeLifecyclePassed"] for role in self.report["roles"].values())
         self.browser()

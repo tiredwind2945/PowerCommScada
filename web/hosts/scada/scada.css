@@ -490,3 +490,19 @@
   #scada-engineering-navigation-slot .engineering-navigation button {flex:0 0 auto; width:auto; white-space:nowrap;}
   #scada-engineering-navigation-slot .eg-more-settings {margin:4px 0 0;}
 }
+
+/* The common configuration form owns the day-to-day workflow. */
+.pc-single-engineering #engineering-main {max-width:1180px;margin:0 auto;width:100%;padding:24px 32px;box-sizing:border-box;}
+.pc-single-engineering .engineering-project-bar,
+.pc-single-engineering .eg-review-notice,
+.pc-single-engineering #engineering-work-status,
+.pc-single-engineering #engineering-draft-options {display:none;}
+.pc-single-engineering #engineering-setup-root .project-setup {padding:0;max-width:none;}
+.pc-single-engineering .engineering-inline-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}
+.pc-single-engineering .engineering-inline-details > summary {cursor:pointer;font-weight:600;color:#405770;}
+.pc-single-engineering .engineering-inline-details[open] > summary {margin-bottom:16px;}
+.pc-single-engineering #engineering-publication-view {margin:20px 0;padding:20px;background:#fff;border:1px solid #dce4ee;border-radius:12px;}
+.pc-single-engineering #engineering-forwarding-view > .eg-page-heading {display:none;}
+.eg-app:not(.pc-single-engineering) .engineering-inline-details > summary {display:none;}
+.pc-single-engineering .ps-inline-points > summary {cursor:pointer;font-weight:600;}
+@media(max-width:720px){.pc-single-engineering #engineering-main{padding:16px;}}

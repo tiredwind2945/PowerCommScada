@@ -671,6 +671,11 @@
               },
               "structure": {
                 "$ref": "#/$defs/nameStructure"
+              },
+              "monitorIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               }
             }
           }

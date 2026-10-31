@@ -216,7 +216,7 @@ def main(argv=None) -> int:
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         required = {
             "Forward": ["bin/powercomm-forwarderd", "bin/powercomm-launch", "bin/powercomm-runtime-probe",
-                        "bin/powercomm-product-runtime-probe", "web/index.html", "web/web-build.json", "plugins/sqldrivers/libqsqlite.so",
+                        "bin/powercomm-product-runtime-probe", "plugins/sqldrivers/libqsqlite.so",
                         "plugins/tls/libqopensslbackend.so"],
             "Scada": ["bin/powercommscada-server", "bin/powercomm-scada-launch", "bin/powercomm-product-runtime-probe",
                       "bin/powercommscada-migrate-mysql", "bin/powercommscada-package-capture",
@@ -228,11 +228,11 @@ def main(argv=None) -> int:
         manifest = {
             "schemaVersion": 2, "product": "PowerCommSCADA", "productVersion": versions["Scada"],
             "packageId": f"{versions['Scada']}-{sources['product']['revision'][:12]}-{timestamp}",
-            "build": {"layoutVersion": 1, "webHostContractVersion": "1", "configuration": legacy.cmake_cache(build, "CMAKE_BUILD_TYPE")},
+            "build": {"layoutVersion": 2, "webHostContractVersion": "1", "configuration": legacy.cmake_cache(build, "CMAKE_BUILD_TYPE")},
             "components": list(COMPONENTS), "requiredFiles": required,
             "forwarderVersion": versions["Forward"], "scadaVersion": versions["Scada"],
             "apiVersion": lock["apiVersion"], "webVersion": web["version"],
-            "webIndexSha256": hashlib.sha256((stage / "web/index.html").read_bytes()).hexdigest(),
+            "webIndexSha256": hashlib.sha256((build / "web/scada/index.html").read_bytes()).hexdigest(),
             "createdAt": datetime.now(timezone.utc).isoformat(), "releaseEligible": eligible,
             "releaseBaseline": lock.get("releaseBaseline"), "compatibility": compatibility,
             "sources": sources, "runtimeProbe": runtime,

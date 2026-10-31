@@ -56,7 +56,7 @@ def update_manifest(root):
 def make_package(root: Path):
     root.mkdir(mode=0o755)
     manifest = {'schemaVersion':2,'product':'PowerCommSCADA','productVersion':'0.1.0','packageId':'fixture-1',
-                'build':{'layoutVersion':1,'configuration':'Debug'},'components':['Forward','Scada'],
+                'build':{'layoutVersion':2,'configuration':'Debug'},'components':['Forward','Scada'],
                 'requiredFiles':{name:sorted(files) for name,files in package.MINIMUM_FILES.items()},
                 'sources':{name:{'revision':'1'*40,'dirty':True,'workingDiffSha256':'2'*64}
                            for name in ('product','framework')},

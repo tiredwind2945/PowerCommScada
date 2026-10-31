@@ -82,7 +82,7 @@ def secrets_environment(path: Path) -> dict[str, str]:
 
 def services_for(components, scenario: str) -> dict[str, str]:
     return {component: ("powercomm-scada.service" if component == "Scada" else (
-        "powercomm-forwarder.service" if scenario == "forward" else "powercomm-forwarder-managed.service"))
+        "powercomm-forwarder-managed.service"))
             for component in components}
 
 
@@ -93,7 +93,7 @@ def load_deployment(path: Path) -> tuple[dict, Path, dict]:
                 "prefix", "configDir", "dataDir", "configRefs", "services", "sourceManifestSha256", "installedAt"}
     if set(record) != required:
         raise ValueError("Invalid deployment record fields")
-    if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] != 1
+    if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] != 2
             or record.get("mode") not in {"user", "systemd"}):
         raise ValueError("Unsupported deployment record")
     for key in ("scenario", "role", "packageId", "productVersion", "prefix", "configDir", "dataDir", "installedAt"):
@@ -205,9 +205,7 @@ def configuration(record: dict, component: str) -> dict:
             if any(key in section and type(section[key]) is not bool for key in names):
                 raise ValueError("Configuration switches must be booleans")
     else:
-        if config.get("mode") == "standalone":
-            fields = {"schemaVersion", "mode", "managementAddress", "managementPort", "managementTokenFile"}
-        elif config.get("mode") == "managed":
+        if config.get("mode") == "managed":
             fields = {"schemaVersion", "mode", "nodeId", "authorityId", "machineId", "allowFirstActivation", "scada"}
             if (not isinstance(config.get("scada"), dict)
                     or set(config["scada"]) != {"host", "port", "peerName", "caFile", "certificateFile", "privateKeyFile"}
@@ -249,41 +247,30 @@ def command_environment(record: dict, release: Path, component: str) -> tuple[li
                 private_file(Path(require_text(ingress.get(key), "SCADA TLS credential path")),
                              secret=key == "serverPrivateKeyPath")
         return [str(release / "bin/powercomm-scada-launch"), "-c", record["configRefs"]["scada"]], env
-    expected = "standalone" if record["scenario"] == "forward" else "managed"
+    expected = "managed"
     if config.get("schemaVersion") != 1 or config.get("mode") != expected:
         raise ValueError("Forward configuration mode differs from the installed scenario")
     data = Path(record["dataDir"]) / "forward"
     command = [str(release / "bin/powercomm-launch"), "--data-dir", str(data)]
-    if expected == "standalone":
-        token = private_file(Path(config["managementTokenFile"]), secret=True)
-        address = config.get("managementAddress", "127.0.0.1")
-        if address not in {"127.0.0.1", "::1"}:
-            raise ValueError("Development delivery management must listen on loopback")
-        port = config.get("managementPort", 8080)
-        if type(port) is not int or not 1024 <= port <= 65535:
-            raise ValueError("Invalid management port")
-        command += ["--management-address", address, "--management-port", str(port),
-                    "--management-token-file", str(token), "--web-root", str(release / "web")]
-    else:
-        scada = config.get("scada", {})
-        for key in ("caFile", "certificateFile", "privateKeyFile"):
-            private_file(Path(require_text(scada.get(key), "Forward TLS credential path")),
-                         secret=key == "privateKeyFile")
-        port = scada.get("port")
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise ValueError("Invalid SCADA port")
-        command += ["--managed-snapshot", str(data / "applied.json"),
-                    "--managed-node-id", require_text(config.get("nodeId"), "node ID"),
-                    "--managed-authority-id", require_text(config.get("authorityId"), "authority ID"),
-                    "--managed-machine-id", require_text(config.get("machineId"), "machine ID"),
-                    "--scada-host", require_text(scada.get("host"), "SCADA host"),
-                    "--scada-port", str(port), "--scada-peer-name", require_text(scada.get("peerName"), "SCADA peer name"),
-                    "--scada-ca", scada["caFile"], "--scada-client-cert", scada["certificateFile"],
-                    "--scada-client-key", scada["privateKeyFile"]]
-        if config.get("allowFirstActivation") is True:
-            command.append("--allow-first-activation")
-        elif not (data / "applied.json").is_file():
-            raise ValueError("First managed activation requires explicit allowFirstActivation")
+    scada = config.get("scada", {})
+    for key in ("caFile", "certificateFile", "privateKeyFile"):
+        private_file(Path(require_text(scada.get(key), "Forward TLS credential path")),
+                     secret=key == "privateKeyFile")
+    port = scada.get("port")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Invalid SCADA port")
+    command += ["--managed-snapshot", str(data / "applied.json"),
+                "--managed-node-id", require_text(config.get("nodeId"), "node ID"),
+                "--managed-authority-id", require_text(config.get("authorityId"), "authority ID"),
+                "--managed-machine-id", require_text(config.get("machineId"), "machine ID"),
+                "--scada-host", require_text(scada.get("host"), "SCADA host"),
+                "--scada-port", str(port), "--scada-peer-name", require_text(scada.get("peerName"), "SCADA peer name"),
+                "--scada-ca", scada["caFile"], "--scada-client-cert", scada["certificateFile"],
+                "--scada-client-key", scada["privateKeyFile"]]
+    if config.get("allowFirstActivation") is True:
+        command.append("--allow-first-activation")
+    elif not (data / "applied.json").is_file():
+        raise ValueError("First managed activation requires explicit allowFirstActivation")
     return command, env
 
 
@@ -511,9 +498,9 @@ def status(record: dict) -> dict:
             values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
             running = values.get("ActiveState") == "active" and values.get("SubState") == "running"
             ready = running and values.get("Result") == "success"
-        pending = (component == "Forward" and record["scenario"] != "forward"
+        pending = (component == "Forward"
                    and not (Path(record["dataDir"]) / "forward/applied.json").is_file())
-        if ready and (component == "Scada" or record["scenario"] == "forward"):
+        if ready and component == "Scada":
             ready = probe_http(record, component)
         result["components"][component] = {
             "processRunning": bool(running), "processReady": bool(ready),

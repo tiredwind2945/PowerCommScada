@@ -24,7 +24,7 @@ import forward_policy_api_test as protocol
 
 ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLE = ROOT / '.build/linux/server/forward/powercomm-forwarderd'
-WEB_ROOT = ROOT / '.build/linux/web/forward'
+WEB_ROOT = ROOT / 'tests/forward/web-fixture'
 QUEUE = '/api/v1/forward-queue'
 STORAGE = '/api/v1/storage'
 VALIDATE_OPENAPI = False

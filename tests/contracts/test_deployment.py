@@ -63,10 +63,11 @@ class DeploymentContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.schemas = {path.name: json.loads(path.read_text(encoding="utf-8"))
-                       for path in CONTRACTS.rglob("*.schema.json")}
+                       for path in [*(CONTRACTS / "v1").glob("*.schema.json"), CONTRACTS / "v2/manifest.schema.json"]}
 
     def assert_contract(self, name, value, valid=True):
-        errors = list(Draft202012Validator(self.schemas[name], format_checker=FormatChecker()).iter_errors(value))
+        schema = json.loads((CONTRACTS / "v2/plan.schema.json").read_text()) if name == "plan-v2.schema.json" else self.schemas[name]
+        errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(value))
         if valid:
             self.assertEqual(errors, [], "\n".join(error.message for error in errors))
         else:
@@ -102,7 +103,7 @@ class DeploymentContracts(unittest.TestCase):
     def test_manifest_rejects_legacy_identity_layout_and_unknown_fields(self):
         for key, value in (("schemaVersion", 1), ("product", "PowerCommForwarder"),
                            ("components", []), ("components", ["Forward", "Forward"]),
-                           ("build", {"layoutVersion": 2, "configuration": "Debug"}),
+                           ("build", {"layoutVersion": 3, "configuration": "Debug"}),
                            ("build", {"layoutVersion": True, "configuration": "Debug"}),
                            ("unknownField", "unexpected")):
             with self.subTest(key=key, value=value):
@@ -215,22 +216,22 @@ class DeploymentContracts(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT / "packaging/product"))
         import deploy
-        for scenario, role in (("forward", "standalone"), ("auxiliary", "combined"),
+        for scenario, role in (("forward", "combined"), ("auxiliary", "combined"),
                                ("auxiliary", "center"), ("auxiliary", "node"),
                                ("central", "combined"), ("central", "center"), ("central", "node")):
             for mode in ("user", "systemd"):
                 item = deploy.scenario_plan(scenario, role, mode=mode)
-                self.assert_contract("plan.schema.json", item)
+                self.assert_contract("plan-v2.schema.json", item)
                 item["package"] = {"packageId": "fixture", "sourceManifestSha256": "f" * 64,
                                    "selectedFileCount": 2, "selectedBytes": 1024,
                                    "bundledLibraries": ["libQt6Core.so.6"]}
-                self.assert_contract("plan.schema.json", item)
+                self.assert_contract("plan-v2.schema.json", item)
                 bad = deepcopy(item); bad["serviceActions"][0]["startsService"] = True
-                self.assert_contract("plan.schema.json", bad, False)
+                self.assert_contract("plan-v2.schema.json", bad, False)
                 bad = deepcopy(item); bad["requirements"][item["components"][0]] = []
-                self.assert_contract("plan.schema.json", bad, False)
+                self.assert_contract("plan-v2.schema.json", bad, False)
                 bad = deepcopy(item); bad["package"]["selectedFileCount"] = True
-                self.assert_contract("plan.schema.json", bad, False)
+                self.assert_contract("plan-v2.schema.json", bad, False)
 
     def test_standalone_runtime_configuration_has_only_secret_path(self):
         value = {"schemaVersion": 1, "mode": "standalone", "managementAddress": "127.0.0.1",

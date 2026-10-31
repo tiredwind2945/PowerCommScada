@@ -24,7 +24,7 @@ test('one-click mapping refuses incomplete or duplicate point-table order and ne
     await assert.rejects(generateQuickForwarding(context,settings,candidates,()=>f.client));assert.equal(f.saved.length,0);
   }
   globalThis.sessionStorage=storage();const f=fixture(2);f.client.draft=async()=>({configuration:{destinations:[{}],mappings:[]}});
-  assert.equal((await generateQuickForwarding(context,settings,[],()=>f.client)).status,'existing');assert.equal(f.saved.length,0);
+  await assert.rejects(generateQuickForwarding(context,settings,[],()=>f.client),/高级设置/);assert.equal(f.saved.length,0);
 });
 test('reads all points, writes explicitly confirmed monitor indexes with both version guards',async()=>{globalThis.sessionStorage=storage();const f=fixture();const p=await prepareQuickForwarding(context,()=>f.client);assert.equal(p.points.length,140);await saveQuickForwarding(context,p,settings,p.points.map((_,i)=>i+1000),()=>f.client);const [cfg,cv,rv]=f.saved[0];assert.equal(cv,'0');assert.equal(rv,'3');assert.equal(cfg.destinations[0].udpSender.payloadProfileId,'ev8000.point.v1');assert.equal(cfg.destinations[0].udpSender.stationId,0);assert.equal(cfg.destinations[0].udpSender.missingSourceTime,'sendTime');assert.equal(cfg.mappings[0].udpAddress.monitorIndex,1000);assert.equal(cfg.mappings[1].udpAddress.monitorIndex,1001);assert.equal(cfg.destinations[0].enabled,true);});
 test('protects existing configuration and rejects duplicate indexes',async()=>{globalThis.sessionStorage=storage();const f=fixture(2);f.client.draft=async()=>({configuration:{destinations:[{}],mappings:[]}});assert.equal((await prepareQuickForwarding(context,()=>f.client)).status,'existing');const g=fixture(2),p=await prepareQuickForwarding(context,()=>g.client);await assert.rejects(saveQuickForwarding(context,p,settings,[1,1],()=>g.client),/互不重复/);assert.equal(g.saved.length,0);});
@@ -45,4 +45,29 @@ test('uncertain simulation save is not replayed',async()=>{
   const sim={projectId:'project',nodeId:'node',remoteAddress:'127.0.0.1',remotePort:9300};
   await assert.rejects(generateSimulationForwarding(context,sim,()=>f.client),/结果未知/);
   await assert.rejects(generateSimulationForwarding(context,sim,()=>f.client),/上次转发保存结果/);assert.equal(writes,1);
+});
+
+test('reordered point tables preserve mapping identities, indexes and detailed send settings',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(2);
+  await generateQuickForwarding(context,settings,[{pointId:'p0002',monitorIndex:77},{pointId:'p0001',monitorIndex:0}],()=>f.client);
+  const original=structuredClone(f.saved[0][0]);original.destinations[0].sendPolicy={mode:'periodic',deadband:0,intervalMs:2000,durable:false};
+  f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:original});
+  await generateQuickForwarding(context,{...settings,remoteAddress:'127.0.0.2'},[{pointId:'p0001'},{pointId:'p0002'}],()=>f.client);
+  const updated=f.saved[1][0];assert.deepEqual(updated.mappings,original.mappings);
+  assert.equal(updated.destinations[0].destinationId,original.destinations[0].destinationId);
+  assert.deepEqual(updated.destinations[0].sendPolicy,original.destinations[0].sendPolicy);
+  assert.equal(updated.destinations[0].udpSender.remoteAddress,'127.0.0.2');
+});
+test('explicit indexes reserve their slots before filling missing indexes',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(3);
+  await generateQuickForwarding(context,settings,[{pointId:'p0001'},{pointId:'p0002',monitorIndex:1},{pointId:'p0003',monitorIndex:0}],()=>f.client);
+  assert.deepEqual(f.saved[0][0].mappings.map(m=>m.udpAddress.monitorIndex),[2,1,0]);
+});
+test('changed or colliding explicit indexes and stale scope do not write',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(2);
+  await generateQuickForwarding(context,settings,[{pointId:'p0001',monitorIndex:10},{pointId:'p0002',monitorIndex:20}],()=>f.client);
+  f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:f.saved[0][0]});
+  await assert.rejects(generateQuickForwarding(context,settings,[{pointId:'p0001',monitorIndex:11},{pointId:'p0002'}],()=>f.client),/由 10 变为 11/);
+  await assert.rejects(generateQuickForwarding({...context,isCurrent:()=>false},settings,[{pointId:'p0001'},{pointId:'p0002'}],()=>f.client),/会话已切换/);
+  assert.equal(f.saved.length,1);
 });

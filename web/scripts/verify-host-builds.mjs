@@ -1,9 +1,11 @@
-import {readFile, readdir} from 'node:fs/promises';
+import {readFile, readdir, access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {assertProductionModules} from './module-boundaries.mjs';
 const output = path.resolve(process.argv[2] || 'web/dist');
-for (const host of ['forward','scada']) {
+try {await access(path.join(output,'forward')); throw Error('Obsolete Forward Web artifact is present');}
+catch(error) {if(error.code !== 'ENOENT') throw error;}
+for (const host of ['scada']) {
   const dir = path.join(output, host);
   const info = JSON.parse(await readFile(path.join(dir, 'web-build.json')));
   const graph = JSON.parse(await readFile(path.join(dir, 'module-graph.json')));

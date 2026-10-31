@@ -18,9 +18,9 @@
 
 工程包阶段已落地全实例共同MySQL快照和认证加密捕获/校验本机工具；包含全局身份与NULL工程审计，并以并发提交和真实浏览器数据验证。v31准备增量加入持久任务、32个参与器、显式实例授权和私有密文导入预检；旧v30的31项捕获保持可验证。任务状态与审计同事务，预检成功只达到Staged，报告仍为`commitEligible=false`。SCADA使用OpenSSL3.x Crypto，工具与边界见[实例快照捕获工具](docs/interfaces/实例快照捕获工具.md)、[持久任务](docs/interfaces/持久工程包任务基础.md)和[实例授权](docs/interfaces/实例工程包操作授权.md)。认证源目录、真实MySQL目标共同快照和身份/实体冲突及秘密依赖计划已接入内部复核服务，计划始终不可执行，见[恢复计划与门禁](docs/interfaces/恢复计划与安全门禁.md)。应用屏障、HTTP/任务中心、实际秘密解析/重封装、业务恢复SQL提交和独立激活仍待接入。
 
-2026-10-23 起按 [ADR-0005](docs/architecture/ADR-0005-统一产品构建与场景部署.md) 使用一个产品版本与完整两服务构建，按场景选择 `Forward` / `Scada` 安装组件：转发仅运行独立 Forward，辅控/集控复用同一 SCADA 内核，可同机或按中心/节点角色分机部署。旧两 profile 与产品预设直接移除；仅 Forward 的运行与依赖仍独立，不要求 SCADA 业务数据库。旧 Forward 源码于 2026-10-11 迁入本仓，来源与边界见 [ADR-0003](docs/architecture/ADR-0003-单仓模块化与Forward迁移.md)。历史联调记录保留原日期与环境；本轮范围和实际结果见[验证记录](docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。
+2026-10-31 起按 [ADR-0009](docs/architecture/ADR-0009-统一管理入口与纳管采集部署.md) 使用一个平台管理入口和 Forward、SCADA 两个后台进程。转发、辅控、集控均默认同机 `combined`，也可选 `center` / `node` 分机部署；采集转发管理也使用平台身份和工程数据库。Forward 执行进程保持独立依赖与专用队列，平台停止后已应用采集转发继续运行。旧 standalone 安装不自动转换。
 
-Web 目标为同一应用：采集、点表、转发和通信维护是公共模块，完整 SCADA 加入运行画面、告警、历史等业务页面，独立转发版只装配公共部分。第四阶段首轮采用一个 React 外壳与根依赖锁，一次生成两份静态宿主资源，见 [ADR-0006](docs/architecture/ADR-0006-统一Web宿主与静态装配.md)及 [Web 使用说明](web/README.md)。Forward 令牌与 SCADA 账号会话、草稿/应用与中心发布语义分别适配，能力提示不代替服务端授权。
+Web 只生成平台资源，统一登录、公共导航、工程点表导入、配置与发布；Forward 本地管理页面及第二份静态资源已移除，见 [Web 使用说明](web/README.md)。业务选择不改变授权；草稿、发布、节点实际生效仍分别呈现。
 
 2026-10-13 工程包隔离写入增量：完整认证typed载荷按目标密钥域重封装到独立SQL代次，写后从SQL读回核验，任务/封存/取消/启动中断与审计使用同一事务。v32新增两表和第33个FullBackup参与器；旧source30/31保留对应31/32项范围。Isolated仅表示隔离载荷已存，正式待启用登记、live实体安装、秘密/身份恢复及激活仍未交付，见[SQL隔离接口](docs/interfaces/实例恢复隔离与完成状态.md)和[收口记录](docs/architecture/实施收口顺序与联合验收.md)。
 
@@ -42,7 +42,7 @@ Web 目标为同一应用：采集、点表、转发和通信维护是公共模�
 | `server/forward` | 本仓独立 Forward 服务 | 原采集/映射/转发、本地管理、SQLite 队列与纳管代码迁入，既有能力及验收范围见 `docs/forward` |
 | `PowerCommSCADA` | 统一产品仓库 | 独立 Forward、模块化 SCADA 后端、统一 Web 外壳与宿主资源、共享组件及统一构建/测试 |
 
-完整 SCADA 组合采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。只做转发的现场从统一包中仅安装并运行 Forward；停止或升级 SCADA 不影响独立 Forward 的原始采集/转发。旧 `powercommforwarder` 仓库保留历史，后续构建不需要它。
+完整 SCADA 组合采用 **一个 Forward 进程 + 一个模块化 SCADA 后端进程 + Web 前端资源**。转发场景同样由平台管理纳管 Forward；停止 SCADA 不影响 Forward 已应用的采集/转发。旧 `powercommforwarder` 仓库保留历史，后续构建不需要它。
 
 ## 2. 总体架构
 
@@ -123,7 +123,7 @@ flowchart TB
 | 运行诊断 | 提供日志、队列状态、通信统计和故障信息 |
 | 配置加载 | 校验并加载通道、设备、点位映射及转发规则 |
 
-表中为职责目标，实际能力按 [Forward 专项记录](docs/forward/README.md) 判定；控制默认关闭，尚未验收的功能不因源码迁移成为已交付能力。Forward 保持独立部署能力，只需要通信转发的现场不依赖 SCADA 业务后端。本地管理业务位于 `web/forward`，由 `web/hosts/forward` 接入统一 `web/app` 外壳，复用本仓公共组件；纳管需显式接管，同一实现不维护两份通信内核。
+表中为职责目标，实际能力按 [Forward 专项记录](docs/forward/README.md) 判定；控制默认关闭，尚未验收的功能不因源码迁移成为已交付能力。Forward 可作为独立进程部署在节点上，由平台统一管理；本地 Web 已撤销，同一实现不维护两份通信内核。
 
 ### 3.2 PowerCommSCADA Server
 
@@ -244,7 +244,7 @@ SCADA 管理站点 / 设备等业务模型、画面绑定、告警规则、权�
 
 | 运行模式 | 配置处理方式 |
 | --- | --- |
-| Forward 独立运行 | 本地配置是该节点的权威来源 |
+| 正式纳管 Forward | 平台工程是配置权威，节点只保存已应用运行子集 |
 | SCADA 托管节点 | 正式工程配置权威归 SCADA，Forward 只保存运行子集；关闭独立人机配置写入口，退出纳管须显式解除管理权 |
 
 配置发布应携带版本，Forward 回报实际生效版本及失败原因。凭据等敏感信息与普通工程配置分开管理，不写入仓库或明文运行日志。
@@ -373,7 +373,7 @@ Web 前端静态资源可由后端提供，也可通过单独的 Web 服务或�
 
 ## 11. 技术选型与启动说明
 
-C++17 / Qt6 / QCoreApplication 为服务端基线；生产Web已收敛到共同React/Vite外壳与两个静态宿主，见 ADR-0004/0006；旧原生外壳迁移记录保留历史语境。SCADA 当前实施先闭环 MySQL；KingbaseES/DM 保留统一适配接口并延后，接口存在不代表支持。独立 Forward 保留专用 SQLite，不依赖 SCADA 业务数据库。外部库复用版本、HTTP 入口与发布许可结论仍需按实施门槛确认。
+C++17 / Qt6 / QCoreApplication 为服务端基线；生产Web已收敛到共同 React/Vite 外壳与唯一平台产物，见 ADR-0009；旧原生外壳迁移记录保留历史语境。SCADA 当前实施先闭环 MySQL；KingbaseES/DM 保留统一适配接口并延后，接口存在不代表支持。独立 Forward 保留专用 SQLite，不依赖 SCADA 业务数据库。外部库复用版本、HTTP 入口与发布许可结论仍需按实施门槛确认。
 
 统一构建与部署按 [ADR-0005](docs/architecture/ADR-0005-统一产品构建与场景部署.md)。配置预设为 `linux`、`windows`，始终生成两个独立服务；旧产品预设不保留别名。
 
@@ -392,7 +392,7 @@ ctest --preset linux --output-on-failure
 
 完整构建需要 Qt 6.10、ZLIB、Qt HttpServer、OpenSSL 3.x Crypto 与锁定的外部 Framework/app。仅 Forward 安装继续只带其运行依赖。部署入口见 [packaging](packaging/README.md)，软件清单及场景配置见 [deployment 契约](contracts/deployment/v1/README.md)。首轮支持 Linux 新安装及显式启停，不自动创建数据库、迁移、初始化管理员、发布工程、升级、回滚或转换场景。
 
-`forward/standalone` 安装 Forward；`auxiliary` / `central` 默认 `combined` 安装两组件，也可用 `center` / `node` 分别安装 Scada / 纳管 Forward。辅控与集控复用业务内核与工程格式，场景名称不证明容量或多节点闭环。现有两个 Web 入口仍是过渡实现，本轮不合并页面与登录。Forward 归属变化仍按[维护流程](docs/forward/configuration-authority.md)显式处理。
+三个场景均默认 `combined` 安装两组件，也可用 `center` / `node` 分别安装平台 / 纳管 Forward。辅控与集控复用业务内核与工程格式，集控新增流程暂缓；场景名称不证明容量或多节点闭环。统一页面使用平台配置权威；旧安装归属不会由新版部署器自动转换。
 
 Windows 同步构建与角色规则，实际构建、运行库、安装和启停仍待验证。以下为当前命令，不将旧 Windows 工具链记录当作本轮验收：
 

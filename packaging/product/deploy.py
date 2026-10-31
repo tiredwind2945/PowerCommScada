@@ -46,14 +46,10 @@ def scenario_plan(scenario: str, role: str | None = None, *, mode: str = "user",
                   prefix: Path = Path("/opt/powercomm"),
                   config_dir: Path = Path("/etc/powercomm"),
                   data_dir: Path = Path("/var/lib/powercomm")) -> dict:
-    role = role or ("standalone" if scenario == "forward" else "combined")
-    if scenario == "forward" and role == "standalone":
-        components = ["Forward"]
-    elif scenario in {"auxiliary", "central"} and role in {"combined", "center", "node"}:
-        components = {"combined": ["Forward", "Scada"], "center": ["Scada"],
-                      "node": ["Forward"]}[role]
-    else:
-        raise ValueError("Invalid scenario and deployment role")
+    role = role or "combined"
+    if scenario not in {"forward", "auxiliary", "central"} or role not in {"combined", "center", "node"}:
+        raise ValueError("Use combined, center or node with the unified management entry; standalone is retired")
+    components = {"combined": ["Forward", "Scada"], "center": ["Scada"], "node": ["Forward"]}[role]
     if mode not in {"user", "systemd"}:
         raise ValueError("Invalid service control mode")
     if mode == "systemd":
@@ -73,15 +69,17 @@ def scenario_plan(scenario: str, role: str | None = None, *, mode: str = "user",
     requirements = {}
     if "Forward" in components:
         requirements["Forward"] = ["qt-tls-openssl3", "sqlite-driver", "private-state-directory"]
-        requirements["Forward"] += (["private-management-token"] if scenario == "forward" else [
-            "managed-tls-credentials", "scada-node-registration", "explicit-first-activation-or-applied-snapshot"])
+        requirements["Forward"] += [
+            "managed-tls-credentials", "scada-node-registration", "explicit-first-activation-or-applied-snapshot"]
+        if role == "combined":
+            operations.append("provision-local-node-trust-and-registration")
     if "Scada" in components:
         requirements["Scada"] = ["qt-tls-openssl3", "qmysql-driver", "prepared-mysql-schema", "private-secret-references"]
     services = runtime.services_for(components, scenario)
     actions = [{"component": component, "service": services[component],
                 "action": "register-unit" if mode == "systemd" else "install-reference",
                 "startsService": False} for component in components]
-    return {"schemaVersion": 1, "scenario": scenario, "role": role, "components": components,
+    return {"schemaVersion": 2, "scenario": scenario, "role": role, "components": components,
             "mode": mode, "directories": {"prefix": str(prefix), "config": str(config_dir), "data": str(data_dir)},
             "requirements": requirements, "serviceActions": actions,
             "operations": operations, "startsServices": False, "modifiesDatabase": False,
@@ -173,7 +171,7 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
             refs["scada"] = str(config / name / "server.json")
             refs["scadaSecrets"] = str(config / name / "secrets.env")
             settings = {
-                "schemaVersion": 1, "http": {"listenAddress": "127.0.0.1", "port": 8000},
+                "schemaVersion": 1, "businessPresentation": plan["scenario"], "http": {"listenAddress": "127.0.0.1", "port": 8000},
                 "identity": {"enabled": True, "bootstrapDefaultAdministrator": True,
                              "allowedOrigins": ["http://127.0.0.1:8000"],
                              "mysql": {"host": "127.0.0.1", "port": 3306, "databaseName": "powercommscada",
@@ -191,24 +189,53 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
             services[component] = "powercomm-scada.service"
         else:
             refs["forward"] = str(config / name / "runtime.json")
-            standalone = plan["scenario"] == "forward"
-            settings = {"schemaVersion": 1, "mode": "standalone" if standalone else "managed"}
-            if standalone:
-                token = data / name / "management.token"
-                write_private(token, secrets.token_hex(32) + "\n")
-                settings.update(managementAddress="127.0.0.1", managementPort=8080,
-                                managementTokenFile=str(token))
-                services[component] = "powercomm-forwarder.service"
-            else:
-                settings.update(nodeId="node-1", authorityId="scada-main", machineId="machine-1",
-                                allowFirstActivation=False,
-                                scada={"host": "127.0.0.1", "port": 9443, "peerName": "scada.example.internal",
-                                       "caFile": str(config / name / "scada-ca.crt"),
-                                       "certificateFile": str(config / name / "scada-client.crt"),
-                                       "privateKeyFile": str(config / name / "scada-client.key")})
-                services[component] = "powercomm-forwarder-managed.service"
+            settings = {"schemaVersion": 1, "mode": "managed", "nodeId": "node-1",
+                        "authorityId": "scada-main", "machineId": "machine-1", "allowFirstActivation": False,
+                        "scada": {"host": "127.0.0.1", "port": 9443, "peerName": "scada.example.internal",
+                                  "caFile": str(config / name / "scada-ca.crt"),
+                                  "certificateFile": str(config / name / "scada-client.crt"),
+                                  "privateKeyFile": str(config / name / "scada-client.key")}}
             write_private(Path(refs["forward"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+    if plan["role"] == "combined":
+        provision_local_node(refs)
     return refs, runtime.services_for(plan["components"], plan["scenario"])
+
+
+def provision_local_node(refs: dict) -> None:
+    """Fresh combined installations own a loopback node bound to default-project.
+
+    No running service or database is changed. A failed installation keeps its
+    pending journal and is not silently retried. Remote nodes use explicit trust.
+    """
+    scada_path, forward_path = Path(refs["scada"]), Path(refs["forward"])
+    scada, forward = runtime.load_json_object(scada_path), runtime.load_json_object(forward_path)
+    for directory, name, usage in ((scada_path.parent, "scada", "serverAuth"),
+                                    (forward_path.parent, "node", "clientAuth")):
+        key, cert = directory / (name + ".key"), directory / (name + ".crt")
+        command = ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-nodes",
+                   "-days", "365", "-subj", "/CN=" + ("scada.example.internal" if name == "scada" else "machine-1"),
+                   "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "extendedKeyUsage=" + usage,
+                   "-keyout", str(key), "-out", str(cert)]
+        if name == "scada":
+            command += ["-addext", "subjectAltName=DNS:scada.example.internal,IP:127.0.0.1"]
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+        key.chmod(0o600); cert.chmod(0o600)
+    node_cert = forward_path.parent / "node.crt"
+    server_cert = scada_path.parent / "scada.crt"
+    # Each component can read its own trust file under separate system accounts.
+    write_private(scada_path.parent / "node-trust.crt", node_cert.read_text())
+    write_private(forward_path.parent / "scada-ca.crt", server_cert.read_text())
+    der = subprocess.run(["openssl", "x509", "-in", str(node_cert), "-outform", "DER"],
+                         check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10).stdout
+    scada["forwardIngress"] = {"enabled": True, "listenAddress": "127.0.0.1", "port": 9443,
+        "serverCertificatePath": str(server_cert), "serverPrivateKeyPath": str(scada_path.parent / "scada.key"),
+        "caCertificatePath": str(scada_path.parent / "node-trust.crt"),
+        "registrations": [{"nodeId": "node-1", "machineIdentityId": "machine-1",
+                           "certificateSha256": hashlib.sha256(der).hexdigest(), "projectIds": ["default-project"]}]}
+    forward["allowFirstActivation"] = True
+    forward["scada"].update(certificateFile=str(node_cert), privateKeyFile=str(forward_path.parent / "node.key"))
+    runtime.atomic_json(scada_path, scada)
+    runtime.atomic_json(forward_path, forward)
 
 
 def service_unit(record: dict, component: str) -> str:
@@ -221,7 +248,7 @@ def service_unit(record: dict, component: str) -> str:
         raise ValueError("Systemd deployment paths must not contain whitespace or specifiers")
     template = "powercomm-forwarder.service.in" if component == "Forward" else "powercomm-scada.service.in"
     text = (Path(__file__).parent / "templates" / template).read_text(encoding="utf-8")
-    other = "powercomm-forwarder-managed.service" if record["scenario"] == "forward" else "powercomm-forwarder.service"
+    other = "powercomm-forwarder.service"
     return (text.replace("@PREFIX@", str(prefix)).replace("@DATA_DIR@", record["dataDir"])
             .replace("@CONFLICTING_FORWARD_SERVICE@", other))
 
@@ -280,6 +307,8 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
         source = Path(temporary)
         extract_package(Path(package), source)
         manifest = verify_package(source, check_runtime=check_runtime, components=plan["components"])
+        if manifest["build"]["layoutVersion"] != 2:
+            raise ValueError("Unified entry installation requires layoutVersion 2; legacy packages are verify-only")
         if set(manifest["components"]) != {"Forward", "Scada"} or "sourceManifestSha256" in manifest:
             raise ValueError("First install requires a complete product source archive")
         # Heavy verification happens before the exclusive installation boundary.
@@ -299,7 +328,7 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
             installed = select_release(source, release, manifest, plan["components"])
             verify_package(release, check_runtime=check_runtime)
             refs, services = create_configuration(plan)
-            record = {"schemaVersion": 1, "scenario": plan["scenario"], "role": plan["role"],
+            record = {"schemaVersion": 2, "scenario": plan["scenario"], "role": plan["role"],
                       "components": plan["components"], "packageId": manifest["packageId"],
                       "productVersion": manifest["productVersion"], "mode": plan["mode"],
                       "prefix": str(prefix), "configDir": str(config_dir), "dataDir": str(data_dir),
@@ -324,7 +353,7 @@ def main() -> int:
     parser.add_argument("action", choices=["verify", "plan", "install", "start", "stop", "status"])
     parser.add_argument("--package", type=Path)
     parser.add_argument("--scenario", choices=["forward", "auxiliary", "central"])
-    parser.add_argument("--role", choices=["standalone", "combined", "center", "node"])
+    parser.add_argument("--role", choices=["combined", "center", "node"])
     parser.add_argument("--mode", choices=["user", "systemd"])
     parser.add_argument("--prefix", type=Path, default=Path("/opt/powercomm"))
     parser.add_argument("--config-dir", type=Path, default=Path("/etc/powercomm"))

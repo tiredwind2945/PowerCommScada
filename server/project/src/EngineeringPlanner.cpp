@@ -53,6 +53,7 @@ const QMap<QString,QStringList> aliases={
     {"propertyCode",{"propertycode","属性编码","测点属性编码"}},
     {"stationCode",{"stationcode","站点编码","站编码"}},{"stationName",{"stationname","站点名称","站名"}},
     {"remoteAddress",{"remoteaddress","ip","装置地址","设备ip"}},{"port",{"port","端口"}},
+    {"monitorIndex",{"monitorindex","监控索引","接收端索引","udp索引"}},
     {"commonAddress",{"commonaddress","公共地址"}},{"nodeId",{"nodeid","节点id","节点编码"}}
 };
 QJsonObject element(QString id,QString kind,int x,int y,int width,int height,QString text) {
@@ -72,6 +73,7 @@ struct Planner {
     QMap<QString,equipment::Station> stations;
     QMap<QString,QString> pointCategories,pointEquipment,automaticEquipment;
     QSet<QString> importedPoints,missingNodeChannels;
+    QSet<quint32> monitorIndexes;
     int rowCount=0,issueCount=0;
     bool inputReadIncomplete=false,sourceIdentityIncomplete=false;
 
@@ -224,7 +226,13 @@ struct Planner {
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
         const int before=issueCount;
         auto bad=[&](QString code,QString message,QString field){issue(code,message,"mapping",channelId,fileId,row,field);};
-        quint32 ioa=0,typeId=0;
+        quint32 ioa=0,typeId=0,monitorIndex=0;
+        const auto monitorText=cell("monitorIndex");
+        if(!monitorText.isEmpty()) {
+            if(!decimal(monitorText,65535,&monitorIndex))bad("MONITOR_INDEX_INVALID",QStringLiteral("接收端监控索引须为 0–65535 的整数"),"monitorIndex");
+            else if(monitorIndexes.contains(monitorIndex))bad("MONITOR_INDEX_DUPLICATE",QStringLiteral("接收端监控索引重复，请核对点表"),"monitorIndex");
+            else monitorIndexes.insert(monitorIndex);
+        }
         const auto explicitIoa=cell("ioa");const bool sequential=explicitIoa.isEmpty()&&file.contains("ioaStart");
         const bool ioaValid=sequential?(numbered<=16777215&&(ioa=quint32(numbered),true)):decimal(explicitIoa,16777215,&ioa);
         const auto explicitType=cell("typeId");const auto defaultType=file.value("autoDefaultTypeId").toInt();
@@ -352,6 +360,7 @@ struct Planner {
         origins.insert(pointId,origin);
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
             {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",deviceId},{"equipmentName",displayName},{"category",categoryId},{"unit",p.unit},{"recognition",recognition},{"structure",structure}});
+        if(!monitorText.isEmpty()){auto candidate=rows.last().toObject();candidate.insert("monitorIndex",int(monitorIndex));rows[rows.size()-1]=candidate;}
     }
 };
 } // namespace

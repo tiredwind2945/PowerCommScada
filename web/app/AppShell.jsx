@@ -7,6 +7,7 @@ import {businessNames, businessModules, businessAvailable, businessForLogin, req
 import {WorkspaceNavigation} from './WorkspaceNavigation.jsx';
 import './app-shell.css';
 import '../features/common/workspace-ui.css';
+import './management-theme.css';
 
 
 function EntryMark() {
@@ -95,28 +96,28 @@ function LoginBusinessOverview({fixedBusiness}) {
   </section>;
 }
 
-export function LoginForm({bearer = false, busy, message, onSubmit, businessSetting}) {
+export function LoginForm({busy, message, onSubmit, businessSetting}) {
   const fixedBusiness = businessSetting?.state === 'fixed' ? businessSetting.business : null;
   const [revealing, setRevealing] = useState(false);
+  const [businessChoice, setBusinessChoice] = useState(null);
   return <section id="login-view" className="pc-login-layout" aria-labelledby="login-title">
     <div className="pc-login-intro">
-      {!bearer && <div className="pc-login-brand"><EntryMark/><span><strong>PowerComm</strong><small>POWER COMMUNICATIONS</small></span></div>}
-      {bearer ? <div className="pc-login-story"><p className="pc-entry-kicker">POWERCOMM <span>/</span> 采集转发</p><h1>采集与转发管理</h1><p>连接当前 Forward 节点，配置和运行状态由本地服务提供。</p></div> : <><LoginBusinessOverview fixedBusiness={fixedBusiness}/><div className="pc-entry-bottom"><span>POWERCOMM SCADA</span><span>采集 · 转发 · 监控</span></div></>}
+      {<div className="pc-login-brand"><EntryMark/><span><strong>PowerComm</strong><small>POWER COMMUNICATIONS</small></span></div>}
+      <LoginBusinessOverview fixedBusiness={fixedBusiness || businessChoice}/><div className="pc-entry-bottom"><span>POWERCOMM SCADA</span><span>采集 · 转发 · 监控</span></div>
     </div>
-    <div className="pc-login-panel"><div className="pc-login-card"><div className="pc-login-heading"><span className="pc-form-eyebrow">{bearer ? 'WELCOME TO POWERCOMM' : 'POWERCOMM / 统一业务入口'}</span><h2 id="login-title">{bearer ? '连接 Forward' : '登录平台'}</h2><p>{bearer ? '请输入管理令牌连接服务。' : fixedBusiness ? `登录${businessNames[fixedBusiness]}。` : '选择业务，使用您的账号登录。'}</p></div>
+    <div className="pc-login-panel"><div className="pc-login-card"><div className="pc-login-heading"><span className="pc-form-eyebrow">POWERCOMM / 统一业务入口</span><h2 id="login-title">登录平台</h2><p>{fixedBusiness ? `登录${businessNames[fixedBusiness]}。` : '选择业务，使用您的账号登录。'}</p></div>
       <form id="login-form" onSubmit={event => {event.preventDefault(); const form = event.currentTarget;
-        const values = new FormData(form); const secret = String(values.get(bearer ? 'token' : 'password') || '');
-        const username = String(values.get('username') || '').trim(); form.elements[bearer ? 'token' : 'password'].value = '';
-        onSubmit({username, secret, business: bearer ? null : fixedBusiness || String(values.get('business') || '')});}}>
-        {!bearer && <>{fixedBusiness ? <div className="pc-login-fixed-business"><span>当前业务</span><strong>{businessNames[fixedBusiness]}</strong></div> : <><fieldset className="pc-login-business-choice"><legend>选择业务</legend><div className="pc-login-business-options">{loginBusinesses.map(item => <label className="pc-login-business-option" key={item.id}><input type="radio" name="business" value={item.id} aria-label={item.name} required disabled={busy}/><span><BusinessIcon kind={item.id}/><strong>{item.name}</strong></span></label>)}</div></fieldset>{businessSetting?.state==='unconfigured' && <p className="pc-login-business-note">当前业务尚未固定，本次选择仅用于当前登录。</p>}</>}<label htmlFor="username">用户名</label><div className="pc-login-input"><User aria-hidden="true"/><input id="username" name="username" autoComplete="username" defaultValue="admin" placeholder="请输入用户名" maxLength={128} required autoFocus disabled={busy}/></div></>}
-        <label htmlFor="password">{bearer ? '管理令牌' : '密码'}</label>
-        <div className={`pc-password-input${bearer ? '' : ' pc-login-input'}`}>{!bearer && <LockKey aria-hidden="true"/>}<input id="password" name={bearer ? 'token' : 'password'} type={revealing ? 'text' : 'password'} autoComplete={bearer ? 'off' : 'current-password'} placeholder={bearer ? '请输入管理令牌' : '请输入密码'} maxLength={1024} required autoFocus={bearer} disabled={busy}/>
+        const values = new FormData(form); const secret = String(values.get('password') || '');
+        const username = String(values.get('username') || '').trim(); form.elements.password.value = '';
+        onSubmit({username, secret, business: fixedBusiness || String(values.get('business') || '')});}}>
+        {<>{fixedBusiness ? <div className="pc-login-fixed-business"><span>当前业务</span><strong>{businessNames[fixedBusiness]}</strong></div> : <><fieldset className="pc-login-business-choice"><legend>选择业务</legend><div className="pc-login-business-options">{loginBusinesses.map(item => <label className="pc-login-business-option" key={item.id}><input type="radio" name="business" value={item.id} aria-label={item.name} required disabled={busy} onChange={() => setBusinessChoice(item.id)}/><span><BusinessIcon kind={item.id}/><strong>{item.name}</strong></span></label>)}</div></fieldset>{businessSetting?.state==='unconfigured' && <p className="pc-login-business-note">当前业务尚未固定，本次选择仅用于当前登录。</p>}</>}<label htmlFor="username">用户名</label><div className="pc-login-input"><User aria-hidden="true"/><input id="username" name="username" autoComplete="username" defaultValue="admin" placeholder="请输入用户名" maxLength={128} required autoFocus disabled={busy}/></div></>}
+        <label htmlFor="password">密码</label>
+        <div className="pc-password-input pc-login-input"><LockKey aria-hidden="true"/><input id="password" name="password" type={revealing ? 'text' : 'password'} autoComplete="current-password" placeholder="请输入密码" maxLength={1024} required disabled={busy}/>
           <button id="toggle-password" type="button" aria-label={revealing ? '隐藏密码' : '显示密码'} onClick={() => setRevealing(value => !value)}>{revealing ? '隐藏' : '显示'}</button></div>
         <p id="login-message" role="alert" aria-live="polite">{message}</p>
-        <button id="login-button" className="pc-primary" type="submit" disabled={busy}><span>{busy ? '正在验证…' : bearer ? '连接服务' : '登录平台'}</span><span aria-hidden="true">→</span></button>
+        <button id="login-button" className="pc-primary" type="submit" disabled={busy}><span>{busy ? '正在验证…' : '登录平台'}</span><span aria-hidden="true">→</span></button>
       </form>
-      {bearer && <p className="pc-help">管理令牌仅保留在本页内存中，刷新或退出后需要重新输入。</p>}
-    </div>{!bearer && <p className="pc-login-panel-footer">POWERCOMM SCADA <span>·</span> 统一业务平台</p>}</div>
+    </div>{<p className="pc-login-panel-footer">POWERCOMM SCADA <span>·</span> 统一业务平台</p>}</div>
   </section>;
 }
 
@@ -220,7 +221,6 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         if (!scope.current(generation)) return;
         setBusinessSetting(setting);
         if (setting.state === 'fixed' && registry.hostKind === 'scada') setSelectedBusiness(setting.business);
-        if (registry.authKind === 'bearerToken') {setState({phase: 'ready', host, session: null, context: null, message: '', busy: false}); return;}
         let session;
         try {session = await client.restore();} catch (error) {
           if (error.status !== 401) throw error;
@@ -303,7 +303,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       const setting = await client.businessSetting();
       if (!scope.current(generation)) return;
       setBusinessSetting(setting);
-      const session = registry.authKind === 'bearerToken' ? {token: secret} : await client.login(username, secret);
+      const session = await client.login(username, secret);
       const context = await client.context(session);
       if (!scope.current(generation)) return;
       const selected = registry.hostKind === 'scada' ? businessForLogin(setting, business) : null;
@@ -354,21 +354,21 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const showBusinesses = businessSetting?.state !== 'fixed' && requiresBusinessSelection(registry, state.session, state.context, route, selectedBusiness);
   const contentVisible = route.page === 'workspace' && !showBusinesses;
   const title = registry.productName || 'PowerComm';
-  return <div className={`pc-app-shell host-${registry.hostKind === 'forwardLocal' ? 'forward' : 'scada'}`} data-host-kind={registry.hostKind}>
+  return <div className="pc-app-shell host-scada" data-host-kind={registry.hostKind}>
     <header className="pc-brand-bar"><a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); if (registry.hostKind === 'scada' && state.session && businessSetting?.state !== 'fixed') {chooseBusiness(null);} else navigate('/workspaces');}}><span className="pc-brand-mark" aria-hidden="true">P</span><strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
       {state.session && <div id="header-session" className="pc-session-tools">{registry.hostKind === 'scada' && selectedBusiness && (businessSetting?.state === 'fixed' ? <span className="pc-business-fixed">{businessNames[selectedBusiness]}</span> : <button className="pc-business-switch" onClick={() => chooseBusiness(null)}>{businessNames[selectedBusiness]} · 切换业务</button>)}{registry.authKind === 'sessionCookie' && <button id="change-password-button" className="pc-account" onClick={() => navigate('/password')} title="修改账户密码"><span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span><small>修改密码</small></button>}
-        <button id="logout-button" onClick={logout}>{registry.authKind === 'bearerToken' ? '断开连接' : '退出登录'}</button></div>}
+        <button id="logout-button" onClick={logout}>退出登录</button></div>}
     </header>
     {state.phase === 'loading' && <main className="pc-bootstrap-state" role="status">正在连接服务…</main>}
     {state.phase === 'error' && <main className="pc-bootstrap-state" role="alert"><h1>无法打开管理界面</h1><p>{state.message}</p><button onClick={() => browser.location.reload()}>重新连接</button></main>}
     {state.phase === 'ready' && <>
       {state.session && contextNotice && <p className="pc-context-notice" role="status">{contextNotice}</p>}
-      {route.page === 'login' && <main><LoginForm businessSetting={businessSetting} bearer={registry.authKind === 'bearerToken'} busy={state.busy} message={state.message} onSubmit={login}/></main>}
+      {route.page === 'login' && <main><LoginForm businessSetting={businessSetting} busy={state.busy} message={state.message} onSubmit={login}/></main>}
       {showBusinesses && <main><BusinessSelector selected={selectedBusiness} context={state.context} onSelect={chooseBusiness}/></main>}
       {!showBusinesses && route.page === 'workspaces' && <WorkspaceSelector workspaces={state.context?.workspaces || []} modules={workspaceContext?.modules || []} business={selectedBusiness} onSelect={item => navigate(item.entryPath)}/>}
       {route.page === 'password' && <main><PasswordForm session={state.session} busy={state.busy} message={state.message} onSubmit={password} onBack={() => navigate('/workspaces')}/></main>}
       {!showBusinesses && state.session && state.context && (lastWorkspace || route.workspace) && <div className="pc-workspace-layout" hidden={!contentVisible}>
-        <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={path} onNavigate={navigate} locked={workspaceNavigationLocked} business={registry.hostKind === 'forwardLocal' ? 'forward' : selectedBusiness}>
+        <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
         <main className="pc-workspace-main" aria-label={currentWorkspace?.name || '工作区'}>{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" onClick={()=>{scope.advance();setAuthorityPaused(false);refreshAuthorizationContext();}}>重新核验并读取</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>

@@ -1,6 +1,6 @@
 import {build} from 'vite';
 import {hostConfig} from '../vite.config.mjs';
-import {readFile, writeFile, mkdir, readdir, copyFile} from 'node:fs/promises';
+import {readFile, writeFile, mkdir, readdir, copyFile, rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
@@ -24,7 +24,9 @@ async function files(dir, prefix = '') {
   }
   return result.sort();
 }
-for (const host of ['forward', 'scada']) {
+// Remove only the obsolete generated host, including incremental builds.
+await rm(path.join(output, 'forward'), {recursive:true, force:true});
+for (const host of ['scada']) {
   const dir = path.join(output, host);
   await build({...hostConfig(host, dir), configFile: false});
   if (host === 'scada') {
@@ -41,9 +43,9 @@ for (const host of ['forward', 'scada']) {
     if (!type) throw new Error('Unregistered MIME: ' + name);
     assets.push({url: '/' + name, mimeType: type, sha256: createHash('sha256').update(await readFile(path.join(dir, name))).digest('hex')});
   }
-  const info = {schemaVersion: '1', webContractVersion: '1', hostKind: host === 'forward' ? 'forwardLocal' : 'scada',
-    modules: host === 'forward' ? ['acquisition','points','forwarding','configuration','communication','localRuntime','localLogs','localQueues','localStorage'] : ['acquisition','points','forwarding','configuration','communication','monitoring','equipment','screens','alarms','history','control','identity','pointDiagnostics'],
-    documentRoutes: host === 'forward' ? ['/','/login','/workspaces','/acquisition','/points','/forwarding','/communication','/logs','/configuration'] : ['/','/login','/workspaces','/ops','/engineering','/diagnostics','/password'], assets};
+  const info = {schemaVersion: '1', webContractVersion: '1', hostKind: 'scada',
+    modules: ['acquisition','points','forwarding','configuration','communication','monitoring','equipment','screens','alarms','history','control','identity','pointDiagnostics'],
+    documentRoutes: ['/','/login','/workspaces','/ops','/engineering','/diagnostics','/password'], assets};
   await writeFile(path.join(dir, 'web-build.json'), JSON.stringify(info, null, 2) + '\n');
 }
 const scada = path.join(output, 'scada');

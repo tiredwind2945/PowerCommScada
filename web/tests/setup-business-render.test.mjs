@@ -15,14 +15,14 @@ try{for(const f of output.outputFiles)await writeFile(join(dir,basename(f.path).
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
 test('forward setup starts in the selected business without choices, CAD or other business labels',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
- assert.match(html,/配置采集转发工程/);assert.match(html,/点表/);
+ assert.match(html,/<h1>工程配置<\/h1>/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布并运行/);assert.doesNotMatch(html,/进入转发配置/);
  assert.doesNotMatch(html,/选择业务类型|更换业务类型|辅控系统|集控系统|CAD 文件|ps-cad|监视画面/);
 });
 test('an unresolved publication explains why setup is locked and offers task review',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,locked:true,publicationRecovery:{publicationId:'previous-task'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
  assert.match(html,/上次发布结果待核查/);assert.match(html,/修改和发布暂时不可用/);
  assert.match(html,/<button type="button">查看原发布任务<\/button>/);
- assert.match(html,/disabled=""[^>]*>一键生成并运行/);
+ assert.match(html,/disabled=""[^>]*>发布并运行/);
 });
 test('legacy unspecified business retains selection while forward published overview excludes auxiliary modules',()=>{
  const html=render(ProjectSetup,{context:{visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});

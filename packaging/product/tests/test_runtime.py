@@ -64,16 +64,13 @@ class RuntimeTests(unittest.TestCase):
             report=runtime.stop(record)
         self.assertFalse(report['components']['Scada']['processRunning'])
 
-    def test_real_standalone_forward_retains_local_management(self):
-        record,release=install_fixture(self.directory,'forward','standalone')
-        path=Path(record['configRefs']['forward'])
-        config=json.loads(path.read_text()); config['managementPort']=unused_port()
-        path.write_text(json.dumps(config))
-        try:
-            report=runtime.start(record,release,timeout=5)
-            self.assertTrue(report['components']['Forward']['processReady'])
-        finally:
-            runtime.stop(record)
+    def test_forward_combined_uses_managed_command_without_local_web(self):
+        record,release=install_fixture(self.directory,'forward','combined')
+        command,_=runtime.command_environment(record,release,'Forward')
+        self.assertIn('--managed-node-id',command)
+        self.assertIn('--allow-first-activation',command)
+        self.assertNotIn('--web-root',command)
+        self.assertNotIn('--management-token-file',command)
 
     def test_real_managed_forward_reports_pending_activation_separately(self):
         record,release=install_fixture(self.directory,'central','node')

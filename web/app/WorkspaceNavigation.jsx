@@ -1,6 +1,6 @@
 import React from 'react';
 import {ArrowsLeftRight, ChartLine, DesktopTower, FileText, GearSix, House, ListChecks, Monitor, Wrench} from '@phosphor-icons/react';
-const groupNames = {runtime: '运行监控', configuration: '工程配置', maintenance: '调试维护', workspaces: '工作区'};
+const groupNames = {configuration: '工程配置', runtime: '运行监控', maintenance: '调试维护', workspaces: '工作区'};
 const businessNames = {forward: '采集转发', auxiliary: '辅控系统', central: '集控系统'};
 const navigationIcons = {home: House, acquisition: DesktopTower, points: ListChecks, forwarding: ArrowsLeftRight, status: Wrench, logs: FileText, settings: GearSix, ops: Monitor, engineering: GearSix, diagnostics: Wrench};
 export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, id, children, business, locked = false}) {

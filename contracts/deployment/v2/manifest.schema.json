@@ -45,7 +45,10 @@
       ],
       "properties": {
         "layoutVersion": {
-          "const": 1
+          "enum": [
+            1,
+            2
+          ]
         },
         "configuration": {
           "enum": [
@@ -570,6 +573,30 @@
               },
               "releaseCompatibilityVerified": {
                 "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "build": {
+            "properties": {
+              "layoutVersion": {
+                "const": 2
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "propertyNames": {
+              "not": {
+                "pattern": "^web/"
               }
             }
           }

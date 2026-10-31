@@ -1,0 +1,43 @@
+/* Shared management surfaces. Business canvases keep their own presentation. */
+.pc-app-shell{--pc-accent:#2468c5;--pc-ink:#20344e;--pc-muted:#60748c;--pc-border:#dde5ef;--pc-surface:#fff;--pc-canvas:#f4f6fa;--pc-sidebar-width:220px;background:var(--pc-canvas);color:var(--pc-ink)}
+.pc-app-shell .pc-brand-bar{min-height:68px;padding:14px 28px;border-bottom:1px solid var(--pc-border);box-shadow:0 1px 4px #21344c04}
+.pc-app-shell .pc-brand strong{font-size:20px;letter-spacing:-.5px}
+.pc-app-shell .pc-brand-mark{width:36px;height:36px;border-radius:10px;background:#245ea6;font-size:23px}
+.pc-app-shell .pc-session-tools{gap:8px;font-size:13px}
+.pc-app-shell .pc-session-tools button{border-radius:7px}
+.pc-app-shell .pc-session-tools button:hover{background:#edf3fa}
+.pc-app-shell #logout-button{border:1px solid var(--pc-border);background:#fff;padding:8px 13px}
+.pc-app-shell .pc-business-fixed,.pc-app-shell .pc-business-switch{padding:7px 12px;background:#edf4fc;border-radius:6px;color:#245b97}
+.pc-app-shell .pc-workspace-layout{grid-template-columns:var(--pc-sidebar-width) minmax(0,1fr);min-height:calc(100vh - 68px)}
+.pc-app-shell .pc-app-navigation{padding:22px 12px;background:#fff;border-color:var(--pc-border);gap:10px}
+.pc-app-shell .pc-navigation-business{margin:0 0 2px;padding:0 14px 20px;border-color:var(--pc-border)}
+.pc-app-shell .pc-navigation-business span{font-size:11px;letter-spacing:.06em;color:var(--pc-muted)}
+.pc-app-shell .pc-navigation-business strong{font-size:16px;color:var(--pc-ink);margin-top:7px}
+.pc-app-shell .pc-navigation-group h2{font-size:11px;letter-spacing:.06em;margin:12px 14px 8px;color:#697b91}
+.pc-app-shell .pc-app-navigation a{position:relative;min-height:43px;margin:3px 0;border-radius:8px;color:#52657c;transition:background .15s,color .15s}
+.pc-app-shell .pc-app-navigation a:hover{background:#f2f5fa}
+.pc-app-shell .pc-app-navigation a[aria-current=page]{background:#eaf2fd;color:#205da8;font-weight:650}
+.pc-app-shell .pc-app-navigation a[aria-current=page]:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:2px;background:var(--pc-accent)}
+.pc-app-shell .pc-workspace-main{padding:28px 32px}
+.pc-app-shell :is(.pc-acquisition-heading,.page-heading) h1{font-size:25px;letter-spacing:-.03em;line-height:1.4}
+.pc-app-shell :is(.pc-channel-table,.pc-point-table,.pc-binding-table,.semantic-table) th{font-size:12px;font-weight:600;background:#f6f8fc;color:#61748b;padding-top:13px;padding-bottom:13px}
+.pc-app-shell :is(.pc-channel-table,.pc-point-table,.pc-binding-table,.semantic-table) td{padding-top:13px;padding-bottom:13px}
+.pc-app-shell :is(.pc-channel-table,.pc-point-table,.pc-binding-table,.semantic-table) tbody tr:hover{background:#f7faff}
+.pc-app-shell :is(.pc-channel-detail,.pc-point-detail,.pc-channel-editor,.pc-point-editor,.ps-card,.panel){border-radius:12px;border-color:var(--pc-border);box-shadow:0 2px 8px #1b365406}
+.pc-app-shell :is(.pc-channel-fields,.pc-point-fields,.setting-field,.project-setup) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){border-radius:7px;border-color:#ccd8e7;color:var(--pc-ink);line-height:1.5}
+.pc-app-shell :is(.pc-channel-fields,.pc-point-fields,.setting-field,.project-setup) :is(input,select,textarea):focus-visible{outline:3px solid #2468c52b;outline-offset:1px;border-color:#397ac7}
+.pc-app-shell :is(.pc-channel-button,.pc-point-button,.ghost-button,.project-setup button){min-height:36px;border-radius:7px}
+.pc-app-shell :is(.pc-primary,.primary-button,button.ps-primary){background:var(--pc-accent);border-color:var(--pc-accent);color:#fff;box-shadow:0 2px 4px #2468c51a}
+.pc-app-shell :is(.pc-primary,.primary-button,button.ps-primary):hover:not(:disabled){background:#1d56a5;border-color:#1d56a5}
+.pc-app-shell :is(.ps-message,.feedback-banner,.pc-context-notice){line-height:1.7;border-radius:8px;font-size:13px}
+.pc-app-shell :is(.ps-message,.feedback-banner){border-left-width:3px}
+.pc-app-shell .pc-bootstrap-state{background:#fff;border:1px solid var(--pc-border);border-radius:12px;padding:32px}
+.pc-app-shell :is(select,textarea,summary):focus-visible{outline:3px solid #2468c54d;outline-offset:3px}
+.pc-app-shell .pc-login-business-option>span{transition:border-color .15s,background .15s}
+.pc-app-shell .pc-login-business-option:has(input:checked)>span{box-shadow:0 0 0 1px #3879c2;background:#eef5ff}
+.pc-app-shell .pc-login-business-option:has(input:focus-visible)>span{outline:3px solid #2468c54d;outline-offset:3px}
+.pc-app-shell .pc-login-card [role=alert]:not(:empty){padding:10px 12px;background:#fff3f2;border:1px solid #efccc8;border-radius:7px}
+@media(max-width:1000px){.pc-app-shell .pc-workspace-main{padding:22px}}
+@media(max-width:850px){.pc-app-shell .pc-workspace-layout{grid-template-columns:minmax(0,1fr)}.pc-app-shell .pc-app-navigation{padding:10px 12px;gap:6px}.pc-app-shell .pc-navigation-business{padding:4px 14px 4px 0;margin:0 6px 0 0;border-bottom:0}.pc-app-shell .pc-navigation-business strong{margin-top:3px}.pc-app-shell .pc-navigation-group h2{margin:8px}.pc-app-shell .pc-workspace-main{padding:16px}.pc-app-shell .pc-brand-bar{padding:12px 16px}}
+@media(max-width:480px){.pc-app-shell .pc-brand-bar{gap:10px}.pc-app-shell .pc-brand strong{font-size:18px}.pc-app-shell .pc-session-tools{gap:4px}.pc-app-shell .pc-workspace-main{padding:12px}}
+@media(prefers-reduced-motion:reduce){.pc-app-shell *{scroll-behavior:auto!important}.pc-app-shell .pc-app-navigation a,.pc-app-shell .pc-login-business-option>span{transition:none}}

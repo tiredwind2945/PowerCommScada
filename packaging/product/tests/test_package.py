@@ -17,6 +17,10 @@ class PackageTests(unittest.TestCase):
         make_package(self.root)
 
     def declare_web(self):
+        (self.root/'web').mkdir(exist_ok=True)
+        (self.root/'web').chmod(0o755)
+        (self.root/'web/index.html').write_text('legacy fixture')
+        (self.root/'web/index.html').chmod(0o644)
         import hashlib
         info = {'schemaVersion':'1','webContractVersion':'1','hostKind':'forwardLocal',
                 'documentRoutes':['/','/login'],'modules':['acquisition'],
@@ -26,6 +30,8 @@ class PackageTests(unittest.TestCase):
         (self.root/'web/web-build.json').chmod(0o644)
         outer = package.load_json_object(self.root/'manifest.json')
         outer['build']['webHostContractVersion']='1'
+        outer['build']['layoutVersion']=1
+        outer['files']['web/index.html']={'components':['Forward']}
         outer['files']['web/web-build.json']={'components':['Forward']}
         (self.root/'manifest.json').write_text(json.dumps(outer))
         update_manifest(self.root)
@@ -78,7 +84,7 @@ class PackageTests(unittest.TestCase):
         (self.root/'linked').symlink_to('/etc/passwd')
         with self.assertRaises(ValueError): package.verify_package(self.root,False)
         (self.root/'linked').unlink()
-        (self.root/'web/index.html').chmod(0o666)
+        (self.root/'bin/powercomm-forwarderd').chmod(0o777)
         with self.assertRaises(ValueError): package.verify_package(self.root,False)
 
     def test_archive_traversal_link_and_duplicate_are_rejected(self):
@@ -118,7 +124,7 @@ class PackageTests(unittest.TestCase):
         original=package.load_json_object(self.root/'manifest.json')
         for name in ('bin/powercommscada-server','bin/powercomm-forwarderd',
                      'share/powercomm/product/templates/powercomm-scada.service.in',
-                     'share/powercomm/product/templates/powercomm-forwarder.service.in','web/index.html'):
+                     'share/powercomm/product/templates/powercomm-forwarder.service.in'):
             with self.subTest(name=name):
                 manifest=json.loads(json.dumps(original))
                 manifest['files'][name]['components']=['Forward','Scada']
