@@ -81,8 +81,6 @@
  .pc-runtime-metrics{padding-left:0;border:0}
 }
 
-.pc-runtime-status-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px}
-.pc-runtime-recent{font-size:10px;line-height:20px;color:#64768b;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .pc-data-app .pc-runtime-toggle{display:flex;align-items:center;gap:7px;padding:3px 0;border:0;background:transparent;color:#465b73;font-size:13px;font-weight:600}
 .pc-data-app .pc-runtime-toggle:hover{background:transparent;color:#2468c5}
