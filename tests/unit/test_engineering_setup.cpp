@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include <QCryptographicHash>
@@ -61,6 +62,48 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void unitDefaultsPreserveManualAndClearing() {
+        auto s=snapshot();
+        const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId,unit\na,母线电压(kV),analog,1,13,\nb,电流(A),analog,2,13,mA\nc,母线电压,analog,3,13,\nd,电流越限(A),single_point,4,1,\ne,功率因数,analog,5,13,\n").toUtf8();
+        replaceFiles(s,{upload(csv)});auto first=planEngineeringSetup(s,{"node-1"});QVERIFY(first.ready);
+        QHash<QString,QString> expected{{QStringLiteral("母线电压(kV)"),"kV"},{QStringLiteral("电流(A)"),"mA"},{QStringLiteral("母线电压"),""},{QStringLiteral("电流越限(A)"),""},{QStringLiteral("功率因数"),""}};
+        for(const auto &p:first.projection.points)QCOMPARE(p.unit,expected.value(p.name));
+        s.points=first.projection.points;s.channels=first.projection.channels;s.screens=first.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        for(auto &p:s.points){if(p.name==QStringLiteral("母线电压(kV)"))p.unit="V";if(p.name==QStringLiteral("电流(A)"))p.unit.clear();}
+        auto changed=csv;changed.replace("analog,1,13,", "analog,1,13,MV");changed.replace("analog,2,13,mA", "analog,2,13,kA");replaceFiles(s,{upload(changed)});
+        for(int repeat=0;repeat<2;++repeat){
+            const auto next=planEngineeringSetup(s,{"node-1"});QVERIFY2(next.ready,qPrintable(QString::fromUtf8(encoded(next.report))));
+            for(const auto &p:next.projection.points){if(p.name==QStringLiteral("母线电压(kV)"))QCOMPARE(p.unit,QString("V"));if(p.name==QStringLiteral("电流(A)"))QVERIFY(p.unit.isEmpty());}
+            input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=next.projection.generated;s.setup.setupJson=encoded(input);s.points=next.projection.points;s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(next.projection.directory)};
+        }
+    }
+    void defaultsHistoryOnlyForNewPoints() {
+        auto s=snapshot();
+        replaceFiles(s,{upload("sourcePointId,name,type,ioa,typeId\na,A,analog,1,13\ns,S,single_point,2,1\nd,D,double_point,3,3\nc,C,counter,4,15\n")});
+        const auto first=planEngineeringSetup(s,{"node-1"});QVERIFY(first.ready);QCOMPARE(first.projection.points.size(),4);
+        for(const auto &point:first.projection.points) {
+            QVERIFY(point.historyPolicy);const auto &policy=*point.historyPolicy;
+            QVERIFY(policy.onQualityChange);QCOMPARE(policy.inputSource,history::HistoryInputSource::Realtime);
+            const bool numeric=point.type==LogicalPointType::Analog||point.type==LogicalPointType::Counter;
+            QCOMPARE(policy.onValueChange,!numeric);
+            QCOMPARE(policy.periodicMillis,numeric?std::optional<quint64>(60000):std::nullopt);
+            QVERIFY(!policy.maximumGapMillis);
+        }
+        s.points=first.projection.points;s.channels=first.projection.channels;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};s.screens=first.projection.screens;
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        for(auto &point:s.points) {
+            if(point.type==LogicalPointType::SinglePoint)point.historyPolicy.reset();
+            if(point.type==LogicalPointType::Analog){point.historyPolicy->periodicMillis=15000;point.historyPolicy->onValueChange=true;point.historyPolicy->floatDeadband=0.5;}
+        }
+        const auto second=planEngineeringSetup(s,{"node-1"});QVERIFY2(second.ready,qPrintable(QString::fromUtf8(encoded(second.report))));
+        for(const auto &point:second.projection.points) {
+            const auto previous=std::find_if(s.points.cbegin(),s.points.cend(),[&](const auto &p){return p.pointId==point.pointId;});
+            QVERIFY(previous!=s.points.cend());QVERIFY(point.historyPolicy==previous->historyPolicy);
+        }
+    }
     void automaticDangtianRecognizesAndRetainsIdentity() {
         const auto path=qEnvironmentVariable("POWERCOMM_DANGTIAN_SAMPLE_XLSX");if(path.isEmpty())QSKIP("POWERCOMM_DANGTIAN_SAMPLE_XLSX not provided");
         QFile in(path);QVERIFY(in.open(QIODevice::ReadOnly));const auto raw=in.readAll();auto f=upload(raw);f["name"]="dang.xlsx";f["format"]="xlsx";f["autoRecognize"]=true;f["ioaStart"]=1;

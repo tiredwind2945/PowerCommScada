@@ -14,7 +14,8 @@
 
 namespace powercommscada::history {
 
-/// 原始增量不得像最新值检查点那样合并。调用方在接收线程只入队；
+/// 原始增量逐条保留；同流连续的小批次可拼接为最多 1024 条的事务。
+/// 调用方在接收线程只入队，最多 32 个待处理事务及 8192 条观测；
 /// 单工作线程串行执行策略选择和历史事务，失败时保持队首并限速重试。
 class HistoryBatchQueue final : public QObject
 {
@@ -46,6 +47,7 @@ private:
     struct Work {
         realtime::PointPartitionBatch batch;
         QHash<QString, HistoryRecordPolicy> policies;
+        quint64 sourceBatches = 1;
     };
     void startWorkerLocked();
     void drain();

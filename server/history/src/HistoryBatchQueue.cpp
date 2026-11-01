@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <limits>
 
 namespace powercommscada::history {
 
@@ -42,6 +43,31 @@ bool HistoryBatchQueue::submit(realtime::PointPartitionBatch batch,
         || batch.identity.streamId.isEmpty()) return false;
     QMutexLocker lock(&m_mutex);
     if (m_stopping) return false;
+    // Append every observation in order; never replace intermediate transitions.
+    // Small protocol frames share one bounded transaction only within an identical
+    // stream/session/revision/policy and a contiguous sequence range.
+    if (!m_pending.empty()
+        && m_pendingUpdates + m_inFlightUpdates + count <= MaximumPendingUpdates) {
+        auto &tail = m_pending.back();
+        const auto &a = tail.batch.identity;
+        const auto &b = batch.identity;
+        const auto last = tail.batch.updates.last().sequence;
+        bool contiguous = last != std::numeric_limits<quint64>::max()
+            && batch.updates.first().sequence == last + 1;
+        for (qsizetype i = 1; contiguous && i < count; ++i)
+            contiguous = batch.updates[i - 1].sequence != std::numeric_limits<quint64>::max()
+                && batch.updates[i].sequence == batch.updates[i - 1].sequence + 1;
+        if (contiguous && tail.batch.updates.size() + count <= 1024
+            && a.projectId == b.projectId && a.nodeId == b.nodeId
+            && a.instanceId == b.instanceId && a.configRevision == b.configRevision
+            && a.streamId == b.streamId && tail.batch.sessionEpoch == batch.sessionEpoch
+            && tail.policies == policies) {
+            tail.batch.updates += batch.updates;
+            ++tail.sourceBatches;
+            m_pendingUpdates += count;
+            return true;
+        }
+    }
     if (m_pending.size() + (m_inFlightUpdates > 0 ? 1 : 0)
             >= MaximumPendingBatches
         || m_pendingUpdates + m_inFlightUpdates + count > MaximumPendingUpdates) {
@@ -67,7 +93,7 @@ void HistoryBatchQueue::drain()
         {
             QMutexLocker lock(&m_mutex);
             if (m_stopping && std::chrono::steady_clock::now() >= m_stopDeadline) {
-                m_droppedOnStop += m_pending.size();
+                for (const auto &pending : m_pending) m_droppedOnStop += pending.sourceBatches;
                 m_pending.clear();
                 m_pendingUpdates = 0;
             }
@@ -80,15 +106,25 @@ void HistoryBatchQueue::drain()
             m_inFlightUpdates = work.batch.updates.size();
             m_pendingUpdates -= m_inFlightUpdates;
         }
-        const auto result = m_process
-            ? m_process(work.batch, work.policies)
-            : persistence::DbResult<qsizetype>::failure({
-                persistence::DbErrorCode::Unavailable,
-                QStringLiteral("历史处理器未装配"),
-                QStringLiteral("HISTORY_PROCESSOR_MISSING"), false});
+        const auto result = [&]() -> persistence::DbResult<qsizetype> {
+            try {
+                if (m_process) return m_process(work.batch, work.policies);
+                return persistence::DbResult<qsizetype>::failure({
+                    persistence::DbErrorCode::Unavailable,
+                    QStringLiteral("历史处理器未装配"),
+                    QStringLiteral("HISTORY_PROCESSOR_MISSING"), false});
+            } catch (...) {
+                // Do not expose exception contents. The transaction may have an
+                // unknown outcome, so retain the exact work and retry in order.
+                return persistence::DbResult<qsizetype>::failure({
+                    persistence::DbErrorCode::Unavailable,
+                    QStringLiteral("历史处理失败，等待重试"),
+                    QStringLiteral("HISTORY_PROCESSOR_EXCEPTION"), true});
+            }
+        }();
         if (result) {
             QMutexLocker lock(&m_mutex);
-            ++m_committedBatches;
+            m_committedBatches += work.sourceBatches;
             m_committedSamples += result.value();
             m_inFlightUpdates = 0;
             continue;
@@ -99,7 +135,8 @@ void HistoryBatchQueue::drain()
             ++m_failures;
             stopping = m_stopping;
             if (stopping) {
-                m_droppedOnStop += 1 + m_pending.size();
+                m_droppedOnStop += work.sourceBatches;
+                for (const auto &pending : m_pending) m_droppedOnStop += pending.sourceBatches;
                 m_pending.clear();
                 m_pendingUpdates = 0;
             } else {

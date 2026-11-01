@@ -200,6 +200,15 @@
               "events"
             ]
           }
+        },
+        "historyRecording": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "disabled",
+            "realtime",
+            "events"
+          ]
         }
       }
     },

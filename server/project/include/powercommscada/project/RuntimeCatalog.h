@@ -33,6 +33,7 @@ struct RuntimeCatalogPoint {
     QString sourceStatus = QStringLiteral("archived");
     QList<RuntimeCatalogSource> sources;
     QSet<QString> historySources;
+    QString historyRecording = QStringLiteral("unknown");
     // Internal filter keys include former published sources for history browsing.
     QSet<QString> channelKeys;
     QStringList calculationDependencies; // internal current/historical authorization closure

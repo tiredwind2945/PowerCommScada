@@ -155,7 +155,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
                 && channelQuery.value(2).toString() != u"unassigned"});
     }
     QSqlQuery pointQuery(m_impl->db);
-    pointQuery.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ p.revision_id,p.point_id,p.point_name,p.unit,p.point_type,p.iec104_inputs,r.revision_number "
+    pointQuery.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ p.revision_id,p.point_id,p.point_name,p.unit,p.point_type,p.iec104_inputs,r.revision_number,p.history_policy "
         "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE r.project_id=? AND r.revision_status='published'") + selection + QStringLiteral(" ORDER BY r.revision_number,p.point_id LIMIT 262145"));
     bindProject(pointQuery);
@@ -171,6 +171,14 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
             item.point.valueKind = pointQuery.value(4).toString(); item.point.metadataRevisionId = revision;
             item.point.metadataUnavailable = false; item.revisionNumber = pointQuery.value(6).toULongLong();
             item.current = current; item.point.sources.clear();
+            item.point.historyRecording = QStringLiteral("disabled");
+            if (current && !pointQuery.value(7).isNull()) {
+                history::HistoryRecordPolicy policy;
+                if (!project::decodeHistoryRecordPolicy(pointQuery.value(7).toString().toUtf8(), &policy))
+                    return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_HISTORY_POLICY_INVALID")));
+                item.point.historyRecording = policy.inputSource == history::HistoryInputSource::Events
+                    ? QStringLiteral("events") : QStringLiteral("realtime");
+            }
         }
         QVector<project::Iec104InputBinding> inputs;
         if (!pointQuery.value(5).isNull() && !project::decodeIec104InputBindings(pointQuery.value(5).toString().toUtf8(), &inputs))
@@ -227,6 +235,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
             auto &item = points[metadata.pointId]; item.point.pointId = metadata.pointId;
             if (item.point.metadataUnavailable || (!item.current && (current || artifacts.value(4).toULongLong() > item.revisionNumber))) {
                 item.point.name = metadata.name; item.point.unit = metadata.unit; item.point.valueKind = metadata.valueKind;
+                item.point.historyRecording = QStringLiteral("unknown");
                 item.point.metadataRevisionId = revision; item.point.metadataUnavailable = false;
                 item.revisionNumber = artifacts.value(4).toULongLong(); item.current = current;
                 item.point.sources.clear();

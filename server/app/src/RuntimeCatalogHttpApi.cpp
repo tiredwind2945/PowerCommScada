@@ -340,7 +340,8 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                             {QStringLiteral("sourceStatus"), point.sourceStatus}, {QStringLiteral("sources"), sources},
                             {QStringLiteral("canReadRealtime"), allowed(m_scopeAccess, auth, query.projectId, point.pointId, u"point.read",point.calculationDependencies)},
                             {QStringLiteral("canReadHistory"), allowed(m_scopeAccess, auth, query.projectId, point.pointId, u"history.read",point.calculationDependencies)},
-                            {QStringLiteral("historySources"), historySources}});
+                            {QStringLiteral("historySources"), historySources},
+                            {QStringLiteral("historyRecording"), point.historyRecording}});
                         remember(query.projectId,point);returnedPoints.append({query.projectId, point.pointId});
                         if (entries.size() > query.limit) break;
                         lastKey = point.pointId;

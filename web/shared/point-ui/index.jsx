@@ -1,6 +1,6 @@
 import React, {useRef, useState} from 'react';
 import {Iec104BindingFields} from '@powercomm/binding-ui/v1';
-import {defaultHistoryPolicy, defaultInput, pointTypeLabel, pointTypeOptions, validatePoint} from './model.mjs';
+import {suggestPointUnits, defaultHistoryPolicy, defaultInput, pointTypeLabel, pointTypeOptions, validatePoint} from './model.mjs';
 import './style.css';
 
 export function PointList({points, selectedId, onSelect, emptyText = '暂无逻辑点', columns = [], actions, showBindings = true, showHistory = true, rowKey, bindingsLabel = '输入绑定', emptyBindingsText = '无输入绑定'}) {
@@ -40,13 +40,15 @@ export function PointEditor({value, onChange, onSave, onCancel, busy = false, ed
   const interval = event => event.target.value === '' || Number(event.target.value) === 0 ? null : Number(event.target.value);
   return <form className="pc-point-editor" id={`${prefix}-form`} onSubmit={event => {event.preventDefault(); if (busy || !canSave) return; const failure = validatePoint(value, {allowEmptyInputs, typeOptions: editing ? undefined : typeOptions}); setError(failure); if (!failure) onSave(value);}}>
     <div className="pc-point-heading"><h3>{editing ? '编辑逻辑点' : '新建逻辑点'}</h3><span className="pc-point-badge">草稿</span></div>
-    <div className="pc-point-fields">
+    <div className="pc-point-fields pc-point-basic-fields">
       {inputProtocolOptions && !editing && <label htmlFor={`${prefix}-input-protocol`}><span>输入协议</span><select id={`${prefix}-input-protocol`} value={value.inputProtocol || 'iec104'} disabled={busy} onChange={event=>change({...value,inputProtocol:event.target.value,inputs:event.target.value === 'iec61850' ? [] : [defaultInput(value.type)],type:event.target.value === 'iec61850' && !['single_point','analog'].includes(value.type) ? 'single_point' : value.type})}>{inputProtocolOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
-      <label htmlFor={`${prefix}-id`}><span>逻辑点 ID</span><input id={`${prefix}-id`} value={value.id} readOnly={editing} disabled={busy} required pattern="[A-Za-z0-9][A-Za-z0-9._:-]{0,63}" maxLength={64} onChange={event => change({...value, id: event.target.value})}/></label>
+      {!editing && <label htmlFor={`${prefix}-id`}><span>逻辑点 ID</span><input id={`${prefix}-id`} value={value.id} readOnly={editing} disabled={busy} required pattern="[A-Za-z0-9][A-Za-z0-9._:-]{0,63}" maxLength={64} onChange={event => change({...value, id: event.target.value})}/></label>}
       <label htmlFor={`${prefix}-name`}><span>名称</span><input id={`${prefix}-name`} value={value.name} disabled={busy} required maxLength={200} onChange={event => change({...value, name: event.target.value})}/></label>
       <label htmlFor={`${prefix}-type`}><span>点类型{editing ? '（保持稳定）' : ''}</span><select id={`${prefix}-type`} value={value.type} disabled={busy || editing} onChange={event => {setFeedback('点类型已修改，请核对所有输入绑定的 TypeId。'); change({...value, type: event.target.value});}}>{(editing && !typeOptions.some(option => option.value === value.type) ? [...typeOptions, {value: value.type, label: pointTypeLabel(value.type)}] : typeOptions).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
       <label htmlFor={`${prefix}-unit`}><span>单位（可空）</span><input id={`${prefix}-unit`} value={value.unit} disabled={busy} maxLength={32} onChange={event => change({...value, unit: event.target.value})}/></label>
+      <div className="pc-point-unit-help"><span>单位仅作标注，不换算数值。修改后作为人工设置保存，发布后生效。</span>{(() => {const suggestion=suggestPointUnits(value);const choices=suggestion.explicit?[suggestion.explicit]:suggestion.candidates;return choices.length>0&&<div className="pc-point-unit-choices">{suggestion.explicit?'点名明确单位：':'候选单位（请核对量级）：'}{choices.map(unit=><button key={unit} type="button" className="pc-point-button" disabled={busy} onClick={()=>change({...value,unit})}>{unit}</button>)}</div>;})()}</div>
     </div>
+    {editing && <details className="pc-point-identity"><summary>逻辑点标识（只读）</summary><code>{value.id}</code></details>}
     {advanced ? <p className="pc-point-hint">此逻辑点的 MMS 输入绑定在高级运行模型工件中配置。该模型须使用本点 ID，单点对应 Boolean，模拟量对应 Real；保存工件时核对通道、品质和源时标引用。</p> : <><div className="pc-point-subheading"><h4>IEC 104 输入绑定</h4><span className="pc-point-badge">{value.inputs.length} / 16</span></div>
     {value.inputs.map((input, index) => <fieldset className="pc-point-binding" key={index}><legend>输入绑定 {index + 1}</legend>
       <Iec104BindingFields value={{id: input.bindingId, pointId: value.id, channelId: input.channelId, direction: 'input', ioa: input.ioa, typeId: input.typeId, enabled: input.enabled}} onChange={next => updateInput(index, next)} disabled={busy} showPoint={false} showDirection={false} identityReadOnly={false} maxLength={64} prefix={prefix} fieldIds={{id: fieldId('binding', index), channel: fieldId('channel', index), ioa: fieldId('ioa', index), 'type-id': fieldId('type-id', index), enabled: fieldId('enabled', index)}}/>
@@ -58,7 +60,7 @@ export function PointEditor({value, onChange, onSave, onCancel, busy = false, ed
     </>}
     {!!feedback && <p className="pc-point-status" role="status" aria-live="polite">{feedback}</p>}
     {showHistory && <fieldset className="pc-point-history"><legend>历史记录策略</legend><label className="pc-point-check" htmlFor={`${prefix}-history`}><input id={`${prefix}-history`} type="checkbox" checked={!!value.historyPolicy} disabled={busy} onChange={event => toggleHistory(event.target.checked)}/><span>启用历史记录</span></label>
-      {value.historyPolicy && <div className="pc-point-fields">
+      {value.historyPolicy && <div className="pc-point-fields pc-point-history-fields">
         <label className="pc-point-check" htmlFor={`${prefix}-history-value`}><input id={`${prefix}-history-value`} type="checkbox" checked={value.historyPolicy.onValueChange} disabled={busy} onChange={event => updateHistory('onValueChange', event.target.checked)}/><span>按值变化记录</span></label>
         <label className="pc-point-check" htmlFor={`${prefix}-history-quality`}><input id={`${prefix}-history-quality`} type="checkbox" checked={value.historyPolicy.onQualityChange} disabled={busy} onChange={event => updateHistory('onQualityChange', event.target.checked)}/><span>按质量变化记录</span></label>
         <label htmlFor={`${prefix}-history-source`}><span>历史来源</span><select id={`${prefix}-history-source`} value={value.historyPolicy.inputSource || 'realtime'} disabled={busy} onChange={event => updateHistory('inputSource', event.target.value)}><option value="realtime">实时增量</option><option value="events" disabled={value.type === 'counter'}>持久事件</option></select></label>

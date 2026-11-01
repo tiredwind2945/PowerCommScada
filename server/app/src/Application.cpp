@@ -73,7 +73,10 @@
 #include "powercommscada/screens/Module.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QLoggingCategory>
+#include <QThreadStorage>
+#include <QUuid>
 
 #include <array>
 #include <utility>
@@ -165,10 +168,29 @@ CheckpointConnection connectCheckpointRepository(
 persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>
 connectHistoryRepository(
     const AppConfig::IdentitySettings &settings,
-    const std::shared_ptr<const ISecretProvider> &secrets)
+    QStringView password)
 {
     using Repository = persistence::mysql::MySqlHistorySampleRepository;
     using Result = persistence::DbResult<std::unique_ptr<Repository>>;
+    if (!settings.enabled)
+        return Result::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("历史样本需要身份数据库连接"),
+            QStringLiteral("HISTORY_DATABASE_UNCONFIGURED"), false});
+    persistence::mysql::MySqlProbeConfig connection;
+    connection.host = settings.mysql.host;
+    connection.port = settings.mysql.port;
+    connection.databaseName = settings.mysql.databaseName;
+    connection.username = settings.mysql.username;
+    connection.connectOptions = settings.mysql.connectOptions;
+    return Repository::connect(connection, password);
+}
+
+persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>
+connectHistoryRepository(
+    const AppConfig::IdentitySettings &settings,
+    const std::shared_ptr<const ISecretProvider> &secrets)
+{
+    using Result = persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>;
     if (!settings.enabled || !secrets)
         return Result::failure({persistence::DbErrorCode::Unavailable,
             QStringLiteral("历史样本需要身份数据库连接"),
@@ -182,20 +204,22 @@ connectHistoryRepository(
                 QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
         password = QString::fromUtf8(secret.value->bytes());
     }
-    persistence::mysql::MySqlProbeConfig connection;
-    connection.host = settings.mysql.host;
-    connection.port = settings.mysql.port;
-    connection.databaseName = settings.mysql.databaseName;
-    connection.username = settings.mysql.username;
-    connection.connectOptions = settings.mysql.connectOptions;
-    auto repository = Repository::connect(connection, password);
+    auto repository = connectHistoryRepository(settings, QStringView{password});
     password.fill(QChar{});
     password.clear();
     return repository;
 }
 
+struct HistoryWorkerRepositories {
+    std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository> history;
+    QByteArray credentialFingerprint;
+    const QByteArray salt = QUuid::createUuid().toRfc4122();
+};
 struct HistoryWorkerState {
     QHash<QString, std::shared_ptr<history::HistoryBatchProcessor>> processors;
+    // The pool owns the connections through thread-local storage, so Qt SQL
+    // connections are also destroyed in the thread that created them.
+    QThreadStorage<HistoryWorkerRepositories *> repositories;
 };
 
 persistence::DbResult<void> persistCheckpoint(
@@ -414,16 +438,61 @@ bool Application::start(QString *error)
                     const realtime::PointPartitionBatch &batch,
                     const QHash<QString, history::HistoryRecordPolicy> &policies)
                     -> persistence::DbResult<qsizetype> {
-                    auto repository = connectHistoryRepository(settings, secrets);
-                    if (!repository)
-                        return persistence::DbResult<qsizetype>::failure(
-                            repository.error());
+                    using Result = persistence::DbResult<qsizetype>;
+                    if (!settings.enabled || !secrets)
+                        return Result::failure({persistence::DbErrorCode::Unavailable,
+                            QStringLiteral("历史样本需要身份数据库连接"),
+                            QStringLiteral("HISTORY_DATABASE_UNCONFIGURED"), false});
+                    if (!state->repositories.hasLocalData())
+                        state->repositories.setLocalData(new HistoryWorkerRepositories);
+                    auto &worker = *state->repositories.localData();
+                    struct ResetOnFailure {
+                        HistoryWorkerRepositories &worker;
+                        bool success = false;
+                        ~ResetOnFailure() {
+                            if (!success) {
+                                worker.history.reset();
+                                worker.credentialFingerprint.clear();
+                            }
+                        }
+                    } reset{worker};
+                    QString password;
+                    struct WipePassword {
+                        QString &value;
+                        ~WipePassword() { value.detach(); value.fill(QChar{}); value.clear(); }
+                    } wipe{password};
+                    if (!settings.mysql.allowEmptyPassword) {
+                        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
+                        if (!secret.succeeded()) {
+                            return Result::failure({persistence::DbErrorCode::Unavailable,
+                                QStringLiteral("无法解析历史数据库口令引用"),
+                                QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
+                        }
+                        password = QString::fromUtf8(secret.value->bytes());
+                    }
+                    QCryptographicHash hash(QCryptographicHash::Sha256);
+                    hash.addData(worker.salt);
+                    hash.addData(QByteArrayView(reinterpret_cast<const char *>(password.utf16()),
+                                                password.size() * sizeof(QChar)));
+                    const auto fingerprint = hash.result();
+                    if (worker.credentialFingerprint != fingerprint) {
+                        worker.history.reset();
+                        worker.credentialFingerprint.clear();
+                    }
+                    if (!worker.history) {
+                        auto repository = connectHistoryRepository(settings, password);
+                        if (!repository) return Result::failure(repository.error());
+                        worker.history = repository.takeValue();
+                        worker.credentialFingerprint = fingerprint;
+                    }
                     const QString key = batch.identity.projectId + QChar{0x1f}
                         + batch.identity.nodeId;
                     auto &processor = state->processors[key];
                     if (!processor)
                         processor = std::make_shared<history::HistoryBatchProcessor>(nullptr);
-                    return processor->process(batch, policies, repository.value().get());
+                    auto result = processor->process(batch, policies, worker.history.get());
+                    reset.success = bool(result);
+                    return result;
                 });
         }
         m_historyBatchConnection = connect(m_forwardIngress.get(),

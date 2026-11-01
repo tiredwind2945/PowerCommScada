@@ -65,3 +65,15 @@ export function validatePoint(point, {allowEmptyInputs = false, typeOptions} = {
   }
   return validateHistoryPolicy(point.historyPolicy, point.type);
 }
+
+// Suggestions never mutate units or rescale values. Keep tokens case-sensitive:
+// MW and mW have different meanings, and a name may contain several quantities.
+export function suggestPointUnits({name = '', type}) {
+  if (!['analog', 'counter'].includes(type) || /告警|动作|开关|功率因数/.test(name)) return {explicit: '', candidates: []};
+  const units = new Set(['V','mV','kV','A','mA','kA','W','kW','MW','var','kvar','Mvar','VA','kVA','MVA','Wh','kWh','MWh','Hz','℃','°C','%','Pa','kPa','MPa','Ω','kΩ','MΩ','mm','m','m/s']);
+  const found = [...new Set([...name.matchAll(/[（(\[]([^()（）\[\]]+)[）)\]]/g)].map(match => match[1].trim()).filter(unit => units.has(unit)))];
+  if (found.length === 1) return {explicit: found[0], candidates: []};
+  if (found.length > 1) return {explicit: '', candidates: found};
+  const rules = [[/电压/,['V','kV']], [/电流/,['A','mA','kA']], [/无功/,['var','kvar','Mvar']], [/有功|功率/,['W','kW','MW']], [/电能|电量/,['Wh','kWh','MWh']], [/温度/,['℃']], [/湿度/,['%']], [/频率/,['Hz']]];
+  return {explicit: '', candidates: rules.find(([pattern]) => pattern.test(name))?.[1] || []};
+}

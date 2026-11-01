@@ -72,6 +72,11 @@ private slots:
         auto repeated=repository->generate(source.value(),plan,context("generate-1"));QVERIFY(repeated&&repeated.value().replayed);
         auto readback=repository->snapshot(p.projectId,u"draft-1");QVERIFY2(readback,readback?"":qPrintable(readback.error().diagnosticCode));
         QCOMPARE(readback.value().channels.size(),1);QCOMPARE(readback.value().points.size(),2);QCOMPARE(readback.value().screens.size(),2);
+        for (const auto &point:readback.value().points) {
+            QVERIFY(point.historyPolicy);QVERIFY(point.historyPolicy->onQualityChange);
+            if(point.type==LogicalPointType::Analog){QVERIFY(!point.historyPolicy->onValueChange);QCOMPARE(point.historyPolicy->periodicMillis,std::optional<quint64>(60000));}
+            else QVERIFY(point.historyPolicy->onValueChange);
+        }
         QCOMPARE(readback.value().setup.rowVersion,quint64(3));QCOMPARE(readback.value().revision.rowVersion,quint64(3));
         const QJsonValue originalDrawings=QJsonDocument::fromJson(inputs(p.projectId)).object().value("drawings");
         QCOMPARE(QJsonDocument::fromJson(readback.value().setup.setupJson).object()["drawings"],originalDrawings);

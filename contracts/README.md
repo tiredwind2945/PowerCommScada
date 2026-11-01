@@ -537,3 +537,6 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 2026-10-23：新增[模板角色策略批量分发](equipment/v1/template-policy-distribution.md)，同模板角色的单条策略向1～10台目标预检/确认后逐项提交，按已知本批回执推进版本，首错停止、成功保留、未知只查原目标且不续跑。沿原API/权限/CAS与实体，无服务端批次或原子提交声明，见[接口](../docs/interfaces/模板角色策略批量分发.md)。
 
 2026-10-23 累计量只读输入：工程 counter 点接受 IEC104 TI15/TI37，复用整数值、独立 BCR 原始品质、双时标及 realtime 历史。无新增 HTTP/实体/迁移；TI16 部分源时标维持拒绝。见[契约](forward/v1/iec104-counter.md)与[接口及边界](../docs/interfaces/IEC104累计量点表与历史接入.md)。
+
+
+2026-11-01 运行点位目录增量：`historyRecording` 可选字段为 `unknown|disabled|realtime|events`，表示当前发布配置中的历史策略来源；缺省为 unknown。与 `historySources`（已留存记录来源）分开，不证明写入健康或当前时间窗有记录。沿既有点位目录读取权限与范围返回。

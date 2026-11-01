@@ -175,3 +175,13 @@ test('calculated points appear in the history directory without an acquisition s
   const client = createDataClient({projectId: 'project', purpose: 'history'}, async () => response({schemaVersion: 1, projectId: 'project', purpose: 'history', activeRevisionId: 'revision', points: [calculated], nextAfterPointId: null}));
   assert.equal((await client.points({projectId: 'project'})).points[0].sourceStatus, 'calculated');
 });
+
+test('history recording state is independent of stored history sources and rejects unknown enum values', async () => {
+  let point = {...metadata, historyRecording:'disabled', historySources:['realtime']};
+  const client = createDataClient({projectId:'project'}, async () => response({schemaVersion:1,projectId:'project',purpose:'realtime',activeRevisionId:'revision',points:[point],nextAfterPointId:null}));
+  assert.equal((await client.points({})).points[0].historyRecording,'disabled');
+  point = {...point, historyRecording:'realtime', historySources:[]};
+  assert.equal((await client.points({})).points[0].historySources.length,0);
+  point = {...point, historyRecording:'writing-successfully'};
+  await assert.rejects(() => client.points({}), /目录|游标/);
+});

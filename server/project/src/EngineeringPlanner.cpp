@@ -22,6 +22,28 @@ QString stable(QStringView prefix,const QStringList &parts) {
 QJsonObject object(QByteArrayView bytes) {return QJsonDocument::fromJson(bytes.toByteArray()).object();}
 QJsonObject channelJson(const Channel &c) {return {{"nodeId",c.nodeId},{"protocolId",c.protocolId},{"enabled",c.enabled},
     {"iec104Client",c.iec104Client?QJsonValue(object(encodeIec104ClientSettings(*c.iec104Client))):QJsonValue(QJsonValue::Null)}};}
+QString explicitNameUnit(const QString &name, LogicalPointType type) {
+    if (type != LogicalPointType::Analog && type != LogicalPointType::Counter) return {};
+    if(name.contains(QStringLiteral("告警"))||name.contains(QStringLiteral("动作"))||name.contains(QStringLiteral("开关"))||name.contains(QStringLiteral("功率因数")))return {};
+    static const QRegularExpression brackets(QStringLiteral("[（(\\[]([^()（）\\[\\]]+)[）)\\]]"));
+    static const QSet<QString> units{QStringLiteral("V"),QStringLiteral("mV"),QStringLiteral("kV"),QStringLiteral("A"),QStringLiteral("mA"),QStringLiteral("kA"),QStringLiteral("W"),QStringLiteral("kW"),QStringLiteral("MW"),QStringLiteral("var"),QStringLiteral("kvar"),QStringLiteral("Mvar"),QStringLiteral("VA"),QStringLiteral("kVA"),QStringLiteral("MVA"),QStringLiteral("Wh"),QStringLiteral("kWh"),QStringLiteral("MWh"),QStringLiteral("Hz"),QStringLiteral("℃"),QStringLiteral("°C"),QStringLiteral("%"),QStringLiteral("Pa"),QStringLiteral("kPa"),QStringLiteral("MPa"),QStringLiteral("Ω"),QStringLiteral("kΩ"),QStringLiteral("MΩ"),QStringLiteral("mm"),QStringLiteral("m"),QStringLiteral("m/s")};
+    QSet<QString> found;auto matches=brackets.globalMatch(name);
+    while(matches.hasNext()){const auto token=matches.next().captured(1).trimmed();if(units.contains(token))found.insert(token);}
+    return found.size()==1?*found.begin():QString{};
+}
+QJsonArray unitCandidates(const QString &name, LogicalPointType type) {
+    if(type!=LogicalPointType::Analog&&type!=LogicalPointType::Counter)return {};
+    if(name.contains(QStringLiteral("告警"))||name.contains(QStringLiteral("动作"))||name.contains(QStringLiteral("开关"))||name.contains(QStringLiteral("功率因数")))return {};
+    if(name.contains(QStringLiteral("电压")))return {"V","kV"};
+    if(name.contains(QStringLiteral("电流")))return {"A","mA","kA"};
+    if(name.contains(QStringLiteral("无功")))return {"var","kvar","Mvar"};
+    if(name.contains(QStringLiteral("有功"))||name.contains(QStringLiteral("功率")))return {"W","kW","MW"};
+    if(name.contains(QStringLiteral("电能"))||name.contains(QStringLiteral("电量")))return {"Wh","kWh","MWh"};
+    if(name.contains(QStringLiteral("温度")))return {QStringLiteral("℃")};
+    if(name.contains(QStringLiteral("湿度")))return {"%"};
+    if(name.contains(QStringLiteral("频率")))return {"Hz"};
+    return {};
+}
 QJsonObject pointJson(const LogicalPoint &p) {return {{"type",logicalPointTypeName(p.type)},{"name",p.name},{"unit",p.unit},
     {"inputs",QJsonDocument::fromJson(encodeIec104InputBindings(p.iec104Inputs)).array()},
     {"historyPolicy",p.historyPolicy?QJsonValue(object(encodeHistoryRecordPolicy(*p.historyPolicy))):QJsonValue(QJsonValue::Null)}};}
@@ -102,6 +124,7 @@ struct Planner {
         QSet<QString> keys;for(auto i=previous.begin();i!=previous.end();++i)keys.insert(i.key());for(auto i=proposed.begin();i!=proposed.end();++i)keys.insert(i.key());
         for(const auto &field:keys) {
             const auto before=previous.value(field),now=current.value(field),next=proposed.value(field);
+            if(kind=="point"&&field=="unit"&&now!=before) continue;
             if(now==before) {if(next.isUndefined())result.remove(field);else result.insert(field,next);}
             else if(next!=before&&next!=now) {
                 const auto key=kind+"."+id+"."+field,choice=resolutions.value(key).toString();
@@ -310,6 +333,25 @@ struct Planner {
         if(before==issueCount&&!validateChannel(c,&validation))bad("CONNECTION_INVALID",validation,"remoteAddress");
         if(channels.contains(channelId)&&channelJson(channels.value(channelId))!=channelJson(c))bad("CHANNEL_CONFLICT",QStringLiteral("同一通道的节点、地址或公共地址不一致，请分为不同通道"),"remoteAddress");
         LogicalPoint p;p.projectId=c.projectId;p.revisionId=c.revisionId;p.pointId=pointId;p.name=name;p.unit=cell("unit");p.type=type;
+        // Defaults apply only to new logical points. Explicitly disabled and
+        // custom policies on existing points survive re-import and regeneration.
+        const auto existing = std::find_if(snapshot.points.cbegin(), snapshot.points.cend(),
+            [&](const auto &point) { return point.pointId == pointId; });
+        QString unitRecognition=p.unit.isEmpty()?QStringLiteral("none"):QStringLiteral("source");
+        if(p.unit.isEmpty()) {p.unit=explicitNameUnit(name,type);if(!p.unit.isEmpty())unitRecognition="name_explicit";}
+        const auto previousUnit=old.value("points").toObject().value(pointId).toObject();
+        if(existing!=snapshot.points.cend()&&(previousUnit.isEmpty()||existing->unit!=previousUnit.value("unit").toString())) {
+            p.unit=existing->unit;unitRecognition="manual";
+        }
+        if (existing != snapshot.points.cend()) p.historyPolicy = existing->historyPolicy;
+        else {
+            history::HistoryRecordPolicy policy;
+            if (type == LogicalPointType::Analog || type == LogicalPointType::Counter) {
+                policy.onValueChange = false;
+                policy.periodicMillis = 60000;
+            }
+            p.historyPolicy = policy;
+        }
         auto bindingId=stable(u"b-",{c.projectId,channelId,sourceKey});
         for(const auto &v:old.value("points").toObject().value(pointId).toObject().value("inputs").toArray())
             if(v.toObject().value("channelId")==channelId){bindingId=v.toObject().value("bindingId").toString();break;}
@@ -359,7 +401,7 @@ struct Planner {
         if(automaticIdentity){origin["sourceSheet"]=file.value("sheetName");origin["autoSourceSha256"]=file.value("sha256");}
         origins.insert(pointId,origin);
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
-            {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",deviceId},{"equipmentName",displayName},{"category",categoryId},{"unit",p.unit},{"recognition",recognition},{"structure",structure}});
+            {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",deviceId},{"equipmentName",displayName},{"category",categoryId},{"unit",p.unit},{"unitRecognition",unitRecognition},{"unitCandidates",p.unit.isEmpty()&&unitRecognition!="manual"?unitCandidates(name,type):QJsonArray{}},{"recognition",recognition},{"structure",structure}});
         if(!monitorText.isEmpty()){auto candidate=rows.last().toObject();candidate.insert("monitorIndex",int(monitorIndex));rows[rows.size()-1]=candidate;}
     }
 };
@@ -395,7 +437,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         Iec104ClientSettings settings;if(!decodeIec104ClientSettings(QJsonDocument(merged.value("iec104Client").toObject()).toJson(QJsonDocument::Compact),&settings))p.issue("CHANNEL_MERGE_INVALID",QStringLiteral("人工通道参数与来源不兼容"),"conflicts",i.key());
         else c.iec104Client=settings;existingChannels.insert(i.key(),c);}
     for(auto i=p.points.begin();i!=p.points.end();++i){const auto proposed=pointJson(i.value());const auto current=existingPoints.contains(i.key())?pointJson(existingPoints.value(i.key())):QJsonObject{};
-        const auto merged=p.merge("point",i.key(),oldPoints.value(i.key()).toObject(),current,proposed);p.baselinePoints.insert(i.key(),proposed);
+        const auto merged=p.merge("point",i.key(),oldPoints.value(i.key()).toObject(),current,proposed);auto baseline=proposed;const auto oldBaseline=oldPoints.value(i.key()).toObject();if(!oldBaseline.isEmpty()&&current.value("unit")!=oldBaseline.value("unit"))baseline.insert("unit",oldBaseline.value("unit"));p.baselinePoints.insert(i.key(),baseline);
         if(merged.isEmpty()){existingPoints.remove(i.key());continue;}auto point=i.value();point.name=merged.value("name").toString();point.unit=merged.value("unit").toString();
         if(!parseLogicalPointType(merged.value("type").toString(),&point.type)
             ||!decodeIec104InputBindings(QJsonDocument(merged.value("inputs").toArray()).toJson(QJsonDocument::Compact),&point.iec104Inputs))p.issue("POINT_MERGE_INVALID",QStringLiteral("点位人工修改与来源不兼容"),"conflicts");

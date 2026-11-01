@@ -105,6 +105,7 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
     for (const auto &point : current.value().points) byId.insert(point.pointId, point);
     QCOMPARE(byId.value(QStringLiteral("point-1")).name, QStringLiteral("新电压"));
     QCOMPARE(byId.value(QStringLiteral("point-1")).sourceStatus, QStringLiteral("active"));
+    QCOMPARE(byId.value(QStringLiteral("point-1")).historyRecording, QStringLiteral("disabled"));
     QCOMPARE(byId.value(QStringLiteral("point-disabled")).sourceStatus, QStringLiteral("disabled"));
     QCOMPARE(byId.value(QStringLiteral("point-unbound")).sourceStatus, QStringLiteral("unbound"));
     QCOMPARE(byId.value(QStringLiteral("point-multiple")).sourceStatus, QStringLiteral("ambiguous"));
