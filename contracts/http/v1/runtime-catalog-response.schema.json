@@ -150,6 +150,12 @@
         "unit": {
           "type": "string"
         },
+        "stateSemantics": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "../../project/v1/single-point-state-semantics.schema.json"}
+          ]
+        },
         "valueKind": {
           "enum": [
             "single_point",

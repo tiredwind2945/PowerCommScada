@@ -88,7 +88,7 @@ PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapsh
     const QVector<QPair<QString,QString>> blobs{
         {"recovery_generations","immutable_header"},{"recovery_chunks","ciphertext"},{"recovery_chunks","nonce"},{"recovery_chunks","tag"},
         {"project_scope_graphs","graph_json"},{"project_scope_plans","plan_json"},{"project_scope_operations","receipt_json"},
-        {"project_revisions","forward_runtime_model"},{"logical_points","iec104_inputs"},{"logical_points","history_policy"},
+        {"project_revisions","forward_runtime_model"},{"logical_points","iec104_inputs"},{"logical_points","history_policy"},{"logical_points","state_semantics"},
         {"project_channels","protocol_config"},{"project_node_runtime_artifacts","model_json"},{"project_screen_scenes","scene_json"},
         {"project_alarm_rules","conditions_json"},{"project_equipment_directories","directory_json"},{"project_forwarding_configs","configuration_json"},
         {"project_control_targets","targets_json"},{"project_control_operations","result_json"},{"control_commands","command_json"},{"control_recovery_records","record_json"},
@@ -108,6 +108,9 @@ PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapsh
         {"alarm_recovery_checkpoints","record_json"},{"project_calculation_configs","configuration_json"},{"recovery_observation_streams","context_bytes"},{"recovery_observation_inputs","record_bytes"},{"recovery_observation_boundaries","boundary_json"},{"recovery_observation_operations","operation_json"},{"recovery_observation_installations","installation_json"}};
     for(const auto &[table,column]:blobs)c.scan(QStringLiteral("SELECT COALESCE(MAX(OCTET_LENGTH(`")+column+QStringLiteral("`)),0) FROM `")+table+QStringLiteral("`"),[&](QSqlQuery &q){
         if(number(q.value(0))>options.maximumRecordBytes)fail(QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"),DbErrorCode::CapacityExceeded);
+    });
+    c.scan(QStringLiteral("SELECT COALESCE(MAX(OCTET_LENGTH(state_semantics)),0) FROM logical_points"),[&](QSqlQuery &q){
+        if(number(q.value(0))>1024)fail(QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"),DbErrorCode::CapacityExceeded);
     });
     const auto migrations = loadMySqlMigrations(); require(bool(migrations), QStringLiteral("PACKAGE_SNAPSHOT_MIGRATION_RESOURCES_INVALID"));
     qsizetype index = 0;

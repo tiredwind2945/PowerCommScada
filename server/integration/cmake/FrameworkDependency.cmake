@@ -7,9 +7,8 @@ set(POWERCOMMFRAMEWORK_SOURCE_DIR "${PROJECT_SOURCE_DIR}/../powercommframework"
 
 function(powercomm_resolve_framework_app)
     if(TARGET PowerComm::App)
-        return()
-    endif()
-    if(POWERCOMMFRAMEWORK_SOURCE_DIR AND EXISTS "${POWERCOMMFRAMEWORK_SOURCE_DIR}/app/CMakeLists.txt")
+        # Supplied by the parent build; check the semantic capability below too.
+    elseif(POWERCOMMFRAMEWORK_SOURCE_DIR AND EXISTS "${POWERCOMMFRAMEWORK_SOURCE_DIR}/app/CMakeLists.txt")
         set(POWERCOMM_FRAMEWORK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(POWERCOMM_FRAMEWORK_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(POWERCOMM_BUILD_PROFILE QT6_LIBIEC61850 CACHE STRING "" FORCE)
@@ -45,5 +44,28 @@ function(powercomm_resolve_framework_app)
         find_package(PowerCommApp 0.10 CONFIG REQUIRED COMPONENTS App)
         # RCD inspection uses the separate public Data component.
         find_package(PowerCommCore 1.5 CONFIG REQUIRED COMPONENTS Data)
+    endif()
+    # The semantic API was added without changing the Framework 0.10 package
+    # version. Check the actual capability for installed packages, rather than
+    # accepting an older 0.10 and failing later with an obscure linker error.
+    if(NOT TARGET PowerComm::AppModel)
+        message(FATAL_ERROR "PowerComm::AppModel is required for the semantic matcher API.")
+    endif()
+    get_target_property(_semantic_imported PowerComm::AppModel IMPORTED)
+    if(_semantic_imported)
+        include(CheckCXXSourceCompiles)
+        set(CMAKE_REQUIRED_LIBRARIES PowerComm::AppModel)
+        unset(POWERCOMMSCADA_FRAMEWORK_SEMANTIC_API CACHE)
+        check_cxx_source_compiles("#include <powercomm/app/semantic/matcher.h>\nint main() { auto m = PowerComm::App::Semantic::defaultMatcher(); return m.parse({}).fields.size(); }" POWERCOMMSCADA_FRAMEWORK_SEMANTIC_API)
+        unset(CMAKE_REQUIRED_LIBRARIES)
+        if(NOT POWERCOMMSCADA_FRAMEWORK_SEMANTIC_API)
+            message(FATAL_ERROR "PowerComm AppModel lacks the semantic matcher API. Install a Framework build that includes powercomm/app/semantic/matcher.h and its implementation, or set POWERCOMMFRAMEWORK_SOURCE_DIR to a matching checkout.")
+        endif()
+    else()
+        get_target_property(_semantic_source_dir PowerComm::AppModel SOURCE_DIR)
+        if(_semantic_source_dir AND EXISTS "${_semantic_source_dir}/src/model/projectmodel.cpp"
+           AND NOT EXISTS "${_semantic_source_dir}/include/powercomm/app/semantic/matcher.h")
+            message(FATAL_ERROR "PowerComm Framework checkout lacks the semantic matcher API: update the checkout before building PowerCommSCADA.")
+        endif()
     endif()
 endfunction()

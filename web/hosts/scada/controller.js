@@ -193,6 +193,7 @@ const singlePageSections = new Set(["overview", "setup", "acquisition", "forward
 function openInlineSection(view) {
   const id = view === "acquisition" ? "engineering-point-details" : view === "forwarding" ? "engineering-forward-details" : "engineering-publication-view";
   const element = dom.querySelector(`#${id}`);
+  if (view === "acquisition" || view === "forwarding") dom.querySelector('#engineering-advanced-details').open = true;
   if (element?.tagName === "DETAILS") element.open = true;
   element?.scrollIntoView({block:"start",behavior:"smooth"});
 }
@@ -203,7 +204,10 @@ function renderEngineeringView() {
   const single = singlePageEngineering() && singlePageSections.has(view);
   const setupRoot = dom.querySelector("#engineering-setup-root");
   if (single && setupRoot.parentNode !== dom.querySelector("#engineering-main"))
-    dom.querySelector("#engineering-main").insertBefore(setupRoot, dom.querySelector("#engineering-point-details"));
+    dom.querySelector("#engineering-main").insertBefore(setupRoot, dom.querySelector("#engineering-advanced-details"));
+  const advanced = dom.querySelector('#engineering-advanced-details');
+  if (state.engineering.inlineAdvancedSingle !== single) { advanced.open = !single; state.engineering.inlineAdvancedSingle = single; }
+  advanced.hidden = single && !state.engineering.channelRevisionId;
   dom.querySelector("#engineering-panel").classList.toggle("pc-single-engineering", single);
   dom.querySelector('#engineering-setup-root').hidden = view !== 'setup';
   dom.querySelector('#engineering-layout').hidden = view === 'setup';

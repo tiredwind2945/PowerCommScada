@@ -961,6 +961,8 @@ int main(int argc, char *argv[])
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         secondPoint.type = powercommscada::project::LogicalPointType::SinglePoint;
         secondPoint.name = QStringLiteral("其他节点状态点");
+        secondPoint.stateSemantics = powercommscada::project::SinglePointStateSemantics{
+            QStringLiteral("未断线"), QStringLiteral("断线")};
         secondPoint.iec104Inputs.clear();
         secondPoint.iec104Inputs.append({
             QStringLiteral("binding-it-%1")
@@ -968,7 +970,8 @@ int main(int argc, char *argv[])
             secondChannel.channelId, 513, 1, true});
         const auto createdSecondPoint = points->createInDraft(
             secondPoint, beforeSecondNode + 1);
-        if (!createdSecondChannel || !createdSecondPoint) {
+        if (!createdSecondChannel || !createdSecondPoint
+            || createdSecondPoint.value().stateSemantics != secondPoint.stateSemantics) {
             qCritical() << "MySQL 多节点草稿来源准备失败";
             return 1;
         }
@@ -991,7 +994,8 @@ int main(int argc, char *argv[])
             || ownChannelPoints.value().first().pointId != point.pointId
             || ownChannelPoints.value().first().iec104Inputs.first() != input
             || !otherChannelPoints || otherChannelPoints.value().size() != 1
-            || otherChannelPoints.value().first().pointId != secondPoint.pointId) {
+            || otherChannelPoints.value().first().pointId != secondPoint.pointId
+            || otherChannelPoints.value().first().stateSemantics != secondPoint.stateSemantics) {
             qCritical() << "MySQL 逻辑点列表游标或通道过滤失败";
             return 1;
         }

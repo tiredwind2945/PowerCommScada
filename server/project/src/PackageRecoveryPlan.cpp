@@ -83,11 +83,11 @@ bool planKey(const PackageRecoveryEntityKey &k) {
 }
 bool sourceShape(const PackageRecoverySourceEvidence &e) {
     return id(e.artifactId) && id(e.packageId, 128) && id(e.deploymentId, 128) && id(e.identityDomainId, 128)
-        && (e.schemaVersion >= 30 && e.schemaVersion <= 45) && hash(e.encryptedSha256) && hash(e.manifestSha256)
+        && (e.schemaVersion >= 30 && e.schemaVersion <= 46) && hash(e.encryptedSha256) && hash(e.manifestSha256)
         && hash(e.validationReportSha256) && hash(e.stagingReportSha256) && hash(e.catalogSha256);
 }
 bool targetShape(const PackageRecoveryTargetEvidence &e) {
-    return validatePackageRecoveryTargetBinding(e.binding) && (e.schemaVersion >= 31 && e.schemaVersion <= 45) && hash(e.inventorySha256)
+    return validatePackageRecoveryTargetBinding(e.binding) && (e.schemaVersion >= 31 && e.schemaVersion <= 46) && hash(e.inventorySha256)
         && hash(e.configurationSha256) && hash(e.identitySha256) && hash(e.authzVectorSha256);
 }
 bool decisionShape(const PackageRecoveryDecision &d) {

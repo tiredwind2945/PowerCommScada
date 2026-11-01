@@ -330,9 +330,9 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         copyPoints.prepare(QStringLiteral(
             "INSERT INTO logical_points (revision_id, point_id, point_type, "
             "point_name, unit, row_version, created_at, updated_at, iec104_inputs, "
-            "history_policy) "
+            "history_policy, state_semantics) "
             "SELECT ?, point_id, point_type, point_name, unit, 1, "
-            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), iec104_inputs, history_policy "
+            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), iec104_inputs, history_policy, state_semantics "
             "FROM logical_points WHERE revision_id=?"));
         copyPoints.addBindValue(draft.revisionId);
         copyPoints.addBindValue(draft.basedOnRevisionId);
@@ -732,7 +732,7 @@ MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revision
         QSqlQuery points(m_impl->database);
         points.prepare(QStringLiteral(
             "SELECT point_id, point_type, point_name, unit, row_version, "
-            "created_at, updated_at, iec104_inputs, history_policy FROM logical_points "
+            "created_at, updated_at, iec104_inputs, history_policy, CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END, OCTET_LENGTH(state_semantics) FROM logical_points "
             "WHERE revision_id=? ORDER BY point_id LIMIT 4097"));
         points.addBindValue(revisionId.toString());
         if (!points.exec())
@@ -770,6 +770,18 @@ MySqlProjectRevisionRepository::loadDraftRuntimeModelSource(QStringView revision
                         QStringLiteral("草稿逻辑点历史策略无效"),
                         QStringLiteral("MODEL_SOURCE_POINT_HISTORY_POLICY_INVALID")));
                 point.historyPolicy = policy;
+            }
+            if (!points.value(10).isNull() && points.value(10).toULongLong() > 1024)
+                return fail(simpleError(DbErrorCode::InvalidData,
+                    QStringLiteral("草稿逻辑点状态含义超限"),
+                    QStringLiteral("MODEL_SOURCE_POINT_STATE_SEMANTICS_INVALID")));
+            if (!points.value(9).isNull()) {
+                project::SinglePointStateSemantics mapping;
+                if (!project::decodeSinglePointStateSemantics(points.value(9).toByteArray(), &mapping))
+                    return fail(simpleError(DbErrorCode::InvalidData,
+                        QStringLiteral("草稿逻辑点状态含义无效"),
+                        QStringLiteral("MODEL_SOURCE_POINT_STATE_SEMANTICS_INVALID")));
+                point.stateSemantics = mapping;
             }
             if (!project::validateLogicalPoint(point))
                 return fail(simpleError(DbErrorCode::InvalidData,

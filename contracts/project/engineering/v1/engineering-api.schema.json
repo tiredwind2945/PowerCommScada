@@ -666,6 +666,62 @@
           "items": {
             "type": "object",
             "properties": {
+              "plannedPoint": {
+                "type": "object", "additionalProperties": false,
+                "required": ["name", "type", "iec104Inputs"],
+                "properties": {
+                  "name": {"type": "string", "maxLength": 200},
+                  "type": {"type": "string"},
+                  "iec104Inputs": {"type": "array", "items": {"type": "object"}}
+                }
+              },
+              "stateDefaultCandidate": {
+                "oneOf": [
+                  {"type": "null"},
+                  {"type": "object", "additionalProperties": false,
+                   "required": ["category", "falseText", "trueText", "origin", "ruleVersion", "evidence"],
+                   "properties": {
+                     "category": {"enum": ["fault", "alarm", "disconnect", "action", "switch_position"]},
+                     "falseText": {"type": "string", "minLength": 1, "maxLength": 64},
+                     "trueText": {"type": "string", "minLength": 1, "maxLength": 64},
+                     "origin": {"const": "default"}, "ruleVersion": {"type": "string", "minLength": 1},
+                     "evidence": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 32}}
+                   }}
+                ]
+              },
+              "semanticMatch": {
+                "type": "object",
+                "properties": {
+                  "fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {"type": "string"},
+                        "value": {"type": "string"},
+                        "confirmation": {"enum": ["pending", "confirmed", "conflict"]},
+                        "evidenceTruncated": {"type": "boolean"},
+                        "evidence": {
+                          "type": "array",
+                          "maxItems": 16,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "source": {"type": "string"},
+                              "scope": {"type": "string"},
+                              "version": {"type": "string"},
+                              "value": {"type": "string"}
+                            },
+                            "required": ["source", "scope", "version", "value"]
+                          }
+                        }
+                      },
+                      "required": ["field", "value", "confirmation", "evidence", "evidenceTruncated"]
+                    }
+                  }
+                },
+                "required": ["fields"]
+              },
               "recognition": {
                 "$ref": "#/$defs/nameRecognition"
               },

@@ -3,6 +3,7 @@
 #include "powercomm/pointtable/PointTableImport.h"
 #include "powercomm/pointtable/XlsxPointTable.h"
 #include "powercomm/pointtable/XlsPointTable.h"
+#include <powercomm/app/semantic/matcher.h>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QMap>
@@ -43,6 +44,87 @@ QJsonArray unitCandidates(const QString &name, LogicalPointType type) {
     if(name.contains(QStringLiteral("湿度")))return {"%"};
     if(name.contains(QStringLiteral("频率")))return {"Hz"};
     return {};
+}
+QJsonObject semanticMatch(const QString &pointId, const QString &sourceId, const QString &name) {
+    namespace Semantic = PowerComm::App::Semantic;
+    // The input deliberately does not assert position, polarity or state codes.
+    // A name match is evidence for review, never an operating configuration.
+    static const auto matcher = Semantic::defaultMatcher();
+    Semantic::PointContext context;
+    context.pointId=pointId; context.sourceId=sourceId; context.name=name;
+    const auto result=matcher.parse(context);
+    QJsonArray fields;
+    for (auto it=result.fields.cbegin();it!=result.fields.cend();++it) {
+        const auto &field=it.value();
+        QJsonArray evidence;
+        constexpr qsizetype maxEvidence=16;
+        for (qsizetype i=0;i<qMin(maxEvidence,field.evidence.size());++i) {
+            const auto &e=field.evidence[i];
+            evidence.append(QJsonObject{{"source",e.source},{"scope",e.scope},{"version",e.version},{"value",e.value}});
+        }
+        const auto status=field.confirmation==Semantic::Confirmation::Confirmed ? QStringLiteral("confirmed")
+            : field.confirmation==Semantic::Confirmation::Conflict ? QStringLiteral("conflict") : QStringLiteral("pending");
+        fields.append(QJsonObject{{"field",Semantic::fieldName(it.key())},{"value",field.value},{"confirmation",status},
+            {"evidence",evidence},{"evidenceTruncated",field.evidence.size()>maxEvidence}});
+    }
+    return {{"fields",fields}};
+}
+const QVector<QPair<QString,QStringList>> &stateDefaultTerms() {
+    static const QVector<QPair<QString,QStringList>> terms{
+        {"fault",{QStringLiteral("故障")}}, {"alarm",{QStringLiteral("告警")}},
+        {"disconnect",{QStringLiteral("断线")}}, {"action",{QStringLiteral("动作")}},
+        {"switch_position",{QStringLiteral("开关位置"),QStringLiteral("断路器位置"),QStringLiteral("刀闸位置")}}};
+    return terms;
+}
+std::optional<SinglePointStateSemantics> stateDefaultCandidate(const QString &name, LogicalPointType type,
+                                                               const QJsonObject &setup) {
+    if(type!=LogicalPointType::SinglePoint)return std::nullopt;
+    // Negated, recovery, spare and compound states must not be collapsed into
+    // one positive meaning. Uncertain cases retain the raw value.
+    for(const auto &term:{QStringLiteral("备用"),QStringLiteral("预留"),QStringLiteral("未"),QStringLiteral("不"),QStringLiteral("无"),QStringLiteral("非"),QStringLiteral("正常"),QStringLiteral("恢复"),QStringLiteral("复归"),QStringLiteral("解除"),QStringLiteral("消失"),QStringLiteral("闭锁"),QStringLiteral("禁止"),QStringLiteral("退出"),QStringLiteral("异常")})
+        if(name.contains(term))return std::nullopt;
+    namespace Semantic=PowerComm::App::Semantic;
+    static const auto matcher=[] {
+        Semantic::Matcher m;
+        for(const auto &entry:stateDefaultTerms())
+            m.addConcept({entry.first,entry.second.first(),entry.second.mid(1),Semantic::Field::Attribute,{}, {},QStringLiteral("1")});
+        return m;
+    }();
+    Semantic::PointContext context;context.name=name;
+    const auto parsed=matcher.parse(context);const auto field=parsed.fields.constFind(Semantic::Field::Attribute);
+    if(field==parsed.fields.cend()||field->confirmation==Semantic::Confirmation::Conflict)return std::nullopt;
+    // A category word in an equipment name does not necessarily describe the
+    // point's state (for example, "故障录波器运行"). Accept exactly one hit
+    // only when that hit ends the name; all other cases require review.
+    if(field->evidence.size()!=1)return std::nullopt;
+    const auto evidence=field->evidence.first().source;
+    if(!evidence.startsWith(QStringLiteral("name:")))return std::nullopt;
+    const auto matched=evidence.mid(5);
+    if(matched.isEmpty()||!name.trimmed().endsWith(matched))return std::nullopt;
+    const auto category=field->value;
+    const QMap<QString,QPair<QString,QString>> defaults{
+        {"fault",{QStringLiteral("正常"),QStringLiteral("故障")}},
+        {"alarm",{QStringLiteral("正常"),QStringLiteral("告警")}},
+        {"disconnect",{QStringLiteral("未断线"),QStringLiteral("断线")}},
+        {"action",{QStringLiteral("未动作"),QStringLiteral("动作")}},
+        {"switch_position",{QStringLiteral("分"),QStringLiteral("合")}}};
+    auto texts=defaults.value(category);if(texts.first.isEmpty())return std::nullopt;
+    for(const auto &v:setup.value("stateDefaults").toObject().value("rules").toArray()) {
+        const auto rule=v.toObject();if(rule.value("category").toString()!=category)continue;
+        if(!rule.value("enabled").toBool())return std::nullopt;
+        texts={rule.value("falseText").toString(),rule.value("trueText").toString()};break;
+    }
+    const auto fingerprint=engineeringDigest({{"implementationVersion",2},{"category",category},
+        {"enabled",true},{"falseText",texts.first},{"trueText",texts.second}});
+    return SinglePointStateSemantics{texts.first,texts.second,QStringLiteral("default"),
+        QStringLiteral("2-")+QString::fromLatin1(fingerprint.left(62)),category};
+}
+QJsonValue stateDefaultJson(const std::optional<SinglePointStateSemantics> &value, const QString &name) {
+    if(!value)return QJsonValue(QJsonValue::Null);
+    QStringList hits;for(const auto &entry:stateDefaultTerms())if(entry.first==value->category)
+        for(const auto &term:entry.second)if(name.contains(term))hits.append(term);
+    return QJsonObject{{"category",value->category},{"falseText",value->falseText},{"trueText",value->trueText},
+        {"origin",value->origin},{"ruleVersion",value->ruleVersion},{"evidence",QJsonArray::fromStringList(hits)}};
 }
 QJsonObject pointJson(const LogicalPoint &p) {return {{"type",logicalPointTypeName(p.type)},{"name",p.name},{"unit",p.unit},
     {"inputs",QJsonDocument::fromJson(encodeIec104InputBindings(p.iec104Inputs)).array()},
@@ -337,14 +419,21 @@ struct Planner {
         // custom policies on existing points survive re-import and regeneration.
         const auto existing = std::find_if(snapshot.points.cbegin(), snapshot.points.cend(),
             [&](const auto &point) { return point.pointId == pointId; });
+        const auto stateCandidate=stateDefaultCandidate(name,type,data);
         QString unitRecognition=p.unit.isEmpty()?QStringLiteral("none"):QStringLiteral("source");
         if(p.unit.isEmpty()) {p.unit=explicitNameUnit(name,type);if(!p.unit.isEmpty())unitRecognition="name_explicit";}
         const auto previousUnit=old.value("points").toObject().value(pointId).toObject();
         if(existing!=snapshot.points.cend()&&(previousUnit.isEmpty()||existing->unit!=previousUnit.value("unit").toString())) {
             p.unit=existing->unit;unitRecognition="manual";
         }
-        if (existing != snapshot.points.cend()) p.historyPolicy = existing->historyPolicy;
+        if (existing != snapshot.points.cend()) {
+            p.historyPolicy = existing->historyPolicy;
+            // Explicit state mappings are owned by the user, not generated by
+            // name recognition. Preserve both mappings and manual clearing.
+            p.stateSemantics = existing->stateSemantics;
+        }
         else {
+            p.stateSemantics=stateCandidate;
             history::HistoryRecordPolicy policy;
             if (type == LogicalPointType::Analog || type == LogicalPointType::Counter) {
                 policy.onValueChange = false;
@@ -368,6 +457,18 @@ struct Planner {
             break;
         }
         p.iec104Inputs.append({bindingId,channelId,ioa,quint8(typeId),true});
+        if(existing!=snapshot.points.cend() && existing->stateSemantics
+            && (existing->name!=name || existing->iec104Inputs!=p.iec104Inputs)) {
+            const QJsonObject review{{"pointId",pointId},{"oldName",existing->name},{"newName",name},
+                {"oldInputs",QJsonDocument::fromJson(encodeIec104InputBindings(existing->iec104Inputs)).array()},
+                {"newInputs",QJsonDocument::fromJson(encodeIec104InputBindings(p.iec104Inputs)).array()},
+                {"mapping",object(encodeSinglePointStateSemantics(*existing->stateSemantics))}};
+            const auto key=QStringLiteral("state-semantics.")+QString::fromLatin1(engineeringDigest(review));
+            const auto describe=[](const auto &inputs){QStringList result;for(const auto &v:inputs)
+                result.append(QStringLiteral("%1 / IOA %2 / 类型 %3").arg(v.channelId).arg(v.ioa).arg(v.typeId));return result.join(QStringLiteral("；"));};
+            if(resolutions.value(key)!=QStringLiteral("keep_manual"))
+                issue("STATE_SEMANTICS_REVIEW",QStringLiteral("状态含义待复核：名称 %1 → %2；采集绑定 %3 → %4；当前 0 = %5、1 = %6。核对后可选择保留当前状态含义。").arg(existing->name,name,describe(existing->iec104Inputs),describe(p.iec104Inputs),existing->stateSemantics->falseText,existing->stateSemantics->trueText),"conflicts",channelId,fileId,row,"stateSemantics",key);
+        }
         if(ioaValid&&typeIdValid&&typeKnown&&!sourceKey.isEmpty()&&!name.isEmpty()&&name.size()<=200
             &&!validateLogicalPoint(p,&validation))bad("POINT_INVALID",validation,"typeId");
         if(before!=issueCount)return;
@@ -401,7 +502,7 @@ struct Planner {
         if(automaticIdentity){origin["sourceSheet"]=file.value("sheetName");origin["autoSourceSha256"]=file.value("sha256");}
         origins.insert(pointId,origin);
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
-            {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",deviceId},{"equipmentName",displayName},{"category",categoryId},{"unit",p.unit},{"unitRecognition",unitRecognition},{"unitCandidates",p.unit.isEmpty()&&unitRecognition!="manual"?unitCandidates(name,type):QJsonArray{}},{"recognition",recognition},{"structure",structure}});
+            {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",deviceId},{"equipmentName",displayName},{"category",categoryId},{"unit",p.unit},{"unitRecognition",unitRecognition},{"unitCandidates",p.unit.isEmpty()&&unitRecognition!="manual"?unitCandidates(name,type):QJsonArray{}},{"stateDefaultCandidate",stateDefaultJson(stateCandidate,name)},{"semanticMatch",semanticMatch(pointId,sourceKey,name)},{"recognition",recognition},{"structure",structure}});
         if(!monitorText.isEmpty()){auto candidate=rows.last().toObject();candidate.insert("monitorIndex",int(monitorIndex));rows[rows.size()-1]=candidate;}
     }
 };
@@ -519,14 +620,26 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"inputSha256",QString::fromLatin1(engineeringDigest(engineeringEditableSetup(p.data)))},
         {"revisionRowVersion",QString::number(snapshot.revision.rowVersion+1)}};
     QJsonArray channelEvidence,pointEvidence,sceneEvidence;for(const auto &c:snapshot.channels)channelEvidence.append(QJsonObject{{"id",c.channelId},{"version",QString::number(c.rowVersion)},{"content",channelJson(c)}});
-    for(const auto &point:snapshot.points)pointEvidence.append(QJsonObject{{"id",point.pointId},{"version",QString::number(point.rowVersion)},{"content",pointJson(point)}});
+    for(const auto &point:snapshot.points){auto content=pointJson(point);content.insert("stateSemantics",point.stateSemantics
+        ? QJsonValue(object(encodeSinglePointStateSemantics(*point.stateSemantics))) : QJsonValue(QJsonValue::Null));
+        pointEvidence.append(QJsonObject{{"id",point.pointId},{"version",QString::number(point.rowVersion)},{"content",content}});}
     for(const auto &s:snapshot.screens)sceneEvidence.append(QJsonObject{{"id",s.screenId},{"version",QString::number(s.rowVersion)},{"sha256",QString::fromLatin1(QCryptographicHash::hash(s.sceneJson,QCryptographicHash::Sha256).toHex())}});
-    plan.sha256=engineeringDigest({{"recognitionRuleVersion",pointNameRuleVersion()},{"input",p.data},{"revisionVersion",QString::number(snapshot.revision.rowVersion)},
+    plan.sha256=engineeringDigest({{"recognitionRuleVersion",pointNameRuleVersion()},{"stateDefaultsRuleVersion",QStringLiteral("2")},{"input",p.data},{"revisionVersion",QString::number(snapshot.revision.rowVersion)},
         {"projectVersion",QString::number(snapshot.project.rowVersion)},{"activeRevisionId",snapshot.project.activeRevisionId},
         {"setupVersion",QString::number(snapshot.setup.rowVersion)},{"nodes",QJsonArray::fromStringList(defaultNodeIds)},
         {"channels",channelEvidence},{"points",pointEvidence},{"directory",QString::fromLatin1(QCryptographicHash::hash(snapshot.directory.directoryJson,QCryptographicHash::Sha256).toHex())},
         {"screens",sceneEvidence},{"templateVersion",EngineeringTemplateVersion}});
     plan.ready=p.issueCount==0;
+    if(plan.ready)for(int rowIndex=0;rowIndex<p.rows.size();++rowIndex) {
+        auto row=p.rows[rowIndex].toObject();const auto pointId=row.value("pointId").toString();
+        if(existingPoints.contains(pointId)) {const auto &point=existingPoints[pointId];
+            row.insert("plannedPoint",QJsonObject{{"name",point.name},{"type",logicalPointTypeName(point.type)},
+                {"iec104Inputs",QJsonDocument::fromJson(encodeIec104InputBindings(point.iec104Inputs)).array()}});
+            // Manual conflict decisions may make the final point differ from
+            // the source row; recommendations must describe the final point.
+            row.insert("stateDefaultCandidate",stateDefaultJson(stateDefaultCandidate(point.name,point.type,p.data),point.name));
+            p.rows[rowIndex]=row;}
+    }
     if(plan.ready)for(int fileIndex=0;fileIndex<p.files.size();++fileIndex) {
         auto file=p.files[fileIndex].toObject();auto samples=file.value("sampleRows").toArray();
         for(int sampleIndex=0;sampleIndex<samples.size();++sampleIndex){auto sample=samples[sampleIndex].toObject();

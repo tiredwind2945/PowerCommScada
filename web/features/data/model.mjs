@@ -1,3 +1,5 @@
+import {validStateSemantics} from '../../shared/point-ui/model.mjs';
+export {validStateSemantics};
 import {formatPointTime, exactPointTime, qualityLabel, pointKindLabel} from '../screens/presentation.mjs';
 export {formatPointTime, exactPointTime, qualityLabel};
 // Display in Beijing time without changing the wire timestamp or its precision.
@@ -129,13 +131,7 @@ export function validCalculatedHistory(sample, pointId) {
 export const historyProjection = sample => sample.sourceKind === 'calculated' ? {pointId: sample.pointId, value: sample.value, quality: sample.quality, sourceTime: null, receivedTime: sample.calculatedAt} : sample.point;
 export const normalizeHistorySample = sample => sample.sourceKind === 'calculated' ? {...sample, point: historyProjection(sample), inputSource: 'calculated'} : {...sample, inputSource: 'realtime'};
 
-// Display-only rounding; exact integers, decimals and source values remain unchanged.
+// Keep the received value intact in the list as well as in point details.
 export function compactValueLabel(value) {
-  const exact = valueLabel(value);
-  if (value?.kind !== 'float64' || !Number.isFinite(value.value)) return exact;
-  const number = value.value;
-  const rounded = Math.abs(number) >= 1e9 || number !== 0 && Math.abs(number) < 0.001
-    ? Number(number.toPrecision(4)).toString() : Number(number.toFixed(3)).toString();
-  if (!Number.isFinite(Number(rounded))) return exact;
-  return Number(rounded) === number ? rounded : `≈ ${rounded}`;
+  return valueLabel(value);
 }

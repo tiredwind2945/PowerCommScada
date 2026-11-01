@@ -155,7 +155,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
                 && channelQuery.value(2).toString() != u"unassigned"});
     }
     QSqlQuery pointQuery(m_impl->db);
-    pointQuery.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ p.revision_id,p.point_id,p.point_name,p.unit,p.point_type,p.iec104_inputs,r.revision_number,p.history_policy "
+    pointQuery.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ p.revision_id,p.point_id,p.point_name,p.unit,p.point_type,p.iec104_inputs,r.revision_number,p.history_policy,CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END,OCTET_LENGTH(p.state_semantics) "
         "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE r.project_id=? AND r.revision_status='published'") + selection + QStringLiteral(" ORDER BY r.revision_number,p.point_id LIMIT 262145"));
     bindProject(pointQuery);
@@ -172,6 +172,16 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
             item.point.metadataUnavailable = false; item.revisionNumber = pointQuery.value(6).toULongLong();
             item.current = current; item.point.sources.clear();
             item.point.historyRecording = QStringLiteral("disabled");
+            item.point.stateSemantics.reset();
+            if (!pointQuery.value(9).isNull() && pointQuery.value(9).toULongLong() > 1024)
+                return Result::failure(failure(DbErrorCode::CapacityExceeded, QStringLiteral("RUNTIME_CATALOG_STATE_SEMANTICS_TOO_LARGE")));
+            if (!pointQuery.value(8).isNull()) {
+                project::SinglePointStateSemantics semantics;
+                if (item.point.valueKind != u"single_point"
+                    || !project::decodeSinglePointStateSemantics(pointQuery.value(8).toString().toUtf8(), &semantics))
+                    return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_STATE_SEMANTICS_INVALID")));
+                item.point.stateSemantics = semantics;
+            }
             if (current && !pointQuery.value(7).isNull()) {
                 history::HistoryRecordPolicy policy;
                 if (!project::decodeHistoryRecordPolicy(pointQuery.value(7).toString().toUtf8(), &policy))
@@ -235,6 +245,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
             auto &item = points[metadata.pointId]; item.point.pointId = metadata.pointId;
             if (item.point.metadataUnavailable || (!item.current && (current || artifacts.value(4).toULongLong() > item.revisionNumber))) {
                 item.point.name = metadata.name; item.point.unit = metadata.unit; item.point.valueKind = metadata.valueKind;
+                item.point.stateSemantics.reset();
                 item.point.historyRecording = QStringLiteral("unknown");
                 item.point.metadataRevisionId = revision; item.point.metadataUnavailable = false;
                 item.revisionNumber = artifacts.value(4).toULongLong(); item.current = current;
@@ -255,7 +266,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
             project::CalculationConfiguration config;const auto revision=calculations.value(0).toString();if(!project::decodeCalculationConfiguration(calculations.value(1).toByteArray(),&config)||config.projectId!=projectId||config.revisionId!=revision)return Result::failure(failure(DbErrorCode::InvalidData,QStringLiteral("RUNTIME_CALCULATION_CONFIG_INVALID")));
             for(const auto &definition:config.definitions){auto &item=points[definition.pointId];item.point.pointId=definition.pointId;
                 const auto dependencies=rules::Calculations::dependencyClosure(config,definition.pointId);if(history){for(const auto &id:dependencies)if(!item.point.calculationDependencies.contains(id))item.point.calculationDependencies.append(id);}else item.point.calculationDependencies=dependencies;
-                if(currentRevision(revision)){item.current=true;item.point.calculated=true;item.point.sources.clear();item.point.historySources.insert("realtime");item.point.metadataRevisionId=revision;item.point.metadataUnavailable=false;if(item.point.name.isEmpty())item.point.name=definition.pointId;item.point.unit=definition.unit;item.point.valueKind=definition.valueType==rules::CalculationValueType::Boolean?QStringLiteral("single_point"):definition.valueType==rules::CalculationValueType::Int64?QStringLiteral("int64"):QStringLiteral("analog");}
+                if(currentRevision(revision)){item.current=true;item.point.calculated=true;item.point.sources.clear();item.point.historySources.insert("realtime");item.point.metadataRevisionId=revision;item.point.metadataUnavailable=false;if(item.point.name.isEmpty())item.point.name=definition.pointId;item.point.unit=definition.unit;item.point.stateSemantics.reset();item.point.valueKind=definition.valueType==rules::CalculationValueType::Boolean?QStringLiteral("single_point"):definition.valueType==rules::CalculationValueType::Int64?QStringLiteral("int64"):QStringLiteral("analog");}
                 if(points.size()>MaximumDistinctPoints||!budget())return Result::failure(budgetError());
             }
         }

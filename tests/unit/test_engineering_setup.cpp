@@ -62,6 +62,99 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void stateDefaultsOnlyApplyToNewUnambiguousSinglePoints() {
+        auto s=snapshot();
+        const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId\na,田12电压回路断线,single_point,1,1\nb,风机故障,single_point,2,1\nc,风机故障告警,single_point,3,1\nd,备用断线,single_point,4,1\ne,未断线,single_point,5,1\nf,断线,analog,6,13\ng,断路器位置,single_point,7,1\nh,故障录波器运行,single_point,8,1\ni,电压断线保护投入,single_point,9,1\nj,告警指示灯运行,single_point,10,1\nk,故障录波启动,single_point,11,1\nl,故障录波器故障,single_point,12,1\nm,电压告警,single_point,13,1\nn,保护动作,single_point,14,1\n").toUtf8();
+        replaceFiles(s,{upload(csv)});
+        auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QHash<QString,LogicalPoint> points;for(const auto &p:plan.projection.points)points.insert(p.name,p);
+        QVERIFY(points.value(QStringLiteral("田12电压回路断线")).stateSemantics);
+        QCOMPARE(points.value(QStringLiteral("田12电压回路断线")).stateSemantics->trueText,QStringLiteral("断线"));
+        QCOMPARE(points.value(QStringLiteral("田12电压回路断线")).stateSemantics->origin,QStringLiteral("default"));
+        const auto defaultVersion=points.value(QStringLiteral("田12电压回路断线")).stateSemantics->ruleVersion;
+        QCOMPARE(defaultVersion.size(),64);
+        const auto row=plan.report.value("candidates").toArray()[0].toObject();
+        QCOMPARE(row.value("stateDefaultCandidate").toObject().value("evidence").toArray()[0].toString(),QStringLiteral("断线"));
+        QCOMPARE(row.value("plannedPoint").toObject().value("name").toString(),QStringLiteral("田12电压回路断线"));
+        QCOMPARE(row.value("plannedPoint").toObject().value("iec104Inputs").toArray()[0].toObject().value("ioa").toInt(),1);
+        QCOMPARE(points.value(QStringLiteral("断路器位置")).stateSemantics->category,QStringLiteral("switch_position"));
+        QVERIFY(points.value(QStringLiteral("电压告警")).stateSemantics);
+        QVERIFY(points.value(QStringLiteral("保护动作")).stateSemantics);
+        for(const auto &name:{QStringLiteral("风机故障告警"),QStringLiteral("备用断线"),QStringLiteral("未断线"),QStringLiteral("断线"),
+            QStringLiteral("故障录波器运行"),QStringLiteral("电压断线保护投入"),QStringLiteral("告警指示灯运行"),
+            QStringLiteral("故障录波启动"),QStringLiteral("故障录波器故障")})
+            QVERIFY(!points.value(name).stateSemantics);
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        input["stateDefaults"]=QJsonObject{{"schemaVersion",1},{"rules",QJsonArray{
+            QJsonObject{{"category","disconnect"},{"enabled",true},{"falseText",QStringLiteral("断开")},{"trueText",QStringLiteral("接通")}},
+            QJsonObject{{"category","fault"},{"enabled",false},{"falseText",QStringLiteral("正常")},{"trueText",QStringLiteral("故障")}}}}};
+        s.setup.setupJson=encoded(input);plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
+        points.clear();for(const auto &p:plan.projection.points)points.insert(p.name,p);
+        QCOMPARE(points.value(QStringLiteral("田12电压回路断线")).stateSemantics->trueText,QStringLiteral("接通"));
+        QVERIFY(points.value(QStringLiteral("田12电压回路断线")).stateSemantics->ruleVersion!=defaultVersion);
+        QVERIFY(!points.value(QStringLiteral("风机故障")).stateSemantics);
+        s.points=plan.projection.points;s.channels=plan.projection.channels;s.screens=plan.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
+        input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        for(auto &p:s.points)if(p.name==QStringLiteral("田12电压回路断线"))p.stateSemantics.reset();
+        plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
+        const auto oldDigest=plan.sha256;
+        for(auto &p:s.points)if(p.name==QStringLiteral("田12电压回路断线"))p.stateSemantics=SinglePointStateSemantics{QStringLiteral("甲"),QStringLiteral("乙")};
+        QVERIFY(planEngineeringSetup(s,{"node-1"}).sha256!=oldDigest);
+        for(auto &p:s.points)if(p.name==QStringLiteral("田12电压回路断线"))p.stateSemantics.reset();
+        for(const auto &p:plan.projection.points)if(p.name==QStringLiteral("田12电压回路断线"))QVERIFY(!p.stateSemantics);
+        auto bad=input;auto rules=bad["stateDefaults"].toObject();auto entries=rules["rules"].toArray();entries.append(entries[0]);rules["rules"]=entries;bad["stateDefaults"]=rules;
+        s.setup.setupJson=encoded(bad);QVERIFY(!planEngineeringSetup(s,{"node-1"}).ready);
+    }
+    void frameworkSemanticCandidatesRemainUnconfirmed() {
+        auto s=snapshot();
+        const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId\na,101断路器,single_point,1,1\nb,102断路器地刀,single_point,2,1\nc,田12电压回路断线,single_point,3,1\nd,%1,single_point,4,1\n").arg(QStringLiteral("开关").repeated(20));
+        replaceFiles(s,{upload(csv.toUtf8())});
+        const auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        const auto candidates=plan.report.value("candidates").toArray();
+        QCOMPARE(candidates.size(),4);
+        const auto fieldsFor=[&](int index){return candidates[index].toObject().value("semanticMatch").toObject().value("fields").toArray();};
+        const auto findField=[](const QJsonArray &fields,const QString &name){
+            for(const auto &v:fields)if(v.toObject().value("field")==name)return v.toObject();
+            return QJsonObject{};
+        };
+        auto field=findField(fieldsFor(0),"deviceConcept");
+        QCOMPARE(field.value("value").toString(),QString("breaker"));
+        QCOMPARE(field.value("confirmation").toString(),QString("pending"));
+        QCOMPARE(field.value("evidence").toArray()[0].toObject().value("version").toString(),QString("1"));
+        QCOMPARE(findField(fieldsFor(0),"deviceIdentity").value("value").toString(),QString("101"));
+        field=findField(fieldsFor(1),"deviceConcept");
+        QCOMPARE(field.value("confirmation").toString(),QString("conflict"));
+        QCOMPARE(field.value("evidence").toArray().size(),2);
+        QVERIFY(fieldsFor(2).isEmpty());
+        field=findField(fieldsFor(3),"deviceConcept");
+        QVERIFY(field.value("evidenceTruncated").toBool());
+        QCOMPARE(field.value("evidence").toArray().size(),16);
+        for(const auto &point:plan.projection.points)QVERIFY(point.unit.isEmpty());
+    }
+    void reimportPreservesStateSemanticsAndRequiresReview() {
+        auto s=snapshot();
+        const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId\ns,开关位置,single_point,1,1\n").toUtf8();
+        replaceFiles(s,{upload(csv)});
+        auto first=planEngineeringSetup(s,{"node-1"});QVERIFY(first.ready);
+        s.points=first.projection.points;s.channels=first.projection.channels;s.screens=first.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        s.points[0].stateSemantics=SinglePointStateSemantics{QStringLiteral("分位"),QStringLiteral("合位")};
+        auto unchanged=planEngineeringSetup(s,{"node-1"});QVERIFY(unchanged.ready);
+        QVERIFY(unchanged.projection.points[0].stateSemantics==s.points[0].stateSemantics);
+        auto changed=csv;changed.replace("single_point,1,1","single_point,2,1");replaceFiles(s,{upload(changed)});
+        const auto review=planEngineeringSetup(s,{"node-1"});QVERIFY(!review.ready);QVERIFY(has(review,"STATE_SEMANTICS_REVIEW"));
+        QString key;for(const auto &v:review.report.value("issues").toArray())if(v.toObject().value("code")=="STATE_SEMANTICS_REVIEW")key=v.toObject().value("resolutionKey").toString();
+        QVERIFY(!key.isEmpty());input=QJsonDocument::fromJson(s.setup.setupJson).object();input["resolutions"]=QJsonObject{{key,"keep_manual"}};s.setup.setupJson=encoded(input);
+        const auto confirmed=planEngineeringSetup(s,{"node-1"});QVERIFY2(confirmed.ready,qPrintable(QString::fromUtf8(encoded(confirmed.report))));
+        QVERIFY(confirmed.projection.points[0].stateSemantics==s.points[0].stateSemantics);
+        changed.replace("single_point,2,1","single_point,3,1");replaceFiles(s,{upload(changed)});
+        QVERIFY(has(planEngineeringSetup(s,{"node-1"}),"STATE_SEMANTICS_REVIEW"));
+        s.points[0].stateSemantics.reset();
+        const auto cleared=planEngineeringSetup(s,{"node-1"});QVERIFY(cleared.ready);QVERIFY(!cleared.projection.points[0].stateSemantics);
+    }
     void unitDefaultsPreserveManualAndClearing() {
         auto s=snapshot();
         const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId,unit\na,母线电压(kV),analog,1,13,\nb,电流(A),analog,2,13,mA\nc,母线电压,analog,3,13,\nd,电流越限(A),single_point,4,1,\ne,功率因数,analog,5,13,\n").toUtf8();

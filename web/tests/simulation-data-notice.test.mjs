@@ -11,8 +11,8 @@ import {pathToFileURL} from 'node:url';
 
 const require=createRequire(import.meta.url);
 const out=await build({entryPoints:[new URL('../features/data/DataBrowser.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},plugins:[{name:'react',setup(b){b.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
-const dir=await mkdtemp(join(tmpdir(),'simulation-notice-'));let SimulationDataNotice, ChannelDirectory;
-try{const file=join(dir,'component.mjs');await writeFile(file,out.outputFiles[0].text);({SimulationDataNotice, ChannelDirectory}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
+const dir=await mkdtemp(join(tmpdir(),'simulation-notice-'));let SimulationDataNotice, ChannelDirectory, ValueDisplay;
+try{const file=join(dir,'component.mjs');await writeFile(file,out.outputFiles[0].text);({SimulationDataNotice, ChannelDirectory, ValueDisplay}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
 const render=props=>renderToStaticMarkup(React.createElement(SimulationDataNotice,props));
 const base={simulation:{projectId:'p',simulatedInputDeclared:true},projectId:'p',selectedProjectId:'p',purpose:'realtime',visible:true};
 test('仅对匹配工程展示部署方声明，且不声称系统验证采集来源',()=>{
@@ -32,4 +32,30 @@ test('通道目录使用简洁名称，完整标识仅保留在折叠详情，�
   const empty=renderToStaticMarkup(React.createElement(ChannelDirectory,{selectChannel(){}}));
   assert.match(empty,/选择工程后显示通道/);
   assert.doesNotMatch(empty,/查看完整标识/);
+});
+
+test('单点显示原始值并提示含义未配置，双点与枚举保留原有类型语义',()=>{
+  const value=(kind,v)=>renderToStaticMarkup(React.createElement(ValueDisplay,{value:kind==='enumeration'?{kind,code:v}:{kind,value:v},compact:true}));
+  assert.match(value('singlePoint',false),/>0（含义未配置）</);
+  assert.match(value('singlePoint',true),/>1（含义未配置）</);
+  assert.match(value('singlePoint',true),/单点原始值；0 和 1 对应的现场含义尚未配置/);
+  for(const [input,label] of [['on','合位'],['off','分位'],['intermediate','中间态'],['indeterminate','不确定态']]) assert.match(value('doublePoint',input),new RegExp(`>${label}<`));
+  assert.match(value('enumeration','alarm'),/>alarm</);
+});
+
+test('单点状态仅按已发布且当前有效的映射显示，并保留原始值',()=>{
+ const mapping={schemaVersion:1,falseText:'未断线',trueText:'断线'};
+ const value={kind:'singlePoint',value:true};
+ const show=props=>renderToStaticMarkup(React.createElement(ValueDisplay,{value,...props}));
+ assert.match(show({stateSemantics:mapping,current:true}),/>断线（1）</);
+ assert.match(show({stateSemantics:mapping,current:false}),/>1（状态待同步）</);
+ assert.doesNotMatch(show({stateSemantics:mapping,current:false}),/>断线（1）</);
+ assert.match(show({stateSemantics:{...mapping,trueText:''},current:true}),/>1（状态待同步）</);
+ assert.match(show({stateSemantics:mapping,current:true,raw:true}),/>1</);
+});
+
+test('自动预设显示来源与待现场核对，不能冒充人工确认',()=>{
+ const value={kind:'singlePoint',value:true},stateSemantics={schemaVersion:1,falseText:'正常',trueText:'告警',origin:'default',ruleVersion:'1',category:'alarm'};
+ const html=renderToStaticMarkup(React.createElement(ValueDisplay,{value,stateSemantics,current:true}));
+ assert.match(html,/告警（1 · 默认待核对）/);assert.match(html,/默认预设，待现场核对/);
 });

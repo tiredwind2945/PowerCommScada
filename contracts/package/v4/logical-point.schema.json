@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/package/v4/logical-point.schema.json",
+  "title": "LogicalPoint 记录 v4",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordType",
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "pointId",
+    "type",
+    "name",
+    "unit",
+    "iec104Inputs",
+    "historyPolicy",
+    "stateSemantics",
+    "rowVersion",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "recordType": {
+      "const": "logicalPoint"
+    },
+    "schemaVersion": {
+      "const": 4
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "#/$defs/id"
+    },
+    "pointId": {
+      "$ref": "#/$defs/id"
+    },
+    "type": {
+      "enum": [
+        "single_point",
+        "double_point",
+        "analog",
+        "counter",
+        "enumeration",
+        "text"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "unit": {
+      "type": "string",
+      "maxLength": 32
+    },
+    "iec104Inputs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "../../project/v1/iec104-input-binding.schema.json"
+      }
+    },
+    "historyPolicy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "../../project/v1/history-record-policy.schema.json"
+        }
+      ]
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "stateSemantics": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "falseText",
+            "trueText"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 1
+            },
+            "falseText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "\\S",
+              "allOf": [
+                {
+                  "not": {
+                    "pattern": "[\\u0000-\\u001f\\u007f]"
+                  }
+                }
+              ]
+            },
+            "trueText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "\\S",
+              "allOf": [
+                {
+                  "not": {
+                    "pattern": "[\\u0000-\\u001f\\u007f]"
+                  }
+                }
+              ]
+            },
+            "origin": {
+              "enum": [
+                "manual",
+                "default"
+              ]
+            },
+            "ruleVersion": {
+              "type": "string",
+              "maxLength": 64,
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "category": {
+              "type": "string",
+              "maxLength": 64,
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            }
+          },
+          "dependentRequired": {
+            "origin": [
+              "ruleVersion",
+              "category"
+            ],
+            "ruleVersion": [
+              "origin",
+              "category"
+            ],
+            "category": [
+              "origin",
+              "ruleVersion"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "origin"
+                ],
+                "properties": {
+                  "origin": {
+                    "const": "default"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "ruleVersion": {
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "category": {
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "not": {
+              "const": "single_point"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stateSemantics": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

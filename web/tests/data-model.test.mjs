@@ -58,13 +58,14 @@ test('Beijing display crosses midnight without losing nanoseconds or source meta
 });
 
 const {compactValueLabel} = await import('../features/data/model.mjs');
-assert.equal(compactValueLabel({kind:'float64',value:12.345678}), '≈ 12.346');
-assert.equal(compactValueLabel({kind:'float64',value:0.000000123456}), '≈ 1.235e-7');
-assert.equal(compactValueLabel({kind:'float64',value:-1.23456}), '≈ -1.235');
+assert.equal(compactValueLabel({kind:'float64',value:12.345678}), '12.345678');
+assert.equal(compactValueLabel({kind:'float64',value:0.000000123456}), '1.23456e-7');
+assert.equal(compactValueLabel({kind:'float64',value:-1.23456}), '-1.23456');
 assert.equal(compactValueLabel({kind:'uint64',value:'18446744073709551615'}), '18446744073709551615');
 assert.equal(compactValueLabel({kind:'decimal',coefficient:'123456789123456789',scale:9}), '123456789.123456789');
 
 assert.equal(compactValueLabel({kind:'float64',value:Number.MAX_VALUE}), String(Number.MAX_VALUE));
+assert.equal(compactValueLabel({kind:'float64',value:Infinity}), '—');
 
 test('history wall-clock inputs always mean Beijing time regardless of browser timezone', () => {
   const range = historyRange('2026-11-01T08:00:00', '2026-11-01T09:00:00');

@@ -3,6 +3,23 @@
   "$id": "https://powercomm.local/contracts/project/engineering/v1/engineering-input.schema.json",
   "$ref": "#/$defs/persisted",
   "$defs": {
+    "stateDefaults": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "rules"],
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "rules": {"type": "array", "maxItems": 5, "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["category", "enabled", "falseText", "trueText"],
+          "properties": {
+            "category": {"enum": ["fault", "alarm", "disconnect", "action", "switch_position"]},
+            "enabled": {"type": "boolean"},
+            "falseText": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S"},
+            "trueText": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S"}
+          }
+        }}
+      }
+    },
     "file": {
       "type": "object",
       "additionalProperties": false,
@@ -955,6 +972,7 @@
             ]
           }
         },
+        "stateDefaults": {"$ref": "#/$defs/stateDefaults"},
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         }
@@ -1044,6 +1062,7 @@
             }
           ]
         },
+        "stateDefaults": {"$ref": "#/$defs/stateDefaults"},
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         }
@@ -1331,6 +1350,7 @@
             "auxiliary-monitor.v1"
           ]
         },
+        "stateDefaults": {"$ref": "#/$defs/stateDefaults"},
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         }

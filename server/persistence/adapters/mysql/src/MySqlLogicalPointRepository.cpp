@@ -83,6 +83,16 @@ DbResult<project::LogicalPoint> readPointRow(const QSqlQuery &query)
                 QStringLiteral("MYSQL_POINT_HISTORY_POLICY_INVALID")));
         point.historyPolicy = policy;
     }
+    if (!query.value(12).isNull() && query.value(12).toULongLong() > 1024)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("数据库逻辑点状态含义超限"), QStringLiteral("MYSQL_POINT_STATE_SEMANTICS_INVALID")));
+    if (!query.value(11).isNull()) {
+        project::SinglePointStateSemantics mapping;
+        if (!project::decodeSinglePointStateSemantics(query.value(11).toString().toUtf8(), &mapping))
+            return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("数据库逻辑点状态含义无效"), QStringLiteral("MYSQL_POINT_STATE_SEMANTICS_INVALID")));
+        point.stateSemantics = mapping;
+    }
     QString validation;
     if (!project::validateLogicalPoint(point, &validation))
         return Result::failure(error(DbErrorCode::InvalidData,
@@ -443,8 +453,8 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
-        "unit, row_version, created_at, updated_at, iec104_inputs, history_policy) "
-        "VALUES (?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?)"));
+        "unit, row_version, created_at, updated_at, iec104_inputs, history_policy, state_semantics) "
+        "VALUES (?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?)"));
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(project::logicalPointTypeName(point.type));
@@ -455,6 +465,8 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     query.addBindValue(point.historyPolicy
         ? QVariant(QString::fromUtf8(project::encodeHistoryRecordPolicy(
             *point.historyPolicy))) : QVariant{});
+    query.addBindValue(point.stateSemantics
+        ? QVariant(QString::fromUtf8(project::encodeSinglePointStateSemantics(*point.stateSemantics))) : QVariant{});
     if (!query.exec()) {
         const DbError failure = sqlError(QStringLiteral("无法创建逻辑点"), query.lastError(),
                                          QStringLiteral("MYSQL_POINT_INSERT_FAILED"));
@@ -480,7 +492,7 @@ DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find
     query.prepare(QStringLiteral(
         "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
         "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
-        "p.iec104_inputs, p.history_policy "
+        "p.iec104_inputs, p.history_policy, CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, OCTET_LENGTH(p.state_semantics) "
         "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE p.revision_id=? AND p.point_id=?"));
     query.addBindValue(revisionId.toString());
@@ -520,7 +532,7 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
     QString sql = QStringLiteral(
         "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
         "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
-        "p.iec104_inputs, p.history_policy FROM logical_points p "
+        "p.iec104_inputs, p.history_policy, CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, OCTET_LENGTH(p.state_semantics) FROM logical_points p "
         "JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE p.revision_id=? AND p.point_id>?");
     // The same predicate protects channel deletion; disabled references remain visible.
@@ -739,7 +751,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "UPDATE logical_points SET point_type=?, point_name=?, unit=?, iec104_inputs=?, "
-        "history_policy=?, "
+        "history_policy=?, state_semantics=?, "
         "row_version=row_version+1, updated_at=UTC_TIMESTAMP(6) "
         "WHERE revision_id=? AND point_id=? AND row_version=?"));
     query.addBindValue(project::logicalPointTypeName(point.type));
@@ -750,6 +762,8 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     query.addBindValue(point.historyPolicy
         ? QVariant(QString::fromUtf8(project::encodeHistoryRecordPolicy(
             *point.historyPolicy))) : QVariant{});
+    query.addBindValue(point.stateSemantics
+        ? QVariant(QString::fromUtf8(project::encodeSinglePointStateSemantics(*point.stateSemantics))) : QVariant{});
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(QVariant::fromValue(expectedPointRowVersion));

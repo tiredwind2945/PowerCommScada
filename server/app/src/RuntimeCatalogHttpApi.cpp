@@ -336,6 +336,9 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                         QJsonArray historySources; for (const auto &name : sourceNames) historySources.append(name);
                         entries.append(QJsonObject{{QStringLiteral("pointId"), point.pointId}, {QStringLiteral("name"), point.name},
                             {QStringLiteral("unit"), point.unit}, {QStringLiteral("valueKind"), point.valueKind},
+                            {QStringLiteral("stateSemantics"), point.stateSemantics
+                                ? QJsonValue(QJsonDocument::fromJson(project::encodeSinglePointStateSemantics(*point.stateSemantics)).object())
+                                : QJsonValue::Null},
                             {QStringLiteral("metadataRevisionId"), nullable(point.metadataRevisionId)}, {QStringLiteral("metadataUnavailable"), point.metadataUnavailable},
                             {QStringLiteral("sourceStatus"), point.sourceStatus}, {QStringLiteral("sources"), sources},
                             {QStringLiteral("canReadRealtime"), allowed(m_scopeAccess, auth, query.projectId, point.pointId, u"point.read",point.calculationDependencies)},

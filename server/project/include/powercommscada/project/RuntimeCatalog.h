@@ -2,6 +2,7 @@
 
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/project/Project.h"
+#include "powercommscada/project/LogicalPoint.h"
 #include <QList>
 #include <QSet>
 #include <functional>
@@ -27,6 +28,7 @@ struct RuntimeCatalogPoint {
     QString pointId;
     QString name;
     QString unit;
+    std::optional<SinglePointStateSemantics> stateSemantics;
     QString valueKind = QStringLiteral("unknown");
     QString metadataRevisionId;
     bool metadataUnavailable = true;

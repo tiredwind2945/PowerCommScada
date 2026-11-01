@@ -273,7 +273,10 @@ public:
             return Result::failure({persistence::DbErrorCode::InvalidData,
                 QStringLiteral("此入口不能改变逻辑点稳定身份或类型"),
                 QStringLiteral("POINT_IDENTITY_CHANGE_REJECTED"), false});
-        return m_points->updateInDraft(request.point,
+        auto point = request.point;
+        if (!request.stateSemanticsProvided)
+            point.stateSemantics = existing.value()->stateSemantics;
+        return m_points->updateInDraft(point,
             request.expectedRevisionRowVersion, request.expectedPointRowVersion);
     }
 

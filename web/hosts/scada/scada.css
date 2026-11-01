@@ -498,12 +498,18 @@
 .pc-single-engineering #engineering-work-status,
 .pc-single-engineering #engineering-draft-options {display:none;}
 .pc-single-engineering #engineering-setup-root .project-setup {padding:0;max-width:none;}
+.pc-single-engineering .engineering-advanced-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}
+.pc-single-engineering .engineering-advanced-details > summary {cursor:pointer;font-weight:600;color:#405770;}
+.pc-single-engineering .engineering-advanced-details[open] > summary {margin-bottom:16px;}
+.pc-single-engineering #engineering-state-defaults-action .state-defaults-page {max-width:none;padding:0;}
+.pc-single-engineering #engineering-state-defaults-action .state-defaults-page > p {margin:0 0 16px;color:#60748c;font-size:13px;line-height:1.7;}
 .pc-single-engineering .engineering-inline-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}
 .pc-single-engineering .engineering-inline-details > summary {cursor:pointer;font-weight:600;color:#405770;}
 .pc-single-engineering .engineering-inline-details[open] > summary {margin-bottom:16px;}
 .pc-single-engineering #engineering-publication-view {margin:20px 0;padding:20px;background:#fff;border:1px solid #dce4ee;border-radius:12px;}
 .pc-single-engineering #engineering-forwarding-view > .eg-page-heading {display:none;}
 .eg-app:not(.pc-single-engineering) .engineering-inline-details > summary {display:none;}
+.eg-app:not(.pc-single-engineering) .engineering-advanced-details > summary {display:none;}
 .pc-single-engineering .ps-inline-points > summary {cursor:pointer;font-weight:600;}
 @media(max-width:720px){.pc-single-engineering #engineering-main{padding:16px;}}
 

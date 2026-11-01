@@ -72,13 +72,29 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>16
         ||!o.value("drawings").isArray()||o.value("drawings").toArray().size()>8
         ||!o.value("resolutions").isObject()||o.value("resolutions").toObject().size()>2000
         ||!o.value("generated").isObject()) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
+    if(o.contains("stateDefaults")) {
+        const auto value=o.value("stateDefaults");const auto defaults=value.toObject();
+        if(!value.isObject()||!fields(defaults,{"schemaVersion","rules"})||defaults.value("schemaVersion")!=1
+            ||!defaults.value("rules").isArray()||defaults.value("rules").toArray().size()>5)
+            return fail(QStringLiteral("状态默认规则无效"),error);
+        QSet<QString> categories;
+        for(const auto &v:defaults.value("rules").toArray()) {
+            const auto rule=v.toObject();const auto category=rule.value("category").toString();
+            if(!v.isObject()||!fields(rule,{"category","enabled","falseText","trueText"})
+                ||!QSet<QString>{"fault","alarm","disconnect","action","switch_position"}.contains(category)
+                ||categories.contains(category)||!rule.value("enabled").isBool()
+                ||!text(rule.value("falseText"),64,false)||!text(rule.value("trueText"),64,false))
+                return fail(QStringLiteral("状态默认规则类别、开关或文字无效"),error);
+            categories.insert(category);
+        }
+    }
     if(o.contains("auxiliaryDraft")) {
         const auto a=o.value("auxiliaryDraft").toObject();
         if(o.value("scheme")!="auxiliary"||!fields(a,{"schemaVersion","identitySeed","stationName","acquisitionMode","forwardingTargets"},{"runtime"})

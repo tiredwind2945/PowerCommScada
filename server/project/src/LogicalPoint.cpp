@@ -22,7 +22,7 @@ bool LogicalPoint::operator==(const LogicalPoint &other) const
     return projectId == other.projectId && revisionId == other.revisionId
         && pointId == other.pointId && type == other.type && name == other.name
         && unit == other.unit && iec104Inputs == other.iec104Inputs
-        && historyPolicy == other.historyPolicy
+        && historyPolicy == other.historyPolicy && stateSemantics == other.stateSemantics
         && rowVersion == other.rowVersion
         && createdAtUtc == other.createdAtUtc && updatedAtUtc == other.updatedAtUtc;
 }
@@ -202,6 +202,61 @@ bool decodeHistoryRecordPolicy(QByteArrayView payload,
     return true;
 }
 
+QByteArray encodeSinglePointStateSemantics(const SinglePointStateSemantics &mapping)
+{
+    static const QRegularExpression controlCharacters(QStringLiteral("[\\x00-\\x1F\\x7F]"));
+    if (mapping.falseText.trimmed().isEmpty() || mapping.trueText.trimmed().isEmpty()
+        || mapping.falseText.size() > 64 || mapping.trueText.size() > 64
+        || (mapping.origin != u"manual" && mapping.origin != u"default")
+        || mapping.ruleVersion.size() > 64 || mapping.category.size() > 64
+        || mapping.falseText.contains(controlCharacters) || mapping.trueText.contains(controlCharacters)
+        || mapping.ruleVersion.contains(controlCharacters) || mapping.category.contains(controlCharacters)
+        || (mapping.origin == u"default" && (mapping.ruleVersion.trimmed().isEmpty()
+            || mapping.category.trimmed().isEmpty()))) return {};
+    const auto encoded = QJsonDocument(QJsonObject{{QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("falseText"), mapping.falseText},
+        {QStringLiteral("trueText"), mapping.trueText}, {QStringLiteral("origin"), mapping.origin},
+        {QStringLiteral("ruleVersion"), mapping.ruleVersion},
+        {QStringLiteral("category"), mapping.category}}).toJson(QJsonDocument::Compact);
+    return encoded.size() <= 1024 ? encoded : QByteArray{};
+}
+
+bool decodeSinglePointStateSemantics(QByteArrayView payload,
+                                    SinglePointStateSemantics *mapping, QString *error)
+{
+    if (!mapping || payload.isEmpty() || payload.size() > 1024) {
+        if (error) *error = QStringLiteral("状态含义为空或超限");
+        return false;
+    }
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(payload.toByteArray(), &parseError);
+    const auto object = document.object();
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()
+        || (object.size() != 3 && object.size() != 6) || object.value(QStringLiteral("schemaVersion")) != 1
+        || !object.value(QStringLiteral("falseText")).isString()
+        || !object.value(QStringLiteral("trueText")).isString()
+        || (object.size() == 6 && (!object.value(QStringLiteral("origin")).isString()
+            || !object.value(QStringLiteral("ruleVersion")).isString()
+            || !object.value(QStringLiteral("category")).isString()))) {
+        if (error) *error = QStringLiteral("状态含义字段或版本无效");
+        return false;
+    }
+    SinglePointStateSemantics result{object.value(QStringLiteral("falseText")).toString(),
+                                     object.value(QStringLiteral("trueText")).toString()};
+    if (object.size() == 6) {
+        result.origin = object.value(QStringLiteral("origin")).toString();
+        result.ruleVersion = object.value(QStringLiteral("ruleVersion")).toString();
+        result.category = object.value(QStringLiteral("category")).toString();
+    }
+    if (encodeSinglePointStateSemantics(result).isEmpty()) {
+        if (error) *error = QStringLiteral("状态含义文字无效");
+        return false;
+    }
+    *mapping = std::move(result);
+    if (error) error->clear();
+    return true;
+}
+
 bool validateLogicalPoint(const LogicalPoint &point, QString *error)
 {
     static const QRegularExpression idPattern(
@@ -222,6 +277,11 @@ bool validateLogicalPoint(const LogicalPoint &point, QString *error)
     }
     if (point.iec104Inputs.size() > 16) {
         if (error) *error = QStringLiteral("IEC 104 输入绑定超过每点 16 项上限");
+        return false;
+    }
+    if (point.stateSemantics && (point.type != LogicalPointType::SinglePoint
+        || encodeSinglePointStateSemantics(*point.stateSemantics).isEmpty())) {
+        if (error) *error = QStringLiteral("仅单点可配置有效的状态含义");
         return false;
     }
     if (point.historyPolicy

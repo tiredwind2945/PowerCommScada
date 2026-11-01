@@ -574,6 +574,10 @@ public:
             && (request.expectedRevisionRowVersion != largeRevision || request.expectedPointRowVersion != largePoint))
             return Result::failure({persistence::DbErrorCode::Conflict, {}, {}, false});
         auto point = request.point;
+        // A distinguishable stored value verifies whether the HTTP parser
+        // preserves omission separately from an explicit null clear.
+        if (point.name == QStringLiteral("语义标志测试") && !request.stateSemanticsProvided)
+            point.stateSemantics = project::SinglePointStateSemantics{QStringLiteral("旧零"), QStringLiteral("旧一")};
         point.rowVersion = request.expectedPointRowVersion + 1;
         return Result::success(std::move(point));
     }
@@ -2277,6 +2281,29 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(waitFor(api.updateDraftPoint(updatePoint)).status, 200);
     const auto pointUpdated = QJsonDocument::fromJson(waitFor(api.updateDraftPoint(updatePoint)).body).object();
     QCOMPARE(pointUpdated.value(QStringLiteral("rowVersion")), QJsonValue(QStringLiteral("2")));
+    auto semanticsBody=updatePointBody;
+    semanticsBody[QStringLiteral("name")]=QStringLiteral("语义标志测试");
+    auto semanticsUpdate=updatePoint;
+    semanticsUpdate.body=QJsonDocument(semanticsBody).toJson(QJsonDocument::Compact);
+    const auto omitted=waitFor(api.updateDraftPoint(semanticsUpdate));
+    QCOMPARE(omitted.status,200);
+    QCOMPARE(QJsonDocument::fromJson(omitted.body).object().value(QStringLiteral("stateSemantics")).toObject().value(QStringLiteral("trueText")).toString(),QStringLiteral("旧一"));
+    semanticsBody[QStringLiteral("stateSemantics")]=QJsonValue(QJsonValue::Null);
+    semanticsUpdate.body=QJsonDocument(semanticsBody).toJson(QJsonDocument::Compact);
+    const auto cleared=waitFor(api.updateDraftPoint(semanticsUpdate));
+    QCOMPARE(cleared.status,200);
+    QVERIFY(QJsonDocument::fromJson(cleared.body).object().value(QStringLiteral("stateSemantics")).isNull());
+    semanticsBody[QStringLiteral("stateSemantics")]=QJsonObject{{QStringLiteral("schemaVersion"),1},{QStringLiteral("falseText"),QStringLiteral("未断线")},{QStringLiteral("trueText"),QStringLiteral("断线")}};
+    semanticsUpdate.body=QJsonDocument(semanticsBody).toJson(QJsonDocument::Compact);
+    const auto supplied=waitFor(api.updateDraftPoint(semanticsUpdate));
+    QCOMPARE(supplied.status,200);
+    const auto returnedSemantics=QJsonDocument::fromJson(supplied.body).object().value(QStringLiteral("stateSemantics")).toObject();
+    QCOMPARE(returnedSemantics.value(QStringLiteral("falseText")).toString(),QStringLiteral("未断线"));
+    QCOMPARE(returnedSemantics.value(QStringLiteral("trueText")).toString(),QStringLiteral("断线"));
+    QCOMPARE(returnedSemantics.value(QStringLiteral("origin")).toString(),QStringLiteral("manual"));
+    semanticsBody[QStringLiteral("stateSemantics")]=QJsonObject{{QStringLiteral("schemaVersion"),1},{QStringLiteral("falseText"),QStringLiteral(" ")},{QStringLiteral("trueText"),QStringLiteral("断线")}};
+    semanticsUpdate.body=QJsonDocument(semanticsBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.updateDraftPoint(semanticsUpdate)).status,400);
     auto emptyInputsBody = updatePointBody;
     emptyInputsBody[QStringLiteral("iec104Inputs")] = QJsonArray{};
     auto eventsPolicy = pointPolicy;

@@ -75,3 +75,15 @@ test('counter entries accept only TI15/TI37 and realtime zero-deadband histories
   assert.match(validateHistoryPolicy({...defaultHistoryPolicy(),floatDeadband:1},'counter'), /死区/);
   assert.match(validateInput(input({typeId:15}),'analog'), /不匹配/);
 });
+
+test('单点状态文字要求两个明确值，非单点不得配置',()=>{
+ const mapping={schemaVersion:1,falseText:'未断线',trueText:'断线'};
+ assert.equal(validatePoint(point({stateSemantics:mapping})), '');
+ for(const invalid of [{...mapping,falseText:'  '},{...mapping,trueText:'x'.repeat(65)},{...mapping,schemaVersion:2}]) assert.match(validatePoint(point({stateSemantics:invalid})),/状态含义/);
+ assert.match(validatePoint(point({type:'analog',inputs:[input({typeId:13})],stateSemantics:mapping})),/状态含义/);
+});
+
+test('状态含义拒绝控制字符和超长编码',()=>{
+ assert.match(validatePoint(point({stateSemantics:{schemaVersion:1,falseText:'正\n常',trueText:'告警'}})),/状态含义/);
+ assert.match(validatePoint(point({stateSemantics:{schemaVersion:1,falseText:'正常',trueText:'告警',origin:'default',ruleVersion:'bad\u007f',category:'alarm'}})),/状态含义/);
+});

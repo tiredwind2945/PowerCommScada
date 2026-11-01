@@ -185,3 +185,13 @@ test('history recording state is independent of stored history sources and rejec
   point = {...point, historyRecording:'writing-successfully'};
   await assert.rejects(() => client.points({}), /目录|游标/);
 });
+
+test('运行点表只接受单点完整状态映射，空或旧服务无字段保持兼容',async()=>{
+ const mapping={schemaVersion:1,falseText:'正常',trueText:'告警'};
+ const get=async item=>createDataClient({projectId:'project'},async()=>response({schemaVersion:1,projectId:'project',purpose:'realtime',activeRevisionId:'revision',points:[item],nextAfterPointId:null})).points({projectId:'project'});
+ const single={...metadata,valueKind:'single_point',stateSemantics:mapping};
+ assert.deepEqual((await get(single)).points[0].stateSemantics,mapping);
+ assert.equal((await get({...single,stateSemantics:null})).points[0].stateSemantics,null);
+ await assert.rejects(get({...single,stateSemantics:{...mapping,trueText:''}}),{status:502});
+ await assert.rejects(get({...single,valueKind:'analog'}),{status:502});
+});

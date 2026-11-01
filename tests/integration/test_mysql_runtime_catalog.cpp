@@ -80,6 +80,10 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         QVERIFY(insertPoint(QStringLiteral("revision-live"), QStringLiteral("point-disabled"), QStringLiteral("停用量测"),
             {input(QStringLiteral("disabled-binding"), QStringLiteral("new-channel"), false)}));
         QVERIFY(insertPoint(QStringLiteral("revision-live"), QStringLiteral("point-unbound"), QStringLiteral("未绑定量测"), {}));
+        query.prepare("UPDATE logical_points SET point_type='single_point',unit='',state_semantics=? WHERE revision_id='revision-live' AND point_id='point-unbound'");
+        query.addBindValue(QString::fromUtf8(project::encodeSinglePointStateSemantics(
+            {QStringLiteral("正常"), QStringLiteral("故障"), QStringLiteral("default"), QStringLiteral("rules-v1"), QStringLiteral("fault")})));
+        QVERIFY(query.exec());
         QVERIFY(insertPoint(QStringLiteral("revision-live"), QStringLiteral("point-multiple"), QStringLiteral("来源冲突"),
             {input(QStringLiteral("source-a"), QStringLiteral("new-channel"), true), input(QStringLiteral("source-b"), QStringLiteral("other-channel"), true)}));
         QVERIFY(query.exec("INSERT INTO history_samples(project_id,node_id,instance_id,stream_id,session_epoch,sequence,config_revision,point_id,received_seconds,received_nanos,sample_bytes) "
@@ -108,6 +112,9 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
     QCOMPARE(byId.value(QStringLiteral("point-1")).historyRecording, QStringLiteral("disabled"));
     QCOMPARE(byId.value(QStringLiteral("point-disabled")).sourceStatus, QStringLiteral("disabled"));
     QCOMPARE(byId.value(QStringLiteral("point-unbound")).sourceStatus, QStringLiteral("unbound"));
+    QVERIFY(byId.value(QStringLiteral("point-unbound")).stateSemantics.has_value());
+    QCOMPARE(byId.value(QStringLiteral("point-unbound")).stateSemantics->trueText, QStringLiteral("故障"));
+    QCOMPARE(byId.value(QStringLiteral("point-unbound")).stateSemantics->origin, QStringLiteral("default"));
     QCOMPARE(byId.value(QStringLiteral("point-multiple")).sourceStatus, QStringLiteral("ambiguous"));
     QVERIFY(!byId.contains(QStringLiteral("point-missing")));
     const auto history = repository->snapshot(u"catalog-project", project::RuntimeCatalogPurpose::History);

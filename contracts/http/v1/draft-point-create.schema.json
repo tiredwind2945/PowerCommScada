@@ -67,6 +67,13 @@
         }
       ]
     },
+    "stateSemantics": {
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "../../project/v1/single-point-state-semantics.schema.json"}
+      ],
+      "description": "Optional single-point display mapping; manual mappings are confirmed and default mappings remain pending field verification."
+    },
     "inputProtocol": {
       "const": "iec61850",
       "description": "Explicit MMS point definition; empty104Inputs requires this declaration and a separately reviewed advanced node artifact."

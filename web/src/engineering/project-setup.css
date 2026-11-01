@@ -12,3 +12,30 @@
 .ps-published-facts dd>span{display:block;margin-bottom:6px}.ps-published-facts small{display:block;color:#63758b;font-size:12px;margin-top:4px}.ps-published-facts strong{font-size:24px;font-variant-numeric:tabular-nums}
 .ps-published-note{font-size:13px;color:#63758b}
 @media(max-width:650px){.ps-published-facts{grid-template-columns:1fr;padding:18px}}
+
+.ps-semantic-pagination{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px;color:#667b93}
+.ps-semantic-pagination button{padding:5px 10px;border:1px solid #d5dfeb;border-radius:4px;background:#fff;color:inherit;cursor:pointer}
+.ps-semantic-pagination button:disabled{opacity:.45;cursor:default}
+
+/* State presets are a subpage of the single-page engineering workspace. */
+.state-defaults-page{min-width:0}
+.state-defaults-page>.ps-card+.ps-card{margin-top:16px}
+.state-defaults-page>.ps-card>p{color:#60748c;font-size:13px;line-height:1.7}
+.state-defaults-page .ps-card h2{margin-bottom:10px}
+.state-defaults-page .ps-map-table{max-width:100%;min-width:0;border:1px solid #e1e8f1;border-radius:8px;overflow-x:auto}
+.state-defaults-page .ps-map-table table{min-width:560px;table-layout:fixed}
+.state-defaults-page .ps-map-table th,.state-defaults-page .ps-map-table td{padding:10px 12px;vertical-align:middle;overflow-wrap:anywhere}
+.state-defaults-page .ps-map-table thead th{background:#f6f8fc;color:#60748c;font-weight:600}
+.state-defaults-page .ps-map-table tbody tr:last-child>*{border-bottom:0}
+.state-defaults-page .ps-map-table input[type=checkbox]{width:16px;height:16px;min-width:16px;max-width:16px;padding:0;margin:0;accent-color:#2468c5}
+.state-defaults-page .state-defaults-rules tr>:first-child{width:18%}
+.state-defaults-page .state-defaults-rules tr>:nth-child(2){width:10%}
+.state-defaults-page .state-defaults-rules tr>:nth-child(3),.state-defaults-page .state-defaults-rules tr>:nth-child(4){width:36%}
+.state-defaults-page .state-defaults-candidates table{min-width:700px}
+.state-defaults-page .state-defaults-candidates tr>:nth-child(1){width:8%}
+.state-defaults-page .state-defaults-candidates tr>:nth-child(2){width:32%}
+.state-defaults-page .state-defaults-candidates tr>:nth-child(3){width:14%}
+.state-defaults-page .state-defaults-candidates tr>:nth-child(4){width:19%}
+.state-defaults-page .state-defaults-candidates tr>:nth-child(5){width:27%}
+.state-defaults-page .ps-semantic-pagination{gap:10px;margin-top:16px}
+@media(max-width:600px){.state-defaults-page>.ps-card{padding:16px}.state-defaults-page .ps-map-table th,.state-defaults-page .ps-map-table td{padding:9px 10px}.state-defaults-page .ps-semantic-pagination{align-items:stretch}.state-defaults-page .ps-semantic-pagination span{flex-basis:100%}}

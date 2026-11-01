@@ -1,5 +1,6 @@
 import {createScadaRequester, ScadaApiError} from '../common/scada-http.mjs';
 import {createCadWorkerClient} from '../../features/screens/cad-worker-client.mjs';
+import {unknownWriteStatus} from './pending-write.mjs';
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < 18446744073709551615n;
 export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, makeId = () => 'op-' + crypto.randomUUID()}) {
@@ -10,11 +11,11 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
   const receipt = (r, fields, action) => {check(r);if(r.operationId!==fields.operationId || r.revisionId!==fields.revisionId || r.action!==action || !version(r.setupRowVersion) || !version(r.revisionRowVersion) || r.setupRowVersion==='0' || r.revisionRowVersion==='0')throw new ScadaApiError(502,'保存凭证无法核验。');return r;};
   async function write(action, fields) {
     if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
-    fields={...fields,operationId:makeId()};
+    fields={...fields,operationId:fields.operationId||makeId()};
     try {return receipt(await request('/api/v1/engineering/' + (action==='save'?'setup':action) + '?' + new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,...fields})}),fields,action);}
     catch(error){
       if(!isCurrent())throw error;
-      if(![0,502,503,504].includes(error.status))throw error;
+      if(!unknownWriteStatus(error))throw error;
       try {return receipt(await get('operation',{operationId:fields.operationId}),fields,action);}
       catch(lookup){const uncertain=new ScadaApiError(lookup.status,`保存结果待核验（操作 ${fields.operationId}），请重新读取工程后继续。`);uncertain.operationId=fields.operationId;throw uncertain;}
     }

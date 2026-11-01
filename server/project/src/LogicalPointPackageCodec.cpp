@@ -47,6 +47,10 @@ QByteArray LogicalPointPackageCodec::encode(const LogicalPoint &point,
             ? QJsonValue(QJsonDocument::fromJson(
                 encodeHistoryRecordPolicy(*record.historyPolicy)).object())
             : QJsonValue::Null},
+        {QStringLiteral("stateSemantics"), record.stateSemantics
+            ? QJsonValue(QJsonDocument::fromJson(
+                encodeSinglePointStateSemantics(*record.stateSemantics)).object())
+            : QJsonValue::Null},
         {QStringLiteral("rowVersion"), QString::number(record.rowVersion)},
         {QStringLiteral("createdAt"), record.createdAtUtc.toUTC().toString(Qt::ISODateWithMs)},
         {QStringLiteral("updatedAt"), record.updatedAtUtc.toUTC().toString(Qt::ISODateWithMs)},
@@ -73,24 +77,30 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
         QStringLiteral("name"), QStringLiteral("unit"),
         QStringLiteral("iec104Inputs"),
         QStringLiteral("historyPolicy"),
+        QStringLiteral("stateSemantics"),
         QStringLiteral("rowVersion"), QStringLiteral("createdAt"),
         QStringLiteral("updatedAt")};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!keys.contains(it.key())) return fail(QStringLiteral("逻辑点记录含未知字段"), error);
     const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
     const auto historyValue = object.value(QStringLiteral("historyPolicy"));
-    const bool invalidHistory = schemaVersion == SchemaVersion
+    const bool invalidHistory = schemaVersion >= 3
         && (!object.contains(QStringLiteral("historyPolicy"))
             || (!historyValue.isNull() && !historyValue.isObject()));
+    const auto semanticsValue = object.value(QStringLiteral("stateSemantics"));
+    const bool invalidSemantics = schemaVersion == SchemaVersion
+        && (!object.contains(QStringLiteral("stateSemantics"))
+            || (!semanticsValue.isNull() && !semanticsValue.isObject()));
     if (object.value(QStringLiteral("recordType")).toString() != QStringLiteral("logicalPoint")
-        || (schemaVersion != 1 && schemaVersion != 2
+        || (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != 3
             && schemaVersion != SchemaVersion)
         || (schemaVersion == 1 && object.contains(QStringLiteral("iec104Inputs")))
-        || (schemaVersion < SchemaVersion
+        || (schemaVersion < 3
             && object.contains(QStringLiteral("historyPolicy")))
+        || (schemaVersion < SchemaVersion && object.contains(QStringLiteral("stateSemantics")))
         || (schemaVersion >= 2
             && !object.value(QStringLiteral("iec104Inputs")).isArray())
-        || invalidHistory)
+        || invalidHistory || invalidSemantics)
         return fail(QStringLiteral("逻辑点类型或版本不受支持"), error);
     LogicalPoint result;
     result.projectId = object.value(QStringLiteral("projectId")).toString();
@@ -104,7 +114,7 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
                 .toJson(QJsonDocument::Compact),
             &result.iec104Inputs, error))
         return false;
-    if (schemaVersion == SchemaVersion
+    if (schemaVersion >= 3
         && object.value(QStringLiteral("historyPolicy")).isObject()) {
         history::HistoryRecordPolicy policy;
         if (!decodeHistoryRecordPolicy(
@@ -112,6 +122,13 @@ bool LogicalPointPackageCodec::decode(QByteArrayView payload,
                     .toJson(QJsonDocument::Compact),
                 &policy, error)) return false;
         result.historyPolicy = policy;
+    }
+    if (schemaVersion == SchemaVersion && semanticsValue.isObject()) {
+        SinglePointStateSemantics mapping;
+        if (!decodeSinglePointStateSemantics(
+                QJsonDocument(semanticsValue.toObject()).toJson(QJsonDocument::Compact),
+                &mapping, error)) return false;
+        result.stateSemantics = mapping;
     }
     bool versionOk = false;
     result.rowVersion = object.value(QStringLiteral("rowVersion"))

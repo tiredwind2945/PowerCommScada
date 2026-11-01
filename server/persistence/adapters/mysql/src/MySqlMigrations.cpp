@@ -450,6 +450,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
         migrations.push_back(MigrationDefinition{quint32(version),version==44?QStringLiteral("0044-observation-mono-clock"):QStringLiteral("0045-protected-retention-tasks"),MigrationPhase::Expand,statements,
             QStringLiteral("保留原始流时钟与水位证据；默认不删除，不因迁移获得恢复安装或任务执行资格"),true});
     }
+    const auto stateSemantics = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0046_logical_point_state_semantics.sql"));
+    if (!stateSemantics) return DbResult<QVector<MigrationDefinition>>::failure(stateSemantics.error());
+    migrations.push_back(MigrationDefinition{46, QStringLiteral("0046-point-state-semantics"), MigrationPhase::Expand,
+        {stateSemantics.value()}, QStringLiteral("保留原工程和历史；旧点状态含义保持未配置，核对迁移记录后重试"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

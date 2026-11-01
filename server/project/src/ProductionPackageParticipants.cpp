@@ -92,6 +92,8 @@ bool registerProductionPackageParticipants(PackageParticipantRegistry *registry,
 quint32 productionPackageParticipantSchemaVersion(const PackageParticipantDescriptor &descriptor,
                                                  quint32 sourceSchemaVersion)
 {
+    if (descriptor.participantId == u"project.logicalPoints" && sourceSchemaVersion && sourceSchemaVersion < 46)
+        return 3;
     if (descriptor.participantId == u"identity.authorization" && sourceSchemaVersion && sourceSchemaVersion < 37)
         return 2;
     return descriptor.schemaVersion;

@@ -441,6 +441,7 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     legacyPoint.insert(QStringLiteral("schemaVersion"), 1);
     legacyPoint.remove(QStringLiteral("iec104Inputs"));
     legacyPoint.remove(QStringLiteral("historyPolicy"));
+    legacyPoint.remove(QStringLiteral("stateSemantics"));
     LogicalPoint legacyRestored;
     QVERIFY2(LogicalPointPackageCodec::decode(
                  QJsonDocument(legacyPoint).toJson(QJsonDocument::Compact),
@@ -451,10 +452,49 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     QJsonObject v2Point = QJsonDocument::fromJson(payload).object();
     v2Point.insert(QStringLiteral("schemaVersion"), 2);
     v2Point.remove(QStringLiteral("historyPolicy"));
+    v2Point.remove(QStringLiteral("stateSemantics"));
     QVERIFY(LogicalPointPackageCodec::decode(
         QJsonDocument(v2Point).toJson(QJsonDocument::Compact),
         ProjectPackageImportMode::BackupRestore, {}, &legacyRestored, &error));
     QVERIFY(!legacyRestored.historyPolicy);
+    QJsonObject v3Point = QJsonDocument::fromJson(payload).object();
+    v3Point.insert(QStringLiteral("schemaVersion"), 3);
+    v3Point.remove(QStringLiteral("stateSemantics"));
+    QVERIFY(LogicalPointPackageCodec::decode(QJsonDocument(v3Point).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, {}, &legacyRestored, &error));
+    QVERIFY(legacyRestored.historyPolicy);
+    QVERIFY(!legacyRestored.stateSemantics);
+    auto statePoint = source;
+    statePoint.type = LogicalPointType::SinglePoint;
+    statePoint.iec104Inputs[0].typeId = 1;
+    statePoint.stateSemantics = SinglePointStateSemantics{QStringLiteral("未断线"), QStringLiteral("断线")};
+    const auto statePayload = LogicalPointPackageCodec::encode(statePoint);
+    QVERIFY(!statePayload.isEmpty());
+    QVERIFY(LogicalPointPackageCodec::decode(statePayload, ProjectPackageImportMode::BackupRestore, {}, &restored, &error));
+    QVERIFY(restored == statePoint);
+    auto legacySemantics = QJsonDocument::fromJson(statePayload).object();
+    auto oldMapping = legacySemantics.value(QStringLiteral("stateSemantics")).toObject();
+    oldMapping.remove(QStringLiteral("origin"));
+    oldMapping.remove(QStringLiteral("ruleVersion"));
+    oldMapping.remove(QStringLiteral("category"));
+    legacySemantics.insert(QStringLiteral("stateSemantics"), oldMapping);
+    QVERIFY(LogicalPointPackageCodec::decode(QJsonDocument(legacySemantics).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, {}, &restored, &error));
+    QCOMPARE(restored.stateSemantics->origin, QStringLiteral("manual"));
+    statePoint.stateSemantics->origin = QStringLiteral("default");
+    QVERIFY(!validateLogicalPoint(statePoint)); // default needs version and category evidence
+    statePoint.stateSemantics->ruleVersion = QStringLiteral("v1");
+    statePoint.stateSemantics->category = QStringLiteral("disconnection");
+    QVERIFY(LogicalPointPackageCodec::decode(LogicalPointPackageCodec::encode(statePoint),
+        ProjectPackageImportMode::BackupRestore, {}, &restored, &error));
+    QVERIFY(restored.stateSemantics == statePoint.stateSemantics);
+    auto wrongType = statePoint;
+    wrongType.type = LogicalPointType::DoublePoint;
+    QVERIFY(!validateLogicalPoint(wrongType));
+    statePoint.stateSemantics->trueText = QStringLiteral("  ");
+    QVERIFY(!validateLogicalPoint(statePoint));
+    statePoint.stateSemantics->trueText = QStringLiteral("断\n线");
+    QVERIFY(!validateLogicalPoint(statePoint));
     QJsonObject invalidPoint = QJsonDocument::fromJson(payload).object();
     QJsonArray invalidInputs = invalidPoint.value(
         QStringLiteral("iec104Inputs")).toArray();

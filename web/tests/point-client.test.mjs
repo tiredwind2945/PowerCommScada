@@ -75,3 +75,22 @@ test('unknown unbound creation is checked by the original point ID without repla
   const query=new URL(calls[1].url,'http://localhost').searchParams;assert.equal(query.get('projectId'),'project-1');assert.equal(query.get('revisionId'),'draft-1');assert.equal(query.get('pointId'),value.id);
   const wrong=createScadaPointClient({projectId:'project-1'},async()=>json({...reply,pointId:'other'}));await assert.rejects(wrong.get('draft-1',value.id),{status:502});
 });
+
+test('编辑点位时保留状态含义，明确清除时发送 null；旧服务缺字段不伪造',async()=>{
+ const mapping={schemaVersion:1,falseText:'未断线',trueText:'断线'};
+ let sent;const client=createScadaPointClient({projectId:'project-1'},async(_url,options)=>{
+  if(options.method==='PUT'){sent=JSON.parse(options.body);return json({...point,stateSemantics:sent.stateSemantics,schemaVersion:'1',projectId:'project-1',revisionId:'draft-1'});}
+  return json({...page,points:[{...point,stateSemantics:mapping}]});
+ });
+ const listed=await client.list('draft-1');assert.deepEqual(listed.points[0].stateSemantics,mapping);
+ await client.save('draft-1',page.revisionRowVersion,{...listed.points[0],unit:'V'},true);assert.deepEqual(sent.stateSemantics,mapping);
+ await client.save('draft-1',page.revisionRowVersion,{...listed.points[0],stateSemantics:null},true);assert.equal(sent.stateSemantics,null);
+ const old=await createScadaPointClient({projectId:'project-1'},async()=>json(page)).list('draft-1');
+ assert.equal(Object.hasOwn(old.points[0],'stateSemantics'),false);
+});
+
+test('服务端未回显请求的状态含义时不报告保存成功',async()=>{
+ const mapping={schemaVersion:1,falseText:'正常',trueText:'告警'};
+ const client=createScadaPointClient({projectId:'project-1'},async()=>json({...point,schemaVersion:'1',projectId:'project-1',revisionId:'draft-1'}));
+ await assert.rejects(client.save('draft-1',page.revisionRowVersion,{id:point.pointId,type:point.type,name:point.name,unit:point.unit,inputs:[input],historyPolicy:policy,rowVersion:point.rowVersion,stateSemantics:mapping},true),{status:502});
+});

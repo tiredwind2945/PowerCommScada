@@ -376,7 +376,8 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0045_14_history_retention_producer_inputs_index.sql
 0045_15_history_retention_fixed_pins_index.sql
 0045_16_history_retention_commands.sql
-0045_17_alarm_recovery_retained_source.sql)
+0045_17_alarm_recovery_retained_source.sql
+0046_logical_point_state_semantics.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()

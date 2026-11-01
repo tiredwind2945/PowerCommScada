@@ -65,7 +65,7 @@ Channel readChannel(QSqlDatabase &db,const Channel &source){
     need(validateChannel(v)&&!q.next(),"RECOVERY_CHANNEL_ROW_INVALID");return v;
 }
 LogicalPoint readPoint(QSqlDatabase &db,const LogicalPoint &source){
-    auto q=query(db,"SELECT point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy FROM logical_points WHERE revision_id=? AND point_id=?",
+    auto q=query(db,"SELECT point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points WHERE revision_id=? AND point_id=?",
         {source.revisionId,source.pointId},"RECOVERY_POINT_READ_FAILED");
     need(q.next(),"RECOVERY_POINT_TARGET_CHANGED",DbErrorCode::Conflict);LogicalPoint v;
     v.projectId=source.projectId;v.revisionId=source.revisionId;v.pointId=q.value(0).toString();
@@ -73,6 +73,8 @@ LogicalPoint readPoint(QSqlDatabase &db,const LogicalPoint &source){
     v.rowVersion=q.value(4).toULongLong();v.createdAtUtc=utc(q.value(5));v.updatedAtUtc=utc(q.value(6));
     if(!q.value(7).isNull())need(decodeIec104InputBindings(q.value(7).toByteArray(),&v.iec104Inputs),"RECOVERY_POINT_ROW_INVALID");
     if(!q.value(8).isNull()){history::HistoryRecordPolicy policy;need(decodeHistoryRecordPolicy(q.value(8).toByteArray(),&policy),"RECOVERY_POINT_ROW_INVALID");v.historyPolicy=policy;}
+    need(q.value(10).isNull()||q.value(10).toULongLong()<=1024,"RECOVERY_POINT_ROW_INVALID");
+    if(!q.value(9).isNull()){SinglePointStateSemantics mapping;need(decodeSinglePointStateSemantics(q.value(9).toByteArray(),&mapping),"RECOVERY_POINT_ROW_INVALID");v.stateSemantics=mapping;}
     need(validateLogicalPoint(v)&&!q.next(),"RECOVERY_POINT_ROW_INVALID");return v;
 }
 PackageRecoveryEntityKey acquisitionKey(QString kind,const QString &project,const QString &revision,const QString &id){
@@ -256,9 +258,9 @@ DbResult<ProjectInstallationRehearsal> rehearseProjectInstallation(
         for(const auto &record:records.points){
             const auto &v=record.value;
             if(!newPoints.contains(packageRecoveryEntityKeyString(acquisitionKey("logical_point",v.projectId,v.revisionId,v.pointId))))continue;
-            gate();auto q=query(transaction->database(),"INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            gate();auto q=query(transaction->database(),"INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy,state_semantics) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 {v.revisionId,v.pointId,logicalPointTypeName(v.type),v.name,v.unit,QVariant::fromValue(v.rowVersion),v.createdAtUtc,v.updatedAtUtc,
-                    QString::fromUtf8(encodeIec104InputBindings(v.iec104Inputs)),v.historyPolicy?QVariant(QString::fromUtf8(encodeHistoryRecordPolicy(*v.historyPolicy))):QVariant{}},"RECOVERY_POINT_WRITE_FAILED");
+                    QString::fromUtf8(encodeIec104InputBindings(v.iec104Inputs)),v.historyPolicy?QVariant(QString::fromUtf8(encodeHistoryRecordPolicy(*v.historyPolicy))):QVariant{},v.stateSemantics?QVariant(QString::fromUtf8(encodeSinglePointStateSemantics(*v.stateSemantics))):QVariant{}},"RECOVERY_POINT_WRITE_FAILED");
             need(q.numRowsAffected()==1,"RECOVERY_POINT_WRITE_COUNT");q.finish();gate();
             need(readPoint(transaction->database(),v)==v,"RECOVERY_POINT_READBACK_MISMATCH");++report.insertedPoints;++report.verifiedRows;notifyProgress();
         }

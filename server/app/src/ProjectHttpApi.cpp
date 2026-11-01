@@ -527,6 +527,8 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         QStringLiteral("expectedRevisionRowVersion"),
         QStringLiteral("iec104Inputs"), QStringLiteral("historyPolicy")};
     if (update) allowed.insert(QStringLiteral("expectedPointRowVersion"));
+    if (object.contains(QStringLiteral("stateSemantics")))
+        allowed.insert(QStringLiteral("stateSemantics"));
     if (object.contains("inputProtocol")) {
         if (update || object.value("inputProtocol")!="iec61850") return std::nullopt;
         allowed.insert("inputProtocol");
@@ -561,6 +563,7 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
             return std::nullopt;
     }
     auto &point = result.point;
+    result.stateSemanticsProvided = object.contains(QStringLiteral("stateSemantics"));
     for (const auto &key : {QStringLiteral("projectId"),
                             QStringLiteral("revisionId"),
                             QStringLiteral("pointId"), QStringLiteral("type"),
@@ -595,6 +598,16 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         point.historyPolicy = parsed;
     } else if (!policy.isNull()) {
         return std::nullopt;
+    }
+    if (result.stateSemanticsProvided) {
+        const auto semantics = object.value(QStringLiteral("stateSemantics"));
+        if (semantics.isObject()) {
+            project::SinglePointStateSemantics parsed;
+            if (!project::decodeSinglePointStateSemantics(
+                    QJsonDocument(semantics.toObject()).toJson(QJsonDocument::Compact), &parsed))
+                return std::nullopt;
+            point.stateSemantics = parsed;
+        } else if (!semantics.isNull()) return std::nullopt;
     }
     if (!project::validateLogicalPoint(point)) return std::nullopt;
     return result;
@@ -669,6 +682,10 @@ QJsonObject draftPointJson(const project::LogicalPoint &point)
         {QStringLiteral("historyPolicy"), point.historyPolicy
             ? QJsonValue(QJsonDocument::fromJson(
                 project::encodeHistoryRecordPolicy(*point.historyPolicy)).object())
+            : QJsonValue::Null},
+        {QStringLiteral("stateSemantics"), point.stateSemantics
+            ? QJsonValue(QJsonDocument::fromJson(
+                project::encodeSinglePointStateSemantics(*point.stateSemantics)).object())
             : QJsonValue::Null},
         {QStringLiteral("rowVersion"), QString::number(point.rowVersion)}};
 }

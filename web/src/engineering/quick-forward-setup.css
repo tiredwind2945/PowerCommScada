@@ -1,14 +1,15 @@
-.quick-forward,.quick-patrol{margin:28px 0 0;color:#24364b}
+.quick-forward{margin:0;color:#24364b}
+.quick-patrol{margin:28px 0 0;color:#24364b}
 .quick-forward-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px}
 .quick-forward-heading h2{margin:5px 0 0;font-size:19px;letter-spacing:-.02em}
 .quick-forward-heading p{margin:0;color:#68798d;font-size:13px;line-height:1.6}
 .quick-forward-step{color:#28726a;font-size:11px;font-weight:700;letter-spacing:.08em}
-.quick-forward-sources{border-top:1px solid #e6ecec}
+.quick-forward-sources{border:0}
 .quick-forward-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:8px}
 .quick-forward-fields label{display:grid;gap:5px}
 .quick-forward-fields input{width:100%;box-sizing:border-box}
-.quick-forward-more{margin-top:20px;padding-top:14px;border-top:1px solid #e6ecec;color:#607487;font-size:13px;line-height:1.65}
-.quick-forward-more summary,.quick-patrol-fill summary{width:fit-content;color:#365f62;font-weight:600;cursor:pointer}
+.quick-forward-more{margin:10px 0;padding:10px 14px;border:1px solid #dde5ef;border-radius:6px;background:#f7f9fc;color:#607487;font-size:13px;line-height:1.65}
+.quick-forward-more summary,.quick-patrol-fill summary{color:#365f62;font-weight:600;cursor:pointer}
 .quick-forward-more p{max-width:760px;margin:10px 0;color:#68798d}
 .quick-forward-more small{display:block;margin-top:8px}
 .quick-forward-more button+button{margin-left:8px}
@@ -34,47 +35,91 @@
 .quick-patrol-message{padding:11px 13px;border-radius:6px;background:#f0f7f5;color:#315f57;font-size:13px;line-height:1.6}
 .quick-patrol-message.is-error{background:#fff5ef;color:#964c2d}
 /* Keep the real file input focusable and operable while presenting a single action. */
-.quick-forward .ps-file-action{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:40px;max-width:100%;padding:9px 15px;border:1px solid #b7d4d0;border-radius:6px;background:#fff;color:#286d65;font-size:13px;font-weight:600;line-height:1.4;cursor:pointer;transition:background-color .15s,border-color .15s}
+.quick-forward .ps-file-action{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-width:100%;padding:7px 12px;border:1px solid #b7d4d0;border-radius:6px;background:#fff;color:#286d65;font-size:13px;font-weight:600;line-height:1.4;cursor:pointer;transition:background-color .15s,border-color .15s}
 .quick-forward .ps-file-action:hover{background:#f0f8f6;border-color:#438d82}
 .quick-forward .ps-file-action:has(input:focus-visible){outline:3px solid #95bcff;outline-offset:2px}
 .quick-forward .ps-file-action:has(input:disabled){opacity:.5;cursor:default;background:#f2f5f9;border-color:#ccd7e6}
 .quick-forward .ps-file-action input[type=file]{position:absolute;inset:0;width:100%;height:100%;max-width:none;opacity:0;cursor:pointer}
 .quick-forward .ps-file-action input[type=file]:disabled{cursor:default}
-@media(max-width:600px){.quick-forward-heading{align-items:flex-start;flex-direction:column;gap:6px}.quick-patrol-mapping-heading{flex-direction:column}.quick-patrol-fill>div{align-items:flex-start;flex-direction:column}.quick-forward .ps-source>.ps-file-action{width:100%}}
+@media(max-width:600px){.quick-forward-heading{align-items:flex-start;flex-direction:column;gap:6px}.quick-patrol-mapping-heading{flex-direction:column}.quick-patrol-fill>div{align-items:flex-start;flex-direction:column}}
 .quick-forward-browse { margin: 1.25rem 0; padding: 1.25rem; background: #fff; border: 1px solid #e2e8ef; border-radius: 12px; }
-.quick-forward-browse-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-.quick-forward-browse-heading h2 { margin: 0; }
-.quick-forward-browse-heading span, .quick-forward-browse > p { color: #56677a; }
+.quick-forward-browse > p { color: #56677a; }
+.quick-forward-browse > p:first-child { margin-top: 0; }
+.quick-forward-browse .quick-forward-browse-table { max-height: min(60vh, 560px); overflow: auto; border: 1px solid #e5ecf3; border-radius: 6px; }
+.quick-forward-browse .quick-forward-browse-table th { position: sticky; top: 0; z-index: 1; background: #f7f9fc; }
 
-/* Quick entry uses the same task rows as the local host. */
+/* A compact, consistent grid for the single-page forward setup. */
+.scada-workspace #engineering-panel.pc-single-engineering #engineering-main:has(.quick-forward){max-width:1120px;margin:0 auto}
 .project-setup:has(.quick-forward){max-width:1120px;padding:24px 28px 36px}
 .project-setup:has(.quick-forward) .ps-heading{align-items:center;gap:16px;margin-bottom:16px}
 .project-setup:has(.quick-forward) .ps-heading h1{font-size:25px;margin:0 0 8px}
 .project-setup:has(.quick-forward) .ps-heading p{font-size:13px}
 .project-setup:has(.quick-forward) .ps-eyebrow{display:none}
-.project-setup:has(.quick-forward) .ps-toolbar{flex-wrap:wrap;margin:0 0 20px}
+.project-setup .ps-main-toolbar{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.project-setup .ps-main-toolbar:empty{display:none}
+.project-setup .ps-main-toolbar>button{min-height:38px;display:inline-flex;align-items:center;justify-content:center;white-space:normal}
+.project-setup .ps-main-toolbar>.ps-add-source{border-color:#a9c9ec;background:#eef5ff;color:#205b9f;font-weight:600}
+.project-setup .ps-main-toolbar>.ps-add-source:not(:disabled):hover{background:#e1efff;border-color:#79ace3}
 .project-setup .ps-forward-card{padding:0;border:0;background:transparent;box-shadow:none}
 .project-setup .ps-forward-card>.ps-card-title:empty{display:none}
-.quick-forward{margin-top:0}.quick-forward-sources{border:0}
-.quick-forward .ps-source{padding:0;margin:0;border:0}
-.quick-forward .ps-source-title{padding:0 0 12px;font-size:13px;color:#526984}
-.quick-setup-row{display:grid;grid-template-columns:minmax(200px,31%) minmax(0,1fr);gap:28px;align-items:start;padding:22px 24px;margin-bottom:14px;border:1px solid #dde5ef;border-radius:12px;background:#fff;box-shadow:0 2px 8px #1b365406}
-.quick-setup-row-title{display:flex;gap:14px;align-items:center;min-width:0;padding-top:4px}
-.quick-setup-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;background:#eef4fc;color:#3b71ad}.quick-setup-icon-file{background:#edf7f1;color:#318253}
-.quick-setup-row-title h3{margin:0 0 5px;font-size:15px;color:#20344e}.quick-setup-row-title p{margin:0;font-size:12px;color:#60748c;line-height:1.7}
-.quick-setup-row-content{min-width:0}.quick-setup-row-content>small{display:block;margin:10px 0 0;color:#60748c;line-height:1.7;font-size:12px}.quick-setup-row-content>button{margin-top:10px}
-.quick-setup-row-content .quick-forward-fields,.quick-receiver-fields{display:grid;gap:12px;grid-template-columns:1fr;margin:0}
-.quick-setup-row-content .quick-forward-fields label,.quick-receiver-fields label{display:grid;gap:7px;font-size:13px;font-weight:600;color:#344c68}
-.quick-setup-row-content input{min-height:40px}
-.quick-setup-row-content .ps-files>div:first-child{margin-top:0}
-.quick-forward .ps-source .quick-setup-row-content>details{margin:10px 0 0;padding:0;border:0;background:transparent}
-.quick-forward .ps-source .quick-setup-row-content>details>summary{padding:5px 0;color:#55718f;font-size:12px;font-weight:400}
+.quick-forward .ps-source{padding:0;margin:0 0 10px;border:1px solid #dde5ef;border-radius:8px;background:#fff}
+.quick-forward .ps-source-title{align-items:center;flex-wrap:wrap;gap:10px;padding:14px 20px;border-bottom:1px solid #e8edf3;font-size:13px;color:#53677c}
+.scada-workspace #engineering-panel .quick-forward .ps-source-title .ps-file-action{margin:0}
+.quick-forward .ps-source-title strong{font-size:14px;color:#2b4058;overflow-wrap:anywhere}
+.quick-forward .ps-source-title span{padding:3px 8px;border-radius:4px;background:#edf2f7;color:#617388;white-space:nowrap}
+.quick-forward .quick-setup-row{display:grid;grid-template-columns:178px minmax(0,1fr);gap:18px;align-items:start;padding:16px 20px;margin:0;border:0;background:transparent}
+.quick-forward .quick-setup-row+.quick-setup-row{border-top:1px solid #e8edf3}
+.quick-forward .quick-setup-row-title{display:flex;align-items:center;align-self:center;gap:10px;min-width:0}
+.quick-forward .quick-setup-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:9px;background:#eef4fc;color:#3b71ad}
+.quick-forward .quick-setup-icon-file{background:#edf7f1;color:#318253}
+.quick-forward .quick-setup-icon svg{width:22px;height:22px}
+.quick-forward .quick-setup-row-title h3{margin:0 0 4px;font-size:14px;line-height:1.4;color:#20344e}
+.quick-forward .quick-setup-row-title p{margin:0;color:#60748c;font-size:12px;line-height:1.5}
+.quick-forward .quick-setup-row-content{min-width:0}
+.scada-workspace #engineering-panel .quick-forward .quick-setup-row-content label{margin:0}
+.quick-forward .quick-setup-row-content>small{display:block;max-width:72ch;margin:8px 0 0;color:#60748c;font-size:12px;line-height:1.55}
+.quick-forward .quick-setup-row-content>button{margin-top:8px}
+.quick-forward .quick-setup-row-content :is(.quick-forward-fields,.quick-receiver-fields){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0}
+.quick-forward .quick-setup-row-content :is(.quick-forward-fields,.quick-receiver-fields) label{display:grid;gap:6px;font-size:13px;font-weight:600;line-height:1.4;color:#344c68}
+.quick-forward .quick-setup-row-content input:not([type=file]){min-height:38px}
+.quick-forward .quick-setup-row-content details .quick-forward-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.quick-forward .ps-files>div{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin:0 0 10px}
+.quick-forward .ps-files>div>span{flex:0 1 auto;min-width:0;margin-right:4px;line-height:1.5}
+.quick-forward .ps-files>div>button,.quick-forward .ps-files>div>.ps-file-action{flex:none;min-height:36px}
+.quick-forward .ps-source .quick-setup-row-content>details{margin:8px 0 0;padding:0;border:0;background:transparent}
+.quick-forward .ps-source .quick-setup-row-content>details>summary{padding:4px 0;color:#55718f;font-size:12px;font-weight:400}
 .quick-forward .ps-source .quick-setup-row-content>details[open]{padding:12px;background:#f6f8fc;border-radius:8px}
-.quick-forward .ps-source>details,.quick-forward-more{margin:12px 0;padding:12px 16px;border:1px solid #dde5ef;border-radius:8px;background:#f7f9fc}
+.quick-forward .ps-source>details{margin:0;padding:10px 20px;border:0;border-top:1px solid #e8edf3;background:#f9fafc}
+.project-setup:has(.quick-forward) .ps-inline-points{padding:10px 20px;border-radius:8px;background:#f9fafc}
+.project-setup:has(.quick-forward) .ps-inline-points>summary{padding:8px 0;color:#526984;font-size:13px;font-weight:400;cursor:pointer}
 .quick-forward-more summary{width:auto;color:#345f91}
-.project-setup:has(.quick-forward) .ps-footer{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;flex-direction:row;align-items:center;gap:12px;margin-top:18px;padding:16px 0;background:#f4f6fa;border-top:1px solid #dde5ef}
-.project-setup:has(.quick-forward) .ps-footer p{flex:1 1 260px;margin:0;color:#60748c}
+.quick-forward .ps-source-management{margin-top:16px;padding-top:12px;border-top:1px solid #dfe7ef}
+.quick-forward .ps-source-management p{margin:0 0 8px;color:#60748c;font-size:13px}
+.quick-forward .ps-source-management>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 0}
+.project-setup:has(.quick-forward) .ps-footer{position:static;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:10px;margin-top:16px;padding:14px 0;background:transparent;border-top:1px solid #dde5ef}
+.project-setup:has(.quick-forward) .ps-footer p{flex:1 1 230px;margin:0;color:#60748c}
+.project-setup:has(.quick-forward) .ps-footer>button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding-top:8px;padding-bottom:8px}
 .project-setup:has(.quick-forward) .ps-footer>details{order:2;margin:0}
-.project-setup:has(.quick-forward) .ps-footer>.ps-primary{order:3;min-height:42px}
-@media(max-width:850px){.project-setup:has(.quick-forward){padding:20px 16px}.quick-setup-row{grid-template-columns:1fr;gap:18px}.quick-setup-row-title{padding:0}}
-@media(max-width:600px){.project-setup:has(.quick-forward){padding:16px 0}.quick-setup-row{padding:18px}.project-setup:has(.quick-forward) .ps-heading{align-items:flex-start;flex-wrap:wrap}.project-setup:has(.quick-forward) .ps-toolbar{justify-content:flex-start}.project-setup:has(.quick-forward) .ps-footer{position:static}.project-setup:has(.quick-forward) .ps-footer>.ps-primary{width:100%}}
+.project-setup:has(.quick-forward) .ps-footer>details:not([open]){padding:0 12px}
+.project-setup:has(.quick-forward) .ps-footer>details>summary{line-height:40px}
+.project-setup:has(.quick-forward) .ps-footer>details[open]{order:4;flex:1 1 100%;padding:10px 12px;border:1px solid #dde5ef;border-radius:6px;background:#fff}
+.project-setup:has(.quick-forward) .ps-footer>details[open] summary{margin-bottom:8px;line-height:1.5}
+.project-setup:has(.quick-forward) .ps-footer>details[open] button+button{margin-left:8px}
+.project-setup:has(.quick-forward) .ps-footer>.ps-primary{order:3;min-height:38px}
+@media(max-width:850px){
+  .project-setup:has(.quick-forward){padding:20px 16px}
+  .quick-forward .quick-setup-row{grid-template-columns:1fr;gap:12px}
+  .quick-forward .quick-setup-row-title{align-items:center}
+}
+@media(max-width:600px){
+  .project-setup:has(.quick-forward){padding:16px 0}
+  .project-setup:has(.quick-forward) .ps-heading{align-items:flex-start;flex-wrap:wrap}
+  .project-setup .ps-main-toolbar>button{max-width:100%}
+  .quick-forward .quick-setup-row{padding:16px}
+  .project-setup:has(.quick-forward) .ps-footer p{flex-basis:100%}
+}
+@media(max-width:460px){
+  .quick-forward .ps-source-title{flex-wrap:wrap}
+  .quick-forward .quick-setup-row-content details .quick-forward-fields{grid-template-columns:1fr}
+  .quick-forward .ps-files>div>span{flex-basis:100%}
+}

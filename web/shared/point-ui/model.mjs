@@ -38,10 +38,21 @@ export function validateHistoryPolicy(policy, type) {
   return '';
 }
 
+export function validStateSemantics(value) {
+  if (value === null || value === undefined) return true;
+  if (!value || value.schemaVersion !== 1) return false;
+  const {falseText,trueText,origin='manual',ruleVersion='',category=''}=value;
+  const clean=text=>typeof text==='string'&&text.length<=64&&!/[\x00-\x1f\x7f]/.test(text);
+  if (!clean(falseText)||!falseText.trim()||!clean(trueText)||!trueText.trim()||!clean(ruleVersion)||!clean(category)||!['manual','default'].includes(origin)||origin==='default'&&(!ruleVersion.trim()||!category.trim())) return false;
+  return new TextEncoder().encode(JSON.stringify({schemaVersion:1,falseText,trueText,origin,ruleVersion,category})).length<=1024;
+}
+
 export function validatePoint(point, {allowEmptyInputs = false, typeOptions} = {}) {
   if (!point || typeof point.id !== 'string' || !identifier.test(point.id)) return '逻辑点 ID 须为 1–64 个字母、数字或 . _ : -，并以字母或数字开头。';
   if (typeof point.name !== 'string' || !point.name.trim() || point.name.length > 200) return '请填写不超过 200 个字符的逻辑点名称。';
   if (typeof point.unit !== 'string' || point.unit.length > 32) return '逻辑点单位须为不超过 32 个字符的文本。';
+  const semantics=point.stateSemantics;
+  if (semantics != null && (point.type !== 'single_point' || !validStateSemantics(semantics))) return '单点状态含义须填写 0 和 1 对应文字，每项不超过 64 个字符且不能包含控制字符。';
   const allowedTypes = typeOptions ? typeOptions.map(item => typeof item === 'string' ? item : item.value) : Object.keys(labels);
   if (!allowedTypes.includes(point.type)) return '逻辑点类型无效。';
   if (!Array.isArray(point.inputs) || point.inputs.length > 16 || (!allowEmptyInputs && !point.inputs.length)) return allowEmptyInputs ? '每个逻辑点最多保留 16 项输入绑定。' : '每个逻辑点须填写 1–16 项输入绑定。';

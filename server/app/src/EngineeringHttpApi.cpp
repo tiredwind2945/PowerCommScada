@@ -72,8 +72,12 @@ QJsonObject findFile(const QJsonObject &setup,const QString &id) {
     for(const auto &f:setup.value("drawings").toArray())if(f.toObject().value("fileId")==id)return f.toObject();return {};
 }
 bool materialize(QJsonObject *input,const QJsonObject &previous,const std::function<QByteArray(const QJsonObject &)> &uploaded={}) {
-    auto editableKeys=QSet<QString>{"schemaVersion","projectId","scheme","sources","drawings","resolutions"};if(input&&input->contains("auxiliaryDraft"))editableKeys.insert("auxiliaryDraft");
+    auto editableKeys=QSet<QString>{"schemaVersion","projectId","scheme","sources","drawings","resolutions"};if(input&&input->contains("auxiliaryDraft"))editableKeys.insert("auxiliaryDraft");if(input&&input->contains("stateDefaults"))editableKeys.insert("stateDefaults");
     if(!input||!fields(*input,editableKeys)||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
+    // Older clients do not know this optional field; omission must not erase
+    // an engineer's saved defaults. An explicit empty rules array resets them.
+    if(!input->contains("stateDefaults")&&previous.contains("stateDefaults"))
+        input->insert("stateDefaults",previous.value("stateDefaults"));
     auto resolve=[&](QJsonObject file) {
         file.remove("size");
         if(file.contains("uploadId")){

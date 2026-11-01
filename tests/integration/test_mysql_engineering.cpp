@@ -26,7 +26,7 @@ EngineeringWriteContext context(QString id) {
     c.requestSha256=QCryptographicHash::hash(id.toUtf8(),QCryptographicHash::Sha256).toHex();c.authorize=[] {return true;};return c;
 }
 QByteArray inputs(QString projectId) {
-    const QByteArray csv="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,category\nt01,Temperature,analog,100,13,degC,env01,environment\ns01,Smoke,single_point,101,1,,fire01,fire\n";
+    const QByteArray csv=QStringLiteral("sourcePointId,name,type,ioa,typeId,unit,equipmentCode,category\nt01,Temperature,analog,100,13,degC,env01,environment\ns01,风机故障,single_point,101,1,,fire01,fire\n").toUtf8();
     QJsonObject f{{"fileId","file-1"},{"name","points.csv"},{"format","csv"},{"contentBase64",QString::fromLatin1(csv.toBase64())},
         {"sha256",QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex())},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};
     QJsonObject source{{"channelId","channel-1"},{"name","Environment collection"},{"vendor","Vendor A"},{"protocolId","iec104"},
@@ -75,7 +75,10 @@ private slots:
         for (const auto &point:readback.value().points) {
             QVERIFY(point.historyPolicy);QVERIFY(point.historyPolicy->onQualityChange);
             if(point.type==LogicalPointType::Analog){QVERIFY(!point.historyPolicy->onValueChange);QCOMPARE(point.historyPolicy->periodicMillis,std::optional<quint64>(60000));}
-            else QVERIFY(point.historyPolicy->onValueChange);
+            else {QVERIFY(point.historyPolicy->onValueChange);QVERIFY(point.stateSemantics);
+                QCOMPARE(point.stateSemantics->origin,QStringLiteral("default"));
+                QCOMPARE(point.stateSemantics->falseText,QStringLiteral("正常"));
+                QCOMPARE(point.stateSemantics->trueText,QStringLiteral("故障"));}
         }
         QCOMPARE(readback.value().setup.rowVersion,quint64(3));QCOMPARE(readback.value().revision.rowVersion,quint64(3));
         const QJsonValue originalDrawings=QJsonDocument::fromJson(inputs(p.projectId)).object().value("drawings");
@@ -109,8 +112,8 @@ private slots:
             if(participant==u"project.engineeringOperations")++receipts;
             return true;
         });
-        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(45));QCOMPARE(captured.value().tableCounts.size(),81);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
-        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(45,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),project::productionPackageParticipantDescriptors().size());
+        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(46));QCOMPARE(captured.value().tableCounts.size(),81);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
+        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(46,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),project::productionPackageParticipantDescriptors().size());
 
     }
     void manualScreenCollisionResolutionPersists_data() {

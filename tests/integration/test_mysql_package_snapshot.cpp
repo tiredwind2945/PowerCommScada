@@ -228,7 +228,7 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QCOMPARE(result.value().identitySnapshot.roleCount, quint64(2));
     QCOMPARE(result.value().identitySnapshot.bindingCount, quint64(2));
     QVERIFY(result.value().recordCount > 0); QVERIFY(result.value().totalBytes > 0);
-    QCOMPARE(result.value().sourceSchemaVersion, quint64(45));
+    QCOMPARE(result.value().sourceSchemaVersion, quint64(46));
     const auto packageJobs = payloads.value("project.packageJobs");
     for (const auto &payload : packageJobs) {
         std::optional<project::PackageJobArchive> archive;

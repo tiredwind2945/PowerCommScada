@@ -81,6 +81,8 @@ struct DraftPointCreateRequest
     LogicalPoint point;
     quint64 expectedRevisionRowVersion = 0;
     quint64 expectedPointRowVersion = 0;
+    // Distinguish legacy requests that omit semantics from an explicit clear.
+    bool stateSemanticsProvided = false;
 };
 
 struct DraftPointListRequest

@@ -84,6 +84,16 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void legacySaveRetainsStateDefaults() {
+        Harness h;
+        auto stored=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();
+        const QJsonObject defaults{{"schemaVersion",1},{"rules",QJsonArray{QJsonObject{{"category","fault"},{"enabled",false},{"falseText",QStringLiteral("正常")},{"trueText",QStringLiteral("故障")}}}}};
+        stored["stateDefaults"]=defaults;h.s->snapshot.setup.setupJson=QJsonDocument(stored).toJson(QJsonDocument::Compact);
+        auto legacy=engineeringEditableSetup(stored);legacy.remove("stateDefaults");
+        auto save=h.request("setup",true);auto body=h.base();body["operationId"]="save-legacy-defaults";body["setup"]=legacy;save.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(save)).status,200);
+        QCOMPARE(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object().value("stateDefaults"),QJsonValue(defaults));
+    }
     void fixedBusinessRejectsOtherEngineeringWrites() {
         Harness h({}, {}, "forward");
         auto initialize=h.request("initialize",true);

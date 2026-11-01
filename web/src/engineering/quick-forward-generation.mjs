@@ -23,7 +23,7 @@ export function quickForwardingDestination(configuration) {
 }
 
 export async function prepareQuickForwarding(context, makeClient=createForwardingClient, {updateExisting=false}={}) {
-  if (readPendingForwardingOperation(context)) throw Error('上次转发保存结果尚未核实，请展开本页“高级转发映射与操作核查”查询原操作。');
+  if (readPendingForwardingOperation(context)) throw Error('上次转发保存结果尚未核实，请在“高级配置与核查”中展开“高级转发映射与操作核查”，查询原操作。');
   const client=makeClient(context), draft=await client.draft();
   const hasExisting = draft.configuration.destinations.length || draft.configuration.mappings.length;
   if (hasExisting && !updateExisting) return {status:'existing'};
@@ -48,7 +48,7 @@ export async function prepareQuickForwarding(context, makeClient=createForwardin
 }
 
 export async function saveQuickForwarding(context, prepared, settings, indexes, makeClient=createForwardingClient, options={}) {
-  if (readPendingForwardingOperation(context)) throw Error('上次转发保存结果尚未核实，请展开本页“高级转发映射与操作核查”查询原操作。');
+  if (readPendingForwardingOperation(context)) throw Error('上次转发保存结果尚未核实，请在“高级配置与核查”中展开“高级转发映射与操作核查”，查询原操作。');
   if (!prepared || prepared.status!=='ready' || !literalIp(settings.remoteAddress) || !Number.isInteger(settings.remotePort) || settings.remotePort<1 || settings.remotePort>65535 || !Number.isInteger(settings.stationId) || settings.stationId<0 || settings.stationId>65535) throw Error('请填写有效的接收端 IP、端口与报文站号。');
   if (indexes.length!==prepared.points.length || indexes.some(i=>!Number.isInteger(i)||i<0||i>65535) || new Set(indexes).size!==indexes.length) throw Error('请为每个点填写互不重复的接收端监控索引（0–65535）。');
   const destination=prepared.existing?structuredClone(quickForwardingDestination(prepared.existing)):createDestination('udpSender',prepared.nodeId);
@@ -73,7 +73,7 @@ export async function saveQuickForwarding(context, prepared, settings, indexes, 
     return {count:mappings.length,receipt,monitorIndexes:Object.fromEntries(mappings.map(mapping=>[mapping.sourcePointId,mapping.udpAddress.monitorIndex]))};
   } catch(error) {
     if(error.status!==0 && error.status!==502 && !(error.status>=500))clearPendingForwardingOperation(context,operationId);
-    else throw Error('转发草稿保存结果未知，请展开本页“高级转发映射与操作核查”查询原操作，确认前不要重复保存。');
+    else throw Error('转发草稿保存结果未知，请在“高级配置与核查”中展开“高级转发映射与操作核查”查询原操作，确认前不要重复保存。');
     throw error;
   }
 }

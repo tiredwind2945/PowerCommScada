@@ -11,7 +11,7 @@ namespace powercommscada::project {
 class LogicalPointPackageCodec
 {
 public:
-    static constexpr quint32 SchemaVersion = 3;
+    static constexpr quint32 SchemaVersion = 4;
     static PackageParticipantDescriptor descriptor();
     static QByteArray encode(
         const LogicalPoint &point,
